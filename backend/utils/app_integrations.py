@@ -262,7 +262,7 @@ async def trigger_external_integrations(
         x_app_platform=getattr(conversation, 'client_platform', None),
         user_agent=None,
     )
-    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid)
+    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_on_conversation_creation() and app.enabled]
     if not filtered_apps:
         return []

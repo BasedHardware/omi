@@ -2003,7 +2003,7 @@ def _collect_deploy_script_argparse_literals(directory, pattern):
 
 @pytest.fixture(scope='module')
 def deploy_script_argparse_literals(request):
-    # Only scan groups selected in this worker, so the fast lane still skips backend/scripts.
+    # Only scan groups selected in this worker.
     groups = dict.fromkeys(
         item.callspec.params['argparse_script_group']
         for item in request.session.items
@@ -2017,7 +2017,7 @@ def deploy_script_argparse_literals(request):
 @pytest.mark.parametrize(
     'argparse_script_group',
     [
-        pytest.param(('backend/scripts', '*.py'), marks=pytest.mark.slow, id='backend/scripts-*.py'),
+        pytest.param(('backend/scripts', '*.py'), id='backend/scripts-*.py'),
         pytest.param(('infra/rollout', '**/*.py'), id='infra/rollout-**/*.py'),
         pytest.param(('.github/scripts', '**/*.py'), id='.github/scripts-**/*.py'),
     ],

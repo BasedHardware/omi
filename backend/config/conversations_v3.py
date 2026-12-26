@@ -247,6 +247,19 @@ def pending_capture_hold_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_PENDING_CAPTURE_HOLD')
 
 
+def open_capture_hold_visible_enabled() -> bool:
+    """Default on. A pass that placed no speech from a capture still owing its transcript leaves it pending until the
+    end of its hold, so later passes load it and ``pending_hold`` sees it. Off clears the mark on the first pass."""
+    return default_on('CONVERSATIONS_V3_OPEN_CAPTURE_HOLD_VISIBLE')
+
+
+def outline_tail_bleed_guard_enabled() -> bool:
+    """Default on. Speech after a published card never inherits that card's outline title or line
+    (``outline_reuse.growth_reuse``, ``planner.preserve_finished_windows``), and an outline-only overview goes with
+    the title it came with (``planner.build``). Off restores the shared outline and the sticky overview."""
+    return default_on('CONVERSATIONS_V3_OUTLINE_TAIL_BLEED_GUARD')
+
+
 def sitdown_at_default_enabled() -> bool:
     """Default on. Sit-down cutting (gap marks, ``outline.SITDOWN_RULE``, ``planner._join_sitdown``) applies at the
     default five-minute silence gap too, not only above it: topic turns inside one continuous stretch stay one

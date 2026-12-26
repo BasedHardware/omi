@@ -1294,26 +1294,6 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     return max(0, min(5, raw))
   }
 
-  @discardableResult
-  static func beginNotificationSettingsSync(defaults: UserDefaults = .standard) -> Int {
-    let revision = defaults.integer(forKey: settingsSyncRevisionDefaultsKey) &+ 1
-    defaults.set(revision, forKey: settingsSyncRevisionDefaultsKey)
-    defaults.set(true, forKey: settingsPendingSyncDefaultsKey)
-    return revision
-  }
-
-  static func completeNotificationSettingsSync(
-    revision: Int,
-    defaults: UserDefaults = .standard
-  ) {
-    guard defaults.integer(forKey: settingsSyncRevisionDefaultsKey) == revision else { return }
-    defaults.set(false, forKey: settingsPendingSyncDefaultsKey)
-  }
-
-  static func hasPendingNotificationSettingsSync(defaults: UserDefaults = .standard) -> Bool {
-    defaults.bool(forKey: settingsPendingSyncDefaultsKey)
-  }
-
   static func shouldPreserveLocalNotificationSettings(
     revisionAtLoadStart: Int,
     currentRevision: Int,

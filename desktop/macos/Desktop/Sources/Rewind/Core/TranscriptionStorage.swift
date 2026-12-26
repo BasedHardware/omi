@@ -39,6 +39,8 @@ actor TranscriptionStorage {
     guard let databasePool = try await repository.databasePool() else {
       throw TranscriptionStorageError.databaseNotInitialized
     }
+    // Checked after the pool is resolved: it has to be the scoped account's pool.
+    try RecordingOwnerScope.requireCurrentOwner()
     return databasePool
   }
 
@@ -125,7 +127,7 @@ actor TranscriptionStorage {
         case .local:
           guard record.finalizationStrategy == .localSegments else { return false }
         case .cloud(let clientId, let backendId):
-          guard reason == .systemSleep, record.finalizationStrategy == .cloudReconcile,
+          guard reason == .systemSleep || reason == .sessionEnded, record.finalizationStrategy == .cloudReconcile,
             record.clientConversationId == clientId
           else { return false }
           if let backendId {

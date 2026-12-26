@@ -9,9 +9,10 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from firebase_admin.exceptions import UnavailableError as FirebaseUnavailable
 from google.api_core.exceptions import ServiceUnavailable
 
-from database import processing_attention, summary_auto_retry as queue
+from database import processing_attention, summary_auto_retry as queue, sync_capture_clock
 from routers import conversations as routes, pending_work
 from tests.unit.test_recording_reader_visibility import AT, UID, _row, store
 from utils.conversations import media_disclosure, summary_auto_retry
@@ -243,6 +244,48 @@ def test_reprocess_asks_for_a_retry_when_the_deletion_state_is_unreadable(
     released.assert_called_once()
 
 
+@pytest.fixture
+def account_date(store, card, monkeypatch):
+    """The last line comes from a second recording, which may be used only if the account is older than it."""
+    _undelete(store)
+    card['v3_recording_ids'] = ['source', 'late']
+    store._rows['source'].update(claims=[_claim('visible', 0, 6)], finished_at=_seconds(6))
+    store._rows['late'] = _row('late', recording=True, claims=[_claim('visible', 6, 10)], deleted_spans=[])
+    store._rows['late'].update(started_at=_seconds(6), capture_time_trust='untrusted')
+    ask = Mock(return_value=_seconds(-86400).timestamp())
+    monkeypatch.setattr(sync_capture_clock, 'account_created_at', ask)
+    return ask
+
+
+def test_reprocess_gives_the_slot_back_when_the_account_date_is_unreadable(run, http, released, account_date):
+    assert len(http.get('/v1/conversations/visible').json()['transcript_segments']) == 3
+    account_date.side_effect = FirebaseUnavailable('synthetic')
+    answer = http.get('/v1/conversations/visible')
+    assert answer.status_code == 503 and answer.headers['Retry-After'] == '2'
+    assert http.post('/v1/conversations/visible/reprocess').status_code == 503
+    assert run.read == []
+    released.assert_called_once()
+
+
+def test_reprocess_gives_the_slot_back_when_the_card_itself_is_unreadable(card, run, http, released, monkeypatch):
+    monkeypatch.setattr(routes, 'deleted_ids', Mock(side_effect=routes.ConversationMarkersUnavailable))
+    assert http.post('/v1/conversations/visible/reprocess').status_code == 503
+    assert run.read == []
+    released.assert_called_once()
+
+
+def test_an_unread_account_date_never_makes_a_merged_recording_look_deleted(store, card, account_date):
+    merged = _row('merged', recording=True, sync_merged_from=['late'], claims=[_claim('visible', 6, 10)])
+    merged.update(started_at=_seconds(6), capture_time_trust='untrusted', deleted_spans=[])
+    store._rows['merged'] = merged
+    store._rows['late'].update(deleted=True, sync_merged_into='merged')
+    row = dict(card, transcript_segments=LINES)
+    assert media_disclosure.read_card(UID, 'visible', row, owner=True).view is row
+    account_date.side_effect = FirebaseUnavailable('synthetic')
+    with pytest.raises(media_disclosure.CardUnreadable):
+        media_disclosure.read_card(UID, 'visible', row, owner=True)
+
+
 @pytest.mark.parametrize(
     'case', ['deleted', 'instant_span', 'instant_claim', 'merged_and_erased', 'row_gone', 'unreadable']
 )
@@ -374,6 +417,9 @@ def test_a_cut_card_has_the_latest_revision_behind_it(store, card):
     store.tombstones.add('next')
     store.written['next'] = _seconds(80)
     assert read(updated_at=_seconds(50))['updated_at'] == _seconds(80)
+    # The read of a page does not learn when a marker was written, so it says nothing about the revision.
+    page = media_disclosure.visible_cards(UID, [{**row, 'updated_at': _seconds(50)}], owner=True)
+    assert page[0]['transcript_segments'] == read()['transcript_segments'] and 'updated_at' not in page[0]
 
 
 def test_a_cut_card_keeps_what_its_owner_set(card):
@@ -403,6 +449,8 @@ def test_a_merged_recording_gives_the_revision_of_the_one_that_absorbed_it(store
     store.written.update(source=_seconds(90), target=_seconds(60))
     row = dict(card, transcript_segments=LINES, updated_at=_seconds(50))
     assert media_disclosure.project_card(UID, 'visible', row, owner=True)['updated_at'] == _seconds(60)
+    store.tombstones.add('source')  # deleted by itself: nothing says any more what the target took from it
+    assert media_disclosure.project_card(UID, 'visible', row, owner=True) is None
 
 
 def test_an_untouched_card_keeps_its_own_revision(store, card):

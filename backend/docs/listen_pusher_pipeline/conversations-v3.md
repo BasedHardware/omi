@@ -9,6 +9,7 @@ A commit reads the deletion marker of every recording that joins a conversation.
 `conversation_reconcile_snapshot_reuse` lets the first `lean_builder_pass` load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
 
 Exports omit deleted spans, require claims for pending sources and set `export_complete: false` for unknown bounds. [Rules](changes/2026-12-23-interval-disclosure.md).
+Installed apps read only what an owner kept of a recording. [Rules](changes/2026-12-24-app-reads-deleted-pieces.md).
 A card's delete mark commits with `deleted_spans` on its recordings, or with `send_blocked_spans` while its erasure waits. [Rules](changes/2026-12-24-card-delete-one-commit.md).
 
 ## Correcting an early title from the first notes
@@ -329,3 +330,5 @@ answers 409 `locked`; ordinary background reconcile acknowledges `busy` with HTT
 `CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` defaults to on; off restores the generic 500 path. Synchronous mobile
 processing uses typed 503 + `Retry-After` while the switch is on. See the [provider retry change
 note](./changes/2026-11-23-v3-outline-retryable-503.md).
+
+Change notes: [longest unit first and two shadows](changes/2026-12-23-longest-unit-first-and-two-shadows.md), [tail bleed, capture hold, notes language](changes/2026-12-23-v3-tail-bleed-capture-hold-notes-language.md).

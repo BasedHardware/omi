@@ -151,6 +151,7 @@ async def test_pl487_deadline_boundary_requeues_once_without_releasing_custody(h
         'state': 'record_pending',
         'available_at': deadline + 1,
         'dead_letter_reason': None,
+        'record_refusal_code': None,
         'record_dead_letter_at': None,
         'record_dead_letter_deadline_at': None,
     }
@@ -197,6 +198,7 @@ async def test_admission_refusal_counts_with_aged_barriers_until_requeued(h, mon
         'available_at': T0 + 1,
         'merge_pending': False,
         'dead_letter_reason': None,
+        'record_refusal_code': None,
         'record_dead_letter_at': None,
         'record_dead_letter_deadline_at': None,
     }
