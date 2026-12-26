@@ -366,6 +366,19 @@ def test_after_a_sign_in_on_an_old_server_omi_acts_as_nobody_until_the_next_one(
     assert users_db.get_task_integration(UID, app)['access_token'] == 'new-access'
 
 
+def test_a_read_answers_while_the_account_is_being_deleted(store):
+    users_db.set_task_integration(UID, 'asana', dict(SIGN_IN))
+    _old_server_stores(store, 'asana', access_token='somebody', refresh_token='else')
+    row = store.collection('users').document(UID).collection('task_integrations').document('asana')
+    before = row.get().to_dict()
+    store.collection('account_deletions').document(UID).set({'wipe_status': 'pending_deletion'})
+
+    for read in (users_db.get_task_integration(UID, 'asana'), users_db.get_task_integrations(UID)['asana']):
+        assert read['connected'] is False
+        assert not {'access_token', 'refresh_token', 'connection_id'} & set(read)
+    assert row.get().to_dict() == before
+
+
 def test_a_connection_without_marks_works_as_before(store):
     ref = store.collection('users').document(UID).collection('task_integrations').document('asana')
     ref.set(dict(SIGN_IN))
