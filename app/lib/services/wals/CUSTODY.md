@@ -836,7 +836,10 @@ names it is listed, played, exported, polled or uploaded, and nothing erases the
 a deleted account. The names are in `Documents/waiting_audio.txt` (`WalWaitingAudio`), without an account, only ever
 appended (`WaitingAudioFile`), so it outlives the index and the settings. A name is on disk before its row may go, also
 in `WalFileManager.clearAll`; if it cannot be written the row stays. While the list cannot
-be read every file waits and the index does not load: nothing is sent or erased. `_walAdmittedAtLoad` asks the list at load, when recovery adds a row
+be read every file waits, ordinary ones too: nothing is listed, sent or erased, and at a start the index does not load.
+A pull, a return to the app, an index save (so every upload pass) or an export reads it again; the first good read lists and
+uploads the ordinary files again. A pull ends within `recordingsReadable`'s limit and says it could not refresh.
+`_walAdmittedAtLoad` asks the list at load, when recovery adds a row
 and again right before every upload; retention, orphan reclaim, export and the account purge ask it before they touch
 a file. Merging rows of one file in SQLite keeps the unproven one, which also stays resident instead of cold. An older
 app version ignores the list. Guard: `test/services/wals/recovered_rows_wait_test.dart`.

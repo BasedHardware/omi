@@ -779,10 +779,14 @@ class WalFileManager {
     ]);
   }
 
+  @visibleForTesting
+  static int unprovenReadsForTesting = 0;
+
   /// Files of cold rows that wait for a proven owner. The load that set the boundary did not return those rows.
   static Future<List<String>> coldFilesWithoutProvenOwner() async {
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return const [];
+    unprovenReadsForTesting++;
     return _sqliteIsolate<List<String>>(WalSqliteOp.unprovenFiles, path, [before]);
   }
 

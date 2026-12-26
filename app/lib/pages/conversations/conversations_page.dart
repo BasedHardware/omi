@@ -635,18 +635,23 @@ class _ConversationsPageState extends State<ConversationsPage>
   Future<void> _onRefresh() async {
     HapticFeedback.mediumImpact();
     final convoProvider = context.read<ConversationProvider>();
+    final phoneRecordings = context.read<LocalRecordingsProvider>();
     _lastLoadMoreRequestKey = null;
     unawaited(_v3?.refresh());
     unawaited(_pendingWork.refresh());
     Provider.of<CaptureProvider>(context, listen: false).refreshInProgressConversations();
     await Future.wait([
       convoProvider.getInitialConversations(),
-      Provider.of<LocalRecordingsProvider>(context, listen: false).refresh(),
+      phoneRecordings.refresh(),
       // Review's prompt hides when caught up; a pull is how a hidden one comes back.
       if (Provider.of<ReviewProvider?>(context, listen: false) case final review?
           when review.availability != ReviewAvailability.off)
         review.load(),
     ]);
+    if (mounted && phoneRecordings.unavailable) {
+      OmiFeedback.error(context, context.l10n.couldNotRefreshConversations,
+          actionLabel: context.l10n.tryAgain, onAction: () => unawaited(_onRefresh()));
+    }
   }
 
   /// One day's skeleton. Without [showHeader] it continues a day already headed above it.

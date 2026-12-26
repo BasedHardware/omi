@@ -43,6 +43,10 @@ class LocalRecordingsProvider extends ChangeNotifier {
   int _generation = 0;
   bool _isLoading = false;
   bool get isLoading => _isLoading;
+  bool _unavailable = false;
+
+  /// This phone's recordings cannot be read right now, so [recordings] can lack some.
+  bool get unavailable => _unavailable;
   List<LocalRecording> _recordings = [];
   List<LocalRecording> get recordings => _recordings;
   bool _hasOwnerUnknownAudio = false;
@@ -128,13 +132,18 @@ class LocalRecordingsProvider extends ChangeNotifier {
     final session = _ledger.sessionGeneration;
     final uid = SharedPreferencesUtil().uid;
     _isLoading = true;
+    var readable = false;
     try {
-      await _ledger.intakeNativeRecordings();
+      readable = await _ledger.recordingsReadable();
+      if (readable) await _ledger.intakeNativeRecordings();
     } catch (e) {
       Logger.error('LocalRecordings: refresh deferred: $e');
     } finally {
       if (session == _ledger.sessionGeneration && uid == SharedPreferencesUtil().uid) {
         await _readLedger();
+        _unavailable = !readable && !_ledger.recordingsListed;
+        // A start that only took longer than the pull waited still ends the notice.
+        if (_unavailable) unawaited(_ledger.walReady.then((_) => _disposed ? null : _readLedger()));
         _isLoading = false;
         if (!_disposed) notifyListeners();
       }
@@ -171,6 +180,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
       ..clear()
       ..addAll(rows);
     _recordings = recordings;
+    if (_ledger.recordingsListed) _unavailable = false;
     notifyListeners();
   }
 
@@ -296,8 +306,10 @@ class LocalRecordingsProvider extends ChangeNotifier {
         uid != SharedPreferencesUtil().uid) {
       return;
     }
-    if (_hasOwnerUnknownAudio == available) return;
+    final unavailable = _unavailable || _ledger.waitingAudioUnreadable;
+    if (_hasOwnerUnknownAudio == available && _unavailable == unavailable) return;
     _hasOwnerUnknownAudio = available;
+    _unavailable = unavailable;
     notifyListeners();
   }
 
@@ -349,7 +361,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
   void clearUserData() {
     _generation++;
     _exportAvailabilityGeneration++;
-    _hasOwnerUnknownAudio = false;
+    _hasOwnerUnknownAudio = _unavailable = false;
     _refreshInFlight = null;
     _isLoading = false;
     _rows.clear();

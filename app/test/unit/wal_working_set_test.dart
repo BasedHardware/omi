@@ -382,20 +382,27 @@ void main() {
       expect(sync.testWals.where((w) => w.filePath == cold.filePath).single.status, WalStatus.synced);
     });
 
-    test('native intake never takes a file another account holds in cold history (F1)', () async {
-      const name = 'audio_omibatchphone_opus_16000_1_fs320_$_t0.bin';
-      await seed([_row(0, file: name), for (var i = 1; i < 30; i++) _row(i)]);
-      SharedPreferencesUtil().uid = 'owner-b';
-      final sync = await startLedger();
-      expect(sync.nativeWalForFileName(name), isNull, reason: 'cold at boot');
-      // Only now: the launch scans too and would read the row in.
-      File('${dir.path}/$name').writeAsBytesSync([1, 0, 0, 0, 5]);
+    for (final early in [true, false]) {
+      test('native intake never takes a file another account holds in cold history (F1), there at launch: $early',
+          () async {
+        const name = 'audio_omibatchphone_opus_16000_1_fs320_$_t0.bin';
+        await seed([_row(0, file: name), for (var i = 1; i < 30; i++) _row(i)]);
+        void create() => File('${dir.path}/$name').writeAsBytesSync([1, 0, 0, 0, 5]);
+        if (early) create();
+        SharedPreferencesUtil().uid = 'owner-b';
+        final sync = await startLedger();
+        if (!early) {
+          // The launch scans too and would have read the row in.
+          expect(sync.nativeWalForFileName(name), isNull, reason: 'cold at boot');
+          create();
+        }
 
-      await NativeRecordingIntake(sync).scan();
-      expect(store((s) => s.byFilePath(name)).map((r) => r['owner_uid']), [_owner], reason: 'never a B row');
-      expect(sync.testWals.where((w) => w.filePath == name), isEmpty, reason: 'nothing B could upload');
-      expect(File('${dir.path}/$name').existsSync(), isTrue);
-    });
+        await NativeRecordingIntake(sync).scan();
+        expect(store((s) => s.byFilePath(name)).map((r) => r['owner_uid']), [_owner], reason: 'never a B row');
+        expect(sync.testWals.where((w) => w.filePath == name), isEmpty, reason: 'nothing B could upload');
+        expect(File('${dir.path}/$name').existsSync(), isTrue);
+      });
+    }
 
     test('native intake never takes a file A\'s cold row names by an old container path (R12 #5)', () async {
       const name = 'audio_omibatchphoneauto_opus_fs320_16000_1_fs320_$_t0.bin';

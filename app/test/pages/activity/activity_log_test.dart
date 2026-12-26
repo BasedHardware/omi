@@ -12,11 +12,13 @@ import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/activity/change_batches.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 
@@ -28,6 +30,33 @@ PendingWorkStore _noWork() => PendingWorkStore(
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
       loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
     );
+
+/// Recordings on the phone that a refresh lists once they are [readable].
+class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
+  @override
+  bool unavailable = false;
+  bool readable = false;
+  int refreshes = 0;
+
+  @override
+  final List<LocalRecording> recordings = const [];
+
+  @override
+  bool get hasOwnerUnknownAudio => false;
+
+  @override
+  Future<void> refresh() async {
+    refreshes++;
+    unavailable = !readable;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> refreshExportAvailability() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 Widget _app(Widget home) => MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -276,6 +305,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text("Couldn't load all of your activity"), findsOneWidget);
       expect(find.text('PROCESSING HISTORY'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('recordings on the phone that cannot be read say so until they can', (tester) async {
+      final recordings = _Recordings()..unavailable = true;
+      await tester.pumpWidget(ChangeNotifierProvider<LocalRecordingsProvider>.value(
+        value: recordings,
+        child: _app(page()),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text("Couldn't load all of your activity"), findsOneWidget);
+      final before = recordings.refreshes;
+      recordings.readable = true;
+      await tester.tap(find.byKey(const ValueKey('search_partial_retry')));
+      await tester.pumpAndSettle();
+      expect(recordings.refreshes, before + 1);
+      expect(find.text("Couldn't load all of your activity"), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 

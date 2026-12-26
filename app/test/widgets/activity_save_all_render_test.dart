@@ -34,6 +34,9 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   bool hasOwnerUnknownAudio = false;
 
   @override
+  bool get unavailable => false;
+
+  @override
   Future<void> refresh() async {}
 
   @override

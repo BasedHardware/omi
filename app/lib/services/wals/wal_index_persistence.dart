@@ -11,6 +11,7 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
       await _initializeWals();
       if (_initialIndexAdmissionPending) return false;
     }
+    if (_waitingAudioUnreadable) await _retryWaitingAudio();
     if (!_isCurrent(generation)) return false;
     // A save joins all earlier disk writes. After a failure the next caller
     // retries dirty identities; no caller can claim durable before rename.

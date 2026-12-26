@@ -14,6 +14,7 @@ import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/orphan_audio_export.dart';
+import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -540,6 +541,143 @@ void main() {
       expect(await audio(1000).exists(), isFalse, reason: 'the deletion is finished now');
     });
 
+    for (final trigger in ['refresh', 'resume', 'save', 'upload', 'export']) {
+      test('$store: a list that fails once after the start hides and stops nothing for good ($trigger)', () async {
+        await seed([
+          row(0, {'hold_for_user': true}),
+          row(1000),
+          recoveredBy621(2000, held: true),
+          recoveredBy621(3000),
+        ], sqlite);
+        final phone = await launch();
+        final view = LocalRecordingsProvider(ledger: phone, initialize: false);
+        addTearDown(view.dispose);
+        Set<String> shown() => {for (final recording in view.recordings) recording.fileName};
+        await view.refresh();
+        expect([
+          shown(),
+          view.unavailable
+        ], [
+          {name(0)},
+          false
+        ], reason: 'an ordinary held recording is listed');
+
+        // The list is there and cannot be opened.
+        final list = await waitingList().rename('${dir.path}/aside');
+        final wall = await Directory(waitingList().path).create();
+        await view.refreshExportAvailability();
+        expect(view.unavailable, isTrue);
+        online = true;
+        await phone.syncAll();
+        await phone.rehydrateForCurrentUser(); // As every scan for new recordings does.
+        await view.refresh();
+        expect([shown(), view.unavailable, view.isLoading], [<String>{}, true, false]);
+        expect(sent, isEmpty);
+
+        await wall.delete();
+        await list.rename(waitingList().path);
+        switch (trigger) {
+          case 'refresh':
+            await view.refresh();
+          case 'resume':
+            phone.didChangeAppLifecycleState(AppLifecycleState.paused);
+            phone.didChangeAppLifecycleState(AppLifecycleState.resumed);
+          case 'save':
+            await phone.persistRetryMetadata(phone.testForeignWals.firstWhere((wal) => wal.fileBasename == name(1000)));
+          case 'upload':
+            await phone.syncAll();
+          case 'export':
+            await view.refreshExportAvailability();
+        }
+        for (var tries = 0; trigger == 'resume' && phone.waitingAudioUnreadable && tries < 100; tries++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(phone.waitingAudioUnreadable, isFalse, reason: 'before anything else can read it');
+        await phone.syncAll();
+        await view.refresh();
+        expect([
+          shown(),
+          view.unavailable
+        ], [
+          {name(0)},
+          false
+        ]);
+        expect(sent, [name(1000)]);
+        for (final second in [0, 1000, 2000, 3000]) {
+          expect(await audio(second).exists(), isTrue);
+        }
+      });
+    }
+
+    for (final sorted in [true, false]) {
+      test('$store: the first good read shows and wakes by itself (rows sorted away: $sorted)', () async {
+        await seed([
+          row(0, {'hold_for_user': true}),
+          row(1000),
+          recoveredBy621(2000),
+        ], sqlite);
+        final phone = await launch();
+        final view = LocalRecordingsProvider(ledger: phone);
+        addTearDown(view.dispose);
+        await view.refresh();
+        final list = await waitingList().rename('${dir.path}/aside');
+        final wall = await Directory(waitingList().path).create();
+        await view.refreshExportAvailability();
+        if (sorted) await phone.rehydrateForCurrentUser();
+        await view.refresh();
+        expect([view.recordings.length, view.unavailable], [sorted ? 0 : 1, true]);
+        await wall.delete();
+        await list.rename(waitingList().path);
+
+        final uploads = <Set<String>>[];
+        RecordingTransferCoordinator.instance.configure(
+          reconcile: () async {},
+          discover: () async {},
+          refreshPending: () async {},
+          drain: () async {
+            uploads.add(files(await phone.getMissingWals()));
+            return const RecordingTransferDrainResult.skipped();
+          },
+          autoUploadEnabled: () => true,
+          connectivityChanges: const Stream.empty(),
+          initiallyConnected: true,
+        );
+        await phone.persistRetryMetadata(
+            [...phone.testWals, ...phone.testForeignWals].firstWhere((wal) => wal.fileBasename == name(1000)));
+        // A wake queued before the good read may run a pass of its own first.
+        for (var tries = 0; (view.unavailable || uploads.isEmpty || uploads.last.isEmpty) && tries < 100; tries++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(view.unavailable, isFalse);
+        expect(view.recordings.map((recording) => recording.fileName), [name(0)]);
+        expect(uploads.last, {name(0), name(1000)});
+      });
+    }
+
+    test('$store: after a failed read at the start each pull tries again and ends', () async {
+      await seed([
+        row(0, {'hold_for_user': true}),
+        row(1000),
+        recoveredBy621(2000, held: true),
+      ], sqlite);
+      final wall = await Directory(waitingList().path).create();
+      final phone = await launch(null, false);
+      final view = LocalRecordingsProvider(ledger: phone, initialize: false);
+      addTearDown(view.dispose);
+      for (var pull = 0; pull < 2; pull++) {
+        await view.refresh().timeout(const Duration(seconds: 5));
+        expect([view.recordings.length, view.unavailable, view.isLoading], [0, true, false]);
+      }
+      await wall.delete();
+      await view.refresh().timeout(const Duration(seconds: 5));
+      expect((view.unavailable, view.isLoading), (false, false));
+      expect(view.recordings.map((recording) => recording.fileName), [name(0)]);
+      online = true;
+      await syncAll(phone);
+      expect(sent, [name(1000)]);
+      expect(waitingNames(), {name(2000)});
+    });
+
     test('$store: a cut-off or damaged line spoils no other name', () async {
       await seed([
         row(0),
@@ -617,6 +755,19 @@ void main() {
     });
   }
 
+  test('a start that fails for another reason ends the wait at once', () async {
+    final phone = LocalWalSyncImpl(CustodyListener(), loadWals: () async => throw const FileSystemException('index'));
+    addTearDown(phone.stop);
+    phone.start();
+    expect(
+        await phone.recordingsReadable(limit: const Duration(minutes: 1)).timeout(const Duration(seconds: 5)), isFalse);
+  });
+
+  test('a start that never answers ends the wait too', () async {
+    final phone = LocalWalSyncImpl(CustodyListener());
+    expect(await phone.recordingsReadable(limit: const Duration(milliseconds: 50)), isFalse);
+  });
+
   test('history that stays in SQLite hides the file too', () async {
     addTearDown(() => WalFileManager.warmTerminalRows = walWarmTerminalRows);
     WalFileManager.warmTerminalRows = 1;
@@ -633,7 +784,9 @@ void main() {
     final db = sqlite3.open('${dir.path}/wal_index.sqlite');
     db.execute('UPDATE wals SET resident = 0');
     db.dispose();
+    WalFileManager.unprovenReadsForTesting = 0;
     var phone = await launch();
+    expect(WalFileManager.unprovenReadsForTesting, 1, reason: 'history is read through once');
     expect(phone.testForeignWals, isEmpty, reason: 'its row is not in memory');
     expect(waitingNames(), {name(0)});
     expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});

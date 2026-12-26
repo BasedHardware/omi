@@ -199,15 +199,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   void _runNativeIntake() {
     unawaited(
-      intakeNativeRecordings().then((_) async {
-        await RecordingTransferCoordinator.instance.wake(
-          WakeTrigger.cooldownElapsed,
-        );
-      }).catchError((e) {
+      intakeNativeRecordings().then((_) => _wakeUploads()).catchError((e) {
         Logger.debug('Native recording intake deferred: $e');
       }),
     );
   }
+
+  Future<void> _wakeUploads() => RecordingTransferCoordinator.instance.wake(WakeTrigger.cooldownElapsed);
 
   final _indexInventory = WalIndexInventory();
   _PhoneReviewIndex? _phoneReviewIndex;
@@ -1224,6 +1222,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       if (_initialIndexAdmissionPending && !_headlessIndexLoad) {
         unawaited(_logTickFailure('resume index admission', _retryAdmissionOnResume()));
       }
+      unawaited(_retryWaitingAudio());
       invalidateOnDeviceOverflowIntake(this);
       _runNativeIntake();
       _maybeRecoverOrphanAudio();

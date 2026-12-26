@@ -12,15 +12,53 @@ extension WalWaitingAudio on LocalWalSyncImpl {
       wal.ownerUnproven ||
       (_waitingAudio.isNotEmpty || _waitingAudioUnreadable) && !wal.playbackCopy && audioWaits(wal.fileBasename);
 
-  /// Throws when the list cannot be read: nobody can then tell which audio waits.
+  /// Throws when the list cannot be read: nobody can then tell which audio waits. The first good read after that lists
+  /// and uploads the other audio again.
   Future<void> loadWaitingAudio() async {
     try {
       _waitingAudio.addAll((await WaitingAudioFile.read()).map(walStoredFileKey));
-      _waitingAudioUnreadable = false;
     } catch (_) {
       _waitingAudioUnreadable = true;
       rethrow;
     }
+    if (!_waitingAudioUnreadable) return;
+    _waitingAudioUnreadable = false;
+    if (_initialIndexAdmissionPending) return; // The start goes on by itself.
+    await _saveWaitingAudio();
+    await _logTickFailure('waiting audio', _reconcileAndPersistCurrentOwner());
+    heldRevision.value++;
+    unawaited(_wakeUploads());
+  }
+
+  /// After a failed read only: tries again. While that fails too, every file goes on waiting.
+  Future<void> _retryWaitingAudio() async {
+    if (!_waitingAudioUnreadable || _initialIndexAdmissionPending) return;
+    try {
+      await loadWaitingAudio();
+    } catch (error) {
+      Logger.debug('Waiting audio not read: ${error.runtimeType}');
+    }
+  }
+
+  bool get waitingAudioUnreadable => _waitingAudioUnreadable;
+
+  /// Whether this phone's recordings are listed. False while a file it needs cannot be read.
+  bool get recordingsListed => fleetInventoryReady && !_waitingAudioUnreadable;
+
+  /// [recordingsListed] after one more try of a failed read, within [limit].
+  Future<bool> recordingsReadable({Duration limit = const Duration(seconds: 10)}) async {
+    if (!recordingsListed) await _retryRecordingsRead().timeout(limit, onTimeout: () {});
+    return recordingsListed;
+  }
+
+  Future<void> _retryRecordingsRead() async {
+    if (_initialIndexAdmissionPending && !_headlessIndexLoad && (_flushingTimer?.isActive ?? false)) {
+      await _initializationInFlight; // It can have failed just before the file became readable.
+      if (_initialIndexAdmissionPending) await _initializeWals();
+      if (_initialIndexAdmissionPending) return;
+    }
+    await _retryWaitingAudio();
+    if (!_waitingAudioUnreadable) await walReady;
   }
 
   void _noteWaitingAudio(Iterable<Wal> rows) => _noteWaitingNames([
