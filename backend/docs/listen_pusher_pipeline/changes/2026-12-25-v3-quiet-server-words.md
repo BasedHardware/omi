@@ -46,6 +46,7 @@ waited in the queue, or was parked until its owner had allowance again. Uploads 
 
 Not covered, so ordinary:
 
+- Desktop uploads into an existing server recording, also held ones. Their card may still be announced.
 - Pendant journal audio that waits before the journal worker hands it over. Nothing on it says when the server had the
   last of it. Once handed over, it counts like any other upload.
 - Conversations outside v3. The quiet mark is written by the v3 builder only.
