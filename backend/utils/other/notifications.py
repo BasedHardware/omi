@@ -874,16 +874,17 @@ def _deliver_current_day_summary(uid, date_str: str, summary_data: dict, tokens)
     if tokens:
         from utils.conversations import transcript_delivery
 
+        versions = {}
         delivered = send_notification_result(
             uid,
             daily_summary_title,
             summary_body,
             NotificationMessage.get_message_as_dict(ai_message),
             tokens=tokens,
-            before_send=PerAttempt(lambda: transcript_delivery.summary_allowed(uid, summary_data)),
+            before_send=PerAttempt(lambda: transcript_delivery.summary_allowed(uid, summary_data, versions)),
         )
         if delivered == 0:
-            raise RuntimeError('daily summary push delivered to no devices')
+            raise DailySummaryDeliveryError('daily summary push delivered to no devices')
     else:
         logger.info(f"Skipping daily summary push for uid={uid}: no FCM tokens")
 

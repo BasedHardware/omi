@@ -158,7 +158,7 @@ sys.modules["database.mem_db"].set_proactive_noti_sent_at = MagicMock()
 sys.modules["database.redis_db"].get_generic_cache = MagicMock(return_value=None)
 sys.modules["database.redis_db"].set_generic_cache = MagicMock()
 sys.modules["database.redis_db"].delete_app_cache_by_id = MagicMock()
-sys.modules["database.redis_db"].is_app_delivery_settled = MagicMock(return_value=False)
+sys.modules["database.redis_db"].app_delivery_receipt = MagicMock(return_value=False)
 sys.modules["database.redis_db"].mark_app_delivery_settled = MagicMock()
 sys.modules["database.redis_db"].r = MagicMock()
 sys.modules["database.redis_db"].get_proactive_noti_sent_at = MagicMock(return_value=None)
@@ -384,19 +384,14 @@ class TestDurableExternalIntegrationFanout:
             )
 
         if status == 200:
-            with pytest.raises(RuntimeError, match='visibility_unavailable'):
-                await deliver()
-            settle.assert_not_called()
-            store.assert_not_called()
-            response.json.side_effect = None
-            response.json.return_value = {'message': 'synthetic reply'}
             assert await deliver() == ['stored']
             store.assert_called_once()
+            settle.assert_called_once_with('delivery', app.id)
         else:
             assert await deliver() is None
-            client.post.assert_awaited_once()
+            settle.assert_called_once_with('delivery', app.id, rejected=True)
+        client.post.assert_awaited_once()
         assert failures == [status == 200]
-        settle.assert_called_once_with('delivery', app.id)
         notify.assert_not_called()
 
     @pytest.mark.asyncio
@@ -660,9 +655,9 @@ class TestRetryReachesOnlyUnansweredApps:
         ) as add_message, patch.object(
             app_integrations, 'safe_request_target', side_effect=lambda url: (url, {'headers': {}, 'extensions': {}})
         ), patch.object(
-            redis_db, 'mark_app_delivery_settled', side_effect=lambda *key: settled.add(key)
+            redis_db, 'mark_app_delivery_settled', side_effect=lambda *key, **kw: settled.add(key)
         ), patch.object(
-            redis_db, 'is_app_delivery_settled', side_effect=lambda *key: key in settled
+            redis_db, 'app_delivery_receipt', side_effect=lambda *key: key in settled
         ):
 
             async def deliver(key):
@@ -685,14 +680,13 @@ class TestRetryReachesOnlyUnansweredApps:
             await deliver('fanout-2')
             assert sorted(calls) == ['down', 'refused', 'saved']
 
-            # Its words could not be stored: the app is not settled, and the retry stores them.
+            # Retry only local storage with the same delivery key.
             calls.clear()
             add_message.reset_mock()
             add_message.side_effect = [ConnectionError('sample'), 'message']
-            with pytest.raises(RuntimeError):
-                await deliver('fanout-3')
             assert await deliver('fanout-3') == ['message']
-            assert calls.count('saved') == 2
+            await deliver('fanout-3')
+            assert calls.count('saved') == 1
             assert calls.count('refused') == calls.count('down') == 1
             assert [call.kwargs['delivery_key'] for call in add_message.call_args_list] == ['fanout-3', 'fanout-3']
 

@@ -46,7 +46,9 @@ class Reference:
             assert 'transcript_segments' not in field_paths
             assert 'external_data.from_segments_client_session_id' in field_paths
             assert not set(data or {}) - {field.split('.')[0] for field in field_paths}
-        return SimpleNamespace(exists=data is not None, to_dict=lambda: data)
+        return SimpleNamespace(
+            exists=data is not None, to_dict=lambda: data, update_time=getattr(self.rows, 'revision', None)
+        )
 
 
 @pytest.fixture
@@ -280,7 +282,9 @@ def test_backing_sources_for_created_and_summary(rows, lineage, block):
             }[block]
         )
     assert source.allowed('owner', 'card') is (block == 'none')
-    assert source.summary_allowed('owner', {'conversation_refs': [{'id': 'card'}]}) is (block == 'none')
+    summary = {'id': 'day', 'conversation_refs': [{'id': 'card'}]}
+    rows[OWNER + '/daily_summaries/day'] = summary
+    assert source.summary_allowed('owner', summary) is (block == 'none')
 
 
 @pytest.mark.parametrize(
@@ -341,5 +345,47 @@ def test_folded_source_only_valid_for_its_own_survivor(rows):
     rows[donor]['sync_merged_into'] = 'different'
     assert not source.allowed('owner', 'card')
     rows[donor]['sync_merged_into'] = 'card'
+    rows[OWNER + '/deleted_conversations/donor'] = {}
+    assert not source.allowed('owner', 'card')
+
+
+def test_source_version_is_scoped_to_one_attempt_series(rows):
+    from datetime import datetime, timezone, timedelta
+
+    rows.revision = datetime.now(timezone.utc)
+    versions = {}
+    assert source.allowed('owner', 'card', versions=versions)
+    assert source.allowed('owner', 'card', versions=versions)
+    rows.revision += timedelta(microseconds=1)
+    assert not source.allowed('owner', 'card', versions=versions)
+    assert source.allowed('owner', 'card', versions={})
+    rows[CARD]['owner_uid'] = 'other'
+    assert not source.allowed('owner', 'card')
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {},
+        {'kind': 'other'},
+        {'uid': 'other'},
+        {'merge_target_id': 'other'},
+        {'conversation_ids': ['other']},
+        {'status': 'failed'},
+    ],
+)
+def test_bound_merge_job(rows, change):
+    rows[CARD].update(
+        merge_target_job_id='job', external_data={'merge_metadata': {'source_conversation_ids': ['donor']}}
+    )
+    rows['conversation_finalization_jobs/job'] = {
+        'kind': 'conversation_merge',
+        'status': 'completed',
+        'uid': 'owner',
+        'merge_target_id': 'card',
+        'conversation_ids': ['donor'],
+        **change,
+    }
+    assert source.allowed('owner', 'card') is (not change)
     rows[OWNER + '/deleted_conversations/donor'] = {}
     assert not source.allowed('owner', 'card')

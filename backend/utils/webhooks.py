@@ -62,12 +62,13 @@ class _SourceRemoved(RuntimeError):
     pass
 
 
-def _check_webhook_source(uid, conversation_id, summary):
+def _check_webhook_source(uid, conversation_id, summary, versions=None):
     if conversation_id is not None and (
-        deleted_ids(uid, [conversation_id]) or not transcript_delivery.allowed(uid, conversation_id)
+        deleted_ids(uid, [conversation_id])
+        or not transcript_delivery.allowed(uid, conversation_id, None, False, False, None, versions)
     ):
         raise _SourceRemoved()
-    if summary is not None and not transcript_delivery.summary_allowed(uid, summary):
+    if summary is not None and not transcript_delivery.summary_allowed(uid, summary, versions):
         raise _SourceRemoved()
 
 
@@ -213,9 +214,11 @@ async def _post_dev_webhook(
     if webhook_name == 'day_summary_webhook':
         summary = (request_kwargs.get('json') or {}).get('summary_json') or {}
 
+    versions = {}
+
     async def check_source():
         if conversation_id is not None or summary is not None:
-            await run_blocking(db_executor, _check_webhook_source, dlq_uid, conversation_id, summary)
+            await run_blocking(db_executor, _check_webhook_source, dlq_uid, conversation_id, summary, versions)
 
     client = get_pinned_delivery_client()
     attempts = len(retry_delays) + 1
@@ -226,7 +229,15 @@ async def _post_dev_webhook(
     async def check_attempt():
         if webhook_name == 'realtime_transcript_webhook':
             if not await run_blocking(
-                db_executor, transcript_delivery.allowed, dlq_uid, conversation_id, upload_session, False, True
+                db_executor,
+                transcript_delivery.allowed,
+                dlq_uid,
+                conversation_id,
+                upload_session,
+                False,
+                True,
+                request_kwargs['json']['segments'],
+                versions,
             ):
                 raise _SourceRemoved()
             return
@@ -563,7 +574,7 @@ async def realtime_transcript_webhook(
     session_id: str | None = None,
     client_kind: ClientKind = 'unknown',
 ):
-    check_recording = partial(transcript_delivery.allowed, uid, conversation_id, session_id, False, True)
+    check_recording = partial(transcript_delivery.allowed, uid, conversation_id, session_id, False, True, segments)
     logger.debug(f"realtime_transcript_webhook {uid}")
     toggled = await run_blocking(db_executor, user_webhook_status_db, uid, WebhookType.realtime_transcript)
 

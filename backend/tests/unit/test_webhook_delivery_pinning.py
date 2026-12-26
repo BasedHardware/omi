@@ -422,7 +422,7 @@ async def test_hidden_conversation_is_not_delivered_even_without_a_marker(delive
     check = MagicMock(return_value=False)
     monkeypatch.setattr(webhooks.transcript_delivery, 'allowed', check)
     await webhooks.conversation_created_webhook('owner', MagicMock(id='card', is_locked=False))
-    check.assert_called_once_with('owner', 'card')
+    check.assert_called_once_with('owner', 'card', None, False, False, None, {})
     client.post.assert_not_awaited()
     webhooks.enqueue_dev_webhook_dlq.assert_not_called()
     webhooks.record_dev_webhook_failure.assert_not_called()

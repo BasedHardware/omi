@@ -217,6 +217,18 @@ def _placed(line: Any, start: Any) -> _Window | None:
     return left, right
 
 
+def overlaps_claim(claim, row, segments):
+    """An unplaced line can belong to any of the recording's intervals."""
+    origin = pairing.utc_datetime(row.get('started_at'))
+    if not origin or not segments:
+        return True
+    for segment in segments:
+        span = _placed(segment, origin)
+        if not span or span[0] == span[1] or _touches(claim, *span):
+            return True
+    return False
+
+
 def _reaching(row: dict[str, Any], windows: list[_Window]) -> tuple[list[_Window], bool]:
     """The windows that reach this card, and whether one reaches a line of it or it has no lines.
 

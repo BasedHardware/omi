@@ -1,5 +1,7 @@
 """Read the current owner and source metadata for one conversation delivery attempt."""
 
+from datetime import datetime
+from functools import partial
 import logging
 import time
 
@@ -65,6 +67,12 @@ _SOURCE_FIELDS = [
     'device_key',
     'capture_device_key',
     'owner_uid',
+    'early_recording_opened',
+    'has_user_transcript_corrections',
+    'sync_content_revision',
+    'transcript_revision',
+    'merge_target_job_id',
+    'merge_cleaned_source_ids',
 ]
 
 
@@ -98,20 +106,34 @@ def _valid(key):
     return isinstance(key, str) and names_a_document(key)
 
 
-def _source_state(transaction, client, uid, ids, session_id, realtime, rows):
+def _source_state(transaction, client, uid, ids, session_id, realtime, rows, *, segments=None, summary=None):
     state = _owner_state(transaction, client, uid)
     if state != 'allowed':
         return state
     owner = client.collection('users').document(uid)
+    if summary is not None:
+        ref = owner.collection('daily_summaries').document(summary['id'])
+        current = ref.get(transaction=transaction)
+        if not current.exists:
+            return 'no_row'
+        stored = current.to_dict() or {}
+        if any(stored.get(key) != value for key, value in summary.items() if key != 'id'):
+            return 'hidden'
+        if stored.get('regenerated_at') != summary.get('regenerated_at'):
+            return 'hidden'
     for key in ids:
-        state = _inspect(transaction, owner, uid, key, session_id, realtime, rows, set())
+        state = _inspect(transaction, client, owner, uid, key, session_id, realtime, rows, set(), segments=segments)
         if state != 'allowed':
             return state
     # Read the pairing metadata once, and only for older captures without a trusted clock.
     anchors = {}
     account = None
     for row in rows.values():
-        if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end'):
+        if (
+            row.get('capture_time_trust') != 'untrusted'
+            or row.get('manual_end')
+            or pre_pairing_quarantine.is_opened(row)
+        ):
             continue
         if account is None:
             account = owner.get(
@@ -127,7 +149,48 @@ def _source_state(transaction, client, uid, ids, session_id, realtime, rows):
     return 'allowed'
 
 
-def _inspect(transaction, owner, uid, conversation_id, session_id, realtime, rows, ancestors, *, backing=False):
+def _cleaned_sources(transaction, client, uid, target, row):
+    # Prior durable merges already have a job binding both ends. Never infer cleanup from absence.
+    receipt = row.get('merge_cleaned_source_ids')
+    cleaned = set(receipt) if isinstance(receipt, list) and all(map(_valid, receipt)) else set()
+    job_id = row.get('merge_target_job_id')
+    if _valid(job_id):
+        job = (
+            client.collection('conversation_finalization_jobs')
+            .document(job_id)
+            .get(
+                transaction=transaction,
+                field_paths=['kind', 'uid', 'merge_target_id', 'status', 'phase', 'conversation_ids'],
+            )
+            .to_dict()
+            or {}
+        )
+        ids = job.get('conversation_ids')
+        if (
+            job.get('kind') == 'conversation_merge'
+            and job.get('uid') == uid
+            and job.get('merge_target_id') == target
+            and isinstance(ids, list)
+            and (job.get('status') == 'completed' or job.get('phase') == 'source_cleanup')
+        ):
+            cleaned.update(ids)
+    return cleaned
+
+
+def _inspect(
+    transaction,
+    client,
+    owner,
+    uid,
+    conversation_id,
+    session_id,
+    realtime,
+    rows,
+    ancestors,
+    *,
+    backing=False,
+    segments=None
+):
     # Merges can themselves contain older merges. Never accept an incomplete or cyclic chain.
     if not _valid(conversation_id) or conversation_id in ancestors or len(ancestors) >= 16:
         return 'hidden'
@@ -161,6 +224,7 @@ def _inspect(transaction, owner, uid, conversation_id, session_id, realtime, row
     claims = row.get('claims') or []
     if not isinstance(claims, list):
         return 'hidden'
+    overlapping = set()
     seen = {conversation_id}
     for claim in claims:
         child = claim.get('conversation_id') if isinstance(claim, dict) else None
@@ -168,6 +232,14 @@ def _inspect(transaction, owner, uid, conversation_id, session_id, realtime, row
             return 'hidden'
         if child not in seen and deleted_in(transaction, owner, child):
             return 'deleted'
+        if (
+            realtime
+            and (row.get('recording') or segments is not None)
+            and child != conversation_id
+            and child not in ancestors
+        ):
+            if media_disclosure.overlaps_claim(claim, row, segments):
+                overlapping.add(child)
         seen.add(child)
     if not isinstance(row.get('status'), str) or not row['status'].strip():
         return 'no_status'
@@ -197,18 +269,33 @@ def _inspect(transaction, owner, uid, conversation_id, session_id, realtime, row
         return 'hidden'
     if row.get('sync_merged_into') and not moved:
         return 'hidden'
+    revision = getattr(snapshot, 'update_time', None)
+    row['_update_time'] = revision if isinstance(revision, datetime) else None
     rows[conversation_id] = row
     recordings = row.get('v3_recording_ids', [])
+    if recordings is None and not row.get('v3_derived'):
+        recordings = []
     donors = row.get('sync_merged_from', [])
     merged = media_disclosure.merged_from(row)
     if not isinstance(recordings, list) or not isinstance(donors, list) or merged is None:
         return 'hidden'
     if row.get('v3_derived') and not recordings:
         return 'hidden'
+    cleaned = None
     for key in [*recordings, *donors, *merged]:
         state = _inspect(
-            transaction, owner, uid, key, None, realtime, rows, ancestors | {conversation_id}, backing=True
+            transaction, client, owner, uid, key, None, realtime, rows, ancestors | {conversation_id}, backing=True
         )
+        if state == 'no_row' and key in merged and key not in recordings and key not in donors and key not in rows:
+            if cleaned is None:
+                cleaned = _cleaned_sources(transaction, client, uid, conversation_id, row)
+            if key in cleaned:
+                continue
+        if state != 'allowed':
+            return state
+    for child in overlapping:
+        # A derived child legitimately links back to this already checked recording.
+        state = _inspect(transaction, client, owner, uid, child, None, True, rows, ancestors, backing=True)
         if state != 'allowed':
             return state
     return 'allowed'
@@ -220,7 +307,7 @@ def visible_in(transaction, client, uid, conversation_id, session_id, realtime):
     return _source_state(transaction, client, uid, [conversation_id], session_id, realtime, rows) == 'allowed'
 
 
-def _read_snapshot(client, read, uid, *args):
+def _read_snapshot(client, read, uid, versions, *args):
     rows = {}
     state = run_transactional(
         client,
@@ -236,17 +323,31 @@ def _read_snapshot(client, read, uid, *args):
         for row in rows.values():
             if history_gate.hides(uid, row):
                 return 'hidden'
+        if versions is not None:
+            current = {
+                key: (
+                    row['_update_time'],
+                    row.get('transcript_revision'),
+                    row.get('sync_content_revision'),
+                    row.get('has_user_transcript_corrections'),
+                    row.get('v3_recording_ids'),
+                )
+                for key, row in rows.items()
+            }
+            if versions and versions != current:
+                return 'hidden'
+            versions.update(current)
     return state
 
 
-def _check(scope, read, uid, *args, retry_on_error=False):
+def _check(scope, read, uid, *args, retry_on_error=False, versions=None):
     if not uid or not names_a_document(uid):
         return False
     with _latency.labels(scope).time():
         for attempt in range(2):
             try:
                 client = get_data_plane_firestore_client()
-                state = _read_snapshot(client, read, uid, *args)
+                state = _read_snapshot(client, read, uid, versions, *args)
             except Exception as error:
                 _checks.labels(scope, 'read_failed').inc()
                 if attempt:
@@ -278,6 +379,8 @@ def allowed(
     session_id: str | None = None,
     retry_on_error: bool = False,
     realtime: bool = False,
+    segments=None,
+    versions=None,
 ) -> bool:
     if not conversation_id:
         live_delivery_metrics.outcome('no_row')
@@ -287,23 +390,44 @@ def allowed(
         return False
     return _check(
         'realtime' if realtime else 'conversation',
-        _source_state,
+        partial(_source_state, segments=segments),
         uid,
         [conversation_id],
         session_id,
         realtime,
         retry_on_error=retry_on_error,
+        versions=versions,
     )
 
 
-def summary_allowed(uid, summary):
-    # Current recaps name every input in conversation_refs. Legacy free text alone cannot prove origin.
-    if not isinstance(summary, dict):
+def summary_allowed(uid, summary, versions=None):
+    # Reference entries are required. A task or decision may have no associated card.
+    if not isinstance(summary, dict) or not _valid(summary.get('id')):
         return False
-    try:
-        keys = list(summary_sources(summary))
-        if not keys or not all(map(_valid, keys)):
+    for field in (
+        'conversation_refs',
+        'highlights',
+        'action_items',
+        'decisions_made',
+        'unresolved_questions',
+        'knowledge_nuggets',
+        'locations',
+    ):
+        items = summary.get(field)
+        if items is None:
+            continue
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
             return False
-    except (TypeError, ValueError):
+        if field == 'conversation_refs' and not all(_valid(item.get('id')) for item in items):
+            return False
+        if field == 'highlights':
+            for item in items:
+                ids = item.get('conversation_ids')
+                if ids is not None and (not isinstance(ids, list) or not all(map(_valid, ids))):
+                    return False
+    keys = [key for key in summary_sources(summary) if key is not None]
+    if not keys or not all(map(_valid, keys)):
         return False
-    return _check('conversation', _source_state, uid, sorted(set(keys)), None, False)
+    return _check(
+        'conversation', partial(_source_state, summary=summary), uid, sorted(set(keys)), None, False, versions=versions
+    )

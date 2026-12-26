@@ -123,7 +123,7 @@ async def _deliver(
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_NO_CONSUMER)
     with live_delivery_metrics.observe() as check:
         allowed = await run_blocking(
-            db_executor, transcript_delivery.allowed, uid, conversation_id, session_id, False, True
+            db_executor, transcript_delivery.allowed, uid, conversation_id, session_id, False, True, segments
         )
     if not allowed:
         for sink, count in (('app', app_count), ('developer', int(has_dev_webhook))):

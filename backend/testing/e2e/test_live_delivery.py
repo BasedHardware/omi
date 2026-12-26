@@ -38,7 +38,14 @@ def test_summary_checks_each_reference_on_retry(client, fake_firestore, monkeypa
             post = AsyncMock(wraps=http.post)
             monkeypatch.setattr(http, 'post', post)
             monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: http)
-            summary = {'conversation_refs': [{'id': 'other'}], 'highlights': [{'conversation_ids': ['live']}]}
+            summary = {
+                'id': 'day',
+                'conversation_refs': [{'id': 'other'}],
+                'highlights': [{'conversation_ids': ['live']}],
+            }
+            fake_firestore.collection('users').document('123').collection('daily_summaries').document('day').set(
+                summary
+            )
             with pytest.raises(webhooks._SourceRemoved):
                 await webhooks._post_dev_webhook(
                     'day_summary_webhook',
@@ -92,7 +99,8 @@ def test_fcm_rechecks_after_retryable_response(client, fake_firestore, monkeypat
 
     def post(adapter, request, **kwargs):
         requests_sent.append(request.method)
-        card.update({'home_hidden': not still_current})
+        if not still_current:
+            card.update({'home_hidden': True})
         reply = requests.Response()
         reply.status_code = 503 if len(requests_sent) == 1 else 200
         reply._content = b'{"name":"test"}'
@@ -112,6 +120,9 @@ def test_fcm_rechecks_after_retryable_response(client, fake_firestore, monkeypat
             'conversation_refs': [{'id': 'other'}],
             'highlights': [{'conversation_ids': ['live']}],
         }
+        fake_firestore.collection('users').document('123').collection('daily_summaries').document('summary').set(
+            summary
+        )
         with nullcontext() if still_current else pytest.raises(RuntimeError, match='no devices'):
             _deliver_current_day_summary('123', '2026-12-26', summary, ['synthetic'])
     else:
@@ -194,7 +205,7 @@ def test_claimed_delivery_requires_an_acknowledgement(client, fake_firestore, mo
     monkeypatch.setattr(apps, 'get_available_apps', lambda *args, **kw: [app])
     monkeypatch.setattr(apps, 'is_app_webhook_disabled', lambda *_: False)
     monkeypatch.setattr(apps, 'plugin_transport', lambda *_: None)
-    monkeypatch.setattr(apps.redis_db, 'is_app_delivery_settled', lambda *_: False)
+    monkeypatch.setattr(apps.redis_db, 'app_delivery_receipt', lambda *_: False)
     settle = MagicMock()
     monkeypatch.setattr(apps.redis_db, 'mark_app_delivery_settled', settle)
     monkeypatch.setattr(apps, 'conversation_to_dict', lambda c: {'id': c.id})

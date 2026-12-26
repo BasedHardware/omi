@@ -27,6 +27,21 @@ def claim_redis(monkeypatch):
     return redis, now
 
 
+def test_retry_reclaims_only_outstanding_destinations(claim_redis):
+    first = claims.claim('uid-1', 'request-1').claim
+    assert claims.begin_effect(first, 'sent')
+    assert claims.finish_effect(first, 'sent')
+    assert not claims.finish_effect(first, 'sent', unsent=True)
+    assert claims.begin_effect(first, 'pending')
+    assert claims.finish_effect(first, 'pending', unsent=True)
+    assert claims.release_request(first)
+    second = claims.claim('uid-1', 'request-1').claim
+    assert second.token != first.token
+    assert not claims.begin_effect(second, 'sent')
+    assert claims.begin_effect(second, 'pending')
+    assert not claims.release_request(first)
+
+
 def test_competing_claim_and_takeover_preserve_started_effects(claim_redis):
     _redis, now = claim_redis
     first = claims.claim('uid-1', 'request-1')

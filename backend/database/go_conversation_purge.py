@@ -139,7 +139,17 @@ def delete_document(
 
     fields = [GO_SESSION_BINDING]
     if merged_into is not None:
-        fields = [*REDIRECT_FIELDS, 'sync_content_revision', 'sync_merged_into', 'sync_merged_from']
+        fields = [
+            *REDIRECT_FIELDS,
+            'sync_content_revision',
+            'sync_merged_into',
+            'sync_merged_from',
+            'deleted',
+            'home_hidden',
+            'deleted_spans',
+            'send_blocked_spans',
+            'merge_cleaned_source_ids',
+        ]
 
     @firestore.transactional
     def commit(transaction):
@@ -161,6 +171,38 @@ def delete_document(
             # The owner can delete a source while its merge runs. That deletion wins.
             if not _tombstoned(transaction, user_ref, conversation_id):
                 survivor = _living_survivor(transaction, user_ref, merged_into)
+        cleanup = None
+        if (
+            merged_into
+            and snapshot.exists
+            and not row.get(GO_SESSION_BINDING)
+            and row.get('data_protection_level') not in ('private', 'e2ee')
+            and not any(
+                row.get(k) for k in ('deleted', 'is_locked', 'home_hidden', 'deleted_spans', 'send_blocked_spans')
+            )
+        ):
+            user_ref = client.collection('users').document(uid)
+            if not _tombstoned(transaction, user_ref, conversation_id):
+                target = user_ref.collection('conversations').document(merged_into)
+                saved = (
+                    target.get(
+                        transaction=transaction,
+                        field_paths=[
+                            'deleted',
+                            'sync_processing_hold.held',
+                            'external_data.merge_metadata',
+                            'merge_cleaned_source_ids',
+                        ],
+                    ).to_dict()
+                    or {}
+                )
+                metadata = (saved.get('external_data') or {}).get('merge_metadata') or {}
+                if (
+                    not saved.get('deleted')
+                    and not (saved.get('sync_processing_hold') or {}).get('held')
+                    and conversation_id in metadata.get('source_conversation_ids', [])
+                ):
+                    cleanup = target
         # A repeat finds the row gone, or already redirected to this survivor.
         repeated = not snapshot.exists or (survivor is not None and row.get('sync_merged_into') == survivor.id)
         if erase_later and not repeated:
@@ -184,6 +226,14 @@ def delete_document(
             transaction.set(conversation_ref, redirect)
             transaction.update(survivor, {'sync_merged_from': firestore.ArrayUnion([conversation_id])})
             return
+        if cleanup is not None:
+            # Record the transfer atomically, including receipts from an earlier merge.
+            ids = [
+                conversation_id,
+                *(row.get('merge_cleaned_source_ids') or []),
+                *(saved.get('merge_cleaned_source_ids') or []),
+            ]
+            transaction.update(cleanup, {'merge_cleaned_source_ids': sorted(set(ids))})
         arm(transaction, client, uid, conversation_id, row)
         transaction.delete(conversation_ref)
 

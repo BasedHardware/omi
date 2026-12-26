@@ -305,10 +305,12 @@ async def trigger_external_integrations(
         if await run_blocking(db_executor, is_app_webhook_disabled, app.id):
             return
 
-        if idempotency_key and await run_blocking(
-            db_executor, redis_db.is_app_delivery_settled, idempotency_key, app.id
-        ):
-            return
+        if idempotency_key:
+            receipt = await run_blocking(db_executor, redis_db.app_delivery_receipt, idempotency_key, app.id)
+            if receipt:
+                if receipt == 'ack':
+                    acknowledged = True
+                return
 
         conversation_dict = redact_conversation_for_integration(conversation_to_dict(conversation))
 
@@ -402,7 +404,12 @@ async def trigger_external_integrations(
                         else:
                             failed_deliveries.append(app.id)
                     return
-            if not await run_blocking(db_executor, source_check):
+            if 200 <= response.status_code < 300:
+                # A local follow-up can fail independently of the remote acknowledgement.
+                acknowledged = True
+                if idempotency_key:
+                    await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
+            elif not await run_blocking(db_executor, source_check):
                 cb.release_unused_probe()
                 return
             if response.status_code < 200 or response.status_code >= 300:
@@ -439,10 +446,11 @@ async def trigger_external_integrations(
                             outcome='degraded',
                         )
                         if idempotency_key:
-                            await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
+                            await run_blocking(
+                                db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id, rejected=True
+                            )
                 return
 
-            acknowledged = True
             journey_attempt.succeed()
             cb.record_success()
 
@@ -451,33 +459,33 @@ async def trigger_external_integrations(
             except Exception:
                 message = ''
             if message and isinstance(message, str):
-                if not await run_blocking(db_executor, source_check):
-                    return
-                # Before the app counts as settled: a retry skips a settled app, so its words must be kept by then.
-                try:
-                    stored = await run_blocking(
-                        db_executor,
-                        add_app_message,
-                        message,
-                        app.id,
-                        uid,
-                        conversation.id,
-                        delivery_key=idempotency_key,
-                        source_fence=lambda tx, client: transcript_delivery.visible_in(
-                            tx, client, uid, conversation.id, None, False
-                        ),
-                    )
-                except Exception as e:
-                    logger.error('App message was not stored app=%s error=%s', app.id, type(e).__name__)
-                    processing_failures.append(type(e).__name__)
-                    return
+                for attempt in range(2):
+                    try:
+                        if not await run_blocking(db_executor, source_check):
+                            return
+                        stored = await run_blocking(
+                            db_executor,
+                            add_app_message,
+                            message,
+                            app.id,
+                            uid,
+                            conversation.id,
+                            delivery_key=idempotency_key,
+                            source_fence=lambda tx, client: transcript_delivery.visible_in(
+                                tx, client, uid, conversation.id, None, False
+                            ),
+                        )
+                        break
+                    except Exception as e:
+                        if not idempotency_key or attempt:
+                            logger.error('App message was not stored app=%s error=%s', app.id, type(e).__name__)
+                            processing_failures.append(type(e).__name__)
+                            return
                 if stored is None:
                     return
                 messages.append(stored)
-            if not await run_blocking(db_executor, source_check):
+            if not await run_blocking(db_executor, health_check):
                 return
-            if idempotency_key:
-                await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
             await run_blocking(db_executor, record_app_webhook_success, app.id)
 
             if app.uid is not None:
@@ -988,10 +996,15 @@ async def _async_trigger_realtime_integrations(
 
     results = {}
 
-    source_check = partial(transcript_delivery.allowed, uid, conversation_id, session_id, False, True)
+    source_check = partial(transcript_delivery.allowed, uid, conversation_id, session_id, False, True, segments)
 
     async def current_source():
         return await run_blocking(db_executor, source_check)
+
+    async def ready_to_post():
+        return await run_blocking(
+            db_executor, transcript_delivery.allowed, uid, conversation_id, session_id, True, True, segments
+        )
 
     async def _single(app: App):
         if not app.external_integration.webhook_url:
@@ -1042,16 +1055,30 @@ async def _async_trigger_realtime_integrations(
                 client = get_pinned_delivery_client() if transport else get_webhook_client()
                 if ownership is not None:
                     await ownership.check()
+                    if not await ready_to_post():
+                        journey_attempt.fail('privacy_blocked')
+                        cb.release_unused_probe()
+                        return
                     if not await ownership.begin(webhook_effect):
                         live_delivery_metrics.outcome('duplicate')
                         cb.release_unused_probe()
                         return
+                    # The lease round trip can outlive the first snapshot. Only undo a
+                    # reservation when we know transport has not even been entered.
+                    try:
+                        ready = await ready_to_post()
+                    except ConversationMarkersUnavailable:
+                        await ownership.release_unsent(webhook_effect)
+                        raise
+                    if not ready:
+                        await ownership.finish(webhook_effect)
+                        journey_attempt.fail('privacy_blocked')
+                        cb.release_unused_probe()
+                        return
                     webhook_pending = True
-                if not await current_source():
+                elif not await current_source():
                     journey_attempt.fail('privacy_blocked')
                     cb.release_unused_probe()
-                    if ownership is not None:
-                        await ownership.finish(webhook_effect)
                     return
                 response = await client.post(
                     pinned_url,
@@ -1163,6 +1190,9 @@ async def _async_trigger_realtime_integrations(
                         raise
                 pass
 
+        except ConversationMarkersUnavailable:
+            cb.release_unused_probe()
+            raise
         except (AppIntegrationAccountBlocked, AppIntegrationOwnershipLost):
             raise
         except Exception as e:
@@ -1186,9 +1216,14 @@ async def _async_trigger_realtime_integrations(
 
     async def deliver(app):
         with live_delivery_metrics.fragments('app', len(segments)):
-            await _single(app)
+            try:
+                await _single(app)
+            except ConversationMarkersUnavailable:
+                # Only this destination is pending. Release the HTTP slot while waiting.
+                await asyncio.sleep(0.25)
+                await _single(app)
 
-    await gather_safe(
+    deliveries = await gather_safe(
         *[deliver(app) for app in filtered_apps if app.external_integration.webhook_url],
         label="realtime_integrations",
         max_concurrency=10,
@@ -1258,6 +1293,9 @@ async def _async_trigger_realtime_integrations(
                     conversation_id,
                 )
 
+    for delivery in deliveries:
+        if isinstance(delivery.exception, ConversationMarkersUnavailable):
+            raise delivery.exception
     return messages
 
 
