@@ -9,6 +9,7 @@ import logging
 
 import pytest
 
+from database import conversations_v3 as store
 from utils.conversations.v3 import policy, quiet_late, service
 from utils.other import recap_window
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path  # noqa: F401
@@ -112,13 +113,34 @@ def test_when_the_text_was_ready(sources, ready):
     assert quiet_late.text_ready_at({'finished_at': T0 + timedelta(seconds=1000)}, sources) == ready
 
 
-def test_a_card_whose_notes_are_written_stays_ordinary():
-    row = {'finished_at': T0, 'v3_recording_ids': ['a']}
-    quiet_late.mark(row, {'v3_notes_written': True}, {'a': {'v3_speech_landed_at': READY}}, NOW)
-    assert 'v3_quiet_repair' not in row
+SHORT = {'home_hidden': False, 'home_hidden_reason': 'below_word_minimum'}
+HIDDEN = {'home_hidden': True, 'home_hidden_reason': 'wearer_recognition_uncertain'}
+SHOWN = {'home_hidden': False, 'home_hidden_reason': 'conversation'}
 
 
-async def shown_later(strict, monkeypatch, landed, now, **stored):  # noqa: F811
+@pytest.mark.parametrize(
+    'before, after, quiet',
+    [
+        (SHOWN, SHOWN, None),
+        (SHOWN, HIDDEN, None),
+        (HIDDEN, HIDDEN, None),
+        # A short card is not announced, on Home or not. New words may still make it a conversation to announce.
+        (HIDDEN, SHORT, None),
+        (SHORT, SHORT, None),
+        (HIDDEN, SHOWN, True),
+        (SHORT, SHOWN, True),
+        ({**HIDDEN, 'v3_created_delivered_at': READY}, SHOWN, None),
+        # The person asked for its notes again, and it keeps its tasks.
+        ({**HIDDEN, 'v3_created_withheld': True}, SHOWN, None),
+    ],
+)
+def test_a_card_with_notes_is_marked_only_when_it_first_owes_an_announcement(before, after, quiet):
+    row = {'finished_at': T0, 'v3_recording_ids': ['a'], **after}
+    quiet_late.mark(row, {'v3_notes_written': True, **before}, {'a': {'v3_speech_landed_at': READY}}, NOW)
+    assert row.get('v3_quiet_repair') is quiet
+
+
+async def shown_later(strict, monkeypatch, landed, now, repair=None, **stored):  # noqa: F811
     """A card finished in time with its notes, hidden from Home because it was not clear who spoke. Its recording is
     built again days later, and then the card belongs on Home."""
     put(strict, synced('old', T0, 1000, landed))
@@ -126,9 +148,9 @@ async def shown_later(strict, monkeypatch, landed, now, **stored):  # noqa: F811
     hidden = finished(strict, 'old')
     written(strict, hidden)
     hidden = strict.rows[path(hidden['id'])]
-    hidden.update(home_hidden=True, home_hidden_reason='wearer_recognition_uncertain', **stored)
+    hidden.update(HIDDEN | stored)
     assert not hidden.get('v3_quiet_repair') and not policy.created_eligible(hidden)  # not announced while hidden
-    strict.rows[path('old')].update(v3_pending=True, v3_pending_since=landed)
+    strict.rows[path('old')].update(v3_pending=True, v3_pending_since=landed, record_audio_partial=repair)
     await run(strict, monkeypatch, now)
     card = finished(strict, 'old')
     assert card['id'] == hidden['id'] and card['home_hidden'] is False
@@ -157,6 +179,48 @@ async def test_fresh_words_in_an_old_talk_are_announced(strict, monkeypatch):  #
     """The talk is three days old, its text is an hour old: the phone was late, so the person has not seen it."""
     card = await shown_later(strict, monkeypatch, NOW, NOW + timedelta(hours=1))
     assert not card.get('v3_quiet_repair') and card['v3_created_pending'] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('new_words', [True, False])
+async def test_an_old_card_shown_during_an_audio_repair_is_never_announced(
+    strict, monkeypatch, new_words  # noqa: F811
+):
+    """Neither when it is shown nor when the repair has ended, with more words or without."""
+    monkeypatch.setattr(store, 'outline_attempt', lambda *args, **kwargs: True)  # three passes read the same words
+    repair = {'generation': 1, 'applied_generation': 0}
+    shown = await shown_later(strict, monkeypatch, READY, NOW, repair=repair)
+    assert shown['tile_state'] == 'transcribing' and shown['v3_quiet_repair'] is True
+    assert not shown.get('v3_created_pending') and not policy.created_eligible({**shown, 'status': 'completed'})
+    ended = {'generation': 1, 'applied_generation': 1, 'applied_at': NOW + timedelta(minutes=5)}
+    whole = synced('old', T0, 1000, NOW + timedelta(minutes=5) if new_words else READY, record_audio_partial=ended)
+    if new_words:
+        whole['transcript_segments'][10]['text'] += 'found again ' * 20
+    put(strict, {**whole, 'claims': strict.rows[path('old')]['claims']})
+    await run(strict, monkeypatch, NOW + timedelta(minutes=10))
+    card = finished(strict, 'old')
+    assert card['id'] == shown['id'] and card['v3_process_pending'] is True  # its notes are written again
+    written(strict, card)
+    card = strict.rows[path(card['id'])]
+    assert not card.get('v3_created_pending') and not policy.created_eligible(card)
+    assert policy.created_eligible({**card, 'v3_quiet_repair': False})  # the mark is all that keeps it quiet
+
+
+@pytest.mark.asyncio
+async def test_a_short_card_that_stays_hidden_beside_a_full_one_is_not_marked(strict, monkeypatch):  # noqa: F811
+    """Every pass lists it and then hides it again: it was not shown, and new words may still make it a conversation."""
+    monkeypatch.setenv('CONVERSATIONS_V3_HOME_LIST_SHORT', 'on')
+    put(strict, synced('full', T0, 1000, READY))
+    await run(strict, monkeypatch, READY + timedelta(minutes=5))
+    put(strict, synced('short', T0 + timedelta(seconds=1100), 180, READY))
+    await run(strict, monkeypatch, READY + timedelta(minutes=10))
+    short = finished(strict, 'short')
+    written(strict, short)
+    strict.rows[path('short')].update(v3_pending=True, v3_pending_since=READY)
+    await run(strict, monkeypatch, NOW)
+    card = finished(strict, 'short')
+    assert card['id'] == short['id'] and card['home_hidden'] is short['home_hidden'] is True
+    assert card['home_hidden_reason'] == 'below_word_minimum' and not card.get('v3_quiet_repair')
 
 
 @pytest.mark.asyncio
