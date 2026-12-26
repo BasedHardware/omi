@@ -191,7 +191,30 @@ func TestRecordedLookupIsBoundedPerCall(t *testing.T) {
 	}
 }
 
-// The oldest chunk always gets an answer, so more recordings than a call reads cannot block the owner.
+func TestOlderAudioWaitsForACompleteComparison(t *testing.T) {
+	for _, tc := range []struct {
+		match               int
+		recorded, overLimit int64
+	}{
+		{recordedReads, 1, 0},
+		{recordedReads + 1, 0, 1},
+	} {
+		t.Run(fmt.Sprintf("match_%d", tc.match), func(t *testing.T) {
+			f := newCoverFixture(t)
+			f.crowd(100000, tc.match-1)
+			f.conversation("live", recording(101999, span{102000, 102040}))
+			admitRecording(t, f.Store, "owner", 102000, 40)
+			f.expireThrough("owner", 102000)
+			reopenCases["an old copy under a hold"](f)
+			got := f.release("one", session.AllowanceClaim{Seconds: 100}, false)
+			if got.Chunks != 0 || got.Recorded != tc.recorded || got.OverLimit != tc.overLimit || f.one(monthlyReserved) != 0 {
+				t.Fatalf("release = %+v", got)
+			}
+		})
+	}
+}
+
+// The oldest ordinary chunk gets an answer, so more recordings than a call reads cannot block the owner.
 func TestACrowdedHalfDayDoesNotBlockTheRelease(t *testing.T) {
 	f := newCoverFixture(t)
 	f.crowd(100000, recordedReads+5)
