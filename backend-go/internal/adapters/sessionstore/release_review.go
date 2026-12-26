@@ -87,11 +87,12 @@ func (s *Store) checkRelease(ctx context.Context, a queue.Admitting, key session
 			return true, nil
 		}
 	}
+	uid := a.Tenant()
 	err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if lockErr := s.lockAdmission(ctx, tx, a.Tenant()); lockErr != nil {
+		if lockErr := s.lockAdmission(ctx, tx, uid); lockErr != nil {
 			return lockErr
 		}
-		return holdReleased(ctx, tx, a.Tenant(), string(key), &lease)
+		return holdReleased(ctx, tx, uid, string(key), &lease)
 	})
 	if token == "" && err == nil {
 		return false, session.ErrReleaseReview
@@ -120,4 +121,23 @@ func parkPublication(ctx context.Context, tx pgx.Tx, row session.Session) error 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func flushRefusal(ctx context.Context, tx pgx.Tx, row session.Session, err error) error {
+	if errors.Is(err, session.ErrReleaseReview) {
+		return parkPublication(ctx, tx, row)
+	}
+	if closed, ok := errors.AsType[session.ClosedError](err); ok {
+		if err = closeSession(ctx, tx, row, closed); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	if errors.Is(err, session.ErrDeleted) {
+		if err = endLost(ctx, tx, row, err); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	return err
 }

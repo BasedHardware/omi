@@ -494,22 +494,3 @@ func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {
 		uid, id)
 	return err
 }
-
-func flushRefusal(ctx context.Context, tx pgx.Tx, row session.Session, err error) error {
-	if errors.Is(err, session.ErrReleaseReview) {
-		return parkPublication(ctx, tx, row)
-	}
-	if closed, ok := errors.AsType[session.ClosedError](err); ok {
-		if err = closeSession(ctx, tx, row, closed); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
-	if errors.Is(err, session.ErrDeleted) {
-		if err = endLost(ctx, tx, row, err); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
-	return err
-}

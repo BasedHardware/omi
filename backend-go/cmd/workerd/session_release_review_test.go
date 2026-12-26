@@ -1,11 +1,8 @@
 package main
 
 import (
-	"context"
 	"testing"
 	"time"
-
-	"cloud.google.com/go/firestore"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -45,15 +42,16 @@ func TestReleasedUploadChecksRecordingAtEachStage(t *testing.T) {
 				t.Helper()
 				user := f.db.Raw.Collection("users").Doc(f.uid)
 				row := f.recording()
-				err := f.db.Raw.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
-					if err := tx.Delete(user.Collection("conversations").Doc("recording")); err != nil {
-						return err
-					}
-					if stage == "notice" {
-						return tx.Set(f.db.Raw.Collection("conversation_batch_purge_jobs").Doc("pending"), map[string]any{"go_owner": f.uid, "conversation_id": "recording", "go_notice_due_at": time.Now()})
-					}
-					return tx.Set(user.Collection("deleted_conversations").Doc("recording"), map[string]any{"created_at": row["created_at"], "started_at": row["started_at"], "deleted_at": time.Now()})
-				})
+				if _, err := user.Collection("conversations").Doc("recording").Delete(ctx); err != nil {
+					t.Fatal(err)
+				}
+				marker := user.Collection("deleted_conversations").Doc("recording")
+				fields := map[string]any{"created_at": row["created_at"], "started_at": row["started_at"], "deleted_at": time.Now()}
+				if stage == "notice" {
+					marker = f.db.Raw.Collection("conversation_batch_purge_jobs").Doc("pending")
+					fields = map[string]any{"go_owner": f.uid, "conversation_id": "recording", "go_notice_due_at": time.Now()}
+				}
+				_, err := marker.Set(ctx, fields)
 				if err != nil {
 					t.Fatal(err)
 				}
