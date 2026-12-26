@@ -535,9 +535,10 @@ class LiveAudioArchive:
                     self.note_background_stt_risk()
                 self.failed = True
                 if kind == 'gate':
-                    # Moving pods never resolves an account-wide gate.
-                    if timer := self._link_retries.get(key):
-                        timer.cancel()
+                    # A gate stops the whole retry round. Keep deadlines on other in-flight calls.
+                    for pending, timer in self._link_retries.items():
+                        if pending == key or pending not in self.running:
+                            timer.cancel()
                 elif key in self._faulted:
                     self._second_fault(key, error, window.stage)
                 else:
@@ -572,7 +573,8 @@ class LiveAudioArchive:
             raise RuntimeError('desktop batch capture owner unavailable')
 
     def _move(self, error: Exception, stage: str) -> None:
-        self._refusal = self._moving = error
+        # Intake may move while a fresh close or finish is still waiting for a successful write.
+        self._moving = error
         self._moving_stage = stage
 
     def _arm_link_timeout(self, key: int, error: Exception, stage: str) -> None:
@@ -595,6 +597,7 @@ class LiveAudioArchive:
             return
         if timer := self._link_retries.get(key):
             timer.cancel()
+        self._refusal = error
         self._move(error, stage)
 
     def _forget_pending(self, key: int) -> None:

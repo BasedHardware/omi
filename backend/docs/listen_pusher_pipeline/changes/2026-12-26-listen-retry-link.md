@@ -5,9 +5,11 @@ existing Python Listen settler gets one more chance before intake moves to
 another pod. It gets up to five seconds while connected. A third failure or
 timeout restores the existing close path on the next intake check. Shutdown,
 memory limits and the disconnected hold deadline still take precedence.
-The final attempt uses the settler’s backoff. An account-wide deletion gate
-pauses the timeout. The first resumed attempt gets a new timeout while
-connected, without gaining another attempt after a failure.
+The final attempt uses the settler's backoff. Reaching the intake timeout
+leaves the existing close and finish waits intact. Only a failed attempt
+can end those waits early. An account-wide deletion gate pauses the timer
+for every waiting channel. In-flight calls keep their deadlines. Resumed
+attempts get a new timer while connected and retain the same retry limit.
 
 For a stored pack the retry verifies both object generations and their
 digests by reading metadata. It checks the regional receipt when applicable.

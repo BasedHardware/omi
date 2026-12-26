@@ -1292,6 +1292,83 @@ async def test_retry_marker_on_a_still_permitted_pack(world, quick, monkeypatch,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('barrier', ['close', 'finish', 'leave_then_close'])
+async def test_link_timeout_moves_intake_without_failing_a_pending_flush(world, quick, monkeypatch, barrier):
+    quick(LINK_RETRY_SECONDS=0.6)
+    h = host()
+    h.server_batch_only = True
+    allow_link(world, monkeypatch)
+    archive = LiveAudioArchive(h)
+    entered, resume = asyncio.Event(), asyncio.Event()
+    run = live_audio_archive.run_blocking
+    note = MagicMock(side_effect=[False, False, True])
+
+    async def pause(pool, fn, *args, **kwargs):
+        if fn is note and note.call_count == 2:
+            entered.set()
+            await resume.wait()
+        return await run(pool, fn, *args, **kwargs)
+
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', note)
+    monkeypatch.setattr(live_audio_archive, 'run_blocking', pause)
+    await speak(archive, 0, 60)
+    await asyncio.wait_for(entered.wait(), 3)
+    if barrier == 'leave_then_close':
+        await archive.leave(within=0)
+    task = asyncio.create_task(archive.finish_recording('recording') if barrier == 'finish' else archive.close())
+    try:
+        await until(lambda: archive._moving is not None)
+        with pytest.raises(RuntimeError):
+            archive._check_hold()
+        assert not h.events
+        assert not task.done() and archive._refusal is None
+    finally:
+        resume.set()
+        await task
+        await archive.leave()
+        await settled(archive)
+    assert note.call_count == 3
+    assert len(h.events) == 1
+    assert acknowledged(h) == stored(world) == list(range(60))
+
+
+@pytest.mark.asyncio
+async def test_account_gate_pauses_both_waiting_channel_timeouts(world, quick, monkeypatch):
+    h = host()
+    h.server_batch_only = True
+    h.is_multi_channel = True
+    allow_link(world, monkeypatch)
+    archive = LiveAudioArchive(h)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    notes = MagicMock(side_effect=[False] * 4 + [True, True])
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', notes)
+    arm = archive._arm_link_timeout
+
+    def block_both(*args):
+        arm(*args)
+        if len(archive._link_retries) == 2 and notes.call_count == 4:
+            gate_up(world, 'owner')
+
+    monkeypatch.setattr(archive, '_arm_link_timeout', block_both)
+    for channel in (0, 1):
+        await archive.append(second(channel), 'recording', 1000 + channel, RATE, channel=channel)
+        await archive.flush(channel)
+    try:
+        await until(lambda: any(timer.cancelled() for timer in archive._link_retries.values()))
+        assert len(archive._link_retries) == 2
+        assert all(timer.cancelled() for timer in archive._link_retries.values())
+        assert not h.events and not archive._moving
+    finally:
+        monkeypatch.setattr(archive, '_arm_link_timeout', arm)
+        gate_down(world, 'owner')
+        await archive.leave()
+        await settled(archive)
+    assert acknowledged(h) == stored(world) == [0, 1]
+    assert not archive._moving and not archive._link_retries
+
+
+@pytest.mark.asyncio
 async def test_gate_does_not_remove_timeout_on_resumed_link(world, quick, monkeypatch):
     quick(LINK_RETRY_SECONDS=0.5)
     h = host()
