@@ -228,7 +228,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   }
 
   Future<void> _signOut() async {
-    if (_locked) return;
+    if (_locked || !mounted) return;
     setState(() => _busy = true);
     try {
       await widget.onSignOut!();
@@ -675,15 +675,18 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
       // its code field; their code goes in Stripe Checkout's promotion code box.
       // Server switch on, or a Google Play build: redeem a prepaid code right here, no card.
       if (canRedeemCode)
-        PrepaidCodeEntry(
-          center: true,
-          style: _Paper.label(size: 13, color: _Paper.textSecondary),
-          // Redeemed: the reader is Pro now, so close the paywall the way a restored purchase does.
-          onRedeemed: () {
-            if (!mounted || _dismissed) return;
-            _dismissed = true;
-            Navigator.of(context).pop(true);
-          },
+        IgnorePointer(
+          ignoring: _locked,
+          child: PrepaidCodeEntry(
+            center: true,
+            style: _Paper.label(size: 13, color: _Paper.textSecondary),
+            // Redeemed: the reader is Pro now, so close the paywall the way a restored purchase does.
+            onRedeemed: () {
+              if (!mounted || _dismissed) return;
+              _dismissed = true;
+              Navigator.of(context).pop(true);
+            },
+          ),
         )
       else if (!playBilled)
         Text(
@@ -787,7 +790,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                       padding: EdgeInsets.only(top: top + OmiSpacing.xs),
                       child: _Header(
                         onClose: _held ? null : _dismiss,
-                        onSignOut: widget.onSignOut == null ? null : _signOut,
+                        // Like Superwall's page: no leaving in the middle of a checkout, restore or sign-out.
+                        onSignOut: widget.onSignOut == null || _locked ? null : _signOut,
                         onRestore: _restore,
                         brand: l10n.paywallTrialBrand,
                       ),

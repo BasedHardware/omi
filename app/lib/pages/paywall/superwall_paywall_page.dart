@@ -408,7 +408,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
 
   /// Busy meanwhile: no purchase starts on an account that is leaving.
   Future<void> _signOut() async {
-    if (_busy || _closed) return;
+    if (_busy || _closed || !mounted) return;
     setState(() => _busy = true);
     try {
       await widget.onSignOut!();

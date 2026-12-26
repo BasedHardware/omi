@@ -1451,6 +1451,55 @@ void main() {
       expect(world.stored(_paywallKey), 'presented');
     });
 
+    group('signing out while held', () {
+      tearDown(() {
+        OnboardingWrapper.signOutForTesting = null;
+        OnboardingWrapper.reopenForTesting = null;
+      });
+
+      Future<void> confirmSignOut(WidgetTester tester) async {
+        await tester.tap(find.byKey(const Key('held_account')));
+        await _settle(tester);
+        await tester.tap(find.byKey(const Key('held_account_sign_out')));
+        await _settle(tester);
+        await tester.tap(find.text('Sign Out').last);
+        await _settle(tester);
+      }
+
+      testWidgets('stops the hold\'s reads, takes Account away and stores no answer, not even a purchase',
+          (tester) async {
+        final world = await _launch(tester, stored: planned(_hardStart));
+        final signedOut = Completer<void>();
+        OnboardingWrapper.signOutForTesting = () => signedOut.future;
+        await confirmSignOut(tester);
+        expect(find.byKey(const Key('held_account')), findsNothing);
+        final asked = world.server.asks.length;
+        await tester.pump(const Duration(minutes: 2));
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await _settle(tester);
+        expect(world.server.asks, hasLength(asked));
+        await _close(tester, true);
+        expect(world.stored(_paywallKey), 'presented');
+        signedOut.complete();
+        await _settle(tester);
+      });
+
+      testWidgets('a failed sign-out opens the app again instead of a page that can be closed', (tester) async {
+        final world = await _launch(tester, stored: planned(_hardStart));
+        OnboardingWrapper.signOutForTesting = () async => throw StateError('offline');
+        OnboardingWrapper.reopenForTesting = () => unawaited(globalNavigatorKey.currentState!.pushAndRemoveUntil(
+            MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('opened again'))), (_) => false));
+        await confirmSignOut(tester);
+        expect(find.text('opened again'), findsOneWidget);
+        expect(find.byType(TrialPaywallPage), findsNothing);
+        expect(find.byType(TrialUpsellContent), findsNothing);
+        expect(world.stored(_paywallKey), 'presented');
+        expect(tester.takeException(), isNull);
+        await tester.pump(const Duration(seconds: 10));
+      });
+    });
+
     testWidgets('a paywall that can be closed has no Account', (tester) async {
       await _launch(tester, stored: planned(_softStart));
       expect(find.byKey(const Key('held_account')), findsNothing);

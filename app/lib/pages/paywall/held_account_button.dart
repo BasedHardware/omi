@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_search_index.dart' show SettingsDestination;
 import 'package:omi/pages/settings/sign_out.dart';
@@ -33,18 +34,34 @@ class HeldAccountButton extends StatelessWidget {
     final l10n = context.l10n;
     // The hold can end while the sheet is open, and this button goes with it.
     final page = Navigator.of(context).context;
+    final email = SharedPreferencesUtil().email;
+    // A second touch while the sheet closes would close the paywall under it.
+    bool close(BuildContext sheet) {
+      if (ModalRoute.of(sheet)?.isCurrent != true) return false;
+      Navigator.of(sheet).pop();
+      return true;
+    }
+
     onAction(SuperwallPaywallActionAction.accountOpened);
     unawaited(showOmiSheet<void>(
       context: context,
       title: l10n.account,
       builder: (sheet) => OmiSettingsGroup(children: [
+        // Which account this is, before it is left or deleted.
+        if (email.isNotEmpty)
+          OmiSettingsRow(
+            key: const Key('held_account_email'),
+            leading: const Icon(Icons.person_outline),
+            title: l10n.email,
+            subtitle: email,
+          ),
         OmiSettingsRow(
           key: const Key('held_account_sign_out'),
           leading: const Icon(Icons.logout),
           title: l10n.signOut,
           showChevron: false,
           onTap: () {
-            Navigator.of(sheet).pop();
+            if (!close(sheet)) return;
             unawaited(_signOut(page));
           },
         ),
@@ -55,7 +72,7 @@ class HeldAccountButton extends StatelessWidget {
           isDestructive: true,
           showChevron: false,
           onTap: () {
-            Navigator.of(sheet).pop();
+            if (!close(sheet)) return;
             onAction(SuperwallPaywallActionAction.accountDelete);
             unawaited(openSettingsDestination(page, SettingsDestination.deleteAccount));
           },

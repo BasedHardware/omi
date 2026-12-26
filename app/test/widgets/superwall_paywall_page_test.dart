@@ -413,6 +413,15 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
+      testWidgets('names the signed-in account', (tester) async {
+        SharedPreferencesUtil().email = 'reader@example.com';
+        addTearDown(() => SharedPreferencesUtil().email = '');
+        await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(true), onSignOut: () async {});
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        expect(find.text('reader@example.com'), findsOneWidget);
+      });
+
       testWidgets('its open sheet still signs out after the hold ends', (tester) async {
         final hold = ValueNotifier<bool>(true);
         var signOuts = 0;

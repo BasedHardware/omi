@@ -92,5 +92,11 @@ Future<void> signOutToAuthScreen({VoidCallback? onSignedOut}) async {
   await clearPreferencesForSignOut();
   await AuthService.instance.signOut();
   onSignedOut?.call();
-  if (rootCtx != null && rootCtx.mounted) routeToPage(rootCtx, const AppShell(), replace: true);
+  reopenApp();
+}
+
+/// Replaces every page with the app as a launch opens it: the auth screen when nobody is signed in.
+void reopenApp() {
+  final root = globalNavigatorKey.currentContext;
+  if (root != null && root.mounted) routeToPage(root, const AppShell(), replace: true);
 }

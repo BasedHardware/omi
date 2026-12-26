@@ -40,6 +40,7 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/core/app_shell.dart';
@@ -54,6 +55,12 @@ class OnboardingWrapper extends StatefulWidget {
   static bool? signupPaywallAnswerForTesting(
           {required bool shown, required bool purchased, Map<String, dynamic>? plans}) =>
       _OnboardingWrapperState.signupPaywallAnswer(shown: shown, purchased: purchased, plans: plans);
+
+  /// Replace [signOutToAuthScreen] and [reopenApp] for a held reader's "Sign Out".
+  @visibleForTesting
+  static Future<void> Function()? signOutForTesting;
+  @visibleForTesting
+  static VoidCallback? reopenForTesting;
 
   /// Debug builds with `--dart-define=OMI_ONBOARDING_RERUN=1` walk onboarding again on a
   /// signed-in account; startup routing honours it so the reader lands in the wrapper.
@@ -230,12 +237,18 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   /// "Sign Out" on a paywall that holds the reader.
   Future<void> _signOutWhileHeld() async {
     _signingOut = true;
+    // Its reads are authenticated: none may refresh the token of the account that is leaving.
+    _hold?.dispose();
+    _closeEnrollment();
     try {
-      _closeEnrollment();
-      await signOutToAuthScreen();
-    } catch (_) {
-      _signingOut = false;
-      rethrow;
+      await (OnboardingWrapper.signOutForTesting ?? signOutToAuthScreen)();
+    } catch (error) {
+      // Part of the account may be cleared already, so this page can't go on. Open the app again
+      // with whoever is still signed in; nothing here was answered.
+      Logger.error('Sign-out from the held paywall failed: ${error.runtimeType}');
+      (OnboardingWrapper.reopenForTesting ?? reopenApp)();
+      final root = globalNavigatorKey.currentContext;
+      if (root != null && root.mounted) OmiFeedback.error(root, root.l10n.somethingWentWrong);
     }
   }
 
@@ -282,7 +295,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         hold: hold,
         onSignOut: _signOutWhileHeld,
       );
-      if (!purchased && _left) return null;
+      // Nothing is stored for an account that is signing out, a purchase included: the server has it.
+      if (_signingOut || (!purchased && _left)) return null;
       final answer = enrolledPaywallAnswer(shown: shown, purchased: purchased, offered: offered);
       if (answer == false && hold?.value == true) {
         _leftWhileHeld = true;
