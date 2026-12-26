@@ -562,7 +562,11 @@ once the refusal is on record. The chunk is then pending again and its next send
 second time, except after a final try, which ends the chunk as failed.
 A deletion, a block, a cut, a lost lease, a saved reply and a check that a later read answered
 are not counted. The text stays in memory until the check allows it, so a dropped reply is
-never stored, and the vendor's copy is removed once the refusal is on record.
+never stored, and the vendor's copy is removed once the refusal is on record. A deletion that
+commits after the check is read again under the recording's lock when the reply is written
+(`sessionstore/README.md`, "Lock order"). When a pass ends before its reply could be written,
+the row may still name the vendor's job, so its copy stays for a resume, or for the staging
+sweep if the recording was deleted.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and

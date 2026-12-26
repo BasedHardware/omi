@@ -153,7 +153,8 @@ func TestSealEpochSettlesOrphanedDeletedSessionChunks(t *testing.T) {
 		err = q.Tenant(ctx, uid, func(sc *queue.Scope) error {
 			changed, setErr := s.Settle(ctx, sc.Admitting(), authClaim.Chunk.Key, authClaim.Reservation(),
 				session.Result{SpeechSeconds: 1, Paid: true, Payload: []byte(`{"speech_seconds":1}`)})
-			if setErr != nil || !changed {
+			// The chunk closes without the text, which the seal below needs, and nothing counts as settled.
+			if setErr != nil || changed {
 				t.Fatalf("settle authorized: changed=%t err=%v", changed, setErr)
 			}
 			return nil

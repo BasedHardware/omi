@@ -295,9 +295,10 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	cancel()
 	// Retry only the fenced SQL write, within the original pass budget.
 	// A lost acknowledgement cannot overwrite a receipt or resend audio.
-	for err != nil && !errors.Is(err, session.ErrLease) {
+	for err != nil && !errors.Is(err, session.ErrLease) && !errors.Is(err, session.ErrDeleted) {
 		select {
 		case <-ctx.Done():
+			// The row may still name this job. The next pass or the staging sweep removes its copy.
 			return errors.Join(err, ctx.Err())
 		case <-time.After(time.Second):
 			err = s.store.RecordVendorReceipt(ctx, a, c.Key, token, result)
@@ -307,6 +308,9 @@ func (s sessionGPU) finishVendor(ctx context.Context, a queue.Admitting, held se
 	// Discard the vendor copy even though the transcript was refused.
 	if transcript.Release != nil {
 		transcript.Release()
+	}
+	if errors.Is(err, session.ErrDeleted) {
+		return nil // The chunk is closed without the text. The deletion erases its audio.
 	}
 	if err != nil {
 		return err

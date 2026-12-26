@@ -58,21 +58,18 @@ func (b lockBench) inTx(ctx context.Context, do func(pgx.Tx) error) error {
 	return errors.Join(do(tx), tx.Rollback(context.WithoutCancel(ctx)))
 }
 
-// A result waits only for a session it is about to advance, and it holds no chunk while it waits.
-func TestASettlementLocksOnlyTheSessionItAdvances(t *testing.T) {
-	words := session.Result{Payload: json.RawMessage(`{}`)}
+// An answer waits for its session, deleted or not, and holds no chunk while it waits. A failure waits for none.
+func TestAnAnswerLocksItsSessionAndReadsTheDeletion(t *testing.T) {
 	for name, c := range map[string]struct {
-		change string
-		token  string
-		result session.Result
-		waits  bool
+		change, token string
+		locks, gone   bool
 	}{
-		"words":                        {result: words, waits: true},
-		"no words of an upload":        {},
-		"a failure":                    {result: session.Result{Failed: true, Payload: words.Payload}},
-		"words of an ended claim":      {result: words, token: "0"},
-		"words of a settled chunk":     {result: words, change: "UPDATE session_chunks SET state='complete',lease_until=NULL,settled_at=now()"},
-		"words of a deleted recording": {result: words, change: "UPDATE sessions SET deleted_at=now()"},
+		"an answer":           {locks: true},
+		"a deleted recording": {change: "UPDATE sessions SET deleted_at=now()", locks: true, gone: true},
+		"a deletion notice":   {change: "INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions", locks: true, gone: true},
+		"another's deletion":  {change: "INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('owner','other')", locks: true},
+		"an ended claim":      {token: "0"},
+		"a settled chunk":     {change: "UPDATE session_chunks SET state='complete',lease_until=NULL,settled_at=now()"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			withLockBench(t, func(b lockBench) {
@@ -86,14 +83,15 @@ func TestASettlementLocksOnlyTheSessionItAdvances(t *testing.T) {
 					}
 				}
 				if err := b.inTx(t.Context(), func(tx pgx.Tx) error {
-					if err := lockSettling(t.Context(), tx, "owner", held.Chunk.Key, c.token, c.result); err != nil {
+					gone, err := lockSettling(t.Context(), tx, "owner", held.Chunk.Key, c.token)
+					if err != nil {
 						return err
 					}
 					if !b.free(t.Context(), "SELECT FROM session_chunks") {
-						t.Error("the result holds its chunk")
+						t.Error("the answer holds its chunk")
 					}
-					if b.free(t.Context(), "SELECT FROM sessions") == c.waits {
-						t.Errorf("the result holds the session: %t, want %t", !c.waits, c.waits)
+					if locks := !b.free(t.Context(), "SELECT FROM sessions"); locks != c.locks || gone != c.gone {
+						t.Errorf("session held = %t, deleted = %t; want %t, %t", locks, gone, c.locks, c.gone)
 					}
 					return nil
 				}); err != nil {
@@ -102,6 +100,50 @@ func TestASettlementLocksOnlyTheSessionItAdvances(t *testing.T) {
 			})
 		})
 	}
+	withLockBench(t, func(b lockBench) {
+		held := b.granted(session.ExternalUpload)
+		b.whileHeld("SELECT FROM sessions FOR NO KEY UPDATE", func(ctx context.Context) {
+			if changed, err := b.Settle(ctx, b.a, held.Chunk.Key, held.Reservation(), session.Result{Paid: true, Failed: true}); err != nil || !changed {
+				t.Errorf("a failure waits for a busy session: %t, %v", changed, err)
+			}
+		})
+	})
+}
+
+// A chunk that moves to the next recording while its answer waits takes the answer along: that recording's lock and
+// that recording's deletion count.
+func TestAnAnswerFollowsAChunkThatMoves(t *testing.T) {
+	withLockBench(t, func(b lockBench) {
+		held := b.granted(session.ExternalUpload)
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		moving, err := b.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = moving.Exec(ctx, `SELECT FROM sessions FOR NO KEY UPDATE;
+			INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,kind,deleted_at) SELECT uid,'next',capture_start_s,capture_end_s,kind,now() FROM sessions;
+			UPDATE session_chunks SET session_id='next'`); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- b.inTx(ctx, func(tx pgx.Tx) error {
+				gone, lockErr := lockSettling(ctx, tx, "owner", held.Chunk.Key, held.Reservation())
+				if lockErr == nil && (!gone || b.free(ctx, "SELECT FROM sessions WHERE session_id='next'")) {
+					lockErr = errors.New("the next recording is not held, or its deletion was not read")
+				}
+				return lockErr
+			})
+		}()
+		b.waiting(ctx, 1)
+		if err = moving.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err = <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // Two transactions that take several rows of one table take them in the same order, even when the table

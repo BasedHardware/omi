@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 
@@ -46,19 +47,31 @@ func lockHeld(ctx context.Context, tx pgx.Tx, uid string) error {
 	return err
 }
 
-// lockSettlingSQL takes the session of a chunk whose result is about to advance it: words, or the silence of a recording.
-// A deleted session is not advanced. A settle that waited while it was deleted keeps the lock, so the cleanup locks it first too.
-const lockSettlingSQL = `SELECT FROM sessions s JOIN session_chunks c USING(uid,session_id)
-	WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND s.deleted_at IS NULL
-	  AND (c.kind='native_record' OR $4)
+// lockSettlingSQL takes the session of a chunk whose paid call has an answer, deleted or not. Every writer of a deletion
+// holds the same lock, so what a new statement then reads about it stays true until the answer commits.
+const lockSettlingSQL = `SELECT s.session_id FROM sessions s JOIN session_chunks c USING(uid,session_id)
+	WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
 	FOR NO KEY UPDATE OF s`
 
-func lockSettling(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result) error {
-	if result.Failed {
-		return nil
+const settlingDeletedSQL = `SELECT s.session_id,` + deletedBinding + ` FROM sessions s JOIN session_chunks c USING(uid,session_id)
+	WHERE c.uid=$1 AND c.chunk_key=$2`
+
+// lockSettling reports whether the recording of a chunk is deleted. A chunk without a session has nothing to delete.
+func lockSettling(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string) (deleted bool, err error) {
+	for range session.MaxSuccessors {
+		var locked, now string
+		if err = tx.QueryRow(ctx, lockSettlingSQL, uid, key, token).Scan(&locked); err == nil {
+			err = tx.QueryRow(ctx, settlingDeletedSQL, uid, key).Scan(&now, &deleted)
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		// A session that closed meanwhile gave the chunk to its successor, which comes next in the order.
+		if err != nil || now == locked {
+			return deleted, err
+		}
 	}
-	_, err := tx.Exec(ctx, lockSettlingSQL, uid, key, token, result.Payload != nil)
-	return err
+	return false, session.ErrLease
 }
 
 // leaveToCleanup fails while a cleanup holds the owner. The cleanup removes chunk after chunk and gives back what each

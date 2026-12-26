@@ -62,6 +62,15 @@ During version overlap, Settle retries a PostgreSQL deadlock abort once with the
 retry a transaction aborted in a different process. Upgrade all apid instances before workerd and roll back in reverse.
 The tests are in `reopen_order_test.go`, `lock_order_test.go`, `lock_rows_test.go`, `lock_chunks_test.go`, `cleanup_lock_test.go` and `cover_lock_test.go`.
 
+An answer to a paid call (`RecordVendorReceipt`, `Settle`, `ReplayVendorReceipt`) locks its session first and then reads
+the deletion in a new statement (`lockSettling`). A deletion notice locks the sessions it names before it is stored, and
+a fence or a publication that finds its card deleted holds the session too. So one of them commits first. Either the text
+was there before the deletion, whose cleanup erases it, or the answer closes its chunk as `failed`: the paid mark stays,
+and no text, usage, vendor job or reserved seconds do (`refuseErased`). A replay passes over a busy session. An account
+deletion or a refusal ends open grants under the chunk's lock, so a later answer finds none. One edge is left to the
+cleanup and the publication check: a publication that finds a card deleted locks its own session, not other sessions of
+phone files that name the same card. The tests are in `session_reply_deletion_test.go` in workerd.
+
 Four places go back, each for a stated reason:
 
 - The recovery of interrupted work (`recover.go`) reopens a failed chunk and touches its session last. It takes only

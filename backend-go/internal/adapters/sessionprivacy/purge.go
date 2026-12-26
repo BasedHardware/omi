@@ -28,6 +28,10 @@ func (s Store) EnqueueConversation(ctx context.Context, uid, conversation string
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock("+ownerLockKey+")", uid); err != nil {
 			return err
 		}
+		// An answer reads the deletion under its session's lock, so it commits before this notice or sees it.
+		if err := lockNamed(ctx, tx, uid, conversation); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ($1,$2)
 			ON CONFLICT (uid,conversation_id) DO UPDATE SET inferred=false,retry_at=clock_timestamp(),wait_reason=NULL
 			WHERE session_privacy_purges.inferred`, uid, conversation)
