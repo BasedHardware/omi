@@ -4,6 +4,7 @@ The backend signs both links for the signed-in account (Plugin Transport v2). Th
 unsigned mode: register the app with the backend before deploying this check.
 """
 
+import hashlib
 import math
 import re
 import secrets
@@ -12,6 +13,7 @@ import time
 import jwt
 from cryptography.exceptions import InvalidSignature
 from fastapi import HTTPException, Request
+from redis.exceptions import RedisError
 
 from plugin_transport_wire import CLOCK_SKEW_SECONDS, check_launch, decode_token, nonce_key
 
@@ -72,7 +74,19 @@ def seconds_left(grant: dict) -> int:
 
 def spend_grant(grant: dict) -> bool:
     """Spend a setup link on its first saved connection. False when it was already used or its time is up."""
-    return claim_nonce(grant['nonce'], seconds_left(grant))
+    return claim_nonce(grant['nonce'] + ':save', seconds_left(grant))
+
+
+def bind_browser(grant: dict, browser: str) -> bool:
+    """Reserve the launch nonce on first open. Only that browser may reopen it."""
+    import db
+
+    key = grant['nonce']
+    digest = hashlib.sha256(browser.encode()).digest()
+    try:
+        return bool(db.r.set(key, digest, nx=True, ex=seconds_left(grant))) or db.r.get(key) == digest
+    except (OSError, ValueError, RedisError):
+        raise _unavailable() from None
 
 
 def browser_secret(request: Request) -> str:

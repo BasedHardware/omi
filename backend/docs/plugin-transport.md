@@ -51,7 +51,7 @@ JWTs use `alg=EdDSA`, `typ=JWT`, and a configured `kid`. Claims include issuer
 
 | Scope | Maximum lifetime | Binding |
 | --- | --- | --- |
-| `setup` | 10 minutes | Account and intended launch URL. Consumed when a session starts, a Zapier setup mutation commits, or a Notion CRM callback attempts to save. |
+| `setup` | 10 minutes | Account and intended launch URL. Consumed when a session starts, a Zapier setup mutation commits, or a Notion CRM browser opens setup. |
 | `status` | 10 minutes | Account and intended status URL. Reusable for polling. |
 | `delivery` | 60 seconds | Account, method, encoded path, ordered query, body digest and `X-Omi-Idempotency-Key` value or its absence. |
 | `audio` | 7 days | Account, app ID and exact `conversation_id`. |
@@ -138,7 +138,8 @@ The Notion CRM setup page and status route on the same service take only links
 signed for the app `notion-crm`, a constant shared with delivery in `plugins/oauth/notion_crm_auth.py`.
 The delivery transition mode never enables unsigned setup. The page ties its
 OAuth state to a host-only cookie, so the redirect URI configured in Notion must
-use the host of the registered setup link. A setup grant saves one connection, and
+use the host of the registered setup link. The first browser to open a grant can retry in that browser.
+Each state lasts at most ten minutes. A grant saves one connection, and
 everything started from it ends 30 minutes after the link was issued. An unproven
 status request always gets `{"is_setup_completed": true}`, whatever the account,
 because installed apps show any other answer as a broken connection. The exception

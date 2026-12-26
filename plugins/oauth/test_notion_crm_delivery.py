@@ -92,6 +92,7 @@ class DeliveryTestCase(unittest.TestCase):
         self.redis = fakeredis.FakeRedis(server=self.server)
         for patcher in (
             mock.patch.dict(os.environ, {"PLUGIN_CREDENTIAL_STORE": "redis", **config_for()}),
+            mock.patch.object(client.client, "oauth_client_secret", "test-client-secret"),
             mock.patch.object(db, "r", self.redis),
             mock.patch.object(requests, "get", self.notion.get),
             mock.patch.object(requests, "post", self.notion.post),

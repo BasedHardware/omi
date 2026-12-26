@@ -15,13 +15,13 @@ try:
     from .client import get_notion, DEFAULT_TIMEOUT, _safe_json
     from .notion_crm_auth import delivery_uid as notion_crm_delivery_uid
     from .notion_setup_auth import (
-        BROWSER_COOKIE, browser_secret, grant_of, launch_claims, remember_browser, seconds_left, spend_grant,
+        BROWSER_COOKIE, bind_browser, browser_secret, grant_of, launch_claims, remember_browser, seconds_left, spend_grant,
     )
 except (ImportError, ValueError):
     from oauth.client import get_notion, DEFAULT_TIMEOUT, _safe_json
     from oauth.notion_crm_auth import delivery_uid as notion_crm_delivery_uid
     from oauth.notion_setup_auth import (
-        BROWSER_COOKIE, browser_secret, grant_of, launch_claims, remember_browser, seconds_left, spend_grant,
+        BROWSER_COOKIE, bind_browser, browser_secret, grant_of, launch_claims, remember_browser, seconds_left, spend_grant,
     )
 
 router = APIRouter()
@@ -67,11 +67,15 @@ def _setup_page(request: Request, uid: str, grant: dict, error_message: str | No
     left = seconds_left(grant)
     if left <= 0:
         return _setup_link_error(request, LINK_EXPIRED)
+    if not get_notion().oauth_client_secret:
+        raise HTTPException(status_code=503, detail='Notion setup is unavailable')
     browser = browser_secret(request)
+    if not bind_browser(grant, browser):
+        return _setup_link_error(request, LINK_EXPIRED)
     response = templates.TemplateResponse(
         request=request,
         name="setup_notion_crm.html",
-        context={"oauth_url": get_notion().get_oauth_url(uid, browser, grant, left), "error_message": error_message},
+        context={"oauth_url": get_notion().get_oauth_url(uid, browser, grant, min(left, 600)), "error_message": error_message},
         headers=PRIVATE_PAGE,
     )
     remember_browser(response, browser)

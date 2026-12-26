@@ -147,7 +147,8 @@ class NotionClient:
         """
         import db
 
-        token = secrets.token_urlsafe(32)
+        random_part = secrets.token_urlsafe(32)
+        token = random_part + "." + self._state_mac(f"browser:{random_part}:{browser}")
         record = json.dumps(
             {"uid": uid, "browser": self._browser_digest(browser), "grant": grant, "created_at": int(time.time()), "ttl": ttl},
             sort_keys=True,
@@ -163,7 +164,12 @@ class NotionClient:
         expired (its record aged out of the store), issued to another browser,
         or its record fails the integrity check.
         """
-        if not state or not browser:
+        if not state or not browser or not self.oauth_client_secret:
+            return None
+        # Check the browser before GETDEL so a different browser cannot spend the state.
+        random_part, _, signature = state.partition(".")
+        expected = self._state_mac(f"browser:{random_part}:{browser}")
+        if not hmac.compare_digest(signature.encode(), expected.encode()):
             return None
         import db
 

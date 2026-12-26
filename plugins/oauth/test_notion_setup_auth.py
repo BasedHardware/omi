@@ -34,7 +34,7 @@ from backend.testing.plugin_transport_test_keys import K2, config_for  # noqa: E
 from backend.utils.plugin_transport import PluginTransport, authorize_app_setup, plugin_transport  # noqa: E402
 
 os.environ['PLUGIN_CREDENTIAL_STORE'] = 'redis'
-with patch('redis.Redis'), patch.dict(os.environ, OMI_NOTION_CRM_APP_ID='wrong-at-startup'):
+with patch('redis.Redis'), patch.dict(os.environ, OMI_NOTION_CRM_APP_ID='wrong-at-startup', NOTION_OAUTH_CLIENT_SECRET='test-secret'):
     import db as plugin_db  # noqa: E402
     from oauth import conversation_created  # noqa: E402
     from oauth.client import client as notion_client  # noqa: E402
@@ -307,16 +307,34 @@ class NotionSetupAuthTests(unittest.TestCase):
         first, second, third = (self.state(browser.get(link)) for _ in range(3))
         at(320)
         self.assertIn('Notion is connected', self.finish(browser, first).text)
-        for seconds, state in ((630, second), (1799, third)):
-            at(seconds)
-            self.assert_expired(self.finish(browser, state, code='other'))
+        at(630)
+        self.assert_expired(self.finish(browser, second, code='other'))
+        for moment in (800, 1300):
+            at(moment)
+            third = self.state(self.finish(browser, third, code=''))
+        at(1799)
+        self.assert_expired(self.finish(browser, third, code='other'))
         self.assertEqual(self.saved[UID]['key'], 'token-for-code')
+
+    def retry_until(self, browser, state, at):
+        for seconds in (590, 1180, 1770):
+            at(seconds)
+            state = self.state(self.finish(browser, state, code=''))
+        return state
+
+    def test_state_expires_after_ten_minutes(self):
+        at, browser = self.clock(), self.browser()
+        state = self.state(browser.get(self.link()))
+        at(600)
+        self.assert_expired(self.finish(browser, state))
 
     def test_setup_can_finish_until_the_deadline_and_not_after(self):
         at, browser = self.clock(), self.browser()
         link = self.link()
-        at(600)
         first, second = (self.state(browser.get(link)) for _ in range(2))
+        for seconds in (590, 1180, 1770):
+            at(seconds)
+            first, second = (self.state(self.finish(browser, s, code='')) for s in (first, second))
         at(1800)
         self.assert_expired(self.finish(browser, first))
         self.assertEqual(self.saved, {})
@@ -326,6 +344,7 @@ class NotionSetupAuthTests(unittest.TestCase):
     def test_a_retry_page_does_not_extend_the_deadline(self):
         at, browser = self.clock(), self.browser()
         state = self.state(browser.get(self.link()))
+        state = self.retry_until(browser, state, at)
         at(1790)
         with patch.object(notion_client, 'get_access_token', return_value={'error': {'status': 400}}):
             retry = self.state(self.finish(browser, state))
@@ -340,6 +359,7 @@ class NotionSetupAuthTests(unittest.TestCase):
             at(0)
             browser = self.browser()
             state = self.state(browser.get(self.link()))
+            state = self.retry_until(browser, state, at)
             at(1799)
 
             def slow(code):
@@ -398,13 +418,33 @@ class NotionSetupAuthTests(unittest.TestCase):
     # --- Callback ---
 
     def test_callback_belongs_to_the_browser_that_started(self):
-        state = self.state(self.browser().get(self.link()))
+        original = self.browser()
+        state = self.state(original.get(self.link()))
         never_started, own_setup = self.browser(), self.browser()
         own_setup.get(self.link(uid=OTHER))
         for browser in (never_started, own_setup):
-            page = self.finish(browser, state)
-            self.assertEqual(page.status_code, 401)
+            with patch.object(notion_client, 'get_access_token') as exchange:
+                page = self.finish(browser, state)
+                self.assertEqual(page.status_code, 401)
+                exchange.assert_not_called()
         self.assertEqual(self.saved, {})
+        self.assertIn('Notion is connected', self.finish(original, state).text)
+
+    def test_first_open_binds_link_before_exchange(self):
+        link, browser = self.link(), self.browser()
+        self.state(browser.get(link))
+        self.assert_expired(self.browser().get(link))
+        self.state(browser.get(link))
+
+    def test_previous_setup_must_reopen_with_fresh_link(self):
+        with patch.object(self.redis, 'get', return_value=b'1'), patch.object(self.redis, 'set', return_value=None):
+            self.assert_expired(self.browser().get(self.link()))
+        self.state(self.browser().get(self.link()))
+
+    def test_missing_client_secret_refuses_setup(self):
+        with patch.object(notion_client, 'oauth_client_secret', None):
+            self.assertEqual(self.browser().get(self.link()).status_code, 503)
+        self.assertEqual(self.redis.store, {})
 
     def test_nonce_store_unavailable_refuses_the_write(self):
         browser = self.browser()
@@ -426,8 +466,8 @@ class NotionSetupAuthTests(unittest.TestCase):
         link = self.link()
         browser, replay = self.browser(), self.browser()
         self.finish(browser, self.state(browser.get(link)))
-        page = self.finish(replay, self.state(replay.get(link)), code='other')
-        self.assertEqual(page.status_code, 401)
+        self.assert_expired(replay.get(link))
+        self.assert_expired(self.finish(browser, self.state(browser.get(link)), code='other'))
         self.assertEqual(self.saved[UID]['key'], 'token-for-code')
 
     def test_old_and_new_servers_refuse_each_others_states(self):

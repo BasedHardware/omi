@@ -1,0 +1,3 @@
+{
+  "change": "Fixed recordings that could not be saved when the server had them without words, or when you use your own AI key"
+}
