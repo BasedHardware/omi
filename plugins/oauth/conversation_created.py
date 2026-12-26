@@ -13,10 +13,26 @@ from redis.exceptions import RedisError
 
 try:
     from .client import get_notion, DEFAULT_TIMEOUT, _safe_json
-    from .notion_crm_auth import delivery_uid as notion_crm_delivery_uid
+    from .notion_crm_auth import (
+        delivery_uid as notion_crm_delivery_uid,
+        finish_oauth,
+        page_account,
+        same_uid,
+        signin_required_page,
+        start_oauth,
+        start_session,
+    )
 except (ImportError, ValueError):
     from oauth.client import get_notion, DEFAULT_TIMEOUT, _safe_json
-    from oauth.notion_crm_auth import delivery_uid as notion_crm_delivery_uid
+    from oauth.notion_crm_auth import (
+        delivery_uid as notion_crm_delivery_uid,
+        finish_oauth,
+        page_account,
+        same_uid,
+        signin_required_page,
+        start_oauth,
+        start_session,
+    )
 
 router = APIRouter()
 # noinspection PyRedeclaration
@@ -42,21 +58,28 @@ DATABASE_FIELDS = {
 
 
 @router.get('/setup-notion-crm', response_class=HTMLResponse, tags=['notion'])
-async def setup_notion_crm(request: Request, uid: str):
+async def setup_notion_crm(request: Request, uid: str, omi_token: str = ''):
     """
     Simple setup page Form page for Notion CRM plugin.
     """
     if not uid:
         raise HTTPException(status_code=400, detail='UID is required')
-    oauth_url = get_notion().get_oauth_url(uid)
-    return templates.TemplateResponse("setup_notion_crm.html", {"request": request, "uid": uid, "oauth_url": oauth_url})
+    account = await asyncio.to_thread(page_account, request, uid, omi_token)
+    if account is None:
+        return signin_required_page("Notion CRM")
+    oauth_url, state = get_notion().oauth_url_and_state(account)
+    response = templates.TemplateResponse(
+        "setup_notion_crm.html", {"request": request, "uid": account, "oauth_url": oauth_url}
+    )
+    start_oauth(response, account, state)
+    return start_session(response, account)
 
 
 def response_setup_notion_crm_page(request: Request, uid: str, err: str):
     if not uid:
         raise HTTPException(status_code=400, detail='UID is required')
-    oauth_url = get_notion().get_oauth_url(uid)
-    return templates.TemplateResponse(
+    oauth_url, state = get_notion().oauth_url_and_state(uid)
+    response = templates.TemplateResponse(
         "setup_notion_crm.html",
         {
             "request": request,
@@ -65,6 +88,8 @@ def response_setup_notion_crm_page(request: Request, uid: str, err: str):
             "error_message": err if err != "" else None,
         },
     )
+    start_oauth(response, uid, state)
+    return response
 
 
 @router.get('/auth/notion/callback', response_class=HTMLResponse, tags=['notion'])
@@ -73,10 +98,18 @@ async def callback_auth_notion_crm(request: Request, state: str, code: str):
     Callback from Notion Oauth.
     """
 
+    # The account comes from the browser-bound state cookie of the browser
+    # that started this flow, never from the state value itself. Missing or
+    # mismatched cookies are rejected before the state is consumed or any code
+    # is exchanged.
+    cookie_uid = finish_oauth(request, state)
+    if not cookie_uid:
+        raise HTTPException(status_code=400, detail='Invalid OAuth state')
+
     # Consume the state atomically: it is single-use, so a replayed callback
     # finds no record and is rejected here, before any token exchange.
     uid = get_notion().consume_state_token(state)
-    if not uid:
+    if not uid or not same_uid(cookie_uid, uid):
         raise HTTPException(status_code=400, detail='Invalid OAuth state')
 
     # Get access token

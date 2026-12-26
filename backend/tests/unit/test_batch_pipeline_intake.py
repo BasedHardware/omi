@@ -927,9 +927,21 @@ def test_upload_that_can_still_move_keeps_the_ordinary_interval_without_a_gate_r
     assert store.gate_reads == 0
 
 
-@pytest.mark.parametrize('case', [{'age': 600}, {'state': 'open', 'age': 600}, {'state': 'unknown'}], ids=str)
-def test_a_gate_without_a_live_state_keeps_the_ordinary_interval(release_gate, case):
-    status = durable_status(release_gate(**case), 'synthetic-owner', 'bp_first', poll=True)
+@pytest.mark.parametrize('state', ['closed', 'open'])
+def test_a_stale_gate_releases_nothing_so_phones_keep_the_closed_interval(release_gate, state):
+    status = durable_status(release_gate(state=state, age=600), 'synthetic-owner', 'bp_first', poll=True)
+    assert 4 * 3600 * 1000 <= status['poll_after_ms'] < 6 * 3600 * 1000
+    assert status['status'] == 'processing' and 'reason_code' not in status
+
+
+@pytest.mark.parametrize('gate', [None, {'state': 'unknown'}], ids=['missing', 'malformed'])
+def test_a_missing_or_malformed_gate_keeps_the_ordinary_interval(release_gate, gate):
+    store = release_gate()
+    if gate is None:
+        del store.rows['backlog_release', 'gate']
+    else:
+        store.rows['backlog_release', 'gate'].update(gate)
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
     assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
 
 

@@ -96,7 +96,7 @@ class ExportSources:
         cid, target, claims = row.get('id'), row.get('sync_merged_into'), row.get('claims')
         if not isinstance(cid, str):
             return
-        if row.get('v3_audio_erased'):
+        if row.get('v3_audio_erased') or row.get('v3_audio_purge_pending'):
             self._removed.add(cid)
         elif row.get('deleted') and isinstance(target, str):
             self._merged[cid] = target

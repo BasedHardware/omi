@@ -99,7 +99,9 @@ def main() -> None:
     # evaluation points are one day AFTER each usage day: increase(...[1d]) at T covers day T-1
     t0 = dt.datetime.fromisoformat(a.start).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
     t1 = dt.datetime.fromisoformat(a.end).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
-    open_month_start = min(a.start, a.end[:7] + "-01")
+    # Mercury can rewrite 61 days. Include the full first month for invoice weights.
+    earliest = dt.date.fromisoformat(a.end) - dt.timedelta(days=60)
+    open_month_start = min(a.start, earliest.replace(day=1).isoformat())
     t0_pinecone = dt.datetime.fromisoformat(open_month_start).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
     out = {
         "window": {"start": a.start, "end": a.end},
