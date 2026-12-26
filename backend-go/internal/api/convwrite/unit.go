@@ -3,16 +3,31 @@ package convwrite
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-// Reader owns the marker writes and the bounded live lookup.
+// Writer commits conversation edits and group changes.
+type Writer interface {
+	Feed(context.Context, apix.Call, Feed) (map[string]any, error)
+	PrepareFeed(context.Context, apix.Call) (map[string]any, error)
+	Mutate(context.Context, apix.Call, Mutation) (map[string]any, error)
+	Edit(context.Context, apix.Call, Edit) (json.RawMessage, error)
+	Unlink(context.Context, apix.Call, string) (map[string]any, error)
+	Separate(context.Context, apix.Call, string) (map[string]any, error)
+}
+
+// Reader owns live markers and the guarded conversation projections.
 type Reader interface {
+	Search(context.Context, apix.Call, Search) (Page, error)
+	Analytics(context.Context, apix.Call, string) (map[string]any, error)
+	Recipients(context.Context, apix.Call, string) (map[string]any, error)
+	Finalization(context.Context, apix.Call, string) (map[string]any, error)
+	Wait(context.Context, apix.Call, string, string) (string, json.RawMessage, error)
 	Live(context.Context, apix.Call, bool) (bool, map[string]any, error)
-	Episode(context.Context, apix.Call, string, string, string) error
 }
 
 const channel = "X-Omi-App-Channel"
@@ -22,7 +37,7 @@ func beta(in apix.Input) (bool, *apix.Error) {
 }
 
 // Unit marks all polls as mutations because new clients change capture admission.
-func Unit(r Reader) apix.Unit {
+func Unit(r Reader, w Writer, a Admission) apix.Unit {
 	policy := apix.Policy{
 		Effect: apix.EffectMutation, AuthActivity: apix.AuthWithActivityHooks, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
@@ -40,13 +55,59 @@ func Unit(r Reader) apix.Unit {
 		}
 		return map[string]any{"v3": enabled, "conversation": compact(row)}, nil
 	}, encode)
-	u := apix.Unit{Name: "convwrite", Reasons: []apix.Reason{"live_unavailable"}, Routes: []apix.Route{
+	u := apix.Unit{Name: "convwrite", Reasons: []apix.Reason{"live_unavailable", "episodes_unavailable", "conversation_edit", "summary_wait_off"}, Routes: []apix.Route{
 		{Method: "GET", Pattern: "/v1/conversations/live", Policy: policy, Handle: live},
 	}}
-	policy.Headers = []string{channel, "X-App-Build"}
-	for _, pattern := range []string{"/v1/episodes", "/v1/episodes/live", "/v1/episodes/by-conversation/{conversation_id}"} {
-		u.Routes = append(u.Routes, apix.Route{Method: "GET", Pattern: pattern, Policy: policy, Handle: episode(r, pattern)})
+	u.Routes = append(u.Routes, homeRoutes(w, policy)...)
+	policy.Headers = nil
+	u.Routes = append(u.Routes, finishRoute(a, policy))
+	for _, route := range []struct {
+		method, name string
+		get          func(context.Context, apix.Call, string) (map[string]any, error)
+	}{
+		{"GET", "finalization", r.Finalization},
+		{"GET", "analytics", r.Analytics},
+		{"GET", "share-recipients", r.Recipients},
+		{"DELETE", "calendar-event", w.Unlink},
+		{"POST", "capture-group/separate", w.Separate},
+	} {
+		status := apix.Typed(func(in apix.Input) (string, *apix.Error) { return in.Path("conversation_id"), nil }, func(ctx context.Context, c apix.Call, id string) (map[string]any, error) {
+			out, err := route.get(ctx, c, id)
+			if err != nil {
+				return nil, editError(err)
+			}
+			return out, nil
+		}, encode)
+		u.Routes = append(u.Routes, apix.Route{Method: route.method, Pattern: "/v1/conversations/{conversation_id}/" + route.name, Policy: policy, Handle: status})
 	}
+	u.Routes = append(u.Routes, apix.Route{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/summary/wait", Policy: policy, Handle: wait(r)})
+	for _, action := range []string{"starred", "visibility", "title", "summary", "events", taskItems, renameItem} {
+		p := policy
+		if action == "summary" || action == "events" || action == taskItems || action == renameItem {
+			p.JSONBody, p.MaxBodyBytes = true, 1<<20
+		}
+		u.Routes = append(u.Routes, apix.Route{Method: "PATCH", Pattern: "/v1/conversations/{conversation_id}/" + action, Policy: p, Handle: edit(w, action)})
+	}
+	changes := policy
+	changes.JSONBody, changes.MaxBodyBytes = true, 1<<20
+	u.Routes = append(u.Routes, apix.Route{Method: "POST", Pattern: "/v1/conversations/{conversation_id}/mutations", Policy: changes, Handle: mutation(w)})
+	u.Routes = append(u.Routes, apix.Route{Method: "DELETE", Pattern: "/v1/conversations/{conversation_id}/" + taskItems, Policy: changes, Handle: edit(w, removeItem)})
+	changes.RateLimit = apix.RateLimit{Name: "conversations:search", Subject: apix.SubjectUID, Max: 60, Window: time.Hour, Outage: apix.OutageAllow}
+	u.Routes = append(u.Routes, apix.Route{Method: "POST", Pattern: "/v1/conversations/search", Policy: changes, Handle: search(r)})
+	policy.Headers = []string{channel, "X-App-Build"}
+	add := func(method, pattern string, p apix.Policy) {
+		u.Routes = append(u.Routes, apix.Route{Method: method, Pattern: pattern, Policy: p, Handle: episode(pattern)})
+	}
+	for _, pattern := range []string{"/v1/episodes", "/v1/episodes/live", "/v1/episodes/by-conversation/{conversation_id}", episodeDetail} {
+		add("GET", pattern, policy)
+	}
+	write := policy
+	write.RateLimit = apix.RateLimit{Name: "episodes:write", Subject: apix.SubjectUID, Max: 60, Window: time.Hour, Outage: apix.OutageAllow}
+	add("POST", episodeDetail+"/items/{item_id}/dismiss", write)
+	write.MaxBodyBytes, write.JSONBody = 1<<20, true
+	add("POST", episodeDetail+"/wrap-up", write)
+	policy.MaxBodyBytes, policy.JSONBody = 16<<20, true
+	add("PATCH", episodeDetail+"/assign-speaker", policy)
 	return u
 }
 

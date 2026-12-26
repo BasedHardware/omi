@@ -26,7 +26,7 @@ import (
 // renameOwner gives the case a fresh owner, so cases never share Redis keys, including the
 // forms the owner takes inside a key: its sha256 hex, and base64 in `cache:` keys.
 func renameOwner(raw []byte, uid string) []byte {
-	pairs := []string{hashHex(caseUID), hashHex(uid), hashHex(caseUID + ":inbox-test-key"), hashHex(uid + ":inbox-test-key"),
+	pairs := []string{hashHex(caseUID), hashHex(uid), indexJobID(caseUID), indexJobID(uid), hashHex(caseUID + ":inbox-test-key"), hashHex(uid + ":inbox-test-key"),
 		hashHex(fmt.Sprintf("[%q]", caseUID)), hashHex(fmt.Sprintf("[%q]", uid))}
 	if strings.Contains(string(raw), "/dev-harness/chat-first/") {
 		pairs = append(pairs, hashHex(caseUID+"-disabled"), hashHex(uid+"-disabled"))
@@ -148,10 +148,10 @@ func (e restEmulator) call(t *testing.T, path string, body any) []byte {
 	return out
 }
 
-func (e restEmulator) seed(t *testing.T, documents map[string]json.RawMessage) {
+func (e restEmulator) seed(t *testing.T, documents map[string]json.RawMessage) []byte {
 	t.Helper()
 	if len(documents) == 0 {
-		return
+		return nil
 	}
 	writes := make([]any, 0, len(documents))
 	for path, raw := range documents {
@@ -163,7 +163,7 @@ func (e restEmulator) seed(t *testing.T, documents map[string]json.RawMessage) {
 		}
 		writes = append(writes, map[string]any{"update": map[string]any{"name": e.documents + "/" + path, "fields": doc.Fields}})
 	}
-	e.call(t, ":commit", map[string]any{"writes": writes})
+	return e.call(t, ":commit", map[string]any{"writes": writes})
 }
 
 // dump is every document, as the recorder's Emulator.dump: path to {"fields": ...}.
@@ -217,7 +217,7 @@ func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string
 	t.Helper()
 	out := map[string]any{}
 	for _, key := range scanKeys(ctx, t, rdb) {
-		if !namesOwner(key, uid) && !chatShareKey(t, key) && !slices.Contains(extra, key) {
+		if key != "public-memories" && !namesOwner(key, uid) && !chatShareKey(t, key) && !slices.Contains(extra, key) {
 			continue
 		}
 		kind, err := rdb.Do(ctx, "TYPE", key)
@@ -238,6 +238,12 @@ func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string
 			members, membersErr := rdb.SMembers(ctx, key)
 			if membersErr != nil {
 				t.Fatal(membersErr)
+			}
+			if key == "public-memories" {
+				members = slices.DeleteFunc(members, func(member string) bool { return !strings.Contains(member, uid) })
+				if len(members) == 0 {
+					continue
+				}
 			}
 			slices.Sort(members)
 			value = members
@@ -287,6 +293,12 @@ func deleteOwnerKeys(t *testing.T, rdb *redisx.Client, uid string) {
 	t.Helper()
 	ctx := context.WithoutCancel(t.Context())
 	for key := range ownerKeys(ctx, t, rdb, uid) {
+		if key == "public-memories" {
+			if _, err := rdb.Do(ctx, "SREM", key, "note-"+uid); err != nil {
+				t.Error(err)
+			}
+			continue
+		}
 		if _, err := rdb.Del(ctx, key); err != nil {
 			t.Error(err)
 		}

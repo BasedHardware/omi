@@ -134,7 +134,7 @@ allowlist before any client opens.
 | chat-data | 12 | 6 | 2 | 6 | 2 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
-| convwrite | 4 | 0 | 0 | 0 | 0 |
+| convwrite | 27 | 0 | 0 | 0 | 0 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | dev-harness | 4 | 1 | 1 | 0 | 0 |

@@ -2,59 +2,59 @@
   "cases": [
     {
       "id": "searchtools-deleted",
-      "sha256": "39a56200f8443df836aecc22fb843b4797d6c5c4eff693b45f0f0ccb9374811e"
+      "sha256": "bc7c3f524c307802729f9613fb50c8f9d183803f23b4de81192a9c485b1936c0"
     },
     {
       "id": "searchtools-deleting",
-      "sha256": "ce647b7a1fd894042c9d9dc2200b7ecfd950b8f4ac366008ac879a8c3b5dd9b8"
+      "sha256": "f1e4b68cd814192373e1bf9737fc79877706d72ae37c2a47345d2bb7ef1a53a3"
     },
     {
       "id": "searchtools-empty",
-      "sha256": "c2d877de21e4c53d4b19233b746c382e67fe3a66e7e081ab74e64aca16350d30"
+      "sha256": "b07272e37ef2841d11841b61c690f619de6966bc6689cfa9d4cee91108cb37ea"
     },
     {
       "id": "searchtools-ignored-query",
-      "sha256": "47bd29fa57e0c60fe12a539e024895d83644817d1de13ae5051085bb1852f650"
+      "sha256": "367f599ab12ea56f0a1d189bb998c335b41e8667ffd8f8a8276196c62c7ecc42"
     },
     {
       "id": "searchtools-legacy",
-      "sha256": "8364b9735692e89b165184d46f4da1daf27d5ed64966454218e6b290bd82f53c"
+      "sha256": "6239650b3712502106d293039d924de351b4d65dea278eaa670fe69dfa87234b"
     },
     {
       "id": "searchtools-locked",
-      "sha256": "e066912c8f76e2b5505c69f3fcb2eadd0b1bf4be3010cf4a3f3aa813ac5efdb4"
+      "sha256": "e0dc8b35ddd62b41e7ce8505140aab698670771d244c03ee9eeb848e86f6b363"
     },
     {
       "id": "searchtools-malformed",
-      "sha256": "b80cb6a5f0432875d47e3c9b7d74c00fbb089417057de5b987ed0a782573d725"
+      "sha256": "6016391c95c0b2892806a57b88ff15c2180c7ba24980a095a02023ee2a777ab1"
     },
     {
       "id": "searchtools-many",
-      "sha256": "33de9a7c267be90d176f35e1b4e2e25312d2b0f4d7df1fada2cd93ea8db831c7"
+      "sha256": "b0af1d0420dc81b1eb09195a844940fd0b899782be8ac4cce9348b6b9ed44fa9"
     },
     {
       "id": "searchtools-one",
-      "sha256": "8bf7a4c78e1f6e7ccfb7392ad14e18615320746236be26b4bfa00fa63a38a679"
+      "sha256": "ae24c94bda1d9bfc21366576d72243ee773a670d2b13d448e57f1f5357257989"
     },
     {
       "id": "searchtools-other",
-      "sha256": "6a09a25a6efd25c39fbcf8fe99d988bbd277b8cbf718aedb186b6d9833bcc8ab"
+      "sha256": "a9bebefef8ea7128d34f08898a5b076a3250b9d8af35f85535e6be24248c7ae5"
     },
     {
       "id": "searchtools-unauthenticated",
-      "sha256": "80014d7e99363bc36bd6cac7536544522e599b0da05e17e02f722d10913bde41"
+      "sha256": "c2d287609a8fcf3dea377fc79ee20e7f3eb7f865c69eccac8f557ee78578480c"
     }
   ],
   "python": {
-    "commit": "6c1e17663bfe4341b412d7a00ff0fcf877b01e82",
+    "commit": "30236f8244adc2c70f05a0468cac09bb1a27daa0",
     "recorder": "port-goldens/1"
   },
   "python_sources": {
     "backend/database/conversation_visibility_counts.py": "875e2599bc5a06585effb2054602bc1cb1ebc6dbb957f82a88eb332ff58498f1",
     "backend/database/daily_summaries.py": "0b44cad39bd23326a026d4b6c30928831f1e8c8d9a71f03102d699c749775afe",
     "backend/database/folders.py": "feb9be405dc5b5bd1e69c6f9e3e6d8be8ba005533f560d4843de20bc3e4128fb",
-    "backend/database/memories.py": "0e978c19285c6e77b42bbfc111cc9890b09f3d69a886e27b8f58ebef3539c1da",
-    "backend/database/users.py": "13fc645a9182ec62f07e739c5713ed5e6486ff4c378ee78d9750d56d41392cfd",
+    "backend/database/memories.py": "7a495cd65e8aa948e067d00b105ae552300c0311b4cd1074b5d2357661777189",
+    "backend/database/users.py": "8b54893ea1d3bb0f90ae902812f47a1c54a51045f6b07d8ba0a18e74ad56ac39",
     "backend/routers/search.py": "f8cc34904680be435d518601a80280e03fb775595c37565818a81bbf06e04329"
   },
   "schema": "parity-manifest/v1",

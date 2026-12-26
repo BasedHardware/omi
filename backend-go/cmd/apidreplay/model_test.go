@@ -17,6 +17,12 @@ import (
 )
 
 type modelProvider struct {
+	Lane  string `json:"lane"`
+	Match struct {
+		Method string            `json:"method"`
+		Path   string            `json:"path"`
+		Query  map[string]string `json:"query_contains"`
+	} `json:"match"`
 	Respond struct {
 		Status int             `json:"status"`
 		JSON   json.RawMessage `json:"json"`

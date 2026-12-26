@@ -20,6 +20,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/BasedHardware/omi/backend-go/cmd/internal/inboxwire"
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/livepoll"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
@@ -49,6 +50,7 @@ const registrySeriesBudget = 30_000
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
 	appCatalog    *appsstore.Store
+	episodeFence  livepoll.EpisodeFence
 	jobs          *queue.Store
 	audioPool     *pgxpool.Pool
 	uploadReady   bool
@@ -178,7 +180,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		}
 	}
 	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
-		Fences: []apix.Fence{inboxwire.Fence{}}, LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
+		Fences: []apix.Fence{inboxwire.Fence{}, &b.episodeFence}, LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
 	// crypto/rand.Read always fills its buffer or terminates the process.
 	_, _ = rand.Read(cfg.LogSalt)
 	if err = b.configureProxies(&cfg, opt); err != nil {
@@ -222,12 +224,12 @@ func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
 		switch name {
 		case "chat-data",
-			synchttp.UploadName, userstail.MigrationName, "agent-inbox", "entity-pages", "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+			synchttp.UploadName, userstail.MigrationName, "agent-inbox", "entity-pages", "review", "chat-sessions", "conversations", "convwrite", "folders", "phone-calls", "screen-frames":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
 			}
-			if name == "conversations" || name == "folders" {
+			if name == "conversations" || name == "convwrite" || name == "folders" {
 				b.conversationList = conversationListConfig(b.secret)
 			}
 		case "insights":

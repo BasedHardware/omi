@@ -5,13 +5,11 @@ package apidreplay
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -51,6 +49,7 @@ type parityCase struct {
 		Variables    map[string]string          `json:"env"`
 		Clock        time.Time                  `json:"clock"`
 		Firestore    map[string]json.RawMessage `json:"firestore"`
+		Source       string                     `json:"firestore_from"`
 		Packed       *struct {
 			Encoding string `json:"encoding"`
 			Data     []byte `json:"data"`
@@ -75,6 +74,8 @@ type parityCase struct {
 type outcome struct {
 	Cost           firestoreCost     `json:"cost"`
 	Effects        []modelEffect     `json:"effects"`
+	BodyGzip       []byte            `json:"body_gzip"`
+	AfterGzip      []byte            `json:"firestore_after_gzip"`
 	Status         int               `json:"status"`
 	Headers        map[string]string `json:"headers"`
 	Body           any               `json:"body"`
@@ -85,15 +86,16 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
-	UID       string
-	Objects   map[string]any
-	Docs      *docstore.Store
-	Redis     *redisx.Client
-	Clock     clock.Clock
-	Log       *slog.Logger
-	Providers []modelProvider
-	Effects   []modelEffect
-	Variables map[string]string
+	UID         string
+	Objects     map[string]any
+	Docs        *docstore.Store
+	Redis       *redisx.Client
+	Clock       clock.Clock
+	Log         *slog.Logger
+	Providers   []modelProvider
+	Effects     []modelEffect
+	Variables   map[string]string
+	ProviderURL string
 }
 
 type build func(t *testing.T, e env) apix.Unit
@@ -128,7 +130,7 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 			t.Fatalf("%s: not a recorded case: %v", file, decodeErr)
 		}
 		route := probe.When.Method + " " + probe.When.Path
-		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, host, rdb, raw, mount, options) })
+		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, dir, host, rdb, raw, mount, options) })
 		s := score[route]
 		s[1]++
 		if passed {
@@ -146,27 +148,7 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 	}
 }
 
-func (c *parityCase) unpack(t *testing.T, uid string) {
-	t.Helper()
-	if packed := c.Given.Packed; packed != nil {
-		if packed.Encoding != "gzip+base64" || len(c.Given.Firestore) != 0 {
-			t.Fatal("invalid packed seed")
-		}
-		zr, err := gzip.NewReader(bytes.NewReader(packed.Data))
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, readErr := io.ReadAll(zr)
-		if err = zr.Close(); err != nil || readErr != nil {
-			t.Fatal("unpack seed", err, readErr)
-		}
-		if err = json.Unmarshal(renameOwner(data, uid), &c.Given.Firestore); err != nil || len(c.Given.Firestore) != packed.Count {
-			t.Fatal("packed documents", err)
-		}
-	}
-}
-
-func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount build, options []mountOption) {
+func replayOne(t *testing.T, dir, host string, rdb *redisx.Client, raw []byte, mount build, options []mountOption) {
 	t.Helper()
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
@@ -177,6 +159,30 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	var c parityCase
 	if err := json.Unmarshal(renameOwner(raw, uid), &c); err != nil {
 		t.Fatal(err)
+	}
+	if strings.HasPrefix(c.ID, "convwrite-feed-") {
+		// Python's owner-bound cards and cursors are replayed in isolated projects.
+		uid = "uid-test-feedcases"
+	}
+	if strings.HasPrefix(c.ID, "convwrite-final-") {
+		uid = "uid-test-finalize"
+	}
+	if strings.Contains(c.ID, "-reminder-") && strings.HasPrefix(c.ID, "convwrite-") {
+		uid = "uid-test-reminder"
+	}
+	if name := c.Given.Source; name != "" {
+		if !strings.HasPrefix(name, "convwrite-") || filepath.Base(name) != name || c.Given.Firestore != nil || c.Given.Packed != nil {
+			t.Fatal("ambiguous Firestore seed")
+		}
+		seed, err := os.ReadFile(filepath.Join(dir, name+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var donor parityCase
+		if err = json.Unmarshal(renameOwner(seed, uid), &donor); err != nil || donor.Given.Source != "" || donor.ID != name {
+			t.Fatal("invalid Firestore seed", name, err)
+		}
+		c.Given.Firestore, c.Given.Packed = donor.Given.Firestore, donor.Given.Packed
 	}
 	c.unpack(t, uid)
 	want := c.Then
@@ -214,7 +220,8 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	if c.ID == "entity-pages-encoded" {
 		rekeyPage(t, uid, c.Given.Firestore)
 	}
-	emulator.seed(t, c.Given.Firestore)
+	seeded := emulator.seed(t, c.Given.Firestore)
+	bindMutationRevision(t, &c, seeded)
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
 	var extra []string
 	if c.Unit == "agent-inbox" {
@@ -228,6 +235,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
 	e := env{UID: uid, Objects: c.Given.Objects, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), Providers: c.Given.Providers, Effects: want.Effects, Variables: c.Given.Variables}
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		e.ProviderURL = conversationStub(t, &c, uid)
+	}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
 	if c.Unit == "agent-inbox" {
 		deps.Fences = []apix.Fence{inboxwire.Fence{}}
@@ -291,13 +301,20 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
-	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
+	changes := changed(t, before, after)
+	if c.When.Path == "/v1/home/feed/prepare" {
+		revealHome(t, uid, asObject(changes))
+	}
+	diffKeyed(t, "document", opaqueTokens(in.mask(changes)), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
 	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
 	redisGot := in.mask(normal(t, json.RawMessage(written)))
 	redisWant := normal(t, want.RedisChanged)
 	if strings.HasPrefix(c.ID, "developer-goals-") {
 		maskGoalVersion(t, redisGot, uid)
 		maskGoalVersion(t, redisWant, uid)
+	}
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		redisGot, redisWant = generationTokens(redisGot), generationTokens(redisWant)
 	}
 	diffKeyed(t, "redis key", redisGot, redisWant, sameRedisEntry)
 	if t.Failed() {
@@ -330,135 +347,6 @@ func request(t *testing.T, c parityCase) *http.Request {
 		req.Header.Set(h[0], h[1])
 	}
 	return req
-}
-
-func responseBody(got *httptest.ResponseRecorder) any {
-	if got.Body.Len() == 0 {
-		return nil
-	}
-	if strings.Contains(got.Header().Get("Content-Type"), "json") {
-		var v any
-		if json.Unmarshal(got.Body.Bytes(), &v) == nil {
-			return v
-		}
-	}
-	return map[string]any{"$text": got.Body.String()}
-}
-
-// diffKeyed reports every key whose value differs, and keys only one side wrote.
-func diffKeyed(t *testing.T, what string, got, want any, equal func(t *testing.T, a, b any) bool) {
-	t.Helper()
-	g := asObject(got)
-	w := asObject(want)
-	keys := map[string]bool{}
-	for k := range g {
-		keys[k] = true
-	}
-	for k := range w {
-		keys[k] = true
-	}
-	names := make([]string, 0, len(keys))
-	for k := range keys {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	if equal == nil {
-		equal = same
-	}
-	for _, k := range names {
-		gv, inGo := g[k]
-		wv, inPy := w[k]
-		switch {
-		case !inGo:
-			t.Errorf("%s %s: Python wrote %s, Go did not", what, k, compact(t, wv))
-		case !inPy:
-			t.Errorf("%s %s: Go wrote %s, Python did not", what, k, compact(t, gv))
-		case !equal(t, gv, wv):
-			t.Errorf("%s %s\n  go:     %s\n  python: %s", what, k, compact(t, gv), compact(t, wv))
-		}
-	}
-}
-
-func asObject(v any) map[string]any {
-	if m, ok := v.(map[string]any); ok {
-		return m
-	}
-	return map[string]any{}
-}
-
-// sameRedisEntry allows the TTL to have run down by a second or two; type and value must match.
-func sameRedisEntry(t *testing.T, a, b any) bool {
-	t.Helper()
-	ga, gok := a.(map[string]any)
-	wa, wok := b.(map[string]any)
-	if !gok || !wok {
-		return same(t, a, b)
-	}
-	gt, gNum := ga["ttl"].(float64)
-	wt, wNum := wa["ttl"].(float64)
-	if !gNum || !wNum || math.Abs(gt-wt) > ttlSlack || (gt < 0) != (wt < 0) {
-		return false
-	}
-	return same(t, ga["type"], wa["type"]) && same(t, ga["value"], wa["value"])
-}
-
-// opaqueFields are fields holding a fresh random token on each runtime, by collection: a case
-// requires that the token was written, not its bytes.
-var opaqueFields = map[string][]string{
-	"/conversations/chat-first-e2e-capture-v1": {"home_source_version"},
-	"batch_pipeline_privacy/":                  {"memo_token"},
-	"/episode_links/home_feed_control":         {"generation", "policy_epoch"},
-}
-
-// opaqueTokens replaces each such token with one placeholder.
-func opaqueTokens(v any) any {
-	for path, doc := range asObject(v) {
-		fields := asObject(asObject(doc)["fields"])
-		for marker, names := range opaqueFields {
-			if !strings.Contains(path, marker) {
-				continue
-			}
-			for _, name := range names {
-				if _, ok := fields[name]; ok {
-					fields[name] = map[string]any{"stringValue": "<token>"}
-				}
-			}
-		}
-	}
-	return v
-}
-
-// same compares two JSON-shaped values by their canonical encoding (sorted keys).
-func same(t *testing.T, a, b any) bool {
-	t.Helper()
-	return compact(t, a) == compact(t, b)
-}
-
-func compact(t *testing.T, v any) string {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("encode %v: %v", v, err)
-	}
-	return string(b)
-}
-
-// normal is v after a JSON round trip, so recorded and observed values compare as the same
-// types; nothing becomes an empty object.
-func normal(t *testing.T, v any) any {
-	t.Helper()
-	raw, ok := v.(json.RawMessage)
-	if !ok {
-		raw = json.RawMessage(compact(t, v))
-	}
-	var out any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatalf("decode %s: %v", raw, err)
-	}
-	if out == nil {
-		return map[string]any{}
-	}
-	return out
 }
 
 // markerGate is apid's deletion gate (cmd/apid batch.Status).

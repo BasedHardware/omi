@@ -14,6 +14,8 @@ Exit status: 0 recorded (or identical), 1 a re-recording differs, 2 a case could
 from __future__ import annotations
 
 import argparse
+import base64
+import gzip
 import json
 import os
 import subprocess
@@ -25,6 +27,7 @@ from pathlib import Path
 from .snapshot import (
     RECORDER_VERSION,
     canonical,
+    compact,
     case_files,
     corpus_dir,
     load_case,
@@ -66,6 +69,38 @@ def _record_one(case: dict, index: int, emulator_host: str) -> dict:
         return json.loads(result_path.read_text(encoding='utf-8'))
 
 
+def compact_conversation(case: dict) -> None:
+    # MANIFEST.json pins the recorder, Python revision and digest of every case.
+    case.pop('python', None)
+    if case.get('expect_go') is None:
+        case.pop('expect_go', None)
+    given, when, outcome = case['given'], case['when'], case['then']
+    if 'firestore_from' in given:
+        given.pop('firestore', None)
+        given.pop('firestore_packed', None)
+    for obj, keys in ((given, ('redis', 'firestore')), (when, ('query',)), (outcome, ('effects', 'redis_changed', 'firestore_after'))):
+        for key in keys:
+            if not obj.get(key):
+                obj.pop(key, None)
+    outcome['cost'] = {key: value for key, value in outcome['cost'].items() if value}
+    # Preserve complete documents, including repeated schemas and values.
+    for obj, field in ((given, 'firestore'), (outcome, 'body'), (outcome, 'firestore_after')):
+        if field not in obj:
+            continue
+        raw = compact(obj[field])
+        if len(raw) < 300:
+            continue
+        data = base64.b64encode(gzip.compress(raw, mtime=0)).decode('ascii')
+        if field == 'firestore':
+            packed = {'encoding': 'gzip+base64', 'count': len(obj[field]), 'data': data}
+            if len(raw) > len(compact(packed)) + 8:
+                obj['firestore_packed'] = packed
+                del obj[field]
+        elif len(raw) > len(data) + 8:
+            obj[field + '_gzip'] = data
+            del obj[field]
+
+
 def _record(unit: str, only: str | None, directory: Path, out: Path, reverse: bool, jobs: int) -> int:
     emulator_host = loopback_emulator_host()
     entry = unit_entry(unit)
@@ -75,6 +110,15 @@ def _record(unit: str, only: str | None, directory: Path, out: Path, reverse: bo
         print(f'port_goldens: no case to record for unit {unit} in {directory}', file=sys.stderr)
         return 2
     cases = [load_case(path, unit) for path in paths]
+    if unit == 'convwrite':
+        files = {p.stem: p for p in case_files(directory)}
+        for case in cases:
+            given = case['given']
+            if source := given.get('firestore_from'):
+                donor = load_case(files[source], unit)['given']
+                if 'firestore' in given or 'firestore_packed' in given or 'firestore_from' in donor:
+                    raise ValueError('ambiguous Firestore seed')
+                given.update({key: donor[key] for key in ('firestore', 'firestore_packed') if key in donor})
     order = list(range(len(cases)))
     if reverse:
         order.reverse()
@@ -94,7 +138,10 @@ def _record(unit: str, only: str | None, directory: Path, out: Path, reverse: bo
         case.setdefault('normalize', [])
         case.setdefault('expect_go', None)
         case['python'] = {'commit': commit, 'recorder': RECORDER_VERSION}
-        (out / path.name).write_text(canonical(case), encoding='utf-8')
+        if unit == 'convwrite':
+            compact_conversation(case)
+        payload = compact(case).decode('utf-8') + '\n' if unit == 'convwrite' else canonical(case)
+        (out / path.name).write_text(payload, encoding='utf-8')
     if out != directory:
         for path in case_files(directory):  # cases outside the selection ride along unchanged
             if not (out / path.name).exists():

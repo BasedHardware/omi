@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
@@ -34,7 +37,7 @@ func TestLiveWithoutListSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kit := apitest.Open(t, unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity})
+	kit := apitest.Open(t, unit, apitest.Deps{Fences: []apix.Fence{&b.episodeFence}, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity})
 	req := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/conversations/live", nil)
 	req.Header.Set("Authorization", apitest.Bearer(uid))
 	out := httptest.NewRecorder()
@@ -67,7 +70,7 @@ func TestBetaEpisodeUpdatesLiveAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kit := apitest.Open(t, unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity})
+	kit := apitest.Open(t, unit, apitest.Deps{Fences: []apix.Fence{&b.episodeFence}, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity})
 	for _, step := range []struct{ path, channel, want string }{
 		{"/v1/conversations/live", "store", `"v3":false`},
 		{"/v1/episodes/live", "beta", `"enabled":false`},
@@ -87,7 +90,94 @@ func TestBetaEpisodeUpdatesLiveAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	families, err := b.metrics.Gather()
-	if err != nil || len(families) != 1 || families[0].GetName() != "omi_episode_endpoint_calls_total" || families[0].Metric[0].GetCounter().GetValue() != 1 {
-		t.Fatalf("episode metric: %v %v", families, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() == "omi_episode_endpoint_calls_total" {
+			if len(family.Metric) != 1 || family.Metric[0].GetCounter().GetValue() != 1 {
+				t.Fatalf("episode metric: %v", family)
+			}
+			return
+		}
+	}
+	t.Fatal("episode counter missing")
+}
+
+func TestConversationActionsOutsideProduction(t *testing.T) {
+	paths, err := filepath.Glob("../../deploy/apid/routes/*.txt")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("production routes: %v", err)
+	}
+	excluded := []string{"convwrite", "searchtools"}
+	units, err := registeredUnits().resolve(ModeFull, excluded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, unit := range units {
+		for _, route := range unit.Declaration.Routes {
+			excluded = append(excluded, route.Method+" "+route.Pattern)
+		}
+	}
+	for _, file := range append(paths, "../../deploy/apid/values-prod.yaml", "../../deploy/apid/templates/apid.yaml") {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, route := range excluded {
+			if strings.Contains(string(raw), route) {
+				t.Errorf("%s contains %s", file, route)
+			}
+		}
+	}
+}
+
+func TestSummaryWakeReadsCommittedTitle(t *testing.T) {
+	t.Setenv("OMI_ENV_STAGE", "dev")
+	t.Setenv("OMI_RELIABILITY_EXPERIMENTS", "fast_end_feedback")
+	db := docstoretest.Open(t)
+	b := batch{docs: db.Store, redis: redistest.Open(t, os.Getenv)}
+	uid := redistest.Unique(t, "uid-test-wait-")
+	ref := db.Raw.Doc("users/" + uid + "/conversations/c")
+	now := time.Now()
+	row := map[string]any{"id": "c", "created_at": now, "started_at": now, "finished_at": now, "status": "completed", "v3_derived": true, "tile_state": "writing", "structured": map[string]any{"title": "First", "emoji": "A", "overview": "Initial", "category": "work"}}
+	if _, err := ref.Set(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	unit, err := b.convwrite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kit := apitest.Open(t, unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, ActivityHook: apitest.IgnoreActivity})
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, "GET", "/v1/conversations/c/summary/wait", nil)
+	req.Header.Set("Authorization", apitest.Bearer(uid))
+	out := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { defer close(done); kit.Handler().ServeHTTP(out, req) }()
+	defer func() { cancel(); <-done }()
+	channel := "dev:v3_summary_ready:" + uid
+	for {
+		n, e := b.redis.Do(ctx, "PUBLISH", channel, "unrelated")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if n.Int > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	row["tile_state"] = "done"
+	row["structured"] = map[string]any{"title": "Revised", "emoji": "A", "overview": "Completed", "category": "work"}
+	if _, err = ref.Set(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.redis.Do(ctx, "PUBLISH", channel, "c"); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if out.Code != 200 || out.Header().Get("X-Omi-Summary-Wait") != "ready" || !strings.Contains(out.Body.String(), "Revised") {
+		t.Fatalf("wait returned %d %s", out.Code, out.Body.String())
 	}
 }

@@ -264,6 +264,14 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
         else:
             os.environ.pop(name, None)
 
+    local_index = unit == 'convwrite' and (env or {}).get('TYPESENSE_HOST') == '127.0.0.1'
+    if local_index:
+        os.environ.update(
+            TYPESENSE_HOST_PORT=stub.url.rsplit(':', 1)[-1],
+            TYPESENSE_PROTOCOL='http',
+            TYPESENSE_API_KEY='local-parity',
+        )
+
     import google.auth
     import google.auth.credentials
 
@@ -282,7 +290,57 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
 
     import database._client as db_client
 
+    if local_index:
+        from utils.conversations import typesense_index
+
+        configured = typesense_index.typesense_configured
     app = hermetic._create_backend_app(db_client.db, fake_redis, None)
+    if unit == 'convwrite' and (env or {}).get('FIRESTORE_PROJECT') == 'demo-reminders':
+        from types import SimpleNamespace
+
+        from firebase_admin import messaging
+
+        from .snapshot import compact
+
+        def send_each(messages):
+            results = []
+            for message in messages:
+                body = compact({'message': messaging._MessagingService.encode_message(message)})
+                status, _ = stub.answer('POST', '/v1/projects/demo-reminders/messages:send', body, ())
+                error = SimpleNamespace(code='UNREGISTERED') if status == 404 else None
+                results.append(SimpleNamespace(success=status == 200, exception=error))
+            return SimpleNamespace(responses=results)
+
+        messaging.send_each = send_each
+    if unit == 'convwrite' and (env or {}).get('SYNC_TASKS_PROJECT') == 'demo-admit':
+        from google.cloud import tasks_v2
+        from google.protobuf.json_format import MessageToDict
+        from utils import cloud_tasks
+
+        class LocalTasks:
+            queue_path = staticmethod(tasks_v2.CloudTasksClient.queue_path)
+            task_path = staticmethod(tasks_v2.CloudTasksClient.task_path)
+
+            def create_task(self, parent, task):
+                from .snapshot import compact
+
+                status, _ = stub.answer('POST', '/v2/' + parent + '/tasks', compact({'task': MessageToDict(tasks_v2.Task.pb(task))}), ())
+                if status >= 400:
+                    raise RuntimeError('local dispatch failure')
+
+        cloud_tasks._tasks_client = LocalTasks()
+    if unit == 'convwrite' and (env or {}).get('FIREBASE_AUTH_EMULATOR_HOST') == '127.0.0.1':
+        from firebase_admin import _http_client, _user_mgt
+
+        from database import auth
+
+        manager = _user_mgt.UserManager(_http_client.JsonHttpClient(), 'demo-owner', url_override=stub.url + '/v1')
+        auth._firebase_get_user = lambda uid: _user_mgt.UserRecord(manager.get_user(uid=uid))
+    if local_index:
+        from utils.conversations import search
+
+        typesense_index.typesense_configured = configured
+        search.client = search._get_typesense_client()
     # The harness relinks `redis_db.r` but not the bounded client that deadline-bound
     # requests use (`request_deadline_redis_client`), which would keep its own fake: a
     # write through it would be invisible to the case. Both name one store in production.
@@ -615,6 +673,18 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         seeded = time.time()
         emulator.clear()
         emulator.seed(given_documents(given))
+        seeded_mutation = (
+            unit == 'convwrite'
+            and when['path'].endswith('/mutations')
+            and isinstance(request.get('json'), dict)
+            and request['json'].get('base_revision') == '<seed-revision>'
+        )
+        if seeded_mutation:
+            from database._client import db
+
+            path = next(p for p in given_documents(given) if '/conversations/' in p)
+            revision = db.document(path).get().update_time
+            request['json'] = dict(request['json'], base_revision=revision.isoformat())
         _seed_side_stores(given, fake_redis)
         before = emulator.dump()
         run = Run(case=case, project=project, app=app, fake_redis=fake_redis, emulator=emulator)
@@ -781,6 +851,15 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                 emitted['redis_changed'] = {**(emitted['redis_changed'] or {}), **stream()}
         finished = time.time()
         after = emulator.dump()
+        if seeded_mutation:
+            from database.conversation_mutations import _fingerprint
+
+            for path, document in after.items():
+                if '/mutation_receipts/' in path:
+                    digest = document['fields']['fingerprint']
+                    if digest['stringValue'] != _fingerprint(revision, request['json']['operation']):
+                        raise ValueError('wrong seeded mutation fingerprint')
+                    digest['stringValue'] = '<seed-fingerprint>'
     finally:
         stub.close()
 
@@ -845,6 +924,14 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         html = response.text.replace(token, '<csrf>').replace(project, '<project>')
         then['headers']['set-cookie'] = then['headers']['set-cookie'].replace(token, '<csrf>')
         then['body'] = {'$html_sha256': hashlib.sha256(html.encode()).hexdigest()}
+    if unit == 'convwrite' and when['path'] == '/v1/home/feed/prepare':
+        from .snapshot import compact
+        from utils.encryption import decrypt
+
+        for path, doc in then['firestore_after'].items():
+            if '/conversations/' in path and doc and 'home_display' in doc['fields']:
+                display = doc['fields']['home_display']
+                display['stringValue'] = compact(json.loads(decrypt(display['stringValue'], path.split('/')[1]))).decode()
     for field, value in emitted.items():
         if value is not None:
             then[field] = _mask_server_time(value, window, hits, '/' + field)

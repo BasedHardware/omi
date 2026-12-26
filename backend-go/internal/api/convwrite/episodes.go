@@ -11,28 +11,23 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-type episodeRequest struct {
-	channel, build string
-	issues         []apix.Issue
-}
+const episodeDetail = "/v1/episodes/{episode_id}"
 
-func episode(r Reader, pattern string) apix.HandlerFunc {
-	return apix.Typed(func(in apix.Input) (episodeRequest, *apix.Error) {
-		req := episodeRequest{channel: strings.ToLower(strings.TrimSpace(in.Header(channel))), build: strings.TrimSpace(in.Header("X-App-Build"))}
-		if req.channel != "beta" && req.channel != "store" {
-			req.channel = "unknown"
-		}
+func episode(pattern string) apix.HandlerFunc {
+	return apix.Typed(func(in apix.Input) (struct{}, *apix.Error) {
+		var issues []apix.Issue
 		if pattern == "/v1/episodes" {
-			req.issues = listIssues(in)
+			issues = listIssues(in)
+		} else if strings.HasSuffix(pattern, "/wrap-up") || strings.HasSuffix(pattern, "/assign-speaker") {
+			issues = episodeBody(in.Body, strings.HasSuffix(pattern, "/wrap-up"))
 		}
-		return req, nil
-	}, func(ctx context.Context, c apix.Call, req episodeRequest) (map[string]any, error) {
-		// FastAPI runs the beta marker dependency even when a query is invalid.
-		if err := r.Episode(ctx, c, pattern, req.channel, req.build); err != nil {
-			return nil, err
+		if len(issues) > 0 {
+			return struct{}{}, apix.Invalid(issues...)
 		}
-		if len(req.issues) > 0 {
-			return nil, apix.Invalid(req.issues...)
+		return struct{}{}, nil
+	}, func(context.Context, apix.Call, struct{}) (map[string]any, error) {
+		if strings.HasPrefix(pattern, episodeDetail) {
+			return nil, &apix.Error{Status: 404, Reason: "episodes_unavailable", Detail: "Episodes are not available"}
 		}
 		if pattern != "/v1/episodes" {
 			return map[string]any{"enabled": false, "episode": nil}, nil
@@ -50,20 +45,16 @@ func listIssues(in apix.Input) []apix.Issue {
 			continue
 		}
 		if why := dateError(raw); why != "" {
-			issues = append(issues, apix.Issue{Loc: []any{"query", key}, Input: raw, Type: "datetime_from_date_parsing", Msg: "Input should be a valid datetime or date, " + why, Context: map[string]any{"error": why}})
+			kind, prefix := "datetime_from_date_parsing", "Input should be a valid datetime or date, "
+			if why == yearZero {
+				kind, prefix = "datetime_parsing", "Input should be a valid datetime, "
+			}
+			issues = append(issues, apix.Issue{Loc: []any{"query", key}, Input: raw, Type: kind, Msg: prefix + why, Context: map[string]any{"error": why}})
 		}
 	}
 	if values := in.Query("limit"); len(values) > 0 {
-		n, bad := apix.QueryInt(in, "limit")
-		raw := values[len(values)-1]
-		switch {
-		case bad != nil:
-			issues = append(issues, bad...)
-		case n < 1:
-			issues = append(issues, apix.Issue{Loc: []any{"query", "limit"}, Input: raw, Type: "greater_than_equal", Msg: "Input should be greater than or equal to 1", Context: map[string]any{"ge": 1}})
-		case n > 100:
-			issues = append(issues, apix.Issue{Loc: []any{"query", "limit"}, Input: raw, Type: "less_than_equal", Msg: "Input should be less than or equal to 100", Context: map[string]any{"le": 100}})
-		}
+		_, bad := pageLimit(in)
+		issues = append(issues, bad...)
 	}
 	if cursors := in.Query("cursor"); len(cursors) > 0 {
 		issues = append(issues, cursorIssues(cursors[len(cursors)-1])...)
@@ -83,8 +74,21 @@ func cursorIssues(raw string) []apix.Issue {
 	return nil
 }
 
+const yearZero = "year 0 is out of range"
+
+var unixDate = regexp.MustCompile(`^[+-]?[0-9]+(\.[0-9]*)?$`)
+var episodeTime = regexp.MustCompile(`^[Tt ]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.,][0-9]+)?)?([Zz]|[+-]([01][0-9]|2[0-3]):?[0-5][0-9])?$`)
+
 func dateError(raw string) string {
-	if v, err := strconv.ParseFloat(raw, 64); err == nil && v >= -62135596800000 && v < 253402300800000 {
+	if v, err := strconv.ParseFloat(raw, 64); err == nil && unixDate.MatchString(raw) {
+		switch {
+		case v < -62167219200000:
+			return "dates before 0000 are not supported as unix timestamps"
+		case v < -62135596800000:
+			return yearZero
+		case v >= 253402300800000:
+			return "dates after 9999 are not supported as unix timestamps"
+		}
 		return ""
 	}
 	if len(raw) < 10 {
@@ -94,7 +98,7 @@ func dateError(raw string) string {
 		if _, e := strconv.Atoi(raw[:4]); e != nil {
 			return "invalid character in year"
 		}
-		if raw[4] != '-' {
+		if raw[4] != '-' || raw[7] != '-' {
 			return "invalid date separator, expected `-`"
 		}
 		if m, e := strconv.Atoi(raw[5:7]); e != nil {
@@ -102,16 +106,31 @@ func dateError(raw string) string {
 		} else if m == 0 || m > 12 {
 			return "month value is outside expected range of 1-12"
 		}
+		if _, e := strconv.Atoi(raw[8:10]); e != nil {
+			return "invalid character in day"
+		}
 		return "day value is outside expected range"
 	}
-	if len(raw) == 10 {
-		return ""
+	if len(raw) > 10 && !episodeTime.MatchString(raw[10:]) {
+		return "unexpected extra characters at the end of the input"
 	}
-	canonical := strings.ToUpper(strings.Replace(raw, " ", "T", 1))
-	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04:05Z0700", "2006-01-02T15:04Z07:00", "2006-01-02T15:04Z0700", "2006-01-02T15:04"} {
-		if _, err := time.Parse(layout, canonical); err == nil {
-			return ""
-		}
+	if raw[:4] == "0000" {
+		return yearZero
 	}
-	return "unexpected extra characters at the end of the input"
+	return ""
+}
+
+func pageLimit(in apix.Input) (int, []apix.Issue) {
+	var issues []apix.Issue
+	n, bad := apix.QueryInt(in, "limit")
+	raw, _ := apix.QueryString(in, "limit")
+	switch {
+	case bad != nil:
+		issues = append(issues, bad...)
+	case n < 1:
+		issues = append(issues, apix.Issue{Loc: []any{"query", "limit"}, Input: raw, Type: "greater_than_equal", Msg: "Input should be greater than or equal to 1", Context: map[string]any{"ge": 1}})
+	case n > 100:
+		issues = append(issues, apix.Issue{Loc: []any{"query", "limit"}, Input: raw, Type: "less_than_equal", Msg: "Input should be less than or equal to 100", Context: map[string]any{"le": 100}})
+	}
+	return n, issues
 }

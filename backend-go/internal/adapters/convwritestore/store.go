@@ -3,6 +3,8 @@ package convwritestore
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"path"
 	"regexp"
 	"strconv"
@@ -11,22 +13,52 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
 // Store shares refresh timestamps across polls on this replica.
 type Store struct {
-	Docs           *docstore.Store
-	Redis          *redisx.Client
-	Clock          clock.Clock
-	Admission      func(context.Context, docstore.TenantReadTx, string, time.Time, bool, bool, bool) (bool, bool)
-	Prepare        func(docstore.TenantReadTx, string, time.Time, map[string]any) (map[string]any, error)
-	ObserveEpisode func(string, string, string, bool)
-	Experiment     func(context.Context, apix.Call, string) bool
-	mu             sync.Mutex
-	refreshed      map[string]time.Time
-	betaSeen       map[string]time.Time
+	Reminder                          func(context.Context, apix.Call, string, map[string]any)
+	SkipNoopOff                       bool
+	Dispatch                          func(context.Context, apix.Call, string, []byte, time.Time) (bool, error)
+	FinalBody                         func(map[string]any) (json.RawMessage, error)
+	FinalTranscript                   func(*docstore.Tx, string, string, map[string]any) ([]any, bool)
+	CorrectedTranscript               func(*docstore.Tx, string, string, []any) ([]any, bool)
+	ReconcileAfter                    time.Duration
+	NotesV2, LedgerOff, ProjectionOff bool
+	EarlyFinish                       string
+	HomeOff, ReadyMembers             bool
+	HomeStep                          func(map[string]any) (any, bool, error)
+	Codec                             crypt.Codec
+	ShareBase                         string
+	SearchRow                         func(docstore.TenantReadTx, string, docstore.ScanRow, bool) (map[string]any, error)
+	SearchBody                        func(map[string]any) (json.RawMessage, error)
+	ownerEmail                        func(context.Context, string) string
+	ShareRow                          func(docstore.TenantReadTx, string, string) (map[string]any, error)
+	TaskIDs                           func(context.Context, apix.Call, string) (map[string][]string, error)
+	BeginTask                         func(context.Context, string) func(context.Context, bool)
+	index                             *indexClient
+	StatusRow                         func(docstore.TenantReadTx, string, string, bool) (map[string]any, error)
+	JobID                             func(string, string, int64) string
+	worker                            func(context.Context, string, string, string, int64) *projection
+	Stage                             string
+	ObserveWait                       func(string, string)
+	WaitRow                           func(docstore.TenantReadTx, string, string) (map[string]any, error)
+	Detail                            func(context.Context, apix.Call, string) (json.RawMessage, error)
+	ReadEdit                          func(docstore.TenantReadTx, string, string, bool, bool) (time.Time, json.RawMessage, error)
+	StageEdit                         func(*docstore.Tx, string, string, map[string]any, time.Time) error
+	Docs                              *docstore.Store
+	Redis                             *redisx.Client
+	Clock                             clock.Clock
+	Admission                         func(context.Context, docstore.TenantReadTx, string, time.Time, bool, bool, bool) (bool, bool)
+	Prepare                           func(docstore.TenantReadTx, string, time.Time, map[string]any) (map[string]any, error)
+	ObserveEpisode                    func(string, string, string, bool)
+	Experiment                        func(context.Context, apix.Call, string) bool
+	mu                                sync.Mutex
+	refreshed, betaRefresh            map[string]time.Time
+	betaSeen                          map[string]time.Time
 }
 
 const (
@@ -35,61 +67,89 @@ const (
 	markerTTL     = 14 * 24 * 60 * 60
 )
 
+const markerLimit = 50_000
+
 func (s *Store) note(ctx context.Context, key string, now time.Time, beta bool) bool {
 	s.mu.Lock()
-	last, ok := s.refreshed[key]
-	s.mu.Unlock()
-	if ok && now.Sub(last) < time.Hour {
+	cache := &s.refreshed
+	if beta {
+		cache = &s.betaRefresh
+	}
+	if last, ok := (*cache)[key]; ok && now.Sub(last) < time.Hour {
+		s.mu.Unlock()
 		return true
 	}
-	fresh := false
+	// Beta claims before the TTL lookup. Capability requires a successful write first.
 	if beta {
-		ttl, err := s.Redis.Do(ctx, "TTL", key)
-		fresh = err == nil && ttl.Int > markerTTL-3600
+		rememberMarker(cache, key, now, true)
 	}
-	if !fresh {
-		if _, err := s.Redis.Do(ctx, "SET", key, "1", "EX", strconv.Itoa(markerTTL)); err != nil {
-			return false
+	s.mu.Unlock()
+	if beta {
+		if ttl, err := s.Redis.Do(ctx, "TTL", key); err == nil && ttl.Int > markerTTL-3600 {
+			return true
 		}
 	}
+	_, err := s.Redis.Do(ctx, "SET", key, "1", "EX", strconv.Itoa(markerTTL))
 	s.mu.Lock()
-	if len(s.refreshed) >= 100000 || s.refreshed == nil {
-		s.refreshed = make(map[string]time.Time)
+	defer s.mu.Unlock()
+	if err != nil && beta {
+		delete(*cache, key)
 	}
-	s.refreshed[key] = now
-	s.mu.Unlock()
-	return true
+	if err == nil && !beta {
+		rememberMarker(cache, key, now, false)
+	}
+	return err == nil
 }
 
+func rememberMarker(cache *map[string]time.Time, key string, now time.Time, prune bool) {
+	if *cache == nil {
+		*cache = make(map[string]time.Time)
+	}
+	m := *cache
+	m[key] = now
+	if prune && len(m) > markerLimit {
+		maps.DeleteFunc(m, func(_ string, last time.Time) bool { return now.Sub(last) >= time.Hour })
+	}
+	if len(m) > markerLimit {
+		clear(m)
+		m[key] = now
+	}
+}
+
+type episodeOwner struct {
+	canceled func() error
+	uid      string
+}
+
+func (o episodeOwner) Tenant() string { return o.uid }
+func (o episodeOwner) Err() error     { return o.canceled() }
+
 // Episode records migration progress even on a retired endpoint with invalid query parameters.
-func (s *Store) Episode(ctx context.Context, c apix.Call, pattern, channel, build string) error {
+func (s *Store) Episode(ctx context.Context, uid, pattern, channel, build string) error {
+	c := episodeOwner{ctx.Err, uid}
 	beta, err := s.noteBeta(ctx, c, channel == "beta")
 	if err != nil {
 		return err
 	}
-	uid := c.Tenant()
 	var enabled bool
 	err = s.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		enabled, _ = s.Admission(ctx, tx, uid, s.Clock.Now(), beta, false, false)
 		return nil
 	})
-	if err == nil && s.ObserveEpisode != nil {
+	if err == nil && pattern != "/v1/home/feed" && s.ObserveEpisode != nil {
 		s.ObserveEpisode(pattern, channel, build, enabled)
 	}
 	return err
 }
 
-func (s *Store) noteBeta(ctx context.Context, c apix.Call, beta bool) (bool, error) {
+func (s *Store) noteBeta(ctx context.Context, c docstore.Live, beta bool) (bool, error) {
 	if err := c.Err(); err != nil {
 		return false, err
 	}
 	now := s.Clock.Now()
 	if beta {
 		s.mu.Lock()
-		if s.betaSeen == nil || len(s.betaSeen) >= 50000 {
-			s.betaSeen = make(map[string]time.Time)
-		}
-		s.betaSeen[c.Tenant()] = now
+		rememberMarker(&s.betaSeen, c.Tenant(), now, false)
 		s.mu.Unlock()
 		s.note(ctx, betaPrefix+c.Tenant(), now, true)
 	}
