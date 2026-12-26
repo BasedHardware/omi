@@ -211,9 +211,9 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    - a read of any database but `omi-uc1`
    - another Kubernetes account using this one
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
-2. Check that the release accepts the mounted path. Apply migration 025 first for builds containing #31000.
-   Install `workerd` with `intake.audioSaverSecret=go-playback-saver` and `intake.audioLeaveOutSecret=playback-leave-out`.
-   Leave `intake.saveSessionAudio` at `off`. Nothing is claimed. Wait for all pods to use the new image.
+2. Apply migration 025 first for builds containing #31000. Install `workerd`: `values-prod.yaml` names both Secrets
+   and leaves `intake.saveSessionAudio` at `off`, so nothing is claimed. The pods also start without the list. Wait for
+   all pods to use the new image.
 3. Trial: let the saver claim work by changing the running Deployment, not by an install. Without a saver nothing is
    claimed, as with `off`. This rolls the pods: go on only when they are healthy.
 
@@ -222,8 +222,11 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
    ```
 
-   Install no `workerd` while it is `pull_listed`: the chart says `off`, and Helm refuses a release that differs from a value
-   `kubectl set` owns. Then, from the merged commit in `backend/charts/batch-pipeline-worker`, with `DIGEST` the digest the
+   Install or roll back no `workerd` while it is `pull_listed`: the chart says `off`, and Helm refuses a release that
+   differs from a value `kubectl set` owns. A chart from before `pull_listed` does not take the value either, so the
+   automatic restore would refuse too. Set `off` first.
+
+   Then, from the merged commit in `backend/charts/batch-pipeline-worker`, with `DIGEST` the digest the
    live `prod-omi-batch-pipeline-worker` runs, apply only the saver. Don't run a Helm install here either: the live workers
    carry image and depth changes made outside Helm.
 
