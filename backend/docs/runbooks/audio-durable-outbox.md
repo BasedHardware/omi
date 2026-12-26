@@ -498,6 +498,10 @@ independent of the former pod's in-memory projection queue. A crash between
 media and manifest commit issues no receipt; retry preserves the existing
 immutable media. Never infer custody from a log, a transcript or readiness.
 
+For [merged framed audio](../listen_pusher_pipeline/changes/2026-12-26-merged-framed-audio.md),
+verify that the playback file's `framed_receipt` names media and a manifest under the
+merged recording. The merge deletes the source objects.
+
 Release acceptance requires the fault suite (queue >20, 20 MiB budget, pending
 overflow, four concurrent commits, failed uploads, cancellation, restart and
 reconnect), plus the hermetic listen/pusher harness and an authorized staging
