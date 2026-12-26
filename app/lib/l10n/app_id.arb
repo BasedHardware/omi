@@ -5519,5 +5519,5 @@
     "pendantButtonTestStatus": "Webhook mengembalikan {code}",
     "pendantButtonTestRateLimited": "Terlalu banyak uji. Tunggu satu menit lalu coba lagi.",
     "pendantButtonTestFailed": "Tidak dapat mengirim uji. Coba lagi.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Perbarui metode pembayaran"
 }

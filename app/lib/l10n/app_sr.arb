@@ -12958,5 +12958,5 @@
     "pendantButtonTestStatus": "Webhook је вратио {code}",
     "pendantButtonTestRateLimited": "Превише тестова. Сачекајте минут и покушајте поново.",
     "pendantButtonTestFailed": "Није успело слање теста. Покушајте поново.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Ажурирај начин плаћања"
 }

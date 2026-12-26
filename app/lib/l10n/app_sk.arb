@@ -5484,5 +5484,5 @@
     "pendantButtonTestStatus": "Webhook vrátil {code}",
     "pendantButtonTestRateLimited": "Priveľa testov. Počkajte minútu a skúste to znova.",
     "pendantButtonTestFailed": "Test sa nepodarilo odoslať. Skúste to znova.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Aktualizovať platobnú metódu"
 }

@@ -18480,5 +18480,5 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pendantButtonTestFailed => 'Nu s-a putut trimite testul. Încearcă din nou.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'Actualizați metoda de plată';
 }

@@ -5484,5 +5484,5 @@
     "pendantButtonTestStatus": "Webhook grąžino {code}",
     "pendantButtonTestRateLimited": "Per daug testų. Palaukite minutę ir bandykite dar kartą.",
     "pendantButtonTestFailed": "Nepavyko išsiųsti testo. Bandykite dar kartą.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Atnaujinti mokėjimo būdą"
 }

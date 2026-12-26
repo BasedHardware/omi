@@ -18395,5 +18395,5 @@ class AppLocalizationsSk extends AppLocalizations {
   String get pendantButtonTestFailed => 'Test sa nepodarilo odoslať. Skúste to znova.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'Aktualizovať platobnú metódu';
 }

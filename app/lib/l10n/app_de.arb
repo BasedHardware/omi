@@ -5484,5 +5484,5 @@
     "pendantButtonTestStatus": "Webhook hat {code} zurückgegeben",
     "pendantButtonTestRateLimited": "Zu viele Tests. Warte eine Minute und versuch es erneut.",
     "pendantButtonTestFailed": "Test konnte nicht gesendet werden. Versuch es erneut.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Zahlungsmethode aktualisieren"
 }

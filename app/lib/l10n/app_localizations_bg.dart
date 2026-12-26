@@ -18464,5 +18464,5 @@ class AppLocalizationsBg extends AppLocalizations {
   String get pendantButtonTestFailed => 'Тестът не беше изпратен. Опитайте отново.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'Актуализирай метода за плащане';
 }

@@ -5484,5 +5484,5 @@
     "pendantButtonTestStatus": "Το webhook επέστρεψε {code}",
     "pendantButtonTestRateLimited": "Πάρα πολλές δοκιμές. Περιμένετε ένα λεπτό και δοκιμάστε ξανά.",
     "pendantButtonTestFailed": "Δεν ήταν δυνατή η αποστολή της δοκιμής. Δοκιμάστε ξανά.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Ενημέρωση μεθόδου πληρωμής"
 }

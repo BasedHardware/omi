@@ -12958,5 +12958,5 @@
     "pendantButtonTestStatus": "Webhook {code} ஐ திருப்பியது",
     "pendantButtonTestRateLimited": "மிக அதிகமான தேர்வுகள். ஒரு நிமிடம் காத்திருந்து மீண்டும் முயலுங்கள்.",
     "pendantButtonTestFailed": "தேர்வை அனுப்ப முடியவில்லை. மீண்டும் முயலுங்கள்.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "பணம் செலுத்தும் முறையைப் புதுப்பிக்க"
 }

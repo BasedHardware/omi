@@ -18555,5 +18555,5 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pendantButtonTestFailed => 'Hindi naipadala ang test. Subukan ulit.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'I-update ang payment method';
 }

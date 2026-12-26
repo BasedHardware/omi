@@ -18420,5 +18420,5 @@ class AppLocalizationsSv extends AppLocalizations {
   String get pendantButtonTestFailed => 'Det gick inte att skicka testet. Försök igen.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'Uppdatera betalningsmetod';
 }

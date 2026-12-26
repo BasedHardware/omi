@@ -1,3 +1,0 @@
-{"strings": [
-  {"key": "updatePaymentMethod", "en": "Update payment method", "description": "Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid."}
-]}

@@ -5484,5 +5484,5 @@
     "pendantButtonTestStatus": "Webhook trả về {code}",
     "pendantButtonTestRateLimited": "Quá nhiều lần thử. Hãy đợi một phút rồi thử lại.",
     "pendantButtonTestFailed": "Không gửi được tin nhắn thử. Hãy thử lại.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Cập nhật phương thức thanh toán"
 }

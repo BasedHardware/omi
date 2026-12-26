@@ -18253,5 +18253,5 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pendantButtonTestFailed => 'לא ניתן היה לשלוח את הבדיקה. נסה שוב.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'עדכון שיטת תשלום';
 }

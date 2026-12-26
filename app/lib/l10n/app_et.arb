@@ -5484,5 +5484,5 @@
     "pendantButtonTestStatus": "Webhook tagastas {code}",
     "pendantButtonTestRateLimited": "Liiga palju teste. Oodake minut ja proovige uuesti.",
     "pendantButtonTestFailed": "Testi ei õnnestunud saata. Proovige uuesti.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Uuenda makseviisi"
 }

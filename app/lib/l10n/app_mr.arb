@@ -12958,5 +12958,5 @@
     "pendantButtonTestStatus": "Webhookने {code} परत केले",
     "pendantButtonTestRateLimited": "बरेच टेस्ट झाले. एक मिनिट थांबा आणि पुन्हा प्रयत्न करा.",
     "pendantButtonTestFailed": "टेस्ट पाठवता आला नाही. पुन्हा प्रयत्न करा.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "पेमेंट पद्धत अपडेट करा"
 }

@@ -18444,5 +18444,5 @@ class AppLocalizationsPt extends AppLocalizations {
   String get pendantButtonTestFailed => 'Não foi possível enviar o teste. Tente novamente.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'Atualizar método de pagamento';
 }

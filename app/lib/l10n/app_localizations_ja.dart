@@ -18105,5 +18105,5 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pendantButtonTestFailed => 'テストを送信できませんでした。もう一度お試しください。';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => '支払い方法を更新';
 }

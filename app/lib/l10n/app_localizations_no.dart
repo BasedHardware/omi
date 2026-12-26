@@ -18397,5 +18397,5 @@ class AppLocalizationsNo extends AppLocalizations {
   String get pendantButtonTestFailed => 'Kunne ikke sende testen. Prøv igjen.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'Oppdater betalingsmetode';
 }

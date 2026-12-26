@@ -12958,5 +12958,5 @@
     "pendantButtonTestStatus": "Webhook {code} అని తిరిగి ఇచ్చింది",
     "pendantButtonTestRateLimited": "పరీక్షలు చాలా ఎక్కువ అయ్యాయి. ఒక నిమిషం ఆగి మళ్లీ ప్రయత్నించండి.",
     "pendantButtonTestFailed": "పరీక్షను పంపడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "చెల్లింపు పద్ధతిని నవీకరించు"
 }

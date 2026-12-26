@@ -18446,5 +18446,5 @@ class AppLocalizationsMs extends AppLocalizations {
   String get pendantButtonTestFailed => 'Tidak dapat menghantar ujian. Cuba lagi.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'Kemas kini kaedah pembayaran';
 }

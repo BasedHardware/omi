@@ -5577,5 +5577,5 @@
     "pendantButtonTestStatus": "A webhook ezt adta vissza: {code}",
     "pendantButtonTestRateLimited": "Túl sok teszt. Várj egy percet, és próbáld újra.",
     "pendantButtonTestFailed": "A tesztet nem sikerült elküldeni. Próbáld újra.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Fizetési mód frissítése"
 }

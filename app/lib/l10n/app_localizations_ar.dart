@@ -18284,5 +18284,5 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pendantButtonTestFailed => 'تعذّر إرسال الاختبار. حاول مرة أخرى.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'تحديث طريقة الدفع';
 }

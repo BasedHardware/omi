@@ -18458,5 +18458,5 @@ class AppLocalizationsKn extends AppLocalizations {
   String get pendantButtonTestFailed => 'ಪರೀಕ್ಷೆ ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'ಪಾವತಿ ವಿಧಾನವನ್ನು ನವೀಕರಿಸಿ';
 }

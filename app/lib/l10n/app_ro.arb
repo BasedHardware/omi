@@ -5484,5 +5484,5 @@
     "pendantButtonTestStatus": "Webhook-ul a returnat {code}",
     "pendantButtonTestRateLimited": "Prea multe teste. Așteaptă un minut și încearcă din nou.",
     "pendantButtonTestFailed": "Nu s-a putut trimite testul. Încearcă din nou.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Actualizați metoda de plată"
 }

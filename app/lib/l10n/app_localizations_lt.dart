@@ -18431,5 +18431,5 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pendantButtonTestFailed => 'Nepavyko išsiųsti testo. Bandykite dar kartą.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'Atnaujinti mokėjimo būdą';
 }

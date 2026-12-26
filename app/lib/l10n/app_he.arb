@@ -12958,5 +12958,5 @@
     "pendantButtonTestStatus": "Webhook החזיר {code}",
     "pendantButtonTestRateLimited": "יותר מדי בדיקות. המתן דקה ונסה שוב.",
     "pendantButtonTestFailed": "לא ניתן היה לשלוח את הבדיקה. נסה שוב.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "עדכון שיטת תשלום"
 }

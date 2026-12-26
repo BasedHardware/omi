@@ -5519,5 +5519,5 @@
     "pendantButtonTestStatus": "Webhook {code} döndürdü",
     "pendantButtonTestRateLimited": "Çok fazla test yapıldı. Bir dakika bekleyip tekrar deneyin.",
     "pendantButtonTestFailed": "Test gönderilemedi. Tekrar deneyin.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Ödeme yöntemini güncelle"
 }

@@ -5484,5 +5484,5 @@
     "pendantButtonTestStatus": "Webhook이 {code}을(를) 반환했습니다",
     "pendantButtonTestRateLimited": "테스트가 너무 많습니다. 1분 후에 다시 시도하세요.",
     "pendantButtonTestFailed": "테스트를 보낼 수 없습니다. 다시 시도하세요.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "결제 방법 업데이트"
 }

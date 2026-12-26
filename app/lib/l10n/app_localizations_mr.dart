@@ -18401,5 +18401,5 @@ class AppLocalizationsMr extends AppLocalizations {
   String get pendantButtonTestFailed => 'टेस्ट पाठवता आला नाही. पुन्हा प्रयत्न करा.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'पेमेंट पद्धत अपडेट करा';
 }

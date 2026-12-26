@@ -5484,5 +5484,5 @@
     "pendantButtonTestStatus": "Webhook 返回了 {code}",
     "pendantButtonTestRateLimited": "测试过于频繁。请等待一分钟后再试。",
     "pendantButtonTestFailed": "无法发送测试。请重试。",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "更新支付方式"
 }

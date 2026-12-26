@@ -18451,5 +18451,5 @@ class AppLocalizationsHr extends AppLocalizations {
   String get pendantButtonTestFailed => 'Slanje testa nije uspjelo. Pokušaj ponovno.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'Ažuriraj način plaćanja';
 }

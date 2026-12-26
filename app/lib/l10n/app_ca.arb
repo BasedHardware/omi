@@ -5484,5 +5484,5 @@
     "pendantButtonTestStatus": "El webhook ha retornat {code}",
     "pendantButtonTestRateLimited": "Massa proves. Espereu un minut i torneu-ho a provar.",
     "pendantButtonTestFailed": "No s'ha pogut enviar la prova. Torneu-ho a provar.",
-    "updatePaymentMethod": "Update payment method"
+    "updatePaymentMethod": "Actualitzar el mètode de pagament"
 }

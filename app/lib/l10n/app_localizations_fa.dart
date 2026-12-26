@@ -18391,5 +18391,5 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pendantButtonTestFailed => 'ارسال تست انجام نشد. دوباره تلاش کنید.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'به‌روزرسانی روش پرداخت';
 }

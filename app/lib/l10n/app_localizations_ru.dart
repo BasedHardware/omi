@@ -18456,5 +18456,5 @@ class AppLocalizationsRu extends AppLocalizations {
   String get pendantButtonTestFailed => 'Не удалось отправить тест. Попробуйте снова.';
 
   @override
-  String get updatePaymentMethod => 'Update payment method';
+  String get updatePaymentMethod => 'Обновить способ оплаты';
 }
