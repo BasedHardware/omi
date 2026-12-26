@@ -211,7 +211,6 @@ def mcp_call(call, monkeypatch):
 
     client = httpx.AsyncClient
     monkeypatch.setattr(http_client, 'safe_request_targets_async', targets)
-    monkeypatch.setattr(mcp_client, 'safe_request_targets_async', targets)
 
     async def _call(transport, answer):
         server = _McpServer(answer)
