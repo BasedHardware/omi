@@ -14,6 +14,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -59,6 +60,18 @@ func retryGPU(t *testing.T, f *recordFixture, apply func(queue.Admitting, sessio
 			t.Fatalf("authorize %v %v", ok, err)
 		}
 		return apply(a, l.Chunk.Key, l.Reservation())
+	})
+}
+
+func checkNativeCoverage(t *testing.T, f *recordFixture) {
+	t.Helper()
+	f.scope(func(a queue.Admitting) error {
+		window := sessionstore.PieceWindow{Conversation: "recording", Start: recordCapture, End: recordCapture + 60}
+		pieces, ok, err := f.store.Pieces(t.Context(), a, window, 10, func(session.Chunk) bool { return true })
+		if err != nil || !ok || len(pieces) != 1 || pieces[0].State != sessionstore.PieceUnknown {
+			t.Fatalf("native coverage = %v, complete=%t, error=%v", pieces, ok, err)
+		}
+		return nil
 	})
 }
 
@@ -112,6 +125,7 @@ func TestNativeEmptyRetry(t *testing.T) {
 				}
 				return nil
 			})
+			checkNativeCoverage(t, f)
 			if got := f.state(); got.dirty != (tc.want == "") {
 				t.Fatalf("unexpected publication state %+v", got)
 			}

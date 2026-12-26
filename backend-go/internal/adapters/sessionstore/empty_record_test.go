@@ -98,3 +98,76 @@ func TestNativeRecordConcurrentEmptyAndWords(t *testing.T) {
 		t.Fatalf("calls=%d seconds=%d revisions=%d err=%v", calls, seconds, stamped, err)
 	}
 }
+
+// Stop a mixed upload after binding its new part and before updating the
+// repeated one. A terminal failure must still leave the repeat unlocked.
+func TestNativeTerminalReportWaitsBeforeTakingTheRepeatedPart(t *testing.T) {
+	s, q := testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	d := session.UploadDetails{Kind: session.NativeRecord, Files: 1, Lane: "fresh", RecordRanges: []session.RecordRange{{Start: 100, End: 120, Revision: 1}}}
+	parts, err := admitRecord(t, s, q, d, recordChunk(100, "first", "recording"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leases, err := s.Claim(ctx, session.GPU, 1, 30, time.Minute)
+	if err != nil || len(leases) != 1 {
+		t.Fatal(len(leases), err)
+	}
+	l := leases[0]
+	if err = q.Tenant(ctx, recordOwner, func(sc *queue.Scope) error {
+		ok, e := s.Authorize(ctx, sc.Admitting(), l.Chunk.Key, l.Reservation())
+		if e == nil && !ok {
+			return session.ErrLease
+		}
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if e := tx.Rollback(context.Background()); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+			t.Error(e)
+		}
+	}()
+	if err = s.lockUpload(ctx, tx, recordOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, "SELECT FROM sessions WHERE uid=$1 AND session_id=$2 FOR NO KEY UPDATE", recordOwner, parts[0].SessionID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- q.Tenant(ctx, recordOwner, func(sc *queue.Scope) error {
+			ok, e := s.HandoverGPU(ctx, sc.Admitting(), l.Chunk.Key, l.Reservation(), 3, true, nil)
+			if e == nil && !ok {
+				return session.ErrLease
+			}
+			return e
+		})
+	}()
+	for {
+		var waiting bool
+		err = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
+   AND $1::int=ANY(pg_blocking_pids(pid)))`, int(tx.Conn().PgConn().PID())).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err = tx.Exec(ctx, "SELECT FROM session_chunks WHERE uid=$1 AND chunk_key=$2 FOR NO KEY UPDATE NOWAIT", recordOwner, l.Chunk.Key); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+}
