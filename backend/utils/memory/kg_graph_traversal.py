@@ -1,16 +1,11 @@
-"""Bounded read-only knowledge-graph traversal for universal memory (WS-N).
-
-The KG is stored in Firestore (``users/{uid}/knowledge_nodes`` +
-``knowledge_edges``) via ``database.knowledge_graph`` — there is no live Neo4j
-backend in this repo. Traversal is bounded by hop, fan-out, and triple caps.
-"""
+"""Bounded read-only traversal of current memory graph assertions for chat."""
 
 from __future__ import annotations
 
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, cast
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, cast
 
 from database._client import db as default_db_client
 from database import knowledge_graph as kg_db
@@ -98,9 +93,38 @@ def _graph_memory_items(uid: str, memory_ids: Iterable[str], *, db_client: Any) 
     return items
 
 
+def _can_cite(item: MemoryItem) -> bool:
+    return (
+        is_indexable_long_term_atom(item)
+        and item.valid_to is None
+        and not (item.promotion or {}).get("is_locked")
+        and not (channel_private_filter_active() and is_channel_private_memory(item))
+    )
+
+
 def _long_term_memory_ids(uid: str, memory_ids: Iterable[str], *, db_client: Any) -> Set[str]:
     items = _graph_memory_items(uid, memory_ids, db_client=db_client)
-    return {item.memory_id for item in items if is_indexable_long_term_atom(item)}
+    return {item.memory_id for item in items if _can_cite(item)}
+
+
+def _chat_graph(uid: str, *, db_client: Any) -> Tuple[Dict[str, Any], Set[str]]:
+    # An old node can win a label match through an alias even after its last
+    # citation is gone. Only current assertions may supply names or links to chat.
+    assertions = kg_db.get_active_memory_graph_assertions(uid, db_client=db_client)
+    items = _graph_memory_items(uid, (a.memory_id for a in assertions), db_client=db_client)
+    current = {item.memory_id: item for item in items if _can_cite(item)}
+    visible = [
+        a
+        for a in assertions
+        if (item := current.get(a.memory_id)) is not None
+        and kg_db.assertion_matches_active_item(uid, a, item.model_dump())
+    ]
+    graph = kg_db.merge_knowledge_graph_records({}, visible)
+    # A person reference alone does not establish their current name.
+    nodes = [n for n in graph["nodes"] if not n["id"].startswith("person:")][: kg_db.MAX_KNOWLEDGE_GRAPH_NODES]
+    ids = {n["id"] for n in nodes}
+    edges = [e for e in graph["edges"] if e["source_id"] in ids and e["target_id"] in ids]
+    return {"nodes": nodes, "edges": edges[: kg_db.MAX_KNOWLEDGE_GRAPH_EDGES]}, {a.memory_id for a in visible}
 
 
 def _normalize_hops(requested: int) -> Tuple[int, bool]:
@@ -212,9 +236,9 @@ def traverse_knowledge_graph(
         result.skipped_reason = "invalid_uid"
         return result
 
+    allowed_memory_ids = None
     if graph is None:
-        get_knowledge_graph = cast(Callable[[str], Dict[str, Any]], getattr(kg_db, "get_knowledge_graph"))
-        graph = get_knowledge_graph(uid)
+        graph, allowed_memory_ids = _chat_graph(uid, db_client=client)
 
     raw_nodes = graph.get("nodes")
     raw_edges = graph.get("edges")
@@ -227,16 +251,15 @@ def traverse_knowledge_graph(
     if not result.seed_node_ids:
         return result
 
-    # Only edge references can contribute to a triple; unrelated corpus rows
-    # cannot affect traversal. Do not truncate references: batch all of them.
-    referenced_ids = (
-        memory_id
-        for edge in edges
-        if isinstance((raw_ids := edge.get("memory_ids")), list)
-        for memory_id in cast(List[Any], raw_ids)
-        if isinstance(memory_id, str)
-    )
-    allowed_memory_ids = _long_term_memory_ids(uid, referenced_ids, db_client=client)
+    if allowed_memory_ids is None:
+        referenced_ids = (
+            memory_id
+            for edge in edges
+            if isinstance((raw_ids := edge.get("memory_ids")), list)
+            for memory_id in cast(List[Any], raw_ids)
+            if isinstance(memory_id, str)
+        )
+        allowed_memory_ids = _long_term_memory_ids(uid, referenced_ids, db_client=client)
     adjacency = _build_adjacency(edges)
     visited_nodes: Set[str] = set()
     collected_edge_ids: Set[str] = set()
@@ -290,9 +313,7 @@ def traverse_knowledge_graph(
         items_by_id = {item.memory_id: item for item in _graph_memory_items(uid, cited_ids, db_client=client)}
         for memory_id in cited_ids:
             item = items_by_id.get(memory_id)
-            if item and is_indexable_long_term_atom(item):
-                if channel_private_filter_active() and is_channel_private_memory(item):
-                    continue
+            if item and _can_cite(item):
                 result.memory_citations.append({"memory_id": memory_id, "content": (item.content or "").strip()})
 
     return result

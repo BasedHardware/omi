@@ -84,6 +84,9 @@ class _FakeDb:
     def collection(self, name: str):
         return _CollectionRef(self, name)
 
+    def document(self, path: str):
+        return _DocRef(self, path)
+
     def get_all(self, refs):
         refs = list(refs)
         self.get_all_batch_sizes.append(len(refs))
@@ -515,6 +518,89 @@ def test_existing_graph_traversal_sees_atomic_assertion_without_an_llm_call(monk
             (assertion.memory_id,),
         )
     ]
+
+
+def _chat_db(assertion, **overrides):
+    item = _active_item(
+        assertion,
+        version=1,
+        content="I live in Seattle.",
+        visibility="private",
+        sensitivity_labels=[],
+        user_asserted=False,
+        captured_at=NOW,
+        updated_at=NOW,
+    )
+    item["evidence"][0].update(
+        source_type="explicit_user_correction" if overrides.get("user_asserted") else "conversation",
+        source_id="source",
+        source_version="v1",
+        artifact_preservation="preserved",
+    )
+    item.update(overrides)
+    docs = _docs_for(assertion, item)
+    docs[f"users/{UID}/knowledge_nodes/old"] = {
+        "id": "old",
+        "label": "Previous title",
+        "aliases": ["Seattle"],
+        "memory_ids": ["retired"],
+    }
+    return _FakeDb(docs)
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_chat_uses_current_label_even_when_it_matches_a_stored_alias(monkeypatch, edited):
+    assertion = _assertion(subject_entity_id="user")
+    db = _chat_db(assertion, user_asserted=edited, promotion={"person_edited": edited})
+    monkeypatch.setattr(kg_db, "db", db)
+
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "user", db_client=db)
+    assert [triple.target_label for triple in result.triples] == ["Seattle"]
+    answer = kg_graph_traversal.format_traversal_result(result)
+    assert "Previous title" not in answer
+    assert "I live in Seattle." in answer
+    assert all(path.endswith("/memory_graph_assertions") for path, _ in db.limit_calls)
+    assert not kg_graph_traversal.traverse_knowledge_graph(UID, "Previous title", db_client=db).seed_node_ids
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"promotion": {"user_review": False}},
+        {"status": "superseded"},
+        {"source_state": "missing"},
+        {"promotion": {"is_locked": True}},
+        {"valid_to": NOW},
+        {"graph_ready": False},
+        {"item_revision": 3},
+    ],
+)
+def test_chat_drops_labels_without_a_current_source(monkeypatch, overrides):
+    db = _chat_db(_assertion(), **overrides)
+    monkeypatch.setattr(kg_db, "db", db)
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "Seattle", db_client=db)
+    assert not result.seed_node_ids
+    assert not result.triples
+    assert not result.memory_citations
+
+
+def test_chat_cannot_take_a_label_from_a_private_channel_source(monkeypatch):
+    db = _chat_db(_assertion())
+    monkeypatch.setattr(kg_graph_traversal, "channel_private_filter_active", lambda: True)
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "Seattle", db_client=db)
+    assert not result.nodes
+    assert not result.triples
+
+
+def test_chat_does_not_guess_a_renamed_person_from_a_stored_node(monkeypatch):
+    db = _chat_db(_assertion(subject_entity_id="person:p1"))
+    db.docs[f"users/{UID}/knowledge_nodes/person:p1"] = {"id": "person:p1", "label": "Old name"}
+    db.docs[f"users/{UID}/people/p1"] = {"name": "New name", "aliases": ["Old name"]}
+    monkeypatch.setattr(kg_db, "db", db)
+    result = kg_graph_traversal.traverse_knowledge_graph(UID, "Seattle", db_client=db)
+    assert not result.triples
+    assert "Old name" not in kg_graph_traversal.format_traversal_result(result)
+    assert not kg_graph_traversal.traverse_knowledge_graph(UID, "Old name", db_client=db).seed_node_ids
 
 
 def test_load_fenced_assertions_preserves_caller_order_and_skips_missing():
