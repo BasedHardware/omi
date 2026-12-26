@@ -704,6 +704,12 @@ class AnalyticsManager {
               : Future<bool?>.value(null))
           : a.isFeatureEnabled(key)) ??
       fallback;
+
+  /// Consent the server has to give anew: a failed refresh or a read error is a no, whatever was answered before.
+  Future<bool> currentAnswerAllows(String allow, {required String veto}) async =>
+      await _readFlag<bool>((a) async => a is PostHogAnalyticsAdapter && a.currentAnswerAllows(allow, veto: veto)) ??
+      false;
+
   Future<Object?> getFeatureFlagPayload(String key) => _readFlag<Object?>((a) => a.getFeatureFlagPayload(key));
   Future<String?> getFeatureFlagVariant(String key) => _readFlag<String?>((a) => a.getFeatureFlagVariant(key));
 

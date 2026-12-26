@@ -318,14 +318,8 @@ class Wal implements CustodyIndexRow {
   final bool ownerProven;
 
   /// A recovered recording nobody can say belongs to [ownerUid]: no account sees, plays or uploads it, and its file
-  /// stays. What the server already has is not affected.
-  bool get ownerUnproven =>
-      recoveredOrphan &&
-      !ownerProven &&
-      status != WalStatus.uploaded &&
-      status != WalStatus.synced &&
-      uploadedAt <= 0 &&
-      syncedAt <= 0;
+  /// stays, also when an earlier upload was tried. Only one the server confirmed is not affected.
+  bool get ownerUnproven => recoveredOrphan && !ownerProven && status != WalStatus.synced;
   String? _orphanIdentityPath, _orphanIdentity;
 
   /// A pendant playback copy (ruling David 2026-11-29): live frames the socket delivered, kept in

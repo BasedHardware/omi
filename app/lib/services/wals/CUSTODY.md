@@ -827,10 +827,11 @@ including legacy pending-file/job preferences and ownerless ring refs) are no
 evidence either way and do not block adoption (David, 2026-12-09, SCA-7373).
 A phone whose earlier account left only ownerless traces therefore adopts that
 audio into the signed-in account; this risk is accepted.
-A `recovered_orphan` row without `owner_proven` that the server does not have yet (`Wal.ownerUnproven`) belongs to no
-session: `_walAdmittedAtLoad` parks it with the foreign rows, so it waits on the phone and is not listed, played or
-uploaded. Its row and file stay. Uploaded and synced rows are not affected. Guard:
-`test/services/wals/recovered_rows_wait_test.dart`.
+A `recovered_orphan` row without `owner_proven` (`Wal.ownerUnproven`) belongs to no session until it is `synced`; an
+earlier upload proves nothing. `_walAdmittedAtLoad` parks it with the foreign rows, also the moment recovery adds it,
+and `_parkUnproven` does so when a row falls back while the app runs. It waits on the phone and is not listed, played
+or uploaded, and an `uploaded` one is no longer polled. `_maySend` checks again right before every upload. Deleting
+the account drops the row and keeps the file. Guard: `test/services/wals/recovered_rows_wait_test.dart`.
 A capture journal's owner hash must match the current UID. No inference from
 filenames or the currently signed-in account overrides historical ownership.
 
@@ -916,7 +917,7 @@ drain. Normal server confirmation and retention govern uploaded copies.
 
 Recovery starts only after the server allows it: `orphan_audio_recovery_on` must
 read true and the kill switch `orphan_audio_recovery_off` must not. Flags not
-loaded, a failed request, a missing key or an error keep recovery off, and a pass
+loaded, a missing key, an error or a failed refresh, also after an earlier yes, keep recovery off, and a pass
 that is off reads no recording, writes no row and leaves the budget file alone.
 Reclaim keeps its own switch. Adoption preserves
 all bytes, a foreign-account trace retains, local-only history/choices preserve a

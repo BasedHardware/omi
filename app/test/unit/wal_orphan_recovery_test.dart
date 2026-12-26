@@ -549,10 +549,18 @@ void main() {
     },
   );
 
-  /// Upload needs a proven owner (recovered_rows_wait_test.dart).
-  void proveOwners(LocalWalSyncImpl sync) => sync.testWals = [
-        for (final wal in sync.testWals) Wal.fromJson({...wal.toJson(), 'owner_proven': true}),
-      ];
+  /// A recovered row is parked until its owner is proven (recovered_rows_wait_test.dart).
+  List<Wal> rowsOf(LocalWalSyncImpl sync) => [...sync.testWals, ...sync.testForeignWals];
+  List<Wal> missing(LocalWalSyncImpl sync) => rowsOf(sync).where((w) => w.status == WalStatus.miss).toList();
+
+  void proveOwners(LocalWalSyncImpl sync) {
+    final parked = sync.testForeignWals.where((wal) => wal.recoveredOrphan).toList();
+    sync.testWals = [
+      ...sync.testWals,
+      for (final wal in parked) Wal.fromJson({...wal.toJson(), 'owner_proven': true}),
+    ];
+    sync.testForeignWals.removeWhere(parked.contains);
+  }
 
   Future<LocalWalSyncImpl> ledger({
     DateTime Function()? clock,
@@ -3241,17 +3249,42 @@ void main() {
   });
 
   test(
-    'clean single-owner phone automatically uploads recovered miss rows',
+    'clean single-owner phone parks recovered miss rows without a user hold until the owner is proven',
     () async {
       await json('wals.json', {
         'wals': [row('existing.bin')],
       });
       await audio(name(now));
-      final sync = await ledger(realCensus: true);
-      await sync.recoverOrphanAudio();
-      final recovered = sync.testWals.singleWhere(
-        (w) => w.status == WalStatus.miss,
+      var uploads = 0;
+      final sync = await ledger(
+        realCensus: true,
+        gate: SyncUploadGate(
+          limiter: SyncRateLimiter.instance,
+          fairUseStatusLoader: () async => {'stage': 'none'},
+          uploader: (
+            files, {
+            onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation,
+          }) async {
+            uploads++;
+            return UploadFilesResult.queued('job');
+          },
+        ),
       );
+      await sync.recoverOrphanAudio();
+      final recovered = missing(sync).single;
+      expect(sync.testWals, isNot(contains(recovered)));
+      expect(sync.testForeignWals, contains(recovered));
+      expect(sync.getOrphanedWals(), isNot(contains(recovered)));
+      await sync.syncAll();
+      await sync.syncWal(wal: recovered);
+      expect(uploads, 0, reason: 'also before a restart');
       expect(recovered.holdForUser, isFalse);
       expect(recovered.onDeviceOnly, isFalse);
       expect(isAutoUploadEligible(recovered), isTrue);
@@ -3277,9 +3310,7 @@ void main() {
         });
         await audio(name(now));
         await sync.recoverOrphanAudio();
-        final recovered = sync.testWals.singleWhere(
-          (w) => w.status == WalStatus.miss,
-        );
+        final recovered = missing(sync).single;
         expect(recovered.holdForUser, isTrue);
         expect(isAutoUploadEligible(recovered), isFalse);
       });
@@ -3317,7 +3348,7 @@ void main() {
           };
           await sync.recoverOrphanAudio();
           expect(target, contains(history));
-          final misses = sync.testWals.where((w) => w.status == WalStatus.miss);
+          final misses = missing(sync);
           expect(misses, hasLength(1), reason: 'Recovery events: $events');
           expect(misses.single.filePath, name(now));
           expect(misses.single.holdForUser, isTrue);
@@ -3346,7 +3377,7 @@ void main() {
         final sync = await ledger(realCensus: true);
         await sync.recoverOrphanAudio();
         expect(
-          sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
+          missing(sync).single.holdForUser,
           isTrue,
         );
       },
@@ -3370,7 +3401,7 @@ void main() {
       final sync = await ledger(realCensus: true);
       await sync.recoverOrphanAudio();
       expect(
-        sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
+        missing(sync).single.holdForUser,
         isTrue,
       );
     });
@@ -3443,7 +3474,7 @@ void main() {
       final sync = await ledger(realCensus: true);
       await sync.recoverOrphanAudio();
       expect(
-        sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
+        missing(sync).single.holdForUser,
         isTrue,
       );
     });
@@ -3474,7 +3505,7 @@ void main() {
         final sync = await ledger(realCensus: true);
         await sync.recoverOrphanAudio();
         expect(
-          sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
+          missing(sync).single.holdForUser,
           isFalse,
         );
       },
@@ -3488,7 +3519,7 @@ void main() {
       var reads = 0;
       final sync = await ledger(off: () async => ++reads >= 3);
       await sync.recoverOrphanAudio();
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+      expect(missing(sync), isEmpty);
     },
   );
 
@@ -3509,7 +3540,7 @@ void main() {
       final sync = await ledger(realCensus: true);
       await sync.recoverOrphanAudio();
       expect(
-        sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
+        missing(sync).single.holdForUser,
         isTrue,
       );
     });
@@ -3531,7 +3562,7 @@ void main() {
       final sync = await ledger(realCensus: true);
       await sync.recoverOrphanAudio();
       expect(
-        sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
+        missing(sync).single.holdForUser,
         isTrue,
       );
     });
@@ -3551,7 +3582,7 @@ void main() {
         await audio(name(now));
         final sync = await ledger(realCensus: true);
         await sync.recoverOrphanAudio();
-        expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+        expect(missing(sync), isEmpty);
       },
     );
   }
@@ -3607,7 +3638,7 @@ void main() {
       expect((await census()).complete, isFalse);
       final sync = await ledger(realCensus: true);
       await sync.recoverOrphanAudio();
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+      expect(missing(sync), isEmpty);
     });
   }
 
@@ -3624,7 +3655,7 @@ void main() {
       },
     );
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    expect(missing(sync), isEmpty);
   });
 
   test(
@@ -3646,7 +3677,7 @@ void main() {
       );
       await sync.recoverOrphanAudio();
       expect(
-        sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
+        missing(sync).single.holdForUser,
         isTrue,
       );
     },
@@ -3696,7 +3727,7 @@ void main() {
         final sync = await ledger(realCensus: true, events: events);
         await sync.recoverOrphanAudio();
         // setUp's current-owner row is on-device-only history, so the adopted row is held.
-        final adopted = sync.testWals.where((w) => w.status == WalStatus.miss).toList();
+        final adopted = missing(sync);
         expect(adopted.map((w) => w.filePath?.split('/').last), [name(now)], reason: '$events');
         expect(adopted.single.holdForUser, isTrue);
         expect(await orphan.readAsBytes(), bytes);
@@ -3714,7 +3745,7 @@ void main() {
       expect(snapshot.orphans.single.classification, 'owner_unknown');
       final sync = await ledger(scan: () async => snapshot);
       await sync.recoverOrphanAudio();
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+      expect(missing(sync), isEmpty);
     });
 
     test('ownerless legacy $source without a current-owner index row proves no owner', () async {
@@ -3737,7 +3768,7 @@ void main() {
       expect(snapshot.orphans.where((f) => f.classification == 'recoverable'), isEmpty);
       final sync = await ledger(scan: () async => snapshot);
       await sync.recoverOrphanAudio();
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+      expect(missing(sync), isEmpty);
     });
   }
 
@@ -3757,7 +3788,7 @@ void main() {
     final sync = await ledger(realCensus: true, events: events);
     await sync.recoverOrphanAudio();
     expect(events.single['result'], 'completed', reason: '$events');
-    final adopted = sync.testWals.where((w) => w.status == WalStatus.miss).toList();
+    final adopted = missing(sync);
     expect(adopted.map((w) => w.filePath?.split('/').last), [name(now)], reason: '$events');
     expect(await orphan.readAsBytes(), bytes);
   });
@@ -3772,7 +3803,7 @@ void main() {
     await audio(name(now));
     final sync = await ledger(realCensus: true);
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    expect(missing(sync), isEmpty);
   });
 
   test(
@@ -3790,7 +3821,7 @@ void main() {
       final classes = (events.single['classification'] as Map)['classes'] as Map;
       expect((classes['recoverable'] as Map)['count'], orphans, reason: '$events');
       expect((classes['owner_unknown'] as Map)['count'], 0);
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss).length, orphanRecoveryPassCap);
+      expect(missing(sync).length, orphanRecoveryPassCap);
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );
@@ -3815,7 +3846,7 @@ void main() {
       final bytes = await File('${dir.path}/${name(now - 204)}').readAsBytes();
       await sync.recoverOrphanAudio();
       expect(saves, 1);
-      final adopted = sync.testWals.where((w) => w.status == WalStatus.miss).toList();
+      final adopted = missing(sync);
       expect(adopted.length, 200);
       expect(
         adopted.every(
@@ -3845,7 +3876,7 @@ void main() {
       expect(jsonEncode(exported), isNot(contains(dir.path)));
       await sync.recoverOrphanAudio();
       expect(
-        sync.testWals.where((w) => w.status == WalStatus.miss).length,
+        missing(sync).length,
         205,
       );
       expect((events.first['classification'] as Map)['frame_files_read'], 205);
@@ -3859,7 +3890,7 @@ void main() {
   );
 
   test(
-    'a durable adoption publishes the held view after a background transition',
+    'a durable adoption is published after a background transition and stays out of the view',
     () async {
       await audio(name(now));
       var foreground = true, armed = false;
@@ -3880,7 +3911,7 @@ void main() {
       await sync.recoverOrphanAudio();
       await pumpEventQueue(times: 100);
       expect(sync.heldRevision.value, revision + 1);
-      expect(view.recordings.length, 1);
+      expect(view.recordings, isEmpty);
       expect(events.single['result'], 'completed');
       expect((events.single['counts'] as Map)['adopted'], 1);
       expect(
@@ -3899,7 +3930,7 @@ void main() {
       final sync = await ledger(realPersistence: true, events: events);
       final tmp = await Directory('${dir.path}/wals.json.tmp').create();
       await sync.recoverOrphanAudio();
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+      expect(missing(sync), isEmpty);
       expect((events.last['counts'] as Map)['adopted'] ?? 0, 0);
       expect(
         events.last['result'],
@@ -3910,7 +3941,7 @@ void main() {
       expect(await file.readAsBytes(), bytes);
       await tmp.delete();
       await sync.recoverOrphanAudio();
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss).length, 1);
+      expect(missing(sync).length, 1);
       expect(
         (await WalFileManager.loadIndexedWals()).where((w) => w.filePath == name(now)).length,
         1,
@@ -3931,7 +3962,7 @@ void main() {
       final sync = await ledger(realCensus: true);
       await sync.recoverOrphanAudio();
       expect(
-        sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
+        missing(sync).single.holdForUser,
         isTrue,
       );
     },
@@ -3979,7 +4010,7 @@ void main() {
       saves = 0;
       fail = true;
       await sync.recoverOrphanAudio();
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+      expect(missing(sync), isEmpty);
       expect(sync.heldRevision.value, revision);
       expect(events.single['result'], 'failed');
       expect((events.single['counts'] as Map)['adopted'], 0);
@@ -3988,7 +4019,7 @@ void main() {
       fail = false;
       await sync.recoverOrphanAudio();
       expect(
-        sync.testWals.singleWhere((w) => w.status == WalStatus.miss).holdForUser,
+        missing(sync).single.holdForUser,
         isTrue,
       );
       expect(sync.heldRevision.value, revision + 1);
@@ -4004,7 +4035,7 @@ void main() {
       );
 
   test(
-    'recovered rows appear in the existing view, never auto-drain, and allow explicit upload or delete',
+    'recovered rows appear in the existing view once proven, never auto-drain, and allow explicit upload or delete',
     () async {
       final uploadFile = await audio(name(now));
       final deleteFile = await audio(name(now - 1));
@@ -4032,11 +4063,10 @@ void main() {
       expect(view.recordings, isEmpty);
       await sync.recoverOrphanAudio();
       await pumpEventQueue(times: 100);
-      expect(
-        view.recordings.length,
-        2,
-        reason: 'heldRevision publishes to an already-open recordings view',
-      );
+      expect(view.recordings, isEmpty);
+      proveOwners(sync);
+      await view.refresh();
+      expect(view.recordings.length, 2);
       expect(
         view.recordings.every((r) => r.state == LocalRecordingState.pending),
         isTrue,
@@ -4048,8 +4078,6 @@ void main() {
         (await WalFileManager.loadIndexedWals()).where((w) => w.holdForUser).length,
         2,
       );
-      proveOwners(sync);
-      await view.refresh();
       await sync.syncAll();
       await sync.syncLiveCaptureOnly();
       expect(sync.getOrphanedWals(), isEmpty);
@@ -4220,9 +4248,7 @@ void main() {
       );
       await sync.recoverOrphanAudio();
       proveOwners(sync);
-      final recovered = sync.testWals.singleWhere(
-        (w) => w.status == WalStatus.miss,
-      );
+      final recovered = missing(sync).single;
       final view = LocalRecordingsProvider(ledger: sync, initialize: false);
       addTearDown(view.dispose);
       await view.refresh();
@@ -4259,9 +4285,9 @@ void main() {
     }
     final sync = await ledger();
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.status == WalStatus.miss).length, 720);
+    expect(missing(sync).length, 720);
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.length, 720);
+    expect(rowsOf(sync).length, 720);
   });
 
   test('uploads the server already holds and terminal rows leave the 720 threshold free', () async {
@@ -4280,7 +4306,7 @@ void main() {
     final events = <Map<String, Object?>>[];
     final sync = await ledger(events: events);
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.recoveredOrphan && w.status == WalStatus.miss).length, 5);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan && w.status == WalStatus.miss).length, 5);
     expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
     expect(sync.testWals.where((w) => w.status == WalStatus.uploaded).length, 2000);
   });
@@ -4299,7 +4325,7 @@ void main() {
     final events = <Map<String, Object?>>[];
     final sync = await ledger(events: events);
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan).length, 2);
     expect((events.single['counts'] as Map)['pressureCap'], 3);
   });
 
@@ -4325,7 +4351,7 @@ void main() {
     final events = <Map<String, Object?>>[];
     final sync = await ledger(events: events);
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 5);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan).length, 5);
     expect((events.single['counts'] as Map)['pressureCap'] ?? 0, 0);
   });
 
@@ -4343,7 +4369,7 @@ void main() {
     final events = <Map<String, Object?>>[];
     final sync = await ledger(events: events);
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan).length, 2);
     expect((events.single['counts'] as Map)['pressureCap'], 3);
   });
 
@@ -4354,14 +4380,14 @@ void main() {
     final first = await ledger();
     await first.recoverOrphanAudio();
     await first.recoverOrphanAudio();
-    expect(first.testWals.where((w) => w.status == WalStatus.miss).length, 400);
+    expect(missing(first).length, 400);
     await first.stop();
     final prefs = await SharedPreferences.getInstance();
     await prefs.clear();
     await prefs.setString('uid', 'owner-a');
     final second = await ledger();
     await second.recoverOrphanAudio();
-    expect([...second.testWals, ...second.testForeignWals].where((w) => w.status == WalStatus.miss).length, 400);
+    expect(missing(second).length, 400);
   });
 
   Future<List<int>> spentRows() async {
@@ -4392,12 +4418,12 @@ void main() {
       expect(events.last['result'], 'sources_changed');
       expect(await spentRows(), isEmpty);
     }
-    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan), isEmpty);
     recording = false;
     await sync.recoverOrphanAudio();
     await sync.recoverOrphanAudio();
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 400, reason: 'the full daily limit is still there');
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan).length, 400, reason: 'the full daily limit is still there');
     expect(await spentRows(), [200, 200]);
   });
 
@@ -4414,7 +4440,7 @@ void main() {
     );
     await sync.recoverOrphanAudio();
     expect((events.single['counts'] as Map)['changed'], 1);
-    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan).length, 2);
     expect(await spentRows(), [2]);
   });
 
@@ -4461,7 +4487,7 @@ void main() {
       var seconds = now;
       final events = <Map<String, Object?>>[];
       final sync = await ledger(events: events, clock: () => DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
-      int returned() => sync.testWals.where((w) => w.recoveredOrphan).length;
+      int returned() => rowsOf(sync).where((w) => w.recoveredOrphan).length;
       await sync.recoverOrphanAudio();
       expect(events.last['result'], 'budget_unavailable');
       expect(jsonDecode(await file.readAsString()), {
@@ -4493,10 +4519,10 @@ void main() {
     expect(await file.readAsString(), spent);
     seconds = now + 60;
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan), isEmpty);
     seconds = now + 86400;
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan).length, 1);
   });
 
   test('a day lost to a damaged budget counts for every account on the phone', () async {
@@ -4520,10 +4546,10 @@ void main() {
     );
     await sync.recoverOrphanAudio();
     expect((events.last['counts'] as Map)['dailyCap'], 1);
-    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan), isEmpty);
     seconds = now + 86400;
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan).length, 1);
   });
 
   test('a missing budget file starts a new day even after a kill while creating it', () async {
@@ -4532,7 +4558,7 @@ void main() {
     await File('${file.path}.tmp').writeAsString('{');
     final sync = await ledger();
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 1);
+    expect(rowsOf(sync).where((w) => w.recoveredOrphan).length, 1);
     expect(await spentRows(), [1]);
     expect(await File('${file.path}.tmp').exists(), isFalse);
   });
@@ -4555,9 +4581,7 @@ void main() {
       expect(classified.orphans.single.classification, 'recoverable');
       final sync = await ledger();
       await sync.recoverOrphanAudio();
-      final recovered = sync.testWals.singleWhere(
-        (w) => w.status == WalStatus.miss,
-      );
+      final recovered = missing(sync).single;
       expect(recovered.filePath, fractional);
       expect(recovered.timerStart, now - 1);
       expect(recovered.totalFrames, 50);
@@ -4609,7 +4633,7 @@ void main() {
       );
       final sync = await ledger();
       await sync.recoverOrphanAudio();
-      final recovered = sync.testWals.where((w) => w.status == WalStatus.miss).toList();
+      final recovered = missing(sync);
       expect(recovered.map((w) => w.filePath), unorderedEquals(names));
       expect(
         recovered.map((w) => w.id).toSet(),
@@ -4659,7 +4683,7 @@ void main() {
       await sync.recoverOrphanAudio(); // t0 expired, so another 200 fits
       await sync.recoverOrphanAudio(); // t0+23h and t0+24h still spend all 400
       expect(
-        sync.testWals.where((w) => w.status == WalStatus.miss).length,
+        missing(sync).length,
         600,
       );
     },
@@ -4675,7 +4699,7 @@ void main() {
       },
     );
     await sync.recoverOrphanAudio();
-    expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    expect(missing(sync), isEmpty);
     expect(await file.readAsBytes(), [1, 0, 0, 0, 8, 9]);
   });
 
@@ -4694,7 +4718,7 @@ void main() {
     );
     await sync.recoverOrphanAudio();
     expect(events.single['result'], 'sources_changed');
-    expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+    expect(missing(sync), isEmpty);
     expect(await file.length(), 250);
   });
 
@@ -4747,7 +4771,7 @@ void main() {
         ),
       );
       await sync.recoverOrphanAudio();
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+      expect(missing(sync), isEmpty);
       expect((events.single['counts'] as Map)['outsideDocuments'], 1);
       expect(await file.readAsBytes(), [1, 0, 0, 0, 7]);
     },
@@ -4780,7 +4804,7 @@ void main() {
       );
       await sync.recoverOrphanAudio();
       expect(
-        sync.testWals.where((w) => w.status == WalStatus.miss).single.filePath,
+        missing(sync).single.filePath,
         name(now),
       );
       expect((events.single['counts'] as Map)['outsideDocuments'], 200);
@@ -4811,7 +4835,7 @@ void main() {
       final sync = await ledger(events: events, scan: () async => snapshot);
       await sync.recoverOrphanAudio();
       expect(events.single['result'], 'sources_changed');
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+      expect(missing(sync), isEmpty);
     },
   );
 
@@ -4832,7 +4856,7 @@ void main() {
       );
       await sync.recoverOrphanAudio();
       expect((events.single['counts'] as Map)['expiredSinceCensus'], 1);
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+      expect(missing(sync), isEmpty);
     },
   );
 
@@ -4855,7 +4879,7 @@ void main() {
         },
       );
       await sync.recoverOrphanAudio();
-      expect(sync.testWals.where((w) => w.status == WalStatus.miss), isEmpty);
+      expect(missing(sync), isEmpty);
       expect((events.single['counts'] as Map)['expiredSinceCensus'], 1);
       expect(await file.readAsBytes(), bytes);
     },

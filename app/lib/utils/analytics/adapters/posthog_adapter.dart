@@ -71,6 +71,9 @@ class PostHogAnalyticsAdapter
   final Future<Map<String, OmiFlag>?> Function()? omiFlags;
   Map<String, OmiFlag> _omi = const {};
 
+  /// Whether [_omi] is what the last fetch returned, not an older answer a failed fetch left in place.
+  bool _omiCurrent = false;
+
   /// Flag keys whose answer rides on every event as `$feature/<key>`, the property PostHog attaches
   /// for its own flags. Omi's store answers these flags, so PostHog never learns who has one on;
   /// with it a product metric can be compared between the accounts a rollout admits and the rest.
@@ -102,6 +105,7 @@ class PostHogAnalyticsAdapter
     _flagIdentity = identity;
     _identityGeneration++;
     _omi = const {};
+    _omiCurrent = false;
     // The next account's answers are not known yet: its events must not carry this account's.
     _stampExposure(const {});
   }
@@ -271,6 +275,10 @@ class PostHogAnalyticsAdapter
 
   Map<String, Object> _captureProperties(Map<String, Object>? properties) => {...?properties};
 
+  /// One look at one answer: the last fetch worked, and it has [allow] on and [veto] not on.
+  bool currentAnswerAllows(String allow, {required String veto}) =>
+      _omiCurrent && _omi[allow]?.enabled == true && _omi[veto]?.enabled != true;
+
   bool? cachedBoolean(String key) {
     final flag = _omi[key];
     return flag?.variant == null ? flag?.enabled : null;
@@ -313,11 +321,14 @@ class PostHogAnalyticsAdapter
     final generation = _identityGeneration;
     try {
       final flags = await fetch();
-      if (flags == null || generation != _identityGeneration) return false;
+      if (generation != _identityGeneration) return false;
+      _omiCurrent = flags != null;
+      if (flags == null) return false;
       _omi = Map.unmodifiable(flags);
       _stampExposure(_omi);
       return true;
     } catch (_) {
+      if (generation == _identityGeneration) _omiCurrent = false;
       return false;
     }
   }

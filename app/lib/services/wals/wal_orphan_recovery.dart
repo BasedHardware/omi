@@ -393,6 +393,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         void rollbackUnpublished() {
           if (_isCurrent(generation) && uid == SharedPreferencesUtil().uid) {
             _wals.removeWhere(admitted.contains);
+            _foreignWals.removeWhere(admitted.contains);
           }
           counts['adopted'] = 0;
         }
@@ -436,7 +437,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
               ownerUid: uid,
               storageTotalBytes: candidate.bytes)
             ..frameSize = info.frameSize;
-          _wals.add(wal);
+          (_walAdmittedAtLoad(wal) ? _wals : _foreignWals).add(wal);
           admitted.add(wal);
           refs.add(path.basename(candidate.filePath).toLowerCase());
           counts['adopted'] = (counts['adopted'] ?? 0) + 1;

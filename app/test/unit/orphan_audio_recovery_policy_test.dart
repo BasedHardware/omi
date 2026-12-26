@@ -41,6 +41,13 @@ class _Flags extends PostHogAnalyticsAdapter {
   void registerSuperProperties(Map<String, Object> properties) {}
 }
 
+class _BrokenFlags extends _Flags {
+  _BrokenFlags(super.fetch);
+
+  @override
+  bool currentAnswerAllows(String allow, {required String veto}) => throw StateError('unreadable');
+}
+
 typedef _Ledger = ({
   LocalWalSyncImpl sync,
   List<Map<String, Object?>> passes,
@@ -115,18 +122,39 @@ void main() {
     });
   }
 
-  test('a failed refresh keeps the last answer only while the app runs', () async {
-    Map<String, OmiFlag>? next = answer({on: true});
-    await signIn(() async => next);
-    await AnalyticsManager().reloadFeatureFlags();
-    next = null;
-    expect(await AnalyticsManager().reloadFeatureFlags(), isFalse);
-    expect(await OrphanAudioRecoveryPolicy.isOff(), isFalse);
+  for (final (name, failure) in <(String, Future<Map<String, OmiFlag>?> Function())>[
+    ('gives no answer', () async => null),
+    ('throws', () async => throw const SocketException('offline')),
+  ]) {
+    test('a refresh that $name after a yes reads as off until the server allows it again', () async {
+      var fetch = () async => answer({on: true}) as Map<String, OmiFlag>?;
+      await signIn(() => fetch());
+      final yes = fetch;
+      await AnalyticsManager().reloadFeatureFlags();
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isFalse);
+      fetch = failure;
+      expect(await AnalyticsManager().reloadFeatureFlags(), isFalse);
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+      // Other flags keep their last answer.
+      expect(await AnalyticsManager().isFeatureEnabled(on), isTrue);
+      fetch = yes;
+      expect(await AnalyticsManager().reloadFeatureFlags(), isTrue);
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isFalse);
 
-    // The next launch, with the preferences of this one and no network.
-    AnalyticsManager.resetForTesting();
-    await signIn(() async => null);
-    expect(await AnalyticsManager().reloadFeatureFlags(), isFalse);
+      // The next launch, with the preferences of this one and no network.
+      AnalyticsManager.resetForTesting();
+      await signIn(() async => null);
+      expect(await AnalyticsManager().reloadFeatureFlags(), isFalse);
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+    });
+  }
+
+  test('an error while the switches are read is off', () async {
+    AnalyticsManager.configure(_BrokenFlags(() async => answer({on: true})));
+    await AnalyticsManager.init();
+    AnalyticsManager().bindIdentity('owner-a');
+    await pumpEventQueue();
+    expect(await AnalyticsManager().reloadFeatureFlags(), isTrue);
     expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
   });
 
@@ -253,7 +281,7 @@ void main() {
       expect(l.scans(), 0);
       expect(audio(), before);
       expect(l.sync.testWals.map((w) => w.filePath), rows);
-      expect(l.sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+      expect([...l.sync.testWals, ...l.sync.testForeignWals].where((w) => w.recoveredOrphan), isEmpty);
       expect(File('${dir.path}/orphan_audio_recovery_budget.json').existsSync(), isFalse);
       expect(Directory('${dir.path}/orphan_audio_reclaim').existsSync(), isFalse);
     });
@@ -348,7 +376,21 @@ void main() {
       await AnalyticsManager().reloadFeatureFlags();
       expect(await l.sync.recoverOrphanAudio(), isNotNull);
       expect(l.passes.map((pass) => pass['result']), ['kill_switch', 'completed']);
-      expect(l.sync.testWals.where((w) => w.recoveredOrphan).map((w) => w.filePath), [lost]);
+      expect(l.sync.testForeignWals.where((w) => w.recoveredOrphan).map((w) => w.filePath), [lost]);
+      expect(l.sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    });
+
+    test('a failed refresh after a yes starts nothing', () async {
+      Map<String, OmiFlag>? flags = answer({on: true});
+      await signIn(() async => flags);
+      await AnalyticsManager().reloadFeatureFlags();
+      flags = null;
+      await AnalyticsManager().reloadFeatureFlags();
+      final l = await ledger();
+      expect(await l.sync.recoverOrphanAudio(), isNull);
+      expect(l.passes.single['result'], 'kill_switch');
+      expect(l.scans(), 0);
+      expect([...l.sync.testWals, ...l.sync.testForeignWals].where((w) => w.recoveredOrphan), isEmpty);
     });
 
     test('with the server allowing it returns the recording and still deletes nothing', () async {
@@ -361,7 +403,8 @@ void main() {
 
       expect(l.passes.single['result'], 'completed');
       expect(l.reclaims.single['result'], 'kill_switch');
-      expect(l.sync.testWals.where((w) => w.recoveredOrphan).map((w) => w.filePath), [lost]);
+      expect(l.sync.testForeignWals.where((w) => w.recoveredOrphan).map((w) => w.filePath), [lost]);
+      expect(l.sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
       expect(audio(), before);
       final budget = File('${dir.path}/orphan_audio_recovery_budget.json').readAsStringSync();
       expect((jsonDecode(budget) as Map).values.single, [

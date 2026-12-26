@@ -4877,7 +4877,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         try {
           result = await _uploadGate.upload(
             files,
-            sessionCurrent: () => current() && batchWals.every(_walAdmittedAtLoad),
+            sessionCurrent: () => current() && batchWals.every((wal) => _maySend(wal) && _walAdmittedAtLoad(wal)),
             onDispatch: () => _observePendantWals(batchWals),
             conversationId: batchWals.first.conversationId,
             captureEvidence: captureEvidenceUploadHeader(batchWals, files),
@@ -5333,6 +5333,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         sessionCurrent: () =>
             _isCurrent(generation) &&
             session == SharedPreferencesUtil().accountSession &&
+            _maySend(walToSync) &&
             _walAdmittedAtLoad(walToSync),
         onDispatch: () => _observePendantWals([walToSync]),
         conversationId: walToSync.conversationId,

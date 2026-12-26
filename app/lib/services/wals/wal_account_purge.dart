@@ -169,12 +169,20 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   Future<Set<Wal>> _purgeRows(List<Wal> doomed, int generation, bool Function(Wal) owned,
       {bool accountPurge = false, LiveWalPurgeSnapshot? snapshot}) async {
     if (doomed.isEmpty) return const {};
+    // Nobody can say that such a file is the account's own: only its row goes.
+    final gone = HashSet<Wal>.identity()..addAll(doomed.where((wal) => wal.ownerUnproven));
+    if (gone.isNotEmpty) {
+      doomed = doomed.where((wal) => !gone.contains(wal)).toList();
+      for (final wals in [_wals, _retiredWals, _foreignWals]) {
+        wals.removeWhere(gone.contains);
+      }
+    }
     if (_workerCleanup) {
-      return _cleanupRows(doomed, generation,
+      final erased = await _cleanupRows(doomed, generation,
           eligible: owned, purge: true, checkPending: accountPurge, snapshot: snapshot);
+      return gone..addAll(erased);
     }
     if (_coldBefore != null) await _prefetchColdReferences(doomed.map(_WalWorkingSet._fileNameOf));
-    final gone = HashSet<Wal>.identity();
     for (final wal in doomed) {
       if (!_isCurrent(generation)) break;
       if (await _deleteWal(wal, generation: generation, accountPurge: accountPurge, liveWalPurgeSnapshot: snapshot)) {
@@ -323,6 +331,22 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     }
     return changed;
   }
+
+  /// A row can become unproven again while the app runs: a transcript that has to be repaired, for example.
+  void _parkUnproven() {
+    final unproven = _wals.where((wal) => wal.ownerUnproven).toList();
+    if (unproven.isEmpty) return;
+    _foreignWals.addAll(unproven);
+    _wals = _wals.where((wal) => !wal.ownerUnproven).toList();
+    heldRevision.value++;
+    _coldChanged();
+  }
+
+  /// The last check before audio leaves the phone. A file that a parked row names waits as well.
+  bool _maySend(Wal wal) =>
+      !wal.ownerUnproven &&
+      ![_wals, _foreignWals, _retiredWals]
+          .any((rows) => rows.any((row) => row.ownerUnproven && sameStoredFile(row.fileBasename, wal.fileBasename)));
 
   Future<void> _reconcileAndPersistCurrentOwner() async {
     final generation = _sessionGeneration;

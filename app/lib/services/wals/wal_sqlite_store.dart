@@ -427,6 +427,11 @@ class WalSqliteStore {
   bool migrateFromJson(List<Map<String, dynamic>> rows, {int? nowMs, void Function()? beforeCommitForTesting}) {
     if (authoritative) return false;
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    // Two rows can name one file; the last wins. One that waits for a proven owner must not lose that here.
+    bool waits(Map<String, dynamic> row) =>
+        row['recovered_orphan'] == true && row['owner_proven'] != true && row['status'] != 'synced';
+    final waiting = {for (final row in rows.where(waits)) rowKey(row)};
+    if (waiting.isNotEmpty) rows = rows.where((row) => waits(row) || !waiting.contains(rowKey(row))).toList();
     final expected = {for (final row in rows) rowKey(row)}.length;
     transaction(() {
       if (authoritative) return;
