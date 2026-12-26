@@ -58,6 +58,60 @@ class CandidateTest(unittest.TestCase):
             [b"app/lib/more.dart", b"app/lib/start.dart"],
         )
 
+    def release_branch(self):
+        """A store build from a release branch, and a fix that reaches main before that branch does."""
+        git("checkout", "-q", "-b", "release")
+        store = self.commit("app/lib/release.dart")
+        git("checkout", "-q", "main")
+        return store, self.commit("app/lib/early.dart")
+
+    def merge_release(self):
+        git("merge", "-q", "--no-ff", "-m", "merge release", "release")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        return git("rev-parse", "HEAD").decode().strip()
+
+    def test_store_source_on_a_release_branch_counts_once_main_contains_it(self):
+        store, early = self.release_branch()
+        with self.assertRaisesRegex(ValueError, "not in origin/main"):
+            prepare(store, [early])
+        self.merge_release()
+        late = self.commit("app/lib/late.dart")
+        for fixes, added in (
+            ([early], [b"app/lib/early.dart"]),
+            ([early, late], [b"app/lib/early.dart", b"app/lib/late.dart"]),
+        ):
+            with self.subTest(added=added):
+                tree = prepare(store, fixes)["tree"]
+                self.assertEqual(git("diff", "--name-only", store, tree).splitlines(), added)
+
+    def test_release_branch_does_not_loosen_the_rules_for_fixes(self):
+        store, early = self.release_branch()
+        merge = self.merge_release()
+        late = self.commit("app/lib/late.dart")
+        for fixes, reason in (
+            ([self.fix], "already contains"),
+            ([self.fix, late], "already contains"),
+            ([late, early], "merge order"),
+            ([early, early], "merge order"),
+            ([store], "first-parent"),
+        ):
+            with self.subTest(reason=reason, fixes=fixes), self.assertRaisesRegex(ValueError, reason):
+                prepare(store, fixes)
+        # The merge that brings the release branch adds what the store build already has.
+        with self.assertRaises(subprocess.CalledProcessError):
+            prepare(store, [merge])
+        Path("app/lib/more.dart").write_text("mixed")
+        git("add", "app/lib/more.dart")
+        with self.assertRaisesRegex(ValueError, "unsupported path"):
+            prepare(store, [self.commit("app/pubspec.yaml")])
+
+    def test_refuses_when_a_shallow_clone_hides_what_the_store_source_contains(self):
+        store, early = self.release_branch()
+        self.merge_release()
+        Path(".git/shallow").write_text(store + "\n")
+        with self.assertRaisesRegex(ValueError, "too shallow"):
+            prepare(store, [self.fix])
+
     def test_carries_current_release_tooling_but_no_build_inputs(self):
         self.commit("codemagic.yaml", "workflows: new")
         self.commit("app/scripts/shorebird_patch_args.sh", "new patch args")
@@ -153,8 +207,9 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual(git("show", f"{tree}:{doc}"), b"store documentation\n")
         self.assertEqual(git("show", f"{tree}:app/lib/services/wals/CUSTODY.dart"), b"added\n")
 
-    def test_omits_the_records_a_flagged_fix_must_change(self):
+    def test_omits_the_records_a_fix_must_change(self):
         records = (
+            "app/contracts/battery/lint-allowlist.json",
             "backend/docs/feature-flag-registry.md",
             "config/feature-flags.yaml",
             "web/admin/docs/posthog-events.md",
@@ -173,7 +228,14 @@ class CandidateTest(unittest.TestCase):
         fix = self.commit("app/lib/flagged.dart")
         tree = prepare(base, [fix])["tree"]
         self.assertEqual(git("diff", "--name-only", base, tree, "--", "app", *records), b"app/lib/flagged.dart\n")
-        for lookalike in ("config/feature-flags.yml", "config/other.yaml", "app/config/feature-flags.yaml"):
+        for lookalike in (
+            "config/feature-flags.yml",
+            "config/other.yaml",
+            "app/config/feature-flags.yaml",
+            "app/contracts/battery/other.json",
+            "app/contracts/lint-allowlist.json",
+            "app/assets/lint-allowlist.json",
+        ):
             with self.subTest(lookalike=lookalike):
                 write(lookalike, "unsupported")
                 mixed = self.commit("app/lib/start.dart", lookalike)

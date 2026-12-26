@@ -272,6 +272,9 @@ retroactively prove an older commit.
 
 When native changes have landed since a store build, use the actual source
 pin from that build and the first-parent merge SHA for each reviewed fix.
+`main` must contain the source pin. It can sit on a release branch that `main`
+has merged. A fix is refused when the source pin already contains it. A fix
+that reached `main` before the release branch did, and is not in that branch, counts.
 From the repository root, fetch main and run
 `python3 .github/scripts/prepare_mobile_patch.py BASE FIX [FIX ...]`
 with full SHAs. Include every still-needed fix in merge order. This produces
