@@ -168,17 +168,11 @@ func TestVendorAttemptNamesPaidAttemptsOnly(t *testing.T) {
 // entitlement-held GPU chunks. Each read must be an index range read that stops at its first match.
 func TestAgeSampleReadsAndPlans(t *testing.T) {
 	s, q := testStore(t)
-	for _, f := range []string{"006_publication.sql", "007_publication_parked.sql"} {
-		raw, err := os.ReadFile("../sessionprivacy/migrations/" + f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.pool.Exec(t.Context(), string(raw)); err != nil {
-			t.Fatal(err)
-		}
-	}
 	now := time.Now().UTC().Truncate(time.Second)
 	if got, err := s.AgeSample(t.Context(), now, 3); err != nil || got != (Ages{}) {
+		t.Fatalf("empty = %+v, %v", got, err)
+	}
+	if got, err := s.HeldTotal(t.Context()); err != nil || got != (HeldTotal{}) {
 		t.Fatalf("empty = %+v, %v", got, err)
 	}
 	ctx := t.Context()
@@ -214,18 +208,17 @@ func TestAgeSampleReadsAndPlans(t *testing.T) {
 	exec(`UPDATE session_chunks SET received_at=$1::timestamptz-interval '1 hour' WHERE uid='entitled'`, now)
 	exec(`UPDATE session_chunks SET received_at=$1::timestamptz-interval '90 seconds' WHERE capture_start_s=100`, now)
 	exec(`UPDATE session_chunks SET ready_at=$1::timestamptz-interval '1 minute' WHERE capture_start_s=100`, now)
-	exec(`UPDATE sessions SET last_chunk_at=$1::timestamptz-interval '10 minutes' WHERE uid='owner'`, now)
 	got, err := s.AgeSample(ctx, now, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// ready: only the owner's claimable chunk (90 s), not the 3 h deleted and refused ones or the entitled one.
 	// held: the parked chunk (2 h from its deadline) is older than the entitled GPU chunk (1 h).
-	if got.ReadyChunk != 90 || got.HeldChunk != 2*3600 || got.HeldAudioSeconds != 3+1 || got.HeldTruncated {
+	if got.ReadyChunk != 90 || got.HeldChunk != 2*3600 {
 		t.Fatalf("ages = %+v", got)
 	}
-	if got.UnpublishedSession < 600 {
-		t.Fatalf("unpublished = %v, want at least the 10 minute old session", got.UnpublishedSession)
+	if held, err := s.HeldTotal(ctx); err != nil || held != (HeldTotal{Seconds: 3 + 1}) {
+		t.Fatalf("held = %+v, %v; want the parked three seconds and the entitled one", held, err)
 	}
 	exec(`ANALYZE session_chunks; ANALYZE sessions`)
 	for name, c := range map[string]struct {

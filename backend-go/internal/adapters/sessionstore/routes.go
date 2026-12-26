@@ -84,7 +84,11 @@ type RouteDepth struct {
 	OldestSeconds                 float64
 }
 
-// Count only the active partial index. Probe each freshness class through session_claim_lane, which
+// Count each state from the index that holds only that state, so the counts need no chunk rows. Together
+// they are every outstanding chunk: a reserved chunk has a lease, and it is either authorized or not.
+// One read per route keeps the planner on those indexes: a grouped count of a large backlog looks
+// cheaper as a scan of the whole table.
+// Probe each freshness class through session_claim_lane, which
 // leaves out parked chunks: in plain receipt order every probe first walks the whole parked backlog.
 const routeDepthSQL = `SELECT d.route,d.pending,d.reserved,d.live,
  COALESCE((SELECT max(o.age) FROM (VALUES (true),(false)) class(fresh) CROSS JOIN LATERAL (
@@ -100,15 +104,23 @@ const routeDepthSQL = `SELECT d.route,d.pending,d.reserved,d.live,
  AND ((c.route<>'gpu' AND NOT ` + failedOnce + `) OR c.metadata->>'funding'='byok' OR EXISTS (
    SELECT FROM queue_tenants t WHERE t.uid=c.uid COLLATE "default" AND t.entitlement_check_at IS NULL))
  ORDER BY c.received_at,c.chunk_key LIMIT 1) o),0)
- FROM (SELECT route,count(*) FILTER (WHERE state='pending') pending,
- count(*) FILTER (WHERE state='reserved') reserved,
- count(*) FILTER (WHERE lease_until>statement_timestamp()) live
- FROM session_chunks WHERE state IN ('pending','reserved') AND route IS NOT NULL
- GROUP BY route) d`
+ FROM (SELECT r.route,p.n AS pending,open.n+paid.n AS reserved,open.live+paid.live AS live
+ FROM unnest($3::text[]) r(route)
+ CROSS JOIN LATERAL (SELECT count(*) AS n FROM session_chunks WHERE state='pending' AND route=r.route) p
+ CROSS JOIN LATERAL (SELECT count(*) AS n,count(*) FILTER (WHERE lease_until>statement_timestamp()) AS live
+  FROM session_chunks WHERE state='reserved' AND authorized_at IS NULL AND route=r.route) open
+ CROSS JOIN LATERAL (SELECT count(*) AS n,count(*) FILTER (WHERE lease_until>statement_timestamp()) AS live
+  FROM session_chunks WHERE state='reserved' AND authorized_at IS NOT NULL AND route=r.route) paid
+ WHERE p.n+open.n+paid.n>0) d`
+
+// computeRoutes are the routes a chunk can wait on.
+func computeRoutes() []string {
+	return []string{string(session.GPU), string(session.Modulate), string(session.Soniox)}
+}
 
 // RouteDepths returns one aggregate per active route, without owner or chunk identifiers.
 func (s *Store) RouteDepths(ctx context.Context, gpuAttempts int) ([]RouteDepth, error) {
-	rows, err := s.pool.Query(ctx, routeDepthSQL, gpuAttempts, DefaultMaxAttempts)
+	rows, err := s.pool.Query(ctx, routeDepthSQL, gpuAttempts, DefaultMaxAttempts, computeRoutes())
 	if err != nil {
 		return nil, err
 	}

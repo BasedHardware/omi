@@ -3,6 +3,7 @@ package sessionprivacy
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -50,6 +51,28 @@ const publicationEligibility = `WHERE s.deleted_at IS NULL AND s.empty_at IS NUL
                   SELECT FROM session_chunks c WHERE c.uid = s.uid AND c.session_id = s.session_id
                     AND c.state IN ('pending','reserved')))
       )`
+
+// The oldest session owed work, in the order of session_publication_targets. The function is not used
+// here: its join of queue_tenants and its missing index condition make one row cost a read and a sort
+// of every waiting session. This read stops at the first owed session, but passes every older one that
+// only waits for allowance.
+const oldestOwedSQL = `SELECT extract(epoch FROM t.as_of-COALESCE(s.last_result_at,s.last_chunk_at))::float8
+	FROM sessions s JOIN queue_tenants q ON q.uid=s.uid COLLATE "default" CROSS JOIN (SELECT $1::timestamptz AS as_of) t
+	` + publicationEligibility + `
+	AND (s.conversation_id IS NULL OR s.dirty_since IS NOT NULL OR s.revision=0)
+	ORDER BY COALESCE(s.last_result_at,s.last_chunk_at),s.uid,s.session_id LIMIT 1`
+
+// OldestOwedAge is the age in seconds of the oldest session the publisher owes work, from its last
+// result or chunk. Zero means nothing is owed. It can read every session that waits for allowance, so
+// call it every few minutes at most.
+func (s Store) OldestOwedAge(ctx context.Context, now time.Time) (float64, error) {
+	var age float64
+	err := s.pool.QueryRow(ctx, oldestOwedSQL, now).Scan(&age)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return max(age, 0), err
+}
 
 const publicationFields = `uid,session_id,conversation_id,deleted_at,empty_at,revision,dirty_since,
 	last_result_at,last_chunk_at,capture_end_s,finish`

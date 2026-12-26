@@ -7,12 +7,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// Ages is a fleet-wide sample of how long Go Batch audio has waited, in seconds,
-// and how much audio is held. Zero means nothing is waiting.
+// Ages is a fleet-wide sample of how long Go Batch audio has waited, in seconds.
+// Zero means nothing is waiting.
 type Ages struct {
-	// UnpublishedSession is the age of the oldest session the publication loop owes work, by the
-	// same filter and order it uses (session_publication_targets), from its last result or chunk.
-	UnpublishedSession float64
 	// ReadyChunk is the age since receipt of the oldest chunk a claim could take now: it passes the
 	// claim's own predicate (claimable), so deleted, privacy-refused, entitlement-held, exhausted
 	// and still-leased chunks are not counted.
@@ -21,9 +18,12 @@ type Ages struct {
 	// A parked chunk is measured back from its deadline, stamped six days after the earlier of
 	// admission and staging; an entitlement-held GPU chunk from receipt.
 	HeldChunk float64
-	// HeldAudioSeconds is the capture audio of held chunks, a lower bound when HeldTruncated.
-	HeldAudioSeconds float64
-	HeldTruncated    bool
+}
+
+// HeldTotal is the capture audio of held chunks, a lower bound when Truncated.
+type HeldTotal struct {
+	Seconds   float64
+	Truncated bool
 }
 
 // heldAudioScan caps each held-audio sum so a pass reads at most this many rows per kind.
@@ -31,9 +31,6 @@ const heldAudioScan = 250000
 
 // vendorClaimSeconds is the longest chunk a vendor worker claims (runVendor).
 const vendorClaimSeconds = 7200.0
-
-const unpublishedAgeSQL = `SELECT extract(epoch FROM $1::timestamptz-COALESCE(s.last_result_at,s.last_chunk_at))::float8
- FROM session_publication_targets($1,1) t JOIN sessions s ON s.uid=t.uid AND s.session_id=t.session_id`
 
 // unusedClaimArgs types the claim parameters this read does not use.
 const unusedClaimArgs = ` AND $4::bigint IS NOT NULL AND $5::int IS NOT NULL`
@@ -61,45 +58,34 @@ const (
 		` AND c.allowance_deadline IS NULL AND c.ready_at<'infinity' AND c.route='gpu' LIMIT $1) x`
 )
 
-// AgeSample reads the three oldest ages and the held audio. Every statement is an index range read
-// that stops at its first match or its row cap. gpuAttempts is the GPU attempt cap, as in RouteDepths.
+// AgeSample reads the oldest claimable and the oldest held chunk. Every statement is an index range
+// read that stops at its first match. gpuAttempts is the GPU attempt cap, as in RouteDepths.
 func (s *Store) AgeSample(ctx context.Context, now time.Time, gpuAttempts int) (Ages, error) {
 	var a Ages
 	var err error
-	if a.UnpublishedSession, err = s.unpublishedAge(ctx, now); err != nil {
-		return Ages{}, err
-	}
 	if a.ReadyChunk, err = s.readyAge(ctx, now, gpuAttempts); err != nil {
 		return Ages{}, err
 	}
 	if a.HeldChunk, err = s.heldAge(ctx, now); err != nil {
 		return Ages{}, err
 	}
-	for _, q := range []string{parkedHeldTotalSQL, entitledHeldTotalSQL} {
-		var seconds float64
-		var n int64
-		if err = s.pool.QueryRow(ctx, q, heldAudioScan+1).Scan(&seconds, &n); err != nil {
-			return Ages{}, err
-		}
-		a.HeldAudioSeconds += seconds
-		a.HeldTruncated = a.HeldTruncated || n > heldAudioScan
-	}
 	return a, nil
 }
 
-func (s *Store) unpublishedAge(ctx context.Context, now time.Time) (float64, error) {
-	var age float64
-	rows, err := s.pool.Query(ctx, unpublishedAgeSQL, now)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-	if rows.Next() {
-		if err = rows.Scan(&age); err != nil {
-			return 0, err
+// HeldTotal sums the held audio of every owner. It reads each held chunk and its session, up to
+// heldAudioScan rows per kind, so call it every few minutes at most.
+func (s *Store) HeldTotal(ctx context.Context) (HeldTotal, error) {
+	var total HeldTotal
+	for _, q := range []string{parkedHeldTotalSQL, entitledHeldTotalSQL} {
+		var seconds float64
+		var n int64
+		if err := s.pool.QueryRow(ctx, q, heldAudioScan+1).Scan(&seconds, &n); err != nil {
+			return HeldTotal{}, err
 		}
+		total.Seconds += seconds
+		total.Truncated = total.Truncated || n > heldAudioScan
 	}
-	return max(age, 0), rows.Err()
+	return total, nil
 }
 
 // readyAge is the oldest chunk a claim could take, across routes and freshness classes.

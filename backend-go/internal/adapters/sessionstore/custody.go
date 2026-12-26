@@ -17,6 +17,9 @@ type Custody struct {
 // index order, so no statement grows with the backlog.
 const custodyPageRows = 5000
 
+// custodyPageOwners is the most owners one query visits when it looks for sessions without a conversation.
+const custodyPageOwners = 500
+
 // custodyPageLimit bounds a pass: 1,200 pages cover six million outstanding chunks or
 // unlinked sessions. A longer walk fails loudly instead of reporting a partial count.
 const custodyPageLimit = 1200
@@ -58,23 +61,22 @@ const activeCustodyPage = `WITH look AS MATERIALIZED (
  ARRAY(SELECT DISTINCT c.uid FROM page c JOIN sessions s USING(uid,session_id)
  WHERE c.paid_until::bigint>extract(epoch FROM $1::timestamptz) AND ` + visibleSession + `)`
 
-// unlinkedCustodyPage reads one page of sessions without a conversation in primary-key order
-// (session_unlinked), with the same one-row lookahead, and returns the owners among them with
-// retained audio older than two hours.
-const unlinkedCustodyPage = `WITH look AS MATERIALIZED (
- SELECT uid,session_id,conversation_id,target_conversation_id,deleted_at
- FROM sessions WHERE conversation_id IS NULL AND deleted_at IS NULL AND (uid,session_id)>($2,$3)
- ORDER BY uid,session_id LIMIT $4::bigint+1
- ), page AS MATERIALIZED (
- SELECT * FROM look ORDER BY uid,session_id LIMIT $4
+// unlinkedCustodyPage visits the owners of sessions without a conversation in owner order, one index
+// probe per owner (session_unlinked), and stops at an owner's first session with retained audio older
+// than two hours. Most such sessions belong to an owner who is already counted, so reading each of
+// them costs far more than the answer. It returns the page's last owner, or ” when no owner is left.
+const unlinkedCustodyPage = `WITH RECURSIVE owner AS (
+ (SELECT uid,1 AS n FROM sessions WHERE conversation_id IS NULL AND deleted_at IS NULL AND uid>$2 ORDER BY uid LIMIT 1)
+ UNION ALL
+ SELECT next.uid,o.n+1 FROM owner o CROSS JOIN LATERAL (
+ SELECT uid FROM sessions WHERE conversation_id IS NULL AND deleted_at IS NULL AND uid>o.uid ORDER BY uid LIMIT 1) next
+ WHERE o.n<$3::bigint
  )
- SELECT (SELECT count(*) FROM look)>$4::bigint,
- COALESCE((SELECT uid FROM page ORDER BY uid DESC,session_id DESC LIMIT 1),''),
- COALESCE((SELECT session_id FROM page ORDER BY uid DESC,session_id DESC LIMIT 1),''),
- ARRAY(SELECT DISTINCT s.uid FROM page s WHERE EXISTS (
- SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
- AND c.object_uri IS NOT NULL AND c.received_at<$1::timestamptz-interval '2 hours'
- AND ` + visibleSession + `))`
+ SELECT CASE WHEN (SELECT count(*) FROM owner)=$3::bigint THEN (SELECT max(uid) FROM owner) ELSE '' END,
+ ARRAY(SELECT o.uid FROM owner o CROSS JOIN LATERAL (
+ SELECT FROM sessions s JOIN session_chunks c ON c.uid=s.uid AND c.session_id=s.session_id
+ WHERE s.uid=o.uid AND s.conversation_id IS NULL AND c.object_uri IS NOT NULL
+ AND c.received_at<$1::timestamptz-interval '2 hours' AND ` + visibleSession + ` LIMIT 1) found)`
 
 // CustodyCounts counts owners, not chunks, so each gauge is a distinct-owner set
 // merged across bounded pages. A page is an index range scan of at most
@@ -84,7 +86,7 @@ const unlinkedCustodyPage = `WITH look AS MATERIALIZED (
 // the state the page saw; the counts are a gauge, not a ledger.
 func (s *Store) CustodyCounts(ctx context.Context, now time.Time) (Custody, error) {
 	paid := map[string]struct{}{}
-	missing := map[string]struct{}{}
+	missing := int64(0)
 	pageRows, pageLimit := s.custodyBounds()
 	from, fromUID, fromKey := time.Time{}, "", ""
 	for pages := 0; ; pages++ {
@@ -106,24 +108,19 @@ func (s *Store) CustodyCounts(ctx context.Context, now time.Time) (Custody, erro
 		}
 		from, fromUID, fromKey = *last, lastUID, lastKey
 	}
-	uid, sid := "", ""
+	owner := ""
 	for pages := 0; ; pages++ {
 		if pages >= pageLimit {
 			return Custody{}, ErrCustodyScanBound
 		}
-		var more bool
 		var owners []string
-		var lastUID, lastSID string
-		if err := s.pool.QueryRow(ctx, unlinkedCustodyPage, now, uid, sid, pageRows).Scan(&more, &lastUID, &lastSID, &owners); err != nil {
+		if err := s.pool.QueryRow(ctx, unlinkedCustodyPage, now, owner, min(pageRows, custodyPageOwners)).Scan(&owner, &owners); err != nil {
 			return Custody{}, err
 		}
-		for _, o := range owners {
-			missing[o] = struct{}{}
-		}
-		if !more {
+		missing += int64(len(owners))
+		if owner == "" {
 			break
 		}
-		uid, sid = lastUID, lastSID
 	}
-	return Custody{PaidOverDay: int64(len(paid)), WithoutConversation: int64(len(missing))}, nil
+	return Custody{PaidOverDay: int64(len(paid)), WithoutConversation: missing}, nil
 }

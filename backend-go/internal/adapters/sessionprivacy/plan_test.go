@@ -40,6 +40,7 @@ func TestPrivacyPollPlans(t *testing.T) {
 	}
 	now := time.Now()
 	pgtest.CheckPlan(t, s.pool, "page", publicationPageSQL, now, "", "", time.Time{}, now)
+	pgtest.CheckPlan(t, s.pool, "oldestOwed", oldestOwedSQL, now)
 	pgtest.CheckPlan(t, s.pool, "purge", purgeDueSQL)
 	pgtest.CheckPlan(t, s.pool, "refresh", refreshOwnersSQL, int64(3))
 }
