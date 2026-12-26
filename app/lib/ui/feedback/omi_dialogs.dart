@@ -92,6 +92,8 @@ class OmiAlertDialog extends StatelessWidget {
     }
     return AlertDialog(
       scrollable: true,
+      // An unfolded phone would stretch it across both panes.
+      constraints: const BoxConstraints(minWidth: 280, maxWidth: 400),
       title: title == null ? null : Text(title!),
       content: body,
       actions: [
@@ -246,7 +248,9 @@ Future<OmiConfirmResult> showOmiConfirmMenu(
     return OmiConfirmResult(confirmed: confirmed, dontAskAgain: false);
   }
   final light = OmiColors.isLight;
-  final screen = MediaQuery.sizeOf(context);
+  // [anchor] is in the window's coordinates; the page's MediaQuery may be only its pane.
+  final overlay = Navigator.of(context, rootNavigator: true).overlay?.context.findRenderObject();
+  final screen = overlay is RenderBox && overlay.hasSize ? overlay.size : MediaQuery.sizeOf(context);
   // Below the button unless it sits in the lower part of the screen; the menu grows from the button.
   final below = anchor.center.dy < screen.height * 0.6;
   final rtl = Directionality.of(context) == TextDirection.rtl;

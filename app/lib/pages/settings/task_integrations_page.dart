@@ -26,7 +26,6 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 
 enum TaskIntegrationApp { appleReminders, todoist, clickup, asana, googleTasks, trello, monday }
@@ -138,9 +137,12 @@ extension TaskIntegrationAppExtension on TaskIntegrationApp {
 }
 
 class TaskIntegrationsPage extends StatefulWidget {
-  const TaskIntegrationsPage({super.key, this.authenticate});
+  const TaskIntegrationsPage({super.key, this.authenticate, this.reminders});
 
   final Future<bool> Function(TaskIntegrationApp app)? authenticate;
+
+  /// Replaces the phone's Reminders in tests.
+  final AppleRemindersService? reminders;
 
   @override
   State<TaskIntegrationsPage> createState() => _TaskIntegrationsPageState();
@@ -148,6 +150,7 @@ class TaskIntegrationsPage extends StatefulWidget {
 
 class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with WidgetsBindingObserver {
   TaskIntegrationApp? _pendingAuthApp;
+  late final _reminders = widget.reminders ?? AppleRemindersService();
   bool _selectingPending = false;
   ConnectionWait? _connectionWait;
 
@@ -270,7 +273,9 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
       _showComingSoonDialog(app);
       return;
     }
-    if (!_isAppConnected(app)) {
+    final connects = !_isAppConnected(app);
+    // Apple Reminders asks the phone for access first, further down.
+    if (connects && app != TaskIntegrationApp.appleReminders) {
       if (!await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration)) return;
       if (!mounted || _selectingPending) return;
     }
@@ -284,13 +289,15 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
     // Check if Apple Reminders requires permission
     if (app == TaskIntegrationApp.appleReminders) {
       final provider = context.read<TaskIntegrationProvider>();
-      final remindersService = AppleRemindersService();
+      final remindersService = _reminders;
       final hasPermission = await remindersService.hasPermission();
       if (!mounted || !isCurrent()) return;
       if (!hasPermission) {
         final granted = await remindersService.requestPermission();
         if (!mounted || !isCurrent()) return;
         if (granted) {
+          await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration);
+          if (!mounted || !isCurrent()) return;
           // Update the provider's cached permission status with the granted result
           await provider.updateAppleRemindersPermission(granted: true);
           // Save connected status to backend so auto-sync works
@@ -310,6 +317,10 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
           }
         }
         return;
+      }
+      if (connects) {
+        await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration);
+        if (!mounted || !isCurrent()) return;
       }
       // Permission already granted - ensure backend knows it's connected
       await provider.saveConnectionDetails(app.key, {'connected': true});
@@ -553,7 +564,7 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
                   children: TaskIntegrationApp.values
                       .where((app) {
                         // Hide Apple Reminders on Android
-                        if (app == TaskIntegrationApp.appleReminders && !PlatformService.isApple) {
+                        if (app == TaskIntegrationApp.appleReminders && !_reminders.isAvailable) {
                           return false;
                         }
                         return true;

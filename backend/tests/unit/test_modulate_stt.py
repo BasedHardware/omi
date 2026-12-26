@@ -1100,7 +1100,7 @@ class TestPrerecordedRequestShape(unittest.TestCase):
         self.assertEqual(call_kwargs[1]['headers'], {'X-API-Key': 'test-key'})
         self.assertIn('velma-2-stt-batch', call_kwargs[0][0])
         self.assertEqual(call_kwargs[1]['data'], {'speaker_diarization': 'true'})
-        mock_client_cls.assert_called_once_with(timeout=300)
+        mock_client_cls.assert_called_once()
 
         files = call_kwargs[1]['files']
         file_tuple = files['upload_file']

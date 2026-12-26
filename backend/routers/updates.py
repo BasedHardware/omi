@@ -1,7 +1,4 @@
-from html import escape as html_escape
 import hmac
-import hashlib
-import json
 import logging
 import os
 import random
@@ -15,11 +12,10 @@ from fastapi.responses import Response, HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from desktop_download_page import download_landing_html
-from database.desktop_previews import delist_preview, get_current_preview, get_preview_manifest, publish_preview
+from database.desktop_previews import delist_preview, publish_preview
 from database.desktop_update_channels import (
     admit_qualified_beta_manifest,
     capture_beta_admission,
-    get_release_manifest,
     promote_channel,
     register_release_manifest,
     reserve_beta_candidate,
@@ -681,60 +677,6 @@ def _pick_windows_update_feed_entry(entries: List[Dict], channel: str) -> Option
     return None
 
 
-def _preview_download_landing_html(manifest: Dict[str, Any]) -> str:
-    """Render a public preview landing page from already-validated metadata.
-
-    The registry still treats notes and app identity as untrusted text because
-    they originate with a CI payload. Escape every dynamic HTML value rather
-    than relying on the publisher's credentials as an XSS boundary.
-    """
-    app_name = html_escape(str(manifest["app_name"]), quote=True)
-    slug = html_escape(str(manifest["slug"]), quote=True)
-    source_sha = html_escape(str(manifest["source_sha"]), quote=True)
-    built_at = html_escape(str(manifest["built_at"]), quote=True)
-    notes = html_escape(str(manifest.get("notes") or ""), quote=True)
-    dmg_url = html_escape(str(manifest["dmg_url"]), quote=True)
-    notes_html = f'<p class="notes">{notes}</p>' if notes else ""
-
-    return f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="refresh" content="2;url={dmg_url}">
-    <title>Download {app_name} for macOS</title>
-    <style>
-        * {{ box-sizing: border-box; }}
-        body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a0a0a;
-               color: #f5f5f5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }}
-        main {{ width: min(620px, calc(100% - 48px)); padding: 40px; border: 1px solid #2a2a2a; border-radius: 16px;
-               background: #121212; text-align: center; }}
-        h1 {{ margin: 0 0 12px; font-size: 28px; }}
-        p {{ color: #b6b6b6; line-height: 1.5; }}
-        code {{ display: block; overflow-wrap: anywhere; padding: 12px; border-radius: 8px; background: #1c1c1c;
-               color: #e8e8e8; font-size: 13px; }}
-        a {{ color: #ffffff; }}
-        .notes {{ white-space: pre-wrap; }}
-        .meta {{ margin-top: 24px; text-align: left; font-size: 13px; color: #909090; }}
-    </style>
-</head>
-<body>
-    <main>
-        <h1>Downloading {app_name}</h1>
-        <p>Your macOS preview download should start automatically.</p>
-        <p><a href="{dmg_url}">Download the preview DMG</a></p>
-        {notes_html}
-        <div class="meta">
-            <p>Preview branch: <strong>{slug}</strong></p>
-            <p>Approved source commit:</p>
-            <code>{source_sha}</code>
-            <p>Build time: {built_at}</p>
-        </div>
-    </main>
-</body>
-</html>"""
-
-
 def _format_changelog_html(changes: List[Dict[str, str]]) -> str:
     """Format changelog as HTML for Sparkle appcast"""
     if not changes:
@@ -1165,37 +1107,6 @@ async def download_windows_desktop_release(
     )
 
 
-def _preview_landing_response(result: Dict[str, Any]) -> HTMLResponse:
-    return HTMLResponse(
-        content=_preview_download_landing_html(result["manifest"]),
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-@router.get("/v2/desktop/previews/{slug}")
-async def download_current_desktop_preview(slug: str):
-    """Serve a public landing page for the current approved preview of one slug."""
-    try:
-        preview = await run_blocking(db_executor, get_current_preview, slug)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Preview not found") from None
-    if preview is None:
-        raise HTTPException(status_code=404, detail="Preview not found")
-    return _preview_landing_response(preview)
-
-
-@router.get("/v2/desktop/previews/{slug}/{source_sha}")
-async def download_immutable_desktop_preview(slug: str, source_sha: str):
-    """Serve a public landing page for one immutable approved preview artifact."""
-    try:
-        manifest = await run_blocking(db_executor, get_preview_manifest, slug, source_sha)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Preview not found") from None
-    if manifest is None:
-        raise HTTPException(status_code=404, detail="Preview not found")
-    return _preview_landing_response({"manifest": manifest})
-
-
 def _verify_admin_key(secret_key: str | None) -> None:
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
@@ -1399,17 +1310,6 @@ async def set_beta_admission(
         control["control_generation"],
     )
     return {"promotion_enabled": control["promotion_enabled"], "generation": control["control_generation"]}
-
-
-@router.get("/v2/desktop/releases/{release_id}")
-async def get_desktop_release_manifest(release_id: str, secret_key: str = Header(...)):
-    """Return the retained manifest used for a pointer transition, not GitHub metadata."""
-    _verify_admin_key(secret_key)
-    manifest = await run_blocking(db_executor, get_release_manifest, release_id)
-    if manifest is None:
-        raise HTTPException(status_code=404, detail='desktop release manifest not found')
-    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return {"success": True, "manifest": manifest, "manifest_sha256": hashlib.sha256(canonical).hexdigest()}
 
 
 @router.post("/v2/desktop/channels/promote")

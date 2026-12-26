@@ -27,6 +27,7 @@ from utils.batch_pipeline.projection import Projector
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 from utils.batch_pipeline.source_audio import MAGIC
 from utils.observability import batch_rollout
+from utils.subscription import TranscriptionAllowance
 
 
 async def _sync_upload(monkeypatch, uid, store, owner):
@@ -310,6 +311,8 @@ async def test_external_native_live_admission_preserves_sync_pin_and_funding(mon
     store.client.rows['users', uid]['byok'] = {'active': byok}
     store.rows['users', uid] = store.client.rows['users', uid]
     monkeypatch.setattr(live.go_native_record, 'session_log_configured', lambda: True)
+    funded = TranscriptionAllowance('managed', None, 'plan_unlimited', limit_seconds=None)
+    monkeypatch.setattr(live.go_native_record, 'resolve_transcription_allowance', lambda uid, **kw: funded)
     pcm = bytes(4 * RATE)
     ref = dict(
         bucket='fixture',

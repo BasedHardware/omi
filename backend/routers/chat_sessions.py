@@ -115,10 +115,6 @@ class GenerateTitleRequest(BaseModel):
     messages: List[TitleMessageInput] = Field(..., min_length=1, max_length=50)
 
 
-class ChatMessageCountResponse(BaseModel):
-    count: int
-
-
 class DesktopMessageReconcilePageResponse(BaseModel):
     messages: list[Message]
     next_cursor: str | None
@@ -385,12 +381,3 @@ def generate_session_title(
 
     chat_db.update_chat_session(uid, request.session_id, title=title)
     return {'title': title}
-
-
-@router.get('/v1/users/stats/chat-messages', tags=['chat-sessions'], response_model=ChatMessageCountResponse)
-def get_chat_message_count(
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """Get total count of chat messages for the user."""
-    count = chat_db.get_message_count(uid)
-    return {'count': count}

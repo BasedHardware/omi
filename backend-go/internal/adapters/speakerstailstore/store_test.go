@@ -77,6 +77,11 @@ func TestClipAccess(t *testing.T) {
 	if b.svc.played != 1 || b.svc.clips != 3 {
 		t.Fatal("playback binding")
 	}
+	b.put(t, "users/"+b.uid+"/deleted_conversations/c", row{"conversation_id": "c"})
+	b.request(t, 4, "", clipQuery, 404, "")
+	if b.svc.clips != 3 {
+		t.Fatal("a clip was cut from a conversation that no longer exists")
+	}
 }
 
 func TestSettingsInvalidation(t *testing.T) {

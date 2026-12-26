@@ -8,6 +8,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/gen/flags_wire.g.dart' show GeneratedClientFlag;
 import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/capture/pendant_recording_choice.dart';
 import 'package:omi/utils/enums.dart';
@@ -28,6 +29,7 @@ void main() {
   late CaptureReplayWorld world;
   final pendant = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
   bool rejectMuteWrite = false;
+  bool deliveringPause = false;
   bool? reportedMute;
   final muteWrites = <bool>[];
 
@@ -36,21 +38,25 @@ void main() {
     addTearDown(PendantRecordingChoice.access.debugReset);
     directory = await Directory.systemTemp.createTemp('capture_pause_');
     rejectMuteWrite = false;
+    deliveringPause = false;
     reportedMute = null;
     muteWrites.clear();
     world = await CaptureReplayWorld.boot(
       tempDir: directory,
+      initialPrefs: {'uid': 'owner'},
       pendantCodec: BleAudioCodec.opus,
       deviceMuteReader: (_) async => reportedMute,
       deviceMuteWriter: (id, muted) async {
         expect(id, pendant.id);
-        // The pendant must acknowledge before the app claims the new state.
-        expect(SharedPreferencesUtil().capturePolicy.muted, !muted);
+        // The pendant must acknowledge before the app claims the new state,
+        // except for a pause made while it was out of range.
+        if (!deliveringPause) expect(SharedPreferencesUtil().capturePolicy.muted, !muted);
         if (rejectMuteWrite) throw StateError('pendant refused mute');
         muteWrites.add(muted);
         if (reportedMute != null) reportedMute = muted;
       },
     );
+    SharedPreferencesUtil().btDevice = pendant;
     world.deviceConnection = ScriptedDeviceConnection();
     await world.controller.streamDeviceRecording(device: pendant);
     await world.settle();
@@ -293,6 +299,133 @@ void main() {
     expect(world.controller.isPaused, true);
     expect(world.deviceConnection!.openAudioSubscriptions, 0);
   });
+  group('a pause made while the pendant is out of range', () {
+    setUp(() async {
+      reportedMute = false;
+      world.controller.updateRecordingDevice(null, reconnectDeviceId: pendant.id);
+      await world.settle();
+      await world.controller.pauseCapture();
+      expect(world.controller.isPaused, isTrue);
+      expect(world.controller.pausePending, isTrue);
+      expect(muteWrites, isEmpty);
+      await world.elapse(const Duration(minutes: 10));
+      deliveringPause = true;
+    });
+
+    Future<void> reconnect() async {
+      await world.controller.streamDeviceRecording(device: pendant);
+      await world.settle();
+    }
+
+    Future<void> dropLink() async {
+      world.controller.updateRecordingDevice(null);
+      await world.settle();
+    }
+
+    test('reaches it however long it was away', () async {
+      await reconnect();
+      expect(world.controller.isPaused, isTrue);
+      expect(world.controller.pausePending, isFalse);
+      expect(reportedMute, isTrue);
+      expect(world.deviceConnection!.openAudioSubscriptions, 0);
+
+      // Delivered once: from then on the pendant is the authority again.
+      await dropLink();
+      reportedMute = false;
+      await reconnect();
+      expect(world.controller.isPaused, isFalse);
+    });
+
+    test('stays pending while the pendant refuses, and is tried again on the same link', () async {
+      rejectMuteWrite = true;
+      await reconnect();
+      expect(world.controller.isPaused, isTrue);
+      expect(world.controller.pausePending, isTrue);
+      expect(world.deviceConnection!.openAudioSubscriptions, 0);
+      await world.elapse(const Duration(minutes: 1));
+      expect(world.controller.pausePending, isTrue);
+
+      rejectMuteWrite = false;
+      await world.elapse(const Duration(seconds: 30));
+      expect(reportedMute, isTrue);
+      expect(world.controller.isPaused, isTrue);
+      expect(world.controller.pausePending, isFalse);
+      expect(muteWrites, [true]);
+    });
+
+    test('is tried again on the next link when the pendant refuses it', () async {
+      rejectMuteWrite = true;
+      await reconnect();
+      expect(world.controller.pausePending, isTrue);
+      await dropLink();
+      rejectMuteWrite = false;
+      await reconnect();
+      expect(world.controller.isPaused, isTrue);
+      expect(world.controller.pausePending, isFalse);
+      expect(reportedMute, isTrue);
+    });
+
+    test('survives an app restart, still pending', () async {
+      await world.reconstructProcess();
+      expect(world.controller.isPaused, isTrue);
+      expect(world.controller.pausePending, isTrue);
+      await reconnect();
+      expect(reportedMute, isTrue);
+      expect(world.controller.pausePending, isFalse);
+    });
+
+    test('is dropped by a Resume made before it is delivered', () async {
+      await world.controller.resumeCapture();
+      expect(world.controller.resumePending, isTrue);
+      await reconnect();
+      expect(muteWrites, isNot(contains(true)));
+      expect(world.controller.isPaused, isFalse);
+    });
+
+    test('a Resume during the retries is the last word', () async {
+      rejectMuteWrite = true;
+      await reconnect();
+      rejectMuteWrite = false;
+      await world.controller.resumeCapture();
+      await world.elapse(const Duration(minutes: 2));
+      expect(muteWrites, isNot(contains(true)));
+      expect(reportedMute, isFalse);
+      expect(world.controller.isPaused, isFalse);
+      expect(world.controller.pausePending, isFalse);
+    });
+
+    test('waits through sign-out for its own account', () async {
+      final prefs = SharedPreferencesUtil();
+      final owner = prefs.uid;
+      await clearPreferencesForSignOut();
+      expect(prefs.getString(SharedPreferencesUtil.pendantMuteRequestsKey), isNotEmpty);
+      expect(prefs.getString(SharedPreferencesUtil.pendantMuteRequestsKey), isNot(contains(owner)));
+      prefs.uid = owner;
+      await world.reconstructProcess();
+      await reconnect();
+      expect(reportedMute, isTrue);
+      expect(world.controller.isPaused, isTrue);
+      expect(world.controller.pausePending, isFalse);
+    });
+  });
+
+  test('a short drop follows a Resume another phone made meanwhile', () async {
+    reportedMute = false;
+    await world.controller.pauseCapture();
+    expect(reportedMute, isTrue);
+    world.controller.updateRecordingDevice(null, reconnectDeviceId: pendant.id);
+    await world.settle();
+    reportedMute = false;
+    muteWrites.clear();
+    deliveringPause = true;
+    await world.controller.streamDeviceRecording(device: pendant);
+    await world.settle();
+    expect(muteWrites, isEmpty);
+    expect(world.controller.isPaused, isFalse);
+    expect(world.controller.recordingState, RecordingState.deviceRecord);
+    expect(world.deviceConnection!.openAudioSubscriptions, 1);
+  });
+
   for (final deviceMuted in [false, true]) {
     for (final deviceControl in [false, true]) {
       test('reconnect reconciles mute $deviceMuted then controls work (device control: $deviceControl)', () async {

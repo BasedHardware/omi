@@ -2,7 +2,14 @@ import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-const harness = vi.hoisted(() => ({ query: '' }));
+const harness = vi.hoisted(() => ({
+  query: '',
+  ApiHttpError: class extends Error {
+    constructor(public status: number) {
+      super();
+    }
+  },
+}));
 
 vi.mock('@tschk/moonshine-next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(harness.query),
@@ -20,6 +27,7 @@ vi.mock('@tschk/moonshine-next/link', () => ({
   ),
 }));
 vi.mock('@/lib/api', () => ({
+  ApiHttpError: harness.ApiHttpError,
   getConversation: vi.fn(),
   getActionItem: vi.fn(),
   findMemoriesByIds: vi.fn(),
@@ -67,7 +75,7 @@ describe('ItemListPage', () => {
     expect(screen.getByTestId('item-list-unavailable-3').getAttribute('href')).toBeNull();
   });
 
-  it('shows loading rows, and a failed lookup as unavailable rather than an error page', async () => {
+  it('shows loading rows, and a deleted task as unavailable rather than an error page', async () => {
     harness.query = 'task=t-1&memory=m-1';
     let finishMemories: (
       value: Awaited<ReturnType<ItemListLoaders['memories']>>,
@@ -76,7 +84,7 @@ describe('ItemListPage', () => {
       <ItemListPage
         loaders={loaders({
           task: async () => {
-            throw new Error('API error: 404');
+            throw new harness.ApiHttpError(404);
           },
           memories: () =>
             new Promise((resolve) => {
@@ -97,6 +105,19 @@ describe('ItemListPage', () => {
         'Open in Memories',
       ),
     );
+  });
+
+  it('does not claim that an item is gone when it could not be read', async () => {
+    harness.query = 'task=t-1&conversation=c-1';
+    const fail = async () => {
+      throw new harness.ApiHttpError(503);
+    };
+    render(<ItemListPage loaders={loaders({ task: fail, conversation: fail })} />);
+    const text = (index: number) =>
+      screen.getByTestId(`item-list-row-${index}`).textContent;
+    await waitFor(() => expect(text(0)).toContain('Open in Tasks'));
+    expect(text(1)).toContain('Open in Conversations');
+    expect(screen.queryByText('No longer available')).toBeNull();
   });
 
   it('keeps a hidden memory unavailable when the index walk stopped early', async () => {

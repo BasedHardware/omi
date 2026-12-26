@@ -220,6 +220,13 @@ class ActionItemsProvider extends ChangeNotifier {
   int get selectedCount => _selectedItems.length;
   bool get hasSelection => _selectedItems.isNotEmpty;
 
+  /// Whether [bulkExportSelected] has something to write: every selected task is loaded and at least
+  /// one is not exported yet.
+  bool get canExportSelection {
+    final selected = _actionItems.where((item) => _selectedItems.contains(item.id));
+    return selected.length == _selectedItems.length && selected.any((item) => !item.exported);
+  }
+
   // Search getters
   String get searchQuery => _searchQuery;
   bool get isSearching => _searchQuery.isNotEmpty;

@@ -610,7 +610,8 @@ def test_extraction_only_proposes_and_never_accepts_or_writes_a_task(monkeypatch
     )
     records = []
 
-    def create(uid, proposal, **kwargs):
+    def create(uid, proposal, *, source_conversation_id, **kwargs):
+        assert source_conversation_id == 'conversation-1'  # its transaction reads that deletion marker
         record = _record(proposal, len(records) + 1)
         records.append(record)
         return record
@@ -736,6 +737,7 @@ def test_non_desktop_reprocess_replaces_the_conversations_previous_tasks(monkeyp
         lambda uid, conversation_id: deleted.append(conversation_id),
     )
     monkeypatch.setattr(process_conversation, 'delete_action_item_vectors_batch', lambda uid, ids: deleted.extend(ids))
+    monkeypatch.setattr(process_conversation, 'replaceable', lambda *a: None)
     monkeypatch.setattr(process_conversation, 'upsert_action_item_vectors_batch', lambda *a: None)
     monkeypatch.setattr(process_conversation, 'submit_with_context', lambda *a, **kw: None)
     monkeypatch.setattr(process_conversation, 'emit_product_event', lambda **event: None)

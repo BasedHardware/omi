@@ -118,6 +118,20 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// when the reader leaves the screen.
   final Set<String> _saving = {};
   bool isSaving(BtDevice device) => _saving.contains(device.id.toUpperCase());
+
+  /// A connect that does not run through [handleTap] (an Apple Watch) holds the pairing screens as a tapped
+  /// device does, until null: one connect at a time.
+  void holdPairing(BtDevice? device) {
+    if (_isDisposed) return;
+    isClicked = device != null;
+    connectingToDeviceId = device?.id;
+    notifyListeners();
+  }
+
+  /// The Watch is being connected, so an Omi waits. An Omi's own connect, also one from a page that was left, does not
+  /// hold the other rows.
+  bool get isConnectingWatch => connectingToDeviceId == 'apple-watch';
+
   int _scanEpoch = 0;
   bool _reportNativeScanBlocks = false;
   final OnboardingPermissionDecisionLog _permissionDecisions = OnboardingPermissionDecisionLog();

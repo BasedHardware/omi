@@ -27,6 +27,7 @@ from utils.user_clock import clock_for_config
 
 # Import shared Google utilities
 from utils.integrations_registry import scope_consent_pending
+from utils.retrieval.turn_refs import register_record_ref
 from utils.retrieval.tools.google_utils import (
     GMAIL_READONLY_SCOPE,
     GOOGLE_INTEGRATION_KEY,
@@ -347,6 +348,8 @@ async def get_gmail_messages_tool(
             label_info = f" in {label}" if label else ""
             return f"No emails found{query_info}{label_info}."
 
+        for message in messages:
+            register_record_ref((config or {}).get('configurable'), 'gmail_messages', message.get('id'))
         return _format_gmail_messages(messages, clock, max_results=max_results, query=query, label=label)
     except Exception as e:
         logger.error(f"❌ Unexpected error in get_gmail_messages_tool: {e}", exc_info=True)

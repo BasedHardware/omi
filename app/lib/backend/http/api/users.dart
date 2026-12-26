@@ -389,6 +389,8 @@ Future<bool> setPrivateCloudSyncEnabled(
       headers: {},
       method: 'POST',
       body: '',
+      // The server normally ends this request after 20 seconds.
+      timeout: const Duration(seconds: 30),
       execution: execution,
       canSend: current,
     );
@@ -404,6 +406,7 @@ Future<bool> setPrivateCloudSyncEnabled(
 /// could not be fetched (no response / non-200). Never coerce a fetch failure
 /// into `false` — callers must preserve the last known state instead of
 /// silently flipping the toggle off on a transient network error.
+/// Each read is a request of its own, so its answer cannot predate a write that came before it.
 Future<bool?> getPrivateCloudSyncEnabled() async {
   final auth = AuthService.instance;
   final session = auth.captureSessionSnapshot();
@@ -415,6 +418,7 @@ Future<bool?> getPrivateCloudSyncEnabled() async {
     headers: {},
     method: 'GET',
     body: '',
+    shareGet: false,
     canSend: current,
   );
   if (!current() || response?.statusCode != 200) return null;

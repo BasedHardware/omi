@@ -28,6 +28,8 @@ Future<Set<String>> recordingChoicesToKeep() async {
   final keep = prefs.get(OnDeviceSettingsStore.keepOnDeviceKey);
   return {
     if (util.capturePolicy.muted) SharedPreferencesUtil.capturePolicyKey,
+    // Without it a kept pause would look like one no pendant was told about, and go to the next one.
+    SharedPreferencesUtil.pendantMuteRequestsKey,
     // Older pendants keep recording while paused; these say which of their sound to drop.
     LegacyPauseWindowStore.windowsPrefsKey,
     LegacyPauseWindowStore.knownLegacyDevicesPrefsKey,

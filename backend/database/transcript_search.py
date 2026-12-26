@@ -50,10 +50,14 @@ def read_transcript_search_page(
     cursor: str | None = None,
     start_date: datetime | None = None,
     end_date: datetime | None = None,
+    not_before: datetime | None = None,
     budget: ListReadBudget,
     firestore_client: Any = None,
 ) -> TranscriptScanPage:
-    """Reserve half the read budget for visibility checks; signing is independent of rollout levers."""
+    """Reserve half the read budget for visibility checks; signing is independent of rollout levers.
+
+    ``not_before`` narrows what the caller may read. It moves with the clock, so the cursor is not bound to it.
+    """
     scope = query_scope(dict(surface='transcript-search-v1', uid=uid, query=query, start=start_date, end=end_date))
     bookmark = None
     if cursor is not None:
@@ -64,6 +68,8 @@ def read_transcript_search_page(
         bookmark = BookmarkDict({'created_at': stamp, '__name__': doc_id})
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations')
+    if not_before is not None and (start_date is None or start_date < not_before):
+        start_date = not_before
     if start_date is not None:
         ref = ref.where(filter=FieldFilter('created_at', '>=', start_date))
     if end_date is not None:

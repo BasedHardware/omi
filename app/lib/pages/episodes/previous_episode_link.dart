@@ -124,7 +124,7 @@ class _PreviousEpisodePageState extends State<PreviousEpisodePage> {
   }
 
   void _recover() {
-    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+    if (!mounted || !OmiPanes.isVisible(context)) return;
     final id = _memberId;
     if (id != null) unawaited(_episodes?.recoverPrevious(id));
   }

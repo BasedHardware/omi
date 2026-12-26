@@ -7,6 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
+import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
@@ -16,6 +19,7 @@ import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/enums.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
@@ -76,12 +80,14 @@ void main() {
     BleAudioCodec codec = BleAudioCodec.opus,
     DeviceType type = DeviceType.omi,
     Map<String, Object> prefs = const {},
+    bool connect = true,
   }) async {
     world = await CaptureReplayWorld.boot(
         tempDir: directory, pendantCodec: codec, initialPrefs: {'uid': 'owner', ...prefs});
     world.deviceConnection = ScriptedDeviceConnection();
     world.controller.installMobileStandardBatch(lane);
     if (livePreview != null) world.controller.installLivePreview(livePreview);
+    if (!connect) return;
     await world.controller.streamDeviceRecording(device: BtDevice(id: 'omi', name: 'Omi', type: type, rssi: -40));
     await world.settle();
   }
@@ -262,6 +268,130 @@ void main() {
       expect(world.socket!.sentBinary, isNotEmpty, reason: 'today\'s streaming, no hold');
     });
   }
+
+  group("the first recording page and a connect, which ends with reading the Omi's details", () {
+    final omi = BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40);
+    late LivePreviewController live;
+    late PipelineActivationCapture page;
+
+    // The order of DeviceProvider: recording starts, then the details are read and update the Omi again.
+    Future<void> start() async {
+      world.controller.updateRecordingDevice(omi);
+      await world.controller.streamDeviceRecording(device: omi);
+      await world.settle();
+    }
+
+    Future<void> details() async {
+      world.controller.updateRecordingDevice(omi);
+      await world.settle();
+    }
+
+    Future<void> open() async {
+      expect(await page.start(), ActivationStart.listening);
+      await world.settle();
+    }
+
+    Future<void> expectWords(String text) async {
+      expect(world.controller.recordingState, RecordingState.deviceRecord);
+      expect(live.phase, LivePreviewPhase.streaming);
+      expect(engine.running, 1);
+      final now = DateTime.now();
+      engine.emit(text, text, false,
+          startedAt: now.add(const Duration(seconds: 1)), endedAt: now.add(const Duration(seconds: 2)));
+      await world.settle();
+      expect(page.liveText.value, contains(text));
+    }
+
+    Future<void> bootPage() async {
+      live = preview();
+      await boot(livePreview: live, connect: false);
+      page = PipelineActivationCapture.withProviders(
+          world.controller, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+          expectDevice: true);
+    }
+
+    test('opened before the Omi connects: words', () async {
+      await bootPage();
+      final opening = open();
+      await start();
+      await opening;
+      await details();
+      await expectWords('hello from my week');
+      expect(engine.mostRunning, 1);
+    });
+
+    test('opened while the Omi connects: words', () async {
+      await bootPage();
+      await start();
+      await open();
+      await expectWords('said before the details');
+      await details();
+      expect(page.liveText.value, contains('said before the details'), reason: 'the same recording goes on');
+      await expectWords('hello from my week');
+      expect(engine.startedLanguages, hasLength(1));
+    });
+
+    test('opened after the Omi connected: words', () async {
+      await bootPage();
+      await start();
+      await details();
+      await open();
+      await expectWords('hello from my week');
+      expect(engine.mostRunning, 1);
+    });
+
+    test('left open while the link drops and comes back: words again', () async {
+      await bootPage();
+      await start();
+      await open();
+      await details();
+      world.controller.updateRecordingDevice(null, reconnectDeviceId: 'omi');
+      await world.settle();
+      await start();
+      await details();
+      await expectWords('hello again');
+      expect(engine.mostRunning, 1);
+    });
+
+    for (final (name, leave) in [
+      ('Skip or back', () => page.cancel()),
+      ('Continue', () => page.finish(timeout: const Duration(milliseconds: 100))),
+    ]) {
+      test('left with $name before the details arrive: off, and it stays off', () async {
+        await bootPage();
+        await start();
+        await open();
+        await leave();
+        await world.settle();
+        expect(live.phase, LivePreviewPhase.inactive);
+        await details();
+        expect(live.phase, LivePreviewPhase.inactive);
+        expect(engine.running, 0);
+        expect(engine.startedLanguages, hasLength(1));
+      });
+    }
+
+    test('another Omi is another recording: the old words go', () async {
+      await bootPage();
+      await start();
+      await open();
+      await expectWords('hello from my week');
+      world.controller.updateRecordingDevice(BtDevice(id: 'other', name: 'Omi', type: DeviceType.omi, rssi: -40));
+      await world.settle();
+      expect(live.phase, LivePreviewPhase.inactive);
+      expect(live.lines, isEmpty);
+    });
+
+    test("words only the server's grant kept running still end with the details", () async {
+      live = preview();
+      await boot(livePreview: live);
+      world.socket!.emitServerMessage(_admitted);
+      await world.settle();
+      expect(live.phase, LivePreviewPhase.streaming);
+      await details();
+      expect(live.phase, LivePreviewPhase.inactive);
+    });
+  });
 
   test('socket close revokes admission until the server grants it again', () async {
     final live = preview();

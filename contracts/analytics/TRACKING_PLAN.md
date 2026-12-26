@@ -184,7 +184,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | chatAppConnected | Chat App Connected | channel | active | chat-apps-funnel |
 | chatAppDisconnected | Chat App Disconnected | channel | active | chat-apps-funnel |
 | chatAppWaitlistJoined | Chat App Waitlist Joined | none | active | chat-apps-funnel |
-| paywallOpened | Paywall Opened | source, current_plan | active | subscription-funnel |
+| paywallOpened | Paywall Opened | source, current_plan, has_omi, omi_recording | active | subscription-funnel |
 | freeCapSheetChoice | Free Cap Sheet Choice | choice | active | subscription-funnel |
 | upgradePlanSelected | Upgrade Plan Selected | plan, billing_interval, source | active | subscription-funnel |
 | checkoutOpened | Checkout Opened | plan, billing_interval, source, provider | active | subscription-funnel |

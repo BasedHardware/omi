@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:omi/ui/components/omi_readable_width.dart';
 import 'package:omi/ui/components/omi_spinner.dart';
 import 'package:omi/ui/omi_fresh.dart';
 import 'package:omi/ui/omi_tokens.dart';
@@ -170,7 +171,7 @@ class OmiButton extends StatefulWidget {
   /// Shows the spinner and ignores taps, independent of [onPressed]'s future.
   final bool isLoading;
 
-  /// Fill the available width.
+  /// Fill the available width, up to [OmiReadableWidth.control].
   final bool expand;
 
   /// Use the pill radius for a compact action.
@@ -382,7 +383,7 @@ class _OmiButtonState extends State<OmiButton> {
     );
 
     if (widget.expand) {
-      button = SizedBox(width: double.infinity, child: button);
+      button = OmiReadableWidth(maxWidth: OmiReadableWidth.control, child: button);
     }
     return button;
   }

@@ -37,7 +37,8 @@ extension _MicrophoneCapture on CaptureController {
   Future<void> _restoreMicrophonePolicy(bool? muted) async {
     final uid = _capture.state.active?.accountId;
     _recordingTelemetry.complete(reason: _micStopReason);
-    await _abandonTranscriptionSocket(reason: 'microphone stopped', userStop: true);
+    final byUser = _micStopReason == 'user_stopped' || _micStopReason == 'user_discarded';
+    await _abandonTranscriptionSocket(reason: byUser ? 'microphone stopped' : 'microphone interrupted', userStop: true);
     _rollCaptureSession('stopped');
     if (uid == _preferences.uid) {
       if (muted != null && muted != isPaused) await _setCaptureMuted(muted);
@@ -103,6 +104,7 @@ extension _MicrophoneCapture on CaptureController {
     await input.start((frame) {
       if (!owned() || _deletingCaptureOwner == uid) return;
       _micLastBytes = _now();
+      if (frame.payload.isNotEmpty) _socket?.observeSourceAudio();
       _recordingTelemetry.observeAudio(frame.payload.length);
       _consumeCaptureFrames(
           deviceId: 'phone-mic',

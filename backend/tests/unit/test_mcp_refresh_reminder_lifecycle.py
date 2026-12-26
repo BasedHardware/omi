@@ -37,6 +37,7 @@ def world(monkeypatch):
     firebase.__path__ = []
     llm = AutoMockModule('utils.llm')
     llm.__path__ = []
+    fakes['database.conversation_markers'].deleted_ids = lambda _uid, _ids: set()
     fakes.update(
         {
             'firebase_admin': firebase,

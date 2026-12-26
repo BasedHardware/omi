@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/components/omi_nav_buttons.dart';
+import 'package:omi/ui/navigation/omi_panes.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 /// Shows a modal bottom sheet in the app's one sheet shell and returns its result.
@@ -83,6 +84,7 @@ Future<T?> showOmiSurfaceSheet<T>({
   return navigator.push(
     OmiSheetRoute<T>(
       surface: surface,
+      anchor: OmiPaneAnchor.of(context),
       builder: builder,
       capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
       isScrollControlled: isScrollControlled,
@@ -107,9 +109,12 @@ Color _surface1() => OmiColors.surface1;
 ///
 /// The framework route stores `backgroundColor` once; its page re-reads it whenever the theme
 /// changes, so resolving the colour here keeps an open sheet on the current palette.
+///
+/// With two panes the sheet stays in the pane it was opened from ([anchor]) and the scrim covers both.
 class OmiSheetRoute<T> extends ModalBottomSheetRoute<T> {
   OmiSheetRoute({
     required this.surface,
+    required this.anchor,
     required super.builder,
     required super.isScrollControlled,
     super.capturedThemes,
@@ -126,9 +131,14 @@ class OmiSheetRoute<T> extends ModalBottomSheetRoute<T> {
   });
 
   final Color Function() surface;
+  final OmiPaneAnchor anchor;
 
   @override
   Color get backgroundColor => surface();
+
+  @override
+  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) =>
+      OmiPaneAnchored(anchor: anchor, builder: (context) => super.buildPage(context, animation, secondaryAnimation));
 }
 
 /// The inside of an Omi sheet: optional title row with a trailing close X, the content, and the

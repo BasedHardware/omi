@@ -1,6 +1,5 @@
 """Behavioral contracts for the shared Firestore read boundary."""
 
-from collections.abc import Iterator
 from dataclasses import dataclass
 from unittest.mock import patch
 
@@ -68,19 +67,6 @@ def test_parse_snapshots_drops_each_malformed_snapshot_and_keeps_valid_entries(m
 
     assert parsed == [_Record(id='one', count=1), _Record(id='two', count=2)]
     assert fallback.call_count == 1
-
-
-def test_iter_parsed_snapshots_is_lazy_and_drops_malformed_entries(monkeypatch):
-    snapshots = iter([_Snapshot('one', {'id': 'one', 'count': 1}), _Snapshot('bad', {'id': 'bad'})])
-
-    with patch.object(read_boundary, 'record_fallback') as fallback:
-        parsed = read_boundary.iter_parsed_snapshots(_Record, snapshots)
-
-        assert isinstance(parsed, Iterator)
-        assert next(parsed) == _Record(id='one', count=1)
-        assert fallback.call_count == 0
-        assert list(parsed) == []
-        assert fallback.call_count == 1
 
 
 def test_parse_snapshot_strict_raises_typed_error_without_fallback(monkeypatch):

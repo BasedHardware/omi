@@ -1,11 +1,12 @@
 // What a Pro moment needs around it: a free, trial-eligible reader in an arm of `pro-moments`, the
-// plan prices, and a capture and pendant whose state a test sets.
+// plan prices, and a connection, capture and pendant whose state a test sets.
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/gen/experiments_wire.g.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
 import 'package:omi/services/experiments/server_experiments.dart';
@@ -80,6 +81,14 @@ class FakeProMomentCapture extends ChangeNotifier implements CaptureProvider {
     recordingState = RecordingState.deviceRecord;
     liveCaptureSource = source;
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class FakeProMomentConnection extends ChangeNotifier implements ConnectivityProvider {
+  @override
+  bool isConnected = true;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

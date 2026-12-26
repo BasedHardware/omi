@@ -220,8 +220,10 @@ func TestSettledChunkKeepsStagedAudioUntilPurged(t *testing.T) {
 		"account": func(k keptAudio) error {
 			return k.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true, Deleting: true})
 		},
-		// Sync off, end-to-end encryption and revoked consent all arrive as this notice.
-		"refusal": func(k keptAudio) error {
+		"cloud sync off": func(k keptAudio) error {
+			return k.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0), PurgeStaging: true})
+		},
+		"end-to-end encryption": func(k keptAudio) error {
 			return k.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0), Refused: true, PurgeStaging: true})
 		},
 	}

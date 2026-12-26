@@ -61,6 +61,8 @@ def _build_fakes() -> dict[str, ModuleType]:
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
     refresh.count_left_alone = lambda *a, **k: None
+    refresh.drop_known = lambda *a, **k: None
+    refresh.found_no_record = lambda *a, **k: False
     add('utils.conversations.action_item_refresh', refresh)
 
     database_pkg = ModuleType('database')
@@ -70,6 +72,7 @@ def _build_fakes() -> dict[str, ModuleType]:
     client_mod = make_database_client_stub()
     client_mod.document_id_from_seed = lambda seed: 'seed-id'
     client_mod.run_transactional = MagicMock()
+    client_mod.is_retryable_firestore_transaction_error = lambda _exc: False
     add('database._client', client_mod)
     vector_db = add('database.vector_db', AutoMockModule('database.vector_db'))
     for attr in (

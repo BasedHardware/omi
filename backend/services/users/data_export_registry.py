@@ -303,7 +303,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'short_term': _DERIVED,  # retired shadow of memory_items
     'files': Export(decode=_chat_file),
     # A model-context cache, and the start of the last message, which has its own place in the file.
-    'chat_sessions': Export(drop=('shaped_context', 'preview')),
+    'chat_sessions': Export(drop=('shaped_context', 'preview', 'preview_encrypted')),
     'x_posts': _OTHER,
     'memory_graph_assertions': Export(deleted='prove'),
     'dream_vocabulary': Export(decode=_review, speech='source', deleted='prove'),

@@ -106,6 +106,13 @@ def _source_has_memories_to_retract():
         yield
 
 
+@pytest.fixture(autouse=True)
+def _sources_without_touched_tasks():
+    """No case here is about the tasks a merge keeps, but one, which replaces this."""
+    with patch("utils.conversations.merge_conversations._keep_touched_tasks", return_value=[]):
+        yield
+
+
 def test_delete_conversation_related_data_always_retracts_through_universal_service():
     service = MagicMock()
 
@@ -278,8 +285,9 @@ def test_merge_failure_aborts_target_cleanup_when_canonical_retraction_fails():
 @pytest.mark.parametrize('merged_into', ['merged', None])
 def test_bridge_ancestor_cleanup_never_implies_canonical_erasure(merged_into):
     merge_mod = sys.modules['utils.conversations.merge_conversations']
+    reader = 'get_conversation_raw_snapshot' if merged_into else 'get_conversation'
     with (
-        patch.object(merge_mod.conversations_db, 'get_conversation', return_value={'sync_merged_from': ['donor']}),
+        patch.object(merge_mod.conversations_db, reader, return_value={'sync_merged_from': ['donor']}),
         patch.object(merge_mod, '_delete_conversation_and_related_data') as cleanup,
         patch.object(merge_mod.conversation_tombstones, 'record_deletion'),
         patch.object(merge_mod, 'record_survivor_deleted'),
@@ -393,3 +401,94 @@ def test_retained_merge_cleanup_skips_donor_prefixes_and_row():
         merge_mod._delete_conversation_and_related_data('owner', 'donor', merged_into='successor')
     delete_prefixes.assert_not_called()
     delete_source.assert_not_called()
+
+
+def test_a_merge_source_stays_until_its_owners_tasks_have_moved():
+    merge_mod = sys.modules['utils.conversations.merge_conversations']
+    with (
+        patch.object(merge_mod, 'MemoryService', return_value=MagicMock()),
+        patch.object(merge_mod, 'fence_record_audio_removal', return_value=False),
+        patch.object(merge_mod, '_keep_touched_tasks', side_effect=RuntimeError('store unavailable')) as keep,
+        patch.object(merge_mod, 'delete_conversation_audio_files') as delete_audio,
+        patch.object(merge_mod, 'delete_conversation_with_sync_sources') as delete_source,
+    ):
+        with pytest.raises(RuntimeError, match='store unavailable'):
+            merge_mod.delete_merged_source('owner', 'source', 'merged')
+    keep.assert_called_once_with('owner', 'source', 'merged', removing=True)
+    delete_audio.assert_not_called()
+    delete_source.assert_not_called()
+
+
+@pytest.mark.parametrize('fails', ['nothing', 'choice', 'tasks', 'row'])
+def test_a_rollback_is_not_complete_while_a_task_or_the_row_of_the_target_is_left(fails):
+    from utils.conversations import merge_conversations as merge_mod
+
+    broken = lambda name: RuntimeError('store unavailable') if fails == name else None
+    refresh, tasks = MagicMock(), MagicMock()
+    refresh.undo_merge.return_value = [{'id': 'task', 'due_at': 'tomorrow', 'completed': False}]
+    refresh.undo_merge.side_effect = broken('choice')
+    tasks.delete_action_items_for_conversation.side_effect = broken('tasks')
+    with (
+        patch.dict(sys.modules, {'database.action_item_refresh': refresh, 'database.action_items': tasks}),
+        patch.object(sys.modules['database'], 'action_item_refresh', refresh, create=True),
+        patch.object(sys.modules['database'], 'action_items', tasks, create=True),
+        patch.object(merge_mod, 'MemoryService', return_value=MagicMock()),
+        patch.object(merge_mod, 'delete_conversation_audio_files'),
+        patch.object(merge_mod, 'delete_vector'),
+        patch.object(merge_mod, 'delete_action_item_vectors_batch') as task_vectors,
+        patch.object(merge_mod, '_sync_source_task_reminder') as reminder,
+        patch.object(merge_mod.conversations_db, 'delete_conversation', side_effect=broken('row')) as delete_row,
+    ):
+        assert merge_mod.cleanup_failed_merge_target('u', 'merged', ['a', 'b']) is (fails == 'nothing')
+    # The row leads the next attempt to the tasks, so it goes last.
+    assert delete_row.called is (fails in ('nothing', 'row'))
+    assert tasks.delete_action_items_for_conversation.called is (fails != 'choice')
+    if fails != 'choice':  # Also when the tasks' own deletion fails: it may have gone through, and is not found again.
+        task_vectors.assert_called_once_with('u', ['task'])
+        assert reminder.call_args.kwargs['action_item_id'] == 'task' and reminder.call_args.kwargs['completed']
+
+
+@pytest.mark.parametrize(
+    'named, sources, says',
+    [
+        (['a1'], {'a': None, 'b': ['b1']}, True),
+        (['b1', 'a1'], {'a': None, 'b': ['b1']}, True),
+        (['a1'], {'a': None, 'b': None}, True),
+        (['b1'], {'a': None, 'b': ['b1']}, False),
+        ([], {'a': None, 'b': ['b1']}, None),
+        (['a1'], {'a': ['a1'], 'b': ['b1']}, False),
+        (['x'], {'a': ['a1'], 'b': ['b1']}, False),
+        ([], {'a': ['a1'], 'b': ['b1']}, False),
+        (['x'], {'a': None, 'b': ['b1', None]}, None),
+        (['x'], {'a': None, 'b': 'gone'}, None),
+    ],
+    ids=[
+        'deleted',
+        'both',
+        'all deleted',
+        'living',
+        'unnamed',
+        'none deleted',
+        'unknown',
+        'unnamed, none deleted',
+        'no ids',
+        'row gone',
+    ],
+)
+def test_a_task_repeats_deleted_words_only_if_it_names_some_that_no_source_has(named, sources, says):
+    from utils.conversations import merge_conversations as merge_mod
+
+    def row(uid, cid):
+        words = sources[cid]
+        return None if words == 'gone' else {'transcript_segments': [{'id': word} for word in words]}
+
+    with (
+        patch.object(merge_mod.conversation_tombstones, 'is_deleted', lambda uid, cid: sources[cid] is None),
+        patch.object(merge_mod.conversations_db, 'get_conversation', row),
+    ):
+        said = merge_mod._says_deleted_words('u', 'merged', list(sources))
+        here = {'id': 'merged', 'transcript_segment_ids': named}
+        assert said({'provenance': [here]}) is says
+        # The owner had this task from another conversation, and added it to the merged one too.
+        assert said({'provenance': [{'id': 'unrelated', 'transcript_segment_ids': ['u1']}, here]}) is says
+        assert said({'source': 'manual'}) is False

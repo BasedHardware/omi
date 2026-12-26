@@ -78,7 +78,16 @@ percent. Admitted v2 16 kHz pusher windows retain frame starts, sample counts an
 and 4096-frame bounds. Raw/PCM discovery exposes frame spans with decoded sample offsets; receipt-based WAL release remains per part, with
 both immutable generations and plaintext digests. Readers continue walking old framed objects at percent 0.
 See [custody, recovery and acceptance](../runbooks/audio-durable-outbox.md) and [regional rollback](changes/2026-12-23-regional-raw-live.md).
-See [how merges verify duplicate phone audio](changes/2026-12-23-merge-phone-capture-copies.md).
+See [how merges verify duplicate phone audio](changes/2026-12-23-merge-phone-capture-copies.md). Raw audio covered
+only by time [moves into the merged recording](changes/2026-12-26-merge-carries-hidden-raw.md).
+
+**Merging existing framed receipts at 0.** The framed percentage controls new capture windows.
+Even at 0, `backend-sync` [recommits framed audio](changes/2026-12-26-merged-framed-audio.md)
+under the merged ID before deleting the sources. With regional raw-live enabled and its bucket bound,
+it reserves a Firestore `users/{uid}/raw_live_routes` document for the destination media path.
+For regional assignments it writes `raw-live/` and `audio-outbox/` objects to the canonical regional
+bucket and publishes the receipt in that document. Private assignments also reserve a route but do
+not publish. Only the exact source generations successfully recommitted are exempt from `set-aside/`.
 
 ## 5. Private Cloud Sync (Audio Upload)
 

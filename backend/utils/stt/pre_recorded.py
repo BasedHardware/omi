@@ -45,6 +45,7 @@ from utils.observability.fallback import record_fallback
 from utils.other.endpoints import timeit
 from utils.stt.prerecorded_deadline import budget_timeout, verification_stt_deadline as verification_stt_deadline
 from utils.stt.prerecorded_deadline import verification_deadline as _verification_deadline
+from utils.stt.connect_timing import ConnectTimer
 from utils.stt.outcomes import TranscriptionFailure
 from utils.stt.modulate_batch import MODULATE_TIMEOUT as _MODULATE_TIMEOUT, log_prerecorded_error as _log_modulate_err
 from utils.stt.modulate_batch import modulate_budget_refusal as _modulate_budget_refusal
@@ -711,7 +712,9 @@ def modulate_prerecorded_from_bytes(
         if hint:
             data['language'] = hint
 
-        with httpx.Client(timeout=_verification_timeout(300)) as client:
+        # The deletion check runs before the connection opens and is out of date by the time a slow one does.
+        timeout = httpx.Timeout(300, connect=_MODULATE_TIMEOUT.connect)
+        with httpx.Client(timeout=_verification_timeout(timeout)) as client:
             burn_seconds = _wav_duration_seconds(audio_bytes)
             observe_request('prerecorded', 'modulate', burn_seconds)
             from utils.batch_pipeline.vendor_admission import AudioDispatch, before_post
@@ -719,9 +722,13 @@ def modulate_prerecorded_from_bytes(
             before_post('modulate', burn_seconds)
             posted = True
             record_vendor_payload('modulate', 'stt', len(audio_bytes))
+            # A caller's deadline sets a shorter limit of its own: not comparable, so not timed.
+            trace = {} if _verification_deadline.get() is not None else {'trace': ConnectTimer('modulate').sync}
             guard = AudioDispatch()
             try:
-                response = client.post(url, headers=headers, files=files, data=data, **guard.options())
+                response = client.post(
+                    url, headers=headers, files=files, data=data, extensions=trace, **guard.options()
+                )
             except Exception as error:
                 posted = not guard.refused(error)  # refused before its first byte: no burn, no breaker
                 raise

@@ -54,6 +54,7 @@ from utils.retrieval.tools.calendar_render import render_calendar_event
 from utils.retrieval.tools import device_calendar_events
 from utils.retrieval.google_calendar_selection import event_path, event_reference, read_ids
 from utils.retrieval import google_calendar_catalog_cache
+from utils.retrieval.turn_refs import register_record_ref
 
 logger = logging.getLogger(__name__)
 
@@ -271,7 +272,7 @@ async def create_google_calendar_event(
     if attendees:
         event_body['attendees'] = [{'email': email} for email in attendees]
 
-    logger.info(f"📅 Creating Google Calendar event: {summary} from {start_time_str} to {end_time_str}")
+    logger.info(f"📅 Creating Google Calendar event from {start_time_str} to {end_time_str}")
 
     event = await google_api_request(
         "POST",
@@ -628,6 +629,7 @@ async def _device_calendar_events_response(
     )
     for i, event in enumerate(shown, 1):
         result += render_calendar_event(event, i, clock)
+        register_record_ref((config or {}).get('configurable'), 'calendar_events', event.get('id'))
     result += "\n" + UNTRUSTED_LEGEND
     return result.strip()
 
@@ -949,6 +951,7 @@ async def get_calendar_events_tool(
         result += "\n"
         for i, event in enumerate(events, 1):
             result += render_calendar_event(event, i, clock)
+            register_record_ref((config or {}).get('configurable'), 'calendar_events', event.get('id'))
 
         if len(events) >= max_results:
             result += "\n" + truncation_note(
@@ -1011,8 +1014,8 @@ async def create_calendar_event_tool(
         Confirmation message with event details if successful, or error message if failed.
     """
     logger.info(
-        f"🔧 create_calendar_event_tool called - title: {title}, "
-        f"start_time: {start_time}, end_time: {end_time}, location: {location}"
+        f"🔧 create_calendar_event_tool called - start_time: {start_time}, end_time: {end_time}, "
+        f"has_location: {bool(location)}, has_attendees: {bool(attendees)}"
     )
 
     try:
@@ -1196,7 +1199,7 @@ async def delete_calendar_event_tool(
         Confirmation message with details of deleted events, or error message if failed.
     """
     logger.info(
-        f"🔧 delete_calendar_event_tool called - event_title: {event_title}, "
+        f"🔧 delete_calendar_event_tool called - has_event_title: {bool(event_title)}, "
         f"start_date: {start_date}, end_date: {end_date}, event_id: {event_id}"
     )
 
@@ -1321,7 +1324,7 @@ async def delete_calendar_event_tool(
                 event_title_found = event.get('summary', 'Untitled')
 
                 if not event_id_val:
-                    logger.warning(f"⚠️ Event missing ID, skipping: {event_title_found}")
+                    logger.warning("⚠️ Event missing ID, skipping")
                     continue
 
                 try:
@@ -1475,8 +1478,9 @@ async def update_calendar_event_tool(
         Confirmation message with updated event details if successful, or error message if failed.
     """
     logger.info(
-        f"🔧 update_calendar_event_tool called - event_id: {event_id}, event_title: {event_title}, "
-        f"add_attendees: {add_attendees}, remove_attendees: {remove_attendees}, set_attendees: {set_attendees}"
+        f"🔧 update_calendar_event_tool called - event_id: {event_id}, has_event_title: {bool(event_title)}, "
+        f"add_attendees: {bool(add_attendees)}, remove_attendees: {bool(remove_attendees)}, "
+        f"set_attendees: {bool(set_attendees)}"
     )
 
     try:

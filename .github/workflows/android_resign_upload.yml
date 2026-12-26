@@ -32,8 +32,19 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: '60'
 
 jobs:
+  approve:
+    name: Approve like a production deploy
+    if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'
+    # The same required reviewers as a production deploy. This job uses no secret.
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Approved for $GITHUB_SHA"
+
   resign:
     name: Re-sign the Codemagic bundle
+    needs: approve
     # The release environment gives its secrets to main only. Forks have no such environment.
     if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'
     environment: release
@@ -49,12 +60,12 @@ jobs:
           echo "::error::ANDROID_INTERNAL_BUILD_PAUSED allows only a run without upload."
           exit 1
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '21'
@@ -85,13 +96,59 @@ jobs:
         if: always()
         run: rm -rf "$RUNNER_TEMP"/upload-key.*
 
+      # Temporary evidence for #30859. Never run the probe on an upload.
+      - name: Measure ARM64 compatibility on a copy
+        if: ${{ success() && !inputs.upload }}
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          umask 077
+          bundle="$RUNNER_TEMP/bundle/app-prod-release.aab"
+          work=$(mktemp -d)
+          pin=4708e2d7c5855d55eb4b347ceccad77e42179b76
+          before=$(sha256sum < "$bundle")
+          result=inconclusive
+          finish() {
+            after=$(sha256sum < "$bundle") || after=unreadable
+            if [[ "$before" != "$after" ]]; then result=original_changed; fi
+            echo "ARM64 probe $result checker=$pin before=${before%% *} after=${after%% *}" | tee -a "$GITHUB_STEP_SUMMARY"
+            rm -rf "$work"
+            if [[ "$result" != passed ]]; then
+              echo "::warning::ARM64 probe $result. Android release team must review before enabling the gate."
+              exit 1
+            fi
+          }
+          trap finish EXIT
+          cp "$bundle" "$work/copy.aab"
+          chmod 400 "$work/copy.aab"
+          [[ "$(sha256sum < "$work/copy.aab")" == "$before" ]]
+          for file in check_arm64_bundle.py arm64_dispatch.json; do
+            curl -qfs --max-time 20 "https://raw.githubusercontent.com/BasedHardware/omi/$pin/app/scripts/$file" -o "$work/$file"
+          done
+          echo "2960bb39734bf2bb424f3d958035cce5e60b1545fb6628cdbfefef6098bad254  $work/check_arm64_bundle.py" | sha256sum -c - > /dev/null
+          echo "35c264ce49cf2d1fc4b88219eee9caeb54fd85f957549fc87a45471d51f8dfd7  $work/arm64_dispatch.json" | sha256sum -c - > /dev/null
+          timeout 180 python3 .github/scripts/install_android_ndk.py --ndk-version 28.2.13676358 > "$work/ndk.log" 2>&1
+          rc=0
+          timeout 480 env -i PATH="$PATH" HOME="$work" ANDROID_HOME="$ANDROID_HOME" TMPDIR="$work" \
+            python3 -I "$work/check_arm64_bundle.py" "$work/copy.aab" > "$work/report" 2>&1 || rc=$?
+          [[ "$(sha256sum < "$work/copy.aab")" == "$before" ]]
+          grep -E '^ARM64 [a-zA-Z0-9_./+-]+ sha256=[0-9a-f]{64} reviewed_sites=[0-9]+$' "$work/report" || true
+          if [[ "$rc" == 0 ]]; then
+            result=passed
+          elif [[ "$rc" == 1 ]]; then
+            result=check_failed
+            grep -Eo '[a-zA-Z0-9_./+-]+[.]so: (unguarded LSE atomic|CPU dispatch requires review)' "$work/report" || true
+          fi
+
       - name: Publish to Google Play internal
         if: ${{ inputs.upload }}
         env:
           GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
         run: |
           python3 -m venv "$RUNNER_TEMP/store-cli"
-          "$RUNNER_TEMP/store-cli/bin/pip" install 'codemagic-cli-tools==0.57.0'
+          "$RUNNER_TEMP/store-cli/bin/pip" install --require-hashes --only-binary=:all: --no-deps \
+            -r .github/scripts/codemagic_cli_requirements.txt
           PATH="$RUNNER_TEMP/store-cli/bin:$PATH" python3 app/scripts/play_internal_publish.py \
             --bundle-dir "$RUNNER_TEMP/bundle" --out-dir "$RUNNER_TEMP/play-internal-publish" \
             | tee -a "$GITHUB_STEP_SUMMARY"

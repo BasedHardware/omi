@@ -346,6 +346,7 @@ def intake_wait_release(worker_reservation, monkeypatch, tmp_path):
     monkeypatch.setattr(recovery, 'recover_selected', recover)
     monkeypatch.setattr(worker, 'release_enabled', lambda: True)
     fleet, paced, pins, asked, handed = [], [], {'engine': 'python'}, [], []
+    live_owned = set()
 
     def decide(uid, job, units, **kwargs):
         fleet.append(units)
@@ -416,12 +417,18 @@ def intake_wait_release(worker_reservation, monkeypatch, tmp_path):
 
     def authorize(backend, seed, *, snapshots):
         target = {'id': seed.conversation_id}
+        if seed.conversation_id in live_owned:
+            target['record_lane_owner'] = 'batch_live_v1'
         snapshots.update(user={'private_cloud_sync_enabled': True}, conversations={seed.conversation_id: target})
         return SimpleNamespace(generation=0)
 
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
 
+    admit_session_upload = intake.admit_session_upload
+
     async def admit(uid, *args, **kwargs):
+        if kwargs['record_owned']:
+            return await admit_session_upload(uid, *args, **kwargs)
         handed.append(asked[-1])
         return JSONResponse(status_code=202, content={'status': 'queued', 'job_id': GO_HANDLE})
 
@@ -478,6 +485,7 @@ def intake_wait_release(worker_reservation, monkeypatch, tmp_path):
         fleet=fleet,
         paced=paced,
         pins=pins,
+        live_owned=live_owned,
         asked=asked,
         checked=checked,
         unsure=unsure,

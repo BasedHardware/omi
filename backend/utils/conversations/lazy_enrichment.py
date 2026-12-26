@@ -10,6 +10,7 @@ from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.sync import processing_hold
 
 from database import conversations as conversations_db
+from database.conversation_markers import deleted_ids
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.silent_redrive import is_silent_redrive
@@ -37,6 +38,7 @@ def enrich_settled(
         or row.get('discarded')
         or is_silent_redrive(row)
         or historical_tier.is_historical(row)
+        or deleted_ids(uid, [conversation_id])
     ):
         return
     if not python_owns_finalization(row):

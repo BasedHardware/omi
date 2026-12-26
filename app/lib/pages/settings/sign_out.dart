@@ -9,6 +9,7 @@ import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -32,6 +33,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'deviceSupportsMultiFileSync',
   'deviceOnboardingCompleted',
   'lastKnownFirmwareVersion',
+  FirmwareUpdateHold.storageKey,
   'doubleTapAction',
   'omiButtonActionsEnabled',
   'companionAssociationPrompted',
@@ -55,6 +57,8 @@ const Set<String> kPreferencesKeptOnSignOut = {
   PendantAbsence.questionReceiptsKey,
   // Audio of accounts deleted from this phone is purged by the WAL index on load
   deletedAccountUidsKey,
+  // Except of those that came back and wait for the server's answer
+  returnedAccountUidsKey,
   // A sign-out's ownerless-row stamp the next launch must finish with the outgoing uid
   WalFileManager.ownerStampPendingKey,
 };

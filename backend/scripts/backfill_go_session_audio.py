@@ -26,7 +26,7 @@ estimate of the Firestore reads a dry run or ``--apply`` of the same file would 
 
 ``--apply`` refuses to start until a dry run's output (``--dry-run-report``) shows no piece that would keep no
 saved copy and that the operator has not explained (``--explained N``): ``no_retained_text``, because none of its
-text is in the conversation, or ``conflict``, because its name holds other audio.
+text is in the conversation, or ``conflict``, because other audio holds every name within 5 ms.
 
 ``--apply`` starts at most 25 sessions a minute and stops once 100 of them ended still owed or in error, which it
 reports as ``stopped``: find the reason before running it again. Run one copy at a time.

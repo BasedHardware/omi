@@ -312,6 +312,44 @@ void main() {
     });
   });
 
+  testWidgets('in the trailing pane a swipe steps weeks across its whole width but for its own edges', (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(890, 626);
+      addTearDown(tester.view.reset);
+      final panes = OmiPanesController();
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigator,
+        navigatorObservers: [panes],
+        locale: const Locale('en', 'US'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (_, child) => OmiPanes(controller: panes, child: child!),
+        onGenerateRoute: (_) => omiPageRoute<void>(
+          builder: (_) => OmiPaneHost(primary: const Scaffold(), companion: (_) => const Scaffold()),
+        ),
+      ));
+      navigator.currentState!.push(omiPageRoute<void>(
+        builder: (_) => YourDaysPage(source: _source(), loadRecapSettings: () async => null),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(YourDaysPage)), const Rect.fromLTRB(445, 0, 890, 626));
+      expect(find.text('Nov 29 – Dec 5'), findsOneWidget);
+
+      final y = tester.getCenter(find.byKey(const ValueKey('your_days_day_2026-12-04'))).dy;
+      // Right of the pane's middle: past the pane's width when measured from the window.
+      await tester.flingFrom(Offset(700, y), const Offset(150, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(find.text('Nov 22 – Nov 28'), findsOneWidget);
+      // The pane's own edge still belongs to the back swipe.
+      await tester.flingFrom(Offset(884, y), const Offset(-300, 0), 1500);
+      await tester.pumpAndSettle();
+      expect(find.text('Nov 22 – Nov 28'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   testWidgets('a later visit draws the cached week at once, quietly refreshing behind it', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final store = MemoryYourDaysCacheStore();

@@ -67,6 +67,9 @@ func validHold(w sessionAdmissionWire, m session.Metadata) bool {
 }
 
 func (s sessionHTTP) checkClaim(ctx context.Context, wire sessionAdmissionWire, proof sessionOwnerProof) error {
+	if len(wire.Chunks) == 0 {
+		return nil // only a covered upload sends none, and it is never a journal claim
+	}
 	generation := wire.Chunks[0].Meta.JournalGeneration
 	if generation == nil {
 		return nil

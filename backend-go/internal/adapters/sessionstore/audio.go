@@ -24,9 +24,10 @@ const (
 	transcribed = `c.state='complete' AND c.result IS NOT NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`
 	// unsavedAudio is a published piece of s whose audio is not settled. A piece whose text was not in the
 	// conversation, whose name holds other audio, or whose conversation has cloud sync off or lists no
-	// saved audio, is looked at again whenever its session is saved.
+	// saved audio, is looked at again whenever its session is saved. A piece due for erasure or erased
+	// is not saved: its owner had switched storage off, and switching it on again does not take that back.
 	unsavedAudio = `c.uid=s.uid AND c.session_id=s.session_id AND ` + transcribed + ` AND COALESCE(c.result_revision,0)<=s.flushed
-		AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))`
+		AND c.staging_purge_at IS NULL AND c.object_uri IS NOT NULL AND (c.audio_state IS NULL OR c.audio_state IN ('no_retained_text','conflict','row_sync_off','unlisted_card'))`
 )
 
 // AudioStates are the settled outcomes of one piece, and stay queryable on its
@@ -149,8 +150,8 @@ func (s *Store) UnsavedAudio(ctx context.Context, a queue.Admitting, id string, 
 }
 
 // OwnsPieces reports whether every key names a transcribed piece of this one
-// session. A piece settled while its owner had cloud sync off does not count, so
-// nothing said then can turn sync on. An absent or deleted session owns none.
+// session. A piece settled while its owner had cloud sync off, or due for erasure or erased because
+// of it, does not count, so nothing said then can turn sync on. An absent or deleted session owns none.
 func (s *Store) OwnsPieces(ctx context.Context, a queue.Admitting, id string, keys []string) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
@@ -159,7 +160,7 @@ func (s *Store) OwnsPieces(ctx context.Context, a queue.Admitting, id string, ke
 	err := s.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM unnest($3::text[]) AS asked(key) WHERE NOT EXISTS (
 		SELECT FROM sessions s JOIN session_chunks c USING (uid,session_id)
 		WHERE s.uid=$1 AND s.session_id=$2 AND s.deleted_at IS NULL AND c.chunk_key=asked.key
-		AND c.audio_state IS DISTINCT FROM 'sync_off' AND `+transcribed+`))`,
+		AND c.audio_state IS DISTINCT FROM 'sync_off' AND ((c.staging_purge_at IS NULL AND c.object_uri IS NOT NULL) OR c.audio_state='saved') AND `+transcribed+`))`,
 		a.Tenant(), id, keys).Scan(&owned)
 	return owned, err
 }

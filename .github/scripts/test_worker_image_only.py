@@ -1528,13 +1528,13 @@ kubectl() {
         # No always(), continue-on-error, or second job can route around a failed gate.
         self.assertNotIn("continue-on-error", writer)
         self.assertEqual(set(self.workflow["jobs"]), {
-            "deploy", "worker-env-rehearsal", "batch-worker-provenance", "record-seal-image-only",
+            "deploy", "worker-env-rehearsal", "batch-worker-provenance", "record-seal-image-only", "record-seal-cronjob-plan",
         })
         self.assertEqual(self.workflow["jobs"]["record-seal-image-only"]["if"],
                          "inputs.mode == 'record-seal-image-only' && inputs.worker_dry_run != true")
         self.assertEqual(
             self.workflow["jobs"]["deploy"]["if"],
-            "inputs.mode != 'record-seal-image-only' && !cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
+            "inputs.mode != 'record-seal-image-only' && inputs.mode != 'record-seal-cronjob-plan' && !cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
             "&& (needs.batch-worker-provenance.result == 'success' "
             "|| needs.batch-worker-provenance.result == 'skipped')",
         )
@@ -1906,6 +1906,9 @@ kubectl() {
     # sha256 of its exact script. A new or moved step, or any edit to one of these scripts, fails here until it
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
+        ('record-seal-cronjob-plan', 6, 'Verify pinned build and rehearse three templates'): "060ee195bfd884b0833725c3e15d9c05e249bd013946fe3eced2df579f65fa61",
+        ('record-seal-cronjob-plan', 4, None): "b914bbfd98dbac5efb026d300ac824e7487aa56f30746335509e00c330da7fef",
+        ('record-seal-cronjob-plan', 1, 'Require reviewed plan and live Release controls'): "5da95176c8b9cf6fa6aef70f7ca2caa1c59177b037673becd8c9aefcaa0d5a66",
         ('worker-env-rehearsal', 0, 'Validate production rehearsal inputs'): "4d08f5a323522624a1df7a77d9888b0d4767fba19fd02762962790d53129cbf2",
         ('worker-env-rehearsal', 4, 'Rehearse forward and round-trip env patches'): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
         ('worker-env-rehearsal', 5, 'Rehearse standalone inverse on isolated fixtures'): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
@@ -1930,7 +1933,7 @@ kubectl() {
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "58deb7a363c4c5eac5915acbf6ef48f21c16af7b4328cbb5cbfcfc2df946be3a"
+    DRY_RUN_CONTEXT_DIGEST = "df985a3f656c6c73e86fade73436c8164d35dd9e77e6a7d49a554f8961fcb466"
 
     def context_digest(self):
         context = {
@@ -1953,6 +1956,10 @@ kubectl() {
     # Every uses: step reachable in dry-run mode, pinned by position and the sha256 of its uses, with, env, if
     # and id, so an input edit (a checkout ref, credentials target) fails here until reviewed.
     DRY_RUN_REACHABLE_USES_STEPS = {
+        ('record-seal-cronjob-plan', 5, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
+        ('record-seal-cronjob-plan', 3, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
+        ('record-seal-cronjob-plan', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
+        ('record-seal-cronjob-plan', 0, 'actions/checkout@v7'): "dc2dbdc2f35d60c780cdf66f1d2154b83dd3a0ebf0f2c561045568bd569e8006",
         ('worker-env-rehearsal', 1, 'actions/checkout@v7'): "72df2f15d2faa3a06324fbf3f4ef95390dc42b3b30f0677c28a46f8e60daa0b5",
         ('worker-env-rehearsal', 2, 'google-github-actions/auth@v3'): "fdb0ab63e80305f3db43f54439d92eaeb648463deee32dc76e4e759e228c40c2",
         ('worker-env-rehearsal', 3, 'google-github-actions/get-gke-credentials@v3'): "c1dc1460c63d046f396131565e5bed86793d6ebd77cdd0e0c60dc5ec979b4eb7",
@@ -2075,7 +2082,7 @@ kubectl() {
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "b1bc8186e733d97f7777cc0b34159ecc918c3ec8323e6c7f83245ad6ccd98019"
+    INPUTS_DIGEST = "6e20a0a4927b67ae0c50af2985a2903193799bdf727cc8fdbfbd552a1ffa4a25"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.

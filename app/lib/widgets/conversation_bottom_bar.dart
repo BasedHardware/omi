@@ -121,6 +121,9 @@ class ConversationBottomBar extends StatefulWidget {
   /// Opens Ask Omi about this conversation; the detail bar's Ask button and Ask Omi bar.
   final VoidCallback? onAskOmi;
 
+  /// Ask Omi is already open in the pane beside this page: the bar keeps the player and End only.
+  final bool askOmiBeside;
+
   /// Experimental design: Ask Omi drawn as shown-but-not-usable-yet (the Listening layout's look).
   /// The page that replaced the Listening layout starts with it and drops it, so the button fades
   /// to usable in place.
@@ -154,6 +157,7 @@ class ConversationBottomBar extends StatefulWidget {
     this.onSeekFunctionReady,
     this.onAudioInteraction,
     this.onAskOmi,
+    this.askOmiBeside = false,
     this.askDimmed = false,
     this.fetchAudioUrls,
     this.playbackController,
@@ -1334,10 +1338,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
           if (exp && !widget.liveEndKept) LiveConversationPauseButton(conversation: widget.conversation!),
           if (showPlayer) ...[
             Expanded(child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer())),
-            const SizedBox(width: 10),
-            _buildAskButton(context),
+            if (!widget.askOmiBeside) ...[const SizedBox(width: 10), _buildAskButton(context)],
           ] else
-            Expanded(child: _buildAskBar(context)),
+            Expanded(child: widget.askOmiBeside ? const SizedBox.shrink() : _buildAskBar(context)),
           LiveConversationEndButton(
               conversation: widget.conversation!,
               flatRed: mine,
@@ -1355,11 +1358,12 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 Expanded(
                   child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer()),
                 ),
-                const SizedBox(width: 10),
-                _buildAskButton(context),
+                if (!widget.askOmiBeside) ...[const SizedBox(width: 10), _buildAskButton(context)],
               ],
             )
-          : _buildAskBar(context),
+          : widget.askOmiBeside
+              ? const SizedBox.shrink()
+              : _buildAskBar(context),
     );
   }
 

@@ -146,6 +146,18 @@ def _stub_pydantic():
     sys.modules["pydantic"] = pyd
 
 
+def _stub_redis():
+    """The callback names Redis's error class; this suite must also run where the package is missing."""
+    try:
+        import redis.exceptions
+    except ImportError:
+        redis_mod = types.ModuleType("redis")
+        redis_mod.exceptions = types.ModuleType("redis.exceptions")
+        redis_mod.exceptions.RedisError = type("RedisError", (Exception,), {})
+        sys.modules["redis"] = redis_mod
+        sys.modules["redis.exceptions"] = redis_mod.exceptions
+
+
 def _stub_db_and_models():
     if "db" not in sys.modules:
         db_mod = types.ModuleType("db")
@@ -200,6 +212,7 @@ def _install_hermetic_stubs():
     _stub_requests()
     _stub_fastapi()
     _stub_pydantic()
+    _stub_redis()
     _stub_db_and_models()
 
 

@@ -10,6 +10,7 @@ from config.go_routing import Decision, Intake, admits, decide
 from config.rollout_cohorts import go_intake_open, runtime_percent, valid_uid
 
 GO_BATCH_BUCKET_PERCENT = 'go-batch-bucket-percent'
+MAX_ID_BYTES = 256
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,15 @@ def workerd_url() -> str:
 
 def workerd_endpoint() -> tuple[str, str]:
     return workerd_url().rstrip('/'), os.getenv('GO_BATCH_WORKERD_AUDIENCE', '').strip()
+
+
+def go_refuses_id(conversation_id) -> bool:
+    """Go holds nothing under such an ID and never answers for it."""
+    return (
+        conversation_id != conversation_id.strip()
+        or len(conversation_id.encode()) > MAX_ID_BYTES
+        or any(character in conversation_id for character in '/\x00\r\n')
+    )
 
 
 def session_edge_key() -> str:

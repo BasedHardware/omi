@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import audioop
+from datetime import datetime, timezone
 import json
 import logging
 import time
@@ -23,6 +24,7 @@ from collections import OrderedDict, deque
 from typing import Any, Dict, List, Optional, Tuple, cast
 
 from config import audio_timeline as audio_flags
+from config import listen_producer_wait
 from routers.listen.edge import (
     BATCHES,
     DECODE_FAILED,
@@ -35,6 +37,7 @@ from routers.listen.edge import (
     decode_batch,
     enabled,
 )
+from routers.listen.producer_wait import ARRIVAL, early_packets_pending
 from routers.listen.background_stt import BackgroundSTT, redial_suppressed
 from routers.listen.preview_custody import claim_preview_batch_custody, archive_preview_frame
 from config.server_batch import suppress_live as server_batch_suppresses_live
@@ -343,6 +346,8 @@ class ListenReceiver(ReplayFilterMixin):
         self._pending_live_failover: Optional[PendingLiveFailover] = None
         self.client_closing = False
         self._receiving = False
+        self._awaiting_packet = False
+        self._last_packet_wall: float | None = None
         self.stt_drain_complete = asyncio.Event()
         self.shutdown_deadline: float | None = None
         self._window_replay_audio: ResilientAudio | None = None
@@ -2662,6 +2667,18 @@ class ListenReceiver(ReplayFilterMixin):
         timeline = self.capture_timeline
         return arrival if timeline is None else timeline.empty_frame_wall(arrival)
 
+    def last_packet_at(self) -> datetime | None:
+        """When the last packet arrived, if no other socket of the phone can have been given it too."""
+        user_agent = self.host.request.websocket.headers.get('user-agent')
+        if not listen_producer_wait.sends_each_packet_once(user_agent) or self._last_packet_wall is None:
+            return None
+        return datetime.fromtimestamp(self._last_packet_wall, timezone.utc)
+
+    def silence(self) -> float:
+        """Seconds since the phone sent anything; 0 while something it sent is still being handled."""
+        last = self.host.state.last_activity_time
+        return max(0.0, time.time() - last) if self._awaiting_packet and last is not None else 0.0
+
     async def receive_data(self) -> None:
         request = self.host.request
         buffer = bytearray()
@@ -2701,19 +2718,28 @@ class ListenReceiver(ReplayFilterMixin):
                     settings = (200 if batch_lane else 40, batch_lane and request.sample_rate == 16000)
                     if settings != edge_control:
                         operation = ReceiveOperation.EDGE_CONTROL
-                        await request.websocket.send_json(
-                            {'type': 'edge_control', 'version': 1, 'coalesce_ms': settings[0], 'vad': settings[1]}
-                        )
+                        try:
+                            await request.websocket.send_json(
+                                {'type': 'edge_control', 'version': 1, 'coalesce_ms': settings[0], 'vad': settings[1]}
+                            )
+                        except (WebSocketDisconnect, RuntimeError):
+                            # The phone left, but sound it sent while waiting still has to be stored.
+                            if not early_packets_pending(self.host):
+                                raise
                         edge_control = settings
                         if not settings[1]:
                             edge_vad_active = False
                 try:
                     operation = ReceiveOperation.RECEIVE
+                    self._awaiting_packet = True
                     message = await asyncio.wait_for(
                         request.websocket.receive(), timeout=self.host.limits.ws_receive_timeout
                     )
                 except asyncio.TimeoutError:
                     break
+                finally:
+                    self._awaiting_packet = False
+                arrival = message.get(ARRIVAL)
                 self.host.state.last_activity_time = time.time()
                 if message.get('type') == 'websocket.disconnect':
                     self.host.state.close_code = message.get('code', 1000)
@@ -2727,6 +2753,7 @@ class ListenReceiver(ReplayFilterMixin):
                 if data is not None:
                     operation = ReceiveOperation.FRAME
                     batch = decode_batch(data) if edge else None
+                    self._last_packet_wall = arrival[0] if arrival else time.time()
                     vad_on_grid = batch is not None and batch.first_window % 512 == 0
                     if batch is not None:
                         if batch.seq != edge_seq or batch.rate != request.sample_rate:
@@ -2767,6 +2794,9 @@ class ListenReceiver(ReplayFilterMixin):
                                 frame_probabilities = batch.probabilities[start_index:end_index]
                                 if frame_probabilities:
                                     first_scored_window = max(0, (batch.first_window - start_window) // 512)
+                        received_at = (
+                            edge_frame.receipt if edge_frame is not None else arrival[0] if arrival else time.time()
+                        )
                         operation = ReceiveOperation.CHECKPOINT
                         previous = getattr(self, '_end_checkpoint_owner', None)
                         if previous:
@@ -2810,14 +2840,12 @@ class ListenReceiver(ReplayFilterMixin):
                                             if frame is not None
                                             else self.host.state.current_conversation_id
                                         ),
-                                        self._archive_empty_frame_time(
-                                            edge_frame.receipt if edge_frame is not None else time.time()
-                                        ),
+                                        self._archive_empty_frame_time(received_at),
                                         0,
                                     )
                                 continue
                             frame_timer.start()
-                            now = edge_frame.receipt if edge_frame is not None else time.time()
+                            now = received_at
                             prev_audio_received = self.host.state.last_audio_received_time
                             self.host.state.last_audio_received_time = now
                             # A usage flush that fired while no audio was arriving moved the billing
@@ -2920,7 +2948,7 @@ class ListenReceiver(ReplayFilterMixin):
                                 # Ring, STT and pusher share exact capture samples. The
                                 # opcode-101 projection is v2-only; flag-off wire stays unchanged.
                                 start_sample, end_sample, _ = self.capture_timeline.accept(
-                                    decoded, now, time.monotonic()
+                                    decoded, now, arrival[1] if arrival else time.monotonic()
                                 )
                                 if not self.host.use_custom_stt and self.recovery_enabled:
                                     self._live_birth.note(start_sample, end_sample)

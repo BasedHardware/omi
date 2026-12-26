@@ -110,7 +110,12 @@ class UserProvider with ChangeNotifier {
   bool _isUpdatingSingleLanguageMode = false;
   bool _isUpdatingVocabulary = false;
   int _sessionGeneration = 0;
+
+  /// Numbers each read of the setting when it starts and each write when it ends.
   int _privateCloudSyncRevision = 0;
+
+  /// The one whose answer is shown. An older answer never replaces it.
+  int _privateCloudSyncApplied = 0;
 
   Timer? _journalRetry;
   int _journalDelayMinutes = 1;
@@ -282,7 +287,7 @@ class UserProvider with ChangeNotifier {
     try {
       final enabled = await _privateCloudSyncFetcher();
       if (generation != _sessionGeneration ||
-          revision != _privateCloudSyncRevision ||
+          revision < _privateCloudSyncApplied ||
           session != SharedPreferencesUtil().accountSession) {
         return;
       }
@@ -290,6 +295,7 @@ class UserProvider with ChangeNotifier {
       // flipping the toggle off, which would misreport cloud sync as disabled
       // (and lose recordings the user meant to keep) on a transient error.
       if (enabled != null) {
+        _privateCloudSyncApplied = revision;
         _privateCloudSyncEnabled = enabled;
         SyncUploadGate.confirmAccountSync(owner, enabled);
         _privateCloudSyncKnown = true;
@@ -522,20 +528,40 @@ class UserProvider with ChangeNotifier {
     notifyListeners();
     try {
       if (!current()) return false;
-      final success = await _privateCloudSyncSetter(value, canSend: current);
+      var enabled = value;
+      Object? failure;
+      try {
+        final success = await _privateCloudSyncSetter(value, canSend: current);
+        if (!success) failure = Exception('Server did not confirm private cloud sync update');
+      } catch (e) {
+        failure = e;
+      }
       if (!current()) return false;
-      // A refused or unconfirmed write leaves the last confirmed value visible.
-      if (!success) throw Exception('Server did not confirm private cloud sync update');
-      // Outstanding reads may have captured the setting before the write.
-      _privateCloudSyncRevision++;
-      _privateCloudSyncEnabled = value;
-      SyncUploadGate.confirmAccountSync(owner, value);
+      // Reads that started earlier may have captured the setting before the write.
+      var revision = ++_privateCloudSyncRevision;
+      if (failure != null) {
+        // The server can save the change and still fail to answer. Show what it has now.
+        final saved = await _privateCloudSyncFetcher().timeout(const Duration(seconds: 10)).catchError((_) => null);
+        if (!current()) return false;
+        if (_privateCloudSyncApplied > revision) {
+          // The page was opened during this read and asked later.
+          revision = _privateCloudSyncApplied;
+          enabled = _privateCloudSyncEnabled;
+        } else {
+          if (saved == null) throw failure;
+          enabled = saved;
+        }
+      }
+      _privateCloudSyncApplied = revision;
+      _privateCloudSyncEnabled = enabled;
+      SyncUploadGate.confirmAccountSync(owner, enabled);
       _privateCloudSyncKnown = true;
-      if (value) {
+      if (enabled) {
         unawaited(_resumePendantJournal(generation));
       } else {
         _journalRetry?.cancel();
       }
+      if (enabled != value) throw failure!;
       return true;
     } catch (e, stackTrace) {
       if (!current()) return false;

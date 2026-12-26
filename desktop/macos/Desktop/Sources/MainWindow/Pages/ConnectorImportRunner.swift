@@ -11,7 +11,8 @@ import Foundation
 /// starts, so an error landing while the sheet is closed still surfaces on
 /// reopen. A succeeded run's state is retained only until it has been shown
 /// and dismissed (see `acknowledgeSuccess`); after that the persisted
-/// connector snapshot is the source of truth.
+/// connector snapshot is the source of truth. All of it ends with the session
+/// the runs were started in.
 @MainActor
 final class ConnectorImportRunner: ObservableObject {
   static let shared = ConnectorImportRunner()
@@ -81,6 +82,22 @@ final class ConnectorImportRunner: ObservableObject {
   /// telemetry boundary for imports, so onboarding must retain its identity
   /// through completion instead of being reported as an Apps-tab import.
   private var runSurfaces: [String: IntegrationConnectTelemetry.Surface] = [:]
+  private var ownerChanges: AnyCancellable?
+
+  init() {
+    ownerChanges = NotificationCenter.default.publisher(for: .runtimeOwnerDidChange).sink { [weak self] _ in
+      MainActor.assumeIsolated { self?.endAllRuns() }
+    }
+  }
+
+  private func endAllRuns() {
+    tasks.values.forEach { $0.cancel() }
+    tasks.removeAll()
+    runTokens.removeAll()
+    runStartedAt.removeAll()
+    runSurfaces.removeAll()
+    runs.removeAll()
+  }
 
   func isRunning(_ connectorID: String) -> Bool {
     tasks[connectorID] != nil
@@ -122,7 +139,7 @@ final class ConnectorImportRunner: ObservableObject {
 
     let sink = ProgressSink(runner: self, connectorID: connectorID, runToken: token)
     let task = Task { [weak self] in
-      let outcome = await operation(sink)
+      let outcome = await RecordingOwnerScope.forCurrentSession { await operation(sink) }
       self?.finish(connectorID: connectorID, runToken: token, outcome: outcome)
     }
     tasks[connectorID] = task

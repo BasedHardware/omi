@@ -357,6 +357,23 @@ class TestDurableExternalIntegrationFanout:
         cb.record_failure.assert_not_called()
         client.post.assert_not_called()
 
+    @pytest.mark.asyncio
+    async def test_a_conversation_deleted_after_its_delivery_was_claimed_is_never_sent(self, monkeypatch):
+        app = _make_app('app-1', 'https://app.test/hook')
+        app.triggers_on_conversation_creation.return_value = True
+        conv = types.SimpleNamespace(id='c', discarded=False, is_locked=False, source=None, client_platform='ios')
+        client = AsyncMock()
+        for name, value in {
+            'get_available_apps': [app],
+            'get_webhook_client': client,
+            'get_webhook_circuit_breaker': MagicMock(),
+            'conversation_to_dict': {},
+            'deleted_ids': {'c'},
+        }.items():
+            monkeypatch.setattr(app_integrations, name, MagicMock(return_value=value))
+        assert await app_integrations.trigger_external_integrations('uid-1', conv, require_delivery=True) == []
+        client.post.assert_not_called()
+
     """The #9687 fanout boundary retries failures with a stable HTTP key."""
 
     @pytest.mark.asyncio

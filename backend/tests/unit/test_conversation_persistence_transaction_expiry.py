@@ -40,8 +40,11 @@ class _FakeDocumentReference:
             return self._client.doc_ref.get(transaction=transaction)
         return _FakeSnapshot(self._client.document)
 
-    def collection(self, _collection_id: str) -> '_FakeCollectionReference':
-        return _FakeCollectionReference(self._client)
+    def collection(self, collection_id: str) -> Any:
+        # The conversation was not deleted: persisting reads an absent deletion marker.
+        return (
+            _AbsentCollection() if collection_id == 'deleted_conversations' else _FakeCollectionReference(self._client)
+        )
 
 
 class _FakeCollectionReference:

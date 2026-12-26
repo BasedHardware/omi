@@ -37,6 +37,7 @@ from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
 from routers.listen.edge import EDGE_SESSIONS
+from routers.listen.producer_wait import early_packets_pending
 from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
 from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
@@ -247,6 +248,7 @@ class ListenSessionRuntime:
         self.server_batch_initialized = False
         self.has_speech_profile = False
         self.conversation_creation_timeout = request.conversation_timeout
+        self.opened_at = time.time()
         self.lc3_frame_duration_us: Optional[int] = None
         self.task_supervisor = WebSocketTaskSupervisor(
             uid=request.uid, label='listen', gauge=BACKEND_LISTEN_ACTIVE_WS_CONNECTIONS
@@ -297,15 +299,20 @@ class ListenSessionRuntime:
             await self.request.websocket.send_json(event.to_json())
             return True
         except WebSocketDisconnect:
-            self.state.active = False
+            self._phone_gone()
         except RuntimeError as error:
             # The ASGI server refuses a send after close: the socket is gone, so stop
             # queueing events for it instead of failing once per remaining event.
-            self.state.active = False
+            self._phone_gone()
             logger.warning('Listen event delivery after close type=%s', type(error).__name__)
         except Exception as error:
             logger.error('Listen event delivery failed type=%s', type(error).__name__)
         return False
+
+    def _phone_gone(self) -> None:
+        # Sound the phone sent while it waited for its recording is stored first; the hang-up is read after it.
+        if not early_packets_pending(self):
+            self.state.active = False
 
     def send_event(self, event: MessageEvent | CaptureCommittedEvent) -> None:
         if self.state.active:
@@ -795,11 +802,11 @@ class ListenSessionRuntime:
             await self.request.websocket.send_text('ping')
             return True
         except WebSocketDisconnect:
-            self.state.active = False
+            self._phone_gone()
         except RuntimeError as error:
-            self.state.active = False
+            self._phone_gone()
             logger.warning('Listen heartbeat send after close type=%s', type(error).__name__)
-        return False
+        return self.state.active
 
     async def _heartbeat(self) -> None:
         while self.state.active:
@@ -1206,6 +1213,8 @@ class ListenSessionRuntime:
         try:
             await self._run()
         finally:
+            if (early := getattr(self, 'early_packets', None)) is not None:
+                await early.close()
             # Also a session that ended before _teardown (prepare's 1013 refusal): the registry is process-wide.
             unregister_listen_session(self)
             current_listen_policy.reset(policy_token)

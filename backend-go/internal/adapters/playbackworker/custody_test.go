@@ -221,6 +221,32 @@ func TestMultiChannelPackDoesNotBlockProjection(t *testing.T) {
 	}
 }
 
+// A merge stores raw audio that files already cover under set-aside, never beside the packs this reader lists.
+func TestSetAsidePackDoesNotBlockProjection(t *testing.T) {
+	data := bytes.Repeat([]byte{3, 0}, 160)
+	projection := archiveObject{&gcs.Object{Bucket: "private", Name: "chunks/u/r/10.bin", Generation: 9, Size: uint64(len(data))}, data}
+	part := pb.Part{Recording: "r", File: doc{"chunk_timestamps": []any{10.0}}}
+	first, m, _ := packFixture(t, "private", false)
+	twin := *m.object
+	twin.Name = "audio-outbox/u/r/part/other.bin"
+	noRate, _, _ := packFixture(t, "private", false)
+	noRate.object.Metadata["gap_count"] = "0"
+	delete(noRate.object.Metadata, "sample_rate")
+	for name, rows := range map[string][]archiveObject{"two manifests": {first, m, {&twin, m.data}}, "no rate": {noRate}} {
+		if _, err := archive(t, append(rows, projection)...).PCM(t.Context(), "u", part); !errors.Is(err, errRetry) {
+			t.Errorf("%s: beside the listed packs: %v", name, err)
+		}
+		for _, row := range rows {
+			kind, rest, _ := strings.Cut(row.object.Name, "/u/r/")
+			row.object.Name = "audio-outbox/u/r/set-aside/" + kind + "/source/" + rest
+		}
+		got, err := archive(t, append(rows, projection)...).PCM(t.Context(), "u", part)
+		if err != nil || !bytes.Equal(got, data) {
+			t.Errorf("%s: got %d bytes from projection: %v", name, len(got), err)
+		}
+	}
+}
+
 func TestRegionalMultiChannelPackSkipped(t *testing.T) {
 	raw, _, r := packFixture(t, "regional", true)
 	raw.object.Metadata["source_layout"] = "multi-channel"

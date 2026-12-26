@@ -23,7 +23,6 @@ import 'package:omi/models/chat_evidence_reference.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/chat_content_block_list.dart';
 import 'package:omi/pages/chat/widgets/files_handler_widget.dart';
 import 'package:omi/pages/chat/widgets/typing_indicator.dart';
-import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -885,7 +884,6 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
 
     PlatformManager.instance.analytics.chatMessageConversationClicked(conversation);
     if (!context.mounted) return;
-    context.read<ConversationDetailProvider>().updateConversation(conversation.id, date);
     await routeToPage(context, ConversationDetailPage(conversation: conversation));
 
     if (SharedPreferencesUtil().modifiedConversationDetails?.id == conversation.id) {

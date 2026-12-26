@@ -18,7 +18,11 @@ vi.mock('../ocr/helperProcess', () => ({
 vi.mock('./ocrPersist', () => ({
   persistFrameOcr: (...args: unknown[]) => persistFrameOcr(...args)
 }))
-vi.mock('./paths', () => ({ rewindRoot: () => boundaryState.root }))
+vi.mock('./paths', async (original) => ({
+  ...(await original<object>()),
+  rewindRoot: () => boundaryState.root
+}))
+vi.mock('electron', () => ({ app: {} }))
 
 const boundaryState = vi.hoisted(() => ({
   root: '',
@@ -127,6 +131,7 @@ describe('startRewindOcr / stopRewindOcr — interval lifecycle', () => {
 })
 
 describe('Rewind OCR backfill boundary', () => {
+  const DAY = '2026-07-19'
   const tempPaths: string[] = []
 
   beforeEach(() => {
@@ -145,14 +150,14 @@ describe('Rewind OCR backfill boundary', () => {
     const temp = await mkdtemp(join(tmpdir(), 'omi-rewind-ocr-'))
     tempPaths.push(temp)
     const root = join(temp, 'rewind')
-    await mkdir(root)
+    await mkdir(join(root, DAY), { recursive: true })
     boundaryState.root = root
     return root
   }
 
   it('OCRs a valid persisted frame', async () => {
     const root = await frameRoot()
-    const frame = join(root, '1.jpg')
+    const frame = join(root, DAY, '1.jpg')
     await writeFile(frame, Buffer.from('jpeg'))
     boundaryState.frames = [{ id: 1, imagePath: frame, app: 'App', windowTitle: 'w' }]
     boundaryState.ocr.mockResolvedValue({ ok: true, fullText: 'text', lines: [] })
@@ -174,7 +179,7 @@ describe('Rewind OCR backfill boundary', () => {
 
   it('drops the result when the account changes during OCR', async () => {
     const root = await frameRoot()
-    const frame = join(root, '1.jpg')
+    const frame = join(root, DAY, '1.jpg')
     await writeFile(frame, Buffer.from('jpeg'))
     boundaryState.frames = [
       { id: 1, imagePath: frame, app: 'App', windowTitle: 'w' },
@@ -195,7 +200,7 @@ describe('Rewind OCR backfill boundary', () => {
 
   it('does not start OCR when the account changes while the file is read', async () => {
     const root = await frameRoot()
-    const frame = join(root, '1.jpg')
+    const frame = join(root, DAY, '1.jpg')
     await writeFile(frame, Buffer.from('jpeg'))
     boundaryState.frames = [{ id: 1, imagePath: frame, app: 'App', windowTitle: 'w' }]
     signalRewindOcrPending()

@@ -126,6 +126,8 @@ class _CaptureRow extends StatelessWidget {
       );
     }
     final title = copy.status;
+    final titleSaysAll =
+        state == CaptureDisplayState.resumePending || (state == CaptureDisplayState.paused && copy.detail == null);
 
     final canShowPreview = source != 'phone' &&
         snap.deviceType == DeviceType.omi &&
@@ -187,6 +189,8 @@ class _CaptureRow extends StatelessWidget {
 
     final Widget dot = switch (state) {
       CaptureDisplayState.reconnecting ||
+      CaptureDisplayState.pausePending ||
+      CaptureDisplayState.resumePending ||
       CaptureDisplayState.connecting =>
         const QuietSpinner(size: OmiSpinnerSize.small),
       // Only lost audio is a warning. Offline or not transcribing still records: the live dot.
@@ -203,7 +207,8 @@ class _CaptureRow extends StatelessWidget {
         key: const Key('home_live_row'),
         tile: HomeRowTile(outline: noAudio ? OmiColors.warning : null, child: dot),
         title: title,
-        subtitleWidget: subtitle(),
+        // The title already says all there is to say: no second line repeats it.
+        subtitleWidget: titleSaysAll ? null : subtitle(),
         semanticsLabel: listening ? null : [title, if (copy.detail != null) copy.detail].join(', '),
         semanticsHint: l10n.liveTranscript,
         // No chevron: no Home row carries one; the row itself is the tap target.
@@ -241,7 +246,7 @@ class _CallRow extends StatelessWidget {
       title: title,
       subtitle: parts.isEmpty ? null : parts.join(' · '),
       semanticsHint: l10n.openCall,
-      onTap: () => routeToPage(context, const ActiveCallPage()),
+      onTap: () => routeToPage(context, const ActiveCallPage(), fullWindow: true),
     );
   }
 }

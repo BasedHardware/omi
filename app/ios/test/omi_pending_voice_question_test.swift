@@ -9,6 +9,16 @@ struct OmiPendingVoiceQuestionTest {
         precondition(OmiPendingVoiceQuestion.isSingleTap(Data([1, 0, 0, 0, 9])))
         precondition(!OmiPendingVoiceQuestion.isSingleTap(Data([2, 0, 0, 0])))
         precondition(!OmiPendingVoiceQuestion.isSingleTap(Data([1, 0, 0])))
+        let singleTap = Data([1, 0, 0, 0])
+        let doubleTap = Data([2, 0, 0, 0, 9])
+        precondition(OmiPendingVoiceQuestion.isDoubleTap(doubleTap))
+        precondition(!OmiPendingVoiceQuestion.isDoubleTap(Data([2, 0, 0])))
+        precondition(!OmiPendingVoiceQuestion.isDoubleTap(Data([2, 1, 0, 0])))
+        for doubleTapAsks in [false, true] {
+            precondition(OmiPendingVoiceQuestion.isAskGesture(singleTap, doubleTapAsks: doubleTapAsks) == !doubleTapAsks)
+            precondition(OmiPendingVoiceQuestion.isAskGesture(doubleTap, doubleTapAsks: doubleTapAsks) == doubleTapAsks)
+            precondition(!OmiPendingVoiceQuestion.isAskGesture(Data([3, 0, 0, 0]), doubleTapAsks: doubleTapAsks))
+        }
 
         let started = Date(timeIntervalSince1970: 1_797_000_000.5)
         var question = OmiPendingVoiceQuestion(ownerUid: "owner", peripheralUuid: "PENDANT-1", startedAt: started)

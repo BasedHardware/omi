@@ -1,7 +1,16 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { openConversation, readConversationDetail } from '@/lib/conversationOpen';
+import {
+  isOpening,
+  openConversation,
+  readConversationDetail,
+} from '@/lib/conversationOpen';
+import {
+  ConversationChangeLog,
+  mergeChanges,
+  type ConversationChanges,
+} from '@/lib/conversationChanges';
 import { getConversation } from '@/lib/api';
 import type { Conversation } from '@/types/conversation';
 
@@ -15,7 +24,7 @@ interface UseConversationReturn {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
-  update: (conversation: Conversation) => void;
+  update: (id: string, changes: ConversationChanges) => void;
 }
 
 /**
@@ -27,6 +36,7 @@ export function useConversation(
 ): UseConversationReturn {
   const { enabled = true, userOpen = false } = options;
   const generation = useRef(0);
+  const changeLog = useRef(new ConversationChangeLog());
 
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,10 +57,12 @@ export function useConversation(
         setLoading(true);
         setError(null);
 
+        // A read that is joined may have started before any of the changes.
+        const changesBefore = isOpening(id) ? 0 : changeLog.current.size;
         const data = await (open ? openConversation(id) : readConversationDetail(id));
         if (request !== generation.current) return;
         if (data.id !== id) throw new Error('Unexpected conversation');
-        setConversation(data);
+        setConversation(changeLog.current.apply(data, changesBefore));
       } catch (err) {
         if (request !== generation.current) return;
         setError(
@@ -80,9 +92,10 @@ export function useConversation(
     let delay = 2000;
     const poll = async () => {
       try {
+        const changesBefore = changeLog.current.size;
         const next = await getConversation(id, 'poll');
         if (cancelled) return;
-        setConversation(next);
+        setConversation(changeLog.current.apply(next, changesBefore));
         if (next.tile_state !== 'writing') return;
       } catch {
         // Keep the readable transcript on transient failures.
@@ -101,9 +114,12 @@ export function useConversation(
     await fetchConversation(false);
   }, [fetchConversation]);
 
-  const update = useCallback((updated: Conversation) => {
+  const update = useCallback((changedId: string, changes: ConversationChanges) => {
+    changeLog.current.record(changedId, changes);
     // A previous panel can finish saving after the user opens another row.
-    setConversation((current) => (current?.id === updated.id ? updated : current));
+    setConversation((current) =>
+      current?.id === changedId ? mergeChanges(current, changes) : current,
+    );
   }, []);
 
   const active = enabled && !!id;

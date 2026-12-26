@@ -17,7 +17,7 @@ from unittest.mock import Mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
-from google.api_core.exceptions import Aborted
+from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument
 
 from database import _client as firestore_client
 from database import firestore_transaction_retry
@@ -72,6 +72,90 @@ def client(rows, monkeypatch):
     app.include_router(conversation_finalization.router)
     app.dependency_overrides[conversation_finalization.verify_listen_finalization_cloud_tasks_oidc] = lambda: 0
     return TestClient(app)
+
+
+@pytest.fixture
+def summary_claim(rows, world, monkeypatch):
+    source = world.add('c', 0, 10, updated_at=datetime.now(timezone.utc), structured={})
+    monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_args, **_kwargs: source)
+    store = Mock()
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: store)
+    update = store.collection.return_value.document.return_value.collection.return_value.document.return_value.update
+    process = Mock()
+    monkeypatch.setattr(callback, 'process_conversation', process)
+    return update, process, {'kind': 'enrichment', 'key': KEY, 'task_token': rows[0][KEY]['task_token']}
+
+
+def _size_rejection(path='users/u/conversations/c'):
+    return InvalidArgument(
+        f"Document 'projects/test/databases/(default)/documents/{path}' cannot be written because its size "
+        "(1,048,622 bytes) exceeds the maximum allowed size of 1,048,576 bytes."
+    )
+
+
+def test_oversized_summary_claim(rows, client, summary_claim, caplog):
+    from utils.workers.consumer import CONSUMER_RESULTS_TOTAL
+
+    update, process, payload = summary_claim
+    update.side_effect = _size_rejection()
+    reason = 'summary_claim_too_large'
+    count = CONSUMER_RESULTS_TOTAL.labels(consumer_module.EnrichmentConsumer.kind.value, 'discarded', reason)._value
+    before = count.get()
+    state_rows, tasks = rows
+    wakes = len(tasks)
+    response = client.post('/v2/enrichment/run', json=payload)
+    assert response.status_code == 200
+    assert response.json() == {'status': 'discarded', 'reason': reason}
+    row = state_rows[KEY]
+    assert row['dormant'] and row['held_reason'] == reason
+    assert row['due_at'] is None and row['task_due_at'] is None and not row['lease_until']
+    assert not row.get('summary_seen') and not row.get('summary_seen_by')
+    assert client.post('/v2/enrichment/run', json=payload).json()['status'] == 'stale'
+    update.assert_called_once()
+    process.assert_not_called()
+    assert len(tasks) == wakes and count.get() == before + 1
+    assert 'projects/test' not in caplog.text and '1,048,622' not in caplog.text
+
+    reprocess.mark('u', 'c', 'en', now=10_500.0)
+    assert not state_rows[KEY]['dormant'] and not state_rows[KEY].get('held_reason')
+    assert tasks[-1]['task_token'] != payload['task_token']
+    update.side_effect = None
+    process.return_value = SimpleNamespace(discarded=False, structured=SUMMARY.structured)
+    repaired = client.post('/v2/enrichment/run', json={**payload, 'task_token': tasks[-1]['task_token']})
+    assert repaired.json() == {'status': 'done', 'reason': 'processed'}
+    assert update.call_count == 2 and count.get() == before + 1
+    process.assert_called_once()
+    assert state_rows[KEY]['summary_seen']
+
+
+def test_stale_summary_claim(rows, client, summary_claim):
+    update, process, payload = summary_claim
+    update.side_effect = FailedPrecondition('stale snapshot')
+    response = client.post('/v2/enrichment/run', json=payload)
+    assert response.json() == {'status': 'discarded', 'reason': 'superseded'}
+    assert KEY not in rows[0]
+    process.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'error', [InvalidArgument('invalid field'), _size_rejection('users/u/conversations/c/parts/p')]
+)
+def test_unrelated_summary_claim_error(rows, client, summary_claim, error):
+    update, process, payload = summary_claim
+    update.side_effect = error
+    with pytest.raises(InvalidArgument):
+        client.post('/v2/enrichment/run', json=payload)
+    assert rows[0][KEY]['lease_until'] > 0
+    process.assert_not_called()
+
+
+def test_transient_summary_claim(rows, client, summary_claim):
+    update, process, payload = summary_claim
+    update.side_effect = Aborted('contention')
+    response = client.post('/v2/enrichment/run', json=payload)
+    assert response.status_code == 409 and response.json()['status'] == 'retry'
+    assert rows[0][KEY]['task_token'] == payload['task_token'] and not rows[0][KEY]['lease_until']
+    process.assert_not_called()
 
 
 def test_processed_delivery_retires_the_row(rows):

@@ -7,7 +7,8 @@ actor ConversationFinalizationService {
   private let maxLocalFallbackRetries = 3
   private var apiClient = APIClient.shared
   private var meetingCompletionNotificationTask: Task<Void, Never>?
-  private var pendingMeetingCompletionConversationIDs = Set<String>()
+  /// Completed meetings to announce, each with the session it was finished under.
+  private var pendingMeetingCompletions: [(conversationID: String, session: RuntimeOwnerAuthorizationSnapshot?)] = []
   private var pendingFinalizationProjectionPolls = Set<String>()
   private var pendingScreenEvidenceRetries = Set<String>()
   private var localProjectionHooks: LocalProjectionTestHooks?
@@ -17,6 +18,7 @@ actor ConversationFinalizationService {
   private var screenEvidencePass = MeetingScreenEvidencePass.production
   private var meetingContextSyncForTesting: (@Sendable (DateInterval) async -> Void)?
   private var isDeferredForOffline = false
+  private var recentRecoveryUploads: [Date] = []
 
   private static let systemNetworkReachability: @Sendable () async -> Bool = {
     await MainActor.run { NetworkReachability.shared.isOnline }
@@ -30,6 +32,7 @@ actor ConversationFinalizationService {
 
   func setAPIClientForTesting(_ client: APIClient?) {
     apiClient = client ?? APIClient.shared
+    recentRecoveryUploads = []
   }
 
   func setLocalProjectionHooksForTesting(_ hooks: LocalProjectionTestHooks?) {
@@ -54,10 +57,36 @@ actor ConversationFinalizationService {
     meetingContextSyncForTesting = sync
   }
 
+  /// Finalization reads rows by per-account id and sends them over many awaits,
+  /// so one attempt is bound to one account and one signed-in session for its
+  /// whole length. With nobody signed in, or another account's database open,
+  /// the row waits for its own account.
+  private func withSignedInOwner(_ operation: () async -> Void) async {
+    guard let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot(),
+      authorization.ownerID == RecordingOwnerScope.binding
+    else {
+      log("ConversationFinalization: Deferred until the open account is signed in")
+      return
+    }
+    await RecordingOwnerScope.$authorization.withValue(authorization) {
+      await RecordingOwnerScope.$ownerID.withValue(authorization.ownerID) {
+        await operation()
+      }
+    }
+  }
+
   func finalizeSession(
     id sessionId: Int64,
     reason: TranscriptionFinalizationReason,
     allowCloudForceProcess: Bool = false
+  ) async {
+    await withSignedInOwner {
+      await loadAndFinalizeSession(id: sessionId, reason: reason, allowCloudForceProcess: allowCloudForceProcess)
+    }
+  }
+
+  private func loadAndFinalizeSession(
+    id sessionId: Int64, reason: TranscriptionFinalizationReason, allowCloudForceProcess: Bool
   ) async {
     do {
       guard let session = try await TranscriptionStorage.shared.getSession(id: sessionId) else {
@@ -70,13 +99,14 @@ actor ConversationFinalizationService {
   }
 
   func recoverPendingFinalizations() async {
+    await withSignedInOwner { await finalizePendingSessions() }
+  }
+
+  private func finalizePendingSessions() async {
     do {
       let sessions = try await TranscriptionStorage.shared.getSessionsNeedingFinalization(maxRetries: maxRetries)
       let exhaustedLocalFallbackSessions = try await TranscriptionStorage.shared
-        .getExhaustedCloudSessionsWithLocalSegments(
-          maxRetries: maxRetries,
-          maxLocalFallbackRetries: maxLocalFallbackRetries
-        )
+        .getExhaustedCloudSessionsWithLocalSegments(maxRetries: maxRetries)
       let sessionsById = Dictionary(
         grouping: sessions + exhaustedLocalFallbackSessions,
         by: { $0.id ?? -1 }
@@ -101,9 +131,20 @@ actor ConversationFinalizationService {
       )
       let exhaustedLocalFallbackIds = Set(exhaustedLocalFallbackSessions.compactMap(\.id))
       let recoveryTime = clock()
-      for session in sessionsById
-      where Self.isDueForRecovery(session, now: recoveryTime, maxRetries: maxRetries) {
-        if let sessionId = session.id, exhaustedLocalFallbackIds.contains(sessionId) {
+      var heldBack = 0
+      for session in sessionsById.sorted(by: Self.recoversBefore)
+      where Self.isDueForRecovery(
+        session, now: recoveryTime, maxRetries: maxRetries, maxLocalFallbackRetries: maxLocalFallbackRetries)
+      {
+        guard RecordingOwnerScope.isAuthorized else { return }
+        let isExhausted = session.id.map(exhaustedLocalFallbackIds.contains) ?? false
+        if isExhausted || session.effectiveFinalizationStrategy == .localSegments {
+          guard claimRecoveryUpload() else {
+            heldBack += 1
+            continue
+          }
+        }
+        if isExhausted {
           await finalizeExhaustedCloudSessionFromLocalSegments(session)
           continue
         }
@@ -113,19 +154,44 @@ actor ConversationFinalizationService {
           allowCloudForceProcess: session.backendId?.isEmpty == false
         )
       }
+      if heldBack > 0 {
+        log("ConversationFinalization: Hourly upload allowance used; \(heldBack) recordings wait their turn")
+      }
     } catch {
       logError("ConversationFinalization: Recovery failed", error: error)
     }
   }
 
   /// Unfinished work is always due. Failed sessions wait out their backoff, except exhausted cloud
-  /// sessions, which get their bounded local-fallback attempts on the next tick.
-  static func isDueForRecovery(_ session: TranscriptionSessionRecord, now: Date, maxRetries: Int) -> Bool {
+  /// sessions, whose first local-fallback attempts run on the next tick. After those they keep the
+  /// same capped backoff for good: the saved text may be the only copy.
+  static func isDueForRecovery(
+    _ session: TranscriptionSessionRecord, now: Date, maxRetries: Int, maxLocalFallbackRetries: Int = 3
+  ) -> Bool {
     guard session.status == .failed else { return true }
-    if session.isReadyForRetry(now: now) {
+    if now.timeIntervalSince(session.updatedAt) >= session.retryBackoffSeconds {
       return true
     }
-    return session.effectiveFinalizationStrategy == .cloudReconcile && session.retryCount >= maxRetries
+    return session.effectiveFinalizationStrategy == .cloudReconcile
+      && (maxRetries..<(maxRetries + maxLocalFallbackRetries)).contains(session.retryCount)
+  }
+
+  /// Recordings never tried go first, oldest first; then the ones that have waited longest since
+  /// their last attempt. A few that keep failing cannot hold back the rest.
+  static func recoversBefore(_ lhs: TranscriptionSessionRecord, _ rhs: TranscriptionSessionRecord) -> Bool {
+    let lhsTried = lhs.status == .failed
+    let rhsTried = rhs.status == .failed
+    guard lhsTried == rhsTried else { return !lhsTried }
+    return lhsTried ? lhs.updatedAt < rhs.updatedAt : lhs.createdAt < rhs.createdAt
+  }
+
+  /// Spend one of this hour's recovery uploads, or report that none is left.
+  private func claimRecoveryUpload() -> Bool {
+    let now = clock()
+    recentRecoveryUploads.removeAll { now.timeIntervalSince($0) >= 60 * 60 }
+    guard recentRecoveryUploads.count < FinalizationRetryPolicy.maxRecoveryUploadsPerHour else { return false }
+    recentRecoveryUploads.append(now)
+    return true
   }
 
   private func finalizeExhaustedCloudSessionFromLocalSegments(_ session: TranscriptionSessionRecord) async {
@@ -141,6 +207,7 @@ actor ConversationFinalizationService {
       guard let latestSession = try await TranscriptionStorage.shared.getSession(id: sessionId) else {
         throw TranscriptionStorageError.sessionNotFound
       }
+      if try await completeFromServerCopy(session: latestSession) { return }
       // This recovery path bypasses `finalizeSession`, so the identity upload that must precede the
       // notes (and the OCR flush inside `uploadLocalSegments`) runs here.
       await storeMeetingContextIfEnabled(for: latestSession)
@@ -159,6 +226,31 @@ actor ConversationFinalizationService {
     } catch {
       await markRetryableFailure(sessionId: sessionId, error: error)
     }
+  }
+
+  /// The cloud recording may have reached the server under its own id, where `/from-segments` cannot
+  /// match it and would store the conversation twice. Only a definite "not here" allows the upload;
+  /// an outage throws, and the next attempt asks again.
+  private func completeFromServerCopy(session: TranscriptionSessionRecord) async throws -> Bool {
+    let serverIds = [session.clientConversationId, session.backendId].compactMap { $0 }.filter { !$0.isEmpty }
+    guard let serverId = serverIds.first else { return false }
+    let status: ConversationStatus
+    do {
+      status = try await apiClient.getConversation(id: serverId).status
+    } catch  where FinalizationFailureClass.classify(error) == .permanent {
+      return false
+    }
+    guard
+      try await completeCloudConversation(
+        id: serverId,
+        session: session,
+        allowForceProcess: status == .inProgress,
+        allowBackendIdOverride: true
+      )
+    else {
+      throw TranscriptionStorageError.invalidState("Server copy is not finished")
+    }
+    return true
   }
 
   private func finalizeSession(
@@ -383,8 +475,11 @@ actor ConversationFinalizationService {
     )
   }
 
-  private func makeProductionSummarizer() async -> ConversationChunkSummarizer? {
-    guard let queue = await RewindDatabase.shared.getDatabaseQueue() else { return nil }
+  func makeProductionSummarizer() async -> ConversationChunkSummarizer? {
+    // Resolve the pool within the recording's scope; it closes with that account.
+    guard let queue = await RewindDatabase.shared.getDatabaseQueue(),
+      RecordingOwnerScope.isCurrent, RecordingOwnerScope.isAuthorized
+    else { return nil }
     return ConversationChunkSummarizer(
       runtime: LocalInferenceRuntime.makeDefault(),
       store: GRDBLocalProjectionStore(queue: queue)
@@ -483,6 +578,8 @@ actor ConversationFinalizationService {
         if status.status == "dead_letter" { return false }
       } catch APIError.httpError(statusCode: 404, detail: _) {
         return true
+      } catch is CancellationError {
+        return false  // The session this conversation was finished under has ended.
       } catch {
         continue
       }
@@ -775,8 +872,9 @@ actor ConversationFinalizationService {
         // only runs when the final attempt returns cleanly with no match; when it fails by *throwing*
         // (backend/network error), we land here instead and would abandon the session, dropping any
         // recorded audio/transcript we still hold locally (#9083). Try to finalize from saved local
-        // segments first so the recording is not lost.
-        if let session {
+        // segments first so the recording is not lost. Later attempts already come from that
+        // fallback, so they only wait for the next one.
+        if let session, session.retryCount < maxRetries {
           do {
             let outcome = try await resolveExhaustedCloudReconciliation(session: session, sessionId: sessionId)
             if outcome.handled {
@@ -790,6 +888,8 @@ actor ConversationFinalizationService {
               )
               return
             }
+          } catch is CancellationError {
+            return
           } catch {
             logError(
               "ConversationFinalization: Local fallback for exhausted session \(sessionId) failed",
@@ -797,25 +897,27 @@ actor ConversationFinalizationService {
             )
           }
         }
-        let segmentCount = try? await TranscriptionStorage.shared.getSegmentCount(sessionId: sessionId)
-        let diagnostics = ReconciliationFailureDiagnostics(
-          session: session,
-          segmentCount: segmentCount,
-          retryCount: retryCount,
-          maxRetries: maxRetries,
-          maxLocalFallbackRetries: maxLocalFallbackRetries
-        )
-        await AnalyticsManager.shared.conversationReconciliationFailed(
-          error: "session_reconciliation_failed",
-          reason: "cloud_reconcile_exhausted",
-          source: session?.source,
-          stage: session?.finalizationStrategy?.rawValue,
-          retryCount: retryCount,
-          hasBackendId: session?.backendId?.isEmpty == false,
-          hasClientConversationId: session?.clientConversationId?.isEmpty == false,
-          segmentCount: segmentCount,
-          diagnostics: diagnostics
-        )
+        if retryCount <= maxRetries + maxLocalFallbackRetries {
+          let segmentCount = try? await TranscriptionStorage.shared.getSegmentCount(sessionId: sessionId)
+          let diagnostics = ReconciliationFailureDiagnostics(
+            session: session,
+            segmentCount: segmentCount,
+            retryCount: retryCount,
+            maxRetries: maxRetries,
+            maxLocalFallbackRetries: maxLocalFallbackRetries
+          )
+          await AnalyticsManager.shared.conversationReconciliationFailed(
+            error: "session_reconciliation_failed",
+            reason: "cloud_reconcile_exhausted",
+            source: session?.source,
+            stage: session?.finalizationStrategy?.rawValue,
+            retryCount: retryCount,
+            hasBackendId: session?.backendId?.isEmpty == false,
+            hasClientConversationId: session?.clientConversationId?.isEmpty == false,
+            segmentCount: segmentCount,
+            diagnostics: diagnostics
+          )
+        }
       }
       try await TranscriptionStorage.shared.incrementRetryCount(id: sessionId)
       try await TranscriptionStorage.shared.markSessionFailed(id: sessionId, error: message)
@@ -951,6 +1053,8 @@ actor ConversationFinalizationService {
         // Old inline finalization has no authoritative treatment result. Fail
         // closed so a short meeting cannot bypass the backend policy.
         return false
+      } catch is CancellationError {
+        return false  // The session this conversation was finished under has ended.
       } catch {
         // Transient status-read failures should not make a completed meeting
         // permanently silent; continue through the bounded retry window.
@@ -986,6 +1090,8 @@ actor ConversationFinalizationService {
           if status?.status == "dead_letter" { return }
         } catch APIError.httpError(statusCode: 404, detail: _) {
           return
+        } catch is CancellationError {
+          return  // The session this conversation was finished under has ended.
         } catch {
           continue
         }
@@ -1010,8 +1116,8 @@ actor ConversationFinalizationService {
   /// Coalesce recovery completions arriving in one burst into one Chat wake.
   /// The materializer fetches all ready receipts, so one notification is enough
   /// and avoids bypassing its foreground debounce once per stale session.
-  private func scheduleMeetingCompletionNotification(conversationID: String) {
-    pendingMeetingCompletionConversationIDs.insert(conversationID)
+  func scheduleMeetingCompletionNotification(conversationID: String) {
+    pendingMeetingCompletions.append((conversationID, RecordingOwnerScope.authorization))
     guard meetingCompletionNotificationTask == nil else { return }
     meetingCompletionNotificationTask = Task { [weak self] in
       try? await Task.sleep(nanoseconds: 250_000_000)
@@ -1021,15 +1127,14 @@ actor ConversationFinalizationService {
   }
 
   private func flushMeetingCompletionNotifications() {
-    guard !pendingMeetingCompletionConversationIDs.isEmpty else {
-      meetingCompletionNotificationTask = nil
-      return
-    }
-    let conversationIDs = Array(pendingMeetingCompletionConversationIDs).sorted()
-    pendingMeetingCompletionConversationIDs.removeAll()
+    let completions = pendingMeetingCompletions
+    pendingMeetingCompletions.removeAll()
     meetingCompletionNotificationTask = nil
-    let notification = MeetingCompletionNotification(conversationIDs: conversationIDs)
     Task { @MainActor in
+      let current = completions.filter { $0.session.map { RuntimeOwnerIdentity.isAuthorizationCurrent($0) } ?? true }
+      guard !current.isEmpty else { return }
+      let notification = MeetingCompletionNotification(
+        conversationIDs: Set(current.map(\.conversationID)).sorted())
       NotificationCenter.default.post(
         name: .desktopMeetingConversationDidComplete,
         object: notification

@@ -161,6 +161,7 @@ func (s sessionGPU) executeVendor(serving, ctx, call context.Context, held sessi
 		if ok, checkErr := s.replyAllowed(ctx, a, held, transcript); !ok {
 			return checkErr
 		}
+		s.language.reply(c.Route, m.Language, transcript.Utterances)
 		return s.finishVendor(ctx, a, held, transcript, speechSeconds, spans)
 	})
 }

@@ -199,7 +199,7 @@ func (b *batch) configureProxies(cfg *apix.Config, opt options) error {
 	if err := configureMCPProxy(cfg, opt, b.metrics, transport); err != nil {
 		return err
 	}
-	return configureDetailProxy(cfg, opt, b.primary, b.metrics, transport)
+	return configureDetailProxy(cfg, opt, b.primary, transport)
 }
 
 // quietSuccess drops successful request lines (SCA-3664). Counts and latency

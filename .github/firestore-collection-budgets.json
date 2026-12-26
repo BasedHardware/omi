@@ -35,6 +35,17 @@
   },
   "budgets": [
     {
+      "collection": "marketplace_drafts",
+      "owner": "Marketplace",
+      "unit": "one queue refresh or one draft write",
+      "reads_per_unit_budget": 1000,
+      "reads_per_day_budget": 100000,
+      "basis": "planning-bound",
+      "source": "SCA-10451. Plan for 100 refreshes of up to 1000 queued submissions each per day. Each result also needs a parent read. Writes read at most one draft per attempt. Check volume before rollout.",
+      "retention": "Until promotion, reversion or application deletion.",
+      "reviewed": "2026-12-22"
+    },
+    {
       "collection": "affiliate_payout_claims",
       "owner": "Omi Admin / Finance",
       "unit": "one payout queue refresh or one transfer submission",
@@ -167,12 +178,12 @@
     {
       "collection": "conversation_batch_purge_jobs",
       "owner": "Goal: Margin (SCA-3508 delayed erasure)",
-      "unit": "delayed conversation backlog observation",
-      "reads_per_unit_budget": 11,
-      "reads_per_day_budget": 15840,
+      "unit": "reconciler pass, one a minute, over the delayed erasure queue with the runs it starts",
+      "reads_per_unit_budget": 7000,
+      "reads_per_day_budget": 5000000,
       "basis": "planning-bound",
-      "source": "One capped aggregation over up to 10,001 delayed schedule entries each minute, excluding the existing immediate-purge query. Delayed dispatch adds up to four point snapshots per minute only when explicitly enabled. Budget the additional owner-wide scans and dispatch before enabling execution.",
-      "reviewed": "2026-11-26"
+      "source": "Read path in database/delayed_purge_queue.py, and owner_rows in conversation_batch_purge_jobs.py. Backlog count for the metric: one uncapped aggregation, 1 read for each 1,000 entries, 36 at 35,000. A pass with more than 2,000 due jobs (2026-12-25: 34,984 due, 2,245 people) reads a count of 36, about 30 rows of runs in progress, 1 for the oldest, and pages of 300 oldest deletes. Usually that is one page, or five while the 1,271 jobs of people under a hold sit in front. The most is 2 x 2,100 rows. Each start reads the rows of its owner twice, to choose and to batch: 15.6 jobs on average, 663 at most, capped at 2,000. Each run adds about 4 for its claim, start and end, 1 for each job in its batch and 1 at its end. Slow setting, 2 starts a pass: about 1,600 + 2 x 70 = 1,740, 2.5M a day. Full setting, 6 starts: about 2,020, 2.9M a day. The budget per pass covers the longest scan and a few heavy owners; the budget a day is about 1.7 times the full setting. Once the backlog is gone, which takes about a day, a pass reads the rows that are due, mostly those of people under a hold: 1,271 rows, 1.8M a day while the holds stand. Erasing the batch rows themselves is budgeted with their collections.",
+      "reviewed": "2026-12-25"
     },
     {
       "collection": "conversation_erasure_jobs",
@@ -381,9 +392,59 @@
       "source": "Code bound for utils/batch_pipeline/go_usage.publish_owner: the start document and at most two month cursors, read once outside and once inside the transaction, plus one retry. The daily budget allows 200,000 deliveries. Point reads only, no queries.",
       "retention": "One small document per owner per month plus one start document; erased with the owner.",
       "reviewed": "2026-12-22"
+    },
+    {
+      "collection": "conversation_search_index_jobs",
+      "owner": "Goal: Churn / SCA-10957",
+      "unit": "one retry attempt for one conversation",
+      "reads_per_unit_budget": 8,
+      "reads_per_day_budget": 500000,
+      "basis": "planning-bound",
+      "source": "Code bound for utils/conversations/search_index_retry.py. One attempt: one row from the due query and at most four point reads (account and conversation, again after an upsert); the rest of the per-unit budget covers a repeated attempt. The fleet runs one tick per 55 s of at most 25 rows, so at most 1,571 ticks and 39,275 attempts a day: 196,375 reads. The queue-age sample adds one query per 5 minutes that reads at most 1,000 rows: 288,000 reads a day only while 1,000 rows are pending. An empty queue costs about 1,900 reads a day.",
+      "retention": "The worker deletes a row when the index confirms it. A row that keeps failing is retried hourly and reported by omi_queue_oldest_ready_age_seconds. Account deletion erases rows by uid. No TTL.",
+      "reviewed": "2026-12-24"
     }
   ],
   "dynamic": [
+    {
+      "site": "backend/database/archive_links.py",
+      "expression": "collection_name('sync_archive_links')",
+      "collection_pattern": "sync_archive_links*",
+      "owner": "Goal: Pipeline",
+      "unit": "one receipt transaction attempt",
+      "reads_per_unit_budget": 3,
+      "reads_per_day_budget": 750000,
+      "basis": "planning-bound",
+      "source": "Plan for 250000 receipt attempts per day. One pending lookup per member, plus a settlement reread and optional prior receipt. Due pages are counted separately.",
+      "retention": "Settled work is removed. Unresolved and outstanding receipts stay until resolved or erased with the owner.",
+      "reviewed": "2026-12-25"
+    },
+    {
+      "site": "backend/database/archive_links.py",
+      "expression": "f'batch_pipeline_{current_stage()}_intakes'",
+      "collection_pattern": "batch_pipeline_*_intakes",
+      "owner": "Goal: Pipeline",
+      "unit": "one cached result check",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 250000,
+      "basis": "planning-bound",
+      "source": "Allow one intake point read per cached result missing an explicit cut marker, with 250000 attempts per day including retries.",
+      "retention": "Read-only lookup of an existing intake. Its expiry is unchanged.",
+      "reviewed": "2026-12-25"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/archive_followup.py",
+      "expression": "links.collection(client=db)",
+      "collection_pattern": "sync_archive_links*",
+      "owner": "Goal: Pipeline",
+      "unit": "one active sweep",
+      "reads_per_unit_budget": 64,
+      "reads_per_day_budget": 860000,
+      "basis": "planning-bound",
+      "source": "Plan for 12500 full pages of 64 rows per day plus 60000 reads for idle polls and reports. One leader polls every two seconds when idle and reports every ten minutes. Count rereads and retained receipts within the page budget.",
+      "retention": "Due work and counts use the same owner-scoped receipts. Delivery retires completed work and account removal clears outstanding receipts.",
+      "reviewed": "2026-12-25"
+    },
     {
       "site": "backend/database/stuck_people.py",
       "expression": "COLLECTIONS['jobs'][0]",

@@ -100,6 +100,11 @@ class FakeRedis:
         for key, value in mapping.items():
             self.store[key] = _b(value)
 
+    def delete(self, *keys):
+        self._call('delete')
+        for key in keys:
+            self.store.pop(key, None)
+
     def smembers(self, key):
         self._call('smembers')
         return set(self.store.get(key) or set())
@@ -243,11 +248,12 @@ class FakeDocRef:
 
 class FakeCollection:
     def __init__(self, firestore, name):
-        assert name == db.CREDENTIAL_COLLECTION
+        assert name in (db.CREDENTIAL_COLLECTION, db.DELETION_COLLECTION)
         self.firestore = firestore
+        self.prefix = 'deletion/' if name == db.DELETION_COLLECTION else ''
 
     def document(self, uid):
-        return FakeDocRef(self.firestore, uid)
+        return FakeDocRef(self.firestore, self.prefix + uid)
 
     def stream(self):
         return [FakeSnapshot(uid, data) for uid, (_, data) in sorted(self.firestore.docs.items())]
@@ -665,6 +671,79 @@ class DualZapierConnectionTests(StoreTestCase):
         self.assertTrue(db.store_zapier_connection(UID, 'enabled', 'slot-1', current))
         self.assertEqual(db.get_zapier_connection(UID), (b'enabled', b'slot-1'))
         self.assertEqual(self.fs.data(UID)['multion_user_id'], 'legacy')
+
+
+class AccountDeletionTests(StoreTestCase):
+    """An account in deletion gets no new credential, in Firestore or in the Redis mirror."""
+
+    WRITES = (
+        lambda: db.store_notion_crm_api_key(UID, 'key'),
+        lambda: db.store_multion_user_id(UID, 'multion'),
+        lambda: db.store_zapier_connection(UID, 'enabled', 'slot', (None, None)),
+        lambda: db.store_zapier_subscribes(UID, HOOK_A),
+    )
+
+    def mark(self, status):
+        self.fs.put('deletion/' + UID, {'wipe_status': status})
+
+    def wipe(self):
+        """The backend's order: claim the marker, clear Redis, then the document."""
+        self.mark('running')
+        self.redis.store.clear()
+        self.fs.docs.pop(UID, None)
+
+    def test_a_new_credential_is_refused_from_the_request_on(self):
+        for mode in ('dual', 'firestore'):
+            self.use_mode(mode)
+            for status in ('pending_deletion', 'running', 'completed', None):
+                self.mark(status)
+                for write in self.WRITES:
+                    with self.subTest(mode=mode, status=status), self.assertRaises(db.CredentialStoreUnavailable):
+                        write()
+                self.assertIsNone(self.fs.data(UID))
+                self.assertEqual(self.redis.store, {})
+            db.store_notion_crm_api_key('user-2', 'other')
+            self.assertEqual(db.get_notion_crm_api_key('user-2'), 'other', 'another account is unaffected')
+            self.fs.docs.clear()
+            self.redis.store.clear()
+
+    def test_a_cancelled_deletion_keeps_every_connection_and_connects_again(self):
+        self.seed_redis()
+        db.get_zapier_user_status(UID)
+        self.mark('pending_deletion')
+        db.remove_zapier_subscribes(UID, HOOK_A)
+        self.assertEqual(db.get_notion_crm_api_key(UID), 'notion-key')
+        self.mark('cancelled')
+        self.assertEqual(db.get_zapier_connection(UID), (b'enabled', b'slot-1'))
+        self.assertEqual(db.get_zapier_subscribes(UID), {HOOK_B})
+        db.store_notion_crm_api_key(UID, 'again')
+        self.assertEqual(db.get_notion_crm_api_key(UID), 'again')
+
+    def test_a_read_after_the_erasure_adopts_nothing_back(self):
+        self.mark('completed')
+        self.seed_redis()  # an old revision wrote Redis late
+        self.assertIsNone(db.get_notion_crm_api_key(UID))
+        self.assertIsNone(self.fs.data(UID))
+
+    def test_a_wipe_between_the_commit_and_the_mirror_leaves_no_copy(self):
+        self.redis.before_script.append(self.wipe)
+        with self.assertRaises(db.CredentialStoreUnavailable):
+            db.store_notion_crm_api_key(UID, 'key')
+        self.assertEqual(self.redis.store, {})
+        self.assertIsNone(self.fs.data(UID))
+
+    def test_a_wipe_during_the_transaction_wins(self):
+        self.fs.before_commit.append(self.wipe)
+        with self.assertRaises(db.CredentialStoreUnavailable):
+            db.store_notion_crm_api_key(UID, 'key')
+        self.assertIsNone(self.fs.data(UID))
+        self.assertEqual(self.redis.store, {})
+
+    def test_an_unreadable_deletion_state_stores_nothing(self):
+        self.fs.fail_reads = True
+        with self.assertRaises(db.CredentialStoreUnavailable):
+            db.store_notion_crm_api_key(UID, 'key')
+        self.assertEqual((self.fs.docs, self.redis.store), ({}, {}))
 
 
 class FirestoreModeTests(StoreTestCase):

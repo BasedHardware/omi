@@ -60,7 +60,7 @@ func (r *DeletionReader) Deleted(ctx context.Context, live Live, groups []Deleti
 			binding := groups[i]
 			gone, targets, e := binding.checkDocuments(group, docs, hop > 0)
 			if !gone && e == nil && len(targets) == 0 {
-				gone, e = binding.covered()
+				gone, e = r.settle(ctx, live.Tenant(), &binding, docs)
 			}
 			switch {
 			case gone:
@@ -77,6 +77,60 @@ func (r *DeletionReader) Deleted(ctx context.Context, live Live, groups []Deleti
 		groups = next
 	}
 	return pending == nil, pending
+}
+
+// settle decides a binding at the end of its merge chain.
+func (r *DeletionReader) settle(ctx context.Context, uid string, b *DeletionBinding, docs map[string]*pb.Document) (bool, error) {
+	gone, err := b.covered()
+	if gone || err != nil || !b.Send {
+		return gone, err
+	}
+	return false, r.sendBlocked(ctx, uid, b, docs)
+}
+
+// sendBlocked finds speech of a deleted card that is not cut from its recording yet.
+// The recording's block shows it. A recording at its size limit has no room for a
+// block and older deletes wrote none, so a mark on the claiming card counts too.
+// The erasure or a merge settles this soon, so this check only ever makes the chunk wait.
+func (r *DeletionReader) sendBlocked(ctx context.Context, uid string, b *DeletionBinding, docs map[string]*pb.Document) error {
+	deleted, err := b.near(b.blocks)
+	claims, e := b.near(b.claims)
+	if err != nil || e != nil {
+		return ErrSpanUnknown
+	}
+	marks := make([]string, len(claims))
+	missing := map[string]bool{}
+	for i, claim := range claims {
+		ref, err := Doc("users", uid, "deleted_conversations", claim.card)
+		if err != nil {
+			return err
+		}
+		marks[i] = r.database + "/documents/" + ref.path
+		if _, ok := docs[marks[i]]; !ok {
+			missing[marks[i]] = true
+		}
+	}
+	if len(missing) > 0 {
+		if err := r.read(ctx, slices.Collect(maps.Keys(missing)), docs); err != nil {
+			return err
+		}
+	}
+	var live []ownedInterval
+	for i, claim := range claims {
+		mark, ok := docs[marks[i]]
+		switch {
+		case !ok:
+			return io.ErrUnexpectedEOF
+		case mark != nil:
+			deleted = append(deleted, claim)
+		default:
+			live = append(live, claim)
+		}
+	}
+	if b.blocked(deleted, live) {
+		return ErrSendBlocked
+	}
+	return nil
 }
 
 func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []DeletionBinding, docs map[string]*pb.Document) ([][]string, error) {
@@ -103,7 +157,7 @@ func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []
 
 func (r *DeletionReader) read(ctx context.Context, paths []string, docs map[string]*pb.Document) error {
 	stream, err := r.client.BatchGetDocuments(ctx, &pb.BatchGetDocumentsRequest{
-		Database: r.database, Documents: paths, Mask: &pb.DocumentMask{FieldPaths: []string{"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans"}},
+		Database: r.database, Documents: paths, Mask: &pb.DocumentMask{FieldPaths: []string{"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims"}},
 	})
 	if err != nil {
 		return classify(err)
@@ -182,8 +236,10 @@ func deletionPaths(uid string, ids []string) ([]string, error) {
 }
 
 func (b *DeletionBinding) checkCard(fields map[string]*pb.Value) (bool, string, error) {
-	if spans := fields["deleted_spans"]; spans != nil {
-		b.spans = append(b.spans, spans)
+	for name, rows := range map[string]*[]*pb.Value{"deleted_spans": &b.spans, "send_blocked_spans": &b.blocks, "claims": &b.claims} {
+		if value := fields[name]; value != nil {
+			*rows = append(*rows, value)
+		}
 	}
 	for _, name := range []string{"deleted", "v3_audio_purge_pending", "v3_audio_erased"} {
 		if v := fields[name]; v != nil {
