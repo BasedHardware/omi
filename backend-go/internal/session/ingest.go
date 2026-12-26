@@ -254,7 +254,7 @@ func (s Intake) restage(ctx context.Context, a queue.Admitting, chunk *Chunk, of
 		return err
 	}
 	if replace {
-		if offered.Object, err = s.Objects.Restage(ctx, a, chunk.Key, chunk.Object, audio); err == nil {
+		if offered.Object, offered.HeldCopy, err = s.Objects.Restage(ctx, a, chunk.Key, chunk.Object, audio); err == nil {
 			err = store.Replaced(ctx, a, chunk.Key, chunk.Object, offered.Object)
 		}
 	} else {

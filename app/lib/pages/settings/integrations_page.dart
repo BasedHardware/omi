@@ -566,7 +566,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
                     ),
                   ]),
                   const SizedBox(height: OmiSpacing.md),
-                  _buildAppTile(IntegrationApp.appleHealth, isLoading),
+                  if (defaultTargetPlatform == TargetPlatform.iOS) _buildAppTile(IntegrationApp.appleHealth, isLoading),
                   if (!_isMobile || googleCalendarConnected) _buildAppTile(IntegrationApp.googleCalendar, isLoading),
                   if (!_isMobile || _mobileGmailOAuthEnabled) _buildAppTile(IntegrationApp.gmail, isLoading),
                   Padding(
