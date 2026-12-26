@@ -17,7 +17,7 @@ from copy import deepcopy
 
 from models.transcript_segment import GROUPING_INTERNAL_FIELDS, strip_grouping_internal_fields
 from utils.conversations import speaker_grouping_storage as storage
-from utils.conversations.v3 import planner, replaced_text, size_check, sync_repeats
+from utils.conversations.v3 import planner, replaced_text, size_check
 
 logger = logging.getLogger(__name__)
 
@@ -29,26 +29,20 @@ HOME_FIELDS = ('home_hidden', 'home_hidden_reason')
 
 
 def split(window, prior, recordings):
-    """(the window's lines, those ``prior`` already holds, genuinely new ones) by the row's own append dedupe
-    (``planner.present_in``: ids, revised ids and overlapping equivalent text). A line ``prior`` shows in part under
-    other line breaks (``replaced_text``) is only its new words, the same object in both lists."""
-    repeated = replaced_text.repeats([prior], recordings).get(prior['id'], replaced_text.NOTHING)
-    present = planner.present_in(prior.get('transcript_segments') or [], answered=repeated.answered)
+    """(lines ``prior`` already holds, genuinely new lines) by the row's own append dedupe (``planner.present_in``:
+    ids, revised ids and overlapping equivalent text) and by ``replaced_text``."""
+    repeated = replaced_text.repeats([prior], recordings).get(prior['id'], frozenset())
+    present = planner.present_in(prior.get('transcript_segments') or [])
     origin = prior['started_at']
-    lines, held, late = [], [], []
+    held, late = [], []
     for line in window['lines']:
-        (new,) = replaced_text.trim([line], repeated.words)
-        shown = new is not line and new.get(sync_repeats.HIDDEN)
-        if not shown:
-            line = new
         segment = {
             **line['segment'],
             'start': (line['start'] - origin).total_seconds(),
             'end': (line['end'] - origin).total_seconds(),
         }
-        lines.append(line)
-        (held if shown or present(segment) else late).append(line)
-    return lines, held, late
+        (held if present(segment) or replaced_text.key(line) in repeated else late).append(line)
+    return held, late
 
 
 def claimed(late, recordings, row_id):

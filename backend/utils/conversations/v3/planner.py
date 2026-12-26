@@ -183,15 +183,29 @@ class _Evidence:
         return True
 
 
-def present_in(old_segments, *, recordings=None, answered=frozenset()):
-    """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it. A line in
-    ``answered`` (``replaced_text``) already stands for other new words, so it is not found by its text again."""
-    keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
+def _as_heard(segment):
+    """The line with the words it was heard with. A loaded card shows its corrected lines corrected."""
+    heard = segment.get('original_text')
+    return segment if heard is None else {**segment, 'text': heard}
+
+
+def _place(segment):
+    """Id and span. Moving a card's start leaves rounding noise in the times of its stored lines."""
+    times = (segment.get('start'), segment.get('end'))
+    return (segment.get('id'), *(None if at is None else round(at, 6) for at in times))
+
+
+def present_in(old_segments, *, recordings=None):
+    """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
+    corrected = [s for s in old_segments if s.get('original_text') not in (None, s.get('text'))]
+    # The same speech recognised again can say what was heard before or what the owner corrected it to.
+    as_corrected = [*corrected, *unsplit_lines(old_segments)] if corrected else []
+    old_segments = [_as_heard(s) for s in old_segments]
+    keys = {_place(s) for s in old_segments}
     # A line the batch final pass split is still present: by its id and span, or by its pieces' joined text.
     whole_lines = unsplit_lines(old_segments)
-    keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
-    comparable = [s for s in old_segments if s.get('id') not in answered]
-    comparable += unsplit_lines(comparable) if answered else whole_lines
+    keys.update(_place(line) for line in whole_lines)
+    comparable = old_segments + whole_lines + as_corrected
     # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed (its
     # stored id with other text and span), and the kill switch can flip between the two. A finished copy keeps
     # the variant it stored (sync_repeats.stored_segments may only shrink it); appending another shows it twice.
@@ -206,35 +220,21 @@ def present_in(old_segments, *, recordings=None, answered=frozenset()):
     }
 
     def already_present(segment, *, compare_text=True, fuzzy=True):
-        if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
+        segment = _as_heard(segment)
+        if _place(segment) in keys:
             return True
         if segment.get('id') in stored_sync_ids and (sync_repeats.is_sync(segment) or segment.get('id') in sync_ids):
             return True
         if not compare_text:
             return False
-        text = ' '.join(segment.get('text', '').casefold().split())
-        # Same words are a duplicate only when they overlap the stored line in time; a speaker
-        # repeating a sentence a few seconds later is new speech.
-        return any(
-            segment['start'] <= old.get('end', old['start']) + 2
-            and segment.get('end', segment['start']) >= old['start'] - 2
-            and (
-                text == ' '.join(old.get('text', '').casefold().split())
-                or (
-                    fuzzy
-                    and len(text.split()) >= 6
-                    and SequenceMatcher(None, text, ' '.join(old.get('text', '').casefold().split())).ratio() >= 0.92
-                )
-            )
-            for old in comparable
-        )
+        return any(replaced_text.same_line(segment, old, fuzzy=fuzzy) for old in comparable)
 
     return already_present
 
 
-def append_dedupe(old_segments, lines, recordings, *, answered=frozenset()):
+def append_dedupe(old_segments, lines, recordings):
     """``present_in`` for a segment and its line: what a rebuild of the retained row appends."""
-    already_present = present_in(old_segments, recordings=recordings, answered=answered)
+    already_present = present_in(old_segments, recordings=recordings)
     # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
     # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
     paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
@@ -856,12 +856,11 @@ def build(
     shown = [line for line in receipt_copy.shown(lines, recordings) if not line.get(sync_repeats.HIDDEN)]
     if not shown and not retained:
         shown = lines
-    repeated = replaced_text.NOTHING
     if existing is not None and retained:
-        # The server's text replaced words this card already shows: only its new words are added.
-        repeated = replaced_text.repeats([existing], recordings).get(cid, replaced_text.NOTHING)
-        replaced_text.report(repeated.words)
-        shown = [line for line in replaced_text.trim(shown, repeated.words) if not line.get(sync_repeats.HIDDEN)]
+        # The recording's text was replaced: a line this card already shows word for word is not added again.
+        repeated = replaced_text.repeats([existing], recordings).get(cid, frozenset())
+        replaced_text.report(repeated)
+        shown = [line for line in shown if replaced_text.key(line) not in repeated]
     segments = []
     for line in shown:
         segment = deepcopy(line['segment'])
@@ -921,7 +920,7 @@ def build(
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
-        on_row = append_dedupe(old_segments, lines, recordings, answered=repeated.answered)
+        on_row = append_dedupe(old_segments, lines, recordings)
         segments = old_segments + [segment for segment, line in zip(segments, shown) if not on_row(segment, line)]
         segments.sort(key=lambda s: s['start'])
         previous_pieces = [
@@ -1502,6 +1501,7 @@ def preserve_finished_windows(
     ownership = ownership if ownership is not None else Ownership(existing, recordings)
     # An open row is rebuilt from the new lines. A deleted card's words stay with it, or they would come back.
     repeated = replaced_text.repeats([row for row in finished if row['id'] not in provisional], recordings or {})
+    shown_on = {line: existing[card_id] for card_id, hidden in repeated.items() for line in hidden}
     retained, fresh = {}, []
     published_partitions = set()
     fresh_metadata = {'_published': published, '_published_ids': published_ids}
@@ -1533,17 +1533,11 @@ def preserve_finished_windows(
         for line in window['lines']:
             # The same owner the two-hour cap saw (Ownership). Only a protected owner retains the
             # line; one an open row owns stays in the planned window that row continues.
+            # A line of replaced text can cross the edge of the finished card that shows its words: it stays there.
             owner = ownership.owner_of(line)
-            owners.append(owner if owner is not None and owner['id'] in protected else None)
-        for card_id, compared in repeated.items():
-            # Replaced text can cross the edge of the finished card that shows its words: a line shown there in full
-            # stays with that card, and the rest of another starts or joins the next one.
-            for i, line in enumerate(replaced_text.trim(window['lines'], compared.words)):
-                if owners[i] is None and line is not window['lines'][i]:
-                    if line.get(sync_repeats.HIDDEN):
-                        owners[i] = existing[card_id]
-                    else:
-                        window = {**window, 'lines': [*window['lines'][:i], line, *window['lines'][i + 1 :]]}
+            owners.append(
+                owner if owner is not None and owner['id'] in protected else shown_on.get(replaced_text.key(line))
+            )
         absorbed = set()
         if absorb and any(owners):
             filled = _absorb_unowned(owners, now, window['lines'], recordings)

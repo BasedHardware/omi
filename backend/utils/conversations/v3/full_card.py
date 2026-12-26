@@ -34,26 +34,24 @@ def split(window, card, rebuilt, recordings):
     """(owed recordings that feed ``card``, the new lines outside its audio) for the window that continues it.
 
     New is what the refused rebuild (``rebuilt``) added (``planner.append_dedupe``): never a line whose words another
-    line shows, nor one its quality guards left out, which no later rebuild would show either. Of a line the card shows
-    in part under other line breaks (``replaced_text``) only its other words are new. New speech inside the
-    card's claimed audio belongs to it, because only it can play that audio. So does the End the card does not have
-    yet, and everything in a card whose last transcript has now landed: its notes are still owed. Other new speech gets
-    its own card, as it does when an ordinary closed card overflows (``locked_append``). A rebuild never changes the
-    lines a closed card already shows."""
+    line shows (``replaced_text`` included), nor one its quality guards left out, which no later rebuild would show
+    either. New speech inside the card's claimed audio belongs to it, because only it can play that audio. So does the
+    End the card does not have yet, and everything in a card whose last transcript has now landed: its notes are still
+    owed. Other new speech gets its own card, as it does when an ordinary closed card overflows (``locked_append``). A
+    rebuild never changes the lines a closed card already shows."""
     lines, origin = window['lines'], card['started_at']
-    repeated = replaced_text.repeats([card], recordings).get(card['id'], replaced_text.NOTHING)
-    stored = sync_repeats.stored_segments(card, lines, recordings)
-    on_card = planner.append_dedupe(stored, lines, recordings, answered=repeated.answered)
+    on_card = planner.append_dedupe(sync_repeats.stored_segments(card, lines, recordings), lines, recordings)
     kept = {segment.get('id') for segment in rebuilt['transcript_segments']}
+    repeated = replaced_text.repeats([card], recordings).get(card['id'], frozenset())
 
     def new(line):
         sid = line['segment'].get('id')
-        if line.get(sync_repeats.HIDDEN) or (sid and sid not in kept):
+        if line.get(sync_repeats.HIDDEN) or (sid and sid not in kept) or replaced_text.key(line) in repeated:
             return False
         start, end = ((line[side] - origin).total_seconds() for side in ('start', 'end'))
         return not on_card({**line['segment'], 'start': start, 'end': end}, line)
 
-    shown = replaced_text.trim(receipt_copy.shown(lines, recordings), repeated.words)
+    shown = receipt_copy.shown(lines, recordings)
     belongs, rest = locked_append.claimed([line for line in shown if new(line)], recordings, card['id'])
     if window.get('manual_end') and not card.get('manual_end'):
         # The recording that was ended may not be the one that spoke last.
