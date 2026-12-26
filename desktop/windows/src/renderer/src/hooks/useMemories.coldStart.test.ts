@@ -19,7 +19,7 @@ const LAST_UID_KEY = 'omi.lastSignedInUid'
 const KEY_A = 'omi.cache.memories.userA'
 const mem = (id: string): unknown => ({
   id,
-  uid: 'u',
+  uid: 'userA',
   content: id,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z'
@@ -45,6 +45,16 @@ describe('useMemories — cold-start cache-first', () => {
     expect(result.current.loading).toBe(false)
     expect(result.current.memories.map((m) => m.id)).toEqual(['cached-1', 'cached-2'])
     await waitFor(() => expect(result.current.loading).toBe(false))
+  })
+
+  it('does not use a snapshot that holds memories of another account', async () => {
+    localStorage.setItem(LAST_UID_KEY, 'userA')
+    const foreign = { ...(mem('b-secret') as object), uid: 'userB' }
+    localStorage.setItem(KEY_A, JSON.stringify([mem('own'), foreign]))
+    fetchAllMemoriesPaged.mockResolvedValue([mem('own')])
+    const { result } = renderHook(() => useMemories())
+    expect(result.current.memories).toEqual([])
+    await waitFor(() => expect(result.current.memories.map((m) => m.id)).toEqual(['own']))
   })
 
   it('still shows the loading state on a true cold start with no snapshot', () => {

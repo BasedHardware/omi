@@ -9,6 +9,7 @@
 // hook creates no runtime cycle (localAgentMemoryCache.ts does the same).
 import type { Memory } from '../hooks/useMemories'
 import {
+  getCacheUid,
   readPersistedCache,
   writePersistedCache,
 } from './persistentCache'
@@ -56,7 +57,9 @@ export function hydrateFromDisk(): void {
   hydratedSurface = CACHE_SURFACE
   if (cache.list !== null) return
   const persisted = readPersistedCache<Memory>(CACHE_SURFACE)
-  if (persisted && persisted.length > 0) cache.list = persisted
+  // Earlier versions could store the list of one account under another.
+  const uid = getCacheUid()
+  if (persisted?.length && persisted.every((m) => !m.uid || m.uid === uid)) cache.list = persisted
 }
 
 // Reset the in-memory cache on sign-out / account switch so a second account on

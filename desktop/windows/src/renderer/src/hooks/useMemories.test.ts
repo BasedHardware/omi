@@ -135,7 +135,10 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
     const [path, body, config] = omiApiPatch.mock.calls[0]
     expect(path).toBe('/v3/memories/m1')
     expect(body).toBeNull() // never a {value} JSON body — that's Mac's 422-prone shape
-    expect(config).toEqual({ params: { value: 'Updated content' } })
+    expect(config).toEqual({
+      params: { value: 'Updated content' },
+      __canSend: expect.any(Function)
+    })
   })
 
   it('setMemoryVisibility sends the new value as a query param on the /visibility route', async () => {
@@ -152,7 +155,23 @@ describe('useMemories — edit/visibility query-param contract (C9)', () => {
     const [path, body, config] = omiApiPatch.mock.calls[0]
     expect(path).toBe('/v3/memories/m1/visibility')
     expect(body).toBeNull()
-    expect(config).toEqual({ params: { value: 'public' } })
+    expect(config).toEqual({ params: { value: 'public' }, __canSend: expect.any(Function) })
+  })
+
+  it('a change is never sent, or sent again, for the next account', async () => {
+    const { result } = renderHook(() => useMemories())
+    omiApiPatch.mockImplementation(async (_path, _body, o: { __canSend: () => boolean }) => {
+      auth.currentUser = { uid: 'A' }
+      expect(o.__canSend()).toBe(true)
+      auth.currentUser = { uid: 'B' }
+      expect(o.__canSend()).toBe(false)
+    })
+    await act(async () => {
+      await result.current.editMemory('m1', 'Only for A')
+      auth.currentUser = { uid: 'A' }
+      await result.current.setMemoryVisibility('m1', 'public')
+    })
+    expect(omiApiPatch).toHaveBeenCalledTimes(2)
   })
 
   it('reverts the local cache and rethrows when the edit request fails', async () => {

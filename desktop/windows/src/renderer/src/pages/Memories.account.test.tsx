@@ -263,6 +263,93 @@ describe('Memories — what one account chose is never sent for another', () => 
   })
 })
 
+describe('Memories — opened while the app is still switching accounts', () => {
+  const stored = (uid: string): string => localStorage.getItem(`omi.cache.memories.${uid}`) ?? ''
+  let wiped = (): void => {}
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    localStorage.clear()
+    h.sent.length = 0
+    h.slow.length = 0
+    h.content = {}
+    h.onGet = () => {}
+    resetMemoriesCache()
+    await signIn('A', true)
+    window.omi = {
+      wipeUserData: () => new Promise<void>((resolve) => (wiped = resolve))
+    } as unknown as typeof window.omi
+  })
+  afterEach(() => {
+    cleanup()
+    delete (window as { omi?: unknown }).omi
+    vi.useRealTimers()
+  })
+  const open = async (): Promise<void> => {
+    render(
+      <MemoryRouter>
+        <Memories />
+      </MemoryRouter>
+    )
+    await tick(0)
+  }
+
+  it('waits for the switch, then loads the list of the new account once', async () => {
+    await signIn('B')
+    const switching = reconcileAccountForSignIn('B')
+    await open()
+    await tick(5000)
+    expect(h.sent).toEqual([])
+    expect(stored('A')).toBe('')
+    wiped()
+    await act(() => switching)
+    await tick(0)
+    expect(h.sent).toEqual(Array(2).fill('B GET /v3/memories')) // the list and the end of it
+    expect(stored('B')).toContain('"uid":"B"')
+    expect(screen.getByText('Memory a')).toBeTruthy()
+  })
+
+  it('loads the list of the first account when that one comes back', async () => {
+    await signIn('B')
+    const toB = reconcileAccountForSignIn('B')
+    await open()
+    await signIn('A')
+    const back = reconcileAccountForSignIn('A')
+    await tick(1000)
+    wiped()
+    await act(() => toB)
+    await tick(0)
+    expect(h.sent).toEqual([])
+    wiped()
+    await act(() => back)
+    await tick(0)
+    expect(h.sent).toEqual(Array(2).fill('A GET /v3/memories'))
+    expect(stored('B')).toBe('')
+    expect(stored('A')).not.toContain('"uid":"B"')
+  })
+
+  it('drops a first list that was on its way when the account left and came back', async () => {
+    h.slow.push(2000)
+    await open()
+    await signIn('B')
+    h.content.a = 'Newer text'
+    await signIn('A')
+    await tick(100)
+    expect(screen.getByText('Newer text')).toBeTruthy()
+    h.content.a = 'Late answer'
+    await tick(3000)
+    expect(screen.queryByText('Late answer')).toBeNull()
+  })
+
+  it('reads nothing when the account signs out while the page is open', async () => {
+    await open()
+    h.sent.length = 0
+    resetMemoriesCache()
+    await signIn(null)
+    await tick(1000)
+    expect(h.sent).toEqual([])
+  })
+})
+
 describe('Memories — only the text that was ticked or clicked is deleted', () => {
   beforeEach(async () => {
     vi.useFakeTimers()

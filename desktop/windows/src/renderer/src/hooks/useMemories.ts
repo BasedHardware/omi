@@ -14,7 +14,9 @@ import {
   publish,
   subscribers,
 } from '../lib/memoriesCache'
-import { captureSession, mountedOwner } from '../lib/ownerGuard'
+import { auth } from '../lib/firebase'
+import { whenAccountReady } from '../lib/authTeardown'
+import { captureSession, onAccountChange } from '../lib/ownerGuard'
 import { getCacheUid } from '../lib/persistentCache'
 import {
   parseKnowledgeLedgerMemory,
@@ -60,9 +62,10 @@ async function patchMemoryOptimistic(
 ): Promise<void> {
   const originUid = getCacheUid()
   const prev = cache.list ?? []
+  const options = { params: { value }, __canSend: captureSession() }
   publish(prev.map((m) => (m.id === id ? apply(m) : m)))
   try {
-    await omiApi.patch(urlPath, null, { params: { value } })
+    await omiApi.patch(urlPath, null, options as object)
   } catch (e) {
     // Revert only if still the same account — a switch mid-request already reset
     // A's cache, so re-publishing A's `prev` list would stamp it under B.
@@ -105,42 +108,42 @@ export function useMemories(): {
   }, [])
 
   useEffect(() => {
-    if (cache.loaded) return
-
     let cancelled = false
-    const originUid = getCacheUid()
-    const sameOwner = mountedOwner()
-    ;(async () => {
+    const load = async (): Promise<void> => {
+      const uid = auth.currentUser?.uid
+      const originUid = getCacheUid()
+      // Until this device is ready for the account, a list would be stored under the last one.
+      if (uid) await whenAccountReady(uid)
+      const sameOwner = uid
+        ? captureSession()
+        : () => !auth.currentUser && getCacheUid() === originUid
+      if (cancelled || cache.loaded || !sameOwner()) return
       try {
         const list = await fetchMemories(sameOwner)
-        // Account-switch guard (belt-and-suspenders alongside `cancelled`): drop the
-        // publish if the account changed while the fetch was in flight, so it can't
-        // write A's memories under B's uid on a future in-place switch.
-        if (!cancelled && sameOwner() && getCacheUid() === originUid) {
-          cache.error = null
-          publish(list)
-        }
+        if (cancelled || !sameOwner()) return
+        cache.error = null
+        setError(null)
+        publish(list)
       } catch (e) {
-        if (!cancelled && sameOwner()) {
-          const msg =
-            (e as { response?: { data?: { detail?: string } }; message: string }).response?.data
-              ?.detail ?? (e as Error).message
-          cache.error = msg
-          setError(msg)
-        }
+        if (cancelled || !sameOwner()) return
+        const msg =
+          (e as { response?: { data?: { detail?: string } }; message: string }).response?.data
+            ?.detail ?? (e as Error).message
+        cache.error = msg
+        setError(msg)
       } finally {
         if (!cancelled) {
-          // Only mark the module cache "loaded" if this fetch still belongs to the
-          // current account. Otherwise a stale fetch would leave loaded=true with
-          // list=null (reset by teardown), so account B would skip its own
-          // revalidation (if (cache.loaded) return) and show an empty list.
-          if (sameOwner() && getCacheUid() === originUid) cache.loaded = true
+          // Only for the account it was read for: the next one loads its own list.
+          if (sameOwner()) cache.loaded = true
           setLoading(false)
         }
       }
-    })()
+    }
+    void load()
+    const off = onAccountChange(() => auth.currentUser && void load())
     return () => {
       cancelled = true
+      off()
     }
   }, [])
 
