@@ -2162,7 +2162,7 @@ def _replace_conversation_source_firestore_transaction(
                     graph_plan = parse_snapshot_strict(
                         PromotionGraphPlan,
                         authoritative_snapshots_by_id[memory_id],
-                        payload_from_snapshot=lambda _snapshot: raw_graph_plan,
+                        payload_from_snapshot=lambda _snapshot: cast(Dict[str, Any], raw_graph_plan),
                     )
                 except Exception as exc:
                     raise ConversationSourceReplacementConflict(
