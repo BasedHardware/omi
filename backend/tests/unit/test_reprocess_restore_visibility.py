@@ -260,10 +260,7 @@ def test_reprocess_app_result_failure_keeps_the_row_hidden(
     assert JOB_PATH not in reprocess.rows
 
 
-@pytest.mark.parametrize('source', ['omi', 'desktop'])
-@pytest.mark.parametrize('stream', [True, False])
-@pytest.mark.parametrize('tasks', [['Send it'], ['Send the budget'], [], None])
-def test_corrected_response_and_task_effects_follow_the_saved_list(reprocess, monkeypatch, source, stream, tasks):
+def _corrected_request(reprocess, monkeypatch, source, stream, tasks):
     row = reprocess.rows[ROW_PATH]
     old = [{'description': 'Send the budget', 'target_task_id': 'accepted'}, {'description': 'Book a room'}]
     row.update(
@@ -314,6 +311,48 @@ def test_corrected_response_and_task_effects_follow_the_saved_list(reprocess, mo
     app.dependency_overrides[conv_router._reserve_reprocess_slot] = lambda: None
     with TestClient(app) as client:
         response = client.post(f'/v1/conversations/{CID}/reprocess' + ('/stream' if stream else ''))
+    return response, writes
+
+
+@pytest.mark.parametrize('change', ['deleted', 'removed', 'revision'])
+@pytest.mark.parametrize('stream', [True, False])
+def test_refused_legacy_write_never_returns_generated_notes(reprocess, monkeypatch, stream, change):
+    persist = processor.lifecycle_service.persist_processed_conversation
+
+    def concurrent_change(*args, **kwargs):
+        if change == 'removed':
+            del reprocess.rows[ROW_PATH]
+        elif change == 'deleted':
+            reprocess.rows[ROW_PATH]['deleted'] = True
+        else:
+            reprocess.rows[ROW_PATH]['sync_content_revision'] = 4
+        return persist(*args, **kwargs)
+
+    learning = MagicMock()
+    monkeypatch.setattr(conv_router, 'schedule_reprocessed_learning', learning)
+    monkeypatch.setattr(processor.lifecycle_service, 'persist_processed_conversation', concurrent_change)
+    response, writes = _corrected_request(reprocess, monkeypatch, 'omi', stream, [])
+    if stream:
+        last = response.text.strip().split('\n\n')[-1]
+        assert last.startswith('error: ')
+        assert json.loads(last[7:])['status_code'] == 409
+        assert 'done: ' not in response.text
+    else:
+        assert response.status_code == 409
+        assert response.json()['detail']['code'] == 'reprocess_input_changed'
+    if change == 'removed':
+        assert ROW_PATH not in reprocess.rows
+    else:
+        assert reprocess.rows[ROW_PATH]['structured']['overview'] == 'Friday'
+    learning.assert_not_called()
+    writes.assert_not_called()
+
+
+@pytest.mark.parametrize('source', ['omi', 'desktop'])
+@pytest.mark.parametrize('stream', [True, False])
+@pytest.mark.parametrize('tasks', [['Send it'], ['Send the budget'], [], None])
+def test_corrected_response_and_task_effects_follow_the_saved_list(reprocess, monkeypatch, source, stream, tasks):
+    response, writes = _corrected_request(reprocess, monkeypatch, source, stream, tasks)
     assert response.status_code == 200
     if stream:
         last = response.text.strip().split('\n\n')[-1]

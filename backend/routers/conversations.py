@@ -41,7 +41,7 @@ from database import conversation_tombstones, home_visibility_index, speaker_ass
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
 from database.conversation_markers import deleted_ids
-from database.conversations_v3_fence import ProcessingPersistenceFenced
+from database.conversations_v3_fence import ProcessingPersistenceFenced, ReprocessInputChanged
 from database.reprocess_input import ReprocessInput
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -1555,6 +1555,7 @@ def execute_reprocess(
     reprocess_input=None,
 ):
     receipt_applied: list = []
+    persisted: list[bool] = []
 
     processed_conversation = process_conversation(
         uid,
@@ -1569,12 +1570,17 @@ def execute_reprocess(
             AppUsageAttribution.EXPLICIT_SELECTION if explicit_app else AppUsageAttribution.NON_USER_REPROCESS
         ),
         speaker_receipt_observer=receipt_applied.append,
+        persistence_observer=persisted.append,
         first_party_only=first_party_only,
         automatic_retry=automatic_retry,
         derived_effects_transcript_sha256=derived_effects_transcript_sha256,
         before_persist=before_persist,
         reprocess_input=reprocess_input,
     )
+
+    # Legacy writes can decline without raising. Never return or learn from an unsaved note.
+    if persisted and not persisted[-1]:
+        raise ReprocessInputChanged('reprocess_input_changed')
 
     # Reprocessing a hidden conversation is an explicit recovery. Processing kept it
     # hidden; restore registers its recording obligation, then commits visibility.
