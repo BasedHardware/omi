@@ -2260,7 +2260,10 @@ class FirestoreActionItems:
             self._post_commit(lambda: _purge_proactivity_source(self.space_id, action_item_id))
             return
         self._transaction_write(
-            self.transaction, operation, ref, _prepare_action_item_for_write(payload, partial=operation == 'update')
+            self.transaction,
+            operation,
+            ref,
+            _prepare_action_item_for_write(payload or {}, partial=operation == 'update'),
         )
 
     def read_snapshot(self, action_item_id: str):

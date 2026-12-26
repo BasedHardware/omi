@@ -364,9 +364,12 @@ def _survivor(user: Any, conversation_id: str, transaction: Any) -> tuple[Any, d
         marker = user.collection(TOMBSTONES).document(conversation_id).get(transaction=transaction)
         if not row.get('deleted'):
             return None if marker.exists else (ref, row)
-        conversation_id = row.get('sync_merged_into')
-        if not conversation_id or marker.exists and not typed_doc(marker).get('sync_merged_into'):
+        successor = row.get('sync_merged_into')
+        if not isinstance(successor, str) or not successor:
             return None
+        if marker.exists and not typed_doc(marker).get('sync_merged_into'):
+            return None
+        conversation_id = successor
     return None
 
 
