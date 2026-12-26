@@ -2,6 +2,7 @@
 
 - A held file whose closed live conversation lacks its minutes (`missing`) is now admitted as its own recording, on Go
   only. Before, a release passed it over and nobody transcribed it: [release gate](../../stt-cap-dispatch.md).
+- Only for owners on the v3 builder. Otherwise, or if that cannot be read, the file stays held.
 - Partly covered files, open, deleted, merged or held recordings and accounts on legal hold are still passed over.
 - If the person deleted one conversation cut from the recording, none of its held files come in.
 - The answer is checked again right before the upload, and the minutes are noted on the live conversation

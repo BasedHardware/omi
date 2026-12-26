@@ -53,6 +53,7 @@ class HeldFile:
     path: str
     start: float
     channel: int | None = None
+    source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,21 @@ class Gap:
 
 def admits() -> bool:
     return os.getenv('HELD_LIVE_GAP_ADMIT', 'on').strip().lower() == 'on'
+
+
+def _on_v3(file: HeldFile) -> bool:
+    """Whether intake will mark the new recording for the v3 builder: its own question, so both answer the same.
+
+    The older route shows every file with words as an untitled row on Home, even one of five seconds. Without a
+    clear yes the file waits.
+    """
+    from utils.conversations.v3 import triggers
+
+    try:
+        return triggers.admits_new(file.uid, {'source': file.source or 'omi'})
+    except Exception as error:
+        logger.warning('event=held_live_gap_builder outcome=unknown exception_type=%s', type(error).__name__)
+        return False
 
 
 def _settled(target: Mapping[str, Any], now: float) -> bool:
@@ -233,6 +249,8 @@ async def stand_alone(
             return go_session_intake.queued_response(prior['job_id'], 'backfill', 1, prior['segments'])
     gap = await look(file)
     if gap.verdict is not Verdict.MISSING or not on_go or not admits():
+        return None
+    if not await run_blocking(db_executor, _on_v3, file):
         return None
     response = await admit(only_missing(decoder, gap.windows), partial(take, file, gap))
     if response is not None and response.status_code == 202:

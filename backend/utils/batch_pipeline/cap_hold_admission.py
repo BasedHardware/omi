@@ -196,6 +196,7 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
                 path,
                 capture_at - (meta.get('early_capture_offset') or 0.0),
                 meta.get('channel'),
+                meta['source'],
             )
             on_go = _branch(response) == 'go_record_target'
 

@@ -27,6 +27,7 @@ from tests.unit.test_processing_backlog_reservation import (  # noqa: F401
 )
 from utils.batch_pipeline import cap_hold_admission, go_session_intake, held_live_gap as gap, intake
 from utils.batch_pipeline.audio import RATE
+from utils.conversations.v3 import triggers
 from utils.observability import held_content
 from utils.observability.reasons import HeldLiveGapOutcome as Verdict
 
@@ -195,6 +196,8 @@ def release(intake_wait_release, monkeypatch):  # noqa: F811
     monkeypatch.setattr(
         gap.go_backfill, 'receipt', lambda uid, content_id: r.receipt if content_id == newest else {'found': False}
     )
+    r.builder = Mock(return_value=True)
+    monkeypatch.setattr(triggers, 'admits_new', r.builder)
     r.uploads, r.answer = [], {}
     r.while_prepared = lambda: None
     monkeypatch.setattr(intake.go_backfill.Backfill, 'enabled', lambda self, uid: self.pinned_hold)
@@ -324,6 +327,15 @@ async def test_every_other_file_is_still_passed_over(release, change, outcome):
     release.target.update(change)
     await release.sweep(10 * MINUTE)
     assert counted() == {outcome: 1} and [u.conversation for u in release.uploads] == ['live']
+    assert release.newest['state'] == 'held' and release.choice['remaining'] == 18.0
+
+
+@pytest.mark.parametrize('answer', (dict(return_value=False), dict(side_effect=OSError('synthetic'))))
+async def test_a_file_waits_unless_its_owner_is_surely_on_the_new_builder(release, answer):
+    release.builder.configure_mock(**answer)
+    await release.sweep(10 * MINUTE)
+    release.builder.assert_called_once_with(UID, {'source': 'omi'})
+    assert counted() == {'missing': 1} and [u.conversation for u in release.uploads] == ['live']
     assert release.newest['state'] == 'held' and release.choice['remaining'] == 18.0
 
 

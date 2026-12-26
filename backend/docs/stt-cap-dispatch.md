@@ -547,7 +547,7 @@ Nobody transcribes such a hold later, so its words exist only if the live lane s
 
 | `outcome` | Meaning | What happens |
 |---|---|---|
-| `missing` | closed for an hour, and the lane has under 20% of the file | admitted as its own recording, on Go only |
+| `missing` | closed for an hour, and the lane has under 20% of the file | admitted as its own recording, on Go and for owners on the v3 builder only |
 | `partly` | the lane has 20% to under 80% | passed over |
 | `covered` | the lane, or another held file already taken in, has 80% or more | passed over |
 | `not_closed` | still recording, uploading or just finished | passed over |
@@ -555,7 +555,8 @@ Nobody transcribes such a hold later, so its words exist only if the live lane s
 | `on_hold` | locked, deferred, retained, hidden as from before the first pairing, or the account is on legal hold | passed over |
 | `unproven` | partial or discarded recording, phone files accepted but not placed yet, no stored spans, or a failed read | passed over |
 
-`HELD_LIVE_GAP_ADMIT=off` passes every file over again. `part="lost"` is the seconds the lane lacks.
+An owner who is not on the v3 builder, or whose builder cannot be read, keeps a `missing` file held: the older route
+would show each one as its own untitled row on Home. `HELD_LIVE_GAP_ADMIT=off` passes every file over again. `part="lost"` is the seconds the lane lacks.
 
 An admitted file keeps its content id and its reservation, so a repeat finds the first receipt. Minutes the lane has,
 plus one second on each side, are cut out before the upload, so they are neither written nor charged twice. The file
