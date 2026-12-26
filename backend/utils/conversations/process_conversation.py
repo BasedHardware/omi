@@ -284,7 +284,8 @@ from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
-from utils.conversations.action_item_refresh import count_left_alone, preserve as preserve_refresh_tasks
+from utils.conversations.action_item_refresh import count_left_alone, drop_known
+from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import (
     cancel_replaced_reminders,
@@ -2522,6 +2523,8 @@ def _save_action_items(
                 uid, conversation, trigger, finalization_job_id=finalization_job_id, automatic_retry=automatic_retry
             )
             return
+        if trigger is ProcessingTrigger.MERGE:
+            drop_known(uid, conversation)
         # Proposals have per-item idempotency keys, so partial attempts can repeat.
         _propose_action_items(uid, conversation, people, retryable=finalization_job_id is not None)
     if finalization_job_id is not None:

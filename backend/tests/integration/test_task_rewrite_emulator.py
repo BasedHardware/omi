@@ -176,6 +176,15 @@ def test_an_accepted_suggestion_is_the_persons_own(person, trigger):
     assert person.rows()['accepted'] == before
 
 
+def test_a_task_with_an_unknown_history_survives_a_rewrite(person):
+    person.notes('Buy paint')
+    task = person.task('Buy paint')
+    person.tasks.document(task).update({'updated_at': None})
+    person.notes('Call the plumber')
+    assert person.task('Buy paint') == task
+    assert person.said() == ['Buy paint', 'Call the plumber']
+
+
 def test_untouched_tasks_follow_the_new_notes_and_the_same_ones_keep_their_row(person):
     due = NOW + timedelta(days=1)
     person.notes('Buy paint', ('Call the plumber', due), 'Send the quote')
