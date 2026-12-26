@@ -51,6 +51,9 @@ async def test_summary_progress(strict, monkeypatch, guard):
         row[guard] = True
     strict.rows[('users', 'u', 'conversations', 'c')] = row
     monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(
+        summary.media_disclosure, 'read_card', lambda uid, cid, row, **kw: summary.media_disclosure.CardRead(row)
+    )
     monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
     monkeypatch.setattr(summary.writers, 'store_summary', lambda *a, **kw: False)
     monkeypatch.setattr(summary.leases, 'release', lambda *a: None)

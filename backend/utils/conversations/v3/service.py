@@ -2852,11 +2852,13 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
     if row.get('deleted') or row.get('is_locked') or pre_pairing_quarantine.is_pre_pairing_quarantined(row):
         writers.settle_processing(uid, row['id'], token, row.get('sync_content_revision'), None, skipped=True)
         return
+    # promote() clears v3_unopened on a deferred card. Its queued write follows the same rule as the open.
+    promoted = row.get('v3_unopened') is False
     try:
-        card = media_disclosure.read_card(uid, row['id'], row, owner=True)
+        card = media_disclosure.read_card(uid, row['id'], row, owner=True, current=promoted)
     except media_disclosure.CardUnreadable:
         return DELETION_WAIT
-    if card.holds_deleted:
+    if card.holds_deleted or (promoted and not media_disclosure.keeps_notes(card, row)):
         if card.releasing:
             return DELETION_WAIT
         settle_deleted_text(uid, row, token)
@@ -2939,7 +2941,11 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
                     row.get('language') or 'en',
                     Conversation(**row),
                     persistence_observer=summary_persisted,
-                    before_persist=media_disclosure.refuse_deleted_text(uid, row['id'], row),
+                    before_persist=(
+                        (lambda _: media_disclosure.refuse_reduced_card(uid, row))
+                        if promoted
+                        else media_disclosure.refuse_deleted_text(uid, row['id'], row)
+                    ),
                     # Backfilled rows take the live trigger so relevance, speaker and meeting context and the
                     # short-clip floor match live notes; process_conversation withholds their derived effects.
                     trigger=ProcessingTrigger.CAPTURE_END,

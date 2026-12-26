@@ -4411,9 +4411,12 @@ async def conversation_summary_stream(
     promote_llm = detail_intent == '1' and (gated or first_open_gating or background_outline_flex_enabled())
     allow_generation = detail_intent == '1' if gated else not first_open_gating or detail_intent != '0'
     reconciles = v3_policy.needs_open_reconcile(conversation, promote_llm=promote_llm)
-    if allow_generation and reconciles:
-        # The outline is written from the same lines as the notes.
-        card = await run_blocking(db_executor, read_card, uid, conversation['id'], conversation)
+    if allow_generation and (reconciles or gated):
+        # Neither an outline nor a deferred summary may start from a partial card.
+        with retry_if_unreadable('card_sources'):
+            card = await run_blocking(
+                db_executor, media_disclosure.read_card, uid, conversation['id'], conversation, owner=True, current=True
+            )
         allow_generation = media_disclosure.keeps_notes(card, conversation)
     if allow_generation and reconciles:
         retry_outline = promote_llm and not first_open_gating and v3_policy.outline_recovery_target(conversation)
@@ -4439,7 +4442,7 @@ async def conversation_summary_stream(
             # on the fallback could clear the failure marker before the builder publishes.
             allow_generation = False
     token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
-    if gated and promote_llm:
+    if gated and promote_llm and allow_generation:
         # Claim the foreground writer first. The queued task reuses its notes and handles memories.
         if not await run_blocking(db_executor, v3_unopened.promote, uid, conversation):
             if token:

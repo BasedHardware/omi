@@ -311,6 +311,7 @@ def deferred_route(monkeypatch):
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
     monkeypatch.setattr(routes.v3_first_open, 'note', Mock())
     monkeypatch.setattr(routes.v3_summary, 'prepare', prepare)
+    monkeypatch.setattr(routes.media_disclosure, 'read_card', lambda *a, **kw: routes.media_disclosure.CardRead(row))
     return row, prepare
 
 

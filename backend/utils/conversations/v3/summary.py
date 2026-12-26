@@ -18,7 +18,7 @@ from fastapi import HTTPException
 
 from config.conversations_v3 import live_recap_enabled
 from config.llm_spend import background_flex_retry_enabled
-from database import conversations_v3 as store
+from database import conversations, conversations_v3 as store
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from models.conversation import Conversation
@@ -26,6 +26,7 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.admission import excluded_by_r20261026_02
 from utils.conversations import media_disclosure, quality_levers
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
+from utils.conversations.summary_delivery import present
 from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
 from utils.observability.fallback import record_fallback
@@ -60,7 +61,13 @@ def summary_eligible(row):
 
 
 def done(row):
-    content = {'structured': row.get('structured') or {}, 'summary_covers_through': row.get('summary_covers_through')}
+    structured = row.get('structured') or {}
+    # Released apps hide the writing section on an empty success, leaving no retry while detail is processing.
+    if row.get('status') == 'processing' and not present(structured):
+        return _UNAVAILABLE
+    if title := conversations.effective_user_title(row.get('user_title')):
+        structured = {**structured, 'title': title}
+    content = {'structured': structured, 'summary_covers_through': row.get('summary_covers_through')}
     return 'done: ' + base64.b64encode(json.dumps(content, default=str).encode()).decode() + '\n\n'
 
 
@@ -169,20 +176,19 @@ async def prepare(
 
 async def _owner_card(uid, row):
     """What the owner may see of the card, as in every other reader, and whether nothing is left out of it."""
-    card = await run_blocking(db_executor, media_disclosure.read_card, uid, row.get('id'), row, owner=True)
-    whole = media_disclosure.keeps_notes(card, row)
-    return (row if whole else card.view), whole
+    card = await run_blocking(db_executor, media_disclosure.read_card, uid, row['id'], row, owner=True, current=True)
+    return card.view, media_disclosure.keeps_notes(card, row)
 
 
 async def _stored(uid, row, recap=None):
     """The answer from what is stored: the row's own notes, or the ``recap`` of a live recording."""
-    if recap == {}:
-        return done(recap)
     try:
         view, whole = await _owner_card(uid, row)
     except media_disclosure.CardUnreadable:
         return _UNAVAILABLE
     if recap is not None:
+        if view is None:
+            return _NOT_FOUND
         return done(recap if whole else {})
     return done(view) if view is not None else _NOT_FOUND
 
@@ -208,7 +214,7 @@ async def stream(
         answer = await _stored(uid, row, (recap or {}) if live else None)
         if await cohort_revoked():
             return _LIVE_UNAVAILABLE
-        if answer == _UNAVAILABLE:
+        if answer in (_UNAVAILABLE, _NOT_FOUND):
             _record(observation, 'stream_failed')
         else:
             _record(observation, 'cache_hit' if recap and answer == done(recap) else 'no_eligible_input')
@@ -249,6 +255,7 @@ async def stream(
     sent = set()
 
     writing = held = False
+    user_title = row.get('user_title')
 
     def deliver(kind, text):
         nonlocal writing
@@ -270,10 +277,13 @@ async def stream(
 
     async def may_send():
         """A piece can be deleted while the model writes. From then on its text waits for the save."""
-        nonlocal held
+        nonlocal held, user_title
         if not held:
             try:
-                held = not (await _owner_card(uid, row))[1]
+                view, whole = await _owner_card(uid, row)
+                held = not whole
+                if view is not None:
+                    user_title = view.get('user_title')
             except media_disclosure.CardUnreadable:
                 held = True
         return not held
@@ -313,7 +323,13 @@ async def stream(
                 yield 'error: {"detail":"Conversation not available"}\n\n'
                 return
             cached = await run_blocking(db_executor, writers.read_live_summary, uid, decoded, exact=True)
+        if not live and (fresh(decoded) or not summary_eligible(decoded)):
+            await run_blocking(db_executor, leases.release, uid, 'summary-' + cid, token)
+            token = None
         view, whole = await _owner_card(uid, decoded)
+        if view is None:
+            yield _NOT_FOUND
+            return
         if live:
             if not live_recap_enabled(uid):
                 _record(observation, 'cohort_revoked')
@@ -341,12 +357,7 @@ async def stream(
         if row.get('recording') or row.get('is_locked'):
             yield 'error: {"detail":"Conversation not available"}\n\n'
             return
-        if view is None:
-            yield _NOT_FOUND
-            return
-        if not live and (not whole or fresh(row) or not summary_eligible(row)):
-            await run_blocking(db_executor, leases.release, uid, 'summary-' + cid, token)
-            token = None
+        if not live and (not whole or token is None):
             yield done(view)
             return
         if row.get(policy.NATIVE_MANUAL_BINDING) is not None and not await run_blocking(
@@ -372,7 +383,8 @@ async def stream(
                     yield ': heartbeat\n\n'
                 continue
             if text is None or await may_send():
-                yield frame
+                if not (frame.startswith('title: ') and user_title):
+                    yield frame
             else:
                 sent.discard(text)
         structured = await worker
@@ -392,6 +404,7 @@ async def stream(
             snapshot.update_time,
             structured,
             row.get('finished_at'),
+            original_snapshot=snapshot,
             verify=lambda client, tx: media_disclosure.refuse_reduced_card(uid, row, client=client, transaction=tx),
             **({'live_input': row} if live else {}),
         )
@@ -402,6 +415,7 @@ async def stream(
         _record(observation, 'notes_committed')
         if armed or fallback_open:
             await _wake_created(uid)
+        held = False  # The save rechecked any text held back during a transient read failure.
         for section in structured.get('sections') or []:
             text = (
                 '## '
@@ -410,9 +424,22 @@ async def stream(
                 + str(section.get('body_markdown') or '')
             )
             if text not in sent:
+                if not await may_send():
+                    yield _UNAVAILABLE
+                    return
                 sent.add(text)
                 yield section_frame(text)
-        yield done({**row, 'structured': structured, 'summary_covers_through': row.get('finished_at')})
+        if not await may_send():
+            yield _UNAVAILABLE
+            return
+        yield done(
+            {
+                **row,
+                'user_title': user_title,
+                'structured': structured,
+                'summary_covers_through': row.get('finished_at'),
+            }
+        )
     except asyncio.CancelledError:
         _record(observation, 'cancelled')
         if worker and not worker.done():

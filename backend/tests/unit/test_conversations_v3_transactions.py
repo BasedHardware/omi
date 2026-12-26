@@ -1519,6 +1519,8 @@ def test_metadata_revision_change_does_not_rebill_unchanged_content(strict, monk
 async def test_summary_holder_stores_before_releasing_lease_and_detail_sees_result(strict, monkeypatch):
     from utils.conversations.v3 import summary
 
+    monkeypatch.setattr(summary.media_disclosure, 'read_card', lambda *a, **kw: summary.media_disclosure.CardRead(a[2]))
+
     cid = ('users', 'synthetic', 'conversations', 'c')
     row = {'id': 'c', 'created_at': AT, 'started_at': AT, 'finished_at': AT, 'structured': {'title': 'Stable'}}
     strict.rows[cid] = row
@@ -1823,6 +1825,7 @@ def test_on_open_summary_commit_finalizes_provisional_snapshot(strict, already_o
 
 @pytest.mark.asyncio
 async def test_open_notes_failure_keeps_an_older_preview_live(strict, monkeypatch):
+    monkeypatch.setattr(summary.media_disclosure, 'read_card', lambda *a, **kw: summary.media_disclosure.CardRead(a[2]))
     card = R[:-1] + ('card',)
     row = {
         'id': 'card',

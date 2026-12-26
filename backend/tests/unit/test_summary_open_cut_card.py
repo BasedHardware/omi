@@ -1,6 +1,7 @@
 """A summary written while its owner waits uses and returns no line of a piece they deleted."""
 
 from functools import partial
+from unittest.mock import AsyncMock, Mock
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +15,7 @@ from tests.support.summary_open import NOTES, done, nothing_deleted_in, opened, 
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
 from tests.unit.test_cut_card_rebuild import LINES, _claim, _delete, _set_lines, _undelete, card  # noqa: F401
 from tests.unit.test_recording_reader_visibility import AT, UID, store  # noqa: F401
+from utils.conversations import lifecycle, process_conversation
 from utils.conversations.v3 import policy, service, summary
 
 
@@ -317,9 +319,11 @@ async def test_a_card_its_page_shows_in_full_is_summarized(store, card, opened, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('cut', ['', 'deleted', 'a line of another card'])
-@pytest.mark.parametrize('gated', [False, True])
-async def test_the_open_outlines_only_a_card_shown_in_full(store, card, opened, monkeypatch, cut, gated):  # noqa: F811
-    card.update(v3_unlocked=True, v3_unopened=gated)
+@pytest.mark.parametrize('gated,outline', [(False, True), (True, True), (True, False)])
+async def test_the_open_starts_work_only_for_a_card_shown_in_full(
+    store, card, opened, monkeypatch, cut, gated, outline
+):  # noqa: F811
+    card.update(v3_unlocked=outline, v3_unopened=gated)
     if cut != 'deleted':
         _undelete(store)
     if cut == 'a line of another card':
@@ -344,9 +348,9 @@ async def test_the_open_outlines_only_a_card_shown_in_full(store, card, opened, 
     monkeypatch.setattr(summary, 'prepare', prepare)
     request = SimpleNamespace(headers={'X-Omi-Recording-Detail': '1'}, query_params={})
     response = await routes.conversation_summary_stream('visible', UID, request=request)
-    assert outlined == leased == ([] if cut else ['visible'])
-    # The task this queues looks at the card again and settles one that holds a deleted piece.
-    assert promoted == ['visible'] * gated
+    assert outlined == (['visible'] if outline and not cut else [])
+    assert leased == ([] if cut else ['visible'])
+    assert promoted == (['visible'] if gated and not cut else [])
     frames = [frame async for frame in response.body_iterator]
     assert opened.read == ([] if cut else [[line['text'] for line in LINES]])
     if cut:
@@ -405,3 +409,237 @@ def test_the_check_reads_inside_the_transaction_it_is_given(store, card, monkeyp
     routes.media_disclosure.refuse_reduced_card(UID, row, client=store, transaction='tx')
     routes.media_disclosure.refuse_reduced_card(UID, row, client=store)
     assert used == [{'transaction': 'tx'}] * 2 + [{}] * 2  # The recordings, then the marks of the cards beside it.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cached', [False, True])
+@pytest.mark.parametrize('reason', ['deleted interval', 'locked interval'])
+async def test_an_interrupted_writer_offers_retry_instead_of_empty_success(
+    store, card, opened, cached, reason
+):  # noqa: F811
+    card.update(status='processing', tile_state='writing', v3_process_pending=True)
+    if reason == 'locked interval':
+        _undelete(store)
+        store._rows['locked'] = dict(
+            store._rows['source'],
+            id='locked',
+            is_locked=True,
+            started_at=AT.replace(second=3),
+            finished_at=AT.replace(second=6),
+        )
+        card['v3_recording_ids'] = ['source', 'locked']
+    if cached:
+        card['summary_covers_through'] = card['finished_at']
+    frames = await opened.open()
+    assert len(frames) == 1 and 'Summary unavailable' in frames[0]
+    assert opened.read == opened.saved == opened.failed == [] and opened.released
+    nothing_deleted_in(frames)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('when', ['cached', 'dispatch', 'delivery', 'commit'])
+@pytest.mark.parametrize('change', ['missing', 'marker', 'merged', 'locked', 'sources', 'revision', 'failed'])
+async def test_the_original_card_cannot_authorize_later_work(store, card, opened, when, change):  # noqa: F811
+    _undelete(store)
+    if when == 'cached':
+        card['summary_covers_through'] = card['finished_at']
+    row = routes._get_valid_conversation_by_id(UID, 'visible')
+    stream = summary.stream(UID, row, token='token')
+
+    def replace():
+        if change == 'missing':
+            del store._rows['visible']
+        elif change == 'marker':
+            store.tombstones.add('visible')
+        elif change == 'merged':
+            card['sync_merged_into'] = 'combined'
+        elif change == 'locked':
+            card['is_locked'] = True
+        elif change == 'failed':
+            card['status'] = 'failed'
+        elif change == 'sources':
+            card['v3_recording_ids'] = []
+        else:
+            card['sync_content_revision'] = 2
+
+    def during():
+        replace()
+        opened.emit_title('early title')
+        opened.emit(SECTION)
+
+    if when == 'delivery':
+        opened.during = during
+    elif when == 'commit':
+        opened.saving = replace
+    else:
+        if when == 'dispatch':
+            assert await anext(stream) == 'stage: reading\n\n'
+        replace()
+    frames = [frame async for frame in stream]
+    assert frames[-1].startswith('error: ')
+    assert not any(frame.startswith(('title:', 'data:', 'done:')) for frame in frames)
+    assert len(opened.read) == int(when in ('delivery', 'commit'))
+    assert opened.saved == opened.failed == [] and opened.released
+
+
+@pytest.mark.asyncio
+async def test_a_cached_card_without_recordings_still_needs_to_exist(store, card, opened):  # noqa: F811
+    card.update(v3_recording_ids=None, summary_covers_through=card['finished_at'])
+    row = routes._get_valid_conversation_by_id(UID, 'visible')
+    assert done(await opened.open())['structured'] == card['structured']
+    del store._rows['visible']
+    frames = [frame async for frame in summary.stream(UID, row)]
+    assert len(frames) == 1 and 'Conversation not found' in frames[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('after', [0, 1, 2])
+async def test_a_change_after_save_stops_the_remaining_sections_and_final_answer(
+    store, card, opened, monkeypatch, after  # noqa: F811
+):
+    _undelete(store)
+    card['v3_unlocked'] = True
+    monkeypatch.setitem(NOTES, 'sections', [dict(heading=name, body_markdown='notes') for name in ('A', 'B')])
+    wake = AsyncMock(side_effect=lambda uid: None if after else _delete(store))
+    monkeypatch.setattr(summary, '_wake_created', wake)
+    row = routes._get_valid_conversation_by_id(UID, 'visible')
+    sent = []
+    async for frame in summary.stream(UID, row, token='token'):
+        if frame.startswith('data: '):
+            sent.append(frame)
+            if len(sent) == after:
+                _delete(store)
+    wake.assert_awaited_once()
+    assert opened.saved == [NOTES] and not opened.failed
+    assert len(sent) == after and frame.startswith('error: ')
+
+
+@pytest.mark.asyncio
+async def test_title_edit_suppresses_a_queued_title_and_overrides_the_final_title(store, card, opened):  # noqa: F811
+    _undelete(store)
+
+    def edit():
+        card['user_title'] = 'My title'
+        opened.emit_title('early title')
+        opened.emit(SECTION)
+
+    opened.during = edit
+    frames = await opened.open()
+    assert not any(frame.startswith('title: ') for frame in frames)
+    assert done(frames)['structured'] == {**NOTES, 'title': 'My title'}
+    assert opened.saved == [NOTES]
+
+
+@pytest.mark.parametrize('locked', [False, True])
+@pytest.mark.parametrize('also_changed', [None, 'transcript_segments', 'overview'])
+def test_a_title_edit_alone_allows_the_save(strict, also_changed, locked):  # noqa: F811
+    path = ('users', 'u', 'conversations', 'c')
+    row = dict(
+        id='c',
+        status='completed',
+        started_at=AT,
+        finished_at=AT,
+        transcript_segments=LINES,
+        structured={'title': 'old'},
+    )
+    strict.rows[path] = row
+    original = strict.document('/'.join(path)).get()
+    row['structured'] = {'title': 'Edited'}
+    if locked:
+        row['title_locked'] = True
+    else:
+        row.update(user_title='Edited', summary_due_at=None)
+    if also_changed == 'overview':
+        row['structured']['overview'] = 'Other notes'
+    elif also_changed:
+        row[also_changed] = LINES[:1]
+    token = leases.acquire('u', 'summary-c', firestore_client=strict)
+    save = partial(
+        writers.store_summary, 'u', 'c', token, 0, NOTES, AT, original_snapshot=original, firestore_client=strict
+    )
+    if also_changed:
+        with pytest.raises(summary.Conflict, match='summary_source_changed'):
+            save()
+    else:
+        save()
+        assert strict.rows[path]['structured'] == {**NOTES, 'title': 'Edited', **({'emoji': ''} if locked else {})}
+        assert strict.rows[path]['summary_covers_through'] == AT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cached', [False, True])
+async def test_a_live_recap_cannot_finish_on_a_removed_card(store, card, opened, recaps, cached):  # noqa: F811
+    _undelete(store)
+    row = routes._get_valid_conversation_by_id(UID, 'visible')
+    if cached:
+        recaps.saved = [{'structured': NOTES, 'summary_covers_through': AT}]
+    store.tombstones.add('visible')
+    frames = [frame async for frame in summary.stream(UID, row, token='token', live=True)]
+    assert len(frames) == 1 and 'Conversation not found' in frames[0]
+    assert opened.read == opened.saved == [] and opened.released
+
+
+@pytest.mark.asyncio
+async def test_each_delivery_uses_one_batch_for_both_rows_and_both_markers(
+    store, card, opened, monkeypatch
+):  # noqa: F811
+    _undelete(store)
+    row = routes._get_valid_conversation_by_id(UID, 'visible')
+    read, batches = store.get_all, []
+
+    def get_all(refs, **kwargs):
+        batches.append({ref.path.split(UID + '/')[1] for ref in refs})
+        return read(refs, **kwargs)
+
+    monkeypatch.setattr(store, 'get_all', get_all)
+    opened.during = lambda: (opened.emit_title('early'), opened.emit(SECTION))
+    frames = [frame async for frame in summary.stream(UID, row, token='token')]
+    assert done(frames)['structured'] == NOTES
+    # Admission, dispatch, two callbacks, commit and final answer.
+    assert (
+        batches
+        == [
+            {
+                'conversations/visible',
+                'conversations/source',
+                'deleted_conversations/visible',
+                'deleted_conversations/source',
+            }
+        ]
+        * 6
+    )
+
+
+@pytest.mark.parametrize('when', ['before dispatch', 'before save', 'unchanged'])
+def test_a_promoted_summary_checks_the_owner_view_again_in_the_worker(
+    store, card, opened, monkeypatch, when
+):  # noqa: F811
+    _undelete(store)
+    _set_lines(card, [dict(line, text=(line['text'] + ' ') * 40) for line in LINES])
+    card.update(v3_unopened=False, v3_process_pending=True, tile_state='writing')
+    row = routes._get_valid_conversation_by_id(UID, 'visible')
+    settle = Mock()
+    monkeypatch.setattr(lifecycle, 'complete', Mock())
+    monkeypatch.setattr(writers, 'settle_processing', settle)
+    monkeypatch.setattr(writers, 'begin_processing', Mock(return_value=True))
+
+    def shorten():
+        store._rows['source']['claims'] = [_claim('visible', 0.5, 10)]
+
+    def write(uid, language, conversation, **kwargs):
+        if when == 'before save':
+            shorten()
+        kwargs['before_persist'](conversation)
+        raise StopIteration
+
+    process = Mock(side_effect=write)
+    monkeypatch.setattr(process_conversation, 'process_conversation', process)
+    if when == 'before dispatch':
+        shorten()
+        service._process(UID, row, 'token')
+        process.assert_not_called()
+        assert settle.call_args.kwargs['skipped']
+    else:
+        with pytest.raises(ProcessingPersistenceFenced if when == 'before save' else StopIteration):
+            service._process(UID, row, 'token')
+        process.assert_called_once()

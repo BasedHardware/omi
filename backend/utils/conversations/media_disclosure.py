@@ -20,8 +20,9 @@ from database.conversation_markers import (
 )
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
-from utils.conversations import pre_pairing_quarantine as pairing
+from utils.conversations import history_gate, pre_pairing_quarantine as pairing
 from utils.other.list_budget import ListReadBudget
+from utils.sync.bridge_pending import hidden_from_default_detail
 
 # A read that failed. It never means that the conversation is gone.
 READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
@@ -103,6 +104,28 @@ _SOURCE_FIELDS = [
     'claims',
     'deleted_spans',
     *PAIRING_FIELDS,
+]
+
+
+# A single masked BatchGet covers the card, its recordings and their deletion markers.
+_SUMMARY_FIELDS = [
+    *_SOURCE_FIELDS,
+    'v3_recording_ids',
+    'sync_content_revision',
+    'created_at',
+    'status',
+    'tile_state',
+    'user_title',
+    'title_locked',
+    'structured.title',
+    'sync_bridge_pending',
+    'relevance_decision',
+    'sync_relevance_user_kept',
+    'has_photos',
+    'photos',
+    'starred',
+    'folder_user_set',
+    'external_data.from_segments_client_session_id',
 ]
 
 
@@ -410,7 +433,8 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
-    snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits)
+    limits.setdefault('field_paths', _SOURCE_FIELDS)
+    snapshots = client.get_all(refs, **limits)
     rows: dict[str, dict[str, Any] | None] = {
         doc.reference.path: {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
         for doc in snapshots
@@ -562,17 +586,21 @@ def read_card(
     resolved_merges: dict[str, str] | None = None,
     page: _Page | None = None,
     listed: bool = False,
+    current: bool = False,
 ) -> CardRead:
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
     With ``page`` an app gets nothing of a card if one of its recordings was deleted or is missing, the card as stored
     if no deleted time and no locked recording reaches it, and otherwise only the lines the check leaves. Its owner
     gets the card as stored if nothing was taken from it. No view of a ``listed`` one, read without its lines, means
-    that only they can tell.
+    that only they can tell. For an in-flight summary, ``current`` also checks the card's own access and
+    source membership against the writer's input in the same read.
     """
     ids = row.get('v3_recording_ids')
     if ids is None or ids == []:
-        return CardRead(row)
+        if not current:
+            return CardRead(row)
+        ids = []
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
         return CardRead(None, holds_deleted=True)
     releasing = False
@@ -580,7 +608,40 @@ def read_card(
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
-        sources = page[0] if page else _load(client, user, ids)
+        if current:
+            from database.conversations import is_visible_conversation
+
+            sources = _load(client, user, [cid, *ids], field_paths=_SUMMARY_FIELDS)
+            card, marker = sources.pop(cid)
+            linked = (card or {}).get('v3_recording_ids')
+            if linked is None:
+                linked = []
+            if (
+                not card
+                or card.get('id', cid) != cid
+                or card.get('sync_merged_into')
+                or card.get('is_locked')
+                or not is_visible_conversation(card, include_discarded=True, presentation=True)
+                or not is_visible(uid, cid, card, marked=bool(marker))
+                or hidden_from_default_detail(card)
+                or history_gate.hides(uid, card)
+                or not isinstance(linked, list)
+                or not all(map(_valid_id, linked))
+                or set(linked) != set(ids)
+                or card.get('sync_content_revision') != row.get('sync_content_revision')
+            ):
+                return CardRead(None)
+            locked_title = (card.get('structured') or {}).get('title') if card.get('title_locked') else None
+            row = {
+                **row,
+                'user_title': card.get('user_title') or locked_title,
+                'status': card.get('status'),
+                'tile_state': card.get('tile_state'),
+            }
+            if not ids:
+                return CardRead(row)
+        else:
+            sources = page[0] if page else _load(client, user, ids)
         anchors = page[2] if page else None
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
@@ -645,7 +706,7 @@ def read_card(
         _, holds_deleted = _reaching(row, deleted)
         # A deletion elsewhere in the same recording says nothing about this card.
         clear = not withheld and not cuts
-        if page and owner and clear:
+        if owner and clear and (page or (current and uncertain)):
             return CardRead(row)
         if uncertain:
             view = _owner_text(row) if owner and clear else None
@@ -698,7 +759,7 @@ def refuse_reduced_card(uid: str, row: dict[str, Any], *, client: Any = None, tr
     """Notes are made from every line of ``row``, so they need a card nothing is left out of."""
     reads = _ReadsIn(client, transaction) if transaction is not None else client
     try:
-        card = read_card(uid, row['id'], row, firestore_client=reads, owner=True)
+        card = read_card(uid, row['id'], row, firestore_client=reads, owner=True, current=True)
     except CardUnreadable as error:
         raise ProcessingPersistenceFenced('deletion_state_unreadable') from error
     if not keeps_notes(card, row):
