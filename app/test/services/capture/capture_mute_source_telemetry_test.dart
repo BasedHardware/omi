@@ -76,6 +76,7 @@ void main() {
   test('the closed source set is the wire contract', () {
     expect(CaptureMuteSource.values.map((source) => source.wireName), [
       'live_bar',
+      'home_row',
       'live_page',
       'device_settings',
       'quick_action',
@@ -90,6 +91,7 @@ void main() {
 
   for (final source in [
     CaptureMuteSource.liveBar,
+    CaptureMuteSource.homeRow,
     CaptureMuteSource.livePage,
     CaptureMuteSource.deviceSettings,
     CaptureMuteSource.quickAction,

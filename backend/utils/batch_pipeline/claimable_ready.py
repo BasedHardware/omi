@@ -13,7 +13,6 @@ from google.cloud.firestore import FieldFilter
 
 from config import batch_pipeline_protected_share as protected
 from config.batch_pipeline import Priority, SCHEDULER_SHARDS, scheduler_control_key
-from config.batch_pipeline_pendant_journal import stage_name
 from config.batch_pipeline_providers import provider_config
 from database import batch_pipeline_privacy as privacy, privacy_check_metrics
 from database.batch_pipeline_policy import check_unit_privacy
@@ -63,7 +62,6 @@ JOB_FIELDS = (
     'capture_at',
     'capture_time_trust',
     'privacy_generation',
-    'journal_generation',
     'conversation_id',
     'capture_source_conversation_id',
     'conversation_ids',
@@ -198,13 +196,6 @@ class _Snapshot:
         )
 
     probe_write_privacy = check_privacy
-
-    def check_journal(self, uid, generation):
-        if generation is not None:
-            ref = self.client.collection('pendant_journal_' + stage_name()).document(privacy.privacy_owner_key(uid))
-            state = self.read(ref).to_dict() or {}
-            if state.get('generation') != generation or state.get('state') != 'open':
-                raise privacy.BatchPrivacyBlocked('recording_privacy_changed')
 
 
 def _gate(tx, job, ceiling):

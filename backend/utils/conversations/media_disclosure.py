@@ -613,8 +613,11 @@ def read_card(
             view = _owner_text(row) if owner and not withheld and not cuts else None
         else:
             view = _project(row, [*allowed, *shared], cuts, withheld, allowed if pauses else reach, elsewhere)
-        if cuts and view is not None and not page:  # a page does not read when each marker was written
-            _stamp(view, row, reads)
+        # A boundary alone can shrink an owner's view until the next claim. Keep the card's own
+        # revision so the full card can replace it. A deletion must supersede the cached full view.
+        # Pages lack marker revisions, and a missing legacy source cannot vouch for a new version.
+        if view is not None and view is not row and page is None and (cuts or (owner and not uncertain)):
+            _stamp(view, row, reads if cuts else [])
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
         return CardRead(view, bool(cuts), holds_deleted, releasing)

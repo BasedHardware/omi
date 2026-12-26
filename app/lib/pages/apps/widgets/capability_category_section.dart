@@ -183,7 +183,7 @@ class CapabilitySectionAppItemCard extends StatelessWidget {
                     const SizedBox(height: 2),
                     Row(
                       children: [
-                        const FaIcon(FontAwesomeIcons.solidStar, color: Colors.white, size: 9),
+                        FaIcon(FontAwesomeIcons.solidStar, color: OmiColors.textPrimary, size: 9),
                         const SizedBox(width: 4),
                         Text(
                           app.getRatingAvg()!,

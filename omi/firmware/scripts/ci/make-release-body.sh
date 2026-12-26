@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Generate a firmware GitHub Release body, including the KEY_VALUE block that
-# backend/routers/firmware.py parses to serve OTA updates.
+# backend-go/internal/api/updates/rules/firmware.go parses to serve OTA updates.
 #
 # Inputs via environment:
 #   TITLE                 release title heading (required)
@@ -17,7 +17,7 @@
 #   HOW_TO_FLASH          optional multiline "How to Flash" section
 #   OUT                   output file path (required)
 #
-# Contract notes (verified against backend/routers/firmware.py):
+# Contract notes:
 #   - release_firmware_version is REQUIRED or the release is silently dropped.
 #   - changelog is split on '|'; ota_update_steps is split on ','.
 #   - is_legacy_secure_dfu must be the literal True/False (CV1=False MCUboot;

@@ -16,6 +16,7 @@ import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/steps/single_press_step.dart';
 import 'package:omi/providers/app_provider.dart';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -39,9 +40,11 @@ Stream<ServerMessageChunk> answered() async* {
       message: row('a', 'Your meeting is at two.', MessageSender.ai));
 }
 
-Widget questionStep(PendantTutorialHarness h, {VoidCallback? onComplete}) =>
-    ChangeNotifierProvider<DeviceOnboardingProvider>.value(
-      value: h.tutorial,
+Widget questionStep(PendantTutorialHarness h, {VoidCallback? onComplete, bool fresh = false}) => MultiProvider(
+      providers: [
+        ChangeNotifierProvider<DeviceOnboardingProvider>.value(value: h.tutorial),
+        ChangeNotifierProvider<CaptureProvider>.value(value: h.capture),
+      ],
       child: MaterialApp(
         theme: buildOmiTheme(),
         localizationsDelegates: const [
@@ -51,7 +54,10 @@ Widget questionStep(PendantTutorialHarness h, {VoidCallback? onComplete}) =>
           GlobalCupertinoLocalizations.delegate
         ],
         supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(body: SinglePressStep(onComplete: onComplete ?? () {})),
+        home: Scaffold(
+            body: fresh
+                ? OmiFreshScope(child: SinglePressStep(onComplete: onComplete ?? () {}))
+                : SinglePressStep(onComplete: onComplete ?? () {})),
       ),
     );
 MessageProvider messages(Stream<ServerMessageChunk> Function() stream,
@@ -398,4 +404,54 @@ void main() {
     h.dispose();
     await tester.pump();
   });
+
+  for (final fresh in [false, true]) {
+    testWidgets('a paused Omi offers Resume Recording instead of listening to nothing${fresh ? ', new look' : ''}',
+        (tester) async {
+      if (fresh) {
+        // The smallest phone at twice the text size.
+        tester.view.physicalSize = const Size(320, 568);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      }
+      SharedPreferences.setMockInitialValues({'deviceIdHash': 'fixture', 'voiceResponseMode': 0, 'deviceMuted': true});
+      await SharedPreferencesUtil.init();
+      final h = PendantTutorialHarness(messages(answered));
+      addTearDown(h.dispose);
+      var skipped = false;
+      await tester.pumpWidget(questionStep(h, onComplete: () => skipped = true, fresh: fresh));
+      for (var press = 0; press < 2; press++) {
+        h.press();
+        await flush(tester);
+        expect(find.text('Say it out loud. Omi is listening.'), findsNothing);
+        expect(find.text("Didn't catch that — try again"), findsNothing);
+        expect(find.text('Recording paused'), findsOneWidget);
+        expect(find.text('Resume Recording'), findsOneWidget);
+        // Nothing on the page asks for a press.
+        expect(find.text('Press the button on your Omi'), findsNothing);
+        expect(find.text('One short press'), findsNothing);
+        if (fresh) expect(tester.widget<OmiFreshPendant>(find.byType(OmiFreshPendant)).pressing, isFalse);
+      }
+      await tester.ensureVisible(find.byKey(const Key('device_onboarding_skip_step')));
+      await tester.tap(find.byKey(const Key('device_onboarding_skip_step')));
+      expect(skipped, isTrue);
+
+      await tester.ensureVisible(find.byKey(const Key('device_onboarding_resume_recording')));
+      await tester.tap(find.byKey(const Key('device_onboarding_resume_recording')));
+      await flush(tester);
+      // No link to resume on: the notice says so and stays, ready for another try.
+      expect(find.text("Couldn't resume recording. Try again."), findsOneWidget);
+      expect(find.text('Resume Recording'), findsOneWidget);
+
+      await SharedPreferencesUtil().setCaptureMuted(false);
+      h.submit();
+      await flush(tester);
+      expect(find.text('Your meeting is at two.'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      h.dispose();
+      await tester.pump();
+    });
+  }
 }
