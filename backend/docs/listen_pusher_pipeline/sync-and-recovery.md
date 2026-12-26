@@ -98,6 +98,7 @@ confirmed empty output. Missing evidence stays pending. `final_conversation_ids_
 shared or uncertain attribution, legacy results and incomplete output. Retries recheck owner authority,
 generation and metageneration. Turning the switch off pauses registration, result bookkeeping and delivery
 while preserving existing rows for replay.
+See the [rollout and verification note](changes/2026-12-25-sync-archive-results.md).
 
 ## Signed phone original retention
 
