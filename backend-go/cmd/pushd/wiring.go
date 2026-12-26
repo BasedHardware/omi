@@ -179,6 +179,12 @@ func resultOf(err error) string {
 // devwebhook's closed sets.
 type webhookObserver struct{ m *metrics }
 
+func (o webhookObserver) Fragments(outcome devwebhook.Outcome, count int) {
+	if outcome != devwebhook.NotConfigured && count > 0 {
+		o.m.fragments.WithLabelValues("developer", string(outcome)).Add(float64(count))
+	}
+}
+
 func (o webhookObserver) Delivery(w devwebhook.Webhook, outcome devwebhook.Outcome) {
 	o.m.webhookDeliveries.WithLabelValues(string(w), string(outcome)).Inc()
 }

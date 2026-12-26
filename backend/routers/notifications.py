@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from database.redis_db import get_enabled_apps
 from database.chat import add_integration_chat_message
+from utils.delivery_guard import PerAttempt
 from utils.admin_key import has_valid_admin_key
 from utils.app_account_access import require_account_open_to_apps
 from utils.apps import (
@@ -165,7 +166,7 @@ def send_app_notification_to_user(
         source='api.v1.integration',
         policy=NotificationPolicy.EXTERNAL_APP_HOURLY,
         push=push,
-        before_send=lambda: transcript_delivery.account_allowed(uid),
+        before_send=PerAttempt(lambda: transcript_delivery.account_allowed(uid)),
     )
     outcome = dispatch_notification(intent)
     if outcome.rate_limit is None:

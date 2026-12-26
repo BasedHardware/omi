@@ -25,6 +25,8 @@ from utils.http_client import (
     latest_wins_check,
 )
 from utils.conversations import transcript_delivery
+from utils.delivery_guard import PerAttempt
+from utils import live_delivery_metrics
 from utils.executors import db_executor, postprocess_executor, run_blocking
 from utils.async_tasks import gather_safe
 import utils.dev_cache as dev_cache
@@ -91,6 +93,10 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+class IntegrationSourcePending(RuntimeError):
+    """The source cannot yet be confirmed. Keep its durable delivery pending."""
+
+
 class ExternalIntegrationFanoutError(RetryableDependencyFailure):
     """At least one durable finalization webhook did not acknowledge delivery.
 
@@ -143,7 +149,7 @@ def _notify_app_owner(app_id: str, title: str, body: str, *, source_check=None):
                 return (source_check is None or source_check()) and transcript_delivery.account_allowed(owner)
 
             if allowed():
-                send_notification(owner, title, body, before_send=allowed)
+                send_notification(owner, title, body, before_send=PerAttempt(allowed))
     except Exception as e:
         logger.warning(f'Failed to notify app owner for {app_id}: {e}')
 
@@ -531,7 +537,7 @@ async def trigger_external_integrations(
     if require_delivery and any(not result.ok for result in results):
         raise ExternalIntegrationFanoutError('Incomplete integration delivery')
     if 'visibility_unavailable' in processing_failures:
-        raise ConversationMarkersUnavailable('visibility_unavailable')
+        raise IntegrationSourcePending('visibility_unavailable')
     if processing_failures:
         raise RuntimeError(
             f'{len(processing_failures)} finalization app integrations failed during processing '
@@ -992,6 +998,7 @@ async def _async_trigger_realtime_integrations(
             return
         webhook_effect = f'app:{app.id}:webhook'
         if await run_blocking(db_executor, is_app_webhook_disabled, app.id):
+            live_delivery_metrics.outcome('disabled')
             return
         if ownership is not None:
             await ownership.check()
@@ -1036,6 +1043,7 @@ async def _async_trigger_realtime_integrations(
                 if ownership is not None:
                     await ownership.check()
                     if not await ownership.begin(webhook_effect):
+                        live_delivery_metrics.outcome('duplicate')
                         cb.release_unused_probe()
                         return
                     webhook_pending = True
@@ -1052,6 +1060,8 @@ async def _async_trigger_realtime_integrations(
                     extensions=pin_kwargs['extensions'],
                     follow_redirects=False,
                 )
+            if 200 <= response.status_code < 300:
+                live_delivery_metrics.outcome('delivered')
             if not await current_source():
                 cb.release_unused_probe()
                 if ownership is not None:
@@ -1174,7 +1184,15 @@ async def _async_trigger_realtime_integrations(
             logger.error(f"App integration error: {e}")
             return
 
-    await gather_safe(*[_single(app) for app in filtered_apps], label="realtime_integrations", max_concurrency=10)
+    async def deliver(app):
+        with live_delivery_metrics.fragments('app', len(segments)):
+            await _single(app)
+
+    await gather_safe(
+        *[deliver(app) for app in filtered_apps if app.external_integration.webhook_url],
+        label="realtime_integrations",
+        max_concurrency=10,
+    )
 
     app_name_by_id = {app.id: app.name for app in filtered_apps}
     messages = []
@@ -1253,7 +1271,7 @@ def send_app_notification(
             app_id=app_id,
             message=message,
             target=target,
-            before_send=before_send,
+            before_send=PerAttempt(before_send) if before_send else None,
             source='app_integrations.internal',
         )
     )
@@ -1270,7 +1288,7 @@ async def send_app_notification_async(
             app_id=app_id,
             message=message,
             target=target,
-            before_send=before_send,
+            before_send=PerAttempt(before_send) if before_send else None,
             source='app_integrations.realtime',
         )
     )

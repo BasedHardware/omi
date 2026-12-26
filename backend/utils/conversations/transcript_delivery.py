@@ -11,6 +11,7 @@ from database.conversation_effect_fence import AccountUnavailable, require_activ
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_in
 from database.conversation_sources import names_a_document
 from utils.conversations import history_gate
+from utils import live_delivery_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +157,7 @@ def _check(scope, read, uid, *args, retry_on_error=False):
             except Exception as error:
                 _checks.labels(scope, 'read_failed').inc()
                 if attempt:
+                    live_delivery_metrics.outcome('read_failed')
                     if retry_on_error:
                         raise ConversationMarkersUnavailable('Delivery source unavailable') from error
                     logger.warning('Delivery source unavailable type=%s', type(error).__name__)
@@ -165,6 +167,8 @@ def _check(scope, read, uid, *args, retry_on_error=False):
                 if retry_on_error and state in ('no_row', 'no_status', 'held'):
                     raise ConversationMarkersUnavailable('Delivery source pending')
                 if attempt or scope != 'realtime' or state not in ('no_row', 'no_status'):
+                    if state != 'allowed':
+                        live_delivery_metrics.outcome(state)
                     return state == 'allowed'
             # Outside the transaction. Only repeat the read, never the outbound request.
             time.sleep(0.05)
@@ -183,6 +187,7 @@ def allowed(
     realtime: bool = False,
 ) -> bool:
     if not conversation_id:
+        live_delivery_metrics.outcome('no_row')
         _checks.labels('realtime' if realtime else 'conversation', 'no_row').inc()
         if retry_on_error:
             raise ConversationMarkersUnavailable('Delivery source missing')

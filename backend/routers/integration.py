@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 import database.conversations as conversations_db
 import utils.apps as apps_utils
+from utils.delivery_guard import PerAttempt
 from utils.app_account_access import require_account_open_to_apps
 from utils.apps import verify_api_key
 import database.redis_db as redis_db
@@ -605,7 +606,7 @@ def send_notification_via_integration(
             message=message,
             source='api.v2.integration',
             policy=NotificationPolicy.EXTERNAL_APP_HOURLY,
-            before_send=lambda: transcript_delivery.account_allowed(uid),
+            before_send=PerAttempt(lambda: transcript_delivery.account_allowed(uid)),
         )
     )
     if outcome.rate_limit is None:

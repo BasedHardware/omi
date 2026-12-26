@@ -69,6 +69,7 @@ const (
 // only from the closed sets here: no uid, URL or remote text.
 type Observer interface {
 	Delivery(w Webhook, o Outcome)
+	Fragments(o Outcome, count int)
 	Attempt(w Webhook, result string)
 }
 
@@ -153,23 +154,36 @@ func (w *Webhooks) Close() { w.client.CloseIdleConnections() }
 
 // Transcript is realtime_transcript_webhook for one queued item.
 func (w *Webhooks) Transcript(ctx context.Context, uid, _ string, item pushd.TranscriptItem) error {
+	final := Failed
+	defer func() { w.obs.Fragments(final, len(item.Segments)) }()
 	target, outcome, err := w.target(ctx, uid, RealtimeTranscript)
 	if err != nil || outcome != "" {
-		w.obs.Delivery(RealtimeTranscript, cmpOutcome(outcome, Failed))
+		final = cmpOutcome(outcome, Failed)
+		w.obs.Delivery(RealtimeTranscript, final)
 		return err
 	}
 	body, err := transcriptBody(item.Segments, uid)
 	if err != nil {
-		w.obs.Delivery(RealtimeTranscript, InvalidInput)
+		final = InvalidInput
+		w.obs.Delivery(RealtimeTranscript, final)
 		return err
 	}
 	target = withQuery(target, safehttp.QueryParam{Name: "uid", Value: uid})
 	if !w.breakers.Allow(target) {
-		w.obs.Delivery(RealtimeTranscript, BreakerOpen)
+		final = BreakerOpen
+		w.obs.Delivery(RealtimeTranscript, final)
 		return nil
 	}
 	resp, err := w.post(ctx, delivery{hook: RealtimeTranscript, uid: uid, recording: item.MemoryID, target: target, body: body,
 		contentType: "application/json", readMessage: true})
+	switch {
+	case success(resp.status):
+		final = Delivered
+	case errors.Is(err, errSourceUnavailable) || ctx.Err() != nil:
+		final = Cancelled
+	case err == nil:
+		final = Rejected
+	}
 	return w.settle(ctx, RealtimeTranscript, uid, target, item.MemoryID, resp, err)
 }
 

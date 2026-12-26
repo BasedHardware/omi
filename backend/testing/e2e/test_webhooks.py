@@ -186,6 +186,8 @@ def test_dev_webhook_failure_fallback_only_reports_disable_transition(monkeypatc
         'delayed',
         'no_status',
         'partial',
+        'cut_pending',
+        'claimed',
         'session',
         'card',
         'account',
@@ -200,7 +202,20 @@ def test_dev_webhook_failure_fallback_only_reports_disable_transition(monkeypatc
 def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake_redis, monkeypatch, change):
     from unittest.mock import AsyncMock, MagicMock
 
-    from utils import app_integrations as apps, webhooks
+    from utils import app_integrations as apps, webhooks, live_delivery_metrics
+    from collections import Counter
+
+    def counts():
+        return Counter(
+            {
+                (s.labels['destination'], s.labels['outcome']): s.value
+                for m in live_delivery_metrics._fragments.collect()
+                for s in m.samples
+                if s.name.endswith('_total')
+            }
+        )
+
+    before = counts()
     from utils.batch_pipeline import realtime_webhooks as batch
 
     _configure_realtime_webhook(client, auth_headers)
@@ -212,6 +227,11 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
     marker = fake_firestore.collection('account_deletions').document('123')
     if change == 'recording':
         card.update({'recording': True, 'status': 'in_progress'})
+    if change == 'cut_pending':
+        card.update({'send_blocked_spans': [{'start': 4, 'end': 5}]})
+    if change == 'claimed':
+        card.update({'claims': [{'conversation_id': 'child'}]})
+        owner.collection('deleted_conversations').document('child').set({'deleted': True})
     if change == 'partial':
         card.update({'recording': True, 'status': 'in_progress', 'deleted_spans': [{'start': 4, 'end': 5}]})
     first = True
@@ -240,7 +260,7 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
     app.has_capability.return_value = False
     monkeypatch.setattr(apps, 'get_available_apps', lambda *a, **kw: [app])
     monkeypatch.setattr(apps, 'plugin_transport', lambda *_: None)
-    monkeypatch.setattr(batch, '_has_realtime_app', lambda *_: True)
+    monkeypatch.setattr(batch, '_realtime_app_count', lambda *_: True)
     monkeypatch.setattr(webhooks, '_get_dev_webhook_retry_delays', lambda: (0.0,))
     monkeypatch.setattr(webhooks, 'send_webhook_notification', MagicMock())
     monkeypatch.setattr(apps, 'send_app_notification_async', AsyncMock())
@@ -300,7 +320,7 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
             if change == 'account':
                 owner.delete()
             outcome = await pending
-            if change not in ('session', 'card', 'account', 'partial'):
+            if change not in ('session', 'card', 'account', 'partial', 'cut_pending', 'claimed'):
                 assert outcome == 'dispatched'
 
     writes = []
@@ -324,6 +344,9 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
     finally:
         marker.delete()
     assert writes == []
+    if change in ('visible', 'delayed', 'first_read', 'cut_pending', 'claimed'):
+        outcome = {'cut_pending': 'hidden', 'claimed': 'deleted'}.get(change, 'delivered')
+        assert counts() - before == {('app', outcome): 1, ('developer', outcome): 1}
     if change in ('visible', 'recording', 'first_read', 'delayed', 'no_status'):
         assert sorted(requests) == ['app.test', 'webhook.test']
     elif change == 'retry':

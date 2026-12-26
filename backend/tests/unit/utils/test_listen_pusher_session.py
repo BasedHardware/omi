@@ -282,7 +282,7 @@ def test_emergency_legacy_bounded_audio_and_transcript_buffers(monkeypatch):
     session = make_session(config_overrides={"max_segment_buffer_size": 2, "max_audio_buffer_size": 5})
 
     session.transcript_send([{"id": "seg-1"}, {"id": "seg-2"}, {"id": "seg-3"}])
-    assert list(session.segment_buffers) == [{"id": "seg-2"}, {"id": "seg-3"}]
+    assert [segment for _, segment in session.segment_buffers] == [{"id": "seg-2"}, {"id": "seg-3"}]
 
     session.audio_bytes_send(b"abc", received_at=1.0)
     session.audio_bytes_send(b"def", received_at=2.0)
@@ -389,7 +389,7 @@ async def test_failed_transcript_send_retains_buffer_for_retry():
     session.transcript_send([{"id": "seg-1"}])
 
     await session._transcript_flush()
-    assert list(session.segment_buffers) == [{"id": "seg-1"}]
+    assert [segment for _, segment in session.segment_buffers] == [{"id": "seg-1"}]
 
     await session._transcript_flush()
     assert list(session.segment_buffers) == []
@@ -700,7 +700,7 @@ async def test_cancelled_send_retains_buffer(flush):
         session.transcript_send([{"id": "seg-1"}])
         with pytest.raises(asyncio.CancelledError):
             await session._transcript_flush()
-        assert list(session.segment_buffers) == [{"id": "seg-1"}]
+        assert [segment for _, segment in session.segment_buffers] == [{"id": "seg-1"}]
     else:
         session.audio_bytes_send(b"abcd", received_at=100.0)
         with pytest.raises(asyncio.CancelledError):
@@ -1863,3 +1863,31 @@ async def test_replaced_socket_ack_cannot_qualify_legacy_replacement(monkeypatch
     await session.pusher_receive()
     assert not session.record_close_supported
     assert not replacement.sent
+
+
+@pytest.mark.anyio
+async def test_transcript_switch_preserves_origin_and_only_requeues_unsent_frames():
+    current = ['first']
+    ws = FakePusherWebSocket(send_errors=[None, RuntimeError("connection interrupted")])
+    session = make_session(
+        ws=ws,
+        config_overrides={'max_segment_buffer_size': 5},
+        deps_overrides={'get_current_conversation_id': lambda: current[0]},
+    )
+    await session.connect()
+    session.transcript_send([{'id': 'a'}])
+    current[0] = 'second'
+    session.transcript_send([{'id': 'b'}, {'id': 'c'}])
+    await session._transcript_flush()
+    current[0] = 'third'
+    replacement = FakePusherWebSocket()
+    session.pusher_ws = replacement
+    session.transcript_send([{'id': 'd'}], 'second')
+    session.transcript_send([{'id': 'e'}])
+    await session._transcript_flush()
+    frames = [frame_json(frame) for frame in ws.sent + replacement.sent if frame_type(frame) == 102]
+    assert [(f['memory_id'], [s['id'] for s in f['segments']]) for f in frames] == [
+        ('first', ['a']),
+        ('second', ['b', 'c', 'd']),
+        ('third', ['e']),
+    ]

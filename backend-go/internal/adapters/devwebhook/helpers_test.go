@@ -46,10 +46,11 @@ func (c *waitClock) asked() []time.Duration {
 type note struct{ uid, title, body string }
 
 type recorder struct {
-	mu       sync.Mutex
-	notes    []note
-	outcomes []Outcome
-	attempts []string
+	mu        sync.Mutex
+	notes     []note
+	outcomes  []Outcome
+	fragments int
+	attempts  []string
 }
 
 func syntheticSource(context.Context, string, Webhook, string) bool { return true }
@@ -62,6 +63,12 @@ func (r *recorder) NotifyIfCurrent(ctx context.Context, uid, title, body string,
 	defer r.mu.Unlock()
 	r.notes = append(r.notes, note{uid, title, body})
 	return nil
+}
+
+func (r *recorder) Fragments(_ Outcome, count int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fragments += count
 }
 
 func (r *recorder) Delivery(_ Webhook, o Outcome) {

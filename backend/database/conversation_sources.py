@@ -169,7 +169,7 @@ def memory_conversation_ids(row):
                 yield from _evidence_sources(evidence)
 
 
-def _summary_sources(row):
+def summary_sources(row):
     for field in (
         'conversation_refs',
         'highlights',
@@ -196,7 +196,7 @@ def _summary_sources(row):
 
 def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: bool = False) -> list[T]:
     """Keep unlinked rows. Suppress only records with a known removed source."""
-    sources = _summary_sources if summaries else memory_conversation_ids
+    sources = summary_sources if summaries else memory_conversation_ids
     refs = [{cid for cid in sources(row) if isinstance(cid, str) and cid} for row in rows]
     ids = set().union(*refs)
     if not ids:
@@ -269,7 +269,7 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
 
 def shared_summary_source_gone(uid: str, row: dict, *, client) -> bool:
     """A recap mixes every source in its text, so one that is gone closes the public link."""
-    named = {key for key in _summary_sources(row) if isinstance(key, str) and names_a_document(key)}
+    named = {key for key in summary_sources(row) if isinstance(key, str) and names_a_document(key)}
     return _source_removed(uid, named, set(), client=client)
 
 

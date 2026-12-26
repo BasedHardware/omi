@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 from config.action_item_reminder_policy import should_schedule_action_item_reminder
 from firebase_admin import messaging, auth
+from utils.delivery_guard import PerAttempt, send_checked
 import database.notifications as notification_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, postprocess_executor, run_blocking
@@ -307,7 +308,11 @@ def _send_to_user(
         return 0
 
     try:
-        response = _send_messages(messages)
+        response = (
+            send_checked(messaging, messages, before_send)
+            if isinstance(before_send, PerAttempt)
+            else _send_messages(messages)
+        )
         success_count, invalid_tokens = _collect_send_results(response, tokens)
     except Exception as e:
         logger.error('FCM batch send error_type=%s', type(e).__name__[:64])
@@ -375,7 +380,11 @@ async def _send_to_user_async(
         else:
 
             def send_if_current():
-                return _send_messages(messages) if before_send() else None
+                if not before_send():
+                    return None
+                if isinstance(before_send, PerAttempt):
+                    return send_checked(messaging, messages, before_send)
+                return _send_messages(messages)
 
             response = await run_blocking(postprocess_executor, send_if_current)
             if response is None:

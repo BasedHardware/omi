@@ -257,7 +257,7 @@ def _part_in_flight(monkeypatch):
         assert release.wait(timeout=5)
         return False
 
-    monkeypatch.setattr(rw, '_has_realtime_app', lookup)
+    monkeypatch.setattr(rw, '_realtime_app_count', lookup)
     pool = ThreadPoolExecutor(max_workers=2)
     monkeypatch.setattr(rw, 'db_executor', pool)
     assert _call() == 'queued'

@@ -854,7 +854,7 @@ async def test_source_changes_at_send_do_not_exhaust_delivery_budget(strict, del
     strict.rows[C] = derived()
     settle(strict)
     for _ in range(writers.CREATED_MAX_ATTEMPTS + 1):
-        delivery.failures.append(created.ConversationMarkersUnavailable('pending'))
+        delivery.failures.append(created.IntegrationSourcePending('pending'))
         assert await created.deliver('synthetic') == 0
         assert strict.rows[C]['v3_created_pending'] and 'v3_created_delivered_at' not in strict.rows[C]
         assert strict.rows[C]['v3_created_claim_until'] is None

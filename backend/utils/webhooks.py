@@ -13,7 +13,7 @@ from weakref import WeakValueDictionary
 import httpx
 
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
-from database.conversation_sources import visible_records
+from database.conversation_sources import summary_sources
 from database.redis_db import (
     get_user_webhook_db,
     user_webhook_status_db,
@@ -32,6 +32,8 @@ from models.users import WebhookType, webhook_url_from_setting
 from utils.conversations.render import populate_speaker_names, populate_folder_names
 from utils.conversations.render import conversation_to_dict, redact_conversation_for_integration
 from utils.conversations import transcript_delivery
+from utils.delivery_guard import PerAttempt
+from utils import live_delivery_metrics
 from utils.executors import db_executor, run_blocking
 from utils.http_client import (
     UnsafeWebhookURLError,
@@ -66,8 +68,10 @@ def _check_webhook_source(uid, conversation_id, summary):
         deleted_ids(uid, [conversation_id]) or not transcript_delivery.allowed(uid, conversation_id)
     ):
         raise _SourceRemoved()
-    if summary and not visible_records(uid, [summary], client=None, summaries=True):
-        raise _SourceRemoved()
+    if summary:
+        for cid in set(summary_sources(summary)):
+            if cid is not None and (not isinstance(cid, str) or not transcript_delivery.allowed(uid, cid)):
+                raise _SourceRemoved()
 
 
 def _is_privacy_blocked(exc: BaseException) -> bool:
@@ -284,6 +288,8 @@ async def _post_dev_webhook(
                         f'{webhook_name}: delivery succeeded status={response.status_code} '
                         f'attempt={attempt_number}/{attempts} url={log_url}'
                     )
+                    if webhook_name == 'realtime_transcript_webhook':
+                        live_delivery_metrics.outcome('delivered')
                     await check_attempt()
                     return response
                 failure_reason = f'HTTP {response.status_code}'
@@ -361,7 +367,7 @@ async def _handle_dev_webhook_disable(uid: str, wtype: str, should_disable: bool
             'Developer Webhook Auto-Disabled',
             f'Your {wtype_str} webhook has been auto-disabled after {_DEV_FAILURE_THRESHOLD} consecutive failures. '
             'Please fix your endpoint and re-enable it from developer settings.',
-            before_send=before_send,
+            before_send=PerAttempt(before_send) if before_send else None,
         )
 
 
@@ -567,74 +573,77 @@ async def realtime_transcript_webhook(
         if not webhook_url:
             return
         webhook_url = _append_query_params(webhook_url, {'uid': uid})
-        journey_attempt = ClientJourneyAttempt('app_webhook_delivery', bounded_client_kind(client_kind))
-        cb = get_webhook_circuit_breaker(webhook_url)
-        if not cb.allow_request():
-            journey_attempt.fail('dependency_unavailable')
-            logger.info(
-                f'realtime_transcript_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}'
+        with live_delivery_metrics.fragments('developer', len(segments)):
+            await _send_live_transcript(
+                uid, segments, conversation_id, session_id, client_kind, webhook_url, check_recording
             )
-            return
-        try:
-            response = await _post_dev_webhook(
-                'realtime_transcript_webhook',
-                webhook_url,
-                json={'segments': [transcript_segment_for_client(s) for s in segments], 'session_id': uid},
-                headers={'Content-Type': 'application/json'},
-                dlq_uid=uid,
-                conversation_id=conversation_id,
-                upload_session=session_id,
-            )
-            if response.status_code >= 200 and response.status_code < 300:
-                journey_attempt.succeed()
-                cb.record_success()
-                await run_blocking(db_executor, record_dev_webhook_success, uid, WebhookType.realtime_transcript)
-                try:
-                    if response.status_code == 200:
-                        response_data = response.json()
-                        if not response_data:
-                            return
-                        message = response_data.get('message', '')
-                        if len(message) > 5:
 
-                            def notify_if_current():
-                                if check_recording():
-                                    send_webhook_notification(uid, message, before_send=check_recording)
 
-                            await run_blocking(db_executor, notify_if_current)
-                except Exception:
-                    pass
-            else:
-                journey_attempt.fail('upstream_rejected')
-                cb.record_failure()
-                should_disable = await run_blocking(
-                    db_executor,
-                    record_dev_webhook_failure,
-                    uid,
-                    WebhookType.realtime_transcript,
-                    response.status_code,
-                    f'HTTP {response.status_code}',
-                )
-                await _handle_dev_webhook_disable(
-                    uid, WebhookType.realtime_transcript, should_disable, before_send=check_recording
-                )
-        except Exception as e:
-            if _is_privacy_blocked(e):
-                cb.release_unused_probe()
-                journey_attempt.fail('privacy_blocked')
-                logger.info(f'realtime_transcript_webhook: skipped by privacy authority ({type(e).__name__})')
-                return
-            journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
+async def _send_live_transcript(uid, segments, conversation_id, session_id, client_kind, webhook_url, check_recording):
+    journey_attempt = ClientJourneyAttempt('app_webhook_delivery', bounded_client_kind(client_kind))
+    cb = get_webhook_circuit_breaker(webhook_url)
+    if not cb.allow_request():
+        journey_attempt.fail('dependency_unavailable')
+        logger.info(f'realtime_transcript_webhook: circuit breaker open for {_redact_webhook_url(webhook_url)[:80]}')
+        return
+    try:
+        response = await _post_dev_webhook(
+            'realtime_transcript_webhook',
+            webhook_url,
+            json={'segments': [transcript_segment_for_client(s) for s in segments], 'session_id': uid},
+            headers={'Content-Type': 'application/json'},
+            dlq_uid=uid,
+            conversation_id=conversation_id,
+            upload_session=session_id,
+        )
+        if response.status_code >= 200 and response.status_code < 300:
+            journey_attempt.succeed()
+            cb.record_success()
+            await run_blocking(db_executor, record_dev_webhook_success, uid, WebhookType.realtime_transcript)
+            try:
+                if response.status_code == 200:
+                    response_data = response.json()
+                    if not response_data:
+                        return
+                    message = response_data.get('message', '')
+                    if len(message) > 5:
+
+                        def notify_if_current():
+                            if check_recording():
+                                send_webhook_notification(uid, message, before_send=check_recording)
+
+                        await run_blocking(db_executor, notify_if_current)
+            except Exception:
+                pass
+        else:
+            journey_attempt.fail('upstream_rejected')
             cb.record_failure()
             should_disable = await run_blocking(
-                db_executor, record_dev_webhook_failure, uid, WebhookType.realtime_transcript, 0, type(e).__name__
+                db_executor,
+                record_dev_webhook_failure,
+                uid,
+                WebhookType.realtime_transcript,
+                response.status_code,
+                f'HTTP {response.status_code}',
             )
             await _handle_dev_webhook_disable(
                 uid, WebhookType.realtime_transcript, should_disable, before_send=check_recording
             )
-            logger.error(f"Error sending realtime transcript to developer webhook: {type(e).__name__}")
-    else:
-        return
+    except Exception as e:
+        if _is_privacy_blocked(e):
+            cb.release_unused_probe()
+            journey_attempt.fail('privacy_blocked')
+            logger.info(f'realtime_transcript_webhook: skipped by privacy authority ({type(e).__name__})')
+            return
+        journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
+        cb.record_failure()
+        should_disable = await run_blocking(
+            db_executor, record_dev_webhook_failure, uid, WebhookType.realtime_transcript, 0, type(e).__name__
+        )
+        await _handle_dev_webhook_disable(
+            uid, WebhookType.realtime_transcript, should_disable, before_send=check_recording
+        )
+        logger.error(f"Error sending realtime transcript to developer webhook: {type(e).__name__}")
 
 
 def get_audio_bytes_webhook_seconds(uid: str):
@@ -812,4 +821,6 @@ def webhook_first_time_setup(uid: str, wType: WebhookType) -> bool:
 
 
 def send_webhook_notification(user_id: str, message: str, *, before_send=None):
-    send_notification(user_id, "Webhook" + ' says', message, before_send=before_send)
+    send_notification(
+        user_id, "Webhook" + ' says', message, before_send=PerAttempt(before_send) if before_send else None
+    )

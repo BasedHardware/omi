@@ -19,6 +19,7 @@ class Rows(dict):
     def __init__(self, data):
         super().__init__(data)
         self.reads = []
+        self.unavailable = False
 
 
 class Reference:
@@ -33,6 +34,8 @@ class Reference:
     def get(self, *, transaction, field_paths=None):
         assert transaction is self.rows
         self.rows.reads.append(self.path)
+        if self.rows.unavailable:
+            raise TimeoutError
         data = deepcopy(self.rows.get(self.path))
         if self.path == CARD:
             assert 'transcript_segments' not in field_paths
@@ -93,7 +96,7 @@ def test_current_source_metadata(rows, monkeypatch, state):
     elif state == 'hold':
         rows['legal_holds/owner'] = {'active': True, 'issuer': 'admin', 'schema_version': 'legal_hold.v1'}
     elif state == 'unavailable':
-        monkeypatch.setattr(source, 'get_data_plane_firestore_client', MagicMock(side_effect=TimeoutError))
+        rows.unavailable = True
     elif state == 'mismatch':
         rows[CARD]['external_data'] = {}
     elif state == 'history':
@@ -174,7 +177,7 @@ def test_first_live_check_uses_one_fresh_snapshot(rows, monkeypatch, first, seco
 @pytest.mark.parametrize(
     'case,reason', [('marker', 'deleted'), ('hidden', 'hidden'), ('cut', 'hidden'), ('failure', 'read_failed')]
 )
-def test_live_source_reasons_and_bounded_retry(rows, monkeypatch, case, reason):
+def test_live_source_reasons_and_bounded_retry(rows, case, reason):
     before = realtime_checks()
     if case == 'marker':
         del rows[CARD]
@@ -184,7 +187,7 @@ def test_live_source_reasons_and_bounded_retry(rows, monkeypatch, case, reason):
     elif case == 'cut':
         rows[CARD].update(recording=True, status='in_progress', deleted_spans=[{'start': 1, 'end': 2}])
     else:
-        monkeypatch.setattr(source, 'run_in_transaction', MagicMock(side_effect=TimeoutError))
+        rows.unavailable = True
     assert not source.allowed('owner', 'card', SESSION, realtime=True)
     assert realtime_checks() - before == {reason: 2 if case == 'failure' else 1}
 

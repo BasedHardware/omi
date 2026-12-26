@@ -56,7 +56,7 @@ func (w *Webhooks) post(ctx context.Context, d delivery) (response, error) {
 		case ctx.Err() != nil:
 			return response{}, ctx.Err()
 		case errors.Is(err, errSourceUnavailable) || !w.source(ctx, d.uid, d.hook, d.recording):
-			return response{}, errSourceUnavailable
+			return resp, errSourceUnavailable
 		case errors.Is(err, errUnsafeTarget):
 			last, lastErr = response{status: http.StatusBadRequest}, nil
 			w.obs.Attempt(d.hook, "unsafe")

@@ -40,6 +40,7 @@ from models.users import WebhookType, webhook_url_from_setting
 from utils.app_integrations import trigger_realtime_integrations
 from utils.apps import get_available_apps
 from utils.conversations import transcript_delivery
+from utils import live_delivery_metrics
 from utils.executors import db_executor, run_blocking
 from utils.journey_metrics_contract import ClientKind, resolve_client_kind
 from utils.observability.reasons import BatchRealtimeWebhookOutcome, ReasonFamily, reason_label
@@ -76,9 +77,14 @@ def _record(outcome: BatchRealtimeWebhookOutcome) -> str:
     return outcome.value
 
 
-def _has_realtime_app(uid: str) -> bool:
-    return any(
-        app.enabled and app.triggers_realtime() and app.external_integration and app.external_integration.webhook_url
+def _realtime_app_count(uid: str) -> int:
+    return sum(
+        bool(
+            app.enabled
+            and app.triggers_realtime()
+            and app.external_integration
+            and app.external_integration.webhook_url
+        )
         for app in get_available_apps(uid, enabled_only=True)
     )
 
@@ -107,15 +113,21 @@ async def _deliver(
     has_enabled_apps: bool,
     session_id: str | None = None,
 ) -> str:
-    has_realtime_app = False
+    app_count = 0
     if has_enabled_apps:
         try:
-            has_realtime_app = await run_blocking(db_executor, _has_realtime_app, uid)
+            app_count = await run_blocking(db_executor, _realtime_app_count, uid)
         except Exception as exc:  # noqa: BLE001 - an app lookup failure still lets the dev webhook go
             logger.warning('batch realtime app lookup failed type=%s', type(exc).__name__)
-    if not has_dev_webhook and not has_realtime_app:
+    if not has_dev_webhook and not app_count:
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_NO_CONSUMER)
-    if not await run_blocking(db_executor, transcript_delivery.allowed, uid, conversation_id, session_id, False, True):
+    with live_delivery_metrics.observe() as check:
+        allowed = await run_blocking(
+            db_executor, transcript_delivery.allowed, uid, conversation_id, session_id, False, True
+        )
+    if not allowed:
+        for sink, count in (('app', app_count), ('developer', int(has_dev_webhook))):
+            live_delivery_metrics.record(sink, len(segments) * count, check.outcome)
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_LOCKED)
     if not await run_blocking(db_executor, try_claim_batch_realtime_webhook_delivery, segment_id, part_index):
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_DEDUPE)
@@ -128,7 +140,7 @@ async def _deliver(
             logger.error('batch realtime %s dispatch failed type=%s', sink, type(exc).__name__)
 
     calls = []
-    if has_realtime_app:
+    if app_count:
         calls.append(
             run(
                 'integrations',

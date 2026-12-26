@@ -11,9 +11,12 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from database import conversations as conversations_db, conversations_v3_processing as writers
-from database.conversation_markers import ConversationMarkersUnavailable
 from models.finalization_owner import python_owns_finalization
-from utils.app_integrations import ExternalIntegrationFanoutError, trigger_external_integrations
+from utils.app_integrations import (
+    ExternalIntegrationFanoutError,
+    IntegrationSourcePending,
+    trigger_external_integrations,
+)
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.v3 import metrics, pass_budget, policy
 from utils.conversations.v3.triggers import enqueue
@@ -52,7 +55,7 @@ async def deliver(uid):
             if not python_owns_finalization(data):
                 continue
             if policy.created_waiting(data):
-                raise ConversationMarkersUnavailable('Source still pending')
+                raise IntegrationSourcePending('Source still pending')
             if not policy.created_eligible(data):
                 # Re-checked on the payload actually sent: a row that turned private, hidden, locked or
                 # deleted after the claim must never reach an external integration.
@@ -90,7 +93,7 @@ async def deliver(uid):
                 cid,
                 attempt,
                 delivered=False,
-                deferred=isinstance(error, ConversationMarkersUnavailable),
+                deferred=isinstance(error, IntegrationSourcePending),
             )
             retry = True
             continue

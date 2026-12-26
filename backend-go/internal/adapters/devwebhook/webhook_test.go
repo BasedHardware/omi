@@ -103,6 +103,9 @@ func TestRetriesFollowPythonsScheduleAndADeterministic4xxIsFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := e.requests()
+	if b.rec.fragments != 1 {
+		t.Fatalf("expected one terminal fragment after retries, got %d", b.rec.fragments)
+	}
 	if len(got) != 4 || got[0].key != got[3].key ||
 		!slices.Equal(b.clock.asked(), []time.Duration{time.Second, 5 * time.Second, 30 * time.Second}) {
 		t.Fatalf("attempts %d, waits %v", len(got), b.clock.asked())
