@@ -43,6 +43,8 @@ from database.canonical_apply_errors import (
 from database.privacy_check_metrics import (
     POST_WINDOW_SWEEPS,
     PURGE_COMPLETED,
+    observe_erasure_scan_failure,
+    observe_erasures_overdue,
     observe_post_window_pending,
     observe_session_audio_overdue,
     observe_session_audio_scan_failure,
@@ -258,11 +260,15 @@ def due_jobs(
     except Exception:
         if session_audio:
             observe_session_audio_scan_failure()
+        if collection == ERASURE_COLLECTION:
+            observe_erasure_scan_failure()
         raise
     if collection == COLLECTION and not post_window:
         observe_post_window_pending(queue, 'post_window_due_at', 'conversation_execution')
     if session_audio:
         observe_session_audio_overdue(queue, now or _now())
+    if collection == ERASURE_COLLECTION:
+        observe_erasures_overdue(queue, now or _now())
     return rows
 
 

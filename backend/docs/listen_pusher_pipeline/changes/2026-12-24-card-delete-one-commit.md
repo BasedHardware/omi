@@ -31,7 +31,12 @@ has a delete mark. User exports leave the field out.
 
 A delete that keeps losing to other writers stops after about 5 seconds, writes nothing and answers
 409 `account_gate_busy`, which released apps retry. `omi_conversation_delete_commits_total{path,outcome}` and
-`omi_conversation_delete_conflicts_total{path}` count this. The `backend` service is scraped for both. The
-erasure runner is on `backend-sync`, whose scrape list gets them in a separate change.
+`omi_conversation_delete_conflicts_total{path}` count this. The `backend` service is scraped for both.
+
+The alert `omi-conversation-erasure-overdue` fires when a delete of any day still owes its erasure, or the cut of a
+full recording, three hours after it was first owed. A runner starts within 15 minutes and tries again every ten, so
+about 16 tries have failed by then. The dispatcher scans the queue once a minute and counts it in
+`omi_sync_conversation_erasure_passes_total{result}`. A job that waits for a legal hold does not fire it: a scan that finds
+only those counts `held`. A repeated delete does not make the job younger.
 
 Not covered: a held delete without cascade has no runner, so its block stays until Support finishes the erasure.
