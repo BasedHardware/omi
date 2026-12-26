@@ -12,5 +12,6 @@ An explicit open only queues a deferred summary for a whole card. The promoted w
 processing and before saving. Other background jobs and rebuilding notes across a permanent gap are outside
 this change. No new flag, stored field or index is needed.
 
-[Stream and worker tests](../../../tests/unit/test_summary_open_cut_card.py) cover the owner view and retry.
+[Stream tests](../../../tests/unit/test_summary_open_cut_card.py) cover the owner view and retry.
+[Worker tests](../../../tests/unit/test_conversations_v3_unopened.py) cover deferred summaries.
 [Firestore tests](../../../tests/integration/test_summary_open_delete_race_firestore.py) exercise the save.

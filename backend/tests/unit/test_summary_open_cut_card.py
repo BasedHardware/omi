@@ -16,7 +16,6 @@ from tests.support.summary_open import NOTES, done, nothing_deleted_in, opened, 
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
 from tests.unit.test_cut_card_rebuild import LINES, _claim, _delete, _set_lines, _undelete, card  # noqa: F401
 from tests.unit.test_recording_reader_visibility import AT, UID, store  # noqa: F401
-from utils.conversations import lifecycle, process_conversation
 from utils.conversations.v3 import policy, service, summary
 
 
@@ -633,38 +632,3 @@ async def test_each_delivery_uses_one_batch_for_both_rows_and_both_markers(
         ]
         * 6
     )
-
-
-@pytest.mark.parametrize('when', ['before dispatch', 'before save', 'unchanged'])
-def test_a_promoted_summary_checks_the_owner_view_again_in_the_worker(
-    store, card, opened, monkeypatch, when
-):  # noqa: F811
-    _undelete(store)
-    _set_lines(card, [dict(line, text=(line['text'] + ' ') * 40) for line in LINES])
-    card.update(v3_unopened=False, v3_process_pending=True, tile_state='writing')
-    row = routes._get_valid_conversation_by_id(UID, 'visible')
-    settle = Mock()
-    monkeypatch.setattr(lifecycle, 'complete', Mock())
-    monkeypatch.setattr(writers, 'settle_processing', settle)
-    monkeypatch.setattr(writers, 'begin_processing', Mock(return_value=True))
-
-    def shorten():
-        store._rows['source']['claims'] = [_claim('visible', 0.5, 10)]
-
-    def write(uid, language, conversation, **kwargs):
-        if when == 'before save':
-            shorten()
-        kwargs['before_persist'](conversation)
-        raise StopIteration
-
-    process = Mock(side_effect=write)
-    monkeypatch.setattr(process_conversation, 'process_conversation', process)
-    if when == 'before dispatch':
-        shorten()
-        service._process(UID, row, 'token')
-        process.assert_not_called()
-        assert settle.call_args.kwargs['skipped']
-    else:
-        with pytest.raises(ProcessingPersistenceFenced if when == 'before save' else StopIteration):
-            service._process(UID, row, 'token')
-        process.assert_called_once()
