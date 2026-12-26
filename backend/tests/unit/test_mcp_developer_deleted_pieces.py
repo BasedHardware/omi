@@ -907,34 +907,68 @@ def test_retry_only_failed_visibility_batch_before_returning_text(store, monkeyp
         assert status == 503 and set(body) == {'error'} and 'retained' not in json.dumps(body)
 
 
-@pytest.mark.parametrize('slow_again', [False, True])
-def test_stale_list_rechecks_before_releasing_titles(store, monkeypatch, slow_again):
+@pytest.mark.parametrize('new_marker', [None, 'card', 'source', 'neighbor'])
+@pytest.mark.parametrize('seconds', [5, 8])
+def test_slow_list_only_rechecks_admitted_markers(store, monkeypatch, new_marker, seconds):
+    from database.conversation_markers import McpReadBudget
+
+    store._rows.clear()
+    _add(store, 'card', sources=['source'], minutes=3)['structured'] = WHOLE
+    _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)])['discarded'] = True
+    _add(store, 'kept', minutes=2)
+    _add(store, 'lookahead', minutes=1)
+    clock = [0.0]
+    render_page = handlers._list_conversations
+    renders, checks = [], []
+    init, stream = McpReadBudget.__init__, _Rows.stream
+
+    def slow_page(uid, args, limit, offset, budget):
+        result = render_page(uid, args, limit, offset, budget)
+        renders.append(result['next_cursor'])
+        clock[0] += seconds
+        if new_marker:
+            store.tombstones.add(new_marker)
+        return result
+
+    def capture(self, **kwargs):
+        if renders:
+            assert self._name == 'deleted_conversations'
+            checks.append({ref.id for ref in self._state['filters'][0][2]})
+        return stream(self, **kwargs)
+
+    monkeypatch.setattr(McpReadBudget, '__init__', lambda self, **kw: init(self, clock=lambda: clock[0], **kw))
+    monkeypatch.setattr(handlers, '_list_conversations', slow_page)
+    monkeypatch.setattr(_Rows, 'stream', capture)
+    result = mcp_sse.execute_tool(UID, 'get_conversations', dict(limit=2, fields=['title']))
+    assert renders == [result['next_cursor']]
+    assert checks == [{'card', 'source', 'neighbor', 'kept'}]
+    assert [row['id'] for row in result['conversations']] == (['kept'] if new_marker else ['card', 'kept'])
+    assert ('withdrawn' in json.dumps(result)) == (new_marker is None)
+
+
+@pytest.mark.parametrize('failures', [1, 2])
+def test_slow_list_only_fails_after_both_final_attempts(store, monkeypatch, failures):
     from database.conversation_markers import McpReadBudget
 
     store._rows.clear()
     _add(store, 'card', sources=['source'])['structured'] = WHOLE
-    _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)])['discarded'] = True
-    clock = [0.0]
-    render_page = handlers._list_conversations
-    budgets = []
-    init = McpReadBudget.__init__
+    _source(store, 'source', [_claim('card')])['discarded'] = True
+    original = _Rows.stream
+    attempts = []
 
-    def slow_page(uid, args, limit, offset, budget):
-        budgets.append(budget)
-        result = render_page(uid, args, limit, offset, budget)
-        if len(budgets) == 1 or slow_again:
-            clock[0] += 5.1
-            store.tombstones.add('neighbor')
-        return result
+    def final_markers(self, **kwargs):
+        if self._name == 'deleted_conversations':
+            attempts.append(kwargs['timeout'])
+            if len(attempts) <= failures:
+                raise ServiceUnavailable('synthetic')
+        return original(self, **kwargs)
 
-    monkeypatch.setattr(McpReadBudget, '__init__', lambda self, **kw: init(self, clock=lambda: clock[0], **kw))
-    monkeypatch.setattr(handlers, '_list_conversations', slow_page)
+    monkeypatch.setattr(McpReadBudget, 'needs_refresh', lambda self: True)
+    monkeypatch.setattr(_Rows, 'stream', final_markers)
     status, body = CARDS['tool_cards'](None, 'card')
-    assert len(budgets) == 2 and budgets[0] is budgets[1]
-    assert status == (503 if slow_again else 200)
-    assert 'withdrawn' not in json.dumps(body)
-    if not slow_again:
-        assert len(body['conversations']) == 1
+    assert len(attempts) == 2
+    assert status == (200 if failures == 1 else 503)
+    assert ('withdrawn' in json.dumps(body, default=str)) == (failures == 1)
 
 
 def test_detail_combines_card_and_its_marker_and_requires_both(store, monkeypatch):

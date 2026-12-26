@@ -845,6 +845,19 @@ def visible_cards(
             and (owner or _origins_kept(uid, row, page, client, markers))
         ]
         cards = {row['id']: project(row) for row in shown}
+        if mcp is not None and mcp.track_list:
+            for row in shown:
+                cid = row['id']
+                if cards[cid] is None:
+                    continue
+                keys = {cid}
+                for rid in _ids(row.get('v3_recording_ids')):
+                    keys.add(rid)
+                    for source in _followed(sources, rid):
+                        keys.update(_ids(source.get('claims'), 'conversation_id'))
+                        if _valid_id(target := source.get('sync_merged_into')):
+                            keys.add(target)
+                mcp.remember_projection(uid, cid, keys, deleted)
         near = [row for row in shown if row['id'] in needs_lines]
         if near and load:
             # A reload can change both the card and its sources. Verify that snapshot in its own batch.

@@ -440,17 +440,17 @@ def get_conversations(
     # A listed offset can require reading both the skipped cards and their
     # markers. Keep the released offset range under the same wall deadline.
     budget = conversation_markers.McpReadBudget(
-        deadline_monotonic=deadline, max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * offset
+        deadline_monotonic=deadline, max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * offset, track_list=True
     )
     try:
         result = _list_conversations(uid, arguments, limit, offset, budget)
-        if result.get('conversations') and budget.needs_refresh():
-            # Rebuild from a fresh page, including titles, source intervals, and cursor. Neither
-            # the original deadline nor the remaining document allowance starts over.
-            budget.reset_visibility()
-            result = _list_conversations(uid, arguments, limit, offset, budget)
-            if result.get('conversations') and budget.needs_refresh():
-                raise ListReadBudgetExhausted('deadline')
+        cards = result['conversations']
+        hidden = budget.newly_hidden(uid, {card['id'] for card in cards})
+        if hidden:
+            # Keep the original cursor: the omitted rows were already scanned.
+            result['conversations'] = [card for card in cards if card['id'] not in hidden]
+            if result.get('truncated_by') == 'response_budget':
+                result['effective_limit'] = len(result['conversations'])
         return result
     except ToolExecutionError as exc:
         # Transcript hydration already translates failed rechecks to a 503.
