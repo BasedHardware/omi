@@ -62,6 +62,7 @@ class ReasonFamily(StrEnum):
     CAPTURE_END = 'capture_end'
     JOURNEY_FAILURE = 'journey_failure'
     LISTEN_NO_AUDIO_CLOSE = 'listen_no_audio_close'
+    LISTEN_PRODUCER_WAIT = 'listen_producer_wait'
     DUE_MARKER_SWEEP = 'due_marker_sweep'
     SUMMARY_REPAIR_DISCOVERY = 'summary_repair_discovery'
     RECORD_SEAL_REPAIR = 'record_seal_repair'

@@ -11,6 +11,18 @@ const app = fileURLToPath(new URL('../', import.meta.url));
 const fixture = JSON.parse(
   readFileSync(new URL('../src/__fixtures__/agent-share.sample.json', import.meta.url)),
 );
+const recap = {
+  id: 'synthetic-recap',
+  date: '2026-01-02',
+  headline: 'Synthetic recap headline',
+  overview: 'A synthetic day.',
+  day_emoji: '*',
+  stats: { total_conversations: 1, total_duration_minutes: 5, action_items_count: 0 },
+  highlights: [],
+  action_items: [],
+  decisions_made: [],
+  knowledge_nuggets: [],
+};
 
 test(
   'actual share HTTP representations and human rendering, without live meeting data',
@@ -32,6 +44,8 @@ test(
         res.end(JSON.stringify({ revision: 0, strip: [] }));
       } else if (req.url === '/v1/conversations/synthetic-share/shared') {
         res.end(JSON.stringify(fixture));
+      } else if (req.url === '/v1/daily-summaries/synthetic-recap/shared') {
+        res.end(JSON.stringify(recap));
       } else if (req.url === '/v2/messages/shared/synthetic-chat') {
         const messages = [{ id: 'm', text: 'I will send the plan.', sender: 'ai' }];
         res.end(JSON.stringify({ sender_name: 'Ada Example', messages, count: 1 }));
@@ -189,6 +203,11 @@ test(
       assert.match(await discovery.text(), /^# Omi shared conversations/);
       const legacy = await get(`/memories/${fixture.id}.md`);
       assert.equal(await legacy.text(), markdown);
+      const recapPage = await get('/recaps/synthetic-recap');
+      assert.equal(recapPage.status, 200, logs);
+      const recapHtml = await recapPage.text();
+      assert.ok(recapHtml.includes('Synthetic recap headline'), logs);
+      assert.match(recapHtml, /<meta name="robots" content="noindex, nofollow"\/?>/);
       const sharedChat = await (await get('/chat/synthetic-chat')).text();
       assert.match(sharedChat, /<title>Ada Example shared a chat with you/);
       assert.match(sharedChat, /I will send the plan\./);

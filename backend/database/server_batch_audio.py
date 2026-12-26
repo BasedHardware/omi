@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from google.cloud import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from config import listen_reconnect
+from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from config.server_batch import (
     MARKER,
     PREVIEW_CUSTODY_MARKER,
@@ -16,10 +18,25 @@ from config.server_batch import (
     owned as server_batch_owned,
 )
 from database._client import get_firestore_client, run_transactional, is_retryable_firestore_transaction_error
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.go_conversation_purge import GO_SESSION_BINDING
 from database.home_feed_writer import note_stored_conversation
+
+_NEIGHBOUR_LIMIT = 50
+_NEIGHBOUR_FIELDS = (
+    'source',
+    'client_device_id',
+    'v3_derived',
+    'started_at',
+    'finished_at',
+    'server_batch_audio_start',
+    'server_batch_audio_end',
+    'server_batch_audio_received',
+    'status',
+)
 
 
 def _bound_job(client, transaction, row, uid, conversation_id):
@@ -35,6 +52,102 @@ def _bound_job(client, transaction, row, uid, conversation_id):
     ):
         return {}
     return job
+
+
+def _open_to_other_socket(client, transaction, row, uid, conversation_id) -> bool:
+    """May a socket that does not own the recording still add audio it has already stored?
+
+    A phone's previous connection, or its native background socket, can finish storing a window after a
+    newer connection took the recording over. That is this recording's sound, so an open recording keeps
+    it. Nothing here reopens a closed one, and a deletion is read in the caller's transaction.
+    """
+    closed = ('server_batch_audio_closed', 'finalization_job_id', 'deferred')
+    if row.get('status') != 'in_progress' or any(row.get(key) for key in closed):
+        return False
+    try:
+        assert_batch_write_allowed(client, transaction, uid, conversation_ids=(conversation_id,), live=True)
+    except BatchPrivacyBlocked:
+        return False
+    return True
+
+
+# Plain reads, not transactional ones: they only decide where a clock may stand, and must not lock live rows.
+def _rows_ending_after(client, uid, moment) -> list[tuple[str, dict[str, Any]]]:
+    query = (
+        client.collection('users')
+        .document(uid)
+        .collection('conversations')
+        .where(filter=FieldFilter('finished_at', '>', datetime.fromtimestamp(moment, timezone.utc)))
+        .order_by('finished_at')
+        .select(_NEIGHBOUR_FIELDS)
+        .limit(_NEIGHBOUR_LIMIT)
+    )
+    return [(snapshot.id, snapshot.to_dict() or {}) for snapshot in query.stream(timeout=3, retry=FIRESTORE_NO_RETRY)]
+
+
+def _deletion_starts_between(client, uid, start, end) -> bool:
+    """An erased conversation leaves only its marker, and the marker only its start."""
+    query = (
+        client.collection('users')
+        .document(uid)
+        .collection('deleted_conversations')
+        .where(filter=FieldFilter('started_at', '>=', datetime.fromtimestamp(start, timezone.utc)))
+        .where(filter=FieldFilter('started_at', '<', datetime.fromtimestamp(end, timezone.utc)))
+        .limit(1)
+    )
+    return any(True for _ in query.stream(timeout=3, retry=FIRESTORE_NO_RETRY))
+
+
+def _maybe_same_device(row, other) -> bool:
+    ids = {row.get('client_device_id') or None, other.get('client_device_id') or None}
+    return other.get('source') == row.get('source') and (len(ids) == 1 or None in ids)
+
+
+def _stretch_is_free(client, uid, conversation_id, row, start, end) -> bool:
+    """No other recording of this device, and nothing the person deleted, lies between two clocks."""
+    # A recording that is still going can be a pause and a window past the last end it stored.
+    neighbours = _rows_ending_after(client, uid, start - 2 * CONTINUE_GAP_SECONDS)
+    if len(neighbours) >= _NEIGHBOUR_LIMIT:
+        return False
+    try:
+        taken = [(span['start'].timestamp(), span['end'].timestamp()) for span in row.get('deleted_spans') or ()]
+        for other_id, other in neighbours:
+            # A card repeats its recordings' time. Another device may record the same minutes.
+            if other_id == conversation_id or other.get('v3_derived') or not _maybe_same_device(row, other):
+                continue
+            going = {'in_progress'}
+            if has_retained_audio(other):
+                left, right = other['server_batch_audio_start'], other['server_batch_audio_end']
+            else:
+                left, right = other['started_at'].timestamp(), other['finished_at'].timestamp()
+                going.add('processing')  # Finished before its first window was stored.
+            if other.get('status') in going and other.get('server_batch_audio_received') is True:
+                right = math.inf
+            taken.append((left, right))
+    except (AttributeError, KeyError, TypeError):
+        return False
+    if any(left < right and left < end and right > start for left, right in taken):
+        return False
+    return not _deletion_starts_between(client, uid, start, end)
+
+
+def _other_socket_bounds(client, uid, conversation_id, row, start, end) -> tuple[float, float]:
+    """Where another socket's window may put the clocks of a recording that already has audio.
+
+    The sound is in the recording's files at its own time wherever the clocks stand. A clock stays when the
+    pause next to the window is one that ends a recording, or when the stretch it would cross is taken.
+    """
+    first, last = row['server_batch_audio_start'], row['server_batch_audio_end']
+    left, right = min(start, first), max(end, last)
+    if left < first and not (
+        first - end <= CONTINUE_GAP_SECONDS and _stretch_is_free(client, uid, conversation_id, row, left, first)
+    ):
+        left = first
+    if right > last and not (
+        start - last <= CONTINUE_GAP_SECONDS and _stretch_is_free(client, uid, conversation_id, row, last, right)
+    ):
+        right = last
+    return left, right
 
 
 def close_missing_window(uid, conversation_id, job_id, generation, epoch, *, go_session_id=None, firestore_client=None):
@@ -96,7 +209,9 @@ def note_server_batch_audio(
 
     Window/reconnect bounds merge monotonically in the same transaction that
     fences empty cleanup. Only the owning producer can distinguish a bound
-    finalization from a refusal, using that same transaction snapshot.
+    finalization from a refusal, using that same transaction snapshot. Another
+    socket's stored window is accepted while the recording is open, so the phone
+    is told it is kept, and moves the bounds only by ``_other_socket_bounds``.
     """
     if not (math.isfinite(start) and math.isfinite(end) and start < end):
         raise ValueError('desktop batch requires a nonempty finite capture span')
@@ -111,7 +226,6 @@ def note_server_batch_audio(
         if (
             not snapshot.exists
             or not server_batch_owned(row)
-            or not listen_reconnect.write_owned(row, producer_token)
             or not row.get('private_cloud_sync_enabled')
             or row.get('uses_custom_stt')
             or row.get('data_protection_level', 'enhanced') not in {'standard', 'enhanced'}
@@ -119,7 +233,11 @@ def note_server_batch_audio(
         ):
             return False
         late = row.get('status') in {'processing', 'completed'}
-        if producer_token:
+        other_socket = not listen_reconnect.write_owned(row, producer_token)
+        if other_socket:
+            if not _open_to_other_socket(client, transaction, row, uid, conversation_id):
+                return False
+        elif producer_token:
             if not listen_reconnect.producer(row):
                 return False
             job_id = row.get('finalization_job_id')
@@ -147,6 +265,10 @@ def note_server_batch_audio(
             return False
         first = min(start, row.get('server_batch_audio_start', start))
         last = max(end, row.get('server_batch_audio_end', end))
+        if other_socket and has_retained_audio(row):
+            first, last = _other_socket_bounds(client, uid, conversation_id, row, start, end)
+            if (first, last) == (row['server_batch_audio_start'], row['server_batch_audio_end']):
+                return True
         started_at, finished_at = datetime.fromtimestamp(first, timezone.utc), datetime.fromtimestamp(
             last, timezone.utc
         )
@@ -162,7 +284,7 @@ def note_server_batch_audio(
         # A Python producer can resume a Go-created frame clock after rollback.
         # Extend only the exact committed span, never a speech or device clock.
         if (
-            producer_token
+            (producer_token or other_socket)
             and row.get('clock') == 'frame'
             and has_retained_audio(row)
             and row.get('recorded_start') == datetime.fromtimestamp(row['server_batch_audio_start'], timezone.utc)

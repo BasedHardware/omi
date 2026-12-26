@@ -157,7 +157,7 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
     if (
         snapshot.exists
         and python_owns_finalization(snapshot.to_dict() or {})
-        and not cleanup_failed_merge_target(job['uid'], job['merge_target_id'])
+        and not cleanup_failed_merge_target(job['uid'], job['merge_target_id'], job['conversation_ids'])
     ):
         return 'cleanup_pending'
     return (

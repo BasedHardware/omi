@@ -367,6 +367,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         '(1) import_jobs/{job_id} doc, never conversations (import_jobs.py)',
     ),
+    'backend/database/listen_batch_reconnect.py::answer_handover': _writer(
+        BUMP,
+        "Holder answers a connection that asked for its recording: writes listen_batch_producer.handover on its own open row; the token, phase and lease stay",
+    ),
     'backend/database/listen_batch_reconnect.py::claim': _writer(
         BUMP,
         'Takeover: writes a new listen_batch_producer token/phase active/boundary_at on an open in_progress row (listen_batch_reconnect.py:105-119; _open :27-33)',
