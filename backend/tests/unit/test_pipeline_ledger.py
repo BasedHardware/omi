@@ -512,6 +512,80 @@ class _FakeQuery:
         return [_FakeSnapshot(row) for row in rows]
 
 
+class _FakeWindowRef:
+    def __init__(self, rows, path=()):
+        self.rows = rows
+        self.path = path
+
+    def document(self, name):
+        return _FakeWindowRef(self.rows, self.path + (name,))
+
+    def collection(self, name):
+        assert name == ledger.COLLECTION
+        assert self.path[0] == 'users' and len(self.path) == 2, self.path
+        return _FakeQuery(self.rows)
+
+
+class _FakeWindowClient:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def collection(self, name):
+        assert name == 'users'
+        return _FakeWindowRef(self.rows, (name,))
+
+
+def test_census_window_is_bounded_owner_scoped_and_read_only():
+    rows = [
+        {'admitted_at': 10, 'stage': ledger.SEALED, 'owner_key': 'owner-a'},
+        {'admitted_at': 20, 'stage': ledger.NOTED, 'owner_key': 'owner-a'},
+        {'admitted_at': 30, 'stage': ledger.DONE, 'owner_key': 'owner-a'},
+    ]
+    client = _FakeWindowClient(rows)
+    assert [row['stage'] for row in ledger.census_window(15, 25, uid='u', firestore_client=client)] == [ledger.NOTED]
+    assert [row['stage'] for row in ledger.iter_window(0, 100, uid='u', firestore_client=client)] == [
+        ledger.SEALED,
+        ledger.NOTED,
+        ledger.DONE,
+    ]
+    assert 'capture_id' not in ledger.census_window(0, 100, uid='u', firestore_client=client)[0]
+
+
+def test_census_window_fails_closed_when_truncated():
+    rows = [{'admitted_at': 10}, {'admitted_at': 20}]
+    client = _FakeWindowClient(rows)
+    try:
+        ledger.census_window(0, 100, uid='u', limit=1, firestore_client=client)
+    except ledger.LedgerWindowTruncated:
+        pass
+    else:  # pragma: no cover - the assertion is the contract
+        raise AssertionError('truncated window must fail closed')
+
+
+def test_iter_window_yields_no_prefix_before_truncation():
+    rows = [{'admitted_at': 10}, {'admitted_at': 20}]
+    client = _FakeWindowClient(rows)
+    seen = []
+    try:
+        for row in ledger.iter_window(0, 100, uid='u', limit=1, firestore_client=client):
+            seen.append(row)
+    except ledger.LedgerWindowTruncated:
+        pass
+    else:  # pragma: no cover - the assertion is the contract
+        raise AssertionError('truncated window must fail closed')
+    assert seen == []
+
+
+def test_census_window_rejects_an_inverted_window():
+    client = _FakeWindowClient([])
+    try:
+        ledger.census_window(20, 10, uid='u', firestore_client=client)
+    except ValueError:
+        pass
+    else:  # pragma: no cover - the assertion is the contract
+        raise AssertionError('inverted window must be rejected')
+
+
 def test_queue_age_uses_latest_proven_reopen_and_skips_truncated_history():
     from database.pipeline_ledger import _queue_admitted_at
 
