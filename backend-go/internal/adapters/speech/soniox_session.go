@@ -230,7 +230,7 @@ func (s *ReservedSoniox) createTranscription(call context.Context, a queue.Admit
 			return unbilledSendError{err}
 		}
 		err := s.call(call, http.MethodPost, "/transcriptions", "application/json", bytes.NewReader(payload), dst)
-		if err == nil || !isRateLimited(err) || ReservedSendMayBePaid(err) {
+		if in.FinalTry || err == nil || !isRateLimited(err) || ReservedSendMayBePaid(err) {
 			return err
 		}
 		select {
@@ -304,10 +304,10 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 		s.observe429()
 	}
 	raw, oversized, readErr := readReply(resp)
-	if readErr != nil {
+	if readErr != nil && resp.StatusCode < 400 {
 		return lostReply(ctx)
 	}
-	if oversized {
+	if oversized && resp.StatusCode < 400 {
 		return unresolvedSend(ctx)
 	}
 	if method == http.MethodDelete && resp.StatusCode == http.StatusNotFound {
@@ -329,9 +329,7 @@ func refusedCall(method, path string, status int, raw []byte) error {
 	if cause == CauseProviderRateLimit {
 		err = rateLimitedError{err}
 	}
-	if status >= http.StatusInternalServerError {
-		err = lostReplyError{err}
-	}
+	err = reservedStatus(status, err)
 	if path == "/transcriptions" && method == http.MethodPost &&
 		(status == http.StatusPaymentRequired || status == http.StatusTooManyRequests) {
 		err = unbilledSendError{err}

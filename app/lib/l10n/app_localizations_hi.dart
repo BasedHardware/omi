@@ -18381,4 +18381,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'टेस्ट नहीं भेजा जा सका। फिर से प्रयास करें।';
+
+  @override
+  String get updatePaymentMethod => 'भुगतान विधि अपडेट करें';
 }

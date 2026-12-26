@@ -105,6 +105,9 @@ func newEndpoint(t *testing.T, reply string, statuses ...int) *endpoint {
 		status := e.statuses[min(len(e.got), len(e.statuses))-1]
 		e.mu.Unlock()
 		w.WriteHeader(status)
+		if status == http.StatusNoContent {
+			return
+		}
 		if _, err := io.WriteString(w, e.reply); err != nil {
 			t.Error(err)
 		}
@@ -166,7 +169,12 @@ func (b bench) configure(t *testing.T, hook Webhook, status, setting string) {
 // health reads the realtime transcript webhook's health hash.
 func (b bench) health(t *testing.T) map[string]string {
 	t.Helper()
-	v, err := b.redis.Do(t.Context(), "HGETALL", healthKey(b.uid, RealtimeTranscript))
+	return b.hookHealth(t, RealtimeTranscript)
+}
+
+func (b bench) hookHealth(t *testing.T, kind Webhook) map[string]string {
+	t.Helper()
+	v, err := b.redis.Do(t.Context(), "HGETALL", healthKey(b.uid, kind))
 	if err != nil {
 		t.Fatal(err)
 	}

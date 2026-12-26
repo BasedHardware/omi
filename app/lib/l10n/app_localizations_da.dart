@@ -18392,4 +18392,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Testen kunne ikke sendes. Prøv igen.';
+
+  @override
+  String get updatePaymentMethod => 'Opdater betalingsmetode';
 }

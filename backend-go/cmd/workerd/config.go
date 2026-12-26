@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -341,6 +343,7 @@ func isLoopbackHost(host string) bool {
 func (c *config) readPolicy(lookup lookupEnv) error {
 	p := &c.policy
 	p.GateAbandoned = gateAbandoned
+	p.BeforeConnect = pg.DetectDisconnects
 	settings := []struct {
 		name             string
 		defaultValue     int
@@ -371,4 +374,13 @@ func (c *config) readPolicy(lookup lookupEnv) error {
 		setting.set(value)
 	}
 	return nil
+}
+
+func openPostgresPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	cfg.BeforeConnect = pg.DetectDisconnects
+	return pgxpool.NewWithConfig(ctx, cfg)
 }

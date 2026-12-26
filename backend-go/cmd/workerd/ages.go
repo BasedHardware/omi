@@ -24,6 +24,7 @@ type ageCollector struct {
 	// gpuAttempts is the GPU attempt cap the claim applies.
 	gpuAttempts int
 	samples     *prometheus.CounterVec
+	unpublished *prometheus.GaugeVec
 
 	mu       sync.Mutex
 	last     sessionstore.Ages
@@ -34,6 +35,8 @@ type ageCollector struct {
 
 func newAgeCollector(store *sessionstore.Store, l *leader, gpuAttempts int) *ageCollector {
 	return &ageCollector{store: store, leader: l, now: time.Now, gpuAttempts: gpuAttempts,
+		unpublished: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "omi_go_batch_unpublished_sessions_over_1h",
+			Help: "Sessions whose finished text has waited over an hour to reach a conversation, by owed step."}, []string{"step"}),
 		samples: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_age_samples_total",
 			Help: "Leader age and held-audio sample attempts by outcome."}, []string{"outcome"}),
 		age: prometheus.NewDesc("omi_go_batch_oldest_age_seconds",
@@ -90,4 +93,19 @@ func (c *ageCollector) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstMetric(c.held, prometheus.GaugeValue, v.HeldAudioSeconds)
 	ch <- prometheus.MustNewConstMetric(c.truncated, prometheus.GaugeValue, truncated)
 	ch <- prometheus.MustNewConstMetric(c.observedAt, prometheus.GaugeValue, float64(observed.Unix()))
+}
+
+func (c *ageCollector) refreshUnpublished(ctx context.Context) error {
+	if !c.leader.Acquire(ctx) {
+		return nil
+	}
+	pass, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	create, update, err := c.store.UnpublishedSessions(pass, c.now())
+	if err != nil {
+		return err
+	}
+	c.unpublished.WithLabelValues("create").Set(float64(create))
+	c.unpublished.WithLabelValues("update").Set(float64(update))
+	return nil
 }
