@@ -306,6 +306,9 @@ class PushToTalkManager: ObservableObject {
 
   // Double-tap detection
   private var lastOptionDownTime: TimeInterval = 0
+  private var isHoldKeyDown = false
+  /// Starts the newest press that waits for the usage limit to be read again. Nil when none waits.
+  private var startPressIfLimitLifted: (@MainActor () -> Void)?
   private var lastOptionUpTime: TimeInterval = 0
   /// Uptime of the last modifier-only quick tap that did not start a turn.
   private var lastModifierQuickTapTime: TimeInterval = 0
@@ -714,6 +717,7 @@ class PushToTalkManager: ObservableObject {
         enterLockedListening()
       } else {
         lastOptionDownTime = now
+        isHoldKeyDown = true
         startListening()
       }
 
@@ -735,6 +739,7 @@ class PushToTalkManager: ObservableObject {
   }
 
   private func handleShortcutUp() {
+    isHoldKeyDown = false
     let now = ProcessInfo.processInfo.systemUptime
 
     switch phase {
@@ -772,7 +777,12 @@ class PushToTalkManager: ObservableObject {
 
     case .idle, .finalizing, .awaitingResponse, .awaitingTools, .awaitingJournal, .playing,
       .terminal, .none:
-      break
+      // A tap that is waiting for the usage limit is still the first half of a double tap.
+      if startPressIfLimitLifted != nil, ShortcutSettings.shared.doubleTapForLock,
+        now - lastOptionDownTime < Self.tapToLockMaxHoldDuration
+      {
+        lastOptionUpTime = now
+      }
     }
   }
 
@@ -783,12 +793,40 @@ class PushToTalkManager: ObservableObject {
   /// must be gated by it too — same as typed chat (ChatProvider / floating bar). Without this,
   /// a free user over 30 questions could keep talking for free. Posts the same usage-limit
   /// popup and returns true so the caller early-returns.
-  private func isBlockedByUsageLimit() -> Bool {
+  ///
+  /// Only a press the cached quota refuses waits here, while that quota is read again: an upgrade
+  /// on another device lifts it. A press made during the wait takes the place of the one before,
+  /// and the wait ends with `startIfLifted` for the newest press, or with the popup.
+  private func isBlockedByUsageLimit(startIfLifted: @escaping @MainActor () -> Void) -> Bool {
     guard isPushToTalkUsageLimitBlocked else { return false }
-    log("PushToTalkManager: PTT blocked — monthly free-tier chat limit reached")
-    NotificationCenter.default.post(
-      name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "ptt"])
+    let isWaiting = startPressIfLimitLifted != nil
+    startPressIfLimitLifted = startIfLifted
+    guard !isWaiting else { return true }
+    let ownerID = RuntimeOwnerIdentity.currentOwnerId()
+    Task { @MainActor in
+      await FloatingBarUsageLimiter.shared.syncQuota(waitingAtMost: .seconds(2))
+      let startNewestPress = startPressIfLimitLifted
+      startPressIfLimitLifted = nil
+      guard RuntimeOwnerIdentity.currentOwnerId() == ownerID else { return }
+      guard isPushToTalkUsageLimitBlocked else {
+        startNewestPress?()
+        return
+      }
+      log("PushToTalkManager: PTT blocked — monthly free-tier chat limit reached")
+      NotificationCenter.default.post(
+        name: .showUsageLimitPopup, object: nil, userInfo: ["reason": "ptt"])
+    }
     return true
+  }
+
+  /// A key released during the wait, or an automation press, must not begin a turn: that would
+  /// open the microphone late, or end an answer that is playing.
+  private func startHoldAfterLimitLifted() {
+    if isHoldKeyDown {
+      startListening()
+    } else if isIdle {
+      OmiToastCenter.shared.notice("Hold longer to record")
+    }
   }
 
   private func startListening() {
@@ -796,7 +834,7 @@ class PushToTalkManager: ObservableObject {
       log("PushToTalkManager: startListening ignored — phase=\(String(describing: phase))")
       return
     }
-    if isBlockedByUsageLimit() { return }
+    if isBlockedByUsageLimit(startIfLifted: { self.startHoldAfterLimitLifted() }) { return }
     _ = voiceTurnCoordinator.begin(intent: .hold)
     RealtimeHubController.shared.prefetchVoiceContextSnapshotIfNeeded()
     warmPTTInputRouting()
@@ -847,7 +885,12 @@ class PushToTalkManager: ObservableObject {
   }
 
   func enterLockedListening() {
-    if isBlockedByUsageLimit() { return }
+    if isBlockedByUsageLimit(startIfLifted: {
+      if !FloatingControlBarManager.shared.isVisible { FloatingControlBarManager.shared.show() }
+      self.enterLockedListening()
+    }) {
+      return
+    }
     RealtimeHubController.shared.prefetchVoiceContextSnapshotIfNeeded()
     warmPTTInputRouting()
     FloatingBarVoicePlaybackService.shared.interruptCurrentResponse()

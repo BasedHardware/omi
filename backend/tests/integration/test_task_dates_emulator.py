@@ -258,7 +258,8 @@ def test_later_notes_are_asked_about_their_new_tasks_only_and_leave_the_old_date
     world.write('Call Ana')
     [first] = world.rows()
     rows = lambda: {row['description']: row for row in world.rows()}
-    reworded = 'Call Ana' if trigger is ProcessingTrigger.MERGE else 'Call Ana today'
+    merged = trigger is ProcessingTrigger.MERGE
+    reworded = 'Call Ana' if merged else 'Call Ana today'
     # Twice: the second time the notes have written the first task anew.
     for said, added in ((reworded, 'Pay the rent'), ('Call Ana', 'Mow the lawn')):
         world.asked.clear(), world.reminded.clear(), world.jobs.clear()
@@ -266,9 +267,9 @@ def test_later_notes_are_asked_about_their_new_tasks_only_and_leave_the_old_date
         assert len(world.asked) == 1 and added in world.asked[0] and 'Ana' not in world.asked[0]
         kept = rows()[said]
         assert (kept['id'], kept['due_at'], kept['due_confidence']) == (first['id'], THE_DAY, 1.0)
-        assert rows()[added]['due_at'] == THE_DAY and world.reminded == [THE_DAY.isoformat()] * 2
+        assert rows()[added]['due_at'] == THE_DAY and world.reminded == [THE_DAY.isoformat()] * (1 if merged else 2)
     # The date is no touch, so a reprocess took the task it left out away. What the person touches stays.
-    assert 'Pay the rent' not in rows()  # D replaces untouched tasks for every rewrite trigger.
+    assert ('Pay the rent' in rows()) == merged  # A manual merge only adds new tasks.
     tasks_db.update_action_item(world.uid, first['id'], {'completed': True})
     world.write('Mow the lawn', trigger=trigger)
     assert rows()['Call Ana']['completed'] and rows()['Call Ana']['due_at'] == THE_DAY

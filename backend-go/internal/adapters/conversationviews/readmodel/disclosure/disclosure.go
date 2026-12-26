@@ -145,6 +145,9 @@ func (c *Cards) gather(cid string, ids []string) (*claims, error) {
 		return nil, unread(err)
 	}
 	for i, id := range others {
+		if found[i].Exists {
+			out.observe(found[i].UpdateTime)
+		}
 		if err := out.neighbour(out.others[id], found[i].Exists); err != nil {
 			return nil, err
 		}
@@ -165,9 +168,11 @@ func (c *Cards) load(ids []string) error {
 	for i, id := range ids {
 		src := source{marked: marked[i].Exists}
 		if rows[i].Exists {
-			if src.fields = rows[i].Fields; src.fields == nil {
+			if src.fields = maps.Clone(rows[i].Fields); src.fields == nil {
 				src.fields = map[string]any{}
 			}
+			// _load uses the snapshot time of the resolved recording, never its stored clock.
+			src.fields["updated_at"] = rows[i].UpdateTime
 		}
 		c.sources[id] = src
 	}

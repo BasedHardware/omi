@@ -15,8 +15,7 @@ extension AppState {
     if isTranscribing {
       AssistantSettings.shared.audioRecordingMode = .off
     } else {
-      let selected = AssistantSettings.shared.audioRecordingMode
-      let requested: AssistantSettings.AudioRecordingMode = selected == .off ? .onlyMeetings : selected
+      let requested = AssistantSettings.shared.audioRecordingModeWhenEnabled
       if !AudioCaptureService.checkPermission() {
         requestMicrophonePermission()
       }
@@ -1127,7 +1126,16 @@ extension AppState {
         outcome: .exhausted,
         extra: ["source": currentConversationSource.rawValue])
       captureAttempt?.noteErrorTerminal()
+      let wasRecording = isTranscribing
       stopTranscription(finalizationReason: .sttFallback)
+      if wasRecording, let ownerID = RuntimeOwnerIdentity.currentOwnerId() {
+        NotificationService.shared.sendNotification(
+          ownerID: ownerID,
+          title: "Recording stopped",
+          message: "Omi lost its connection for too long. Open Omi to start recording again.",
+          deliverSystemBanner: true,
+          respectFrequency: false)
+      }
       return
     }
     sttSession.beginCloudToLocalFallback()

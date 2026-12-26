@@ -83,7 +83,7 @@ void main() {
       final line = find.text(text, findRichText: true);
       expect(line, findsOneWidget, reason: text);
       expect(tester.getTopLeft(line).dx, start, reason: '"$text" must not be centered');
-      expect(tester.widget<RichText>(line).textAlign, TextAlign.left, reason: text);
+      expect(tester.widget<RichText>(line).textAlign, TextAlign.start, reason: text);
     }
   });
 

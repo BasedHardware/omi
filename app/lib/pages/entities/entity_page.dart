@@ -56,20 +56,14 @@ class _EntityPageState extends State<EntityPage> {
 
   Future<void> _correct(EntityPageData page) async {
     final l10n = context.l10n;
-    final text = await showOmiSheet<String>(
+    final sent = await showOmiSheet<bool>(
       context: context,
       title: l10n.entityCorrectionTitle,
-      builder: (_) => const _CorrectionSheet(),
+      builder: (_) => _CorrectionSheet(
+        send: (text) => (widget.sendCorrection ?? api.postEntityCorrection)(page.entityId, text),
+      ),
     );
-    if (text == null || text.trim().isEmpty || !mounted) return;
-    final result = await (widget.sendCorrection ?? api.postEntityCorrection)(page.entityId, text.trim());
-    if (!mounted) return;
-    switch (result) {
-      case ApiSuccess():
-        OmiFeedback.confirm(context, l10n.entityCorrectionSaved);
-      case ApiFailure():
-        OmiFeedback.error(context, l10n.entityCorrectionFailed);
-    }
+    if (sent == true && mounted) OmiFeedback.confirm(context, l10n.entityCorrectionSaved);
   }
 
   @override
@@ -127,21 +121,18 @@ class _EntityPageState extends State<EntityPage> {
                 padding: const EdgeInsets.only(right: OmiSpacing.xs),
                 child: Text(page.summary!, style: OmiType.callout.copyWith(height: 1.4)),
               ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      l10n.entityKeptCurrent,
-                      style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-                    ),
-                  ),
-                  OmiButton.tertiary(
-                    key: const Key('entity_not_right'),
-                    label: l10n.entityNotRight,
-                    size: OmiButtonSize.compact,
-                    onPressed: () => _correct(page),
-                  ),
-                ],
+              OmiActionRow(
+                gap: 0,
+                action: OmiButton.tertiary(
+                  key: const Key('entity_not_right'),
+                  label: l10n.entityNotRight,
+                  size: OmiButtonSize.compact,
+                  onPressed: () => _correct(page),
+                ),
+                child: Text(
+                  l10n.entityKeptCurrent,
+                  style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                ),
               ),
             ],
           ),
@@ -309,8 +300,12 @@ class _Header extends StatelessWidget {
 }
 
 /// "What's not right?": free text that becomes a fact only the user can overrule.
+/// Sends the correction itself, stays open while it does, and closes only once it is saved, so a failed
+/// send is always seen and keeps the text.
 class _CorrectionSheet extends StatefulWidget {
-  const _CorrectionSheet();
+  const _CorrectionSheet({required this.send});
+
+  final Future<ApiResult<void>> Function(String text) send;
 
   @override
   State<_CorrectionSheet> createState() => _CorrectionSheetState();
@@ -318,6 +313,8 @@ class _CorrectionSheet extends StatefulWidget {
 
 class _CorrectionSheetState extends State<_CorrectionSheet> {
   final _text = TextEditingController();
+  bool _sending = false;
+  bool _failed = false;
 
   @override
   void dispose() {
@@ -325,33 +322,58 @@ class _CorrectionSheetState extends State<_CorrectionSheet> {
     super.dispose();
   }
 
+  Future<void> _send() async {
+    setState(() {
+      _sending = true;
+      _failed = false;
+    });
+    final result = await widget.send(_text.text.trim());
+    if (!mounted) return;
+    if (result is ApiSuccess) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _sending = false;
+      _failed = true;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.only(top: OmiSpacing.xs, bottom: OmiSpacing.md),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const Key('entity_correction_text'),
-            controller: _text,
-            autofocus: true,
-            minLines: 3,
-            maxLines: 6,
-            maxLength: 2000,
-            textCapitalization: TextCapitalization.sentences,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(hintText: l10n.entityCorrectionHint),
-          ),
-          const SizedBox(height: OmiSpacing.sm),
-          OmiButton(
-            label: l10n.save,
-            expand: true,
-            onPressed: _text.text.trim().isEmpty ? null : () => Navigator.of(context).pop(_text.text.trim()),
-          ),
-        ],
+    return PopScope(
+      canPop: !_sending,
+      child: Padding(
+        padding: const EdgeInsets.only(top: OmiSpacing.xs, bottom: OmiSpacing.md),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const Key('entity_correction_text'),
+              controller: _text,
+              autofocus: true,
+              readOnly: _sending,
+              minLines: 3,
+              maxLines: 6,
+              maxLength: 2000,
+              textCapitalization: TextCapitalization.sentences,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: l10n.entityCorrectionHint,
+                errorText: _failed ? l10n.entityCorrectionFailed : null,
+                errorMaxLines: 3,
+              ),
+            ),
+            const SizedBox(height: OmiSpacing.sm),
+            OmiButton(
+              label: l10n.save,
+              expand: true,
+              onPressed: _text.text.trim().isEmpty ? null : _send,
+            ),
+          ],
+        ),
       ),
     );
   }

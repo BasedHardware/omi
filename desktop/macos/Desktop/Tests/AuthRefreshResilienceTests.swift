@@ -163,6 +163,27 @@ import XCTest
       XCTAssertEqual(snapshot["http_status_code"] as? Int, 400)
     }
 
+    /// Activating the app offline must not swap signed-in content for the recovery screen.
+    func testOfflineActivationKeepsAValidatedSessionSignedIn() async throws {
+      let auth = makeAuthWithUserDefaultsStorage()
+      try auth.saveTokens(idToken: "id", refreshToken: "refresh", expiresIn: 3600, userId: "user-stable")
+      // omi-test-quality: shared-defaults -- integration: token refresh reads the signed-in account from standard defaults
+      UserDefaults.standard.set("user-stable", forKey: .authUserId)
+      auth.tokenRefreshHooks.dataForRequest = { _ in throw URLError(.notConnectedToInternet) }
+      let original = AuthState.shared.sessionPhase
+      defer { AuthState.shared.transition(to: original) }
+
+      AuthState.shared.transition(to: .authenticated)
+      let stillValid = await AuthSessionCoordinator.shared.ensureValidSession(trigger: .appBecameActive, auth: auth)
+      XCTAssertTrue(stillValid)
+      XCTAssertEqual(AuthState.shared.sessionPhase, .authenticated)
+
+      AuthState.shared.transition(to: .recoveryRequired)
+      let recovered = await AuthSessionCoordinator.shared.ensureValidSession(trigger: .appBecameActive, auth: auth)
+      XCTAssertFalse(recovered)
+      XCTAssertEqual(AuthState.shared.sessionPhase, .recoveryRequired)
+    }
+
     func testTranscriptionReconnectUsesForceRefreshWhenRetrying() throws {
       let source = try sourceFile("TranscriptionService.swift")
       XCTAssertTrue(

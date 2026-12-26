@@ -262,10 +262,13 @@ always loads every row. `wal_working_set.dart` owns it.
 - **Row keys.** Each row keeps its `walRowKey`, rebuilt only when an identity field changes; the
   working-set load and cold reads build it on the SQLite worker. The shadow-key set is rebuilt
   only when a row joins, leaves or changes.
-- **Readers.** Local playback falls back to SQLite for rows stamped with the conversation or
-  overlapping its window. Offline Sync lists cold rows in pages of 100 below the working set, loaded
-  when the list end becomes visible, with totals and Manage Storage amounts from one summary pass
-  off the UI isolate (`SyncedHistoryPager`).
+- **Readers.** The read-only worker returns Offline Sync history and eligible playback files
+  in detached, read-only pages of at most 100, ordered by descending start and row key. Playback
+  combines all pages for the signed-in account before choosing a device and checking coverage.
+  Grouped totals and Manage Storage amounts share one cursor pass. The paced census worker
+  streams all owners' rows into reference metadata on its own read-only snapshot, keeping its
+  cancellation and directory fences. A cached true for `wal_worker_mutations_off` restores the
+  previous list reads as well as cleanup. Neither path admits history pages into custody.
 
 ## Synced retention policy
 
@@ -774,21 +777,24 @@ references across refreshes; incomplete reference checks retain the audio and
 are reported. Empty receipt directories do not trigger an index-reference scan.
 
 A listed deleted account can be restored: on this phone, on another one or by support. So a listed
-account that is signed in again keeps its recordings at launch (`readErasableAccountUids`), and the
-server's deletion status settles it (`settleDeletedAccount`, whenever `AuthenticationProvider` reads
-the status: at launch, or later when the launch got no answer, at sign-in and after a restore):
+account that signs in again keeps its recordings at launch (`readErasableAccountUids`), also after a
+sign-out (`returnedAccountUids`), and the server's deletion status settles it (`settleDeletedAccount`,
+whenever `AuthenticationProvider` reads the status: at launch, or later when the launch got no answer, at
+sign-in and after a restore):
 
 | Server's answer | What the phone does |
 |---|---|
-| Active: no deletion, or a cancelled one | Takes the account off the list, and ends the in-memory fences and the pendant journal's tombstone |
+| Active: no deletion, or a cancelled one | Takes the account off the list and ends the in-memory fences |
 | The deletion stands | Erases the account's audio, as at launch for an account that is not signed in |
-| `billing_failed`: the account works, and its deletion may still finish | Nothing. The list stays, and the recordings too while the account is signed in |
+| `billing_failed`: the account works, and its deletion may still finish | The recordings and the list stay. An erase that failed earlier is not finished any more |
 | No answer, an older server, or a value the app does not know | Nothing. The recordings and the list stay |
 
-A deletion this phone began and did not finish is still finished at the next launch
-(`unfinishedAccountDeletionUid`), whatever the server answers until it says active. An answer the app only
-assumed offline is kept until the status is read again. A listed account that signs out, or whose session ends,
-before an active answer is erased at the next launch. Guard:
+An erase that this phone began and did not finish is finished at the next launch
+(`unfinishedAccountDeletionUid`): after a deletion on this phone, and after the server said that the deletion
+stands. It ends when the server says that the account works (active or `billing_failed`). An answer the app only
+assumed offline is kept until the status is read again. A listed account that came back and signs out, or whose
+session ends, before a clear answer keeps its recordings until it signs in again and the server answers, or until
+it is deleted on this phone again. Guard:
 `test/services/wals/restored_account_recordings_test.dart`.
 
 Unreadable, invalid, changed or unresolved index, journal, preference or consent
@@ -969,7 +975,7 @@ there is no startup census, separate timer, uploader or UI.
 A complete #25573 census reserves every file named by every current/backup/tmp/quarantined
 index generation, live/retired/foreign/held memory row, live receipt sidecar, ring
 checkpoint/download receipt, batch journal, native owner receipt and legacy file/job
-preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The separate
+preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The legacy
 `omi-pendant-v1.sqlite` stores active and stored packets inline, with no external file references.
 Neither database nor its companion files can be candidates. Working `.part`,
 `.torn`, `omibatch`, `omilocked` and `omimobilebatch` files stay intact. The filename capture time

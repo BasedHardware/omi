@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,16 +10,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/teach_voice_view.dart';
 import 'package:omi/pages/voice_profile/voice_profile_page.dart';
+import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/providers/home_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/other/temp.dart';
+
+import '../support/capture/capture_replay_world.dart';
+import '../support/capture/scripted_device_connection.dart';
 
 // The one voice-teaching experience: first run's step and the page Home and Settings open show the
 // same view; the page leaves on Continue, Skip and back, and records a new sample even when a
@@ -358,6 +366,44 @@ void main() {
       expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 30 * second, voicedSeconds: 4, words: 10), isTrue);
       expect(PipelineActivationCapture.worthEnrolling(pcmBytes: 3 * second, voicedSeconds: full, words: 40), isFalse);
     });
+
+    for (final hasSample in [true, false]) {
+      test(
+          'Continue with ${hasSample ? 'a sample already: nothing is collected or sent, it stays' : 'no sample yet: it is collected and sent'}',
+          () async {
+        final directory = await Directory.systemTemp.createTemp('first-recording-sample-');
+        final world = await CaptureReplayWorld.boot(
+            tempDir: directory, pendantCodec: BleAudioCodec.pcm16, initialPrefs: {'uid': 'owner'});
+        addTearDown(() async {
+          await world.dispose();
+          await directory.delete(recursive: true);
+        });
+        world.deviceConnection = ScriptedDeviceConnection();
+        AnalyticsManager.resetForTesting();
+        AnalyticsManager.configure(events);
+        await AnalyticsManager.init();
+        SharedPreferencesUtil().hasSpeakerProfile = hasSample;
+        await world.controller
+            .streamDeviceRecording(device: BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40));
+        await world.settle();
+        final page = PipelineActivationCapture.withProviders(
+            world.controller, ConversationProvider(isSignedIn: () => false), HomeProvider(),
+            expectDevice: true);
+        expect(await page.start(), ActivationStart.listening);
+        for (var second = 0; second < 30; second++) {
+          world.deviceConnection!.emitAudio(value: 32, payloadLength: 32000);
+          await world.settle();
+        }
+        expect(page.voiceProgress.value, hasSample ? 0 : 1);
+        await page.finish(timeout: const Duration(milliseconds: 100));
+        await world.settle();
+        await AnalyticsManager.flushPending(force: true);
+        // Every upload, sent or failed, reports itself.
+        final uploads = events.tracked.where((event) => event.$1.startsWith('Speech Profile'));
+        expect(uploads, hasSample ? isEmpty : isNotEmpty);
+        if (hasSample) expect(SharedPreferencesUtil().hasSpeakerProfile, isTrue);
+      });
+    }
   });
 
   group('FirstMemoryStep', () {
@@ -392,6 +438,77 @@ void main() {
       await tester.pump();
       expect(find.text('Tell Omi about your week'), findsOneWidget);
       expect(find.text('Keep talking…'), findsNothing);
+    });
+
+    group('with a voice sample already', () {
+      late _Capture capture;
+      bool? result;
+
+      Future<void> open(WidgetTester tester) async {
+        SharedPreferencesUtil().hasSpeakerProfile = true;
+        capture = _Capture()..server = ValueNotifier('');
+        result = null;
+        await tester.pumpWidget(_app(Scaffold(
+          body: FirstMemoryStep(
+              deviceConnected: false, onDone: ({required bool made}) => result = made, capture: capture),
+        )));
+        await tester.pump();
+      }
+
+      bool canContinue(WidgetTester tester) =>
+          tester.widget<OmiButton>(find.byKey(const Key('first_memory_continue'))).onPressed != null;
+
+      String words(int count) => List.filled(count, 'word').join(' ');
+
+      testWidgets("the phone's words alone turn Continue on at the same number of words", (tester) async {
+        await open(tester);
+        capture.live.value = words(TeachVoiceView.minWords - 1);
+        await tester.pump();
+        expect(canContinue(tester), isFalse);
+        capture.live.value = words(TeachVoiceView.minWords);
+        await tester.pump();
+        expect(canContinue(tester), isTrue);
+        await tester.tap(find.byKey(const Key('first_memory_continue')));
+        await tester.pump();
+        expect(capture.finished, 1);
+        expect(result, isTrue);
+        await AnalyticsManager.flushPending(force: true);
+        expect(events.propertiesOf('Onboarding First Memory Completed'), containsPair('words', 0),
+            reason: "the event still counts the server's words");
+      });
+
+      testWidgets('no words: Continue stays off, however long and loud', (tester) async {
+        await open(tester);
+        capture.voice.value = 1;
+        await tester.pump(const Duration(minutes: 5));
+        expect(canContinue(tester), isFalse);
+        expect(capture.finished, 0);
+      });
+
+      testWidgets('silence or a restart of the recogniser never turns Continue off again', (tester) async {
+        await open(tester);
+        capture.live.value = words(TeachVoiceView.minWords);
+        await tester.pump();
+        capture.live.value = '';
+        await tester.pump(const Duration(minutes: 1));
+        expect(canContinue(tester), isTrue);
+        capture.live.value = 'word';
+        await tester.pump();
+        expect(canContinue(tester), isTrue);
+      });
+    });
+
+    testWidgets("without a voice sample the phone's words still do not count", (tester) async {
+      final capture = _Capture()..server = ValueNotifier('');
+      await tester.pumpWidget(_app(Scaffold(
+        body: FirstMemoryStep(deviceConnected: false, onDone: ({required bool made}) {}, capture: capture),
+      )));
+      await tester.pump();
+      capture.live.value = List.filled(TeachVoiceView.voiceFallbackWords, 'word').join(' ');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pump();
+      expect(capture.finished, 0);
     });
   });
 }

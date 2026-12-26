@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -6,6 +7,7 @@ from types import SimpleNamespace
 
 from fastapi.responses import JSONResponse
 from routers import sync
+from utils.batch_pipeline import archive_followup
 from tests.unit.test_sync_capture_time_skew import client, _default_skew, _filename  # noqa: F401
 from utils.transcription_allowance import TranscriptionAllowance
 
@@ -403,3 +405,46 @@ def test_full_skips_free_gate_for_paid_and_trial_users(monkeypatch, plan, status
     monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
     assert sync._enrolled_upload_allowance('u', 'full') is None
     resolve.assert_not_called()
+
+
+def test_batch_fallback_checks_completed_record_alias(client, monkeypatch):
+    archive = Mock(return_value=[])
+    monkeypatch.setattr(sync, 'archive_mobile_batch_raw_files', archive)
+    monkeypatch.setattr(sync, 'registered_record_response', AsyncMock(return_value=sync.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(sync, 'accept_batch_upload', AsyncMock(return_value=JSONResponse(status_code=202, content={})))
+    response = client.post(
+        '/v2/sync-local-files',
+        params={'conversation_id': 'source'},
+        files=[('files', (_filename(-10), bytes(32), 'application/octet-stream'))],
+    )
+    assert response.status_code == 202
+    uid, _, metadata = archive.call_args.args
+    assert metadata['_archive_hint'] == 'source'
+    canonical = archive_followup.record_identity(uid, 'source')[0]
+    alias = {'record_content_id': canonical, 'job_id': 'job', 'status': 'completed'}
+    result = {'total_segments': 1, 'failed_segments': 0, 'errors': [], 'outcome': 'expected_silence'}
+    ledger = {'job_id': 'job', 'status': 'completed', 'result': result, 'archive_cut': False}
+
+    def lookup(client, owner, key):
+        assert owner == uid
+        doc = Mock()
+        doc.get.return_value.to_dict.return_value = {metadata['_archive_content']: alias, canonical: ledger}[key]
+        return doc
+
+    monkeypatch.setattr(archive_followup, 'sync_content_document', lookup)
+    bucket = Mock()
+    blob = bucket.blob.return_value
+    blob.name = f'raw-sync/{uid}/synthetic'
+    blob.time_created = datetime(2026, 12, 26, tzinfo=timezone.utc)
+    row = Mock()
+    row.to_dict.return_value = {
+        'owner': uid,
+        'hint': metadata['_archive_hint'],
+        'content': metadata['_archive_content'],
+        'state': 'waiting',
+        'since': 1,
+        'paths': [blob.name],
+    }
+    archive_followup.deliver(Mock(), bucket, row)
+    patch = row.reference.update.call_args.args[0]
+    assert patch['state'] == 'ready' and patch['empty'] and patch['ids'] == []

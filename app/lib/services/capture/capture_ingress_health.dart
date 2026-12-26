@@ -54,6 +54,14 @@ class CaptureIngressHealth {
   bool audioLeaseValid(DateTime now) =>
       phase == 'flowing' && subscriptionConfirmed && now.millisecondsSinceEpoch < validUntilMs;
 
+  /// The new connection stands and its audio subscription is confirmed, but no sound has come yet. A
+  /// quiet room looks exactly like this, and so does a dead stream: say what is awaited, never that
+  /// Omi listens.
+  bool get awaitingFirstAudio =>
+      subscriptionConfirmed &&
+      lastAudioAtMs == 0 &&
+      (phase == 'quiet' || (phase == 'unverified' && reason == 'fresh_link'));
+
   /// Native recovery is exhausted and audio still is not arriving. Only the
   /// user can restore the link; surfaces may say so and offer a reconnect.
   bool get actionable => phase == 'actionRequired';

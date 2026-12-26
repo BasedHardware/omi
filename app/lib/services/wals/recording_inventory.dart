@@ -1,4 +1,5 @@
 import 'live_wal_receipt.dart';
+import 'wal_worker_mode.dart';
 import 'orphan_dry_run_metrics.dart';
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'dart:convert';
@@ -306,6 +307,7 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
     bool legacyPreferencesComplete = true,
     OrphanAudioFrameCache frameCache = const OrphanAudioFrameCache.empty(),
     int? freeBytes,
+    bool? workerReads,
     bool bounded = const bool.fromEnvironment('OMI_BOUNDED_RECORDING_CENSUS', defaultValue: true),
     OrphanDryRunObservation? dryRunObservation,
     RecordingCensusCancellation? cancellation,
@@ -315,7 +317,9 @@ Future<RecordingOrphanCensus> captureRecordingCensus(
   if (cancellation?.isCancelled ?? false) throw const RecordingCensusCancelled();
   final cancelAddress = bounded ? cancellation?._flag?.address : null;
   final holdAddress = bounded ? cancellation?._holdUntil?.address : null;
+  final streamRows = workerReads ?? walWorkerEnabled();
   Future<RecordingOrphanCensus> scan() => _captureRecordingCensus(
+      streamRows: streamRows,
       documents: documents,
       memoryBuckets: memoryBuckets,
       phoneSeconds: phoneSeconds,
@@ -402,6 +406,7 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
     bool legacyPreferencesComplete = true,
     OrphanAudioFrameCache frameCache = const OrphanAudioFrameCache.empty(),
     int? freeBytes,
+    required bool streamRows,
     required _CensusPacer? pace,
     OrphanDryRunObservation? dryRunObservation,
     Future<FileStat> Function(File)? statForTesting}) async {
@@ -634,8 +639,12 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       } else if (meta.kind == 'sqlite_index') {
         // One source, two reference sets: index rows here, pendant checkpoints with the other ring custody.
         final file = meta.filePath;
-        final decoded = await compute(() => (_decodeSqlite(file, 'rows'), _decodeSqlite(file, 'ring_custody')),
-            size: 1, threshold: 0, debugName: 'recording_inventory_sqlite');
+        final decoded = await compute(
+            () =>
+                (_decodeSqlite(file, 'rows', streamRows: streamRows, pace: pace), _decodeSqlite(file, 'ring_custody')),
+            size: 1,
+            threshold: 0,
+            debugName: 'recording_inventory_sqlite');
         if (audit && decoded.$1.authoritative && path.dirname(file) == roots.first) sqliteRows = decoded.$1.rows;
         buckets.putIfAbsent('ring_custody', () => []).addAll(decoded.$2.rows);
         result = decoded.$2.error == null ? decoded.$1 : _Decoded(decoded.$1.rows, decoded.$2.error);

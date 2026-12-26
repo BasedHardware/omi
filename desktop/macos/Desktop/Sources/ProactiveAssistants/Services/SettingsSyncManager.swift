@@ -7,13 +7,16 @@ class SettingsSyncManager {
   static let shared = SettingsSyncManager()
   private let captureAuthorization: () -> RuntimeOwnerAuthorizationSnapshot?
   private let authorizationIsCurrent: (RuntimeOwnerAuthorizationSnapshot) -> Bool
-  private let readSettings: (RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
-  private let writeSettings:
+  let readSettings: (RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
+  let writeSettings:
     (AssistantSettingsResponse, RuntimeOwnerAuthorizationSnapshot) async throws -> AssistantSettingsResponse
   private let refreshVoice: () async -> Void
   private var captureIntentRevision: UInt64 = 0
   private var pendingCaptureWrite: (revision: UInt64, owner: RuntimeOwnerAuthorizationSnapshot)?
-  private var captureWriteTask: Task<Void, Never>?
+  /// The account stores the settings as one document, so writes go out one at a time.
+  private var lastWrite: Task<Void, Never>?
+  private var writesInFlight = 0
+  private var writesStarted: UInt64 = 0
 
   private convenience init() {
     self.init(
@@ -42,15 +45,31 @@ class SettingsSyncManager {
   /// Pull settings from server and apply non-nil values to local singletons.
   func syncFromServer() async {
     guard let authorization = captureAuthorization() else { return }
+    if writesInFlight == 0 {
+      if let unsent = UnsentSettingsEdits.pending(ownerID: authorization.ownerID) {
+        await enqueueWrite { await self.send(unsent, authorization: authorization) }.value
+      }
+      await enqueueWrite { await self.sendRules(authorization) }.value
+      guard authorizationIsCurrent(authorization) else { return }
+    }
+    let quiet = writesInFlight == 0
+    let writesBefore = writesStarted
     let revision = captureIntentRevision
     let readDuringCaptureWrite = pendingCaptureWrite?.owner == authorization
     do {
-      let remote = try await readSettings(authorization)
+      var remote = try await readSettings(authorization)
       guard authorizationIsCurrent(authorization) else { return }
+      if quiet, writesStarted == writesBefore,
+        !mergeRules(from: remote, ownerID: authorization.ownerID).isEmpty
+      {
+        await enqueueWrite { await self.sendRules(authorization) }.value
+        guard authorizationIsCurrent(authorization) else { return }
+      }
+      for list in AppRuleList.allCases { list.set(nil, in: &remote) }
       // Activation can begin a read immediately before/after a notification click.
       // Its old account value must not undo a newer local choice or a pending PATCH.
       applyRemoteSettings(
-        remote,
+        UnsentSettingsEdits.removing(from: remote, ownerID: authorization.ownerID),
         includeScreenAnalysis: revision == captureIntentRevision
           && !readDuringCaptureWrite && pendingCaptureWrite?.owner != authorization)
       await refreshVoice()
@@ -71,36 +90,58 @@ class SettingsSyncManager {
   @discardableResult
   func pushPartialUpdate(_ settings: AssistantSettingsResponse) -> Task<Void, Never>? {
     guard let authorization = captureAuthorization() else { return nil }
+    UnsentSettingsEdits.remember(settings, ownerID: authorization.ownerID)
     let changesCapture = settings.shared?.screenAnalysisEnabled != nil
     if changesCapture {
       captureIntentRevision &+= 1
       pendingCaptureWrite = (captureIntentRevision, authorization)
     }
     let revision = captureIntentRevision
-    let previousWrite = changesCapture ? captureWriteTask : nil
-    let task = Task {
-      await previousWrite?.value
+    return enqueueWrite { [self] in
       defer {
         if changesCapture, pendingCaptureWrite?.revision == revision {
           pendingCaptureWrite = nil
-          captureWriteTask = nil
           captureIntentRevision &+= 1
         }
       }
       guard authorizationIsCurrent(authorization),
         !changesCapture || captureIntentRevision == revision
       else { return }
-      do {
-        _ = try await writeSettings(settings, authorization)
-      } catch {
-        guard authorizationIsCurrent(authorization) else { return }
-        // Capture is local and may work offline. A failed push does not undo
-        // explicit On or release the durable Off hold; later fresh reads still apply.
-        logError("SettingsSyncManager: failed to push partial update", error: error)
-      }
+      await send(settings, authorization: authorization)
     }
-    if changesCapture { captureWriteTask = task }
+  }
+
+  @discardableResult
+  func enqueueWrite(_ write: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    let previous = lastWrite
+    writesInFlight += 1
+    writesStarted &+= 1
+    let task = Task {
+      await previous?.value
+      await write()
+      writesInFlight -= 1
+    }
+    lastWrite = task
     return task
+  }
+
+  func currentAuthorization() -> RuntimeOwnerAuthorizationSnapshot? { captureAuthorization() }
+  func isCurrent(_ authorization: RuntimeOwnerAuthorizationSnapshot) -> Bool { authorizationIsCurrent(authorization) }
+
+  private func send(_ settings: AssistantSettingsResponse, authorization: RuntimeOwnerAuthorizationSnapshot) async {
+    do {
+      _ = try await writeSettings(settings, authorization)
+      UnsentSettingsEdits.forget(settings, ownerID: authorization.ownerID)
+    } catch {
+      // The server will never take these values, so its own must show again.
+      if TasksStore.isPermanentRejection(error) {
+        UnsentSettingsEdits.forget(settings, ownerID: authorization.ownerID)
+      }
+      guard authorizationIsCurrent(authorization) else { return }
+      // Capture is local and may work offline. A failed push does not undo
+      // explicit On or release the durable Off hold; later fresh reads still apply.
+      logError("SettingsSyncManager: failed to push partial update", error: error)
+    }
   }
 
   /// Builds the narrow request used by capture-default migrations. A migration of one
@@ -192,7 +233,7 @@ class SettingsSyncManager {
       if let v = memory.extractionInterval { MemoryAssistantSettings.shared.extractionInterval = v }
       if let v = memory.minConfidence { MemoryAssistantSettings.shared.minConfidence = v }
       if let v = memory.notificationsEnabled { MemoryAssistantSettings.shared.notificationsEnabled = v }
-      if let v = memory.excludedApps { MemoryAssistantSettings.shared.excludedApps = Set(v) }
+      if let v = memory.excludedApps { MemoryAssistantSettings.shared.excludedApps.formUnion(v) }
     }
 
     // Push-to-talk voice replies are no longer configurable. Ignore the legacy
@@ -227,9 +268,7 @@ class SettingsSyncManager {
         shippedDefault: TaskAssistantSettings.defaultAnalysisPrompt),
       extractionInterval: TaskAssistantSettings.shared.extractionInterval,
       minConfidence: TaskAssistantSettings.shared.minConfidence,
-      notificationsEnabled: TaskAssistantSettings.shared.notificationsEnabled,
-      allowedApps: Array(TaskAssistantSettings.shared.allowedApps),
-      browserKeywords: TaskAssistantSettings.shared.browserKeywords
+      notificationsEnabled: TaskAssistantSettings.shared.notificationsEnabled
     )
 
     let memory = MemorySettingsResponse(
@@ -241,8 +280,7 @@ class SettingsSyncManager {
         shippedDefault: MemoryAssistantSettings.defaultAnalysisPrompt),
       extractionInterval: MemoryAssistantSettings.shared.extractionInterval,
       minConfidence: MemoryAssistantSettings.shared.minConfidence,
-      notificationsEnabled: MemoryAssistantSettings.shared.notificationsEnabled,
-      excludedApps: Array(MemoryAssistantSettings.shared.excludedApps)
+      notificationsEnabled: MemoryAssistantSettings.shared.notificationsEnabled
     )
 
     let floatingBar = FloatingBarSettingsResponse(

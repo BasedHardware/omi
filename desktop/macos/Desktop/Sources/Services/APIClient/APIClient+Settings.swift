@@ -12,7 +12,8 @@ extension APIClient {
 
   /// Updates daily summary settings
   func updateDailySummarySettings(
-    enabled: Bool? = nil, hour: Int? = nil, depth: DailySummaryDepth? = nil
+    enabled: Bool? = nil, hour: Int? = nil, depth: DailySummaryDepth? = nil,
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws {
     struct UpdateRequest: Encodable {
       let enabled: Bool?
@@ -24,7 +25,8 @@ extension APIClient {
       let depth: DailySummaryDepth?
     }
     let body = UpdateRequest(enabled: enabled, hour: hour, depth: depth)
-    let response: StatusResponse = try await patch("v1/users/daily-summary-settings", body: body)
+    let response: StatusResponse = try await patch(
+      "v1/users/daily-summary-settings", body: body, authorizationSnapshot: authorizationSnapshot)
     guard response.status == "ok" else {
       throw DailySummaryDepthSaveError.notConfirmed
     }
@@ -121,15 +123,21 @@ extension APIClient {
   }
 
   /// Sets recording permission
-  func setRecordingPermission(enabled: Bool) async throws {
+  func setRecordingPermission(
+    enabled: Bool,
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws {
     guard let url = URL(string: baseURL + "v1/users/store-recording-permission?value=\(enabled)") else {
       throw APIError.invalidResponse
     }
+    let authPolicy = try resolvedRequestAuthPolicy(expectedOwnerId: nil, authorizationSnapshot: authorizationSnapshot)
+    try validateExpectedOwner(authPolicy)
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
-    request.allHTTPHeaderFields = try await buildHeaders(requireAuth: true)
+    request.allHTTPHeaderFields = try await buildHeaders(
+      requireAuth: true, expectedAuthOwnerId: authPolicy.expectedAuthOwnerId)
 
-    try await performVoidRequest(request)
+    try await performVoidRequest(request, authPolicy: authPolicy)
   }
 
   /// Fetches private cloud sync setting

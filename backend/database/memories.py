@@ -43,7 +43,12 @@ from database.memory_list_index import (
     memory_passes_list_visibility as _memory_passes_list_visibility,
     merge_memory_list_index_docs,
 )
-from database.legal_holds import external_write_fence
+from database.legal_holds import (
+    assert_destructive_operation_transaction,
+    assert_legal_hold_inactive_transaction,
+    assert_no_destructive_operation_transaction,
+    external_write_fence,
+)
 from database import short_term_memories as short_term_db
 from ._client import get_firestore_client
 from models.memories import confidence_fields_for_evidence, merge_evidence_sets
@@ -1380,6 +1385,68 @@ def add_evidence(uid: str, memory_id: str, evidence: Dict[str, Any], *, firestor
     memory_ref.update(update_payload)
 
 
+# What extraction derived from the conversation's own words. An edit changes only ``content``.
+_EXTRACTED_FIELDS: Dict[str, Any] = {
+    'headline': None,
+    'predicate': None,
+    'arguments': {},
+    'qualifiers': {},
+    'object_entity_ids': [],
+    'capture_context': None,
+    'uncertainty_reasons': [],
+    'kg_extracted': False,
+}
+
+
+# The device that recorded the conversation, once no other conversation backs the row.
+_DEVICE_FIELDS: Dict[str, Any] = {'capture_device_ids': [], 'primary_capture_device': None}
+
+
+@after_write('memories')
+@_historical_scan_write
+def detach_conversation(
+    uid: str, memory_id: str, conversation_id: str, *, gate_token: Optional[str], firestore_client: Any = None
+) -> None:
+    """Unlink a row the person wrote or edited from a conversation that is being deleted."""
+    database = _get_db(firestore_client)
+    memory_ref = database.collection(users_collection).document(uid).collection(memories_collection).document(memory_id)
+    _detach_conversation_transaction(database.transaction(), database, memory_ref, uid, conversation_id, gate_token)
+
+
+@transactional
+def _detach_conversation_transaction(
+    transaction: Any, database: Any, memory_ref: Any, uid: str, conversation_id: str, gate_token: Optional[str]
+) -> None:
+    if gate_token is None:
+        assert_legal_hold_inactive_transaction(transaction, database, uid=uid)
+        assert_no_destructive_operation_transaction(transaction, database, uid=uid)
+    else:
+        assert_destructive_operation_transaction(
+            transaction, database, uid=uid, kind='explicit_memory_deletion', token=gate_token
+        )
+    doc_snapshot = memory_ref.get(transaction=transaction)
+    if not doc_snapshot.exists:
+        return
+    stored = _prepare_memory_for_read(_typed_doc(doc_snapshot), uid) or {}
+    evidence = [
+        entry
+        for entry in cast(List[Any], stored.get('evidence') or [])
+        if not isinstance(entry, dict)
+        or conversation_id
+        not in (cast(Dict[str, Any], entry).get('source_id'), cast(Dict[str, Any], entry).get('conversation_id'))
+    ]
+    erased = _EXTRACTED_FIELDS if evidence else {**_EXTRACTED_FIELDS, **_DEVICE_FIELDS}
+    update_payload: Dict[str, Any] = {
+        **{field: empty for field, empty in erased.items() if field in stored},
+        **{field: None for field in ('conversation_id', 'memory_id') if stored.get(field) == conversation_id},
+        'evidence': evidence,
+        'updated_at': datetime.now(timezone.utc),
+    }
+    if stored.get('data_protection_level') == 'enhanced':
+        update_payload = _encrypt_memory_data(update_payload, uid)
+    transaction.update(memory_ref, update_payload)
+
+
 def recompute_evidence(uid: str, memory_id: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]:
     """Placeholder hook for later veracity/tombstone recomputation tickets."""
     memory = get_memory(uid, memory_id, firestore_client=firestore_client)
@@ -1664,16 +1731,11 @@ def migrate_memories_level_batch(
             continue
 
         # Decrypt the data first (if needed) to get a clean slate.
-        plain_data = _prepare_memory_for_read(memory_data, uid)
-
-        plain_content = cast(Dict[str, Any], plain_data).get('content')
-        migrated_content = plain_content
-        if target_level == 'enhanced':
-            if isinstance(plain_content, str):
-                migrated_content = encryption.encrypt(plain_content, uid)
+        plain_data = _prepare_memory_for_read(memory_data, uid) or {}
+        content = {key: plain_data[key] for key in ('content', 'evidence') if key in plain_data}
 
         # Update the document with the migrated data and the new protection level.
-        update_data = {'data_protection_level': target_level, 'content': migrated_content}
+        update_data = {'data_protection_level': target_level, **_prepare_data_for_write(content, uid, target_level)}
         batch.update(doc_snapshot.reference, update_data)
         batch_count += 1
         if batch_count >= BATCH_LIMIT:

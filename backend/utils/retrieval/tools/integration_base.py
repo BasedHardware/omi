@@ -57,10 +57,6 @@ def get_access_token_checked(
     return token, None
 
 
-def cap_limit(value: int, cap: int) -> int:
-    return value if value <= cap else cap
-
-
 def ensure_capped(value: int, cap: int, warn_msg: str) -> int:
     if value > cap:
         try:
@@ -111,43 +107,6 @@ def prepare_access(
     if token_err:
         return uid, integration, None, token_err
     return uid, integration, token, None
-
-
-def retry_on_auth(
-    call_fn: Callable[..., Any],
-    call_kwargs: Dict[str, Any],
-    refresh_fn: Callable[..., Any],
-    uid: str,
-    integration: Dict[str, Any],
-    expired_msg: str,
-    markers: Tuple[str, ...] = (
-        "Authentication failed",
-        "401",
-        "token may be expired",
-        "token may be expired or invalid",
-    ),
-) -> Tuple[Any, Optional[str]]:
-    try:
-        return call_fn(**call_kwargs), None
-    except Exception as e:
-        msg = str(e)
-        logger.error(f"Error in retry_on_auth for user {uid}: {e}", exc_info=True)
-        if any(m in msg for m in markers):
-            try:
-                new_token = refresh_fn(uid, integration)
-            except Exception as ref_err:
-                logger.error(f"Error refreshing token for user {uid}: {ref_err}", exc_info=True)
-                return None, expired_msg
-            if new_token:
-                call_kwargs = dict(call_kwargs)
-                call_kwargs['access_token'] = new_token
-                try:
-                    return call_fn(**call_kwargs), None
-                except Exception as e2:
-                    logger.error(f"Error after token refresh for user {uid}: {e2}", exc_info=True)
-                    return None, "Error after token refresh. Please try again later."
-            return None, expired_msg
-        return None, "Error executing request. Please try again later."
 
 
 async def retry_on_auth_async(
