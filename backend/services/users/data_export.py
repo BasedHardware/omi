@@ -489,7 +489,7 @@ def _iter_user_data_export_from_spool(
     finally:
         raw_conversations.close()
         if audio is not None:
-            audio.owner_counts.update(owner_counts)
+            audio.owner_counts = owner_counts
         if owner_counts['owner_mismatch'] or owner_counts['owner_unverified']:
             logging.getLogger(__name__).warning('Account export ownership counts %s', owner_counts)
     yield "\n  ],\n"
