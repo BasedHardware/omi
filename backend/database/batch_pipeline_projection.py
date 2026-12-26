@@ -91,8 +91,9 @@ from database.batch_pipeline_projection_usage import (
     paid_on_time,
     usage_stamp,
     billing_parts,
+    reconcile_periods,
 )
-from database.batch_pipeline_legacy_period import bill_late, late_period, legacy_period, stamped_period
+from database.batch_pipeline_legacy_period import late_period, legacy_period, stamped_period
 from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCK_TYPE,
     PROJECTION_HEAD_BLOCKED_SINCE,
@@ -898,14 +899,7 @@ class ProjectionStore:
                 ),
             }
         stamp = datetime.fromtimestamp(now, timezone.utc)
-        previous_idle = (
-            ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
-        )
-        previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
-        if intake.get('usage_period'):  # The owner chose the month that pays; a late close keeps it.
-            late_seconds = {'intake': sum(late_seconds.values())} if late_seconds else {}
-        for period, value in bill_late(late_seconds, (previous_nonidle or {}).get('intake', 0.0)).items():
-            nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
+        previous_idle, previous_nonidle = reconcile_periods(ledger, charged, intake, late_seconds, nonidle_seconds)
         deltas = billing_parts(
             stamp,
             intake.get('usage_period'),

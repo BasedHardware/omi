@@ -71,6 +71,22 @@ def extend_chain(steps, times, seconds: float, now: float) -> tuple[list[float],
     return list(steps), list(times)
 
 
+def reconcile_periods(ledger, charged, intake, late_seconds, nonidle_seconds):
+    """Add late speech to its billing months and return the previously committed period totals."""
+    from database.batch_pipeline_legacy_period import bill_late
+    from database.sync_ledger import BATCH_PARTIAL_STATUS
+
+    previous_idle = (
+        ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
+    )
+    previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
+    if intake.get('usage_period'):  # The owner chose the month that pays; a late close keeps it.
+        late_seconds = {'intake': sum(late_seconds.values())} if late_seconds else {}
+    for period, value in bill_late(late_seconds, (previous_nonidle or {}).get('intake', 0.0)).items():
+        nonidle_seconds[period] = nonidle_seconds.get(period, 0.0) + value
+    return previous_idle, previous_nonidle
+
+
 def billing_parts(stamp, intake_period, idle, nonidle, previous_idle, previous_nonidle, seconds, charged):
     """Apportion only the new whole seconds, coalescing equivalent billing hours before rounding."""
     from database.batch_pipeline_legacy_period import split_charge
