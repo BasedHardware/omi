@@ -48,6 +48,7 @@ from models.pre_pairing_quarantine import (
     QUARANTINE_FIELD,
     QUARANTINE_HOLD_FIELD,
     QUARANTINE_REASON,
+    is_opened,
     is_pre_pairing_quarantine_held,
     is_pre_pairing_quarantined,
     utc_datetime,
@@ -2517,7 +2518,7 @@ def _source_quarantine_patch(
     existing: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Mirror pre-pairing quarantine + 30d TTL onto source recordings whose claims all target quarantined rows."""
-    if recording.get('capture_time_trust') == 'untrusted' and claims:
+    if recording.get('capture_time_trust') == 'untrusted' and claims and not is_opened(observed_recording or recording):
         claim_targets: list[dict[str, Any]] = []
         all_quarantined = True
         for claim in claims:
@@ -2545,8 +2546,7 @@ def _source_quarantine_patch(
                     for target in claim_targets
                     if (exp := utc_datetime(target.get(QUARANTINE_EXPIRES_FIELD))) is not None
                 ]
-                expires_at = prior_expires or (min(target_expires) if target_expires else None)
-                if expires_at is not None:
+                if (expires_at := prior_expires or (min(target_expires) if target_expires else None)) is not None:
                     patch[QUARANTINE_EXPIRES_FIELD] = expires_at
             return patch
     if (observed_recording or {}).get(QUARANTINE_FIELD) or (observed_recording or {}).get(QUARANTINE_HOLD_FIELD):
@@ -2936,6 +2936,11 @@ def commit_projection(
             projected = (observed.get(row['id']) or {}).get(PROJECTED_ORIGINAL_IDS_FIELD)
             if projected:
                 row[PROJECTED_ORIGINAL_IDS_FIELD] = projected
+            # Planner reads omit the task receipt. Only the transaction knows its current value.
+            row.pop('action_item_refresh', None)
+            current = observed.get(row['id']) or {}
+            if 'action_item_refresh' in current:
+                row['action_item_refresh'] = current['action_item_refresh']
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
