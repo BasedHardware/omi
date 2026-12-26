@@ -157,6 +157,9 @@ const matchingSettlement = `state=$4 AND
 // keepNoAudio is true for a chunk whose audio must go once it is transcribed: its owner has cloud sync off.
 const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND o.purge_staging))`
 
+// ordinaryChunk is true for an uploaded file whose speech is charged here. Every other kind is charged where it was made.
+const ordinaryChunk = `c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false))`
+
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
 			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text) ELSE metadata END,
@@ -165,7 +168,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
 		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
-		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
+		` + ordinaryChunk + `,
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
@@ -287,6 +290,35 @@ func (s *Store) OwnerSpeech(ctx context.Context, uid string) (all, fresh, metere
 		}
 	}
 	return all, fresh, metered, rows.Err()
+}
+
+// waitingSQL leaves out a held chunk: it runs only once the owner's allowance has room for it.
+const waitingSQL = `SELECT COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),
+ sum(CASE WHEN c.state='complete' THEN c.speech_seconds ELSE c.capture_end_s-c.capture_start_s END)
+ FROM session_chunks c WHERE c.uid=$1 AND ` + ordinaryChunk + ` AND NOT ` + byokChunk + ` AND (c.state='reserved'
+ OR (c.state='pending' AND NOT ` + parkedChunk + `) OR (c.state='complete' AND c.metadata ? 'speech_due'))
+ GROUP BY 1`
+
+// OwnerWaiting is the most each month's receipt can still grow by without a new upload or a
+// release: the length of every file not transcribed yet, and the speech of one whose repeat
+// check is not over. A caller that needs both reads this before OwnerSpeech: a file that
+// settles in between is then in both, never in neither.
+func (s *Store) OwnerWaiting(ctx context.Context, uid string) (map[string]float64, error) {
+	rows, err := s.pool.Query(ctx, waitingSQL, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	waiting := map[string]float64{}
+	for rows.Next() {
+		var period string
+		var seconds float64
+		if err := rows.Scan(&period, &seconds); err != nil {
+			return nil, err
+		}
+		waiting[period] = seconds
+	}
+	return waiting, rows.Err()
 }
 
 func meterOwner(ctx context.Context, tx pgx.Tx, uid string, result session.Result) error {
