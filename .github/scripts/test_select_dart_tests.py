@@ -240,6 +240,13 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual([row["id"] for row in matrix], list(range(1, count + 1)))
                 self.assertEqual(sorted(t for row in matrix for t in row["files"].splitlines()), expected)
 
+    def test_font_assets_reach_direct_manifest_readers_and_render_helpers(self):
+        tests, _ = self.run_script("app/assets/fonts/Geist-Variable.ttf")
+        self.assertIn("test/widgets/activity_calendar_render_test.dart", tests)
+        self.assertIn("test/widgets/omi_fresh_pages_test.dart", tests)
+        self.assertIn("test/perf/locked_minute_budget_test.dart", tests)
+        self.assertNotIn("test/unit/wal_working_set_test.dart", tests)
+
     def test_the_real_app(self):
         page = "app/lib/pages/settings/usage_page.dart\n"
         tests, stdout = self.run_script(page)

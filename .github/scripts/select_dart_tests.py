@@ -176,6 +176,11 @@ def select(changed, root=ROOT, base="origin/main"):
         else:
             sources.update({path} | readers)
 
+    # Flutter resolves bundled font paths through this manifest. Follow both
+    # direct loaders and shared render helpers, including re-exports.
+    if any(path.startswith("app/assets/fonts/") for path in changed):
+        helpers |= graph.readers("FontManifest.json")
+
     if localization:
         translations = [path for path in localization if path.endswith(".arb")]
         try:
