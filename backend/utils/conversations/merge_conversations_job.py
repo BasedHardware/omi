@@ -180,10 +180,6 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
         claim = store.TargetClaim(job_id)
         if not cleanup_failed_merge_target(job['uid'], job['merge_target_id'], job['conversation_ids'], claim=claim):
             return 'cleanup_pending'
-        # The owner can have deleted the card since.
-        deleted = _deleted_card(client, job, None)
-        if deleted is None:
-            return _hold(job, firestore_client)
     if deleted:
         if not store.owner_deleted_card(job_id, job['lease_epoch'], firestore_client=firestore_client):
             return 'fenced'
@@ -198,11 +194,10 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
 def _deleted_card(client: Any, job: dict, row: dict | None) -> bool | None:
     """Whether the owner deleted this job's merged card. None if the deleted recording with its ID may be another one.
 
-    The mark takes its proof from the row it hides, so the proof outlives the row. Older versions copy no job ID.
-    Their mark still says that the card held merged recordings, and it has the exact times that a merge copies
-    from its first source. A recording that listen started under this ID has times of its own.
+    The mark takes the job's ID from the row it hides, so the proof outlives the row. A mark from an older version
+    has no job ID, and nothing else in it names the job.
     """
-    from database import conversation_tombstones, conversations
+    from database import conversation_tombstones
 
     owner, target, name = job['uid'], job['merge_target_id'], conversation_merge_policy.TARGET_JOB
     if isinstance(job.get(store.CARD_DELETED), bool):  # Proven by an earlier try, or decided by a person.
@@ -210,18 +205,7 @@ def _deleted_card(client: Any, job: dict, row: dict | None) -> bool | None:
     mark = conversation_tombstones.deletion_of(client, owner, target)
     if mark is None:
         return False
-    named, made_by = mark.get(name), (row or {}).get(name)
-    if named is not None:
-        proven = named == job['job_id'] and (row is None or made_by == named)
-    else:
-        times = mark.get('created_at'), mark.get('started_at')
-        proven = mark.get('has_merged_sources') is True and all(times) and made_by in (None, job['job_id'])
-        sources = [conversations.get_conversation_raw_snapshot(owner, cid) or {} for cid in job['conversation_ids']]
-        proven = proven and any(
-            source.get('merge_job_id') == job['job_id']
-            and (source.get('created_at'), source.get('started_at')) == times
-            for source in sources
-        )
+    proven = mark.get(name) == job['job_id'] and (row is None or row.get(name) == job['job_id'])
     return True if proven and not store.listen_session(client, owner, target) else None
 
 

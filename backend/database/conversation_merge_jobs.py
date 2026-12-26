@@ -444,7 +444,13 @@ def finish_recovery(
     hold: bool = False,
     firestore_client: Any = None,
 ) -> bool:
-    """End a rollback. ``hold`` leaves its sources claimed for a person, because their speech may be deleted."""
+    """End a rollback. ``hold`` leaves its sources claimed for a person, because their speech may be deleted.
+
+    False without the lease, or if the merged ID was deleted and the job doesn't say yet what that means for its
+    sources. They then stay claimed, and the next sweep decides with that mark.
+    """
+    from database import conversation_tombstones
+
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
@@ -456,6 +462,10 @@ def finish_recovery(
         refs = [_source(client, row['uid'], cid) for cid in row['conversation_ids']]
         sources = [source.get(transaction=transaction).to_dict() or {} for source in refs]
         target = row['merge_target_id']
+        if not hold and not isinstance(row.get(CARD_DELETED), bool):
+            # Read here, because the owner can delete the card after the caller has looked.
+            if conversation_tombstones.deletion_of(client, row['uid'], target, transaction=transaction):
+                return False
         unused = not _source(client, row['uid'], target).get(transaction=transaction).exists and not any(
             data.get('transcript_corrections_moved_to') == target for data in sources
         )

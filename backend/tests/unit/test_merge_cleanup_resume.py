@@ -204,7 +204,7 @@ def steps(order):
     return [c[0] for c in order.mock_calls]
 
 
-NAMED, UNNAMED = {'merge_target_job_id': 'job'}, {'has_merged_sources': True, **TIMES}
+NAMED = {'merge_target_job_id': 'job'}
 
 
 @pytest.mark.parametrize(
@@ -212,13 +212,9 @@ NAMED, UNNAMED = {'merge_target_job_id': 'job'}, {'has_merged_sources': True, **
     [
         pytest.param(NAMED, None, id='new versions, row erased'),
         pytest.param(NAMED, {'merge_target_job_id': 'job'}, id='new versions'),
-        pytest.param(UNNAMED, None, id='old delete, row erased'),
-        pytest.param(UNNAMED, {'merge_target_job_id': 'job'}, id='new merge, old delete'),
-        pytest.param(UNNAMED, {}, id='old merge, old or new delete'),
     ],
 )
 def test_a_rolled_back_merge_deletes_its_sources_when_the_owner_deleted_the_merged_card(rolled_back, mark, card):
-    """Python and Go roll out apart. An older mark has the times of this merge's first source."""
     _sources, rows, order, reconcile = rolled_back
     rows[MARK] = dict(mark)
     if card is not None:
@@ -229,10 +225,9 @@ def test_a_rolled_back_merge_deletes_its_sources_when_the_owner_deleted_the_merg
     assert (CARD in rows) is (card is not None), "the delete's own erasure takes the card"
 
 
-@pytest.mark.parametrize('mark', [NAMED, UNNAMED], ids=['new delete', 'old delete'])
-def test_a_failed_delete_keeps_the_sources_claimed_and_the_next_try_still_knows_why(rolled_back, mark):
+def test_a_failed_delete_keeps_the_sources_claimed_and_the_next_try_still_knows_why(rolled_back):
     sources, rows, order, reconcile = rolled_back
-    rows[MARK], rows[CARD] = dict(mark), {'deleted': True, 'merge_target_job_id': 'job'}
+    rows[MARK], rows[CARD] = dict(NAMED), {'deleted': True, 'merge_target_job_id': 'job'}
     order.accept.side_effect = [None, RuntimeError('synthetic unavailable')]
     with pytest.raises(RuntimeError):
         reconcile()
@@ -250,14 +245,17 @@ def test_a_failed_delete_keeps_the_sources_claimed_and_the_next_try_still_knows_
     [
         'a plain recording',
         'only has_merged_sources',
-        'merged recording with its own times',
+        "older version, first source's times",
+        "older version, second source's times",
         'mark of another job',
         'listen session',
-        'old mark and a session',
     ],
 )
 def test_a_delete_that_may_be_another_recordings_neither_deletes_nor_returns_the_sources(rolled_back, card, case):
-    """Listen can take the ID and its owner delete that recording before the rollback, also with the row gone."""
+    """Listen can take the ID and its owner delete that recording before the rollback, also with the row gone.
+
+    Python and Go roll out apart, so a mark can come from a version that copies no job ID. It is held as well.
+    """
     _sources, rows, order, reconcile = rolled_back
     rows[MARK] = {
         'listen session': {'merge_target_job_id': 'job'},
@@ -265,10 +263,8 @@ def test_a_delete_that_may_be_another_recordings_neither_deletes_nor_returns_the
     }.get(case, {'conversation_id': 'target'})
     if case == 'only has_merged_sources':
         rows[MARK] = {'has_merged_sources': True}
-    if case == 'merged recording with its own times':
-        rows[MARK] = {**UNNAMED, 'created_at': START + timedelta(hours=3)}
-    if case == 'old mark and a session':
-        rows[MARK] = dict(UNNAMED)
+    if case.startswith('older version'):
+        rows[MARK] = {'has_merged_sources': True, **(TIMES if 'first' in case else LATER)}
     if 'session' in case:
         rows[SESSION] = {'status': 'open'}
     if card is not None:
@@ -276,19 +272,6 @@ def test_a_delete_that_may_be_another_recordings_neither_deletes_nor_returns_the
     before = dict(rows)
     assert reconcile() == 'manual_recovery'
     assert steps(order) == ['release'] and order.release.call_args.kwargs['hold'] is True and rows == before
-
-
-def test_a_delete_that_lands_during_the_rollback_is_seen(rolled_back):
-    _sources, rows, order, reconcile = rolled_back
-    rows[CARD] = {'merge_target_job_id': 'job'}
-
-    def cleanup(*_args, **_kw):
-        rows[MARK] = {'merge_target_job_id': rows.pop(CARD)['merge_target_job_id']}
-        return True
-
-    order.cleanup.side_effect = cleanup
-    assert reconcile() == 'rolled_back'
-    assert steps(order) == ['cleanup', 'accept', 'accept', 'release']
 
 
 @pytest.mark.parametrize('case', ['no mark', 'removed by another merge', 'sources of another merge'])
@@ -303,12 +286,10 @@ def test_a_rolled_back_merge_hands_its_sources_back_otherwise(rolled_back, case)
     assert steps(order) == ['release'] and 'hold' not in order.release.call_args.kwargs
 
 
-@pytest.mark.parametrize(
-    'mark, card', [(NAMED, {}), (NAMED, {'merge_target_job_id': 'x'}), (UNNAMED, {'merge_target_job_id': 'x'})]
-)
-def test_a_row_that_replaced_the_deleted_card_is_no_proof(rolled_back, mark, card):
+@pytest.mark.parametrize('card', [{}, {'merge_target_job_id': 'x'}])
+def test_a_row_that_replaced_the_deleted_card_is_no_proof(rolled_back, card):
     _sources, rows, order, reconcile = rolled_back
-    rows[MARK], rows[CARD] = dict(mark), dict(card)
+    rows[MARK], rows[CARD] = dict(NAMED), dict(card)
     assert reconcile() == 'manual_recovery'
     assert steps(order) == ['release'] and order.release.call_args.kwargs['hold'] is True
 

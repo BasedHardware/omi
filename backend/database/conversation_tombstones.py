@@ -256,9 +256,10 @@ def marked_by_merge(uid: str, conversation_id: str) -> bool:
     return bool((mark.to_dict() or {}).get('sync_merged_into'))
 
 
-def deletion_of(client: Any, uid: str, conversation_id: str) -> dict | None:
+def deletion_of(client: Any, uid: str, conversation_id: str, *, transaction: Any = None) -> dict | None:
     """The mark of the owner's delete, read live. None without one, or if a merge removed the card."""
-    snapshot = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
+    ref = client.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
+    snapshot = ref.get(transaction=transaction)
     mark = snapshot.to_dict() or {}
     return mark if snapshot.exists and not mark.get('sync_merged_into') else None
 

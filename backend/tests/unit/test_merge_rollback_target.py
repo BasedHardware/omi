@@ -102,6 +102,56 @@ def test_a_row_that_was_replaced_is_refused_in_the_delete_itself(saved):
             claim.check(None, None, UID, saved.target, replaced)
 
 
+@pytest.mark.parametrize('proven', [True, False], ids=['matching mark', 'ambiguous mark'])
+@pytest.mark.parametrize('when', ['after the first look', 'during the cleanup', 'before the release', 'no row'])
+def test_a_delete_that_lands_during_the_rollback_never_releases_the_originals(saved, monkeypatch, proven, when):
+    rows, seen = saved.rows.rows, []
+    accept = MagicMock()
+    monkeypatch.setattr(conversation_tombstones, 'accept_deletion', accept)
+    monkeypatch.setattr(
+        'database.conversations.get_conversation_raw_snapshot',
+        lambda uid, cid: dict(rows[('users', uid, 'conversations', cid)]),
+    )
+    looked, finish = merge_conversations_job._deleted_card, jobs.finish_recovery
+    if when == 'no row':
+        del rows[saved.path]
+
+    def deletes():
+        if not seen:
+            seen.append(when)
+            hidden = {TARGET_JOB: saved.job['job_id']} if proven else {'sync_merged_from': ['x']}
+            mark = conversation_tombstones.deletion_metadata(saved.target, hidden, saved.clock)
+            rows[('users', UID, 'deleted_conversations', saved.target)] = mark
+            if saved.path in rows:
+                rows[saved.path]['deleted'] = True
+
+    def first_look(*args):
+        answer = looked(*args)
+        if when in ('after the first look', 'no row'):
+            deletes()
+        return answer
+
+    def cleanup(*args, **kwargs):
+        if when == 'during the cleanup':
+            deletes()
+        return bool(rows.pop(saved.path))
+
+    def release(*args, **kwargs):
+        if when == 'before the release':
+            deletes()
+        return finish(*args, **kwargs)
+
+    monkeypatch.setattr(merge_conversations_job, '_deleted_card', first_look)
+    monkeypatch.setattr(jobs, 'finish_recovery', release)
+    saved.removed.side_effect = cleanup
+    assert saved.recover() == 'fenced' and seen == [when]
+    assert saved.statuses() == {'merging'} and not accept.called
+    # The next sweep decides with the mark in view.
+    assert saved.recover() == ('rolled_back' if proven else 'manual_recovery')
+    assert [call.args for call in accept.call_args_list] == ([(UID, 'a'), (UID, 'b')] if proven else [])
+    assert proven or saved.statuses() == {'merging'}
+
+
 @pytest.mark.parametrize('proven, deleted', [(True, True), (False, True), (False, False)])
 def test_a_deleted_card_is_erased_and_an_unclear_delete_is_held(saved, monkeypatch, proven, deleted):
     """The real marks, the real job row and the real audio erasure that a delete by the owner owes."""

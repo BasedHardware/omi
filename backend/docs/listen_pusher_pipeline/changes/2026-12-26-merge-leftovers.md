@@ -29,11 +29,11 @@ back, leaves the row and its sound alone, and closes the job as `merge_target_un
 
 **The owner's delete of the merged card takes the originals too, as in #30689, but only with proof.** The deletion
 marker, in Python and Go, now copies `merge_target_job_id` from the row it hides, so it still names the job once the row
-is gone. A marker from an older version has no job ID. It counts only if it says `has_merged_sources` and has both exact
-times (`created_at` and `started_at`) that a merge copies from its first source. The job then records the answer
-(`card_deleted_by_owner`), so a retry still has it. Without proof, with a row that isn't the marker's, or with a listen
-session under the merged ID, the deleted recording may be another one. Then the originals are neither deleted nor
-brought back.
+is gone. The job then records the answer (`card_deleted_by_owner`), so a retry still has it. Without the job's ID, with a
+row that isn't the marker's, or with a listen session under the merged ID, the deleted recording may be another one.
+Then the originals are neither deleted nor brought back. That includes a marker from an older version, which has no job
+ID: nothing else in it names the job. The owner can delete the card at any moment of a rollback, so the transaction that
+gives the originals back reads the marker too. If there is one it hasn't judged, it stops, and the next sweep decides.
 
 **Such a merge waits for a person.** Its job ends as `held` / `merge_deletion_unproven` without an expiry, and the
 originals stay marked as merging: their cards keep the merging overlay and can't be deleted or merged from the list.
