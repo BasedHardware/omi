@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Collection, Dict, Optional, cast
+from typing import Any, Collection, Dict, Optional
 
 from models.memory_search_gateway import SearchDecision, SearchVectorHit
 from models.knowledge_ledger_search import (
@@ -148,18 +150,122 @@ def build_archive_memory_vector_filter(uid: str) -> Dict[str, Any]:
     return _base_memory_vector_filter(uid, {"memory_layer": {"$eq": MemoryTier.archive.value}})
 
 
-def parse_memory_search_vector_hit(match: Dict[str, Any]) -> ParsedMemoryVectorHit:
-    raw_metadata = match.get("metadata")
-    metadata: Dict[str, Any] = cast(Dict[str, Any], raw_metadata) if isinstance(raw_metadata, dict) else {}
+_TOMBSTONED_STATUSES = frozenset(
+    {"deleted", "tombstoned", "purged", "soft_deleted", "soft-deleted", "hidden", "superseded"}
+)
+_TOMBSTONED_REDACTION_STATES = frozenset(
+    {
+        "deleted",
+        "tombstoned",
+        "purged",
+        "soft_deleted",
+        "soft-deleted",
+        "payload_tombstoned",
+        "pending_tombstone",
+        "redacted",
+    }
+)
+_TOMBSTONED_SOURCE_STATES = frozenset({"deleted", "tombstoned", "purged", "soft_deleted", "soft-deleted", "missing"})
+_TOMBSTONED_BOOL_FLAGS = (
+    "deleted",
+    "is_deleted",
+    "tombstoned",
+    "is_tombstoned",
+    "soft_deleted",
+    "is_soft_deleted",
+    "purged",
+    "is_purged",
+)
+
+
+def _is_truthy_flag(val: Any) -> bool:
+    if val is True:
+        return True
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return val == 1
+    if isinstance(val, str):
+        return val.lower().strip() in {"true", "1", "yes"}
+    return False
+
+
+def _normalize_state_value(raw: Any) -> str:
+    raw = getattr(raw, "value", raw)
+    if raw is None or isinstance(raw, bool):
+        return ""
+    return str(raw).lower().strip()
+
+
+def _parse_vector_score(match: Mapping[str, Any]) -> float:
+    raw_score = match.get("score", 0.0)
+    if raw_score is None or isinstance(raw_score, bool):
+        raise ValueError("invalid_score")
+    score = float(raw_score)
+    if math.isnan(score) or math.isinf(score):
+        raise ValueError("invalid_score")
+    return score
+
+
+def is_tombstoned_or_deleted_metadata(metadata: Any) -> bool:
+    """Return True if a metadata mapping indicates a deleted, tombstoned, or purged memory."""
+    if not isinstance(metadata, Mapping):
+        return False
+    return (
+        _normalize_state_value(metadata.get("status")) in _TOMBSTONED_STATUSES
+        or _normalize_state_value(metadata.get("redaction_status")) in _TOMBSTONED_REDACTION_STATES
+        or _normalize_state_value(metadata.get("source_state")) in _TOMBSTONED_SOURCE_STATES
+        or _normalize_state_value(metadata.get("source_tombstone_state")) in _TOMBSTONED_REDACTION_STATES
+        or any(_is_truthy_flag(metadata.get(flag)) for flag in _TOMBSTONED_BOOL_FLAGS)
+    )
+
+
+def _coerce_match_mapping(match: Any) -> Optional[Mapping[str, Any]]:
+    if isinstance(match, Mapping):
+        return match
+    if match is None or isinstance(match, (str, bytes, int, float, bool, list, tuple, set)):
+        return None
+    to_dict = getattr(match, "to_dict", None)
+    if callable(to_dict):
+        try:
+            converted = to_dict()
+        except Exception:
+            return None
+        return converted if isinstance(converted, Mapping) else None
+    getter = getattr(match, "get", None)
+    if callable(getter):
+        try:
+            data: Dict[str, Any] = {"id": getter("id", None), "metadata": getter("metadata", None)}
+            sentinel = object()
+            score = getter("score", sentinel)
+            if score is not sentinel:
+                data["score"] = score
+            return data
+        except Exception:
+            return None
+    if hasattr(match, "metadata") or hasattr(match, "score"):
+        data = {"id": getattr(match, "id", None), "metadata": getattr(match, "metadata", None)}
+        if hasattr(match, "score"):
+            data["score"] = getattr(match, "score")
+        return data
+    return None
+
+
+def _parse_hit(match: Any) -> tuple[Optional[SearchVectorHit], SearchDecision, str]:
+    match_map = _coerce_match_mapping(match)
+    if match_map is None:
+        return None, SearchDecision.stale_vector, "invalid_or_missing_vector_metadata"
+    raw_metadata = match_map.get("metadata")
+    metadata: Mapping[str, Any] = raw_metadata if isinstance(raw_metadata, Mapping) else {}
     try:
         if metadata.get("memory_schema_version") != MEMORY_VECTOR_SCHEMA_VERSION:
             raise ValueError("wrong_schema")
+        if is_tombstoned_or_deleted_metadata(metadata):
+            return None, SearchDecision.stale_vector, "tombstoned_or_deleted_vector"
         memory_id = _required_str(metadata, "memory_id")
         projection_commit_id = _required_str(metadata, "projection_commit_id")
         vector_updated_at = _parse_timestamp(_required_str(metadata, "vector_updated_at"))
-        score = float(match.get("score", 0.0))
+        score = _parse_vector_score(match_map)
         hit = SearchVectorHit(
-            vector_id=_optional_match_id(match),
+            vector_id=_optional_match_id(match_map),
             memory_id=memory_id,
             score=score,
             projection_commit_id=projection_commit_id,
@@ -170,40 +276,19 @@ def parse_memory_search_vector_hit(match: Dict[str, Any]) -> ParsedMemoryVectorH
             source_commit_id=_optional_str(metadata, "source_commit_id"),
             content_hash=_optional_str(metadata, "content_hash"),
         )
-    except (TypeError, ValueError):
-        return ParsedMemoryVectorHit(
-            hit=None, decision=SearchDecision.stale_vector, reason="invalid_or_missing_vector_metadata"
-        )
-    return ParsedMemoryVectorHit(hit=hit, decision=SearchDecision.allowed, reason="parsed")
+    except (TypeError, ValueError, AttributeError, KeyError):
+        return None, SearchDecision.stale_vector, "invalid_or_missing_vector_metadata"
+    return hit, SearchDecision.allowed, "parsed"
 
 
-def parse_search_vector_hit(match: Dict[str, Any]) -> ParsedVectorHit:
-    raw_metadata = match.get("metadata")
-    metadata: Dict[str, Any] = cast(Dict[str, Any], raw_metadata) if isinstance(raw_metadata, dict) else {}
-    try:
-        if metadata.get("memory_schema_version") != MEMORY_VECTOR_SCHEMA_VERSION:
-            raise ValueError("wrong_schema")
-        memory_id = _required_str(metadata, "memory_id")
-        projection_commit_id = _required_str(metadata, "projection_commit_id")
-        vector_updated_at = _parse_timestamp(_required_str(metadata, "vector_updated_at"))
-        score = float(match.get("score", 0.0))
-        hit = SearchVectorHit(
-            vector_id=_optional_match_id(match),
-            memory_id=memory_id,
-            score=score,
-            projection_commit_id=projection_commit_id,
-            vector_updated_at=vector_updated_at,
-            uid=_optional_str(metadata, "uid"),
-            account_generation=_optional_int(metadata, "account_generation"),
-            item_revision=_optional_int(metadata, "item_revision"),
-            source_commit_id=_optional_str(metadata, "source_commit_id"),
-            content_hash=_optional_str(metadata, "content_hash"),
-        )
-    except (TypeError, ValueError):
-        return ParsedVectorHit(
-            hit=None, decision=SearchDecision.stale_vector, reason="invalid_or_missing_vector_metadata"
-        )
-    return ParsedVectorHit(hit=hit, decision=SearchDecision.allowed, reason="parsed")
+def parse_memory_search_vector_hit(match: Any) -> ParsedMemoryVectorHit:
+    hit, decision, reason = _parse_hit(match)
+    return ParsedMemoryVectorHit(hit=hit, decision=decision, reason=reason)
+
+
+def parse_search_vector_hit(match: Any) -> ParsedVectorHit:
+    hit, decision, reason = _parse_hit(match)
+    return ParsedVectorHit(hit=hit, decision=decision, reason=reason)
 
 
 def _active_memory_vector_filter_clauses() -> list[Dict[str, Any]]:
@@ -228,7 +313,7 @@ def _base_memory_vector_filter(uid: str, layer_filter: Dict[str, Any]) -> Dict[s
     }
 
 
-def _optional_match_id(match: Dict[str, Any]) -> Optional[str]:
+def _optional_match_id(match: Mapping[str, Any]) -> Optional[str]:
     value = match.get("id")
     if value is None:
         return None
@@ -237,14 +322,14 @@ def _optional_match_id(match: Dict[str, Any]) -> Optional[str]:
     return value
 
 
-def _required_str(metadata: Dict[str, Any], key: str) -> str:
+def _required_str(metadata: Mapping[str, Any], key: str) -> str:
     value = metadata.get(key)
     if not isinstance(value, str) or not value.strip():
         raise ValueError(key)
     return value
 
 
-def _optional_str(metadata: Dict[str, Any], key: str) -> Optional[str]:
+def _optional_str(metadata: Mapping[str, Any], key: str) -> Optional[str]:
     value = metadata.get(key)
     if value is None:
         return None
@@ -253,7 +338,7 @@ def _optional_str(metadata: Dict[str, Any], key: str) -> Optional[str]:
     return value
 
 
-def _optional_int(metadata: Dict[str, Any], key: str) -> Optional[int]:
+def _optional_int(metadata: Mapping[str, Any], key: str) -> Optional[int]:
     value = metadata.get(key)
     if value is None:
         return None
@@ -279,6 +364,7 @@ __all__ = [
     "build_ledger_memory_vector_filter",
     "build_memory_vector_metadata",
     "canonical_memory_provider_id",
+    "is_tombstoned_or_deleted_metadata",
     "parse_memory_search_vector_hit",
     "parse_search_vector_hit",
     "strip_null_metadata_values",
