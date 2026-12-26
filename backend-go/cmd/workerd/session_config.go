@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 )
 
 var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/([a-zA-Z0-9_-]+)$`)
@@ -206,4 +209,21 @@ func (s *sessionConfig) readAudio(lookup lookupEnv) error {
 		return err
 	}
 	return nil
+}
+
+func (cfg *config) configureSessionStore(store *sessionstore.Store, logger *slog.Logger) {
+	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
+	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
+	store.SecondTranscriber = cfg.session.secondTranscriber
+	store.KeepStagedAudio = cfg.session.keepStagedAudio
+	cfg.session.parts.log(logger)
+	if stall := cfg.postFenceStall; stall > 0 {
+		store.AfterFence = func(ctx context.Context, handle string) {
+			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
+			select {
+			case <-time.After(stall):
+			case <-ctx.Done():
+			}
+		}
+	}
 }

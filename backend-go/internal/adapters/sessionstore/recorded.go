@@ -303,9 +303,19 @@ func pendingWindows(files []coveredChunk, out map[session.IdempotencyKey]float64
 	return windows
 }
 
-func (s *Store) comparePending(ctx context.Context, a queue.Admitting, files []coveredChunk, turn int) (map[session.IdempotencyKey]float64, error) {
+func (s *Store) comparePending(ctx context.Context, a queue.Admitting, files, held []coveredChunk, turn int) (map[session.IdempotencyKey]float64, error) {
 	base := map[session.IdempotencyKey]float64{}
 	windows := pendingWindows(files, base)
+	// Rotate the priority windows independently. Only spare queries and
+	// rows may go to held audio on an overdue turn.
+	priority := min(recordedWindows, len(windows))
+	if len(windows) > 0 && turn > 0 {
+		start := turn % len(windows)
+		windows = slices.Concat(windows[start:], windows[:start])
+	}
+	if priority < recordedWindows {
+		windows = append(windows, pendingWindows(held, base)...)
+	}
 	if len(windows) == 0 {
 		return base, nil
 	}
@@ -315,12 +325,12 @@ func (s *Store) comparePending(ctx context.Context, a queue.Admitting, files []c
 		remaining := recordedReads + 1
 		n := min(recordedWindows, len(windows))
 		for i := 0; i < n && remaining > 0; i++ {
-			w := windows[(turn+i)%len(windows)]
+			w := windows[i]
 			budget := remaining
 			// First try even distant empty windows. Later passes can
 			// spend the entire budget on the rotating first window.
-			if turn == 0 {
-				budget -= n - i - 1
+			if turn == 0 && i < priority {
+				budget -= priority - i - 1
 			}
 			used, err := compareWindow(tx, w, budget, out)
 			if err != nil {

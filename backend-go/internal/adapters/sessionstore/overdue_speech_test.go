@@ -73,7 +73,7 @@ func TestOverdueSpeechPassesBlockedOwners(t *testing.T) {
 		}
 		admitWithMetadata(t, f.Store, uid, 1000, 40, freshPhone, &session.AllowanceClaim{Period: thisMonth(), Seconds: 40})
 		settleNext(t, f.Store, uid, session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
-		if err := f.takeRecordingRead(t.Context(), uid); err != nil {
+		if _, err := f.takeRecordingRead(t.Context(), uid, false); err != nil {
 			t.Fatal(err)
 		}
 	}
