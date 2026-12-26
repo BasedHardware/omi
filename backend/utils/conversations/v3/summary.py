@@ -339,7 +339,7 @@ async def stream(
             snapshot.update_time,
             structured,
             row.get('finished_at'),
-            **({'live_input': row} if live else {}),
+            **({'live_input': row} if live else {'summary_input': row}),
         )
         if live and not live_recap_enabled(uid):
             _record(observation, 'cohort_revoked')
