@@ -212,8 +212,57 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 **Never set `on` to get out of trouble.** It sends every save to Cloud Run, which cost about $72 a day on 2026-12-24.
 
 A claim scans the sessions table twice, so a pod claims up to 64 sessions at a time, starts none after ten minutes, and
-waits 60 to 70 seconds after a short batch or a failed request. Consider a partial index on `sessions(audio_retry_at)` if
+waits 60 to 70 seconds after a short batch or a failed request. Consider the index below if
 `sum(rate(omi_go_audio_saver_claims_total[15m])) * 60` stays above 10.
+
+**Index for the sessions that owe a save.** `session_audio_owed` lets the claims, the retry sweep and the count of owed
+sessions read only sessions that owe a save. `workerd` works the same with and without it, so it can come and go at any
+time without an install or a restart.
+
+No deploy creates it. Its statement is in
+[`audio_owed_index.sql`](../../../backend-go/internal/adapters/sessionstore/audio_owed_index.sql) and not in `migrations/`:
+migrations run in one transaction, where `CONCURRENTLY` is refused and a plain `CREATE INDEX` blocks every write until it
+is done. A pending migration that is not additive also stops every `workerd` install. Creating it in production needs its
+own yes from the owner of the ledger and is recorded with its time. Merging the file is not that yes.
+
+It costs a little on every save: a change of `audio_retry_at` then writes to the indexes of the row, which most such
+changes skip without it. On made-up rows (400,000 sessions) the three changes of one save took 0.4 ms together instead
+of 0.2 ms, with a fifth more write-ahead log. A claim read 1,200 pages instead of 14,000.
+
+Create it while the ledger's CPU is below 65%, with the login that owns the tables (the migrator's), from a checkout of
+`main`. Don't run a `workerd` install or migration meanwhile: a migration waits for the build, and writes wait behind it.
+
+```sh
+export PGOPTIONS='-c statement_timeout=0 -c lock_timeout=0 -c max_parallel_maintenance_workers=0'
+psql "$MIGRATOR_DATABASE_URL" -X -v ON_ERROR_STOP=1 \
+  -f backend-go/internal/adapters/sessionstore/audio_owed_index.sql
+```
+
+It reads the table twice and doesn't block reads or writes. It waits for every transaction that was open before it, so
+one old transaction can hold it up. Progress, in a second session:
+
+```sql
+SELECT phase, blocks_done, blocks_total, lockers_done, lockers_total, current_locker_pid
+FROM pg_stat_progress_create_index;
+```
+
+Then check that it is valid, and a few minutes later that it is used. `idx_scan` must grow, and `seq_scan` must grow more
+slowly than before: a very large number of owed sessions is still counted by reading the table.
+
+```sql
+SELECT indisvalid, indisready, pg_size_pretty(pg_relation_size(indexrelid)) FROM pg_index
+WHERE indexrelid = 'session_audio_owed'::regclass;
+SELECT idx_scan, idx_tup_read FROM pg_stat_user_indexes WHERE indexrelname = 'session_audio_owed';
+SELECT seq_scan, seq_tup_read FROM pg_stat_user_tables WHERE relname = 'sessions';
+```
+
+To stop a build, press Ctrl-C. A build that broke off leaves an index with `indisvalid = f`. No query uses it, but writes
+may still maintain it, and creating it again fails because the name is taken. Drop it, then create it again. The way back
+from a finished index is the same command. It doesn't block reads or writes either:
+
+```sh
+psql "$MIGRATOR_DATABASE_URL" -X -v ON_ERROR_STOP=1 -c 'DROP INDEX CONCURRENTLY IF EXISTS session_audio_owed'
+```
 
 The saver stores every piece, but lists only recordings Go created and nothing was merged into. It hands any other, about
 half of all pieces on 2026-12-24, back to `workerd`, which sends its Cloud Task
