@@ -275,10 +275,12 @@ def test_the_mcp_chat_tool_leaves_out_answers_from_deleted_conversations(mcp_cha
     assert read() == (['b', 'c', 'e', 'f'], None)
     seen, cursor = read(limit=1)
     assert seen == []
-    while cursor:  # The answer left out keeps its place, so no message is skipped or repeated.
+    for _ in range(8):  # The answer left out keeps its place, so no message is skipped or repeated.
+        if not cursor:
+            break
         ids, cursor = read(limit=1, cursor=cursor)
         seen += ids
-    assert seen == ['b', 'c', 'e', 'f']
+    assert seen == ['b', 'c', 'e', 'f'] and not cursor
 
     unreadable_sources(mcp_chat)
     with pytest.raises(mcp_other.ToolExecutionError) as error:  # The client can ask for the same page again.
