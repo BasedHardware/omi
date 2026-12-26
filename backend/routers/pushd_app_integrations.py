@@ -287,6 +287,17 @@ async def _run_audio_bytes(uid: str, sample_rate: int, data: bytearray, conversa
         _audio_slots.release()
 
 
+def _audio_recording(request: Request) -> str:
+    encoded = request.headers.get('x-pushd-conversation-id', '')
+    try:
+        conversation_id = base64.b64decode(encoded, validate=True).decode('utf-8')
+    except (ValueError, binascii.Error):
+        conversation_id = ''
+    if not names_a_document(conversation_id):
+        raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request')
+    return conversation_id
+
+
 def _audio_sample_rate(request: Request) -> int:
     try:
         sample_rate = int(request.headers.get(AUDIO_SAMPLE_RATE_HEADER, '').strip())
@@ -314,13 +325,7 @@ async def run_realtime_audio_bytes(
     uid = request.headers.get(AUDIO_UID_HEADER, '').strip()
     if not uid or len(uid) > 128:
         raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request')
-    encoded = request.headers.get('x-pushd-conversation-id', '')
-    try:
-        conversation_id = base64.b64decode(encoded, validate=True).decode('utf-8')
-    except (ValueError, binascii.Error):
-        conversation_id = ''
-    if not names_a_document(conversation_id):
-        raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request')
+    conversation_id = _audio_recording(request)
     sample_rate = _audio_sample_rate(request)
     raw = await _read_bounded_body(request)
     if not raw:
