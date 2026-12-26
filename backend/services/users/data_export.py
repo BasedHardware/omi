@@ -11,6 +11,7 @@ from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
 from utils.conversations.media_disclosure import pairing_allows, project_card
 from database import conversations as conversations_db
+from database.action_item_refresh_policy import RECEIPT
 from database.action_items import iter_all_action_items
 from database.plugin_user_state import export_plugin_user_state
 from database.recording_cuts import SEND_BLOCKED
@@ -440,8 +441,9 @@ def _iter_user_data_export_from_spool(
             # Below or beside a cut conversation, no raw transcript, quote or correction has a trustworthy boundary.
             if visible.row is conv and isinstance(conv_id, str) and conv_id:
                 whole_conv_ids.append(conv_id)
-            # Names a conversation the user deleted, and only a vendor send check reads it.
-            shown = {key: value for key, value in visible.row.items() if key != SEND_BLOCKED}
+            # The first names a conversation the user deleted, and only a vendor send check reads it. The second is the
+            # server's own record of the tasks they deleted.
+            shown = {key: value for key, value in visible.row.items() if key not in (SEND_BLOCKED, RECEIPT)}
             yield "    " + _dumps_record(shown, indent=4)
     finally:
         raw_conversations.close()
