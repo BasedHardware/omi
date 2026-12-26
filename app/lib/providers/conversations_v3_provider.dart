@@ -50,14 +50,11 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
       bool Function()? foreground})
       : _fetchLive = fetchLive ?? api.getConversationsLive,
         _uid = uid ?? (() => SharedPreferencesUtil().uid),
+        _summaryRequest = summaryWait ?? waitForConversationSummary,
+        _summaryWaitEnabled = summaryWaitEnabled,
         _foregroundProbe = foreground {
-    _summaryWait = SummaryWaitAfterEnd(
-      wait: summaryWait ?? waitForConversationSummary,
-      enabled: summaryWaitEnabled,
-      active: (_) => !_disposed && v3,
-      apply: _applySummaryAnswer,
-    );
     _owner = _uid();
+    _summaryWait = _summaryWaitFor(_accountEpoch);
   }
 
   /// Home re-reads the live conversation this often while it is on screen.
@@ -296,14 +293,28 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
 
   Future<void> refreshAfterManualFinish() async {
     final owner = _owner;
+    final account = _accountEpoch;
     await _reading?.then<void>((_) {}, onError: (Object _) {});
-    if (owner != _uid()) return;
+    if (account != _accountEpoch || owner != _uid()) return;
     if (!_disposed && finishFeedbackEnabled) await refresh();
   }
 
   // --- Reliability experiment fast_end_feedback: the outline, then the summary, on waiting requests ---
 
-  late final SummaryWaitAfterEnd _summaryWait;
+  final SummaryWaitRequest _summaryRequest;
+  final bool Function()? _summaryWaitEnabled;
+  late SummaryWaitAfterEnd _summaryWait;
+
+  int _accountEpoch = 0;
+
+  /// The waits one account starts. Their answers stop counting once it leaves.
+  SummaryWaitAfterEnd _summaryWaitFor(int account) => SummaryWaitAfterEnd(
+        wait: _summaryRequest,
+        enabled: _summaryWaitEnabled,
+        active: (_) => !_disposed && v3 && account == _accountEpoch,
+        apply: _applySummaryAnswer,
+      );
+
   final StreamController<SummaryWaitAnswer> _summaryAnswers = StreamController<SummaryWaitAnswer>.broadcast();
   Future<void> Function()? _summaryRowsFallback;
   void Function(ServerConversation row)? _summaryShowRow;
@@ -494,13 +505,23 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
 
   void _ensureOwner() {
     final uid = _uid();
-    if (uid == _owner) return;
+    if (uid != _owner) _startOver(uid);
+  }
+
+  /// Signing out clears the account's state before the uid goes: nothing it waited for may land in between.
+  void clearUserData() {
+    _startOver(_uid());
+    notifyListeners();
+  }
+
+  void _startOver(String uid) {
     _clearManualFinish();
     _owner = uid;
     _endTitles.clear();
     _endedAt = null;
     _live = null;
     _reading = null;
+    _summaryWait = _summaryWaitFor(++_accountEpoch);
   }
 
   /// One read of the switch and the live conversation; concurrent callers share it.
@@ -528,8 +549,9 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
 
   Future<void> _read() async {
     final owner = _owner;
+    final account = _accountEpoch;
     final result = await _fetchLive();
-    if (_disposed || owner != _uid()) return;
+    if (_disposed || account != _accountEpoch || owner != _uid()) return;
     final wasLive = _live;
     switch (result) {
       case ApiSuccess(:final data):

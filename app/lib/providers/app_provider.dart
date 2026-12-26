@@ -94,7 +94,9 @@ class AppProvider extends BaseProvider {
   Future<void>? _appsLoad;
   Future<void>? _popularAppsLoad;
   int _activeCatalogLoads = 0;
-  int _detailSession = 0;
+
+  /// Changes when the signed-in account does; answers asked for under an older value are dropped.
+  int _accountEpoch = 0;
 
   List<Category> categories = [];
   List<AppCapability> capabilities = [];
@@ -113,7 +115,10 @@ class AppProvider extends BaseProvider {
     }
     var app = apps.firstWhereOrNull((app) => app.id == id);
     if (app == null) {
-      var appRes = await getAppDetailsServer(id);
+      final account = _accountEpoch;
+      final uid = SharedPreferencesUtil().uid;
+      var appRes = await (appDetailsOverride ?? getAppDetailsServer)(id);
+      if (account != _accountEpoch || uid != SharedPreferencesUtil().uid) return null;
       if (appRes != null) {
         app = App.fromJson(appRes);
       }
@@ -123,10 +128,10 @@ class AppProvider extends BaseProvider {
   }
 
   Future<App?> getAppDetails(String id) async {
-    final session = _detailSession;
+    final account = _accountEpoch;
     final uid = SharedPreferencesUtil().uid;
     final data = await (appDetailsOverride ?? getAppDetailsServer)(id);
-    if (data == null || session != _detailSession || uid != SharedPreferencesUtil().uid) return null;
+    if (data == null || account != _accountEpoch || uid != SharedPreferencesUtil().uid) return null;
     final fresh = App.fromJson(data);
     if (fresh.id != id) return null;
     final index = apps.indexWhere((app) => app.id == id);
@@ -238,7 +243,18 @@ class AppProvider extends BaseProvider {
   }
 
   void clearUserData() {
-    _detailSession++;
+    _accountEpoch++;
+    // Loads and refreshes belong to that account: the next one starts its own.
+    _appsLoad = null;
+    _popularAppsLoad = null;
+    _activeCatalogLoads = 0;
+    isLoading = false;
+    appLoading = [];
+    _refreshTimer?.cancel();
+    _latestSearchRevision++;
+    searchQuery = '';
+    selectedChatAppId = '';
+    pendingDisables.clear();
     _cachedApps = null;
     _cachedAppsRevision = null;
     _prefsUpdateTimer?.cancel();
@@ -483,7 +499,8 @@ class AppProvider extends BaseProvider {
     if (!isLoading) setIsLoading(true);
   }
 
-  void _endCatalogLoad() {
+  void _endCatalogLoad(int account) {
+    if (account != _accountEpoch) return;
     _activeCatalogLoads--;
     if (_activeCatalogLoads == 0 && isLoading) setIsLoading(false);
   }
@@ -548,6 +565,7 @@ class AppProvider extends BaseProvider {
   }
 
   Future<void> _loadApps() async {
+    final account = _accountEpoch;
     _beginCatalogLoad();
 
     try {
@@ -561,6 +579,7 @@ class AppProvider extends BaseProvider {
         retrieveAppsGroupedOverride?.call() ?? retrieveAppsGrouped(offset: 0, limit: 20, includeReviews: true),
         getEnabledAppsOverride?.call() ?? getEnabledAppsServer(),
       ]);
+      if (account != _accountEpoch) return;
       final groups = results[0] as List<Map<String, dynamic>>;
       final enabledAppIds = (results[1] as List<String>).toSet();
 
@@ -583,14 +602,15 @@ class AppProvider extends BaseProvider {
 
       // Delay filtering to prevent UI freezing with large datasets
       await Future.delayed(const Duration(milliseconds: 50));
+      if (account != _accountEpoch) return;
       filterApps();
       updatePrefApps();
     } catch (e) {
       Logger.debug('Error loading apps: $e');
       // Fallback to cached data
-      setAppsFromCache();
+      if (account == _accountEpoch) setAppsFromCache();
     } finally {
-      _endCatalogLoad();
+      _endCatalogLoad(account);
     }
   }
 
@@ -615,15 +635,17 @@ class AppProvider extends BaseProvider {
   }
 
   Future<void> _loadPopularApps() async {
+    final account = _accountEpoch;
     _beginCatalogLoad();
     try {
-      popularApps = await (retrievePopularAppsOverride?.call() ?? retrievePopularApps());
+      final popular = await (retrievePopularAppsOverride?.call() ?? retrievePopularApps());
+      if (account == _accountEpoch) popularApps = popular;
     } catch (e) {
       Logger.debug('Error loading popular apps: $e');
       // Fallback to cached data or empty list
-      popularApps = [];
+      if (account == _accountEpoch) popularApps = [];
     } finally {
-      _endCatalogLoad();
+      _endCatalogLoad(account);
     }
   }
 
@@ -682,7 +704,9 @@ class AppProvider extends BaseProvider {
   }
 
   Future deleteApp(String appId) async {
+    final account = _accountEpoch;
     var res = await deleteAppServer(appId);
+    if (account != _accountEpoch) return;
     if (res) {
       var appIndex = apps.indexWhere((app) => app.id == appId);
       if (appIndex != -1) {
@@ -711,7 +735,9 @@ class AppProvider extends BaseProvider {
   }
 
   Future<void> toggleAppPublic(String appId, bool value, {String? privateSources}) async {
+    final account = _accountEpoch;
     final updated = await changeAppVisibilityServer(appId, value, privateSources: privateSources);
+    if (account != _accountEpoch) return;
     if (updated != true) {
       final context = globalNavigatorKey.currentState?.context;
       AppSnackbar.showSnackbarError(
@@ -758,13 +784,15 @@ class AppProvider extends BaseProvider {
   }
 
   Future<void> refreshAppsAfterChange() async {
+    final account = _accountEpoch;
     try {
       Logger.debug('Refreshing apps after installation/change…');
       // Fetch grouped apps and user's enabled app IDs in parallel
       final results = await Future.wait([
-        retrieveAppsGrouped(offset: 0, limit: 20, includeReviews: true),
-        getEnabledAppsServer(),
+        retrieveAppsGroupedOverride?.call() ?? retrieveAppsGrouped(offset: 0, limit: 20, includeReviews: true),
+        getEnabledAppsOverride?.call() ?? getEnabledAppsServer(),
       ]);
+      if (account != _accountEpoch) return;
       final groups = results[0] as List<Map<String, dynamic>>;
       final enabledAppIds = (results[1] as List<String>).toSet();
 
@@ -786,7 +814,9 @@ class AppProvider extends BaseProvider {
       appLoading = List.filled(apps.length, false, growable: true);
 
       // Refresh popular apps too
-      popularApps = await retrievePopularApps();
+      final popular = await (retrievePopularAppsOverride?.call() ?? retrievePopularApps());
+      if (account != _accountEpoch) return;
+      popularApps = popular;
 
       // Update filtered apps and preferences
       filterApps();
@@ -944,6 +974,7 @@ class AppProvider extends BaseProvider {
   final Set<String> pendingDisables = {};
 
   Future<bool> toggleApp(String appId, bool isEnabled, int? idx) async {
+    final account = _accountEpoch;
     if (isEnabled) pendingDisables.remove(appId);
     int loadingIndex = -1;
     if (idx != null && idx >= 0 && idx < appLoading.length) {
@@ -995,6 +1026,8 @@ class AppProvider extends BaseProvider {
           ? context.l10n.errorUpdatingAppStatus
           : 'An error occurred while updating the app status.';
     }
+
+    if (account != _accountEpoch) return success;
 
     if (!success && errorMessage != null) {
       final context = globalNavigatorKey.currentState?.context;

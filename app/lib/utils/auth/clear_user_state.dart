@@ -7,6 +7,7 @@ import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
@@ -27,6 +28,7 @@ Future<void> clearAllUserState(BuildContext context,
     {required String ownerUid, Future<bool>? captureRetirement}) async {
   final sync = context.read<SyncProvider>();
   context.read<ConversationProvider>().clearUserData();
+  context.read<ConversationsV3Provider>().clearUserData();
   context.read<MessageProvider>().clearUserData();
   final retiringCapture = captureRetirement ?? context.read<CaptureProvider>().clearUserData();
   context.read<AppProvider>().clearUserData();

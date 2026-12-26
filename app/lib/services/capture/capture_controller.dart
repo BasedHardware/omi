@@ -3383,7 +3383,16 @@ class CaptureController extends ChangeNotifier
     notifyListeners();
   }
 
+  /// Whose answers still count: one sign-in of one account.
+  int _accountEpoch = 0;
+  (int, String) get _account => (_accountEpoch, _preferences.uid);
+
+  /// An empty uid belongs to nobody yet: a sign-out that failed gives the same person's uid back.
+  bool _stillSignedIn((int, String) account) =>
+      account.$1 == _accountEpoch && (account.$2.isEmpty || account.$2 == _preferences.uid);
+
   Future<bool> clearUserData({bool accountDeleted = false}) async {
+    _accountEpoch++;
     _micIntent++;
     _retireConversationClosures(accountChanged: true);
     _sessionStartSeconds = 0;
@@ -3410,6 +3419,8 @@ class CaptureController extends ChangeNotifier
     _captureEvidenceIdentity.reset();
     segments = [];
     photos = [];
+    _conversation = null;
+    _isLoadingInProgressConversation = false;
     hasTranscripts = false;
     _transcriptionServiceStatuses = [];
     _terminalTranscriptionFailure = null;
@@ -4090,6 +4101,7 @@ class CaptureController extends ChangeNotifier
     // exclusion acknowledgement may carry the old manual label, so its install
     // must not retire that exclusion even though it lands later.
     final requestEpoch = ++_snapshotEpoch;
+    final account = _account;
     final result = inProgressConversationFetchForTesting != null
         ? await inProgressConversationFetchForTesting!()
         : await getConversationsResult(statuses: [ConversationStatus.in_progress], limit: 1);
@@ -4098,7 +4110,7 @@ class CaptureController extends ChangeNotifier
     // and installing null then cleared the live transcript, photos,
     // suggestions and exclusions mid-capture. Skip the install instead and
     // leave the current state standing.
-    if (!result.ok) return;
+    if (!result.ok || !_stillSignedIn(account)) return;
     // The request may have straddled a stop/replace: installing a snapshot
     // that landed after the session ended would mutate a later session's
     // state, so the caller's session guard decides.
@@ -4764,7 +4776,9 @@ class CaptureController extends ChangeNotifier
     if (conversationExists) {
       return;
     }
+    final account = _account;
     ServerConversation? conversation = await getConversationById(memoryId);
+    if (!_stillSignedIn(account)) return;
     if (conversation != null) {
       Logger.debug("Adding last conversation to conversations: $memoryId");
       externalActions.upsertConversation(conversation);

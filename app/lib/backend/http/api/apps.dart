@@ -206,6 +206,7 @@ Future<ApiResult<wire.GeneratedAppSearchResponse>> retrieveInstalledChatApps({
 }
 
 Future<List<App>> retrievePopularApps() async {
+  final uid = SharedPreferencesUtil().uid;
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v1/apps/popular', headers: {}, body: '', method: 'GET');
   if (response != null && response.statusCode == 200 && response.body.isNotEmpty) {
     try {
@@ -214,7 +215,8 @@ Future<List<App>> retrievePopularApps() async {
           .map((item) => App.fromGenerated(wire.GeneratedAppBaseModel.fromJson(item as Map<String, dynamic>)))
           .toList();
       apps = apps.where((p) => !p.deleted).toList();
-      SharedPreferencesUtil().appsList = apps;
+      // The saved list belongs to the account signed in now, which may no longer be the one that asked.
+      if (uid == SharedPreferencesUtil().uid) SharedPreferencesUtil().appsList = apps;
       return apps;
     } catch (e, stackTrace) {
       Logger.debug(e.toString());

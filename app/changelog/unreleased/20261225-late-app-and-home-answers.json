@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "App list and Home answers stay with the account that asked for them. Nothing changes on screen for a signed-in account."
+}

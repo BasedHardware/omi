@@ -592,18 +592,28 @@ class UsageProvider with ChangeNotifier {
     if (!mayOfferNewOwnerPrice && _newOwnerOffer?.state != NewOwnerOfferState.open) {
       return Future.value(_newOwnerOffer);
     }
-    return _newOwnerOfferRead ??= (read ?? payment_api.getNewOwnerOffer)().then((offer) {
+    final inFlight = _newOwnerOfferRead;
+    if (inFlight != null) return inFlight;
+    final generation = _sessionGeneration;
+    late final Future<NewOwnerOffer?> request;
+    request = (read ?? payment_api.getNewOwnerOffer)().then((offer) {
+      if (generation != _sessionGeneration) return null;
       if (offer != null && offer != _newOwnerOffer) {
         _newOwnerOffer = offer;
         notifyListeners();
       }
       return _newOwnerOffer;
-    }).whenComplete(() => _newOwnerOfferRead = null);
+    }).whenComplete(() {
+      if (identical(_newOwnerOfferRead, request)) _newOwnerOfferRead = null;
+    });
+    return _newOwnerOfferRead = request;
   }
 
   /// Opens the window as the offer is about to be shown. Null when it could not be opened: then it is not shown.
   Future<NewOwnerOffer?> startNewOwnerOffer({Future<NewOwnerOffer?> Function()? start}) async {
+    final generation = _sessionGeneration;
     final offer = await (start ?? payment_api.startNewOwnerOffer)();
+    if (generation != _sessionGeneration) return null;
     if (offer != null) {
       _newOwnerOffer = offer;
       notifyListeners();
@@ -669,10 +679,13 @@ class UsageProvider with ChangeNotifier {
     _openedPlayManage = false;
     _lastResumeRefreshAt = null;
     _freshFetch = null;
+    _subscriptionFetch = null;
     _isProcessingBacklog = false;
     TranscriptionAllowanceCache.clear();
     SyncRateLimiter.instance.clearPlanRefusal();
     _subscription = null;
+    _newOwnerOffer = null;
+    _newOwnerOfferRead = null;
     _upgradeMinutes = null;
     _restoreElsewhere = false;
     _lastPlayRestoreRefusal = null;
@@ -778,7 +791,7 @@ class UsageProvider with ChangeNotifier {
     final completer = Completer<void>();
     _subscriptionFetch = completer.future;
     _fetchSubscription().whenComplete(() {
-      _subscriptionFetch = null;
+      if (identical(_subscriptionFetch, completer.future)) _subscriptionFetch = null;
       completer.complete();
     });
     return completer.future;

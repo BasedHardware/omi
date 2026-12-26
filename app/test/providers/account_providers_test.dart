@@ -37,7 +37,6 @@ const _exemptions = {
   'LocaleProvider': 'Language of the app on this phone.',
   'ConnectivityProvider': 'Device network reachability only.',
   'OnboardingProvider': 'Device discovery, pairing and OS permissions survive sign-out.',
-  'ConversationsV3Provider': 'Capture dependency. Live and finish rows check the owner UID.',
   'EpisodeProvider': 'Capture dependency. Reads and publication are fenced by owner UID.',
 };
 
