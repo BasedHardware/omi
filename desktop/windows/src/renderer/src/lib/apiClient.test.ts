@@ -15,7 +15,7 @@ vi.mock('./authSession', () => ({
   forceReauth: h.forceReauth
 }))
 
-import { applyPlatformHeaders, responseErrorHandler, setAppVersion } from './apiClient'
+import { applyPlatformHeaders, responseErrorHandler, setAppVersion, omiApi } from './apiClient'
 
 type HeaderConfig = { headers: Record<string, unknown> }
 
@@ -50,6 +50,16 @@ describe('responseErrorHandler — 401 handling', () => {
     expect(h.refreshIdToken).not.toHaveBeenCalled()
     expect(h.forceReauth).not.toHaveBeenCalled()
     expect(calls).toHaveLength(0)
+  })
+
+  it('marks a request that its owner check held back as never sent', async () => {
+    const adapter = vi.fn()
+    const options = { adapter, __canSend: () => false }
+    await expect(omiApi.delete('/v3/memories/a', options as object)).rejects.toMatchObject({
+      message: 'Request owner changed',
+      notSent: true
+    })
+    expect(adapter).not.toHaveBeenCalled()
   })
 
   it('an owner change during refresh cannot reauthenticate the replacement owner', async () => {

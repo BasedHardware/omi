@@ -25,6 +25,8 @@ export type FetchMemoriesOptions = {
   path?: '/v3/memories' | '/v3/memories/ledger-history'
   /** Stop paging once this memory has been seen (the server has no route for a single one). */
   untilId?: string
+  /** Asked before every page and every retry: false keeps the request from going out. */
+  canSend?: () => boolean
 }
 
 export const MEMORY_DEVICE_SCOPE_SUPPORTED_HEADER = 'x-omi-memory-device-scope-supported'
@@ -82,7 +84,8 @@ export async function fetchAllMemoriesPaged(
     const params: Record<string, string | number> = { limit: MEMORIES_PAGE_LIMIT }
     if (cursor) params.cursor = cursor
     else params.offset = offset
-    const r = await omiApi.get(path, { params })
+    const config = options.canSend ? { params, __canSend: options.canSend } : { params }
+    const r = await omiApi.get(path, config as object)
     onResponse?.(r)
     const nextCursor = nextMemoryCursor(r)
     const lastTruncated = listTruncatedFromResponse(r)
@@ -165,7 +168,8 @@ export async function postMemoriesBatched(contents: string[]): Promise<BatchImpo
   return { ok, failed, firstError }
 }
 
-export type DeleteOutcome = 'deleted' | 'failed' | 'changed'
+// `unclear`: a delete was sent, but no answer says whether it worked.
+export type DeleteOutcome = 'deleted' | 'failed' | 'changed' | 'unclear'
 export type BulkDeleteTally = Record<DeleteOutcome, number>
 export type PickedMemory = Pick<Memory, 'id' | 'content'>
 
@@ -175,29 +179,40 @@ const TROUBLE_TRIES = 3
 // Delete the memories the person picked, one at a time, ~1.1s apart, waiting out 429s
 // (honoring Retry-After). Right before each delete, retries included, the memory is looked
 // up again: if it no longer reads the way the person saw it, or is gone, it is left alone
-// and counted as `changed`. If it cannot be looked up, the run ends there. `onResult` fires
-// after each memory, with its present version when it stays. `shouldStop` is rechecked after
+// and counted as `changed`. If it cannot be looked up, the run ends there. A delete that was
+// sent without a clear answer counts as `unclear`, never as failed or untouched. `onResult`
+// fires after each memory, with its present version when it stays. `shouldStop` is rechecked after
 // every wait and lookup. A memory reached by neither fires no `onResult`: it still exists.
 export async function deleteMemoriesPaced(
   picked: PickedMemory[],
   onResult: (id: string, outcome: DeleteOutcome, tally: BulkDeleteTally, now?: Memory) => void,
   shouldStop?: () => boolean
 ): Promise<BulkDeleteTally & { firstError?: string }> {
-  const tally: BulkDeleteTally = { deleted: 0, failed: 0, changed: 0 }
+  const tally: BulkDeleteTally = { deleted: 0, failed: 0, changed: 0, unclear: 0 }
   let firstError: string | undefined
+  const canSend = (): boolean => !shouldStop?.()
   for (let i = 0; i < picked.length; i++) {
     const { id, content } = picked[i]
     let outcome: DeleteOutcome | undefined
     let now: Memory | undefined
     let troubles = 0
-    for (let attempt = 0; attempt < 30 && !outcome; attempt++) {
-      if (shouldStop?.()) return { ...tally, firstError }
-      try {
-        now = (await fetchAllMemories({ untilId: id })).find((m) => m.id === id)
-      } catch (e) {
-        return { ...tally, firstError: firstError ?? (e as Error).message }
+    let unclear = false
+    const endHere = (): BulkDeleteTally & { firstError?: string } => {
+      if (unclear) {
+        tally.unclear++
+        onResult(id, 'unclear', { ...tally })
       }
-      if (shouldStop?.()) return { ...tally, firstError }
+      return { ...tally, firstError }
+    }
+    for (let attempt = 0; attempt < 30 && !outcome; attempt++) {
+      if (shouldStop?.()) return endHere()
+      try {
+        now = (await fetchAllMemories({ untilId: id, canSend })).find((m) => m.id === id)
+      } catch (e) {
+        if (!shouldStop?.()) firstError ??= (e as Error).message
+        return endHere()
+      }
+      if (shouldStop?.()) return endHere()
       if (!now || now.content !== content) {
         // Gone after a try that got no clear answer: that try did delete it.
         outcome = !now && troubles > 0 ? 'deleted' : 'changed'
@@ -206,13 +221,15 @@ export async function deleteMemoriesPaced(
       try {
         // __noRetry: this loop owns the retries, so none is sent without a new lookup.
         // __canSend: a stop while the request still waits for its token keeps it from going out.
-        const options = { __noRetry: true, __canSend: () => !shouldStop?.() }
+        const options = { __noRetry: true, __canSend: canSend }
         await omiApi.delete(`/v3/memories/${id}`, options as object)
         outcome = 'deleted'
       } catch (e) {
         const resp = (e as { response?: { status?: number; headers?: Record<string, string> } })
           .response
         const status = resp?.status
+        const notSent = (e as { notSent?: boolean }).notSent === true
+        if (!notSent && (status === undefined || status >= 500)) unclear = true
         if (status === 404) {
           outcome = 'deleted' // already gone
         } else if (status === 429) {
@@ -228,13 +245,13 @@ export async function deleteMemoriesPaced(
           await waitInterruptible(1000 * troubles, shouldStop)
         } else {
           firstError ??= status ? `HTTP ${status}` : (e as Error).message
-          outcome = 'failed'
+          outcome = unclear ? 'unclear' : 'failed'
         }
       }
     }
     if (!outcome) {
       firstError ??= 'HTTP 429'
-      outcome = 'failed'
+      outcome = unclear ? 'unclear' : 'failed'
     }
     tally[outcome]++
     onResult(id, outcome, { ...tally }, now)

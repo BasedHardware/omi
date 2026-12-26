@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   toast: vi.fn(),
   refresh: vi.fn()
 }))
-vi.mock('../lib/firebase', () => ({ auth: h.auth }))
+vi.mock('../lib/firebase', () => ({ auth: h.auth, onAuthStateChanged: () => () => {} }))
 vi.mock('../lib/apiClient', () => ({ omiApi: { get: h.get, delete: h.delete } }))
 vi.mock('../lib/toast', () => ({ toast: h.toast }))
 vi.mock('../hooks/useMemories', () => ({
@@ -74,6 +74,7 @@ describe('Memories — leaving the tab during Delete selected', () => {
 
   beforeEach(() => {
     h.auth.currentUser = { uid: 'A' }
+    localStorage.setItem('omi.lastSignedInUid', 'A')
     h.get.mockReset().mockImplementation(async (_path, o?: { params?: { offset?: number } }) => ({
       data: o?.params?.offset ? [] : [mem('a'), mem('b')]
     }))
@@ -101,10 +102,15 @@ describe('Memories — leaving the tab during Delete selected', () => {
     await waitFor(() => expect(h.delete).toHaveBeenCalledTimes(3), { timeout: 5000 })
   })
 
-  it('ends the run when another account is signed in', async () => {
+  it.each([null, { uid: 'B' }])('ends the run when the account becomes %j', async (user) => {
     await startPausedRun()
-    h.auth.currentUser = { uid: 'B' }
+    h.auth.currentUser = user
     await pause(1500)
     expect(h.delete).toHaveBeenCalledTimes(1)
+    expect(h.toast).toHaveBeenCalledWith(
+      'Nothing was deleted',
+      expect.objectContaining({ body: '2 not tried, the account was signed out or changed.' })
+    )
+    expect(h.refresh).not.toHaveBeenCalled()
   })
 })

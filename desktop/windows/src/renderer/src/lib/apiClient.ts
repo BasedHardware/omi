@@ -138,7 +138,12 @@ function makeClient(baseURL: string): AxiosInstance {
 
   client.interceptors.request.use(async (config) => {
     const canSend = (config as RetryConfig).__canSend
-    if (canSend && !(await canSend())) throw new Error('Request owner changed')
+    // `notSent` tells a caller that this attempt never reached the server.
+    const checkOwner = async (): Promise<void> => {
+      if (canSend && !(await canSend()))
+        throw Object.assign(new Error('Request owner changed'), { notSent: true })
+    }
+    await checkOwner()
     // Platform + version tag on every request — same convention as the macOS/
     // Flutter clients (their shared header builders), so the backend can give
     // Windows-appropriate answers, version-gate features, and attribute quota.
@@ -146,7 +151,7 @@ function makeClient(baseURL: string): AxiosInstance {
     const user = auth.currentUser
     if (user) {
       const token = await user.getIdToken()
-      if (canSend && !(await canSend())) throw new Error('Request owner changed')
+      await checkOwner()
       config.headers.Authorization = `Bearer ${token}`
     }
     // BYOK: when the user has a full key set, attach X-BYOK-* (all-or-none) so
@@ -157,7 +162,7 @@ function makeClient(baseURL: string): AxiosInstance {
     }
     config.headers['X-App-Platform'] = 'windows'
     config.headers['X-Device-Id-Hash'] = await getWindowsDeviceIdHash()
-    if (canSend && !(await canSend())) throw new Error('Request owner changed')
+    await checkOwner()
     return config
   })
 

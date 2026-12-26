@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ auth: { currentUser: null as { uid: string } | null } }))
-vi.mock('./firebase', () => ({ auth: h.auth }))
+const h = vi.hoisted(() => ({
+  auth: { currentUser: null as { uid: string } | null },
+  listener: (_user: { uid: string } | null): void => {}
+}))
+vi.mock('./firebase', () => ({
+  auth: h.auth,
+  onAuthStateChanged: (_auth: unknown, fn: typeof h.listener) => {
+    h.listener = fn
+    return () => {}
+  }
+}))
 
 import { LAST_UID_KEY } from './authTeardown'
-import { captureOwner, mountedOwner } from './ownerGuard'
+import { captureOwner, captureSession, mountedOwner, onAccountChange } from './ownerGuard'
 
 beforeEach(() => {
   localStorage.clear()
@@ -49,4 +58,44 @@ it('mountedOwner belongs to the first account it sees', () => {
   expect(sameOwner()).toBe(true)
   h.auth.currentUser = { uid: 'b' }
   expect(sameOwner()).toBe(false)
+})
+
+describe('captureSession', () => {
+  const signIn = (uid: string | null): void => {
+    h.auth.currentUser = uid ? { uid } : null
+    h.listener(h.auth.currentUser)
+  }
+
+  it.each([null, 'b'])('ends for good when %s comes in between', (between) => {
+    localStorage.setItem(LAST_UID_KEY, 'a')
+    h.auth.currentUser = { uid: 'a' }
+    const changed = vi.fn()
+    const off = onAccountChange(changed)
+    signIn('a')
+    const session = captureSession()
+    changed.mockClear()
+    expect(session()).toBe(true)
+    h.listener(h.auth.currentUser) // the same account again is no change
+    expect(session()).toBe(true)
+    expect(changed).not.toHaveBeenCalled()
+
+    signIn(between)
+    expect(session()).toBe(false)
+    signIn('a')
+    expect(session()).toBe(false)
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(captureSession()()).toBe(true)
+
+    off()
+    signIn(null)
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
+
+  it('sees the other account before its sign-in is announced', () => {
+    localStorage.setItem(LAST_UID_KEY, 'a')
+    signIn('a')
+    const session = captureSession()
+    h.auth.currentUser = { uid: 'b' }
+    expect(session()).toBe(false)
+  })
 })

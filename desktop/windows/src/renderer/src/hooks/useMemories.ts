@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { omiApi } from '../lib/apiClient'
-import { auth } from '../lib/firebase'
 import {
   canonicalLifecycleFromResponse,
   fetchAllMemoriesPaged,
@@ -12,6 +11,7 @@ import {
   publish,
   subscribers,
 } from '../lib/memoriesCache'
+import { captureSession, mountedOwner } from '../lib/ownerGuard'
 import { getCacheUid } from '../lib/persistentCache'
 import {
   parseKnowledgeLedgerMemory,
@@ -29,12 +29,13 @@ export type CreateMemoryExtra = { category?: string; tags?: string[] }
 // Fetch EVERY memory for the page via the shared pager (server page cap 500).
 // Read the existing device-scope capability (paired with lifecycle); sort
 // newest-first because the server does not guarantee created_at order.
-async function fetchMemories(): Promise<Memory[]> {
+// `sameOwner` is asked before every page and retry, so none is read as the next account.
+async function fetchMemories(sameOwner: () => boolean): Promise<Memory[]> {
   const onResponse = (r: MemoriesResponse): void => {
     const lifecycleExposed = canonicalLifecycleFromResponse(r)
-    if (lifecycleExposed !== null) cache.canonicalLifecycleExposed = lifecycleExposed
+    if (lifecycleExposed !== null && sameOwner()) cache.canonicalLifecycleExposed = lifecycleExposed
   }
-  const list = await fetchAllMemoriesPaged(onResponse)
+  const list = await fetchAllMemoriesPaged(onResponse, { canSend: sameOwner })
   return list
     .map(parseKnowledgeLedgerMemory)
     .filter((memory): memory is Memory => memory !== null)
@@ -77,8 +78,8 @@ export function useMemories(): {
   createMemory: (content: string, extra?: CreateMemoryExtra) => Promise<void>
   editMemory: (id: string, content: string) => Promise<void>
   setMemoryVisibility: (id: string, visibility: 'public' | 'private') => Promise<void>
-  deleteMemory: (id: string) => Promise<void>
-  refresh: () => Promise<void>
+  deleteMemory: (id: string, sameOwner: () => boolean) => Promise<void>
+  refresh: (sameOwner?: () => boolean) => Promise<void>
 } {
   hydrateFromDisk()
   const [memories, setMemories] = useState<Memory[]>(cache.list ?? [])
@@ -102,18 +103,19 @@ export function useMemories(): {
 
     let cancelled = false
     const originUid = getCacheUid()
+    const sameOwner = mountedOwner()
     ;(async () => {
       try {
-        const list = await fetchMemories()
+        const list = await fetchMemories(sameOwner)
         // Account-switch guard (belt-and-suspenders alongside `cancelled`): drop the
         // publish if the account changed while the fetch was in flight, so it can't
         // write A's memories under B's uid on a future in-place switch.
-        if (!cancelled && getCacheUid() === originUid) {
+        if (!cancelled && sameOwner() && getCacheUid() === originUid) {
           cache.error = null
           publish(list)
         }
       } catch (e) {
-        if (!cancelled) {
+        if (!cancelled && sameOwner()) {
           const msg =
             (e as { response?: { data?: { detail?: string } }; message: string }).response?.data
               ?.detail ?? (e as Error).message
@@ -126,7 +128,7 @@ export function useMemories(): {
           // current account. Otherwise a stale fetch would leave loaded=true with
           // list=null (reset by teardown), so account B would skip its own
           // revalidation (if (cache.loaded) return) and show an empty list.
-          if (getCacheUid() === originUid) cache.loaded = true
+          if (sameOwner() && getCacheUid() === originUid) cache.loaded = true
           setLoading(false)
         }
       }
@@ -142,12 +144,9 @@ export function useMemories(): {
   const createMemory = async (content: string, extra?: CreateMemoryExtra): Promise<void> => {
     const text = content.trim()
     if (!text) return
-    const originUid = getCacheUid()
+    const sameOwner = captureSession()
     await omiApi.post('/v3/memories', { content: text, ...extra })
-    const list = await fetchMemories()
-    // Drop the publish if the account switched while the request was in flight
-    // (same guard as the revalidation effect) — never write A's memories under B.
-    if (getCacheUid() === originUid) publish(list)
+    await refresh(sameOwner)
   }
 
   // Edit a memory's content.
@@ -173,15 +172,16 @@ export function useMemories(): {
   // row hidden locally and only calls this once the countdown elapses), so by
   // the time this fires the delete is committed — there's no server call to
   // walk back, only the local list to restore if the request errors.
-  const deleteMemory = async (id: string): Promise<void> => {
+  // `sameOwner` comes from the click: the same text has the same id in two accounts, so
+  // neither the first try nor a retry may go out for anyone else.
+  const deleteMemory = async (id: string, sameOwner: () => boolean): Promise<void> => {
+    if (!sameOwner()) return
     const originUid = getCacheUid()
     const prev = cache.list ?? []
     publish(
       prev.filter((m) => m.id !== id),
       )
-    // The same text has the same id in two accounts: a retry must not reach the next one.
-    const owner = auth.currentUser?.uid
-    const options = { __canSend: () => auth.currentUser?.uid === owner }
+    const options = { __canSend: sameOwner }
     try {
       await omiApi.delete(`/v3/memories/${id}`, options as object)
     } catch (e) {
@@ -192,11 +192,16 @@ export function useMemories(): {
   }
 
   // Re-pull the server list and broadcast to all mounts. Used after a bulk
-  // import so the Memories page and export count reflect the new memories.
-  const refresh = async (): Promise<void> => {
-    const originUid = getCacheUid()
-    const list = await fetchMemories()
-    if (getCacheUid() === originUid) publish(list)
+  // import so the Memories page and export count reflect the new memories. Ends
+  // quietly when the account changes: no list is read or stored for another one.
+  const refresh = async (sameOwner = captureSession()): Promise<void> => {
+    if (!sameOwner()) return
+    try {
+      const list = await fetchMemories(sameOwner)
+      if (sameOwner()) publish(list)
+    } catch (e) {
+      if (sameOwner()) throw e
+    }
   }
 
   return {

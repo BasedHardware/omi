@@ -21,12 +21,15 @@ import { MemoryFilterBar } from '../components/memories/MemoryFilterBar'
 import { MemoryDetailSheet } from '../components/memories/MemoryDetailSheet'
 import { UndoDeleteToast } from '../components/memories/UndoDeleteToast'
 import { auth } from '../lib/firebase'
+import { captureSession, onAccountChange } from '../lib/ownerGuard'
 import { useThrottledWindowFocus } from '../lib/focusRefetch'
 
 // Cap how many cards render at once so a multi-thousand list stays responsive;
 // filtering/selection still operate on the full (filtered) set, not just what's
 // rendered.
 const RENDER_CAP = 400
+
+const ACCOUNT_NOT_READY = 'Your account is still being set up. Try again in a moment.'
 
 const emptyCategorySet = (): Set<MemoryCategory> => new Set<MemoryCategory>()
 
@@ -152,7 +155,7 @@ export function Memories(): React.JSX.Element {
   // live even while the user is on another tab, so an unthrottled one made every
   // alt-tab re-paginate the whole collection. See lib/focusRefetch.ts.
   useThrottledWindowFocus(() => {
-    if (auth.currentUser && !loading) void refresh()
+    if (auth.currentUser && !loading) void refresh().catch(() => {})
   })
 
   // Compose (add memory).
@@ -172,8 +175,12 @@ export function Memories(): React.JSX.Element {
   // Undo-delete: a deleted memory is hidden locally and the server DELETE is
   // held for a countdown window. Committing (timeout or explicit dismiss) fires
   // the real delete; undo just clears the pending state. Only one delete is
-  // pending at a time — starting a second commits the first immediately.
-  const [pendingDelete, setPendingDelete] = useState<Memory | null>(null)
+  // pending at a time — starting a second commits the first immediately. It keeps
+  // the account that clicked delete, and is never sent for anyone else.
+  const [pendingDelete, setPendingDelete] = useState<{
+    memory: Memory
+    sameOwner: () => boolean
+  } | null>(null)
   // Ids whose server delete has already been committed, so a given memory fires
   // DELETE /v3/memories/<id> at most once. Guards two double-fire paths: the
   // undo toast's countdown elapsing within ~100ms of the user clicking its X
@@ -184,11 +191,13 @@ export function Memories(): React.JSX.Element {
   // Manage mode: load ALL memories, multi-select, and delete the selection.
   const [manage, setManage] = useState(false)
   const [all, setAll] = useState<Memory[] | null>(null)
+  // The account `all` was loaded for. A selection made in it counts for no other sign-in.
+  const allOwner = useRef<() => boolean>(() => false)
   const [loadingAll, setLoadingAll] = useState(false)
   const [manageFilter, setManageFilter] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [deleting, setDeleting] = useState(false)
-  const [tally, setTally] = useState({ deleted: 0, failed: 0, changed: 0 })
+  const [tally, setTally] = useState({ deleted: 0, failed: 0, changed: 0, unclear: 0 })
   const stopRef = useRef({ stop: false }).current
   // Leaving the page ends a run, because its Stop button is out of sight then. Other tabs
   // only hide this page, so the route counts too. Set until the next confirmed run.
@@ -198,6 +207,22 @@ export function Memories(): React.JSX.Element {
       leftPage.current = true
     },
     [pathname]
+  )
+
+  // Whatever is open, ticked or waiting for Undo belongs to the account it was chosen in.
+  // A sign-out or another account drops it, also when the same person comes back.
+  useEffect(
+    () =>
+      onAccountChange(() => {
+        setPendingDelete(null)
+        committedDeleteIds.current.clear()
+        setDetailMemory(null)
+        setManage(false)
+        setManageFilter('')
+        setAll(null)
+        setSelected(new Set())
+      }),
+    []
   )
 
   const closeCompose = (): void => {
@@ -255,13 +280,15 @@ export function Memories(): React.JSX.Element {
   // committedDeleteIds). Clears the pending slot if it still points at this
   // memory. Failures revert inside deleteMemory + surface a toast, and release
   // the id so the delete can be retried.
-  const commitDelete = async (m: Memory): Promise<void> => {
+  const commitDelete = async (m: Memory, sameOwner: () => boolean): Promise<void> => {
+    if (!sameOwner()) return
     if (committedDeleteIds.current.has(m.id)) return
     committedDeleteIds.current.add(m.id)
-    setPendingDelete((cur) => (cur?.id === m.id ? null : cur))
+    setPendingDelete((cur) => (cur?.memory.id === m.id ? null : cur))
     try {
-      await deleteMemory(m.id)
+      await deleteMemory(m.id, sameOwner)
     } catch (e) {
+      if (!sameOwner()) return
       committedDeleteIds.current.delete(m.id)
       toast('Could not delete memory', { tone: 'error', body: (e as Error).message })
     }
@@ -269,27 +296,42 @@ export function Memories(): React.JSX.Element {
 
   const requestDelete = (m: Memory): void => {
     setDetailMemory(null)
+    const sameOwner = captureSession()
+    if (!sameOwner()) {
+      toast('Could not delete memory', { tone: 'error', body: ACCOUNT_NOT_READY })
+      return
+    }
     // Starting a new delete commits any already-pending one right away. Commit
     // OUTSIDE the state updater — an updater must be pure, and StrictMode
     // double-invokes it in dev, which would fire the delete twice.
-    if (pendingDelete && pendingDelete.id !== m.id) void commitDelete(pendingDelete)
-    setPendingDelete(m)
+    if (pendingDelete && pendingDelete.memory.id !== m.id)
+      void commitDelete(pendingDelete.memory, pendingDelete.sameOwner)
+    setPendingDelete({ memory: m, sameOwner })
   }
 
   const undoDelete = (): void => setPendingDelete(null)
 
   const enterManage = async (): Promise<void> => {
-    setManage(true)
     if (all === null) {
+      const sameOwner = captureSession()
+      if (!sameOwner()) {
+        toast('Could not load all memories', { tone: 'error', body: ACCOUNT_NOT_READY })
+        return
+      }
+      setManage(true)
       setLoadingAll(true)
       try {
-        setAll(await fetchAllMemories())
+        const list = await fetchAllMemories({ canSend: sameOwner })
+        if (!sameOwner()) return
+        allOwner.current = sameOwner
+        setAll(list)
       } catch (e) {
+        if (!sameOwner()) return
         toast('Could not load all memories', { tone: 'error', body: (e as Error).message })
       } finally {
         setLoadingAll(false)
       }
-    }
+    } else setManage(true)
   }
 
   const exitManage = (): void => {
@@ -301,7 +343,7 @@ export function Memories(): React.JSX.Element {
   // Default-mode derived lists. Hide the memory whose delete is counting down so
   // the undo window feels immediate.
   const visibleBase = useMemo(
-    () => (pendingDelete ? memories.filter((m) => m.id !== pendingDelete.id) : memories),
+    () => (pendingDelete ? memories.filter((m) => m.id !== pendingDelete.memory.id) : memories),
     [memories, pendingDelete]
   )
   // Category counts reflect the current search + layer (but not the category
@@ -362,24 +404,24 @@ export function Memories(): React.JSX.Element {
   const clearSel = (): void => setSelected(new Set())
 
   const deleteSelected = async (): Promise<void> => {
-    if (selected.size === 0 || deleting) return
+    const sameOwner = allOwner.current
+    if (selected.size === 0 || deleting || !sameOwner()) return
     if (
       !window.confirm(
-        `Delete ${selected.size} selected memories? Each one is looked up again first and stays if its text has changed by then. A change made at the same moment can be missed. You can stop at any time, and leaving this page stops it too. This cannot be undone.`
+        `Delete ${selected.size} selected memories? We check each memory again and skip it if its text differs from what you selected. Edits after that check can still be deleted. Stop or leave this page to prevent further delete requests. A request already sent may finish. This cannot be undone.`
       )
     )
       return
     setDeleting(true)
     stopRef.stop = false
     leftPage.current = false
-    const owner = auth.currentUser?.uid
-    setTally({ deleted: 0, failed: 0, changed: 0 })
+    setTally({ deleted: 0, failed: 0, changed: 0, unclear: 0 })
     const picked = manageSource.filter((m) => selected.has(m.id))
     const res = await deleteMemoriesPaced(
       picked,
       (id, outcome, t, now) => {
         setTally(t)
-        if (outcome === 'failed') return
+        if (outcome === 'failed' || outcome === 'unclear' || !sameOwner()) return
         const stays = outcome === 'changed' && now ? [now] : []
         setAll((prev) => (prev ?? []).flatMap((m) => (m.id === id ? stays : [m])))
         setSelected((s) => {
@@ -388,25 +430,42 @@ export function Memories(): React.JSX.Element {
           return n
         })
       },
-      () => stopRef.stop || leftPage.current || auth.currentUser?.uid !== owner
+      () => stopRef.stop || leftPage.current || !sameOwner()
     )
     setDeleting(false)
-    const untouched = picked.length - res.deleted - res.failed - res.changed
+    const untouched = picked.length - res.deleted - res.failed - res.changed - res.unclear
+    const ended = !sameOwner()
+      ? ', the account was signed out or changed'
+      : stopRef.stop
+        ? ', you stopped'
+        : leftPage.current
+          ? ', you left the page'
+          : ''
     const body = [
+      res.unclear && `${res.unclear} may have been deleted, there was no clear answer.`,
       res.failed && `${res.failed} failed.`,
       res.changed && `${res.changed} had changed or were already gone.`,
-      untouched &&
-        `${untouched} not tried${stopRef.stop ? ', you stopped' : leftPage.current ? ', you left the page' : ''}.`,
+      untouched && `${untouched} not tried${ended}.`,
       res.firstError && `Reason: ${res.firstError}`
     ]
       .filter(Boolean)
       .join(' ')
-    toast(res.deleted ? `Deleted ${res.deleted} of ${picked.length}` : 'Nothing was deleted', {
-      tone: res.firstError ? 'warn' : body ? 'info' : 'success',
+    const title = res.deleted
+      ? `Deleted ${res.deleted} of ${picked.length}`
+      : res.unclear
+        ? 'No deletion was confirmed'
+        : 'Nothing was deleted'
+    toast(title, {
+      tone: res.firstError || res.unclear ? 'warn' : body ? 'info' : 'success',
       body: body || undefined,
       duration: body ? 10_000 : undefined
     })
-    await refresh()
+    if (!sameOwner()) return
+    try {
+      await refresh(sameOwner)
+    } catch (e) {
+      toast('Could not reload your memories', { tone: 'error', body: (e as Error).message })
+    }
   }
 
   const headerCount = manage
@@ -747,9 +806,9 @@ export function Memories(): React.JSX.Element {
       {/* Undo-delete countdown */}
       {pendingDelete && (
         <UndoDeleteToast
-          key={pendingDelete.id}
+          key={pendingDelete.memory.id}
           onUndo={undoDelete}
-          onCommit={() => void commitDelete(pendingDelete)}
+          onCommit={() => void commitDelete(pendingDelete.memory, pendingDelete.sameOwner)}
         />
       )}
     </div>

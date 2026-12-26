@@ -71,6 +71,11 @@ vi.mock('../hooks/useMemoryGraph', () => ({
   })
 }))
 
+vi.mock('../lib/firebase', () => ({
+  auth: { currentUser: { uid: 'A' } },
+  onAuthStateChanged: () => () => {}
+}))
+
 const toast = vi.fn()
 vi.mock('../lib/toast', () => ({ toast: (...args: unknown[]) => toast(...args) }))
 // memoriesBulk (pulled in for manage mode) imports the axios client at module
@@ -106,6 +111,7 @@ async function renderPage(strict = false): Promise<void> {
 }
 
 beforeEach(() => {
+  localStorage.setItem('omi.lastSignedInUid', 'A')
   memoriesList = []
   editMemory.mockReset().mockResolvedValue(undefined)
   deleteMemory.mockReset().mockResolvedValue(undefined)
@@ -181,7 +187,7 @@ describe('Memories — a delete commits at most once (FIX 2)', () => {
     fireEvent.click(screen.getByText('Memory B'))
     fireEvent.click(await screen.findByLabelText('Delete memory'))
 
-    await waitFor(() => expect(deleteMemory).toHaveBeenCalledWith('a'))
+    await waitFor(() => expect(deleteMemory).toHaveBeenCalledWith('a', expect.any(Function)))
     expect(deleteMemory.mock.calls.filter((c) => c[0] === 'a')).toHaveLength(1)
   })
 })
@@ -230,6 +236,87 @@ describe('Memories — Delete selected', () => {
     expect(window.confirm).toHaveBeenCalledTimes(1)
     expect(apiGet).not.toHaveBeenCalled()
     expect(apiDelete).not.toHaveBeenCalled()
+  })
+
+  it('says before the run what is checked, what can be missed and what Stop does', async () => {
+    serve([mem('a', 'Memory A')])
+    vi.mocked(window.confirm).mockReturnValue(false)
+    fireEvent.click(await selectAll(1))
+    expect(window.confirm).toHaveBeenCalledWith(
+      'Delete 1 selected memories? We check each memory again and skip it if its text differs from what you selected. Edits after that check can still be deleted. Stop or leave this page to prevent further delete requests. A request already sent may finish. This cannot be undone.'
+    )
+  })
+
+  it('locks every button but Stop while it runs, and starts anew after a Stop', async () => {
+    serve([mem('a', 'Memory A'), mem('b', 'Memory B')])
+    const button = await selectAll(2)
+    let answer = (): void => {}
+    apiDelete.mockImplementationOnce(() => new Promise<void>((r) => (answer = r)))
+    const off = (text: string): boolean | undefined =>
+      screen.getByText(text).closest('button')?.disabled
+    expect(['Done', 'Select all (2)', 'Clear', 'Delete selected (2)'].map(off)).toEqual([
+      false,
+      false,
+      false,
+      false
+    ])
+    fireEvent.click(button)
+    await waitFor(() => expect(apiDelete).toHaveBeenCalledTimes(1))
+    expect(['Done', 'Select all (2)', 'Clear', 'Delete selected (2)', 'Stop'].map(off)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      false
+    ])
+    fireEvent.click(screen.getByText('Stop'))
+    answer()
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    fireEvent.click(await screen.findByText('Delete selected (1)'))
+    await waitFor(() => expect(deletedPaths()).toEqual(['/v3/memories/a', '/v3/memories/b']))
+    await waitFor(() => expect(off('Delete selected (0)')).toBe(true))
+  })
+
+  it('keeps a failed memory in the list and ticked', async () => {
+    serve([mem('a', 'Memory A')])
+    const button = await selectAll(1)
+    apiDelete.mockRejectedValue({ response: { status: 400 } })
+    fireEvent.click(button)
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+    expect(screen.getByText('Memory A')).toBeTruthy()
+    expect(screen.getByText('Delete selected (1)')).toBeTruthy()
+  })
+
+  it('does not say that nothing was deleted when an answer got lost', async () => {
+    serve([mem('a', 'Memory A'), mem('b', 'Memory B')])
+    const button = await selectAll(2)
+    apiDelete.mockImplementation(async () => {
+      apiGet.mockReset().mockRejectedValue(new Error('offline'))
+      throw new Error('Network Error')
+    })
+    fireEvent.click(button)
+    await waitFor(() => expect(toast).toHaveBeenCalled(), { timeout: 5000 })
+    expect(toast).toHaveBeenCalledWith(
+      'No deletion was confirmed',
+      expect.objectContaining({
+        tone: 'warn',
+        body: '1 may have been deleted, there was no clear answer. 1 not tried. Reason: offline'
+      })
+    )
+    expect(screen.getByText('Memory A')).toBeTruthy()
+  })
+
+  it('says so when the list cannot be reloaded afterwards', async () => {
+    serve([mem('a', 'Memory A')])
+    const button = await selectAll(1)
+    refresh.mockRejectedValue(new Error('offline'))
+    fireEvent.click(button)
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith('Could not reload your memories', {
+        tone: 'error',
+        body: 'offline'
+      })
+    )
   })
 
   it('locks the ticks while it runs', async () => {
@@ -299,6 +386,7 @@ describe('Memories — Delete selected', () => {
     await waitFor(() => expect(refresh).toHaveBeenCalled())
     expect(deletedPaths()).toEqual(['/v3/memories/b'])
     expect(screen.getByText('New text from the phone')).toBeTruthy()
+    expect(screen.getByText('Delete selected (0)')).toBeTruthy()
   })
 
   it('deletes nothing when the list cannot be loaded again', async () => {
