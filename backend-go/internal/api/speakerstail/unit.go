@@ -1,4 +1,4 @@
-// Package speakerstail owns the remaining speaker and journal HTTP routes.
+// Package speakerstail owns the remaining speaker HTTP routes.
 package speakerstail
 
 import (
@@ -12,7 +12,6 @@ import (
 // Ports supplies the request services and recording rename switch.
 type Ports struct {
 	Speakers       Speakers
-	Journal        Journal
 	RenameDisabled bool
 }
 
@@ -68,7 +67,7 @@ func Unit(p Ports) apix.Unit {
 	matches.DataDomain = apix.DomainUserProfile
 	pref := write
 	pref.DataDomain = apix.DomainUserProfile
-	return apix.Unit{Name: "speakerstail", Reasons: []apix.Reason{"speaker_refused", "journal_refused"}, Routes: []apix.Route{
+	return apix.Unit{Name: "speakerstail", Reasons: []apix.Reason{"speaker_refused"}, Routes: []apix.Route{
 		{Method: "POST", Pattern: "/v1/conversations/{conversation_id}/speakers/{speaker_id}/reject", Policy: write, Handle: apix.Typed(reject, p.reject, jsonOut[Conversation])},
 		{Method: "GET", Pattern: "/v1/users/people/{person_id}/voice-matches", Policy: matches, Handle: apix.Typed(person, p.matches, jsonOut[Matches])},
 		{Method: "GET", Pattern: "/v1/speaker-tag-prompts", Policy: promptPolicy("list", 20, apix.BodyNone), Handle: apix.Typed(list, p.prompts, jsonOut[PromptSet])},
@@ -78,9 +77,6 @@ func Unit(p Ports) apix.Unit {
 		{Method: "PATCH", Pattern: "/v1/users/voice-profile-settings", Policy: pref, Handle: apix.Typed(patch, p.settings, jsonOut[Settings])},
 		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/recording-speakers", Policy: read, Handle: apix.Typed(conversation, p.transcript, jsonOut[Transcript])},
 		{Method: "PATCH", Pattern: "/v1/conversations/{conversation_id}/recording-speakers", Policy: policy(apix.EffectMutation, 8<<20), Handle: apix.Typed(edit, p.rename, jsonOut[Changes])},
-		{Method: "GET", Pattern: "/v1/pendant-journal/capabilities", Policy: journalPolicy(apix.EffectPureRead, apix.BodyNone), Handle: apix.Typed(discover, p.capability, jsonOut[Capability])},
-		{Method: "POST", Pattern: "/v1/pendant-journal/epochs", Policy: journalPolicy(apix.EffectMutation, 4096), Handle: apix.Typed(register, p.capability, jsonOut[Capability])},
-		{Method: "POST", Pattern: "/v1/pendant-journal", Policy: journalPolicy(apix.EffectMutation, MaxEnvelope+1), Handle: p.upload},
 	}}
 }
 
