@@ -90,8 +90,8 @@ abstract class ActivationCapture {
   /// the phone has its own recogniser, its words ahead of them.
   ValueListenable<String> get liveText;
 
-  /// The server's words alone since [start]. They decide whether the dictation can be finished and
-  /// what its transcript is; the phone's words in [liveText] are display only.
+  /// The server's words alone since [start]. They decide what the transcript is and whether a voice
+  /// sample can be finished; with no sample to learn, [liveText] decides that.
   ValueListenable<String> get heardText;
 
   /// How loud the audio coming in is, 0–1, updated live: Omi visibly hears the person before any
