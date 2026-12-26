@@ -7,6 +7,7 @@ Remaining is_locked rows are the durable checkpoint after any partial failure.
 import logging
 from datetime import datetime, timezone
 from uuid import uuid4
+from typing import Callable
 
 from utils.locked_content_flags import reset_recovery_enabled
 from utils.other.request_deadline import RequestDeadlineExceeded, request_deadline_remaining_seconds
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 PAGE_SIZE = 100
 LEASE_SECONDS = 300
 RETRY_SECONDS = 60
+_cap_audio_recovery: Callable[[str], None] | None = None
 
 
 def _request_deadline_timeout_kwargs() -> dict[str, float]:
@@ -24,6 +26,12 @@ def _request_deadline_timeout_kwargs() -> dict[str, float]:
     if remaining <= 0.0:
         raise RequestDeadlineExceeded('request budget expired during locked-content recovery')
     return {'timeout': remaining}
+
+
+def register_cap_audio_recovery(callback: Callable[[str], None]) -> None:
+    """The API sync owner supplies STT recovery; lean auth consumers do not."""
+    global _cap_audio_recovery
+    _cap_audio_recovery = callback
 
 
 def _memory_page_drained(count: int, page_size: int) -> bool:
