@@ -6,7 +6,7 @@ import hashlib
 import logging
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import wraps
 from typing import (
@@ -59,8 +59,10 @@ from database.memory_apply_store import EvidenceIdentityConflict, privacy_deleti
 from database.memory_ledger import purge_source_replacement_receipts_for_memories
 from database.legal_holds import (
     DestructiveGateTakeover,
+    assert_account_deletion_permitted,
     assert_destructive_gate_still_ours,
     assert_no_destructive_operation_transaction,
+    current_destructive_operation_token,
     DestructiveOperationInProgress,
     LegalHoldAuthorityUnavailable,
     destructive_operation_gate,
@@ -114,6 +116,7 @@ from utils.memory.canonical_memory_adapter import (
     delete_all_canonical_memories,
     delete_canonical_memory,
     delete_canonical_memories_batch,
+    invalidate_kg_for_memory_retraction,
     memory_item_to_memorydb,
     purge_canonical_memory_projections,
     defer_conversation_privacy_finalization,
@@ -198,6 +201,12 @@ _EXPLICIT_DELETION_ACTIVE: ContextVar[bool] = ContextVar("memory_service_explici
 def _revalidate_explicit_deletion(uid: str, *, db_client: Any) -> None:
     if _EXPLICIT_DELETION_ACTIVE.get():
         assert_destructive_gate_still_ours(uid, "explicit_memory_deletion", firestore_client=db_client)
+
+
+def _revalidate_detach(uid: str, *, db_client: Any) -> None:
+    """Refuse the next erase step once the gate is lost or a legal hold has landed."""
+    _revalidate_explicit_deletion(uid, db_client=db_client)
+    assert_account_deletion_permitted(uid, firestore_client=db_client)
 
 
 def _legal_hold_gated_deletion(method: Callable[..., Any]) -> Callable[..., Any]:
@@ -4151,6 +4160,8 @@ class MemoryService:
                 "promotion": {
                     "historical_materialization": True,
                     "lifecycle": "grandfathered_long_term",
+                    # Extraction and an edit look alike in the new row without this.
+                    "person_edited": record.memory.edited or record.memory.manually_added,
                 },
                 "manually_added": bool(payload.get("manually_added")),
                 "user_asserted": bool(payload.get("manually_added")),
@@ -4608,6 +4619,44 @@ class MemoryService:
         )
         self._invalidate_prompt_cache(uid)
 
+    def _keep_person_history(
+        self, uid: str, conversation_id: str, records: List[HistoricalMemoryRecord]
+    ) -> List[HistoricalMemoryRecord]:
+        """Detach old-storage rows the person wrote or edited from a conversation being deleted."""
+        current: List[HistoricalMemoryRecord] = []
+        for record in records:
+            memory = record.memory
+            if (
+                not (memory.edited or memory.manually_added)
+                or memory.user_review is False
+                or not memory_source_index.names(record, conversation_id)
+                # Once the new storage knows the id, this row is only a leftover copy.
+                or self._canonical_status(uid, memory.id) is not None
+            ):
+                current.append(record)
+                continue
+            gated = _EXPLICIT_DELETION_ACTIVE.get()
+            gate_token = current_destructive_operation_token(uid, kind="explicit_memory_deletion") if gated else None
+            _revalidate_detach(uid, db_client=self.db_client)
+            purge_stale_review_conflicts_for_memories(
+                uid,
+                [memory.id],
+                revalidate_gate=gated,
+                reason="person_memory_kept",
+                db_client=self.db_client,
+                include_legacy_commits=True,
+            )
+            _revalidate_detach(uid, db_client=self.db_client)
+            invalidate_kg_for_memory_retraction(uid, [memory.id], db_client=self.db_client)
+            memories_db.detach_conversation(
+                uid, memory.id, conversation_id, gate_token=gate_token, firestore_client=self.db_client
+            )
+            evidence = [entry for entry in memory.evidence if entry.source_id != conversation_id]
+            current.append(
+                replace(record, memory=memory.model_copy(update={"conversation_id": None, "evidence": evidence}))
+            )
+        return current
+
     @_legal_hold_gated_deletion
     def retract_conversation_memories(
         self,
@@ -4646,12 +4695,20 @@ class MemoryService:
         historical_ids = memory_source_index.retraction_historical_ids(
             uid,
             conversation_id,
-            scan=lambda: self.history.all_live(uid),
+            scan=lambda: self._keep_person_history(uid, conversation_id, self.history.all_live(uid)),
             fresh_pages=memories_db.historical_scan_memo_suspended,
             firestore_client=self.db_client,
         )
+        # The old copy of a new-storage row that stays is erased, but must not suppress that row.
+        old_copies = {
+            memory_id
+            for memory_id in historical_ids
+            if read_canonical_memory_item(uid, memory_id, db_client=self.db_client) is not None
+        }
         retracted_ids = list(dict.fromkeys(list(result.get("retracted_memory_ids") or []) if result else []))
-        all_ids = list(dict.fromkeys(retracted_ids + historical_ids))
+        all_ids = list(
+            dict.fromkeys(retracted_ids + [memory_id for memory_id in historical_ids if memory_id not in old_copies])
+        )
         if coalesce:
             all_ids = list(dict.fromkeys(all_ids + deferred_ids))
         if all_ids:
