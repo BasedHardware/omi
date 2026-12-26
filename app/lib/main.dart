@@ -409,6 +409,7 @@ Future _init() async {
     SharedPreferencesUtil().onboardingCompleted = true;
   }
 
+  final waiting = Stopwatch()..start();
   bool isAuth = await PhysicalQualification.startupStage(
     'resolve_auth',
     () => resolveStartupAuth(() => AuthService.instance.getIdToken()),
@@ -432,7 +433,9 @@ Future _init() async {
     if (bootstrapUser != null && !bootstrapUser.isAnonymous) {
       await PhysicalQualification.startupStage(
         'bind_owner',
-        () => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid),
+        // Nothing is on screen yet, so a slow answer must not hold the start.
+        () => AccountCutoverRuntime.instance
+            .bindAuthenticatedOwner(bootstrapUser.uid, waitAtMost: startupTimeLeft(waiting)),
       );
     }
   }
@@ -501,9 +504,7 @@ Future<void> _startOnce({required bool forceFull}) async {
       if (BootRecovery.safeModeActive) {
         await BootJournal.instance.record('safe_boot', 'begin');
         await BootJournal.instance.record('full_startup', 'paused');
-        try {
-          AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': recovery.failingStage});
-        } catch (_) {}
+        await recovery.recoveryEntered(recovery.failingStage);
         await BootJournal.instance.record('safe_boot', 'completed');
         await BootJournal.instance.record('boot', 'completed');
         runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
@@ -514,6 +515,9 @@ Future<void> _startOnce({required bool forceFull}) async {
     if (!PhysicalQualification.enabled) {
       await recovery!.fullBootSucceeded();
       await BootJournal.instance.record('boot', 'completed');
+      await recovery.reportRecovery(
+        (stage) => AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': stage}),
+      );
     }
   } catch (error, stack) {
     if (!PhysicalQualification.enabled) await BootJournal.instance.record('boot', 'interrupted');
@@ -541,9 +545,7 @@ Future<void> _startOnce({required bool forceFull}) async {
           BootRecovery.safeModeActive = true;
           await BootJournal.instance.record('safe_boot', 'begin');
           await BootJournal.instance.record('full_startup', 'paused');
-          try {
-            AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': stage});
-          } catch (_) {}
+          await recovery.recoveryEntered(stage);
           await BootJournal.instance.record('safe_boot', 'completed');
           await BootJournal.instance.record('boot', 'completed');
           runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
@@ -611,6 +613,12 @@ final _preparedUpdates = PatchUpdates.prepare(
   },
   onError: (error) => Logger.warning('Patch check failed: ${error.runtimeType}'),
 );
+
+/// The account check when the app comes back on screen. It replaces one that is still running, so it needs the same
+/// limit: without it, coming back during a slow start keeps Home closed until the request gives up.
+@visibleForTesting
+Future<void> checkAccountOnReturn(String? uid) =>
+    AccountCutoverRuntime.instance.bindAuthenticatedOwner(uid, waitAtMost: startupAuthTimeout);
 
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
@@ -724,7 +732,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     // legacy/allow projection cannot admit one offline upload.
     final resumeUser = FirebaseAuth.instance.currentUser;
     final resumeOwner = (resumeUser != null && !resumeUser.isAnonymous) ? resumeUser.uid : null;
-    await AccountCutoverRuntime.instance.bindAuthenticatedOwner(resumeOwner);
+    await checkAccountOnReturn(resumeOwner);
     SyncReconciler.instance.onForeground();
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }

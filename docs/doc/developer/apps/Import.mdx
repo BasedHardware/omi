@@ -391,6 +391,7 @@ All endpoints return consistent error codes:
 | 404 | Not Found | App not found |
 | 422 | Unprocessable Entity | Valid format but invalid content (e.g., empty text and memories) |
 | 429 | Too Many Requests | Rate limit exceeded - implement exponential backoff |
+| 503 | Service Unavailable | Temporary failure - retry after a short delay |
 
 <Tip>
 Implement exponential backoff when you receive a 429 error. Start with a 1-second delay and double it on each retry.

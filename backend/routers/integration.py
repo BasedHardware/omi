@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 import database.apps as apps_db
 import database.conversations as conversations_db
 import utils.apps as apps_utils
+from utils.app_account_access import require_account_open_to_apps
 from utils.apps import verify_api_key
 import database.redis_db as redis_db
 from database._client import db as firestore_db
@@ -122,6 +123,7 @@ async def create_conversation_via_integration(
     enabled_plugins = await run_blocking(db_executor, redis_db.get_enabled_apps, uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    await run_blocking(db_executor, require_account_open_to_apps, uid)
 
     # Check if the app has the capability external_integration > action > create_conversation
     if not apps_utils.app_can_create_conversation(app):
@@ -198,6 +200,7 @@ def create_memories_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability external_integration > action > create_memories / create_facts
     if not apps_utils.app_can_create_memories(app):
@@ -259,6 +262,7 @@ def get_memories_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read memories
     if not apps_utils.app_can_read_memories(app):
@@ -335,6 +339,7 @@ def get_conversations_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read conversations
     if not apps_utils.app_can_read_conversations(app):
@@ -459,6 +464,7 @@ def search_conversations_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read conversations
     if not apps_utils.app_can_read_conversations(app):
@@ -583,6 +589,7 @@ def send_notification_via_integration(
     user_enabled = set(get_enabled_apps(uid))
     if app_id not in user_enabled:
         raise HTTPException(status_code=403, detail='User does not have this app installed')
+    require_account_open_to_apps(uid, 'User does not have this app installed')
 
     outcome = dispatch_notification(
         NotificationIntent.app_integration(
@@ -662,6 +669,7 @@ def get_tasks_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     if not apps_utils.app_can_read_tasks(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read tasks")
