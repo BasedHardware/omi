@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "ไม่สามารถเปิดการตั้งค่าการชำระเงินได้ กรุณาลองอีกครั้ง",
     "managePaymentMethod": "จัดการวิธีการชำระเงิน",
     "cancelSubscription": "ยกเลิกการสมัครสมาชิก",
+    "appSubscriptions": "การสมัครใช้งานแอป",
+    "couldNotLoadAppSubscriptions": "ไม่สามารถโหลดการสมัครใช้งานแอปได้",
     "endsOnDate": "สิ้นสุดวันที่ {date}",
     "active": "ใช้งานอยู่",
     "freePlan": "แพ็คเกจฟรี",

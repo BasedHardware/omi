@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "결제 설정을 열 수 없습니다. 다시 시도해 주세요.",
     "managePaymentMethod": "결제 수단 관리",
     "cancelSubscription": "구독 취소",
+    "appSubscriptions": "앱 구독",
+    "couldNotLoadAppSubscriptions": "앱 구독을 불러오지 못했습니다.",
     "endsOnDate": "{date}에 종료",
     "active": "활성",
     "freePlan": "무료 플랜",

@@ -4500,6 +4500,12 @@ class AppLocalizationsMk extends AppLocalizations {
   String get cancelSubscription => 'Откажи претплата';
 
   @override
+  String get appSubscriptions => 'Претплати на апликации';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Претплатите на апликации не можеа да се вчитаат.';
+
+  @override
   String endsOnDate(String date) {
     return 'Завршува на $date';
   }

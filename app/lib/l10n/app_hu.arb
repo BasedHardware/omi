@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Nem sikerült megnyitni a fizetési beállításokat. Kérjük, próbálja újra.",
     "managePaymentMethod": "Fizetési mód kezelése",
     "cancelSubscription": "Előfizetés lemondása",
+    "appSubscriptions": "Alkalmazás-előfizetések",
+    "couldNotLoadAppSubscriptions": "Nem sikerült betölteni az alkalmazás-előfizetéseket.",
     "endsOnDate": "Lejár: {date}",
     "active": "Aktív",
     "freePlan": "Ingyenes csomag",

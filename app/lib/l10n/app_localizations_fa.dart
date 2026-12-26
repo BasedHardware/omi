@@ -4481,6 +4481,12 @@ class AppLocalizationsFa extends AppLocalizations {
   String get cancelSubscription => 'لغو اشتراک';
 
   @override
+  String get appSubscriptions => 'اشتراک‌های برنامه';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'بارگیری اشتراک‌های برنامه ممکن نشد.';
+
+  @override
   String endsOnDate(String date) {
     return 'پایان می‌یابد در $date';
   }

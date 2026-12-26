@@ -5120,6 +5120,8 @@
     "@cancelSubscription": {
         "description": "Button text to cancel a subscription"
     },
+    "appSubscriptions": "ಆ್ಯಪ್ ಚಂದಾದಾರಿಕೆಗಳು",
+    "couldNotLoadAppSubscriptions": "ಆ್ಯಪ್ ಚಂದಾದಾರಿಕೆಗಳನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ.",
     "endsOnDate": "{date} ಮೇಲೆ ಕೊನೆಗೊಳ್ಳುತ್ತದೆ",
     "@endsOnDate": {
         "description": "Shows end date",

@@ -4505,6 +4505,12 @@ class AppLocalizationsHu extends AppLocalizations {
   String get cancelSubscription => 'Előfizetés lemondása';
 
   @override
+  String get appSubscriptions => 'Alkalmazás-előfizetések';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Nem sikerült betölteni az alkalmazás-előfizetéseket.';
+
+  @override
   String endsOnDate(String date) {
     return 'Lejár: $date';
   }
