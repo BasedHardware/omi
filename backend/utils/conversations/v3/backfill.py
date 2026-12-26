@@ -25,6 +25,7 @@ from database import conversations_v3_leases as leases
 from database import conversations_v3_rederive as rederive_store
 from utils.cloud_tasks import enqueue_named_task
 from utils.conversations.v3 import Conflict, outline, planner, policy, service, visibility
+from utils.conversations.v3.deleted_copies import TERM_CUT
 from utils.conversations.v3.triggers import task_base
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS
 from utils.executors import db_executor, run_blocking
@@ -532,7 +533,7 @@ def undo_groups(docs):
             donors.add(doc['id'])
             prior = {s.get('conversation_id') for s in (doc.get('v3_backfill_prior') or {}).get('deleted_spans') or []}
             claimed = {c.get('conversation_id') for c in doc.get('claims') or []} - {None}
-            deleted = {s.get('conversation_id') for s in doc.get('deleted_spans') or []} - prior
+            deleted = {s.get('conversation_id') for s in doc.get('deleted_spans') or []} - prior - {TERM_CUT}
             deleted |= set(doc.get('v3_backfill_deleted_copies') or [])
             rows |= claimed
             for cid in (claimed | deleted) - {None}:

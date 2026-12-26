@@ -125,14 +125,15 @@ const oneDay = 24 * time.Hour
 
 const oldestCopy = `SELECT COALESCE(max(extract(epoch FROM clock_timestamp())-object_generation/1000000.0)/86400,-1) FROM hidden_speech`
 
-// hidden_until counts from the last deletion behind the words, and has a least wait that counts from the hiding.
+// hidden_until counts from the last deletion behind the words, and has a least wait that counts from the hiding. Either
+// way the words are gone 30 days after they were hidden, with days to spare.
 func TestHowLongHiddenWordsCanBeBroughtBack(t *testing.T) {
 	for name, tc := range map[string]struct {
 		deleted any
 		want    float64
 	}{
-		"just deleted":             {time.Now(), 30},
-		"deleted ten days ago":     {time.Now().Add(-10 * oneDay), 20},
+		"just deleted":             {time.Now(), 26},
+		"deleted ten days ago":     {time.Now().Add(-10 * oneDay), 16},
 		"deleted sixteen days ago": {time.Now().Add(-16 * oneDay), 14},
 		"deleted a year ago":       {time.Now().Add(-365 * oneDay), 14},
 	} {
@@ -152,47 +153,35 @@ func TestHowLongHiddenWordsCanBeBroughtBack(t *testing.T) {
 	}
 }
 
-// However short the bucket's rule is, the sound of hidden words is there for the whole wait
-// and no longer. Sound that nobody hid keeps its own age.
+// However short the bucket's rule is, the sound of hidden words is there as long as the words, also when something
+// puts off the end of their term. Sound that nobody hid keeps its own age.
 func TestTheSoundOfHiddenWordsOutlivesTheBucketsRule(t *testing.T) {
 	for name, tc := range map[string]struct {
 		until int64
 		want  []string
-	}{"wholly hidden": {140, []string{"A400. B400."}}, "partly hidden": {100, []string{"A400. B400.", "B100."}}} {
+	}{"wholly hidden": {140, []string{"A100. B100.", "A400. B400."}}, "partly hidden": {100, []string{"A100.", "A400. B400.", "B100."}}} {
 		t.Run(name, func(t *testing.T) {
 			f := openPhoneFixture(t)
 			f.erase(90, tc.until)
 			f.send("", 100, 400)
 			f.publish()
-			f.exec("UPDATE hidden_speech SET hidden_until=clock_timestamp()+interval '30 days'")
+			f.exec("UPDATE hidden_speech SET hidden_until=clock_timestamp()+interval '60 days'")
 			copies := f.bucket()
 			if len(copies.made) != 1 {
 				t.Fatalf("copies of %d pieces", len(copies.made))
 			}
-			for day := range 29 {
+			for day := range 45 {
 				f.keep()
 				if age := f.one(oldestCopy); age < 0 || age >= 3.1 {
 					t.Fatalf("day %d: the copy is %v days old", day, age)
 				}
 				f.after(oneDay + 10*time.Minute) // The worker looks every ten minutes.
 			}
-			f.after(oneDay)
-			kept := len(copies.renewed)
-			for range 7 {
-				f.keep()
-				f.after(oneDay + 10*time.Minute)
+			if len(copies.renewed) == 0 || len(copies.made) != 1 {
+				t.Fatalf("%d copies made, renewed %d times", len(copies.made), len(copies.renewed))
 			}
-			if age := f.one(oldestCopy); kept == 0 || len(copies.renewed) != kept || age < 7 {
-				t.Fatalf("the wait is over after %d copies: %d more, and the last is %v days old", kept, len(copies.renewed)-kept, age)
-			}
-			if f.nextLook() != -1 {
-				t.Fatal("the worker still looks at a copy whose wait is over")
-			}
-			// The words are not brought back any more, and nothing here erases them.
 			f.allow()
-			if got := f.show(80, 150); got != 0 || f.hidden() != 1 {
-				t.Fatalf("%d shown, %v hidden", got, f.hidden())
-			}
+			f.show(80, 150)
 			f.publish()
 			f.wantTexts(tc.want...)
 		})
@@ -294,8 +283,8 @@ func TestHiddenWordsGoOnlyWithTheAccount(t *testing.T) {
 	}
 }
 
-// An owner with E2EE or cloud sync off has no sound in the bucket, and their words wait without it. A legal hold keeps
-// both.
+// An owner who refuses storage has no sound in the bucket, and their words wait without it. A legal hold keeps both.
+// How long they wait then is in TestNoSettingEndsTheTermEarly.
 func TestRefusedStorageRemovesTheSoundOfHiddenWords(t *testing.T) {
 	for name, purge := range map[string]bool{"an account that waits for its deletion": false, "E2EE": true, "cloud sync off": true} {
 		t.Run(name, func(t *testing.T) {

@@ -937,15 +937,18 @@ Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every five minutes with 
 attempt deadline. Client setup has 15 s, stale owners 240 s, owed summaries 90 s, audio
 purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This leaves
 45 s for request overhead. A phase timeout stops further dispatch from that phase.
+The end of hidden speech runs after memory, in what the phases before it left of
+their 525 s. It begins no recording in the last 30 s of these: the rest waits.
 An in-flight executor call can still finish under its own RPC deadline.
 
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 
-- `finished` counts a phase that returned. `deferred` also increments when stale work
-  reaches 210 s and saves a cursor. The next run resumes after that row, including
-  timestamp ties. A completed scan clears the cursor. If the cursor expires after an
-  hour or Redis cannot read it, discovery starts at the head. Check Redis and queue
-  latency if deferrals persist alongside increasing pending age.
+- `finished` counts a phase that returned. `deferred` also increments when hidden speech
+  is left for the next run, and when stale work reaches 210 s and saves a cursor.
+  The next run resumes after that row, including timestamp ties. A completed scan
+  clears the cursor. If the cursor expires after an hour or Redis cannot read it,
+  discovery starts at the head. Check Redis and queue latency if deferrals persist
+  alongside increasing pending age.
 - `failed` counts a failed wake, unreadable row, scan, cursor write or phase timeout.
   `stopped` records three consecutive failed wakes. Later phases still run and
   `SweepIncomplete` produces HTTP 500. A clean deferral alone allows HTTP 200.

@@ -11,12 +11,12 @@ import (
 
 // PendingAges separates deletion requests from what a refusal leaves to clean up.
 type PendingAges struct {
-	Account, Conversation, Staging, Text, Hidden time.Duration
+	Account, Conversation, Staging, Text, Hidden, HiddenTerm time.Duration
 }
 
 // Oldest is the age behind the existing alert gauge.
 func (a PendingAges) Oldest() time.Duration {
-	return max(a.Account, a.Conversation, a.Staging, a.Text, a.Hidden)
+	return max(a.Account, a.Conversation, a.Staging, a.Text, a.Hidden, a.HiddenTerm)
 }
 
 // OldestPendingAge reports the age of the oldest unfinished purge of any kind.
@@ -50,6 +50,8 @@ func AgesOf(backlog []Waiting) PendingAges {
 			ages.Text = max(ages.Text, group.Oldest)
 		case "hidden":
 			ages.Hidden = max(ages.Hidden, group.Oldest)
+		case "hidden_term":
+			ages.HiddenTerm = max(ages.HiddenTerm, group.Oldest)
 		}
 	}
 	return ages
@@ -84,12 +86,19 @@ func backlogSQL(hiddenSound, hiddenWords string) string {
 }
 
 const (
+	// Every term is over 26 days after its words were hidden (sessionstore), and 30 days are promised. Words that are
+	// still here a day later are late, with three days left.
+	hiddenTermLate     = "27 days"
 	hiddenSoundBacklog = `UNION ALL
 		SELECT h.sound_wait_reason,p.revision FROM hidden_speech h JOIN session_owner_privacy p USING (uid) WHERE ` + refusedSound
 	hiddenWordsBacklog = `UNION ALL
 	SELECT 'hidden',COALESCE(erase_wait_reason,'pending'),count(*),
 		GREATEST(0,extract(epoch FROM statement_timestamp()-min(erase_asked_at)))::float8
-		FROM hidden_speech WHERE erase_asked_at IS NOT NULL GROUP BY 2`
+		FROM hidden_speech WHERE erase_asked_at IS NOT NULL GROUP BY 2
+	UNION ALL
+	SELECT 'hidden_term',COALESCE(erase_wait_reason,'pending'),count(*),
+		GREATEST(0,extract(epoch FROM statement_timestamp()-min(hidden_at)-interval '` + hiddenTermLate + `'))::float8
+		FROM hidden_speech WHERE erase_asked_at IS NULL AND hidden_at<=statement_timestamp()-interval '` + hiddenTermLate + `' GROUP BY 2`
 )
 
 // Backlog groups unfinished cleanup by kind and reason, without any identity. Upload parts count

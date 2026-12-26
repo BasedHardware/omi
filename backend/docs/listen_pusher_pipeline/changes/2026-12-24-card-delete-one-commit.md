@@ -21,9 +21,10 @@ the end of a legal hold, cut nothing until its erasure ran. In between, the reco
   Its runner fails and returns every ten minutes until the cut fits, and the card's row stays until then. A delete
   that has no runner (without cascade, or from the developer API) still answers 500 with the mark kept.
 
-Only the vendor send check may read `send_blocked_spans`, and sync custody refuses to move claims or redirect a
-recording that has one, as it does for `deleted_spans`. Python sends already refuse a claim whose conversation
-has a delete mark. User exports leave the field out.
+The vendor send check reads `send_blocked_spans`, and so does Go's rule for [late
+sound](../sync-and-recovery.md#late-sound-of-a-deleted-conversation), as a cut. Sync custody refuses to move claims or
+redirect a recording that has one, as it does for `deleted_spans`. Python sends already refuse a claim whose
+conversation has a delete mark. User exports leave the field out.
 
 A delete that keeps losing to other writers stops after about 5 seconds, writes nothing and answers
 409 `account_gate_busy`, which released apps retry. `omi_conversation_delete_commits_total{path,outcome}` and

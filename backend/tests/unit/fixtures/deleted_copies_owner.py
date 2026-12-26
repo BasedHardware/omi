@@ -5,6 +5,7 @@ import operator
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from itertools import islice
+from types import SimpleNamespace
 
 import pytest
 
@@ -69,22 +70,23 @@ def card(begin, end):
 
 
 class Query:
-    """The queries of the loader over the strict fixture, which has equality only."""
+    """The queries of the loader over the strict fixture, which has equality only. The path of a group is its name."""
 
     OPS = {'==': operator.eq, '>=': operator.ge, '<=': operator.le, '>': operator.gt, '<': operator.lt}
 
-    def __init__(self, database, path, filters=(), newest=None, page=None):
-        self.database, self.path, self.filters, self.newest, self.page = database, path, filters, newest, page
+    def __init__(self, database, path, filters=(), order=None, page=None):
+        self.database, self.path, self.filters, self.order, self.page = database, path, filters, order, page
 
     def where(self, *, filter):
-        return Query(self.database, self.path, (*self.filters, filter), self.newest, self.page)
+        return Query(self.database, self.path, (*self.filters, filter), self.order, self.page)
 
     def order_by(self, field, *, direction='ASCENDING'):
-        newest = field if direction == 'DESCENDING' else None
-        return Query(self.database, self.path, self.filters, newest, self.page)
+        newest, of_all_owners = direction == 'DESCENDING', isinstance(self.path, str)
+        order = (field, newest) if newest or of_all_owners else None
+        return Query(self.database, self.path, self.filters, order, self.page)
 
     def limit(self, page):
-        return Query(self.database, self.path, self.filters, self.newest, page)
+        return Query(self.database, self.path, self.filters, self.order, page)
 
     def select(self, *_args):
         return self
@@ -92,19 +94,22 @@ class Query:
     start_after = select
 
     def stream(self, **_kwargs):
-        return islice(self.found(), self.page if self.newest else None)
+        return islice(self.found(), self.page if self.order else None)
 
     def found(self):
         rows = sorted(self.database.rows.items())
-        if self.newest:
-            rows = sorted((r for r in rows if r[1].get(self.newest)), key=lambda r: r[1][self.newest], reverse=True)
+        if self.order:
+            field, newest = self.order
+            rows = sorted((r for r in rows if r[1].get(field)), key=lambda r: r[1][field], reverse=newest)
         for path, row in rows:
-            if path[:-1] == self.path and all(
+            if (path[-2] if isinstance(self.path, str) else path[:-1]) == self.path and all(
                 row.get(f.field_path) is not None and self.OPS[f.op_string](row[f.field_path], f.value)
                 for f in self.filters
             ):
                 snapshot = StrictFirestoreSnapshot(row)
                 snapshot.reference = StrictFirestoreDocument(self.database, path)
+                if isinstance(self.path, str):
+                    snapshot.reference = SimpleNamespace(path='/'.join(path))
                 yield snapshot
 
 
@@ -148,12 +153,14 @@ def owner(monkeypatch):
         return snapshot
 
     monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
-    monkeypatch.setattr(
-        StrictFirestoreDocument,
-        'update',
-        lambda self, fields: self._database.rows[self.path].update(fields),
-        raising=False,
-    )
+
+    def update(self, fields):
+        """As in Firestore, a write that changes nothing gives the document no new version."""
+        row = self._database.rows[self.path]
+        if any(key not in row or row[key] != value for key, value in fields.items()):
+            row.update(fields, _test_revision=row.get('_test_revision', 1) + 1)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'update', update, raising=False)
     delete(client, 0, 60)
     return client
 
@@ -219,7 +226,7 @@ async def cards_after(client, monkeypatch, held, passes=2, erased=False):
                     int((row['finished_at'] - START).total_seconds()),
                 ): row
                 for path, row in sorted(client.rows.items())
-                if path[2] == 'conversations' and row.get('v3_derived') and not row.get('deleted')
+                if path[-2] == 'conversations' and row.get('v3_derived') and not row.get('deleted')
             }
         )
     assert all(list(cards) == list(seen[0]) for cards in seen)

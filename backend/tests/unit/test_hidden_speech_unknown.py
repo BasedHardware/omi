@@ -1,0 +1,301 @@
+"""What is unknown about hidden speech neither erases it nor brings it back (conversations_v3_hidden_speech.py)."""
+
+import random
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from database import conversations_v3 as store, conversations_v3_hidden_speech as term, deleted_intervals
+from database.batch_go_privacy import StillInGo
+from tests.unit.fixtures.deleted_copies_owner import (  # noqa: F401 -- owner is a fixture
+    FIRST,
+    MARK,
+    OTHER,
+    at,
+    cards_after,
+    owner,
+    recording,
+    words,
+)
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+from tests.unit.test_hidden_speech_term import (  # noqa: F401 -- go and sweep are fixtures
+    DAY,
+    HOLD,
+    LIST_SENT,
+    go,
+    sweep,
+    until,
+)
+from utils.conversations.v3 import metrics
+
+ACCOUNT = ('users', 'u')
+SECOND = ('users', 'u', 'deleted_conversations', 'second')
+ACCOUNTS = {
+    'no settings': None,
+    'cloud sync on': {'private_cloud_sync_enabled': True},
+    'cloud sync off': {'private_cloud_sync_enabled': False},
+    'cloud sync unknown': {'private_cloud_sync_enabled': None},
+    'E2EE': {'data_protection_level': 'e2ee'},
+    'E2EE and cloud sync off': {'data_protection_level': 'e2ee', 'private_cloud_sync_enabled': False},
+    'protection changes': {'data_protection_level': 'e2ee', 'migration_status': {'target_level': 'enhanced'}},
+}
+
+
+def hidden(client):
+    return [(span['start'], span['end']) for span in client.rows[OTHER]['v3_hidden_spans']]
+
+
+def late(reason):
+    return metrics.HIDDEN_SPEECH_LATE.labels(reason)._value.get()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('account', ACCOUNTS.values(), ids=ACCOUNTS.keys())
+async def test_before_the_first_list_nothing_of_anybody_is_erased(owner, monkeypatch, sweep, account):  # noqa: F811
+    """The first list switches the erasure on. Until then no setting and no time does it."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58), words(60.5, 63)))
+    if account is not None:
+        owner.rows[ACCOUNT] = account
+    before, over = dict(owner.rows[OTHER]), until(owner)
+    assert await sweep(datetime.now(timezone.utc).replace(minute=0), None) == ([], 0)
+    for days in (0, 1, 40, 400):
+        assert await sweep(over + days * DAY, None) == (['no_list'], 0)
+        assert owner.rows[OTHER] == {**before, 'v3_hidden_until': over + (days + 1) * DAY}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('account', ACCOUNTS.values(), ids=ACCOUNTS.keys())
+async def test_no_setting_ends_the_term_early(owner, monkeypatch, sweep, account):  # noqa: F811
+    """One switch must not erase for good."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    if account is not None:
+        owner.rows[ACCOUNT] = account
+    before, over = dict(owner.rows[OTHER]), until(owner)
+    now = datetime.now(timezone.utc).replace(minute=0)
+    while now < over:
+        assert await sweep(now) == ([], 0) and owner.rows[OTHER] == before
+        now += DAY
+    assert await sweep(over) == (['erased'], 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'path,row,outcome',
+    [
+        (('legal_holds', 'u'), HOLD, 'legal_hold'),
+        (('account_deletions', 'u'), {'wipe_status': 'pending_deletion'}, 'owner_deleting'),
+        (('timed_erasure_keeps', 'u'), {'listed_at': at(0)}, 'listed'),
+    ],
+    ids=['legal hold', 'account deletion', 'list'],
+)
+async def test_what_begins_while_the_end_asks_go_stops_it(
+    owner, monkeypatch, sweep, go, path, row, outcome
+):  # noqa: F811
+    """Go is asked before the transaction of the cut, and that can take seconds."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    before, over = dict(owner.rows[OTHER]), until(owner)
+    go['still_in_go'] = lambda *_: owner.rows.update({path: row}) or StillInGo()
+    assert await sweep(over) == ([outcome], 0)
+    assert owner.rows[OTHER] == {**before, 'v3_hidden_until': over + DAY}
+    del owner.rows[path]
+    go['still_in_go'] = lambda *_: StillInGo()
+    assert await sweep(over + DAY) == (['erased'], 0)
+
+
+@pytest.mark.asyncio
+async def test_what_stops_the_end_is_read_in_the_transaction_of_the_cut(owner, monkeypatch, sweep):  # noqa: F811
+    """Firestore then repeats the cut when one of them changes before the commit."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    read, plain = set(), StrictFirestoreDocument.get
+
+    def get(self, *args, transaction=None, **kwargs):
+        if transaction is not None:
+            read.add(self.path)
+        return plain(self, *args, transaction=transaction, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
+    assert await sweep(until(owner)) == (['erased'], 0)
+    stops = {('legal_holds', 'u'), ('account_deletions', 'u'), ('timed_erasure_keeps', 'u'), LIST_SENT}
+    assert stops | {MARK, OTHER} <= read
+
+
+@pytest.mark.asyncio
+async def test_an_account_that_its_owner_kept_goes_on(owner, monkeypatch, sweep):  # noqa: F811
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    owner.rows['account_deletions', 'u'] = {'wipe_status': 'cancelled'}
+    assert await sweep(until(owner)) == (['erased'], 0)
+
+
+@pytest.mark.asyncio
+async def test_a_deletion_whose_mark_is_gone_is_neither_erased_nor_shown(owner, monkeypatch, sweep):  # noqa: F811
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    mark = owner.rows.pop(MARK)
+    before, over = dict(owner.rows[OTHER]), until(owner)
+    for days in range(3):
+        assert await sweep(over + days * DAY) == (['mark_gone'], 0)
+        assert owner.rows[OTHER] == {**before, 'v3_hidden_until': over + (days + 1) * DAY}
+        assert not await cards_after(owner, monkeypatch, owner.rows[OTHER]), 'a pass shows it'
+        assert hidden(owner) == [(at(2), at(58))] and until(owner) == over
+    owner.rows[MARK] = {**mark, 'late_sound_shown_at': at(4000)}
+    assert await sweep(over + 3 * DAY) == (['pass_owed'], 0)
+    assert list(await cards_after(owner, monkeypatch, owner.rows[OTHER])) == [(2, 58)]
+
+
+@pytest.mark.asyncio
+async def test_a_span_that_names_no_deletion_is_not_erased(owner, monkeypatch, sweep):  # noqa: F811
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    owner.rows[OTHER]['v3_hidden_spans'][0]['deleted_by'] = []
+    assert await sweep(until(owner)) == (['mark_gone'], 0)
+
+
+OVERLAPS = {
+    'two speakers at the end': [(2, 40), (50, 76), (66, 72)],
+    'two speakers at the start': [(-14, 12), (-12, -8), (20, 58)],
+    'a line without length at the end': [(2, 40), (50, 78), (64.9995, 64.9995), (65.0005, 72)],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lines', OVERLAPS.values(), ids=OVERLAPS.keys())
+async def test_a_part_of_a_hidden_line_after_the_deleted_time_goes_with_its_line(
+    owner, monkeypatch, sweep, lines
+):  # noqa: F811
+    """A line that stays parts it, and one of the parts has no deleted time."""
+    begin = min(low for low, _ in lines)
+    said = [words(low - begin, high - begin) for low, high in lines]
+    await cards_after(owner, monkeypatch, recording(*said, started_at=at(begin)))
+    spans = owner.rows[OTHER]['v3_hidden_spans']
+    assert len(spans) > 1 and all(span['deleted_by'] == ['gone'] for span in spans)
+    assert await sweep(until(owner)) == (['cut'], 0)
+
+
+@pytest.mark.asyncio
+async def test_such_a_part_has_only_the_deletion_of_its_own_line(owner, monkeypatch):  # noqa: F811
+    """One line that touches it was hidden by another deletion for longer, and one for less."""
+    now, third = datetime.now(timezone.utc), (*SECOND[:-1], 'third')
+    times = {MARK: (40, 60, 1), SECOND: (0, 10, 0), third: (100, 110, 2)}
+    for path, (begin, end, days) in times.items():
+        ends = {'started_at': at(begin), 'finished_at': at(end), 'deleted_at': now - days * DAY}
+        owner.rows[path] = {**owner.rows[MARK], **ends}
+    owner.rows[FIRST]['deleted_spans'] = [
+        {'conversation_id': path[-1], 'start': at(begin), 'end': at(end)} for path, (begin, end, _) in times.items()
+    ]
+    lines = words(0, 128), words(90, 132), words(131, 200)
+    await cards_after(owner, monkeypatch, recording(*lines, started_at=at(-60)))
+    longer, own, less = owner.rows[OTHER]['v3_hidden_spans']
+    assert own == {'start': at(68.001), 'end': at(72), 'deleted_by': ['gone'], 'until': now + 25 * DAY}
+    assert longer['until'] == now + 26 * DAY and less['until'] == now + 24 * DAY, 'a second pass changes none'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('seed', range(8))
+async def test_every_hidden_part_names_its_deletion(owner, monkeypatch, seed):  # noqa: F811
+    """Whatever the lines are: a part without a name would never be erased."""
+    dice, parts = random.Random(seed), 0
+    for _ in range(5):
+        lines = [(low, low + dice.choice([0, 0.001, 1, 6, 25])) for low in (dice.uniform(0, 90) for _ in range(6))]
+        await cards_after(owner, monkeypatch, recording(*(words(low, high) for low, high in sorted(lines))))
+        spans = owner.rows[OTHER].get('v3_hidden_spans') or []
+        assert all(span['deleted_by'] == ['gone'] for span in spans), lines
+        parts += len(spans)
+    assert parts >= 5
+
+
+@pytest.mark.asyncio
+async def test_a_claim_without_its_time_stops_the_end(owner, monkeypatch, sweep):  # noqa: F811
+    """Nobody can tell what a conversation shows of it."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    owner.rows[OTHER]['claims'] = [{'conversation_id': 'card'}]
+    before, over = dict(owner.rows[OTHER]), until(owner)
+    assert await sweep(over) == ([], 1)
+    assert owner.rows[OTHER] == {**before, 'v3_hidden_until': over + DAY}
+
+
+NOT_COMPARED = {
+    'many conversations near it': lambda client, monkeypatch: monkeypatch.setattr(deleted_intervals, 'ROW_PAGE', 1),
+    'the deleted recording is gone': lambda client, _: client.rows.pop(FIRST),
+    'an untrusted clock': lambda client, _: client.rows[OTHER].update(capture_time_trust='untrusted'),
+    'no device': lambda client, _: client.rows[OTHER].update(client_device_id=None),
+    'a legal hold at the deletion': lambda client, _: client.rows[MARK].update(legal_hold_deferred=True),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('change', NOT_COMPARED.values(), ids=NOT_COMPARED.keys())
+async def test_a_pass_that_cannot_compare_the_recording_brings_nothing_back(owner, monkeypatch, change):  # noqa: F811
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    over = until(owner)
+    change(owner, monkeypatch)
+    assert not await cards_after(owner, monkeypatch, owner.rows[OTHER])
+    assert hidden(owner) == [(at(2), at(58))] and until(owner) == over
+    owner.rows[MARK]['late_sound_shown_at'] = at(4000)
+    assert list(await cards_after(owner, monkeypatch, owner.rows[OTHER])) == [(2, 58)], 'only the operator does'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('compared', [True, False], ids=['compared again', 'cannot be compared'])
+@pytest.mark.parametrize(
+    'opened,shown,left', [(MARK, (2, 28), (40, 58)), (SECOND, (40, 58), (2, 28))], ids=['the first', 'the second']
+)
+async def test_opening_one_of_two_deletions_shows_only_its_part(
+    owner, monkeypatch, opened, shown, left, compared
+):  # noqa: F811
+    """One stored span is of both."""
+    owner.rows[MARK]['finished_at'] = at(30)
+    owner.rows[SECOND] = {**owner.rows[MARK], 'created_at': at(30), 'started_at': at(30), 'finished_at': at(60)}
+    owner.rows[FIRST]['deleted_spans'] = [
+        {'conversation_id': 'gone', 'start': at(0), 'end': at(30)},
+        {'conversation_id': 'second', 'start': at(30), 'end': at(60)},
+    ]
+    assert not await cards_after(owner, monkeypatch, recording(words(2, 20), words(20.5, 28), words(40, 58)))
+    (span,) = owner.rows[OTHER]['v3_hidden_spans']
+    assert span['deleted_by'] == ['gone', 'second']
+    owner.rows[opened]['late_sound_shown_at'] = at(4000)
+    if not compared:
+        del owner.rows[FIRST]
+    assert list(await cards_after(owner, monkeypatch, owner.rows[OTHER])) == [shown]
+    assert hidden(owner) == [(at(left[0]), at(left[1]))]
+
+
+@pytest.mark.asyncio
+async def test_what_is_a_day_late_is_counted_by_its_reason(owner, monkeypatch, sweep):  # noqa: F811
+    """An alert reads this while three days are left."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    over = until(owner)
+    before = {reason: late(reason) for reason in ('no_list', 'failed', 'not_looked_at')}
+    assert await sweep(over + timedelta(minutes=4), None) == (['no_list'], 0) and late('no_list') == before['no_list']
+    assert await sweep(over + DAY + timedelta(minutes=9), None) == (['no_list'], 0)
+    assert late('no_list') == before['no_list'] + 1
+
+    def broken(*_):
+        raise RuntimeError('synthetic')
+
+    working = term.batch_go_privacy.still_in_go
+    monkeypatch.setattr(term.batch_go_privacy, 'still_in_go', broken)
+    assert await sweep(over + 2 * DAY + timedelta(minutes=14)) == ([], 1) and late('failed') == before['failed'] + 1
+    monkeypatch.setattr(term.batch_go_privacy, 'still_in_go', working)
+    assert late('not_looked_at') == before['not_looked_at']
+    assert await sweep(over + 5 * DAY) == (['erased'], 0), 'no look for two days'
+    assert late('not_looked_at') == before['not_looked_at'] + 1
+    assert store._audio_purge_due(owner.rows[OTHER])
+
+
+@pytest.mark.asyncio
+async def test_a_recording_that_the_sweep_never_reaches_is_late(owner, monkeypatch, sweep):  # noqa: F811
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    over, before = until(owner), late('not_looked_at')
+    row = dict(owner.rows[OTHER])
+    term.not_reached(owner, 'u', OTHER[-1], over + timedelta(hours=23))
+    assert late('not_looked_at') == before
+    term.not_reached(owner, 'u', OTHER[-1], over + timedelta(hours=25))
+    assert late('not_looked_at') == before + 1 and owner.rows[OTHER] == row, 'it keeps its place'
+
+
+@pytest.mark.asyncio
+async def test_nobody_is_asked_about_words_that_stay_anyway(owner, monkeypatch, sweep, go):  # noqa: F811
+    """Without a list each such recording would ask Go and Batch every day."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    asked = []
+    go['still_in_go'] = lambda *question: asked.append(question) or StillInGo()
+    assert await sweep(until(owner), None) == (['no_list'], 0) and not asked
+    assert await sweep(until(owner)) == (['erased'], 0) and asked

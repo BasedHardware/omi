@@ -1,0 +1,72 @@
+{
+  "client_device_id": "ios_01234567",
+  "client_platform": null,
+  "clock": "device",
+  "content_word_units": 0,
+  "created_at": {
+    "at": 100
+  },
+  "data_protection_level": "standard",
+  "deferred": false,
+  "deleted": false,
+  "discarded": false,
+  "finished_at": {
+    "at": 110
+  },
+  "geolocation": null,
+  "has_content": true,
+  "id": "bss_297b37ab97ce42d57eb307d676dd14a71f1cd995d58e4235ae1457e8c945ce5d",
+  "is_locked": false,
+  "language": "",
+  "private_cloud_sync_enabled": true,
+  "processing_tier": "historical",
+  "recorded_end": {
+    "at": 110
+  },
+  "recorded_start": {
+    "at": 101
+  },
+  "recording": true,
+  "recording_speaker_scopes": [
+    "final:batch:297b37ab97ce42d57eb307d676dd14a71f1cd995d58e4235ae1457e8c945ce5d"
+  ],
+  "source": "omi",
+  "started_at": {
+    "at": 100
+  },
+  "status": "completed",
+  "structured": {},
+  "summary_due_at": null,
+  "summary_first_pending_at": null,
+  "summary_output_present": false,
+  "sync_batch_session_id": "bss_297b37ab97ce42d57eb307d676dd14a71f1cd995d58e4235ae1457e8c945ce5d",
+  "sync_batch_session_revision": 1,
+  "sync_content_revision": 1,
+  "sync_live_target": false,
+  "sync_recorded_end_at": {
+    "at": 110
+  },
+  "terminal_no_derived_effects": true,
+  "transcript": [
+    {
+      "end": 9,
+      "id": "81dd183d-7b83-5433-8299-9dbddf202ac4",
+      "is_user": false,
+      "person_id": null,
+      "speaker": "SPEAKER_00",
+      "speaker_id": 0,
+      "speaker_id_scope": "final:batch:297b37ab97ce42d57eb307d676dd14a71f1cd995d58e4235ae1457e8c945ce5d",
+      "speaker_identity_status": "no_match",
+      "speaker_label_source": null,
+      "speaker_match_source": "batch_pyannote",
+      "speech_profile_processed": true,
+      "start": 1,
+      "stt_provider": null,
+      "text": "A100. B100.",
+      "translations": []
+    }
+  ],
+  "transcript_segments_compressed": true,
+  "uid": "owner",
+  "v3_pending": true
+}

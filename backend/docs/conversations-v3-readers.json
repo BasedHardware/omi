@@ -155,6 +155,14 @@
     "policy": "storage",
     "reason": "The native manual summary writer checks the exact source recording and its sealed upload revision inside the owner-scoped notes transaction."
   },
+  "backend/database/conversations_v3_hidden_speech.py:collection": {
+    "policy": "storage",
+    "reason": "Owner-scoped transaction of the v3 sweep on one recording row whose hidden speech has run out of time. Metadata only."
+  },
+  "backend/database/conversations_v3_hidden_speech.py:collection_group": {
+    "policy": "storage",
+    "reason": "The v3 sweep lists recordings by the end of that time and reads only their paths."
+  },
   "backend/database/conversations_v3_live.py:collection": {
     "policy": "conversations",
     "reason": "Owner-scoped live-tile read through the v3 window index, projected to the route's fields; the caller serves only an open v3 window that is not a recording, hidden, deleted or discarded."

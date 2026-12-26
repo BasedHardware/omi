@@ -5,7 +5,8 @@ The planners only read. A delete commits their writes together with the card's t
 
 from typing import Any
 
-# A deleted interval whose cut still waits for the erasure. Only the vendor send check reads it.
+# A deleted interval whose cut still waits for the erasure. The vendor send check reads it, and Go's rule for late sound
+# (``backend-go/internal/adapters/batchconv/deleted_speech.go``) takes it for a cut.
 SEND_BLOCKED = 'send_blocked_spans'
 
 # All a delete needs of a recording. The rest of the document can hold a long transcript.
@@ -80,8 +81,8 @@ def _cut_patch(recording, conversation_id, row):
 
 
 def shows_deletion(recording):
-    """Part of this recording was deleted, whether or not its cut is written yet."""
-    return bool(recording.get('deleted_spans') or recording.get(SEND_BLOCKED))
+    """Part of it was deleted, whether or not its cut is written yet, or is hidden because it was deleted elsewhere."""
+    return bool(recording.get('deleted_spans') or recording.get(SEND_BLOCKED) or recording.get('v3_hides_speech'))
 
 
 def _block_patch(recording, conversation_id, row):

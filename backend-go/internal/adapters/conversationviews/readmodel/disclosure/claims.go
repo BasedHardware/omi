@@ -33,6 +33,18 @@ func claimWindow(claim map[string]any) (window, error) {
 	return interval(claim["start"], claim["end"])
 }
 
+// termCut is deleted_copies.TERM_CUT: hidden time that nobody asked for before its term ended. No card shows it, so
+// nobody deleted anything from this card.
+const termCut = "hidden_speech_term"
+
+// byOwner is deleted_copies.cut_by_owner: a recording's cuts without those.
+func byOwner(cuts []any) []any {
+	return slices.DeleteFunc(slices.Clone(cuts), func(item any) bool {
+		span, ok := item.(map[string]any)
+		return ok && span["conversation_id"] == termCut
+	})
+}
+
 // claims is what a card's recordings say about its time.
 type claims struct {
 	latest    time.Time                   // resolved recording and neighbouring deletion marker revisions
@@ -70,7 +82,7 @@ func (c *claims) add(cid string, src map[string]any, blocked bool) error {
 	if !okDeleted || !okClaims {
 		return ErrHidden
 	}
-	for _, item := range deleted {
+	for _, item := range byOwner(deleted) {
 		if err := c.remove(item); err != nil {
 			return err
 		}

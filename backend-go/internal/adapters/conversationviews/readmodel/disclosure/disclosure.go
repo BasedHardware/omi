@@ -233,7 +233,9 @@ func (c *Cards) recording(id string) (fields map[string]any, blocked bool, err e
 // time, or gave its claims elsewhere, vouches for nothing.
 func mergedInto(fields map[string]any) (string, bool) {
 	next, ok := validID(fields["sync_merged_into"])
-	return next, ok && truthy(fields["deleted"]) && !truthy(fields["deleted_spans"]) &&
+	cuts, isList := fields["deleted_spans"].([]any)
+	uncut := !truthy(fields["deleted_spans"]) || isList && len(byOwner(cuts)) == 0
+	return next, ok && truthy(fields["deleted"]) && uncut &&
 		field(fields, "v3_claims_transferred_to", next) == any(next)
 }
 

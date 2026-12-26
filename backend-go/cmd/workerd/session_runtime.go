@@ -230,7 +230,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 		}
 	}
 	steps.WithLabelValues("publish", "handoff")
-	for _, outcome := range []string{"ok", "lost", "error"} {
+	for _, outcome := range []string{"ok", "lost", "ended", "error"} {
 		steps.WithLabelValues("hidden_sound", outcome)
 	}
 	for _, outcome := range []string{"open", "blocked", "refused", "error"} {
@@ -398,17 +398,6 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	})
 	s.tick(ctx, logger, "publish", time.Second, s.publish)
 	group.Wait()
-}
-
-// keepHiddenSound counts what it did with the copies: one that is lost was gone before its time.
-func (s *sessionRuntime) keepHiddenSound(ctx context.Context) error {
-	renewed, lost, err := s.store.KeepHiddenSound(ctx)
-	s.steps.WithLabelValues("hidden_sound", "ok").Add(float64(renewed))
-	s.steps.WithLabelValues("hidden_sound", "lost").Add(float64(lost))
-	if err != nil {
-		s.steps.WithLabelValues("hidden_sound", "error").Inc()
-	}
-	return err
 }
 
 func (s *sessionRuntime) expireCompute(ctx context.Context) error {

@@ -66,7 +66,8 @@ func (m purgeMetrics) observe(backlog []sessionprivacy.Waiting) {
 	m.byKind.WithLabelValues("staging").Set(ages.Staging.Seconds())
 	m.byKind.WithLabelValues("text").Set(ages.Text.Seconds())
 	m.byKind.WithLabelValues("hidden").Set(ages.Hidden.Seconds())
-	for _, kind := range []string{"account", "conversation", "staging", "text", "upload_part", "hidden"} {
+	m.byKind.WithLabelValues("hidden_term").Set(ages.HiddenTerm.Seconds())
+	for _, kind := range []string{"account", "conversation", "staging", "text", "upload_part", "hidden", "hidden_term"} {
 		for _, reason := range sessionprivacy.WaitReasons() {
 			m.rows.WithLabelValues(kind, string(reason)).Set(0)
 			m.waiting.WithLabelValues(kind, string(reason)).Set(0)
@@ -94,12 +95,20 @@ func (p sessionPurger) pass(ctx context.Context) error {
 func (p sessionPurger) eraser() sessionprivacy.Eraser {
 	return sessionprivacy.Eraser{
 		Begin:  p.gate,
+		Keep:   p.keep,
 		Verify: p.verify,
 		Remove: p.remove,
 		Failed: func(err error) {
 			p.failures.WithLabelValues("cleanup", sessionFailureCause(err)).Inc()
 		},
 	}
+}
+
+// keep reports an owner whose words no timer may erase.
+func (p sessionPurger) keep(ctx context.Context, uid string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return p.docs.TimedErasureKept(ctx, uid, time.Now())
 }
 
 func (p sessionPurger) remove(ctx context.Context, uid, chunk string) error {

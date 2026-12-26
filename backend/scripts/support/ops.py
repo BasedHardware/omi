@@ -18,6 +18,7 @@ cloud credentials, for holds, retention checks, DSAR exports and account operati
     python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit grant UID --hours 30 [--expires-days 30] --apply
     python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit revoke UID GRANT_ID --apply
     python scripts/support/ops.py --ticket T --actor A --reason R late-sound show UID --from T1 --until T2 --apply
+    python scripts/support/ops.py --ticket T --actor A --reason R timed-erasure-keeps send --file LIST.csv --apply
 
 Hold, retention, export and summary commands first write ``support_actions/{id}`` (ticket,
 actor, agent, reason, command, argument digest) and finishes it with the outcome;
@@ -53,10 +54,19 @@ sys.path.insert(0, str(ROOT))
 from database import support_actions  # noqa: E402
 from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES  # noqa: E402
 from utils.support import account, dsar_export, holds, plan_correction, retention, transcription_credit  # noqa: E402
-from utils.support import deletion_requests, late_sound  # noqa: E402
+from utils.support import deletion_requests, late_sound, timed_erasure_keeps  # noqa: E402
 
 Handler = Callable[[argparse.Namespace, support_actions.ActionContext, support_actions.ActionRecord], dict[str, Any]]
-MODULES = (holds, deletion_requests, retention, dsar_export, account, transcription_credit, late_sound)
+MODULES = (
+    holds,
+    deletion_requests,
+    retention,
+    dsar_export,
+    account,
+    transcription_credit,
+    late_sound,
+    timed_erasure_keeps,
+)
 
 
 def _adc_principal() -> str | None:

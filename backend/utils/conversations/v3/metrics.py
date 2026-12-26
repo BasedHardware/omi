@@ -122,6 +122,38 @@ DELETED_COPIES = Counter(
     'omi_conversations_v3_deleted_copies_total',
     'Loaded recordings whose unshown lines meet a deleted conversation of the same sound, once per load',
 )
+HIDDEN_SPEECH_ENDED = Counter(
+    'omi_conversations_v3_hidden_speech_ended_total',
+    'Recordings whose time to bring hidden speech back was over: cut, erased, legal_hold, owner_deleting, listed, no_list, '
+    'mark_gone or pass_owed (asked again a day later; no_list: nobody has sent the list of accounts to keep; mark_gone: a '
+    'deletion has no mark any more), go_waits (workerd keeps hidden words of this time a little longer), sound_waits (cut, '
+    'but sound of the recording is still to be shown), part_waits (cut, but the recording has another hidden part whose '
+    'term is not over), not_finished (cut, but the recording is not completed), not_erased (the purge has not erased it '
+    'in a day), shown by a conversation, or changed meanwhile',
+    ['outcome'],
+)
+HIDDEN_SPEECH_LATE = Counter(
+    'omi_conversations_v3_hidden_speech_late_total',
+    'Looks at hidden speech that was still there a day after its end, by the outcome that stopped it, failed, or '
+    'not_looked_at when the look itself was a day late',
+    ['reason'],
+)
+for _reason in (
+    'legal_hold',
+    'owner_deleting',
+    'listed',
+    'no_list',
+    'mark_gone',
+    'pass_owed',
+    'go_waits',
+    'sound_waits',
+    'part_waits',
+    'not_finished',
+    'not_erased',
+    'failed',
+    'not_looked_at',
+):
+    HIDDEN_SPEECH_LATE.labels(_reason).inc(0)
 ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows adopted as a replanned prior')
 QUARANTINED_PENDING = Counter(
     'omi_conversations_v3_quarantined_pending_total',
@@ -782,10 +814,19 @@ def observe_word_floor(legacy_below: bool, script_aware_below: bool) -> None:
 
 AUDIO_PURGES = Counter(
     'omi_conversations_v3_audio_purges_total',
-    'Released-recording audio purge steps: custody invalidated, held, intakes or Go speech unfinished, audio erased',
+    'Released-recording audio purge steps: custody invalidated, held, intakes or Go speech unfinished, put off by '
+    'what still waits after a term (sound_waits), audio erased',
     ['outcome'],
 )
-for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'go_waiting', 'erased'):
+for outcome in (
+    'custody_invalidated',
+    'held',
+    'intakes_pending',
+    'intakes_failed',
+    'go_waiting',
+    'sound_waits',
+    'erased',
+):
     AUDIO_PURGES.labels(outcome)
 
 

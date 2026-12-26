@@ -206,6 +206,8 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi-stt-fallback-leg-dead',
             'omi-owner-identified-share-drop',
             'omi-capture-retry-cap-shadow-7d',
+            # Its windows are a day long, and listen and pusher count none of it: Cloud Run and workerd do.
+            'omi-hidden-speech-term-late',
         }
         rules = json.loads((ROOT / 'backend/charts/monitoring/alert-rules.json').read_text())
         recorded = queue_recording_names()

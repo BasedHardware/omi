@@ -210,6 +210,7 @@ BODY_DIGEST = {
     'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.deletion_requests.marked_uids': 'a036016114963cd1826bbc79fe06c2b8b053e9f0c1f568d5a6102c6fded4b581',
+    'database.timed_erasure_keeps.listed': '569b4fa48367f00fbe2c4f7c2a4105af5f2e15d0538b243bd743d51929c6c483',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
     'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
@@ -219,7 +220,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '6b2b866396550223961f9d200e4a6381dc35816bc95115c43887ba431a2f0c26',
-    'database.conversations_v3.commit_projection': '0d1d53bb9bacc4cfcae689308708d7dcf064241b3382d00934ffa13bd617efb4',
+    'database.conversations_v3.commit_projection': 'cc7346fad8f3f5c8800c3d8948109c73a43665c0e1fdf8c9fc7b567bc3ecd820',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -4473,6 +4474,7 @@ for entry in (
         'Re-reviewed 2026-12-16: source receipt recordings whose untrusted claims all target quarantined rows '
         'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query. '
         'Re-reviewed 2026-12-25: a recording with hidden deleted speech says so in the update that is written anyway; no new query. '
+        'Re-reviewed 2026-12-26: only words that the owner cut start the erasure of a whole recording; no new query. '
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
         'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query.',
         expect_observed=False,
@@ -5478,6 +5480,11 @@ for _key, _reason in (
         'Mass and marketing sends (utils/mass_sends.py), once per run: plain scan of the small deletion_requests '
         'collection, whose documents Support sets by hand (no filter, no order); the cleared ones are dropped in '
         'Python.',
+    ),
+    (
+        'database.timed_erasure_keeps.listed',
+        'Support operator CLI `timed-erasure-keeps send` only, once a day: scan of the ids of the small '
+        'timed_erasure_keeps collection, which that command itself writes (no filter, no order).',
     ),
     (
         'utils.support.holds._events',

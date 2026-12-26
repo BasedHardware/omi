@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from utils.conversations.v3 import outline, planner, sync_repeats
+from utils.conversations.v3.deleted_copies import TERM_CUT
 
 T0 = datetime(2026, 3, 14, 9, 0, tzinfo=timezone.utc)
 NOW = T0 + timedelta(hours=2)
@@ -706,6 +707,7 @@ def test_uncorroborated_receipt_exact_repeat_shows_once():
         'off',
         'nonoverlap',
         'deleted',
+        'ended',
         'unrelated',
         'ambiguous',
     ],
@@ -747,6 +749,8 @@ def test_bridge_requires_target_partition_and_corroboration(monkeypatch, case):
         target['finished_at'] = wal['started_at']
     elif case == 'deleted':
         target['deleted_spans'] = [{'start': 0, 'end': 4}]
+    elif case == 'ended':
+        target['deleted_spans'] = [{'conversation_id': TERM_CUT, 'start': 0, 'end': 4}]
     lines = [
         dict(
             conversation_id=row['id'],
@@ -759,7 +763,7 @@ def test_bridge_requires_target_partition_and_corroboration(monkeypatch, case):
         for s in row['transcript_segments']
     ]
     visible = receipt_copy.shown(lines, {'live': target, 'copy': wal})
-    assert visible[-1]['text'] == ('downstairs' if case in ('bound', 'no_device') else spoken)
+    assert visible[-1]['text'] == ('downstairs' if case in ('bound', 'no_device', 'ended') else spoken)
 
 
 def test_late_same_device_wal_with_null_bridge_and_receipt_with_null_bridge():

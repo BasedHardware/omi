@@ -260,22 +260,22 @@ python scripts/support/ops.py --ticket T --actor A --reason R late-sound show UI
 
 - Without `--apply` it prints how many deletions of that time would be opened, and writes nothing.
 - The deleted conversation itself does not come back. Its late sound makes a conversation of its own.
-- Run it only when the person asks for it. A separate policy sets how long hidden words are stored. After their term
-  (`hidden_until`) the command does not bring them back, and reports 0 sessions.
+- Run it only when the person asks for it. It works for 26 days from the deletion, and at least 14 days from when the
+  words were hidden. After their term (`hidden_until`) they are erased, and the command reports 0 sessions.
 - Words are hidden from the conversation that their sound was uploaded to. When the person deletes that one too, they are
   erased and cannot be brought back. While workerd has not heard of such a deletion yet, the command refuses. Run it
   again a few minutes later.
-- The sound can end before the words, for example when the person turned cloud sync off. Then the words come back without
-  playable sound.
+- When the person turned cloud sync off, the words come back without playable sound.
 - The command refuses for an account that is being deleted, uses end-to-end encryption, or is changing its protection
   level, and opens no deletion. After such a change run it again. Cloud sync off does not stop it.
 - It brings back only what was hidden. A piece that kept some of its words is not shown twice: the new conversation has
   the others.
 - `recordings_planned_again` counts the recordings of the opened deletions that were planned again. A line hidden in a
   second recording ([the rule](../listen_pusher_pipeline/deleted-copies.md)) comes back this way, unless its owner
-  deleted the last conversation of that recording since: then it is erased. It makes a conversation of its own, also when
-  it was said in the middle of another one. That other one stays as it is, but whoever it is shared with then sees only
-  its words, without the title and the notes.
+  deleted the last conversation of that recording since: then it is erased. A recording that its owner deleted itself is
+  not planned again and not counted. The line makes a conversation of its own, also when it was said in the middle of
+  another one. That other one stays as it is, but whoever it is shared with then sees only its words, without the title
+  and the notes.
 - The builder of conversations still leaves out a line that repeats, word for word, what the person deleted from a
   recording that is still there.
 - The person is not charged for these words again.
@@ -288,6 +288,27 @@ python scripts/support/ops.py --ticket T --actor A --reason R late-sound show UI
 `--apply` also calls workerd, which answers only the backend's own service account, so operator credentials are not
 enough. Run it as a Cloud Run job with the image, the service account and the environment of the serving
 `backend-sync` revision, as [the fleet runbook](audio-fleet.md) does for its own jobs, and delete the job afterwards.
+
+## Accounts that no timer erases
+
+Speech that a deletion hid is erased when its term is over (above). It is not erased for the accounts on a list that
+operators keep outside the server. This command sends all of it, as CSV with a `uid` column:
+
+```bash
+python scripts/support/ops.py --ticket T --actor A --reason R timed-erasure-keeps send --file LIST.csv --apply
+```
+
+- The first send switches the erasure on: before it no timer erases anything. Speech whose term is over by then goes at the
+  next daily look.
+- Send it every day, also when it did not change. After three days without one, no timer erases hidden speech of
+  anybody, until the next list comes (`no_list` in `omi_conversations_v3_hidden_speech_ended_total`).
+- Without `--apply` it prints the counts and the hours since the last send, and writes nothing. It never prints an
+  account. Whoever sends the list daily warns when a send fails, or when the last one is more than 26 hours old.
+- A file changes nothing and the old list stays when it has no accounts, has a value in `uid` that is no account id, or
+  lacks more than five accounts of the old list. Pass `--removing` with their number when that many are meant to leave.
+- An account that is added is kept from the next look on. What was erased before does not come back.
+- The list stops no deletion that a person asks for, and it is no legal hold. The account wipe erases the account's row.
+  Take the account off the file then, or the next send writes its id again.
 
 ### Apple and Google sign-ins on separate accounts
 

@@ -2193,6 +2193,7 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement(
         'conversations_v3_audio_purge_sweep', 'conversations', 'v3_audio_purge_pending', ('ASCENDING',)
     ),
+    FieldIndexRequirement('conversations_v3_hidden_speech_sweep', 'conversations', 'v3_hidden_until', ('ASCENDING',)),
     FieldIndexRequirement(
         'v3_transcript_retirement_sweep', 'transcript_parts', 'transcript_retirement_oldest_at', ('ASCENDING',)
     ),
