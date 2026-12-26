@@ -88,7 +88,9 @@ def _retry_if_unreadable() -> Iterator[None]:
     try:
         yield
     except (transcript_multipart.MultipartReadExpired, conversation_markers.ConversationMarkersUnavailable) as exc:
-        raise ToolExecutionError('Conversations temporarily unavailable', code=-32009, http_status=503) from exc
+        raise ToolExecutionError(
+            'Conversation list temporarily unavailable. Retry shortly.', code=-32009, http_status=503
+        ) from exc
 
 
 def _visible_cards(uid: str, rows: List[Dict[str, Any]], *, listed: bool = False) -> List[Dict[str, Any]]:

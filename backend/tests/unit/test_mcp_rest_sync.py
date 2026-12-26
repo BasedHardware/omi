@@ -40,6 +40,8 @@ from routers import mcp as rest
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items as action_items_handler
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 UID = "uid-sync"
 NOW = datetime(2026, 6, 11, tzinfo=timezone.utc)
 SINCE = datetime(2026, 6, 1, tzinfo=timezone.utc)
