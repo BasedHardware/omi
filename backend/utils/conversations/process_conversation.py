@@ -170,7 +170,9 @@ from utils.conversations.relevance_io import (
 from utils.conversations.projection_payload import (
     clear_summary_retryable,
     client_processing_mutation,
+    complete_exhausted_custom_stt_conversation,
     omit_null_processing_state,
+    should_skip_custom_stt_postprocessing,
     strip_client_processing,
 )
 from utils.conversations import demand_processing
@@ -2588,6 +2590,9 @@ def save_structured_vector(uid: str, conversation: Conversation, update_only: bo
     if getattr(conversation, 'processing_deferred', False) is True:
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_processing_deferred').inc()
         return False
+    if should_skip_custom_stt_postprocessing(uid, conversation, should_skip_omi_paid_postprocessing, strict_bool=True):
+        OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_custom_stt_budget_exhausted').inc()
+        return False
     if not update_only and conversation.discarded:
         OMI_CONVERSATION_SUMMARY_VECTOR_UPSERTS_TOTAL.labels(outcome='skipped_discarded').inc()
         return False
@@ -3229,30 +3234,24 @@ def _process_conversation_steps(
     # Paid unlimited plans and LLM BYOK stay allowed — this is not the
     # #10962 blanket skip that removed summaries for every custom-STT user.
     #
-    # Funded budget denial already returned above. Regular conversations never consult this gate (STT credits bound
-    # them at listen connect); keep that contract at the call site so a stubbed/truthy helper cannot abort fan-out.
-    # A denied custom-STT row is stored completed and transcript-only, so an admitted `processing` row never strands.
-    custom_stt = bool(getattr(conversation, 'uses_custom_stt', False))
-    source_token = getattr(getattr(conversation, 'source', None), 'value', getattr(conversation, 'source', None))
-    if custom_stt and should_skip_omi_paid_postprocessing(
-        uid,
-        uses_custom_stt=custom_stt,
-        source=source_token if isinstance(source_token, str) else None,
-    ):
-        logger.info(
-            "custom-STT processing budget exhausted: skipping Omi-paid post-processing uid=%s conv=%s",
+    # Funded budget denial already returned above. Regular conversations never
+    # consult this gate (STT credits bound them at listen connect); a denied
+    # custom-STT row persists completed and transcript-only so it never strands.
+    if should_skip_custom_stt_postprocessing(uid, conversation, should_skip_omi_paid_postprocessing):
+        if silent_backfill:
+            raise RecoveryStructureUnavailableError('silent backfill processing budget unavailable')
+        return complete_exhausted_custom_stt_conversation(
             uid,
-            getattr(conversation, 'id', '?'),
+            conversation,
+            generated_conversation_id=generated_conversation_id,
+            client_projection=client_projection,
+            has_refresh_fence=smart_merge_refresh is not None or capture_group_refresh_fence is not None,
+            hooks=(build_deferred_structured, _get_conversation_obj, lifecycle_service, logger),
+            on_persisted=lambda ok, done: report_persistence(
+                ok, completed=done, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+            ),
+            before_persist=before_persist,
         )
-        conversation = cast(Conversation, conversation)
-        conversation.status = ConversationStatus.completed
-        if not (conversation.structured.title or '').strip():
-            conversation.structured = build_deferred_structured(conversation)
-        payload = omit_null_processing_state(strip_client_processing(conversation.model_dump()))
-        payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
-        persisted = persist_with_fences(payload)
-        report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
-        return conversation
 
     yield
     require_request_budget()

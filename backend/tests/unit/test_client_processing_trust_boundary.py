@@ -230,6 +230,7 @@ _ALLOWED_SCOPES: FrozenSet[tuple[str, str]] = frozenset(
         # an intelligence read of projection contents.
         ('utils/conversations/projection_payload.py', 'strip_client_processing'),
         ('utils/conversations/projection_payload.py', 'client_processing_mutation'),
+        ('utils/conversations/projection_payload.py', 'complete_exhausted_custom_stt_conversation'),
         # Serialization sink: family-set definition + integration redaction.
         ('utils/conversations/render.py', '<module>'),
         ('utils/conversations/render.py', 'redact_conversation_for_integration'),
@@ -315,6 +316,16 @@ PINNED_REFERENCES: FrozenSet[Reference] = frozenset(
             'utils/conversations/projection_payload.py',
             'client_processing_mutation',
             'client_processing',
+        ),
+        Reference(
+            'utils/conversations/projection_payload.py',
+            'complete_exhausted_custom_stt_conversation',
+            'client_processing',
+        ),
+        Reference(
+            'utils/conversations/projection_payload.py',
+            'complete_exhausted_custom_stt_conversation',
+            'client_projection',
         ),
         Reference(
             'routers/conversations.py',
@@ -526,6 +537,11 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
             'client_processing_mutation',
             'model_dump',
         ),
+        DumpSite(
+            'utils/conversations/projection_payload.py',
+            'complete_exhausted_custom_stt_conversation',
+            'model_dump',
+        ),
         DumpSite('utils/conversations/process_conversation.py', '_get_conversation_obj', 'dict'),
         # Structured-only note cleanup; this receiver is never a Conversation/display projection.
         DumpSite('utils/conversations/process_conversation.py', '_get_conversation_obj', 'model_dump'),
@@ -538,8 +554,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         DumpSite('utils/conversations/process_conversation.py', '_store_deferred_conversation', 'dict'),
         # Storage payload strips the projection before the initial-create-only mutation.
         DumpSite('utils/conversations/process_conversation.py', '_store_budget_waiting', 'model_dump'),
-        # Custom-STT budget stop: transcript-only storage payload, projection stripped before persist.
-        DumpSite('utils/conversations/process_conversation.py', '_process_conversation_steps', 'model_dump'),
         DumpSite('utils/conversations/process_conversation.py', '_normal_persist_payload', 'dict'),
         DumpSite('utils/conversations/meeting_context.py', 'store_meeting_context', 'model_dump'),
         # CalendarMeetingContext only; derived member context is
