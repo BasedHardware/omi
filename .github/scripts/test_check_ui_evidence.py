@@ -41,6 +41,33 @@ class UIEvidenceTests(unittest.TestCase):
             cwd=self.root, env=CHECK.clean_git_env(), check=True, capture_output=True, text=True,
         )
 
+    def commit_git_only_path(self, relative: str, text: str) -> None:
+        """Commit a Git-valid path that the host filesystem may reject."""
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+        ref = self.git("symbolic-ref", "HEAD").stdout.strip()
+        message = b"fixture"
+        payload = text.encode("utf-8")
+        stream = (
+            f"commit {ref}\n"
+            "committer UI Evidence Test <ui-test@example.invalid> 1700000000 +0000\n"
+            f"data {len(message)}\n"
+        ).encode("ascii")
+        stream += message
+        stream += (
+            f"\nfrom {head}\n"
+            f"M 100644 inline {json.dumps(relative)}\n"
+            f"data {len(payload)}\n"
+        ).encode("ascii")
+        stream += payload + b"\n\n"
+        subprocess.run(
+            ["git", "fast-import", "--quiet"],
+            cwd=self.root,
+            env=CHECK.clean_git_env(),
+            input=stream,
+            check=True,
+            capture_output=True,
+        )
+
     def write(self, relative: str, text: str) -> None:
         path = self.root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -98,8 +125,12 @@ class UIEvidenceTests(unittest.TestCase):
         self.commit()
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.add_image()
-        self.write(".agent-artifacts/ui-evidence/test-branch/nested/extra\nview.png", "screenshot")
         self.commit()
+        # Win32 rejects control characters in working-tree paths, but Git tree
+        # objects allow them and the bloat parser must remain NUL-safe.
+        self.commit_git_only_path(
+            ".agent-artifacts/ui-evidence/test-branch/nested/extra\nview.png", "screenshot"
+        )
         result = self.run_bloat_check()
         self.assertEqual(result.returncode, 0, result.stderr)
 
