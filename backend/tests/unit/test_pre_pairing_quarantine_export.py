@@ -591,6 +591,26 @@ def test_audio_follows_the_apps_rule_when_pairing_or_owner_is_unknown(export_env
         audio = ExportAudio()
         list(dsar_export._export_chunks('owner-synth', audio=audio, recheck=recheck))
         assert audio.allowed() == ({'row'} if kept else set())
+        if 'anchor' in case or case == 'no times':
+            audio.omit('row')
+            assert audio.reasons['before_pairing'] == audio.omitted == 1
+
+
+def test_a_failed_pairing_read_stops_the_export_instead_of_dropping_audio(export_env, monkeypatch):
+    from google.api_core.exceptions import ServiceUnavailable
+    from services.users.export_audio import ExportAudio
+    from utils.conversations import media_disclosure
+
+    def broken(*args, **kwargs):
+        raise ServiceUnavailable('later')
+
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('row', started_at=start, quarantined=False)
+    row.update(capture_time_trust='untrusted')
+    export_env(start - timedelta(days=1), {}, [row])
+    monkeypatch.setattr(media_disclosure.pairing, 'resolve_pairing_anchor', broken)
+    with pytest.raises(ServiceUnavailable):
+        list(dsar_export._export_chunks('owner-synth', audio=ExportAudio()))
 
 
 @pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])

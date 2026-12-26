@@ -610,8 +610,8 @@ def _readme(
             lines += [f"    {name}" for name in audio_undecryptable]
     elif audio_needs_review:
         lines += [
-            "- Audio is not included in this copy. You deleted a conversation or part of one, and we cannot yet",
-            "  make sure that no other recording contains what you deleted. This copy does not change the",
+            "- Audio is not included in this copy. Some of it was deleted or is still being processed, and we",
+            "  cannot yet make sure that the audio leaves out everything it should. This copy does not change the",
             "  recordings in your account. If you need them, reply to your request and we will review it.",
         ]
     else:
@@ -696,8 +696,12 @@ def _staging_allowed(item: dict[str, Any], allowed: set[str], audio: ExportAudio
         if "conversation_id" in source:
             ids.append(source["conversation_id"])
         ids.extend(source.get("conversation_ids", []))
-        if source.get("capture_source_conversation_id"):
-            ids.append(source["capture_source_conversation_id"])
+        # Every other recording the sound may come from, as in the erasure code (batch_pipeline_purge).
+        binding, earlier = source.get("projection_binding") or {}, source.get("source_alias_fallback") or {}
+        for one in (source.get("capture_source_conversation_id"), binding.get("target_conversation_id")):
+            ids.extend([one] if one else [])
+        for some in (source.get("source_conversation_ids"), earlier.get("prior_dependencies")):
+            ids.extend(some or [])
     if not ids or not all(isinstance(cid, str) and cid for cid in ids):
         audio.omit()
         return False
@@ -735,7 +739,9 @@ def _require_audio_clearance(client: Any, uid: str, sections: dict[str, Any]) ->
     if "recording_redactions" in sections or list(
         client.collection(f"users/{uid}/deleted_conversations").select([]).limit(1).stream()
     ):
-        raise DsarExportError("Cannot certify raw audio after a deletion. Export with --no-audio.")
+        raise DsarExportError(
+            "Cannot certify raw audio after a deletion or while a recording is processed. Export with --no-audio."
+        )
 
 
 def _audio_needs_review(client: Any, uid: str, sections: dict[str, Any]) -> bool:

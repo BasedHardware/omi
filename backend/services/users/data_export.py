@@ -436,8 +436,8 @@ def _iter_user_data_export_from_spool(
                 if audio is not None and projected is conv:
                     audio.resolve_merges(conv_id, redirects)
             if audio is not None:
-                # The same rules as for playback in the app, also when the pairing date is unknown.
-                if isinstance(conv_id, str) and not pairing_allows(uid, conv):
+                # The app's pairing and owner checks, also when the pairing date is unknown. A failed read stops the export.
+                if isinstance(conv_id, str) and not pairing_allows(uid, conv, strict=True):
                     audio.block(conv_id, 'before_pairing')
                 elif isinstance(conv_id, str) and conv.get('owner_uid') not in (None, '', uid):
                     audio.block(conv_id, 'unrecognized')

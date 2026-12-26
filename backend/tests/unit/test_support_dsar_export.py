@@ -1376,7 +1376,9 @@ def test_copy_without_audio_says_why(seams, deleted):
     readme = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)).read("README.txt").decode()
     assert "- Audio is not included in this copy." in readme
     assert "not requested" not in readme
-    assert ("You deleted a conversation or part of one" in readme) is bool(deleted)
+    # "part" is also what a recording that is still being processed looks like, so the copy claims no deletion.
+    assert ("deleted or is still being processed" in readme) is bool(deleted)
+    assert "You deleted" not in readme
 
 
 def test_deletion_after_audio_enumeration_stops_publication(seams):
@@ -1483,18 +1485,41 @@ def test_audio_exclusions_follow_linked_sources_once():
 
 
 @pytest.mark.parametrize('source, kept', [(None, True), ('ok', True), ('locked', False), ('unseen', False)])
-def test_a_waiting_upload_follows_the_recording_it_was_captured_from(source, kept):
+@pytest.mark.parametrize(
+    'link',
+    [
+        lambda cid: {'capture_source_conversation_id': cid},
+        lambda cid: {'source_conversation_ids': cid and ['ok', cid]},
+        lambda cid: {'projection_binding': cid and {'target_conversation_id': cid}},
+        lambda cid: {'source_alias_fallback': cid and {'prior_dependencies': [cid]}},
+    ],
+)
+def test_a_waiting_upload_follows_every_recording_it_may_come_from(link, source, kept):
     audio = dsar_export.ExportAudio()
     audio.account({'uid': UID})
     for row in [{'id': 'card'}, {'id': 'ok'}, {'id': 'locked', 'is_locked': True}]:
         audio.links(row)
         audio.observe({**row, 'status': 'completed'}, whole=True)
-    job = {'state': 'result_ready', 'conversation_id': 'card', 'capture_source_conversation_id': source}
-    selection = {'staging_items': [{'job': job}], 'session_staging_items': [{'job': dict(job)}]}
+    job = {'state': 'result_ready', 'conversation_id': 'card', **link(source)}
+    selection = {'staging_items': [{'job': job}]}
     dsar_export._filter_staging(selection, audio)
-    assert [len(items) for items in selection.values()] == [int(kept)] * 2
-    assert audio.omitted == (0 if kept else 2)
-    assert 'capture_source_conversation_id' in dsar_export.dsar_export_audio._JOB_FIELD_PATHS
+    assert len(selection['staging_items']) == int(kept)
+    assert audio.omitted == (0 if kept else 1)
+    loaded = {path.split('.')[0] for path in dsar_export.dsar_export_audio._JOB_FIELD_PATHS}
+    assert set(link('ok')) <= loaded
+
+
+def test_a_waiting_upload_follows_the_recordings_its_stored_file_names():
+    audio = dsar_export.ExportAudio()
+    audio.account({'uid': UID})
+    for row in [{'id': 'card'}, {'id': 'locked', 'is_locked': True}]:
+        audio.links(row)
+        audio.observe({**row, 'status': 'completed'}, whole=True)
+    artifact = {'conversation_ids': ['card'], 'source_conversation_ids': ['locked']}
+    selection = {'staging_items': [{'job': None, 'artifact': artifact}]}
+    dsar_export._filter_staging(selection, audio)
+    assert not selection['staging_items'] and audio.omitted == 1
+    assert 'source_conversation_ids' in dsar_export.dsar_export_audio._ARTIFACT_FIELD_PATHS
 
 
 @pytest.mark.parametrize(
