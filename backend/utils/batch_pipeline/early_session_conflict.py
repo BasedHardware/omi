@@ -213,7 +213,7 @@ async def _decide(
         trailing_slack,
     ):
         return 'request', False
-    if late_session_may_act(uid):
+    if await run_blocking(db_executor, late_session_may_act, uid):
         return 'late_session', False
     assert conversation_id is not None and recording_session_id is not None
     await warm_go_intake()

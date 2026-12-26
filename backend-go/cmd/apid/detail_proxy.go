@@ -5,27 +5,17 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/prometheus/client_golang/prometheus"
-
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// backend's direct Cloud Run URL is disabled. D1's dedicated guard selects
+// backend's direct Cloud Run URL is disabled. A guard beside the D1 and P2 rules selects
 // Python on this host. Never send emulator or development credentials there.
-func configureDetailProxy(cfg *apix.Config, opt options, primary docstore.Config, registry prometheus.Registerer, transport http.RoundTripper) error {
+func configureDetailProxy(cfg *apix.Config, opt options, primary docstore.Config, transport http.RoundTripper) error {
 	if opt.mode != ModeRoutes || !slices.Contains(opt.names, "conversations") ||
 		primary.Project != "based-hardware" || primary.Database != "omi-uc1" || primary.Emulator != "" {
 		return nil
-	}
-	attempts := prometheus.NewCounter(prometheus.CounterOpts{
-		Name:        "omi_apid_conversation_detail_fallback_total",
-		Help:        "Admitted plain detail reads handed to Python for first-open enrichment.",
-		ConstLabels: prometheus.Labels{"reason": "enrichment_owed"},
-	})
-	if err := registry.Register(attempts); err != nil {
-		return err
 	}
 	upstream := pinnedProxy(transport, "api.omi.me")
 	cfg.DetailFallback = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +26,6 @@ func configureDetailProxy(cfg *apix.Config, opt options, primary docstore.Config
 		req := r.Clone(r.Context())
 		req.Body, req.GetBody, req.Trailer, req.TransferEncoding = http.NoBody, nil, nil, nil
 		req.Header.Set(conversations.DetailFallbackHeader, "1")
-		attempts.Inc()
 		upstream.ServeHTTP(w, req)
 	})
 	return nil
@@ -47,7 +36,7 @@ func configureDetailProxy(cfg *apix.Config, opt options, primary docstore.Config
 func safeDetailRequest(r *http.Request) bool {
 	id, found := strings.CutPrefix(r.URL.Path, "/v1/conversations/")
 	if !found || id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\") ||
-		r.Method != http.MethodGet || r.URL.RawQuery != "" || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		r.Method != http.MethodGet || !apix.ForwardableDetailQuery(r.URL.RawQuery) || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
 		return false
 	}
 	h := r.Header
