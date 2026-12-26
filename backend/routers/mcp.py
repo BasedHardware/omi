@@ -804,18 +804,23 @@ def _conversations_with_transcripts(
             populate_speaker_names(uid, readable, budget=budget)
 
     transcripts = mcp_conversation_handlers.CardTranscripts(
-        uid, page, chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK, on_batch=name_speakers, budget=budget
+        uid,
+        page,
+        chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK,
+        on_batch=name_speakers,
+        budget=budget,
+        extra_field_paths=_REST_CONVERSATION_EXTRA_FIELD_PATHS,
     )
     items: List[dict] = []
     used_chars = 0
     last_returned = None
     for index, conv in enumerate(page):
-        card = conversation_card(transcribing_hold.project(conv))
-        card["apps_results"] = conv.get("apps_results") or []
         # The card page may already have spent the shared budget. Its cards were
         # admitted, so return them with an explicit transcript error and keep the
         # page's post-card cursor instead of discarding them at the request cursor.
         if budget.truncated:
+            card = conversation_card(transcribing_hold.project(conv))
+            card["apps_results"] = conv.get("apps_results") or []
             card["transcript_error"] = "read_budget_exhausted"
         else:
             try:
@@ -840,7 +845,10 @@ def _conversations_with_transcripts(
                 break
             if full is None:
                 continue
-            elif full.get("is_locked", False):
+            # The second read can revoke metadata along with transcript lines.
+            card = conversation_card(full)
+            card["apps_results"] = full.get("apps_results") or []
+            if full.get("is_locked", False):
                 card["transcript_error"] = "paid_plan_required"
             else:
                 segments, truncated = bounded_transcript_segments(

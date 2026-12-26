@@ -1015,7 +1015,7 @@ class ListenSessionRuntime:
             scope.closed = True
         if getattr(self, 'server_batch_only', False):
             return 0  # Batch projection owns transcription usage; no live provider ran.
-        if self.state.fair_use_track_dg_usage and self.state.dg_usage_ms_pending:
+        if self.state.fair_use_track_dg_usage and self.state.dg_usage_ms_pending > 0:
             await self.persistence.call(record_dg_usage_ms, self.request.uid, self.state.dg_usage_ms_pending)
             self.state.dg_usage_ms_pending = 0
         if self.use_custom_stt:

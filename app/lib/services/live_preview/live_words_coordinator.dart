@@ -19,6 +19,10 @@ abstract interface class LiveWordsCapture implements Listenable {
   RecordingState get recordingState;
   bool get isPaused;
 
+  /// The connection has no live words only because the device tour was running on it, and the tour is
+  /// over. The phone's recogniser then fills in until the next connection asks for the grant.
+  bool get liveWordsLeftOutByTour;
+
   /// Seal the phone file being written, so the audio up to now uploads in the normal order.
   void sealOpenPhoneFile();
 
@@ -55,6 +59,7 @@ extension LiveWordsCapturing on LiveWordsCapture {
 ///
 /// Outside the experiment, a negotiated fallback opens only for a visible transcript.
 /// Preserve the stream across a short foreground navigation, never across backgrounding.
+/// Without a fallback, the phone can show words on the tour's connection for display only.
 class LiveWordsCoordinator {
   LiveWordsCoordinator({
     required this.capture,
@@ -144,7 +149,8 @@ class LiveWordsCoordinator {
     try {
       final on = _enabled();
       final state = visibility?.value;
-      final fallback = !on && fallbackActive?.call() == true && _capturing && state?.foreground == true;
+      final negotiated = !on && fallbackActive?.call() == true;
+      final fallback = negotiated && _capturing && state?.foreground == true;
       final visible = fallback && state!.transcriptVisible;
       if (!fallback || visible) {
         _hidden?.cancel();
@@ -158,9 +164,10 @@ class LiveWordsCoordinator {
       _visible = visible;
       final capturing = on ? _capturing : visible || _hidden != null;
       final active = capturing && (!on || _inFront);
-      final language = on || active ? _language() : 'multi';
+      final afterTour = !on && !negotiated && _inFront && _capturing && capture.liveWordsLeftOutByTour;
+      final language = on || active || afterTour ? _language() : 'multi';
       vendor.setState(capturing: capturing, inFront: active, language: language);
-      preview.setFrontCapture(on && active, language: language);
+      preview.setFrontCapture((on && active) || afterTour, language: language);
       if (active != _wasActive) {
         _wasActive = active;
         _log('active', {

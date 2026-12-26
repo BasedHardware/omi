@@ -339,7 +339,7 @@ async def stream(
             snapshot.update_time,
             structured,
             row.get('finished_at'),
-            **({'live_input': row} if live else {'summary_input': row}),
+            **({'live_input': row} if live else {}),
         )
         if live and not live_recap_enabled(uid):
             _record(observation, 'cohort_revoked')
@@ -367,21 +367,9 @@ async def stream(
         raise
     except (models.BackfillNotesDeletionBlocked, models.BackfillNotesAdmissionTimeout):
         yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
-    except Exception as error:
+    except Exception:
         _record(observation, 'stream_failed')
-        raced = isinstance(error, Conflict) and error.args in (
-            ('summary_source_changed',),
-            ('lease_lost',),
-            ('account_deletion',),
-        )
-        logging.getLogger(__name__).warning(
-            'event=%s outcome=%s exception_type=%s',
-            'v3_live_recap' if live else 'v3_summary_open',
-            'raced' if raced else 'failed',
-            type(error).__name__,
-        )
-        # A competing write owns the current state, including any pending background work.
-        if not raced and not live and row.get('v3_derived') and not policy.needs_open_reconcile(row):
+        if not live and row.get('v3_derived') and not policy.needs_open_reconcile(row):
             try:
                 await run_blocking(
                     db_executor,

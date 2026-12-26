@@ -407,8 +407,7 @@ def test_completed_legacy_content_gets_durable_alias_without_gpu_or_redis(cohort
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('journal', [False, True], ids=['legacy-store', 'claim-fenced-store'])
-async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monkeypatch, journal):
+async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monkeypatch):
     from utils.batch_pipeline import intake
 
     store = MemoryStore()
@@ -428,10 +427,6 @@ async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monke
         client_device_id=None,
         client_platform='ios',
     )
-    if journal:
-        # A namespace-cached primary could belong to a different journal claim.
-        monkeypatch.setattr(intake, 'shadow_from_env', lambda _: pytest.fail('cached a claim-scoped store'))
-        arguments['admission_store'] = store
     response = await intake.accept_upload(**arguments)
     assert response is not None and response.status_code == 409
 
@@ -1280,35 +1275,6 @@ def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_le
 
 
 @pytest.mark.asyncio
-async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
-    store = MemoryStore()
-    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
-    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(intake, 'admit_session_upload', lambda *a, **kw: pytest.fail('journal submitted to Go'))
-    monkeypatch.setattr(
-        go_session_intake, 'enroll_external_owner', lambda *a, **kw: pytest.fail('journal enrolled owner in Go')
-    )
-    response = await intake.accept_upload(
-        uid='synthetic-owner',
-        job_id='journal',
-        content_id='journal-work',
-        paths=['retained.bin'],
-        lane='backfill',
-        recording_age_seconds=60,
-        source='omi',
-        should_lock=False,
-        conversation_id=None,
-        client_device_id=None,
-        client_platform=None,
-        admission_store=store,
-        routing_pin=EnginePin('go', 7),
-    )
-    # Retryable: the journal keeps the original until a Python batch receipt exists.
-    assert response is not None and response.status_code == 503
-    assert not any(table == 'jobs' for table, _ in store.rows)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     'result',
     [
@@ -1607,8 +1573,7 @@ async def test_external_enrollment_requires_record_settlement(monkeypatch, engin
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('generation', [None, 0, 17])
-async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_intake, monkeypatch, generation):
+async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_intake, monkeypatch):
     monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
     from utils.batch_pipeline import go_backfill
 
@@ -1625,13 +1590,7 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
     monkeypatch.setattr(go_session_intake, 'begin_go_handoff', lambda *args, **kw: EnginePin('to_go', 5))
     kwargs = upload_arguments()
     kwargs.update(content_id=content, job_id=content[:32], routing_pin=EnginePin(), decode=one_unit, vendor_table=False)
-    if generation is not None:
-        store.generation = generation
-        store.claim_token = 'b' * 32
-        store.prepare_go = lambda uid, keys: ('test-bucket', 1025)
-        kwargs.update(admission_store=store, backfill=go_backfill.Backfill(content, generation=generation))
-    else:
-        kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial', accepted_at=1791000000.5))
+    kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial', accepted_at=1791000000.5))
     durable = {'content_id': content, 'found': False}
     sends, headers = [], []
 
@@ -1652,13 +1611,9 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
     assert sent['content_id'] == content and sent['lane'] == 'backfill'
     meta = sent['chunks'][0]['meta']
     assert meta['fresh'] is False and meta['engine_epoch'] == 5
-    if generation is None:
-        assert meta['hold_period'] == '2026-10' and meta['hold_release'] == 'trial' and meta['hold_content'] == content
-        assert headers[0]['hold_accepted_at'] == '2026-10-03T04:00:00.500000+00:00'
-        assert 'hold_accepted_at' not in meta  # A workerd that does not know a body field refuses the upload.
-    else:
-        assert meta['journal_generation'] == generation and sent['journal_claim'] == store.claim_token
-        assert 'hold_accepted_at' not in headers[0]
+    assert meta['hold_period'] == '2026-10' and meta['hold_release'] == 'trial' and meta['hold_content'] == content
+    assert headers[0]['hold_accepted_at'] == '2026-10-03T04:00:00.500000+00:00'
+    assert 'hold_accepted_at' not in meta  # A workerd that does not know a body field refuses the upload.
     kwargs.update(routing_pin=EnginePin('go', 5), decode=lambda _: pytest.fail('re-decoded committed work'))
     replay = await intake.accept_upload(**kwargs)
     assert replay.status_code == 202 and json.loads(replay.body)['job_id'] == durable['job_id']
@@ -1689,7 +1644,7 @@ def test_backfill_default_closed_and_send_time_rollback(monkeypatch, flag):
         monkeypatch.delenv('GO_BATCH_BACKFILL_ROUTE', raising=False)
     else:
         monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', flag)
-    source = go_backfill.Backfill('a' * 64, generation=0)
+    source = go_backfill.Backfill('a' * 64)
     assert not source.enabled('synthetic-owner')
     assert go_session_intake._submit_admitted('synthetic-owner', None, 1, 'backfill', {'backfill': source}) is None
 

@@ -205,6 +205,23 @@ def test_an_outage_leaves_only_the_memories_owed(world, eager):
 
 
 @BOTH
+@pytest.mark.parametrize('when', ['before', 'during the paid call'])
+def test_a_deleted_conversation_is_not_read_again(world, monkeypatch, eager, when):
+    """A delete writes its marker first and can stop there, so the row still looks live."""
+    deleted = set()
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda _uid, ids: deleted & set(ids))
+    if when == 'before':
+        deleted.add('c')
+    else:
+        world.down, world.during_call = True, lambda: deleted.add('c')
+        world.now = world.run(**eager)
+        assert world.paid == 1
+    calls = world.paid, world.app_calls, world.tasks.call_count, len(world.writes)
+    assert world.run(**eager) is None
+    assert (world.paid, world.app_calls, world.tasks.call_count, len(world.writes)) == calls
+
+
+@BOTH
 def test_a_previous_worker_that_takes_the_retry_still_reads_the_memories(world, eager):
     world.down = True
     world.now = world.run(**eager)
