@@ -3226,6 +3226,7 @@ async def _sweep_hidden_speech(client, now, stop_at):
     for uid, rid in await run_blocking(db_executor, conversations_v3_hidden_speech.due, client, now):
         if time.monotonic() >= stop_at:
             metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels('hidden_speech', 'deferred').inc())
+            await run_blocking(db_executor, conversations_v3_hidden_speech.not_reached, client, uid, rid, now)
             break
         try:
             outcome = await run_blocking(db_executor, conversations_v3_hidden_speech.end, client, uid, rid, now)

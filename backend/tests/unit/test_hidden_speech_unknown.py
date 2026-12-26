@@ -1,5 +1,6 @@
 """What is unknown about hidden speech neither erases it nor brings it back (conversations_v3_hidden_speech.py)."""
 
+import random
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -147,6 +148,58 @@ async def test_a_span_that_names_no_deletion_is_not_erased(owner, monkeypatch, s
     assert await sweep(until(owner)) == (['mark_gone'], 0)
 
 
+OVERLAPS = {
+    'two speakers at the end': [(2, 40), (50, 76), (66, 72)],
+    'two speakers at the start': [(-14, 12), (-12, -8), (20, 58)],
+    'a line without length at the end': [(2, 40), (50, 78), (64.9995, 64.9995), (65.0005, 72)],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('lines', OVERLAPS.values(), ids=OVERLAPS.keys())
+async def test_a_part_of_a_hidden_line_after_the_deleted_time_goes_with_its_line(
+    owner, monkeypatch, sweep, lines
+):  # noqa: F811
+    """A line that stays parts it, and one of the parts has no deleted time."""
+    begin = min(low for low, _ in lines)
+    said = [words(low - begin, high - begin) for low, high in lines]
+    await cards_after(owner, monkeypatch, recording(*said, started_at=at(begin)))
+    spans = owner.rows[OTHER]['v3_hidden_spans']
+    assert len(spans) > 1 and all(span['deleted_by'] == ['gone'] for span in spans)
+    assert await sweep(until(owner)) == (['cut'], 0)
+
+
+@pytest.mark.asyncio
+async def test_such_a_part_has_only_the_deletion_of_its_own_line(owner, monkeypatch):  # noqa: F811
+    """One line that touches it was hidden by another deletion for longer, and one for less."""
+    now, third = datetime.now(timezone.utc), (*SECOND[:-1], 'third')
+    times = {MARK: (40, 60, 1), SECOND: (0, 10, 0), third: (100, 110, 2)}
+    for path, (begin, end, days) in times.items():
+        ends = {'started_at': at(begin), 'finished_at': at(end), 'deleted_at': now - days * DAY}
+        owner.rows[path] = {**owner.rows[MARK], **ends}
+    owner.rows[FIRST]['deleted_spans'] = [
+        {'conversation_id': path[-1], 'start': at(begin), 'end': at(end)} for path, (begin, end, _) in times.items()
+    ]
+    lines = words(0, 128), words(90, 132), words(131, 200)
+    await cards_after(owner, monkeypatch, recording(*lines, started_at=at(-60)))
+    longer, own, less = owner.rows[OTHER]['v3_hidden_spans']
+    assert own == {'start': at(68.001), 'end': at(72), 'deleted_by': ['gone'], 'until': now + 25 * DAY}
+    assert longer['until'] == now + 26 * DAY and less['until'] == now + 24 * DAY, 'a second pass changes none'
+
+
+@pytest.mark.asyncio
+async def test_every_hidden_part_names_its_deletion(owner, monkeypatch):  # noqa: F811
+    """Whatever the lines are: a part without a name would never be erased."""
+    dice, parts = random.Random(7), 0
+    for _ in range(40):
+        lines = [(low, low + dice.choice([0, 0.001, 1, 6, 25])) for low in (dice.uniform(0, 90) for _ in range(6))]
+        await cards_after(owner, monkeypatch, recording(*(words(low, high) for low, high in sorted(lines))))
+        spans = owner.rows[OTHER].get('v3_hidden_spans') or []
+        assert all(span['deleted_by'] == ['gone'] for span in spans), lines
+        parts += len(spans)
+    assert parts > 40
+
+
 @pytest.mark.asyncio
 async def test_a_claim_without_its_time_stops_the_end(owner, monkeypatch, sweep):  # noqa: F811
     """Nobody can tell what a conversation shows of it."""
@@ -224,3 +277,24 @@ async def test_what_is_a_day_late_is_counted_by_its_reason(owner, monkeypatch, s
     assert await sweep(over + 5 * DAY) == (['erased'], 0), 'no look for two days'
     assert late('not_looked_at') == before['not_looked_at'] + 1
     assert store._audio_purge_due(owner.rows[OTHER])
+
+
+@pytest.mark.asyncio
+async def test_a_recording_that_the_sweep_never_reaches_is_late(owner, monkeypatch, sweep):  # noqa: F811
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    over, before = until(owner), late('not_looked_at')
+    row = dict(owner.rows[OTHER])
+    term.not_reached(owner, 'u', OTHER[-1], over + timedelta(hours=23))
+    assert late('not_looked_at') == before
+    term.not_reached(owner, 'u', OTHER[-1], over + timedelta(hours=25))
+    assert late('not_looked_at') == before + 1 and owner.rows[OTHER] == row, 'it keeps its place'
+
+
+@pytest.mark.asyncio
+async def test_nobody_is_asked_about_words_that_stay_anyway(owner, monkeypatch, sweep, go):  # noqa: F811
+    """Without a list each such recording would ask Go and Batch every day."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    asked = []
+    go['still_in_go'] = lambda *question: asked.append(question) or StillInGo()
+    assert await sweep(until(owner), None) == (['no_list'], 0) and not asked
+    assert await sweep(until(owner)) == (['erased'], 0) and asked

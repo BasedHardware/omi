@@ -19,6 +19,7 @@ Then it is erased.
 - A command that comes at the last moment wins, also when it stopped half way: Go ends a term an hour late, and both read
   the deletions again before they erase.
 - The terms leave four days before the thirtieth. What is a day late fires the alert `omi-hidden-speech-term-late` for the
-  agents, with three days left. The first list has to be sent before that.
+  agents, with three days left, also when the time is cut and the recording is not erased yet. The first list has to be
+  sent before that.
 
 No flag. The term erases nothing in the first 14 days after its release, and nothing before the first list is sent.

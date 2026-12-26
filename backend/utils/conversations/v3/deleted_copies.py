@@ -57,7 +57,7 @@ TERM = timedelta(days=26)
 LEAST = timedelta(days=14)
 # In a stored hidden span and in its cut: the deletions that hid it.
 DELETED_BY = 'deleted_by'
-# In a stored hidden span: when its lines can no longer be brought back.
+# In a stored hidden span and in its cut: when its lines can no longer be brought back.
 UNTIL = 'until'
 # In ``deleted_spans``, where a deletion has its conversation: hidden time that nobody asked for before its term ended.
 TERM_CUT = 'hidden_speech_term'
@@ -159,18 +159,17 @@ def _hidden_lines(row: Mapping[str, Any], now: datetime) -> list[tuple[float, fl
     """The recording's lines in order, each with the end of its wait, or None when it is not hidden.
 
     A line that an earlier pass hid keeps its end: it must not wait longer because other speech was hidden later. The
-    codes tell it from a new line in a pause that a stored span has in it.
+    codes tell it from a new line in a pause that a stored span has in it. Its own span is the first to end of those it
+    touches: no span touches a line that stays longer (``_hidden_time``).
     """
     known = row.get(HIDDEN_LINES) or ''
     codes = {known[at : at + 8] for at in range(0, len(known), 8)}
     before = [(_moment(span['start']), _moment(span['end']), utc(span[UNTIL])) for span in row.get(HIDDEN_SPANS) or []]
 
     def ends(low: float, high: float) -> datetime:
-        middle = (low + high) / 2
-        if _code(low, high) in codes and (
-            own := [end for first, last, end in before if end is not None and first <= middle <= last]
-        ):
-            return min(own)
+        touched = [end for first, last, end in before if end is not None and first < high and last > low]
+        if touched and _code(low, high) in codes:
+            return min(touched)
         times = [seconds(mark.get('deleted_at')) for *part, mark in row[DELETIONS] if part[0] < high and part[1] > low]
         last = max((at for at in times if at is not None), default=now.timestamp())
         return max(datetime.fromtimestamp(last, timezone.utc) + TERM, now + LEAST)
@@ -243,7 +242,7 @@ def term_cuts(row: Mapping[str, Any], now: datetime) -> tuple[list[dict[str, Any
     spans = row.get(HIDDEN_SPANS) or []
     left = [span for span in spans if _moment(span[UNTIL]) > now.timestamp()]
     cuts = [
-        {'conversation_id': TERM_CUT, 'start': low, 'end': high, DELETED_BY: list(span[DELETED_BY])}
+        {'conversation_id': TERM_CUT, 'start': low, 'end': high, **{key: span[key] for key in (DELETED_BY, UNTIL)}}
         for span in spans
         if span not in left
         for low, high in _times(without([(_moment(span['start']), _moment(span['end']))], claimed))
@@ -254,9 +253,22 @@ def term_cuts(row: Mapping[str, Any], now: datetime) -> tuple[list[dict[str, Any
 def stored(row: Mapping[str, Any], now: datetime) -> dict[str, Any]:
     """What the builder's commit writes on a recording about its hidden speech."""
 
-    def hid(start: datetime, end: datetime) -> list[str]:
+    def took(low: float, high: float) -> set[str]:
+        return {mark['id'] for start, end, mark in row.get(DELETIONS) or () if start < high and end > low}
+
+    def hid(start: datetime, end: datetime, until: datetime) -> list[str]:
         low, high = start.timestamp(), end.timestamp()
-        return sorted({mark['id'] for start, end, mark in row.get(DELETIONS) or () if start < high and end > low})
+        # A line that stays can part a hidden line. The part after the deleted time has the deletion of its line.
+        return sorted(
+            took(low, high)
+            or set[str]().union(
+                *(
+                    took(first - TICK_SECONDS, last + TICK_SECONDS)
+                    for first, last, ends in lines
+                    if ends == until and first - TICK_SECONDS < high and last + TICK_SECONDS > low
+                )
+            )
+        )
 
     if not hides_speech(row):
         if HIDES_SPEECH not in row:
@@ -271,7 +283,9 @@ def stored(row: Mapping[str, Any], now: datetime) -> dict[str, Any]:
     spans = sorted((*_times([span])[0], end) for end in ends for span in _hidden_time(row, lines, end))
     return {
         HIDES_SPEECH: True,
-        HIDDEN_SPANS: [{'start': low, 'end': high, DELETED_BY: hid(low, high), UNTIL: end} for low, high, end in spans],
+        HIDDEN_SPANS: [
+            {'start': low, 'end': high, DELETED_BY: hid(low, high, end), UNTIL: end} for low, high, end in spans
+        ],
         HIDDEN_LINES: ''.join(sorted({_code(low, high) for low, high, end in lines if end is not None})),
         HIDDEN_UNTIL: ends[0],
     }

@@ -226,11 +226,56 @@ async def test_a_recording_that_is_not_finished_is_erased_later(
     await cards_after(owner, monkeypatch, recording(words(2, 58)))
     over, owner.rows[OTHER]['status'] = until(owner), status
     assert await sweep(over) == (['cut'], 0)
-    assert await sweep(over + DAY) == (['changed'], 0)
+    assert await sweep(over + DAY) == (['not_finished'], 0)
     assert not store._audio_purge_due(owner.rows[OTHER]) and until(owner) == over + 2 * DAY
     owner.rows[OTHER]['status'] = 'completed'
     assert await sweep(over + 2 * DAY) == (['erased'], 0)
-    assert until(owner) is None and len(owner.rows[OTHER]['deleted_spans']) == 1
+    assert until(owner) == over + 3 * DAY and len(owner.rows[OTHER]['deleted_spans']) == 1
+
+
+STUCK = {
+    'sound in batch': ('sound_waits', lambda client, waiting: waiting.update(batch=True)),
+    'held sound': ('sound_waits', lambda client, waiting: waiting.update(held=True)),
+    'not finished': ('not_finished', lambda client, waiting: client.rows[OTHER].update(status='processing')),
+    'the purge fails': ('not_erased', lambda client, waiting: None),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reason,stop', STUCK.values(), ids=STUCK.keys())
+async def test_a_recording_that_is_cut_and_not_erased_is_late(
+    owner, monkeypatch, sweep, waiting, reason, stop
+):  # noqa: F811
+    """Its words are still stored, so an alert has to hear of it before the thirtieth day."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    over, count = until(owner), metrics.HIDDEN_SPEECH_LATE.labels(reason)._value
+    stop(owner, waiting)
+    before, at_once = count.get(), 'erased' if reason == 'not_erased' else 'cut'
+    assert await sweep(over + timedelta(minutes=4)) == ([at_once], 0) and count.get() == before
+    for day in range(1, 5):
+        assert await sweep(over + day * DAY + timedelta(minutes=4 + day)) == ([reason], 0)
+        assert count.get() == before + day
+
+
+@pytest.mark.asyncio
+async def test_a_list_that_gets_old_after_the_cut_is_late_too(owner, monkeypatch, sweep, waiting):  # noqa: F811
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    over, count = until(owner), metrics.HIDDEN_SPEECH_LATE.labels('no_list')._value
+    waiting['batch'], before = True, count.get()
+    assert await sweep(over) == (['cut'], 0)
+    del owner.rows[LIST_SENT]
+    assert await sweep(over + DAY + timedelta(minutes=5), None) == (['no_list'], 0) and count.get() == before + 1
+
+
+@pytest.mark.asyncio
+async def test_a_recording_that_still_shows_a_conversation_is_not_late(
+    owner, monkeypatch, sweep, waiting
+):  # noqa: F811
+    """It goes with that conversation, as after any deletion."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58), words(100, 158)))
+    waiting['batch'] = True
+    assert await sweep(until(owner)) == (['cut'], 0)
+    assert until(owner) is None and owner.rows[OTHER]['claims']
 
 
 @pytest.mark.asyncio

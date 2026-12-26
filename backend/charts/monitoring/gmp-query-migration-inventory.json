@@ -884,11 +884,12 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max(omi_session_privacy_pending_age_seconds{job=\"prod-omi-workerd\",kind=\"hidden_term\"}) or vector(0)",
+      "expression": "(max(omi_session_privacy_pending_age_seconds{job=\"prod-omi-workerd\",kind=\"hidden_term\"}) or vector(0)) + (sum(increase(omi_session_privacy_purge_failures_total{job=\"prod-omi-workerd\",stage=\"age_read\"}[1d])) > 300 or vector(0))",
       "file": "alerts/batch-privacy-late-sweep.json",
       "issues": [],
       "metrics": [
-        "omi_session_privacy_pending_age_seconds"
+        "omi_session_privacy_pending_age_seconds",
+        "omi_session_privacy_purge_failures_total"
       ],
       "owner_title": "Speech hidden after a deletion is late to be erased",
       "owner_uid": "omi-hidden-speech-term-late",

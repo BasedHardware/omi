@@ -102,8 +102,11 @@ async def test_hidden_speech_waits_26_days_from_the_deletion_and_at_least_14_fro
     assert await sweep(until(owner)) == (['erased'], 0)
     assert store._audio_purge_due(owner.rows[OTHER])
     (cut,) = owner.rows[OTHER]['deleted_spans']
-    assert cut['deleted_by'] == ['gone'], 'whose words these were'
-    assert await sweep(hidden + 90 * DAY) == ([], 0), 'once'
+    assert cut['deleted_by'] == ['gone'] and cut['until'] == span['until'], 'whose words these were, and until when'
+    # The purge has erased the recording by the next look.
+    owner.rows[OTHER].update(deleted=True, v3_audio_erased=True, v3_audio_purge_pending=False)
+    assert await sweep(hidden + 90 * DAY) == (['changed'], 0)
+    assert until(owner) is None and await sweep(hidden + 99 * DAY) == ([], 0), 'once'
 
 
 @pytest.mark.asyncio

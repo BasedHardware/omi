@@ -187,6 +187,8 @@ async def test_the_end_of_hidden_speech_takes_only_the_time_that_is_left(sweep, 
         return 'erased'
 
     monkeypatch.setattr(service.conversations_v3_hidden_speech, 'end', end)
+    left = []
+    monkeypatch.setattr(service.conversations_v3_hidden_speech, 'not_reached', lambda *row: left.append(row[1]))
     # The phases before it take 100 of the 525 seconds: a third one would begin after 500.
     sweep.redrive.side_effect = lambda *_: setattr(clock, 'seconds', clock.seconds + 100) or 0
     deferred = steps('hidden_speech', 'deferred')
@@ -194,6 +196,7 @@ async def test_the_end_of_hidden_speech_takes_only_the_time_that_is_left(sweep, 
     assert len(waiting) == 1 and steps('hidden_speech', 'deferred') == deferred + 1
     assert (await post_sweep()).status_code == 200
     assert not waiting and steps('hidden_speech', 'deferred') == deferred + 1
+    assert left == ['owner2'], 'it is asked how late it is'
 
 
 @pytest.mark.asyncio

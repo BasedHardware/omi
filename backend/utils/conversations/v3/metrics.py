@@ -111,7 +111,8 @@ HIDDEN_SPEECH_ENDED = Counter(
     'Recordings whose time to bring hidden speech back was over: cut, erased, legal_hold, owner_deleting, listed, no_list, '
     'mark_gone or pass_owed (asked again a day later; no_list: nobody has sent the list of accounts to keep; mark_gone: a '
     'deletion has no mark any more), go_waits (workerd keeps hidden words of this time a little longer), sound_waits (cut, '
-    'but sound of the recording is still to be shown), shown by a conversation, or changed meanwhile',
+    'but sound of the recording is still to be shown), not_finished (cut, but the recording is not completed), not_erased '
+    '(the purge has not erased it in a day), shown by a conversation, or changed meanwhile',
     ['outcome'],
 )
 HIDDEN_SPEECH_LATE = Counter(
@@ -128,6 +129,9 @@ for _reason in (
     'mark_gone',
     'pass_owed',
     'go_waits',
+    'sound_waits',
+    'not_finished',
+    'not_erased',
     'failed',
     'not_looked_at',
 ):

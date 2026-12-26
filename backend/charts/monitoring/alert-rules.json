@@ -37950,7 +37950,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "max(omi_session_privacy_pending_age_seconds{job=\"prod-omi-workerd\",kind=\"hidden_term\"}) or vector(0)",
+          "expr": "(max(omi_session_privacy_pending_age_seconds{job=\"prod-omi-workerd\",kind=\"hidden_term\"}) or vector(0)) + (sum(increase(omi_session_privacy_purge_failures_total{job=\"prod-omi-workerd\",stage=\"age_read\"}[1d])) > 300 or vector(0))",
           "instant": true,
           "refId": "A"
         }
@@ -38068,9 +38068,9 @@
       "dashboard_url": "https://monitor.omi.me/d/omi-batch-stuck-census",
       "summary": "Speech that a deletion hid is still stored a day after its term, or nothing looks for it. The term is 26 days, and it has to be gone after 30.",
       "user_impact": "Words of a deleted conversation stay stored longer than they should. Nobody sees them.",
-      "scope": "Agent tier. workerd: rows of hidden_speech older than 27 days (kind hidden_term). Backend: daily looks at a recording whose hidden speech is a day late, and the hidden_speech phase of the v3 recovery sweep. A legal hold, an account that is being deleted, an account on the operators' list and an operator who opened the deletion are correct waits and stay out.",
+      "scope": "Agent tier. workerd: rows of hidden_speech older than 27 days (kind hidden_term), or more than 300 failed reads of that age in a day. Backend: daily looks at a recording whose hidden speech is a day past its own term (15 to 27 days after it was hidden), also when its time is cut and the recording is still not erased, and the hidden_speech phase of the v3 recovery sweep. A legal hold, an account that is being deleted, an account on the operators' list and an operator who opened the deletion are correct waits and stay out.",
       "verification": "In Grafana Explore on gmp-cloud-run, read omi_session_privacy_waiting_rows{kind=\"hidden_term\"} by reason, increase(omi_conversations_v3_hidden_speech_late_total[26h]) by reason and omi_conversations_v3_sweep_steps_total{phase=\"hidden_speech\"} by outcome.",
-      "safe_next_action": "no_list: ask the owner of the list of accounts to keep to send it again. mark_gone: find the deletion of that conversation in the audit log. Otherwise follow the error of the hidden_sound step in workerd or of the sweep. Never erase by hand.",
+      "safe_next_action": "no_list: ask the owner of the list of accounts to keep to send it again. mark_gone: find the deletion of that conversation in the audit log. not_erased: follow omi_conversations_v3_audio_purges_total. sound_waits: sound of that recording waits in Batch, in Go or for the allowance of the plan. Otherwise follow the error of the hidden_sound step in workerd or of the sweep. Never erase by hand.",
       "runbook": "backend/docs/listen_pusher_pipeline/deleted-copies.md"
     },
     "labels": {

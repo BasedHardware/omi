@@ -41,20 +41,24 @@ def test_the_correct_waits_do_not_fire():
     waits = set(left_out[1].split('|'))
     reasons = {sample.labels['reason'] for family in metrics.HIDDEN_SPEECH_LATE.collect() for sample in family.samples}
     assert waits == {'legal_hold', 'owner_deleting', 'listed', 'go_waits'} and waits < reasons
-    assert {'no_list', 'mark_gone', 'pass_owed', 'failed', 'not_looked_at'} <= reasons - waits
+    stuck = {'no_list', 'mark_gone', 'pass_owed', 'sound_waits', 'not_finished', 'not_erased', 'failed'}
+    assert reasons - waits == {*stuck, 'not_looked_at'}
 
 
 def test_it_reads_what_the_services_publish():
     named = set().union(*(metric_names(expr) for expr in QUERIES.values()))
     assert named == {
         'omi_session_privacy_pending_age_seconds',
+        'omi_session_privacy_purge_failures_total',
         'omi_conversations_v3_hidden_speech_late_total',
         'omi_conversations_v3_sweep_steps_total',
     }
     worker = (REPO / 'backend-go/cmd/workerd/session_privacy_purge.go').read_text()
     assert '"omi_session_privacy_pending_age_seconds"' in worker and 'WithLabelValues("hidden_term")' in worker
+    # A look that cannot read the age leaves the last one, so its failures count too.
+    assert '"omi_session_privacy_purge_failures_total"' in worker and 'WithLabelValues("age_read", ' in worker
     families = {family.name + '_total' for metric in BUILDER for family in metric.collect()}
-    assert named - families == {'omi_session_privacy_pending_age_seconds'}
+    assert {name for name in named - families if not name.startswith('omi_session_privacy_')} == set()
     combined = {rule['uid']: rule for rule in json.loads((MONITORING / 'alert-rules.json').read_text())}
     assert combined[RULE['uid']] == RULE
 

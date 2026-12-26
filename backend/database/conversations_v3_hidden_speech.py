@@ -47,7 +47,7 @@ AFTER_GO = timedelta(hours=1)
 FOR_GO = timedelta(days=3)
 
 
-# Nothing of what was over is left.
+# Nothing of what was over is left, or its erasure begins now.
 ENDED = frozenset({'cut', 'erased', 'shown', 'changed'})
 
 
@@ -95,13 +95,21 @@ def _put_off(client: Any, uid: str, rid: str, now: datetime) -> dict[str, Any]:
 
 def _note_late(row: dict[str, Any], now: datetime, outcome: str) -> None:
     """Count hidden speech that is still there a day after its end, by what stops it, and a look that came a day late.
-    An alert reads this: three days are left then (``deleted_copies.TERM``)."""
-    ends = [utc(span.get(UNTIL)) for span in row.get(HIDDEN_SPANS) or []]
+    It is still there in a recording that shows nothing else, also after the cut, until that recording is erased. An
+    alert reads this: three days are left then (``deleted_copies.TERM``)."""
+    hidden = row.get(HIDDEN_SPANS) or []
+    ends = [utc(span.get(UNTIL)) for span in (term_cut_already(row) if _shows_nothing(row, [], hidden) else hidden)]
     look = utc(row.get(HIDDEN_UNTIL))
     if outcome not in ENDED and any(end is not None and now - end > LATER for end in ends):
         metrics.safe_metric(lambda: metrics.HIDDEN_SPEECH_LATE.labels(outcome).inc())
     elif look is not None and now - look > LATER:
         metrics.safe_metric(lambda: metrics.HIDDEN_SPEECH_LATE.labels('not_looked_at').inc())
+
+
+def not_reached(client: Any, uid: str, rid: str, now: datetime) -> None:
+    """The sweep had no time for this recording, the first in the queue."""
+    row = client.collection('users').document(uid).collection('conversations').document(rid).get().to_dict() or {}
+    _note_late(row, now, 'changed')
 
 
 def _why_kept(client: Any, uid: str, now: datetime, tx: Any = None) -> str | None:
@@ -175,6 +183,10 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
     before = ref.get().to_dict() or {}
     go_until, sound_waits, erases = None, False, False
     if not before.get('deleted') and _over(before, now) and (before.get(HIDDEN_SPANS) or term_cut_already(before)):
+        if kept := _why_kept(client, uid, now):
+            # Asked before Go and Batch, which nobody needs then.
+            _note_late(_put_off(client, uid, rid, now), now, kept)
+            return kept
         erases = _erases(before, *term_cuts(before, now))
         go_until, sound_waits = _waits(client, uid, rid, before, erases)
 
@@ -222,14 +234,16 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
             {
                 'deleted_spans': [*(row.get('deleted_spans') or []), *cuts],
                 **(waiting or {HIDES_SPEECH: False, **NOTHING_HIDDEN}),
-                **({'v3_audio_purge_pending': True} if erase else look_again),
+                # Also when the purge erases it now: whatever stops the purge is found a day later.
+                **look_again,
+                **({'v3_audio_purge_pending': True} if erase else {}),
             },
         )
         if erase:
-            return 'erased'
+            return 'not_erased' if row.get('v3_audio_purge_pending') else 'erased'
         if cuts:
             return 'cut'
-        return 'sound_waits' if sound_waits else 'changed' if look_again or left else 'shown'
+        return 'sound_waits' if sound_waits else 'not_finished' if look_again else 'changed' if left else 'shown'
 
     outcome = cut(client.transaction())
     _note_late(before, now, outcome)
