@@ -27,6 +27,7 @@ from database.legal_holds import (
     LegalHoldAuthorityUnavailable,
 )
 from google.api_core.exceptions import Aborted, AlreadyExists, InvalidArgument
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from testing.import_isolation import stub_modules, AutoMockModule
 from utils.log_sanitizer import sanitize
 
@@ -588,6 +589,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
         {
             'conversation_tombstones': tombstones,
             'HTTPException': HTTPException,
+            'is_pre_pairing_quarantined': is_pre_pairing_quarantined,
             'logger': MagicMock(),
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c', 'sync_merged_from': ['donor']}),
             'vector_db': vector_db,
@@ -639,6 +641,7 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
         {
             'conversation_tombstones': tombstones,
             'HTTPException': HTTPException,
+            'is_pre_pairing_quarantined': is_pre_pairing_quarantined,
             'logger': MagicMock(),
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c'}),
             'vector_db': SimpleNamespace(delete_vector=MagicMock(), delete_transcript_chunk_vectors=MagicMock()),
