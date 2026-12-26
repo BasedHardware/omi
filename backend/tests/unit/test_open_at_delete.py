@@ -10,6 +10,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, St
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 END = START + timedelta(seconds=10)
+LATER = timedelta(seconds=2)
 CARD = ('users', 'u', 'conversations', 'c')
 REC = (*CARD[:-1], 'r')
 MARK = ('users', 'u', deletes.COLLECTION, 'c')
@@ -94,6 +95,14 @@ def test_each_recording_is_independent(store):
             'capture_evidence': {'origin': 'live'},
             'claims': [{**CLAIM, 'start': None}],
         },
+        'pieces': {'claims': [CLAIM, {**CLAIM, 'end': END + LATER}, {**CLAIM, 'end': END - LATER}]},
+        'unclaimed': {'claims': []},
+        'earlier': {'claims': [{**CLAIM, 'conversation_id': 'before', 'end': START + LATER}, CLAIM]},
+        'same_end': {'claims': [CLAIM, {**CLAIM, 'conversation_id': 'next', 'start': END - LATER}]},
+        'origin': {'record_lane_owner': None, 'capture_evidence': {'origin': 'live'}},
+        'target': {'record_lane_owner': None, 'sync_live_target': True},
+        'live_lane': {'record_lane_owner': 'batch_sync_v1', 'sync_live_target': True},
+        'no_lane': {'record_lane_owner': None, 'sync_live_target': False},
     }
     for rid, patch in rows.items():
         store.rows[(*REC[:-1], rid)] = {**store.rows[REC], **patch}
@@ -106,6 +115,14 @@ def test_each_recording_is_independent(store):
         'null': (None, 'unreadable'),
         'missing': (END, 'unreadable'),
         'odd': (END, 'unreadable'),
+        'pieces': (END + LATER, None),
+        'unclaimed': (END, None),
+        'earlier': (END, None),
+        'same_end': (END, 'other_conversation'),
+        'origin': (END, None),
+        'target': (END, None),
+        'live_lane': (END, None),
+        'no_lane': (END, 'file'),
         'absent': (None, 'unreadable'),
     }
 
@@ -164,5 +181,5 @@ def test_without_recordings(store, monkeypatch):
         lambda client, body, **kw: deletes._in_transaction(client, lambda tx: body(tx, False)),
     )
     delete(store, 'accept')
-    assert FIELD not in store.rows[MARK]
+    assert store.rows[MARK][FIELD] == []
     assert REC not in store.reads

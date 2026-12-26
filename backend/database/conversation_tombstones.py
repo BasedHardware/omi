@@ -124,9 +124,8 @@ def _recording_at_delete(rid, recording, conversation_id, row):
         item['end'] = max(own)
         lane = recording.get('record_lane_owner')
         evidence = recording.get('capture_evidence') or {}
-        live = lane == 'batch_live_v1' or (
-            not lane and (recording.get('sync_live_target') is True or evidence.get('origin') == 'live')
-        )
+        # A stored upload can stamp its own lane on a recording that is still live.
+        live = lane == 'batch_live_v1' or recording.get('sync_live_target') is True or evidence.get('origin') == 'live'
         if any(not isinstance(c.get('start'), datetime) for c in claims):
             return item
         if not live:
@@ -134,7 +133,7 @@ def _recording_at_delete(rid, recording, conversation_id, row):
         else:
             others = [c.get('end') for c in claims if c['conversation_id'] != conversation_id]
             if all(isinstance(end, datetime) for end in others):
-                item['reason'] = 'other_conversation' if any(end > item['end'] for end in others) else None
+                item['reason'] = 'other_conversation' if any(end >= item['end'] for end in others) else None
     except Exception:
         pass
     return item
@@ -149,7 +148,7 @@ def _tombstone_payload(conversation_id: str, row: dict, *, kept_by_merge: bool =
         'client_session_id': external.get('from_segments_client_session_id'),
     }
     try:
-        if sources and row.get('status') == 'in_progress' and not external.get('merge_metadata'):
+        if row.get('status') == 'in_progress' and not external.get('merge_metadata'):
             payload['open_at_delete'] = [
                 _recording_at_delete(snap.reference.id, rec, conversation_id, row) for snap, rec in sources
             ]
