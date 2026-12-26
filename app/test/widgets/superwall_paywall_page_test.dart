@@ -438,6 +438,34 @@ void main() {
         expect(signOuts, 1);
       });
 
+      // Superwall loads its view again, and counts another presentation, when an opaque page covers it on iOS.
+      testWidgets('deletion keeps the Superwall view on stage', (tester) async {
+        final l10n = lookupAppLocalizations(const Locale('en'));
+        await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(true), onSignOut: () async {});
+        await tester.tap(account);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('held_account_delete')));
+        await tester.pumpAndSettle();
+        void onTop(String title) {
+          expect(ModalRoute.of(tester.element(find.text(title)))!.opaque, isFalse);
+          // Found without skipOffstage: false, so the page below is still on stage.
+          expect(find.byType(SuperwallPaywallPage), findsOneWidget);
+        }
+
+        onTop(l10n.deleteFlowReasonTitle);
+        await tester.ensureVisible(find.text(l10n.deleteReasonOther));
+        await tester.tap(find.text(l10n.deleteReasonOther));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(l10n.continueButton));
+        await tester.pumpAndSettle();
+        onTop(l10n.deleteFlowFeedbackTitle);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(account.hitTestable(), findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
       testWidgets('opens signing out and deletion; only a confirmed sign-out signs out', (tester) async {
         var signOuts = 0;
         final done = Completer<void>();

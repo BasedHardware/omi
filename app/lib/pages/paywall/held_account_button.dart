@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/pages/settings/settings_destinations.dart';
-import 'package:omi/pages/settings/settings_search_index.dart' show SettingsDestination;
+import 'package:omi/pages/settings/delete_account.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 
 /// "Account", in the corner of a paywall that holds its reader (`PaywallHold`). Settings is behind
 /// Home, which they cannot reach yet, so signing out and deleting the account are here.
@@ -74,7 +75,8 @@ class HeldAccountButton extends StatelessWidget {
           onTap: () {
             if (!close(sheet)) return;
             onAction(SuperwallPaywallActionAction.accountDelete);
-            unawaited(openSettingsDestination(page, SettingsDestination.deleteAccount));
+            PlatformManager.instance.analytics.pageOpened('Profile Delete Account Dialog');
+            unawaited(routeOverSuperwall(page, const DeleteAccount(overSuperwall: true)));
           },
         ),
       ]),
