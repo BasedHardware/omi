@@ -218,7 +218,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': '22143c723bebf6616f12470c92cadc02ab585d4a06c7db168f7b88f7a0235be0',
+    'database.conversations_v3.record_blocked': '6b2b866396550223961f9d200e4a6381dc35816bc95115c43887ba431a2f0c26',
     'database.conversations_v3.commit_projection': 'f0b6383865e9f08c2b1e6c1bf5ee272a2fdf352f43ed5de75c41a9efa041d957',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
@@ -1017,7 +1017,6 @@ _add(
             'database.action_items.create_action_item',
             'database.action_items.get_action_item_ids',
             'database.action_items.get_active_action_item_by_description',
-            'database.action_items.get_scores',
             'database.action_items.get_visible_action_item_ids',
             'database.action_items.iter_all_action_items',
         ),
@@ -1130,14 +1129,6 @@ _add(
 )
 _add(DriverEntry('database.action_items.get_pending_apple_reminders_sync', base={'uid': UID}))
 _add(DriverEntry('database.action_items.has_completed_action_item', base={'uid': UID}))
-_add(
-    DriverEntry(
-        'database.action_items.get_scores',
-        base={'uid': UID},
-        domains={'date': [None, '2026-01-01']},
-        neutrals={'tz': (timezone.utc, 'presentation tz; does not change filters')},
-    )
-)
 _add(
     DriverEntry(
         'database.action_items.get_visible_action_item_ids',
@@ -2011,6 +2002,14 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.backlog_release_reads.recordings_started_between',
+        base={'uid': UID, 'start': T0, 'end': T1, 'limit': 200},
+    )
+)
+_add(DriverEntry('database.backlog_release_reads.first_recordings', base={'uid': UID, 'limit': 20}))
+_add(DriverEntry('database.backlog_release_reads.deletion_markers', base={'uid': UID, 'limit': 2000}))
+_add(
+    DriverEntry(
         'database.late_rollover_reads.deletions_since',
         base={'uid': UID, 'since': T0},
     )
@@ -2212,6 +2211,13 @@ _add(
             f'users/{UID}/conversations/conv-1',
             {'visibility': 'private', 'data_protection_level': 'standard', 'created_at': T0},
         ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations._migrate_photos_level',
+        ('database.conversations.migrate_conversations_level_batch',),
+        "One conversation's photos, read once before and once after its row changes level.",
     )
 )
 _add(DriverEntry('database.conversations.unlock_all_conversations', base={'uid': UID}, domains={'limit': [None, 100]}))
@@ -3484,6 +3490,7 @@ _add(
     )
 )
 _add(DriverEntry('database.notifications.remove_invalid_token', base={'token': 'token-1'}))
+_add(DriverEntry('database.notifications.remove_token', base={'uid': UID, 'token': 'token-1'}))
 _add(
     DriverEntry(
         'database.notifications.save_token',

@@ -330,3 +330,5 @@ answers 409 `locked`; ordinary background reconcile acknowledges `busy` with HTT
 `CONVERSATION_PROCESSING_RETRYABLE_PROVIDER_FAILURE_ENABLED` defaults to on; off restores the generic 500 path. Synchronous mobile
 processing uses typed 503 + `Retry-After` while the switch is on. See the [provider retry change
 note](./changes/2026-11-23-v3-outline-retryable-503.md).
+
+Change notes: [longest unit first and two shadows](changes/2026-12-23-longest-unit-first-and-two-shadows.md), [tail bleed, capture hold, notes language](changes/2026-12-23-v3-tail-bleed-capture-hold-notes-language.md).

@@ -85,7 +85,7 @@ func TestSyncMigrationBatch(t *testing.T) {
 	const run = "conversations_v3_backfill_runs/r"
 	const prior = run + "/conversations_v3_rederive_priors/donor"
 	put("messages/a", map[string]any{"text": "chat"})
-	put("memories/b", map[string]any{"content": "memory"})
+	put("memories/b", map[string]any{"content": "memory", "evidence": []any{map[string]any{"quote": "words"}}})
 	put(conversation, map[string]any{"transcript_segments": []any{map[string]any{"text": "words"}}, "sync_merged_from": []string{"donor"}})
 	put(photo, map[string]any{"base64": "image"})
 	put(run, map[string]any{"mode": "rederive-live"})
@@ -93,7 +93,7 @@ func TestSyncMigrationBatch(t *testing.T) {
 	const body = `{"requests":[{"type":"chat","id":"a","target_level":"enhanced"},{"type":"memory","id":"b","target_level":"enhanced"},{"type":"conversation","id":"c","target_level":"enhanced"}]}`
 	request(body, 200, `"status":"ok"`)
 	codec := crypt.New(b.secret)
-	for _, test := range []struct{ path, key, want string }{{"messages/a", "text", "chat"}, {"memories/b", "content", "memory"}, {photo, "base64", "image"}} {
+	for _, test := range []struct{ path, key, want string }{{"messages/a", "text", "chat"}, {"memories/b", "content", "memory"}, {"memories/b", "evidence", `[{"quote":"words"}]`}, {photo, "base64", "image"}} {
 		row := get(test.path)
 		value, ok := row[test.key].(string)
 		if !ok {
@@ -117,13 +117,14 @@ func TestSyncMigrationBatch(t *testing.T) {
 	if get(conversation)["transcript_segments"] != row["transcript_segments"] {
 		t.Fatal("retry changed ciphertext")
 	}
-	request(strings.ReplaceAll(body, "enhanced", "standard"), 200, `"status":"ok"`)
-	if get(photo)["base64"] != "image" || get("messages/a")["text"] != "chat" {
-		t.Fatal("standard migration lost original data")
+	request(strings.ReplaceAll(body, "enhanced", "standard"), 400, "Invalid target_level")
+	if get(conversation)["data_protection_level"] != "enhanced" || get("messages/a")["data_protection_level"] != "enhanced" {
+		t.Fatal("a refused level changed a row")
 	}
 	request(`{"requests":[{}]}`, 422, "requests")
 	request(`{"requests":[{"type":"other","id":"a","target_level":"enhanced"}]}`, 500, "Unknown object type for migration")
 	put(conversation, map[string]any{"transcript_segments": map[string]any{"format": "unknown"}})
+	put(photo, map[string]any{"base64": "image"})
 	request(body, 500, "Failed to migrate batch of type conversation")
 	if get(conversation)["data_protection_level"] != nil || get(photo)["base64"] != "image" {
 		t.Fatal("partial migration of an unreadable conversation")
@@ -175,9 +176,10 @@ func TestSyncMigrationBatch(t *testing.T) {
 		}
 	}
 
+	put("messages/a", map[string]any{"text": "chat"})
 	db.Mark(t, uploadOwner, map[string]any{"wipe_status": "pending"})
-	request(strings.ReplaceAll(body, "enhanced", "standard"), 500, "Failed to migrate batch of type chat")
-	if get("messages/a")["data_protection_level"] != "enhanced" {
+	request(body, 500, "Failed to migrate batch of type chat")
+	if get("messages/a")["text"] != "chat" {
 		t.Fatal("wrote through deletion marker")
 	}
 }

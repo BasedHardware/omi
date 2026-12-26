@@ -1,5 +1,8 @@
 # Paid backlog release and fresh uploads
 
+The release mark described here was replaced on 2026-12-25: [every released piece is marked](2026-12-25-named-account-release.md).
+The paid-plan check stands.
+
 [Historical batch projection](../sync-and-recovery.md#historical-batch-projection) uses the
 owner's first metered commit time as the cutoff. Only earlier enqueues can receive the release
 mark. Trusted captures must exceed the historical age. Untrusted captures require an explicit
