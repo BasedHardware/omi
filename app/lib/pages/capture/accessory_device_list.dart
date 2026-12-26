@@ -25,9 +25,12 @@ String accessoryDeviceLabel(BtDevice device) => '${device.name} · ${accessorySh
 /// New Device under the list) stay in view. The trailing menu removes a device (an old pendant) from
 /// the app.
 class AccessoryDeviceList extends StatefulWidget {
-  const AccessoryDeviceList({super.key, required this.flow});
+  const AccessoryDeviceList({super.key, required this.flow, this.enabled = true});
 
   final AccessoryPairingFlow flow;
+
+  /// False while a connect outside this list (an Apple Watch, a page that was left) runs.
+  final bool enabled;
 
   @override
   State<AccessoryDeviceList> createState() => _AccessoryDeviceListState();
@@ -52,7 +55,9 @@ class _AccessoryDeviceListState extends State<AccessoryDeviceList> {
           padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
           child: ClipRRect(
             borderRadius: OmiRadius.lgAll,
-            child: Material(color: OmiColors.surface1, child: _AccessoryDeviceRow(flow: flow, choice: choice)),
+            child: Material(
+                color: OmiColors.surface1,
+                child: _AccessoryDeviceRow(flow: flow, choice: choice, enabled: widget.enabled)),
           ),
         );
     return Column(
@@ -76,10 +81,11 @@ class _AccessoryDeviceListState extends State<AccessoryDeviceList> {
 }
 
 class _AccessoryDeviceRow extends StatelessWidget {
-  const _AccessoryDeviceRow({required this.flow, required this.choice});
+  const _AccessoryDeviceRow({required this.flow, required this.choice, required this.enabled});
 
   final AccessoryPairingFlow flow;
   final AccessoryChoice choice;
+  final bool enabled;
 
   BtDevice get device => choice.device;
 
@@ -120,7 +126,7 @@ class _AccessoryDeviceRow extends StatelessWidget {
       key: Key('accessory_device_menu_${device.id}'),
       icon: const Icon(Icons.more_horiz),
       label: context.l10n.pairingDeviceOptions,
-      onPressed: flow.isBusy ? null : () => _showMenu(context),
+      onPressed: flow.isBusy || !enabled ? null : () => _showMenu(context),
     );
     if (!_failed) return menu;
     return Row(
@@ -163,7 +169,7 @@ class _AccessoryDeviceRow extends StatelessWidget {
       subtitle: _subtitle(context),
       trailing: _trailing(context),
       showChevron: false,
-      onTap: flow.isBusy || (_active && flow.phase == AccessoryPairingPhase.connected)
+      onTap: flow.isBusy || !enabled || (_active && flow.phase == AccessoryPairingPhase.connected)
           ? null
           : () => flow.connectChoice(device),
     );
