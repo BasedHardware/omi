@@ -224,7 +224,7 @@ def inspect_configmap_chart(root: Path, chart: Path, binding: dict[str, str], ta
     """
     if target != binding['entrypoint']:
         raise ValueError(f'{chart}: unexpected ConfigMap entrypoint {target}')
-    template = (chart / binding['template']).read_text()
+    template = (chart / binding['template']).read_text(encoding='utf-8')
     mount = str(PurePosixPath(target).parent)
     volume = re.escape(binding['volume'])
     if not re.search(rf'- name: {volume}\s+mountPath: {re.escape(mount)}\s+readOnly: true', template):
@@ -243,7 +243,7 @@ def inspect_configmap_chart(root: Path, chart: Path, binding: dict[str, str], ta
             raise ValueError(f'{chart}: missing ConfigMap source binding for {name}')
     if (chart / binding['logging']).read_bytes() != (root / 'backend/omi_logging.py').read_bytes():
         raise ValueError(f'{chart}: shared omi_logging.py missing or shadowed; regenerate chart copy')
-    return source_violations((chart / binding['source']).read_text())
+    return source_violations((chart / binding['source']).read_text(encoding='utf-8'))
 
 
 def inventory(root: Path = ROOT) -> dict[str, dict[str, int]]:
@@ -251,7 +251,7 @@ def inventory(root: Path = ROOT) -> dict[str, dict[str, int]]:
     by_docker: dict[Path, list[Any]] = {}
     for c in contracts:
         by_docker.setdefault(c.dockerfile, []).append(c)
-    registry = json.loads((root / 'backend/runtime_images.json').read_text())
+    registry = json.loads((root / 'backend/runtime_images.json').read_text(encoding='utf-8'))
     bindings: dict[str, str] = registry['logging_chart_images']
     configmap_bindings = registry.get('logging_configmap_charts', {})
     # Non-Python images (the Rust listen-edge) log through their own runtime; the
@@ -265,7 +265,7 @@ def inventory(root: Path = ROOT) -> dict[str, dict[str, int]]:
     ) -> None:
         source = source_path(dockerfile, context, workdir, target, stage)
         key = f'{source.relative_to(root).as_posix()}::{binding}'
-        sources[key] = source_violations(source.read_text())
+        sources[key] = source_violations(source.read_text(encoding='utf-8'))
         if not sources[key].get('missing_setup'):
             shared = copied_source(dockerfile, context, workdir, workdir / 'omi_logging.py', stage)
             if shared != root / 'backend/omi_logging.py':
@@ -302,7 +302,7 @@ def inventory(root: Path = ROOT) -> dict[str, dict[str, int]]:
         if chart.name == 'monitoring' or not chart.is_dir():
             continue
         for path in sorted(set(chart.rglob('*.yaml')) | set(chart.rglob('*.yml'))):
-            for position, target in enumerate(helm_targets(path.read_text())):
+            for position, target in enumerate(helm_targets(path.read_text(encoding='utf-8'))):
                 if chart.name in configmap_bindings:
                     binding = configmap_bindings[chart.name]
                     if path != chart / binding['template']:
@@ -319,7 +319,7 @@ def inventory(root: Path = ROOT) -> dict[str, dict[str, int]]:
                     contract.build_context,
                     workdir,
                     target,
-                    f'helm:{path.relative_to(root)}:{position}:{contract.name}:{target}',
+                    f'helm:{path.relative_to(root).as_posix()}:{position}:{contract.name}:{target}',
                     getattr(contract, 'target', None),
                 )
     return dict(sorted(sources.items()))
@@ -423,9 +423,11 @@ def check_pending(
 
 def previous_pending(base: str) -> dict[str, dict[str, int]]:
     subprocess.run(['git', 'rev-parse', '--verify', f'{base}^{{commit}}'], cwd=ROOT, check=True, capture_output=True)
-    names = subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', base], cwd=ROOT, text=True).splitlines()
+    names = subprocess.check_output(
+        ['git', 'ls-tree', '-r', '--name-only', base], cwd=ROOT, encoding='utf-8'
+    ).splitlines()
     if PENDING in names:
-        return json.loads(subprocess.check_output(['git', 'show', f'{base}:{PENDING}'], cwd=ROOT, text=True))
+        return json.loads(subprocess.check_output(['git', 'show', f'{base}:{PENDING}'], cwd=ROOT))
     # Bootstrap the first guard from the base revision's actual production sources.
     # Only new guard metadata/code is overlaid; entrypoints and Dockerfiles stay at base.
     selected = [
@@ -440,16 +442,14 @@ def previous_pending(base: str) -> dict[str, dict[str, int]]:
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             tar.extractall(root, filter='data')
         registry = root / 'backend/runtime_images.json'
-        data = json.loads(registry.read_text())
-        data['logging_chart_images'] = json.loads((ROOT / 'backend/runtime_images.json').read_text())[
+        data = json.loads(registry.read_text(encoding='utf-8'))
+        data['logging_chart_images'] = json.loads((ROOT / 'backend/runtime_images.json').read_text(encoding='utf-8'))[
             'logging_chart_images'
         ]
-        registry.write_text(json.dumps(data))
+        registry.write_text(json.dumps(data), encoding='utf-8')
         script = root / 'backend/scripts/check_logging_entrypoints.py'
-        script.write_text(Path(__file__).read_text())
-        return json.loads(
-            subprocess.check_output([sys.executable, str(script), '--inventory-only'], cwd=root, text=True)
-        )
+        script.write_bytes(Path(__file__).read_bytes())
+        return json.loads(subprocess.check_output([sys.executable, str(script), '--inventory-only'], cwd=root))
 
 
 def main() -> bool:
@@ -463,7 +463,7 @@ def main() -> bool:
         if args.inventory_only:
             print(json.dumps(actual))
             return False
-        pending = json.loads((ROOT / PENDING).read_text())
+        pending = json.loads((ROOT / PENDING).read_text(encoding='utf-8'))
         previous = previous_pending(args.base) if args.base else None
         errors = check_pending(actual, pending, previous)
     except (ValueError, OSError, SyntaxError, subprocess.CalledProcessError) as error:
