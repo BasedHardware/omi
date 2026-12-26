@@ -1724,6 +1724,42 @@
         "title": "AdviceResponse",
         "type": "object"
       },
+      "After": {
+        "additionalProperties": false,
+        "properties": {
+          "generation": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "title": "Generation",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "start_frame": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Start Frame",
+            "type": "integer"
+          },
+          "start_ts": {
+            "maximum": 360000000000.0,
+            "minimum": 0.0,
+            "title": "Start Ts",
+            "type": "number"
+          }
+        },
+        "required": [
+          "path",
+          "generation",
+          "start_ts",
+          "start_frame"
+        ],
+        "title": "After",
+        "type": "object"
+      },
       "AgentProposalAnswer": {
         "additionalProperties": false,
         "properties": {
@@ -5421,6 +5457,42 @@
           "items"
         ],
         "title": "BatchUpdateActionItemsRequest",
+        "type": "object"
+      },
+      "Before": {
+        "additionalProperties": false,
+        "properties": {
+          "end_frame": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "End Frame",
+            "type": "integer"
+          },
+          "end_ts": {
+            "maximum": 360000000000.0,
+            "minimum": 0.0,
+            "title": "End Ts",
+            "type": "number"
+          },
+          "generation": {
+            "pattern": "^[1-9][0-9]{0,19}$",
+            "title": "Generation",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "generation",
+          "end_ts",
+          "end_frame"
+        ],
+        "title": "Before",
         "type": "object"
       },
       "Body_create_app_v1_apps_post": {
@@ -20133,6 +20205,76 @@
           "structured"
         ],
         "title": "FullConversation",
+        "type": "object"
+      },
+      "Gap": {
+        "additionalProperties": false,
+        "properties": {
+          "after_receipt": {
+            "$ref": "#/components/schemas/After"
+          },
+          "attempt": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "before_receipt": {
+            "$ref": "#/components/schemas/Before"
+          },
+          "capture_root": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "title": "Capture Root",
+            "type": "string"
+          },
+          "clock_epoch": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Clock Epoch",
+            "type": "integer"
+          },
+          "conversation_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,128}$",
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "first_frame": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "First Frame",
+            "type": "integer"
+          },
+          "frames": {
+            "items": {
+              "maxLength": 1700,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 3000,
+            "minItems": 1,
+            "title": "Frames",
+            "type": "array"
+          },
+          "recording_session_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Recording Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "recording_session_id",
+          "capture_root",
+          "clock_epoch",
+          "first_frame",
+          "attempt",
+          "before_receipt",
+          "after_receipt",
+          "frames"
+        ],
+        "title": "Gap",
         "type": "object"
       },
       "GenerateAppIconRequest": {
@@ -79764,6 +79906,88 @@
           "stripe",
           "webhook"
         ]
+      }
+    },
+    "/v1/sync/audio/journal-gaps": {
+      "post": {
+        "operationId": "journal_gaps_v1_sync_audio_journal_gaps_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Gap"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Journal Gaps"
       }
     },
     "/v1/sync/audio/{conversation_id}/precache": {
