@@ -25,6 +25,17 @@ final class ConnectorImportRunnerTests: XCTestCase {
     }
   }
 
+  private var owner: RuntimeOwnerAuthorityTestFixture?
+
+  override func setUp() async throws {
+    owner = RuntimeOwnerAuthorityTestFixture()
+    await owner?.establish(authOwnerID: "connector-import-owner")
+  }
+
+  override func tearDown() async throws {
+    await owner?.restore()
+  }
+
   func testRunsEndWithTheSessionTheyWereStartedIn() async throws {
     let owners = RuntimeOwnerAuthorityTestFixture()
     await owners.establish(authOwnerID: "import-owner-a")

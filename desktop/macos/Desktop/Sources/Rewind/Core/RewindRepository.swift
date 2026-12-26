@@ -46,6 +46,14 @@ actor RewindRepository {
   }
 
   func databasePool() async throws -> DatabasePool? {
+    let pool = try await currentPool()
+    // An account change ends the session before it swaps the pool, so a session that is still
+    // current here proves the pool is that account's.
+    try RecordingOwnerScope.requireAuthorization()
+    return pool
+  }
+
+  private func currentPool() async throws -> DatabasePool? {
     if let cachedPool {
       if cachedGeneration == nil {
         return cachedPool

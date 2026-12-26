@@ -15,6 +15,7 @@ extension AppState {
     let mic = localMicService
     let sys = localSystemService
     let attempt = captureAttempt?.attemptId
+    Self.beginStopWrite(attempt)
     let generation = recordingGeneration
     if wasLocalSTT {
       localMicService = nil
@@ -23,6 +24,7 @@ extension AppState {
     let replay = stopAudioCapture()
     trackStopWrites(
       RecordingOwnerScope.task {
+        defer { Self.endStopWrite(attempt) }
         if wasLocalSTT {
           await mic?.finish()
           await sys?.finish()

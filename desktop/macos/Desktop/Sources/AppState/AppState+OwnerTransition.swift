@@ -27,9 +27,12 @@ extension AppState {
       log("Transcription: stopping — the signed-in account is changing")
       stopCaptureWithoutFinalizing(reason: .sessionEnded)
     }
+    let pending = stopWrites
     do {
       try await DeadlinedOperation.run(seconds: deadline) { await self.waitForStopWrites() }
     } catch {
+      // The drain keeps protecting its row. Don't wait for it again on the next sign-in.
+      if case DeadlinedOperation.Failure.timedOut = error, stopWrites == pending { stopWrites = nil }
       log("Transcription: account change continued before the last recording was fully written")
     }
     // A stop that is still draining would clear the live transcript only once it

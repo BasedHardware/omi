@@ -1281,11 +1281,11 @@ extension SBOnboardingModel {
       return terminal
     }
     if task == nil {
-      // A shared Apps/onboarding import is already running. Don't leave the
-      // row spinning indefinitely; the persisted status is updated by that
-      // authoritative run and the user can retry once it settles.
       contextStates[contextID] = "error"
-      contextDetails[contextID] = "This connection is already syncing. Wait a moment, then retry."
+      contextDetails[contextID] =
+        RecordingOwnerScope.session == nil || !RecordingOwnerScope.isAuthorized
+        ? UserFacingErrorPresentation.message(for: APIError.unauthorized, while: .onboarding)
+        : "This connection is already syncing. Wait a moment, then retry."
     }
   }
 

@@ -112,7 +112,7 @@ final class WALService: ObservableObject {
   let acceptsRecordings: Bool
 
   private var isOwnerSignedIn: Bool {
-    ownerID == nil || RuntimeOwnerIdentity.currentOwnerId() == ownerID
+    ownerID == nil || (RecordingOwnerScope.isAuthorized && RecordingOwnerScope.session?.ownerID == ownerID)
   }
 
   // MARK: - Published Properties
@@ -550,7 +550,7 @@ final class WALService: ObservableObject {
 
   /// Start recording frames from a device
   func startRecording(device: String, codec: String) {
-    guard acceptsRecordings else {
+    guard acceptsRecordings, isOwnerSignedIn else {
       logger.warning("Not keeping device audio: no account is signed in")
       return
     }
@@ -568,7 +568,7 @@ final class WALService: ObservableObject {
 
   /// Add a frame to the current recording
   func addFrame(_ frame: Data, synced: Bool = false) {
-    guard activeFrameBuffer != nil else {
+    guard isOwnerSignedIn, activeFrameBuffer != nil else {
       logger.warning("Ignoring frame received without an active recording identity")
       return
     }
@@ -1195,6 +1195,10 @@ final class WALService: ObservableObject {
   /// Sync all pending WALs to cloud. Entries stay pending while their account is
   /// not the signed-in one.
   func syncToCloud() async {
+    await RecordingOwnerScope.forCurrentSession { await syncOwnedAudio() }
+  }
+
+  private func syncOwnedAudio() async {
     guard isOwnerSignedIn else {
       logger.info("WAL cloud sync deferred: this store's account is not signed in")
       return
@@ -1219,6 +1223,7 @@ final class WALService: ObservableObject {
         logger.info("WAL cloud sync interrupted by account cutover gate")
         break
       }
+      guard isOwnerSignedIn else { return }
       do {
         try await uploadWalToCloud(wal)
       } catch APIError.syncRateLimited {
@@ -1246,6 +1251,7 @@ final class WALService: ObservableObject {
     if await reconciler.reconcileUploadedWals(
       wals: &workingWals, walDirectory: walDirectory, ownerID: ownerID)
     {
+      guard isOwnerSignedIn else { return }
       wals = WALCloudSyncLogic.mergeReconciledUploads(live: wals, snapshot: snapshot, reconciled: workingWals)
       updatePendingWals()
       saveWals()
@@ -1254,6 +1260,7 @@ final class WALService: ObservableObject {
     // Reclaim already-synced audio past the retention window. Runs every sync
     // pass (not just launch) so the wals directory + metadata don't grow without
     // bound — cleanupOldWals was previously never invoked.
+    guard isOwnerSignedIn else { return }
     cleanupOldWals()
 
     // If jobs are still in-flight (.uploaded) after the immediate reconcile,

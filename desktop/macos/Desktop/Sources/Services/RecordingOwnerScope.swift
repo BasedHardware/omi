@@ -16,6 +16,11 @@ enum RecordingOwnerScope {
   /// The signed-in session this work may send requests for.
   @TaskLocal static var authorization: RuntimeOwnerAuthorizationSnapshot?
 
+  /// Inherited work must never acquire a replacement session after a suspension.
+  static var session: RuntimeOwnerAuthorizationSnapshot? {
+    authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot(expectedOwnerID: ownerID)
+  }
+
   /// The account whose database is open now. Storage falls back to the same
   /// name while nobody is signed in and before the first account is restored.
   private static var openOwner: String { RewindDatabase.currentUserId ?? "anonymous" }
@@ -39,12 +44,25 @@ enum RecordingOwnerScope {
     guard isAuthorized else { throw CancellationError() }
   }
 
+  /// Recovery and finalization need both the original session and its open database.
+  /// Local stop writes use ownerID alone so they can drain while sign-out revokes requests.
+  nonisolated(nonsending) static func withSignedInOwner(
+    _ operation: () async throws -> Void
+  ) async rethrows {
+    guard let session, session.ownerID == binding, isCurrent, isAuthorized else { return }
+    try await $authorization.withValue(session) {
+      try await $ownerID.withValue(session.ownerID) {
+        try await operation()
+      }
+    }
+  }
+
   /// Run a long operation, such as an import, for the session it starts in: its
   /// requests stop when that session ends.
   nonisolated(nonsending) static func forCurrentSession<Value>(
     _ operation: () async throws -> Value
   ) async rethrows -> Value {
-    try await $authorization.withValue(authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot()) {
+    try await $authorization.withValue(session) {
       try await operation()
     }
   }
