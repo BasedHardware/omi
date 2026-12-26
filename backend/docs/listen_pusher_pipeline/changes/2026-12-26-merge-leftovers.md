@@ -23,5 +23,6 @@ serve. It counts older ones and never owes them.
 
 **A merged row belongs to its job.** Listen accepts an ID the client names, and the merge endpoint returns the merged ID
 before its row exists. So the row now carries `merge_target_job_id`, and a merge never writes over a row without its own
-job's ID. A rollback removes only such a row, and only without a listen session or deletion marker. Otherwise it gives
-the originals back, leaves the row and its sound alone, and closes the job as `merge_target_unproven`.
+job's ID. A rollback removes only such a row, and only if no listen session names it. Otherwise it gives the originals
+back, leaves the row and its sound alone, and closes the job as `merge_target_unproven`. If the owner deleted the merged
+card, the row is removed and the originals are deleted with it, as in #30689.

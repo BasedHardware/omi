@@ -213,7 +213,7 @@ def test_recovery_removes_the_row_its_own_job_made(saved):
 
 @pytest.mark.parametrize(
     'ours, named',
-    [(True, 'recording_sessions'), (True, 'deleted_conversations'), (False, 'recording_sessions'), (False, None)],
+    [(True, 'recording_sessions'), (False, 'deleted_conversations'), (False, 'recording_sessions'), (False, None)],
 )
 def test_recovery_leaves_a_row_that_may_be_someone_elses(saved, ours, named):
     """Listen goes on when it can't save its session, so a missing session proves nothing."""
