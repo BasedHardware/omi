@@ -28,6 +28,7 @@ from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, So
 from models.memory_operations import MemoryOperation, MemoryOperationType
 from models.memory_promotion import PromotionGraphPlan, build_memory_graph_assertion
 from models.product_memory import MemoryItem, MemoryItemStatus, MemoryKind
+from utils.metrics import MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL
 from utils.observability.queue_flow_transaction import track_queue_transaction
 
 # Audit fields that can repeat or fingerprint the text the conversation produced.
@@ -262,6 +263,9 @@ def detach_person_memory(
 ) -> bool:
     """Move one person-written memory off a conversation that is being deleted. Safe to repeat."""
     store.require_canonical_intake_enabled()
-    return _detach_transaction(
+    detached = _detach_transaction(
         db_client.transaction(), db_client, uid, memory_id, conversation_id, frozenset(still_cited), gate_token
     )
+    if detached:
+        MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL.inc()
+    return detached

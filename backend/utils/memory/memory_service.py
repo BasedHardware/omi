@@ -20,6 +20,7 @@ from typing import (
     Literal,
     NoReturn,
     Optional,
+    Sequence,
     Set,
     Tuple,
     cast,
@@ -35,7 +36,11 @@ from pydantic import ValidationError
 import database.memories as memories_db
 from database import memory_source_index, rpc_deadline
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
-from database.conversation_sources import memory_conversation_ids, visible_records
+from database.conversation_sources import (
+    deletions_carried_out,
+    memory_conversation_ids,
+    visible_records,
+)
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
 import database.vector_db as vector_db
 from utils.mcp_memory_reads import collect_filtered_mcp_memories
@@ -678,6 +683,30 @@ class HistoricalMemoryRecord:
     # False when the row is an index stub (id + sort timestamps only). Merge
     # and suppression use stubs; the mixed list hydrates only the emitted page.
     hydrated: bool = True
+    # The API model normalizes memory_id and ignores evidence.conversation_id.
+    historical_sources: frozenset[str] = frozenset()
+
+
+def _inactive_sources(raw: Dict[str, Any]) -> frozenset[str]:
+    """Read source identities before API normalization. Unknown evidence stops a destructive scan."""
+    sources = []
+    legacy = raw.get('memory_id')
+    if legacy is not None and legacy != raw.get('id'):
+        sources.append(legacy)
+    evidence = raw.get('evidence')
+    if evidence is not None:
+        if not isinstance(evidence, list):
+            raise MemoryBackingStoreUnavailable("Historical evidence unavailable", stream="historical")
+        for entry in evidence:
+            if not isinstance(entry, dict):
+                raise MemoryBackingStoreUnavailable("Historical evidence unavailable", stream="historical")
+            if entry.get('conversation_id') is not None:
+                sources.append(entry['conversation_id'])
+            if entry.get('source_type') == 'conversation' and entry.get('source_id') is not None:
+                sources.append(entry['source_id'])
+    if not all(isinstance(key, str) for key in sources):
+        raise MemoryBackingStoreUnavailable("Historical evidence unavailable", stream="historical")
+    return frozenset(sources)
 
 
 def _memory_word_matcher(query: str) -> Optional[Callable[[str], bool]]:
@@ -1001,6 +1030,7 @@ class HistoricalMemoryAdapter:
         device_scope_request: Optional[DeviceScopeRequest],
         drop_updated_at_present: bool = False,
         include_locked_content: bool = False,
+        include_inactive: bool = False,
     ) -> List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]]:
         slots: List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]] = []
         for raw, scan_cursor in zip(payloads, cursors):
@@ -1009,13 +1039,20 @@ class HistoricalMemoryAdapter:
                 # Owned by the updated_at stream — advance created cursor only.
                 slots.append((None, scan_cursor))
                 continue
-            if raw.get('user_review') is False or raw.get('invalid_at') is not None:
+            if not include_inactive and (raw.get('user_review') is False or raw.get('invalid_at') is not None):
                 slots.append((None, scan_cursor))
                 continue
             decrypted = memories_db.prepare_memory_for_read(raw, uid) or raw
             decrypted = dict(decrypted)
             decrypted['id'] = raw.get('id')
+            sources: frozenset[str] = frozenset()
+            if include_inactive and (raw.get('user_review') is False or raw.get('invalid_at') is not None):
+                sources = _inactive_sources(decrypted)
+                # Old evidence need not have a modern evidence_id. The scan only uses the links.
+                decrypted.pop('evidence', None)
             record = self._adapt(uid, decrypted, include_locked_content=include_locked_content)
+            if record is not None and sources:
+                record = replace(record, historical_sources=sources)
             if record is None or not self.matches_device(record, device_scope_request):
                 slots.append((None, scan_cursor))
             else:
@@ -1060,6 +1097,7 @@ class HistoricalMemoryAdapter:
         start_after: Optional[Tuple[datetime, str]] = None,
         device_scope_request: Optional[DeviceScopeRequest] = None,
         include_locked_content: bool = False,
+        include_inactive: bool = False,
         budget: Optional[ListReadBudget] = None,
     ) -> Tuple[List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]], bool]:
         """Bounded updated_at-present historical keyset page."""
@@ -1084,6 +1122,7 @@ class HistoricalMemoryAdapter:
             device_scope_request=device_scope_request,
             drop_updated_at_present=False,
             include_locked_content=include_locked_content,
+            include_inactive=include_inactive,
         )
         return slots, exhausted
 
@@ -1095,6 +1134,7 @@ class HistoricalMemoryAdapter:
         start_after: Optional[Tuple[datetime, str]] = None,
         device_scope_request: Optional[DeviceScopeRequest] = None,
         include_locked_content: bool = False,
+        include_inactive: bool = False,
         budget: Optional[ListReadBudget] = None,
     ) -> Tuple[List[Tuple[Optional[HistoricalMemoryRecord], Tuple[datetime, str]]], bool]:
         """Bounded created_at historical keyset page with updated_at-present filtered out."""
@@ -1119,6 +1159,7 @@ class HistoricalMemoryAdapter:
             device_scope_request=device_scope_request,
             drop_updated_at_present=True,
             include_locked_content=include_locked_content,
+            include_inactive=include_inactive,
         )
         return slots, exhausted
 
@@ -1263,8 +1304,12 @@ class HistoricalMemoryAdapter:
         page_size: int = 500,
         device_scope_request: Optional[DeviceScopeRequest] = None,
         include_locked_content: bool = True,
+        include_inactive: bool = False,
     ) -> Iterator[HistoricalMemoryRecord]:
-        """Stream every historical live row through stable dual-keyset scans."""
+        """Stream every historical live row through stable dual-keyset scans.
+
+        ``include_inactive`` adds the rows their owner rejected and the ones that stopped being true.
+        """
         page_size = max(1, min(int(page_size or 500), self.MAX_PAGE_SIZE))
 
         def records(kind: str) -> Generator[HistoricalMemoryRecord, None, None]:
@@ -1279,6 +1324,7 @@ class HistoricalMemoryAdapter:
                     start_after=cursor,
                     device_scope_request=device_scope_request,
                     include_locked_content=include_locked_content,
+                    include_inactive=include_inactive,
                 )
                 if not slots and not exhausted:
                     raise HTTPException(status_code=503, detail="Historical memory scan made no progress")
@@ -1310,9 +1356,11 @@ class HistoricalMemoryAdapter:
             updated.close()
             created.close()
 
-    def all_live(self, uid: str, *, page_size: int = 500) -> List[HistoricalMemoryRecord]:
-        """Enumerate historical live rows in bounded pages for explicit export only."""
-        records = list(self.iter_all_live(uid, page_size=page_size))
+    def all_live(
+        self, uid: str, *, page_size: int = 500, include_inactive: bool = False
+    ) -> List[HistoricalMemoryRecord]:
+        """Enumerate bounded pages for export or retraction. Only retraction includes inactive rows."""
+        records = list(self.iter_all_live(uid, page_size=page_size, include_inactive=include_inactive))
         records.sort(
             key=lambda record: (
                 -self._timestamp(record.memory).timestamp(),
@@ -4652,7 +4700,7 @@ class MemoryService:
             memory = record.memory
             if (
                 not (memory.edited or memory.manually_added)
-                or memory.user_review is False
+                or memory_source_index.inactive(record)
                 or not memory_source_index.names(record, conversation_id)
                 # Once the new storage knows the id, this row is only a leftover copy.
                 or self._canonical_status(uid, memory.id) is not None
@@ -4681,6 +4729,34 @@ class MemoryService:
             )
         return current
 
+    def _inactive_rows_to_leave(
+        self, uid: str, conversation_id: str, records: List[HistoricalMemoryRecord], *, cascade_sources: frozenset[str]
+    ) -> set[str]:
+        """Rejected and ended rows go only when their owner deletes the last conversation behind them."""
+        protected: set[str] = set()
+        others: dict[str, set[str]] = {}
+        for record in records:
+            memory = record.memory
+            if not memory_source_index.inactive(record) or not memory_source_index.in_retraction(
+                record, conversation_id, cascade_sources
+            ):
+                continue
+            if not cascade_sources or memory.edited or memory.manually_added or memory.category == 'manual':
+                protected.add(memory.id)
+                continue
+            others[memory.id] = {
+                source
+                for source in memory_source_index.conversation_sources(record)
+                if source != conversation_id and source not in cascade_sources
+            }
+        if not others:
+            return protected
+        try:
+            deleted = deletions_carried_out(uid, set().union(*others.values()), client=self.db_client)
+        except ConversationMarkersUnavailable as exc:
+            raise MemoryBackingStoreUnavailable("Historical memory unavailable", stream="historical") from exc
+        return protected | {memory_id for memory_id, sources in others.items() if sources - deleted}
+
     @_legal_hold_gated_deletion
     def retract_conversation_memories(
         self,
@@ -4689,7 +4765,10 @@ class MemoryService:
         *,
         on_authoritative_commit: Optional[Callable[[], None]] = None,
         claim_destructive_gate: bool = True,
+        cascade_sources: frozenset[str] = frozenset(),
     ) -> Optional[Dict[str, Any]]:
+        if cascade_sources and not claim_destructive_gate:
+            raise ValueError("A conversation cascade requires the account gate")
         coalesce = firestore_read_levers.lever_enabled('ledger_purge_coalesce', uid)
         deferred_ids: List[str] = []
         if coalesce:
@@ -4715,26 +4794,65 @@ class MemoryService:
         # target instead of deleting both source and target memories.
         if on_authoritative_commit is not None:
             on_authoritative_commit()
-        # The source index skips the full legacy scan for a donor no live row names.
-        historical_ids = memory_source_index.retraction_historical_ids(
+        self._finish_retraction(
+            uid, conversation_id, cascade_sources, result=result, deferred_ids=deferred_ids, coalesce=coalesce
+        )
+        return result
+
+    @_legal_hold_gated_deletion
+    def retract_inactive_conversation_memories(
+        self, uid: str, conversation_id: str, cascade_sources: frozenset[str]
+    ) -> None:
+        """Finish a developer cascade after the audio gate, without repeating the canonical commit."""
+        self._finish_retraction(uid, conversation_id, cascade_sources, inactive_only=True)
+
+    def _finish_retraction(
+        self,
+        uid: str,
+        conversation_id: str,
+        cascade_sources: frozenset[str],
+        *,
+        result: Optional[Dict[str, Any]] = None,
+        deferred_ids: Sequence[str] = (),
+        coalesce: bool = False,
+        inactive_only: bool = False,
+    ) -> None:
+        left_alone: set[str] = set()
+
+        def scan() -> List[HistoricalMemoryRecord]:
+            records = self.history.all_live(uid, include_inactive=True)
+            if inactive_only:
+                # Index the full scan even though this pass owns only inactive rows.
+                left_alone.update(r.memory.id for r in records if not memory_source_index.inactive(r))
+            else:
+                records = self._keep_person_history(uid, conversation_id, records)
+            left_alone.update(
+                self._inactive_rows_to_leave(uid, conversation_id, records, cascade_sources=cascade_sources)
+            )
+            return records
+
+        # The source index skips the full legacy scan for a donor no row names.
+        named_ids = memory_source_index.retraction_historical_ids(
             uid,
             conversation_id,
-            scan=lambda: self._keep_person_history(uid, conversation_id, self.history.all_live(uid)),
+            scan=scan,
+            cascade_sources=cascade_sources,
             fresh_pages=memories_db.historical_scan_memo_suspended,
             firestore_client=self.db_client,
         )
+        historical_ids = [memory_id for memory_id in named_ids if memory_id not in left_alone]
         # The old copy of a new-storage row that stays is erased, but must not suppress that row.
         old_copies = {
             memory_id
             for memory_id in historical_ids
-            if read_canonical_memory_item(uid, memory_id, db_client=self.db_client) is not None
+            if read_canonical_memory_item(uid, memory_id, db_client=self.db_client, include_inactive=True) is not None
         }
         retracted_ids = list(dict.fromkeys(list(result.get("retracted_memory_ids") or []) if result else []))
         all_ids = list(
             dict.fromkeys(retracted_ids + [memory_id for memory_id in historical_ids if memory_id not in old_copies])
         )
         if coalesce:
-            all_ids = list(dict.fromkeys(all_ids + deferred_ids))
+            all_ids = list(dict.fromkeys([*all_ids, *deferred_ids]))
         if all_ids:
             # Historical suppression must commit before the authoritative fence
             # advances. A suppression failure leaves the callback unfired so
@@ -4776,8 +4894,12 @@ class MemoryService:
                     reason="conversation_memory_retraction",
                     preserve_source_replacement_receipts=True,
                 )
-        for memory_id in historical_ids:
-            HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client, required=True)
+        try:
+            for memory_id in historical_ids:
+                HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client, required=True)
+        finally:
+            if historical_ids and cascade_sources:
+                self._invalidate_prompt_cache(uid)
         _delete_historical_privacy_overrides(uid, all_ids, db_client=self.db_client)
         if retracted_ids:
             try:
@@ -4794,7 +4916,6 @@ class MemoryService:
                     status_code=503,
                     detail="Conversation memory replacement receipt cleanup unavailable",
                 ) from exc
-        return result
 
     def replace_conversation_memories(
         self,
