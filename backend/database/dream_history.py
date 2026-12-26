@@ -33,28 +33,5 @@ def history_count(uid, collection, *, firestore_client=None):
     )
 
 
-def history_from_key(uid, collection, key, *, firestore_client=None):
-    if not key or '/' in key:
-        raise ValueError('dream_history_key')
-    source = history_collection(uid, collection, firestore_client=firestore_client)
-    query = source.order_by('__name__').select(['id'])
-    found = next((s.id for s in query.start_at({'__name__': source.document(key)}).limit(1).stream(timeout=3)), None)
-    return found or next((s.id for s in query.limit(1).stream(timeout=3)), None)
-
-
 def review_id(ref):
     return sha256(ref.encode()).hexdigest()
-
-
-def review_states(uid, refs, *, firestore_client=None):
-    database = firestore_client if firestore_client is not None else get_firestore_client()
-    source = database.collection('dream_users').document(uid).collection('reviews')
-    keys = {review_id(ref): ref for ref in refs}
-    if len(keys) > 40:
-        raise ValueError('dream_review_read_limit')
-    if not keys:
-        return {}
-    return {
-        keys[snapshot.id]: snapshot.to_dict() or {}
-        for snapshot in database.get_all([source.document(key) for key in keys], timeout=3)
-    }

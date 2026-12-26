@@ -24,6 +24,10 @@ func TestSummaryCohortSurvivesReopenAndRestart(t *testing.T) {
 		VALUES ($1,'sid','cid',100,101,$2,1,1)`, recordOwner, closed.Add(-10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,metadata)
+		VALUES ($1,'first','sid',100,101,'complete','{}')`, recordOwner); err != nil {
+		t.Fatal(err)
+	}
 	// Reopen before the poll and then settle the new chunk. The original
 	// interval must survive even though last_chunk_at moved.
 	rows, err := admitRecord(t, s, q, session.UploadDetails{Files: 1, Lane: "fresh"}, recordChunk(102, "late", ""))
@@ -75,10 +79,43 @@ func TestSummaryCohortSurvivesReopenAndRestart(t *testing.T) {
 	}
 	var ok bool
 	err = s.pool.QueryRow(ctx, `SELECT summary_obligated_at=$1 AND summary_obligated_rev='first'
-		AND summary_attempts=2 AND summary_committed_retries=1 AND summary_retry_at IS NULL
+		AND summary_attempts IS NULL AND summary_committed_retries=1 AND summary_retry_at IS NULL
 		AND summary_disposition='accepted' AND summary_delivered_at=$2 FROM sessions`, closed, closed.Add(time.Second)).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("immutable close, attempts or delivery: %v %v", ok, err)
+	}
+}
+
+func TestSummaryCohortLeavesLateBudgetIntact(t *testing.T) {
+	b := newLateBench(t)
+	b.s.SummaryRevision = "first"
+	b.exec("UPDATE sessions SET summary_at=NULL")
+	b.out.disposition = session.SummaryDeferred
+	b.poll(b.now)
+	b.out.disposition = session.SummaryAccepted
+	b.poll(b.now.Add(summaryBackoff))
+	if got := b.state(); got.late != 0 || !got.asked {
+		t.Fatalf("first retry spent late budget: %+v", got)
+	}
+	b.words("late", 2)
+	b.publish(b.now, nil)
+	b.out.disposition = session.SummaryDeferred
+	b.poll(b.now.Add(time.Hour))
+	if got := b.state(); got.mark != "reopened" || got.late != 0 || got.asked {
+		t.Fatalf("late retry lost reopen: %+v", got)
+	}
+	b.out.disposition = session.SummaryAccepted
+	b.poll(b.now.Add(2 * time.Hour))
+	if got := b.state(); got.late != 1 || !got.asked {
+		t.Fatalf("late request: %+v", got)
+	}
+	rows, err := b.s.pool.Query(t.Context(), cohortSQL, b.now.Add(-3*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[CohortRow])
+	if err != nil || r.Eligible != 1 || r.Unobserved != 1 || r.CommittedAttempts != 2 || r.CommittedRetries != 1 {
+		t.Fatalf("rebuild changed first cohort: %+v %v", r, err)
 	}
 }
 
@@ -100,7 +137,7 @@ func TestSummaryCohortReadback(t *testing.T) {
 		CASE WHEN rev IS NOT NULL THEN $1::timestamptz + offset_s*interval '1 second' END, rev,
 		$1::timestamptz + (offset_s+latency)*interval '1 second', state,
 		CASE WHEN state<>'deferred' THEN $1::timestamptz + offset_s*interval '1 second' END,
-		CASE WHEN state='deferred' THEN now() END, 1+retries,retries
+		CASE WHEN state='deferred' THEN now() END, NULL,retries
 	FROM (VALUES
 	    ('old','one',-60,120,'accepted',0),
 	    ('new','one',840,181,'accepted',1),
@@ -132,7 +169,7 @@ func TestSummaryCohortReadback(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	want := map[string][8]int{"one": {5, 1, 1, 1, 1, 1, 7, 2}, "two": {1, 1, 0, 0, 0, 0, 1, 0}, "": {1, 0, 0, 0, 0, 1, 0, 0}}
+	want := map[string][8]int{"one": {5, 1, 1, 1, 1, 1, 6, 2}, "two": {1, 1, 0, 0, 0, 0, 1, 0}, "": {1, 0, 0, 0, 0, 1, 0, 0}}
 	var cutoff time.Time
 	for rows.Next() {
 		var rev *string

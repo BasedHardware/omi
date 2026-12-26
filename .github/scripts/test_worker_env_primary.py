@@ -97,6 +97,7 @@ class Cluster:
         self.t4_reads = 0
         self.wait_results = []
         self.write_errors = []
+        self.canaries = []
 
     @property
     def t4(self):
@@ -106,6 +107,8 @@ class Cluster:
         self.commands.append(args)
         # Fail the test outright on any mutating call that names the T4 fallback, whatever the guard did.
         assert not (args[0] in MUTATING and any(env.T4 in str(a) for a in args)), args
+        if args == env.PB_LIST:
+            return {"items": copy.deepcopy(self.canaries)}
         if args[:3] == ("get", "deployment", env.TARGET):
             return copy.deepcopy(self.primary)
         if args[:3] == ("get", "deployment", env.T4):
@@ -217,6 +220,18 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
         self.assertEqual(receipt["t4_untouched"]["generation"], 9)
         self.assertEqual(len(receipt["preserved_sibling_templates"]), 4)
         self.assertNoT4Write(cluster)
+
+    def test_active_phrase_boost_canary_refuses_before_any_dry_run(self):
+        # SCA-9157: Helm copies the primary's live env onto <target>-pb; this writer never moves it.
+        cluster = Cluster()
+        canary = workload("Deployment", f"{env.TARGET}-pb")
+        cluster.canaries = [canary]
+        with self.assertRaisesRegex(ValueError, "active phrase-boost canary"):
+            cluster.execute(operation="apply")
+        self.assertEqual((cluster.previews, cluster.writes), ([], []))
+        canary["spec"]["replicas"] = 0
+        cluster.execute()  # a canary scaled to 0 never blocks
+        self.assertEqual(len(cluster.previews), 2)
 
     def test_apply_writes_the_rehearsed_patch_waits_and_changes_only_the_env_entry(self):
         cluster = Cluster()
@@ -390,6 +405,33 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         env.reviewed_change(change, read)
+
+    def test_cloud_admission_gate_moves_between_false_and_true(self):
+        # SCA-10944 / R-20261223-01: the prod chart and the live primary hold literal "false" when off.
+        key = "CLOUD_ADMISSION_GATE_ENABLED"
+        for change in (
+            {"key": key, "from": "false", "to": "true"},
+            {"key": key, "from": "true", "to": "false"},
+            {"key": key, "from": "", "to": "true"},
+            {"key": key, "from": None, "to": "true"},
+        ):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for bad in (
+            {"key": key, "from": "false", "to": "True"},
+            {"key": key, "from": "false", "to": "1"},
+            {"key": key, "from": "0", "to": "true"},
+            {"key": key, "from": "true", "to": "True"},
+            {"key": key, "from": "", "to": "false"},
+        ):
+            with self.assertRaises(ValueError):
+                env.reviewed_change(bad, reviewed)
+
+    def test_private_archive_bucket_moves_only_between_unset_and_the_reviewed_value(self):
+        key, value = "BUCKET_PRIVATE_CLOUD_SYNC", "omi-private-cloud-sync"
+        change = {"key": key, "from": None, "to": value}
+        self.assertEqual(env.reviewed_change(change, reviewed), (key, None, value))
+        with self.assertRaises(ValueError):
+            env.reviewed_change({"key": key, "from": None, "to": "other-bucket"}, reviewed)
 
     def test_value_comes_only_from_the_reviewed_chart(self):
         def chart(**files):

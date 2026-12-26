@@ -21,7 +21,7 @@ from database.batch_pipeline_indexes import (
     BATCH_PIPELINE_JOB_FIELD_REQUIREMENTS,
 )
 from database.messaging_queries import MESSAGING_INDEX_REQUIREMENTS, MESSAGING_FIELD_REQUIREMENTS
-from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS
+from database.lifecycle_metrics_indexes import INDEX_REQUIREMENTS as LIFECYCLE_METRICS_INDEX_REQUIREMENTS, RETAINED_AT
 from .firestore_query_types import (
     FieldIndexRequirement,
     FirestoreIndexField,
@@ -215,7 +215,7 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION_GROUP',
         (_asc('app_id'), _asc('created_at'), _asc('__name__')),
     ),
-    # database.advice.get_advice via GET /v1/advice, category + dismissed=true.
+    # GET /v1/advice, category + dismissed=true.
     # Reachability report 871737adf7e87104, suggestion I001.
     FirestoreIndexRequirement(
         'advice_category_created_at',
@@ -223,7 +223,7 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('category'), _desc('created_at'), _desc('__name__')),
     ),
-    # database.advice.get_advice via GET /v1/advice, category + dismissed=false.
+    # GET /v1/advice, category + dismissed=false.
     # Reachability report 871737adf7e87104, suggestion I002.
     FirestoreIndexRequirement(
         'advice_category_dismissed_created_at',
@@ -231,7 +231,7 @@ INDEX_ONLY_REQUIREMENTS = (
         'COLLECTION',
         (_asc('category'), _asc('is_dismissed'), _desc('created_at'), _desc('__name__')),
     ),
-    # database.advice.get_advice via GET /v1/advice, no category + dismissed=false.
+    # GET /v1/advice, no category + dismissed=false.
     # Reachability report 871737adf7e87104, suggestion I003.
     FirestoreIndexRequirement(
         'advice_dismissed_created_at',
@@ -430,7 +430,7 @@ INDEX_ONLY_REQUIREMENTS = (
     ),
     # GET /v1/action-items?start_date=...&completed=... orders created_at
     # newest-first (``_apply_action_item_date_filters``). The ascending
-    # composite above serves the ``get_scores`` count but not that ordering;
+    # composite above serves unordered counts but not that ordering;
     # a database provisioned from this manifest alone (an isolated development database,
     # 2026-09-10) failed the read with FailedPrecondition until this existed.
     FirestoreIndexRequirement(
@@ -1477,7 +1477,7 @@ ACTION_ITEMS_COMPLETED_CREATED_RANGE_QUERY = FirestoreQuerySpec(
         FirestoreQueryFilter('created_at', '<', 'end'),
         FirestoreQueryFilter('completed', '==', 'completed'),
     ),
-    # ``build`` is the ``get_scores`` weekly count aggregation (no ordering),
+    # ``build`` is a count aggregation over a created range (no ordering),
     # which Firestore serves only from the ascending composite; the
     # newest-first list read in ``_apply_action_item_date_filters`` is a
     # different composite, declared as ``action_items_completed_created_newest_first``.
@@ -2216,6 +2216,10 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
     FieldIndexRequirement('conversations_id_group_ascending', 'conversations', 'id', ('ASCENDING',)),
     FieldIndexRequirement('conversations_source_group_ascending', 'conversations', 'source', ('ASCENDING',)),
     FieldIndexRequirement('conversations_status_group_ascending', 'conversations', 'status', ('ASCENDING',)),
+    # Guard rollback counts every marker, including conversations with no status.
+    FieldIndexRequirement(
+        'conversations_retention_marker_group_ascending', 'conversations', RETAINED_AT, ('ASCENDING',)
+    ),
     FieldIndexRequirement(
         'fair_use_events_case_ref_group_both', 'fair_use_events', 'case_ref', ('ASCENDING', 'DESCENDING')
     ),
@@ -2253,7 +2257,7 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
         ('ASCENDING',),
     ),
     FieldIndexRequirement('memory_outbox_status_group_ascending', 'memory_outbox', 'status', ('ASCENDING',)),
-    # Legacy dark zero-lost census (scripts/legacy_dark/lost_recordings.py, soak check 5).
+    # Legacy dark zero-lost census (finished; the deployed index stays declared).
     FieldIndexRequirement(
         'sync_content_ledger_created_at_group_ascending', 'sync_content_ledger', 'created_at', ('ASCENDING',)
     ),

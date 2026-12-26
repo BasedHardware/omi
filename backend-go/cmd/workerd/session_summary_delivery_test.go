@@ -40,7 +40,7 @@ func TestSummaryDeliveryRequiresMatchingObligation(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	edge := sessionHTTP{store: store, admitUpload: privacy.Admit, queue: q, secret: []byte("synthetic-edge-key-at-least-32-bytes"), clock: clock.Fixed{T: now}}
+	edge := sessionHTTP{store: store, admitUpload: privacy.AdmitPrepared, queue: q, secret: []byte("synthetic-edge-key-at-least-32-bytes"), clock: clock.Fixed{T: now}}
 	mux := http.NewServeMux()
 	edge.mount(mux)
 	post := func(owner, cid string, at time.Time, status int, want bool) {

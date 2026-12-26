@@ -811,7 +811,9 @@ def score_merge_modules():
 
 
 @pytest.mark.parametrize('malformed_donor', [False, True])
-def test_manual_merge_retains_bounded_donor_scores(monkeypatch, score_merge_modules, malformed_donor):
+def test_manual_merge_retains_bounded_donor_scores(
+    monkeypatch, score_merge_modules, malformed_donor, no_regional_merge_routes
+):
     from datetime import timedelta
 
     merge, notifications = score_merge_modules

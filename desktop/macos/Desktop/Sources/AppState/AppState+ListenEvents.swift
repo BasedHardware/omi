@@ -78,13 +78,13 @@ extension AppState {
       case .keep:
         break
       case .drop:
-        log("Transcription [ECHO]: dropped Omi's own playback heard back: \(segment.text.prefix(60))")
+        log("Transcription [ECHO]: dropped Omi's own playback heard back")
         continue
       case .keepResidue(let spoken):
         // The user talked over the end of the playback. There is no pause to close the
         // window on while Omi is speaking, so both land in one segment; keeping only the
         // part Omi did not say is what lets a barge-in survive.
-        log("Transcription [ECHO]: kept the user's words from a segment Omi spoke over: \(spoken.prefix(60))")
+        log("Transcription [ECHO]: kept the user's words from a segment Omi spoke over")
         segment.text = spoken
       }
 
@@ -136,7 +136,7 @@ extension AppState {
         speakerSegments[existingIdx] = updatedSeg
         wakeWordSegment = updatedSeg
         log(
-          "Transcript [UPDATE] Speaker \(speakerId) [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]: \(segment.text.prefix(80))"
+          "Transcript [UPDATE] Speaker \(speakerId) [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]"
         )
         segmentsToPersist.append(segment)
       } else if sttSession.useLocalSTT {
@@ -286,7 +286,7 @@ extension AppState {
     captureAttempt?.noteSpeech()
     segmentsToPersist.append(segment)
     log(
-      "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]: \(segment.text.prefix(80))"
+      "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]"
     )
   }
 
@@ -363,7 +363,7 @@ extension AppState {
     sessionId: Int64
   ) {
     let previous = transcriptPersistenceTail
-    transcriptPersistenceTail = Task { @MainActor [weak self] in
+    transcriptPersistenceTail = RecordingOwnerScope.task { [weak self] in
       await previous?.value
       guard let self else { return }
       await self.persistBackendSegmentsToStorage(segments, sessionId: sessionId)
@@ -381,13 +381,6 @@ extension AppState {
     for segment in segments {
       guard !segment.text.isEmpty else { continue }
       let speakerId = segment.speaker_id ?? 0
-      var translationsJson: String?
-      if let translations = segment.translations, !translations.isEmpty {
-        let mapped = translations.map { TranscriptTranslation(lang: $0.lang, text: $0.text) }
-        if let data = try? JSONEncoder().encode(mapped) {
-          translationsJson = String(data: data, encoding: .utf8)
-        }
-      }
       do {
         try await TranscriptionStorage.shared.upsertSegment(
           sessionId: sessionId,
@@ -399,7 +392,7 @@ extension AppState {
           isUser: segment.is_user,
           personId: segment.person_id,
           speakerLabel: segment.speaker,
-          translationsJson: translationsJson
+          translationsJson: segment.storedTranslations
         )
         await RewindDatabase.shared.reportQuerySuccess()
       } catch {

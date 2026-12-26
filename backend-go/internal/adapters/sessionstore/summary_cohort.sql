@@ -8,7 +8,12 @@ WITH bounds AS (
     SELECT s.kind, s.summary_obligated_rev AS revision, b.cutoff,
            s.summary_obligated_at AS closed, s.summary_delivered_at AS delivered,
            s.summary_disposition AS disposition, s.summary_at, s.summary_retry_at,
-           s.deleted_at, s.summary_attempts, s.summary_committed_retries
+           s.deleted_at,
+           -- Each committed first dispatch either scheduled a retry or ended
+           -- the request. Reopens follow that final attempt and have their own
+           -- budget in summary_attempts. NULL retries means no dispatch observed.
+           s.summary_committed_retries + CASE WHEN s.summary_disposition = 'deferred'
+               THEN 0 ELSE 1 END AS summary_attempts, s.summary_committed_retries
     FROM sessions s CROSS JOIN bounds b
     WHERE b.cutoff >= b.hi + interval '180 seconds'
       AND s.summary_obligated_at >= b.lo AND s.summary_obligated_at < b.hi

@@ -535,16 +535,16 @@ def _managed_allowance():
 
 
 @pytest.fixture(autouse=True)
-def _stub_transcription_allowance():
+def _stub_transcription_allowance(monkeypatch):
     """The subscription endpoint decorates every snapshot with the one allowance answer (S16).
 
     The resolver reads Firestore through its own bindings, which the per-test patches
     on `users_router.*` do not reach; these tests are about the snapshot itself, so the
     resolver is stubbed at the router seam. The one test that is about the decoration
-    patches its own resolver inside the stub.
+    patches its own resolver over the stub. Both go through monkeypatch: a separate patch is undone
+    first, and the test's undo then leaves the stub in the router for later files.
     """
-    with patch.object(users_router, 'resolve_transcription_allowance', MagicMock(return_value=_managed_allowance())):
-        yield
+    monkeypatch.setattr(users_router, 'resolve_transcription_allowance', MagicMock(return_value=_managed_allowance()))
 
 
 @pytest.fixture(autouse=True)
@@ -873,6 +873,8 @@ def test_subscription_snapshot_carries_the_one_transcription_allowance_answer(re
         'mode': 'on_device',
         'remaining_seconds': 0,
         'reason': 'plan_allowance_exhausted',
+        'monthly_cloud_minutes': True,
+        'uploads_use_cloud_minutes': True,
     }
 
     assert response.cloud_screen_vectors is False
@@ -1031,12 +1033,17 @@ def test_subscription_snapshot_survives_a_resolver_that_cannot_read_its_dependen
         'mode': 'on_device',
         'remaining_seconds': 0,
         'reason': 'allowance_unavailable',
+        'monthly_cloud_minutes': True,
+        'uploads_use_cloud_minutes': True,
     }
 
 
 def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(monkeypatch):
     """An expired paid plan gets Basic and no new cloud seconds."""
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     import importlib.util
     import time
 
@@ -1061,7 +1068,7 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
     ), patch.object(subscription_module.users_db, 'is_byok_active', MagicMock(return_value=False)), patch.object(
         subscription_module, 'get_byok_key', MagicMock(return_value=None)
     ), patch.object(
-        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None)
+        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None, None)
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
@@ -1079,6 +1086,9 @@ def test_an_expired_paid_subscription_is_downgraded_to_basic_by_the_real_lookup(
 
 def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt(monkeypatch):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+
+    enroll_everyone_named(monkeypatch)
     import utils.subscription as subscription_module
 
     usage_reads = MagicMock(return_value={'transcription_seconds': 17_000})
@@ -1103,7 +1113,7 @@ def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt(monkeypatch):
     ), patch.object(
         subscription_module, 'get_monthly_usage_for_subscription', usage_reads
     ), patch.object(
-        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None)
+        subscription_module.cloud_admission_grace, 'read_funding', return_value=(None, None, None)
     ), patch.dict(
         users_router.os.environ, {'MARKETPLACE_APP_REVIEWERS': ''}
     ):
@@ -1118,6 +1128,8 @@ def test_llm_only_byok_usage_is_for_display_and_does_not_fund_stt(monkeypatch):
         'mode': 'on_device',
         'remaining_seconds': 0,
         'reason': 'plan_allowance_exhausted',
+        'monthly_cloud_minutes': True,
+        'uploads_use_cloud_minutes': True,
     }
 
 
@@ -1288,6 +1300,8 @@ def test_closed_real_allowance_preserves_finite_snapshot_budget(monkeypatch, rea
         'mode': 'on_device',
         'remaining_seconds': 0,
         'reason': reason,
+        'monthly_cloud_minutes': True,
+        'uploads_use_cloud_minutes': True,
     }
     assert response.transcription_seconds_limit == cap
     assert response.subscription.limits.transcription_seconds == cap

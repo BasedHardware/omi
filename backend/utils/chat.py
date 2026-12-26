@@ -1,4 +1,5 @@
 import base64
+import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Awaitable, Callable, List, Optional, Tuple
@@ -25,7 +26,7 @@ from utils.other.storage import (
     get_syncing_file_temporal_signed_url_with_receipt,
     schedule_syncing_temporal_file_deletion,
 )
-from utils.retrieval.graph import execute_graph_chat, execute_graph_chat_stream
+from utils.retrieval.graph import execute_graph_chat_stream
 from utils.stt.pre_recorded import (
     postprocess_words,
     prerecorded,
@@ -40,7 +41,8 @@ from utils.stt.outcomes import (
     failure_from_exception,
 )
 from utils.stt.vad import VADAudioDecodeError, VADProcessingError, linear16_pcm_is_silent, vad_is_empty_strict
-from utils.llm.usage_tracker import track_usage, set_usage_context, reset_usage_context, Features
+from utils.voice_inbox import LeadAgent, hand_off_voice_prompt
+from utils.llm.usage_tracker import set_usage_context, reset_usage_context, Features
 import logging
 
 logger = logging.getLogger(__name__)
@@ -349,59 +351,6 @@ def transcribe_pcm_bytes(
     return text, detected_language
 
 
-def process_voice_message_segment(
-    path: str,
-    uid: str,
-    language: str = 'multi',
-):
-    if not language:
-        language = resolve_voice_message_language(uid, None)
-    text, _detected_language = transcribe_voice_message_segment(path, uid, language)
-    if text is None:
-        return []
-
-    # create message
-    message = Message(
-        id=str(uuid.uuid4()), text=text, created_at=datetime.now(timezone.utc), sender='human', type='text'
-    )
-    chat_db.add_message(uid, message.model_dump(), voice_upload=True)
-
-    # not support plugin
-    app = None
-    app_id = None
-
-    messages = list(
-        reversed(Message.deserialize_many_safe(chat_db.get_messages(uid, limit=10), on_error=_log_skipped_message))
-    )
-    with track_usage(uid, Features.CHAT):
-        response, ask_for_nps, memories = execute_graph_chat(uid, messages, app)  # app
-    memories_id = extract_memory_ids(memories) if memories else []
-    ai_message = Message(
-        id=str(uuid.uuid4()),
-        text=response,
-        created_at=datetime.now(timezone.utc),
-        sender='ai',
-        app_id=app_id,
-        type='text',
-        memories_id=memories_id,
-    )
-    chat_db.add_message(uid, ai_message.model_dump())
-    # Same defensive conversion as process_message — raw members can be dicts
-    # or live objects; assigning them untyped breaks model_dump() serialization.
-    ai_message.memories = MessageConversation.safe_build_many(memories[:5], on_error=_log_skipped_memory)
-    if app_id:
-        record_app_usage(uid, app_id, UsageHistoryType.chat_message_sent, message_id=ai_message.id)
-
-    ai_message_resp = ai_message.model_dump()
-
-    ai_message_resp['ask_for_nps'] = ask_for_nps
-
-    # send notification
-    send_chat_message_notification(uid, "omi", "omi", ai_message.text, ai_message.id)
-
-    return [message.model_dump(), ai_message_resp]
-
-
 CHAT_STREAM_ERROR_TEXT = "Sorry, something went wrong while generating a response. Please try again."
 
 
@@ -505,6 +454,7 @@ async def process_voice_message_segment_stream(
     platform: Optional[str] = None,
     *,
     register_answer: Callable[[str, Callable[[], Awaitable[int]]], None],
+    lead_agent: Optional[LeadAgent] = None,
 ) -> AsyncGenerator[str, None]:
     if not language:
         language = await run_blocking(db_executor, resolve_voice_message_language, uid, None)
@@ -526,6 +476,10 @@ async def process_voice_message_segment_stream(
     message = Message(
         id=str(uuid.uuid4()), text=text, created_at=datetime.now(timezone.utc), sender='human', type='text'
     )
+    if lead_agent:
+        message.routed_to_agent_key_id = lead_agent.key_id
+        message.routed_to_agent_name = lead_agent.name
+        message.delivery_status = 'pending'
 
     chat_session = await run_blocking(db_executor, chat_db.get_chat_session, uid)
     chat_session = ChatSession(**chat_session) if chat_session else None
@@ -534,15 +488,30 @@ async def process_voice_message_segment_stream(
         message.chat_session_id = chat_session.id
         await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, message.id)
 
-    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True)
+    # A routed prompt is acknowledged by message id, so its document carries that id.
+    document_id = {'document_id': message.id} if lead_agent else {}
+    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True, **document_id)
 
     from database.voice_chat_wake import publish_voice_message
 
     await publish_voice_message(uid, message.id)
+    if lead_agent:
+        # Before the first yield: a client that hangs up must not cancel the hand-off.
+        await hand_off_voice_prompt(uid, lead_agent, message.id, message.text, message.created_at)
 
     # stream
     mdata = base64.b64encode(bytes(message.model_dump_json(), 'utf-8')).decode('utf-8')
     yield f"message: {mdata}\n\n"
+
+    if lead_agent:
+        routed = {
+            'agent_key_id': lead_agent.key_id,
+            'agent_name': lead_agent.name,
+            'message_id': message.id,
+            'delivery_status': 'pending',
+        }
+        yield f"routed: {base64.b64encode(json.dumps(routed).encode()).decode()}\n\n"
+        return
 
     # not support plugin
     app = None

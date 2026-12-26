@@ -5,7 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -240,5 +242,33 @@ func checkRecordingRemoval(t *testing.T, f *recordFixture, wire sessionAdmission
 	}
 	if drained, err := f.store.SealEpoch(ctx, f.uid, 1<<40); err != nil || !drained {
 		t.Fatalf("epoch blocked: %v", err)
+	}
+}
+
+// The server removes a live conversation that stayed empty. The words of an upload
+// that names it arrive later and get a conversation of their own, once.
+func TestNamedUploadOutlivesItsEmptyRecording(t *testing.T) {
+	f, wire := closedUpload(t, true)
+	if code := f.post(f.uid, wire); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	f.settle()
+	f.removeConversation("recording")
+	if err := f.publishExternal(f.runtime.writer); !errors.Is(err, session.ErrInitializeRefused) {
+		t.Fatalf("published before the live row had its hour: %v", err)
+	}
+	var end time.Time
+	if err := f.pool.QueryRow(t.Context(), "UPDATE sessions SET last_chunk_at=to_timestamp(capture_end_s) RETURNING last_chunk_at").Scan(&end); err != nil {
+		t.Fatal(err)
+	}
+	f.runtime.writer.Clock = clock.Fixed{T: end.Add(2 * time.Hour)}
+	for range 3 {
+		if err := f.publishExternal(f.runtime.writer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docs, err := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Documents(t.Context()).GetAll()
+	if err != nil || len(docs) != 1 || docs[0].Ref.ID != f.sid || docs[0].Data()["has_content"] != true || f.state().flushed != 1 {
+		t.Fatalf("conversations = %d: %v", len(docs), err)
 	}
 }

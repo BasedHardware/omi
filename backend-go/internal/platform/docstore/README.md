@@ -20,3 +20,16 @@ error when the marker cannot be read, and takes no locks. A write inside it fail
 | Rule | Test |
 | --- | --- |
 | Reads see documents only while the marker allows; a deleting owner is refused before the callback; a write fails and does not land; an ended guard is refused. | `TestFencedReadSeesDocumentsOnlyWhileTheMarkerAllowsAndNeverWrites` |
+| `TenantReadTx.DeletedConversations` checks up to 5,000 distinct conversations in the caller's snapshot, one read each. An ID that Firestore cannot store is left out. Another owner's marker does not count. A failed read returns no result and `ErrDeletionsUnread`. | `TestDeletedConversations`, `TestDeletedSet` |
+| `TenantReadTx.NewestDeletion` returns the owner's marker with the latest `deleted_at` for one read, from the single-field index. A failed read returns `ErrDeletionsUnread`. | `TestNewestDeletion`, `TestDeletedConversations` |
+
+# Size rejections
+
+A write over Firestore's 1 MiB document limit is a `DocumentSizeError`. A write with one field
+value over 1,048,487 bytes stays a rejected `CallError` and also matches `ErrFieldSize`. Neither
+keeps the server's message.
+
+| Rule | Test |
+| --- | --- |
+| A document size rejection keeps only a digest of the path it names. | `TestNamedSizeRejectionPreservesOnlyBoundedIdentity` |
+| A field size rejection is rejected, matches `ErrFieldSize` and keeps no message text. Other invalid arguments do not match. | `TestFieldSizeRejectionStaysRejectedAndIsMarked` |

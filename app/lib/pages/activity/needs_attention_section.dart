@@ -532,7 +532,8 @@ class _AttentionRow extends StatelessWidget {
           );
     // At the accessibility text sizes a trailing button leaves the title one letter per line: the
     // action moves under the text instead.
-    final stacked = action != null && MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final stacked = action != null && largeText;
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -557,7 +558,12 @@ class _AttentionRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: OmiType.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  Text(
+                    title,
+                    style: OmiType.body,
+                    maxLines: largeText ? null : 2,
+                    overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
+                  ),
                   if (subtitle.isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),

@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import fakeredis
 import pytest
 
 from database import plugin_user_state, user_data_deletion
@@ -83,8 +84,9 @@ def _seed(redis, docs, uid):
 
 def _wipe(monkeypatch, data_plane):
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
+    monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
     monkeypatch.setattr(user_data_deletion, 'purge_finalization_jobs', lambda *_a, **_kw: None)
     client = MagicMock(name='client')
     user_ref = client.collection.return_value.document.return_value
@@ -109,6 +111,26 @@ def test_account_wipe_erases_plugin_credentials_in_both_stores(monkeypatch):
     assert mine == ['redis.delete', 'firestore.delete']
     # Another account's state is untouched.
     assert OTHER in docs and f'notion_crm_api_key:{OTHER}' in redis.strings
+
+
+def test_repeated_wipe_settles_only_the_deleted_users_counted_installs(monkeypatch):
+    redis = fakeredis.FakeRedis()
+    db = plugin_user_state.redis_db
+    monkeypatch.setattr(db, 'r', redis)
+    data_plane = MagicMock()
+    assert db.enable_app(UID, 'shared', counted=True)
+    assert db.enable_app(OTHER, 'shared', counted=True)
+    assert db.enable_app(UID, 'preview', counted=False)
+    assert redis.get('plugins:shared:installs') == b'2'
+    assert redis.sismember('plugins:shared:counted_installs', UID)
+
+    for _ in range(2):
+        assert _wipe(monkeypatch, data_plane)['status'] == 'ok'
+        assert db.get_enabled_apps(UID) == []
+        assert redis.smembers('plugins:shared:counted_installs') == {OTHER.encode()}
+        assert redis.get('plugins:shared:installs') == b'1'
+        assert redis.get('plugins:preview:installs') is None
+        assert db.is_app_enabled(OTHER, 'shared')
 
 
 def test_account_wipe_retries_when_plugin_credential_erasure_fails(monkeypatch):

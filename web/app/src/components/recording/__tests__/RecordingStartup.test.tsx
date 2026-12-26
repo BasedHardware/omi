@@ -1,7 +1,8 @@
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RecordingController } from '../RecordingController';
 import { RecordingProvider, useRecordingContext } from '../RecordingContext';
+import { ToastProvider } from '@/components/ui/Toast';
 
 const fakes = vi.hoisted(() => ({
   sockets: [] as Array<{
@@ -22,8 +23,11 @@ const fakes = vi.hoisted(() => ({
   socketOptions: [] as Array<
     Parameters<typeof import('@/lib/transcriptionSocket').createTranscriptionSocket>[0]
   >,
+  reconnectDisabled: false,
+  track: vi.fn(),
   finalize: vi.fn(),
   fallbackFinalize: vi.fn(),
+  auth: { currentUser: null as unknown },
   processors: [] as Array<{
     onaudioprocess:
       | null
@@ -36,12 +40,21 @@ vi.mock('@/lib/api', () => ({
   finalizeConversationById: fakes.finalize,
   processInProgressConversation: fakes.fallbackFinalize,
 }));
+vi.mock('@/lib/firebase', () => ({ auth: fakes.auth, getIdToken: vi.fn() }));
+vi.mock('@/lib/analytics/posthog', () => ({
+  PostHogManager: {
+    isFeatureEnabled: async (key: string) =>
+      key === 'web-recorder-reconnect-disabled' && fakes.reconnectDisabled,
+    track: fakes.track,
+  },
+}));
 vi.mock('@/lib/recordingBroadcast', () => ({
   createRecordingChannel: () => null,
   broadcastStateUpdate: vi.fn(),
   broadcastSegmentsUpdate: vi.fn(),
 }));
-vi.mock('@/lib/transcriptionSocket', () => ({
+vi.mock('@/lib/transcriptionSocket', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/transcriptionSocket')>()),
   createTranscriptionSocket: (
     options: Parameters<
       typeof import('@/lib/transcriptionSocket').createTranscriptionSocket
@@ -85,8 +98,10 @@ function Harness() {
 function mount() {
   render(
     <RecordingProvider>
-      <RecordingController />
-      <Harness />
+      <ToastProvider>
+        <RecordingController />
+        <Harness />
+      </ToastProvider>
     </RecordingProvider>,
   );
 }
@@ -102,7 +117,9 @@ function deferred() {
 
 describe('recording startup ownership', () => {
   beforeEach(() => {
+    fakes.auth.currentUser = { uid: 'recorder' };
     fakes.realCapture = false;
+    fakes.reconnectDisabled = false;
     fakes.processors.length = 0;
     fakes.socketOptions.length = 0;
     fakes.finalize.mockResolvedValue(undefined);
@@ -134,6 +151,55 @@ describe('recording startup ownership', () => {
     });
     expect(fakes.sockets[0].disconnect).toHaveBeenCalledOnce();
     expect(fakes.captures[0].stop).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the microphone on while reconnecting and reports the outage', async () => {
+    mount();
+    await act(async () => {
+      await context.startRecording();
+    });
+    const options = fakes.socketOptions[0];
+    expect(options.surviveOutages).toBe(true);
+    act(() => options.onReconnecting?.());
+    expect(context.state).toBe('recording');
+    expect(context.isReconnecting).toBe(true);
+    expect(fakes.captures[0].stop).not.toHaveBeenCalled();
+    act(() =>
+      options.onOutageEnd?.({
+        outcome: 'recovered',
+        outageSeconds: 150,
+        deliveredSeconds: 120,
+        unsavedSeconds: 30,
+      }),
+    );
+    expect(context.isReconnecting).toBe(false);
+    expect(screen.getByText(/^Reconnected\. About 30 sec/)).toBeInTheDocument();
+    expect(fakes.track).toHaveBeenCalledWith('Recording Outage Ended', {
+      outcome: 'recovered',
+      outage_seconds: 150,
+      delivered_seconds: 120,
+      unsaved_seconds: 30,
+    });
+  });
+
+  it('releases the microphone and says why when the socket gives up', async () => {
+    mount();
+    await act(async () => {
+      await context.startRecording();
+    });
+    act(() => fakes.socketOptions[0].onError('Recording stopped. Lost audio.'));
+    expect(context.state).toBe('idle');
+    expect(fakes.captures[0].stop).toHaveBeenCalledOnce();
+    expect(screen.getByText('Recording stopped. Lost audio.')).toBeInTheDocument();
+  });
+
+  it('the kill switch turns outage handling off', async () => {
+    fakes.reconnectDisabled = true;
+    mount();
+    await act(async () => {
+      await context.startRecording();
+    });
+    expect(fakes.socketOptions[0].surviveOutages).toBe(false);
   });
 
   it('two overlapping Starts leave no recording resources alive after Stop', async () => {
@@ -292,10 +358,27 @@ describe('recording startup ownership', () => {
       await act(async () => {
         await context.stopRecording();
       });
-      expect(fakes.finalize).toHaveBeenCalledWith(newId);
+      expect(fakes.finalize).toHaveBeenCalledWith(newId, { uid: 'recorder' });
       expect(fakes.fallbackFinalize).not.toHaveBeenCalled();
     },
   );
+
+  it('provider teardown ends a running recording for the account that recorded', async () => {
+    const recorder = fakes.auth.currentUser;
+    mount();
+    await act(async () => {
+      await context.startRecording();
+    });
+    fakes.auth.currentUser = { uid: 'next' };
+    cleanup();
+    expect(fakes.captures[0].stop).toHaveBeenCalledOnce();
+    expect(fakes.sockets[0].disconnect).toHaveBeenCalledOnce();
+    expect(fakes.finalize).toHaveBeenCalledOnce();
+    expect(fakes.finalize.mock.calls[0]).toEqual([
+      fakes.socketOptions[0].clientConversationId,
+      recorder,
+    ]);
+  });
 
   it('provider teardown retires pending startup', async () => {
     const gate = deferred();
@@ -313,6 +396,7 @@ describe('recording startup ownership', () => {
     });
     expect(fakes.captures).toHaveLength(0);
     expect(fakes.sockets[0].disconnect).toHaveBeenCalled();
+    expect(fakes.finalize).not.toHaveBeenCalled();
   });
 });
 

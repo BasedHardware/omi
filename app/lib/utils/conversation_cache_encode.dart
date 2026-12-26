@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/on_device/on_device_provenance.dart';
+import 'package:omi/utils/off_ui_isolate.dart';
 
 /// Pure worker input/output, the writer's twin of [decodeConversationCacheSnapshot]: no preferences,
 /// plugins, logging or account state.
@@ -14,6 +15,10 @@ import 'package:omi/services/on_device/on_device_provenance.dart';
 List<String> encodeConversationCacheSnapshot(List<ServerConversation> rows) => [
       for (final row in rows) jsonEncode(_withoutTranscript(row)),
     ];
+
+Future<List<String>> encodeConversationCacheOffUi(List<ServerConversation> rows, {required int threshold}) =>
+    offUiIsolate(() => encodeConversationCacheSnapshot(rows),
+        size: rows.length, threshold: threshold, debugName: 'conversation_cache_encode');
 
 Map<String, dynamic> _withoutTranscript(ServerConversation row) {
   final json = row.toJson();

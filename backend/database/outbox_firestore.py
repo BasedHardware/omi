@@ -155,6 +155,8 @@ def _claim(
     # with the summary may request eager work.
     if _batch_eager(row):
         fields = (*fields, 'go_eager_revision')
+    if row.get('go_late'):
+        fields = (*fields, 'go_late')
     claim = Claim(
         kind=OutboxKind.ENRICHMENT,
         row_id=row_id,
@@ -380,9 +382,13 @@ class FirestoreEnrichmentOutbox:
         eager_if_unheld: bool = False,
         processing_hold_deadline: bool = False,
         pending_writes: list | None = None,
+        content_at: float | None = None,
     ) -> EnqueueResult:
-        """``new_dispatch`` (Firestore enrichment only) supplies a new row's queue binding, e.g. backfill."""
+        """``content_at`` is when the text was written, if before ``now``: text past the age gate leaves a parked row parked.
+
+        ``new_dispatch`` (Firestore enrichment only) supplies a new row's queue binding, e.g. backfill."""
         outbox = _outbox()
+        age_gate = outbox.age_gate
         if len(json.dumps(dict(payload), separators=(',', ':'), default=str).encode()) > _PAYLOAD_LIMIT:
             raise ValueError('outbox payload must be content-free and <= 4 KiB')
         conversation_id, language = payload['conversation_id'], payload['language']
@@ -391,7 +397,9 @@ class FirestoreEnrichmentOutbox:
             raise ValueError('enrichment dedupe_key must be the outbox key of (owner, conversation)')
         stamps: list[tuple[str, str]] = []
 
-        def update(old):
+        def update(old) -> tuple[dict[str, Any], tuple[dict[str, Any], bool]]:
+            if old and content_at and age_gate.parked(old) and age_gate.text_expired(old, content_at, now=now):
+                return old, ({**old, '_wake': False}, True)  # Late follow-up, old text: not new content.
             first_week = payload.get('first_week_summary')
             if old is None and snapshot_summary and not effects_only and first_week is None and first_week_enabled():
                 read_client = getattr(tx, 'client', None) or self._client()
@@ -534,6 +542,7 @@ class FirestoreEnrichmentOutbox:
 
         from utils.enrichment import age_gate
         from utils.enrichment import held_backlog as held_credits
+        from utils.enrichment import late_words
 
         outbox = _outbox()
         demand_enabled = enabled()
@@ -566,6 +575,7 @@ class FirestoreEnrichmentOutbox:
         held_source = None
         early = False
         held_decision: list[held_credits.Grant | str | None] = [None]  # Final attempt's held-summary grant or denial.
+        late_skip: list[str | None] = [None]  # Why the final attempt left an extra late-words run for the next day.
 
         def claim(
             old,
@@ -576,7 +586,7 @@ class FirestoreEnrichmentOutbox:
             nonlocal held_source, early
             held_source = None
             early = False
-            held_decision[0] = None
+            held_decision[0] = late_skip[0] = None
             expired_sources.clear()
             claim_owner.clear()
             stamps.clear()
@@ -591,8 +601,13 @@ class FirestoreEnrichmentOutbox:
                 park = age_gate.expiration_patch(
                     old, self._bound_client, now=now, load_created_at=load_created_at, allow_pilot=False
                 )
-                if park and (transaction is None or old.get(held_backlog.FIELD) is not True or age_gate.parked(old)):
-                    return park, (Outcome.STALE, park)
+                if park and (
+                    transaction is None
+                    or old.get(held_backlog.FIELD) is not True
+                    or age_gate.parked(old)
+                    or late_words.extra(old)
+                ):
+                    return park, (Outcome.STALE, old)
             row = dict(old)
             outbox.stamp_claim_policy(row, cache, stamps)
             if row.get('sync_hold') and not outbox.processing_hold.enabled_for(row):
@@ -654,6 +669,9 @@ class FirestoreEnrichmentOutbox:
                 if not isinstance(decision, held_credits.Grant):
                     return park, (Outcome.STALE, park)
                 row[held_credits.CHARGES_FIELD] = held_credits.charge_record(decision, charged_at)
+            row, late_skip[0] = late_words.admit(row, self._client(), transaction, now=now)
+            if late_skip[0]:
+                return row, (Outcome.DEFERRED, row)
             row.update(lease_until=now + lease_seconds, owner=owner, claim_attempts=attempt)
             return row, (None, row)
 
@@ -680,6 +698,7 @@ class FirestoreEnrichmentOutbox:
             record_queue_rows('enrichment_outbox', 'noop')
         decision = held_decision[0]
         held_credits.record_claim(decision)
+        late_words.record_skipped(late_skip[0])
         outbox.record_summary_stamps(stamps)
         if expired_sources:
             record_notes_hold.record_timeout(self._client(), claim_owner[0], expired_sources, now=now)
@@ -687,7 +706,7 @@ class FirestoreEnrichmentOutbox:
             assert outcome is not None
             return outcome
         if outcome is Outcome.STALE:
-            age_gate.record_parked()
+            age_gate.record_parked(row)
             return outcome
         if outcome is Outcome.DEFERRED:
             if early:

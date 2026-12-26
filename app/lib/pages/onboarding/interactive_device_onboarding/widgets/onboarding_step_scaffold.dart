@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 
-import 'package:omi/ui/omi_tokens.dart';
-
 import 'package:omi/providers/device_onboarding_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 // Persistent, self-animating progress indicator. Rendered once in the wrapper
@@ -77,7 +76,10 @@ class OnboardingStepScaffold extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 40),
-          Expanded(child: content),
+          // Fills the room there is; on a short window it scrolls instead of overflowing.
+          Expanded(
+            child: CustomScrollView(slivers: [SliverFillRemaining(hasScrollBody: false, child: content)]),
+          ),
           if (bottomAction != null) ...[bottomAction!, const SizedBox(height: 24)],
         ],
       ),
@@ -93,6 +95,10 @@ class OnboardingContinueButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final words = label ?? context.l10n.deviceOnboardingContinue;
+    if (OmiFreshScope.of(context)) {
+      return OmiButton(label: words, expand: true, maxLines: null, onPressed: onPressed);
+    }
     return SizedBox(
       width: double.infinity,
       height: 56,
@@ -104,10 +110,7 @@ class OnboardingContinueButton extends StatelessWidget {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
           elevation: 0,
         ),
-        child: Text(
-          label ?? context.l10n.deviceOnboardingContinue,
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-        ),
+        child: Text(words, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
       ),
     );
   }

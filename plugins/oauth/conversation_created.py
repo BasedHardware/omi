@@ -1,3 +1,4 @@
+import asyncio
 import requests
 import templates as templates
 from db import *
@@ -5,11 +6,14 @@ from fastapi import HTTPException, Request, APIRouter
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from models import Conversation, EndpointResponse
+from redis.exceptions import RedisError
 
 try:
     from .client import get_notion, DEFAULT_TIMEOUT
+    from .notion_crm_auth import delivery_uid as notion_crm_delivery_uid
 except (ImportError, ValueError):
     from oauth.client import get_notion, DEFAULT_TIMEOUT
+    from oauth.notion_crm_auth import delivery_uid as notion_crm_delivery_uid
 
 router = APIRouter()
 # noinspection PyRedeclaration
@@ -106,8 +110,14 @@ async def callback_auth_notion_crm(request: Request, state: str, code: str):
         )
 
     # Save
-    store_notion_crm_api_key(uid, access_token)
-    store_notion_database_id(uid, database_id)
+    try:
+        store_notion_crm_api_key(uid, access_token)
+        store_notion_database_id(uid, database_id)
+    except RedisError:
+        # The store is down, or the account is in deletion.
+        return response_setup_notion_crm_page(
+            request, uid, "Something went wrong. Please try again! \n (code: 400006)"
+        )
     return templates.TemplateResponse("okpage.html", {"request": request, "uid": uid})
 
 
@@ -122,15 +132,17 @@ def is_setup_completed(uid: str):
 
 
 @router.post('/notion-crm', tags=['notion'], response_model=EndpointResponse)
-def notion_crm(conversation: Conversation, uid: str):
+async def notion_crm(request: Request, conversation: Conversation, uid: str = ''):
     """
     The actual plugin that gets triggered when a conversation gets created, and adds the conversation to the Notion CRM.
     """
-    notion_api_key = get_notion_crm_api_key(uid)
+    account = await notion_crm_delivery_uid(request, uid)
+    notion_api_key = await asyncio.to_thread(get_notion_crm_api_key, account)
     if not notion_api_key:
         return {'message': 'Your Notion CRM plugin is not setup properly. Check your plugin settings.'}
 
-    create_notion_row(notion_api_key, get_notion_database_id(uid), conversation)
+    database_id = await asyncio.to_thread(get_notion_database_id, account)
+    await asyncio.to_thread(create_notion_row, notion_api_key, database_id, conversation)
 
     return {}
 

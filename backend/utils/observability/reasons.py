@@ -223,7 +223,6 @@ class AppReviewConfigReason(StrEnum):
     UNKNOWN = 'unknown'
     CREDENTIALS_UNAVAILABLE = 'credentials_unavailable'
     STORE_API_ERROR = 'store_api_error'
-    RECONCILIATION_REPAIR = 'reconciliation_repair'
     LIVE_HIDE_CLEARED = 'live_hide_cleared'
     SUBMISSION_TOKEN_UNAVAILABLE = 'submission_token_unavailable'
     SUBMISSION_TOKEN_REJECTED = 'submission_token_rejected'
@@ -318,6 +317,12 @@ class UploadTraceGateReason(StrEnum):
     OFFLINE = 'offline'
     SERVER_HOLD = 'server_hold'
     OTHER = 'other'
+
+
+class ReturnedRecordingOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    NEW = 'new'
+    REPEAT = 'repeat'
 
 
 class SyncProcessingHoldOutcome(StrEnum):
@@ -449,7 +454,18 @@ class ConsumerReason(StrEnum):
     LEASE_HELD = 'lease_held'
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
+    SUMMARY_CLAIM_TOO_LARGE = 'summary_claim_too_large'
     TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
+    LATE_WORDS_OFF = 'late_words_off'
+
+
+class LateNotesSkipReason(StrEnum):
+    """Why an extra notes run for late words was not made."""
+
+    UNKNOWN = 'unknown'
+    LIMIT = 'limit'
+    UNREADABLE = 'unreadable'
+    EXPIRED = 'expired'
 
 
 class RampReason(StrEnum):
@@ -481,6 +497,37 @@ class HeldRecoverySkipOutcome(StrEnum):
     TEXT_OUT_OF_SCOPE = 'text_out_of_scope'
     # Intended: Free owners never recover (David, 2026-11-01). Kept out of the recovery gate.
     NOT_PAID = 'not_paid'
+
+
+class HeldLiveGapOutcome(StrEnum):
+    """Whether the live lane that owns a refused held file already stored the same minutes."""
+
+    UNKNOWN = 'unknown'
+    COVERED = 'covered'
+    PARTLY = 'partly'
+    # Under 20% of the file: nobody has these words.
+    MISSING = 'missing'
+    NOT_CLOSED = 'not_closed'
+    GONE = 'gone'
+    ON_HOLD = 'on_hold'
+    # A partial or discarded recording, no stored-audio spans, or a failed read.
+    UNPROVEN = 'unproven'
+
+
+class TemporaryFileReason(StrEnum):
+    """One attempt to protect or erase a chat voice message or an import archive that did not go the normal way."""
+
+    UNKNOWN = 'unknown'
+    # At upload.
+    PROTECTED = 'protected'  # The owner is under a legal hold.
+    UNVERIFIED = 'unverified'  # The hold could not be read: the file expires later instead.
+    UNPROTECTED = 'unprotected'  # The protection failed or could not be confirmed.
+    # The erase left the file.
+    HOLD = 'hold'
+    BUSY = 'busy'
+    NO_OWNER = 'no_owner'
+    NO_GENERATION = 'no_generation'
+    OTHER = 'other'
 
 
 class BacklogChoiceOutcome(StrEnum):
@@ -687,6 +734,7 @@ class SyncPlaybackAudioFilesOutcome(StrEnum):
     HELD = 'held'
     GONE = 'gone'
     NO_CHUNKS = 'no_chunks'
+    TOO_LARGE = 'too_large'
     ERROR = 'error'
 
 
@@ -809,6 +857,19 @@ class VendorHoldOutcome(StrEnum):
     REDRIVEN = 'redriven'
     REROUTED_GPU = 'rerouted_gpu'
     RELEASED = 'released'
+
+
+class DispatchRefusalReason(StrEnum):
+    """Why no byte of a unit's audio may be sent to a vendor (``..._vendor_dispatch_blocked_total{outcome}``).
+
+    ``deleted`` is final for the unit; the others wait and check again. The Go sender uses the same values.
+    """
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    SPAN_OVERLAP = 'span_overlap'
+    SPAN_UNKNOWN = 'span_unknown'
+    UNAVAILABLE = 'unavailable'
 
 
 class LiveSttReason(StrEnum):
@@ -1319,6 +1380,22 @@ class ChatResponseFailureReason(StrEnum):
     TOOL_SAFETY_STOP = 'tool_safety_stop'
 
 
+class ListenProducerWaitOutcome(StrEnum):
+    """``omi_listen_producer_wait_total{outcome}``: how a returning phone's wait for its recording ended (SCA-9435)."""
+
+    UNKNOWN = 'unknown'
+    CLAIMED = 'claimed'  # the old connection let go
+    NEW_RECORDING = 'new_recording'  # the recording had ended
+    IN_USE = 'in_use'  # the old connection still gets sound
+    OVERLAP = 'overlap'  # another connection stored sound meanwhile, which the packets held back could repeat
+    NO_ANSWER = 'no_answer'  # the old connection counts as open, and its process never answered
+    STILL_STORING = 'still_storing'  # it answered, but had not finished storing its sound in time
+    PHONE_LEFT = 'phone_left'
+    DRAINING = 'draining'
+    FULL = 'full'
+    ERROR = 'error'
+
+
 class ListenNoAudioCloseReason(StrEnum):
     """How an accepted /v4/listen session that never sent audio was closed, as the server observed it."""
 
@@ -1483,6 +1560,17 @@ class ChatBudgetSynthesisReason(StrEnum):
     UNKNOWN = 'unknown'
     TURN_BUDGET = 'turn_budget'
     TOOL_BUDGET = 'tool_budget'
+
+
+class TranscriptRecallMissOutcome(StrEnum):
+    """``omi_chat_transcript_recall_miss_total{outcome}``: what was sent after a literal search missed."""
+
+    UNKNOWN = 'unknown'
+    ANSWERED_OTHER_EVIDENCE = 'answered_other_evidence'
+    HONEST_NOT_FOUND = 'honest_not_found'
+    UNKNOWN_SOURCE = 'unknown_source'
+    BLANKED_LINE = 'blanked_line'
+    FIXED_SENTENCE = 'fixed_sentence'
 
 
 def exception_class_name(value: object) -> str | None:

@@ -8,6 +8,7 @@ from google.cloud import firestore
 from config.recording_speakers import with_creation_scope_index
 from database import conversation_headroom, home_visibility_index
 from database._client import run_transactional
+from database.conversation_effect_fence import require_account_not_erasing
 from utils.conversations.recorded_time import SPAN_FIELDS, span_fields, write_span
 
 
@@ -29,6 +30,8 @@ def create_if_absent(uid, payload, *, firestore_client, stage_identity=None):
         integration = payload.get('source') == 'external_integration' and conversation_headroom.enabled()
         if integration:
             conversation_headroom.check_owner(transaction, firestore_client, uid)
+        else:
+            require_account_not_erasing(transaction, firestore_client, uid)
         data = with_creation_scope_index(payload)
         if stage_identity is not None:
             # Screen/calendar evidence may name people before the conversation

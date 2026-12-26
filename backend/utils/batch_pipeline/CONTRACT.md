@@ -199,7 +199,7 @@ maintenance (`utils/batch_pipeline/serving.py:start_serving_from_env.run`).
 
 | Machine:state | Entry writer | Exit writer | Deadline field | Dwell metric | Alert | Flag / kill switch | Rollback behavior |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `batch:record_pending` | `utils/batch_pipeline/live.py:register_recording` | Normal record admission; `utils/batch_pipeline/live.py:drain_recordings` defer CAS → retained `dead` for aged barrier or deterministic admission refusal | `record_dead_letter_deadline_at`, stamped on first literal barrier failure; 14 days, including old rows | `omi_batch_record_dead_letter_total`, `omi_batch_record_dead_letter_units`, `omi_batch_record_dead_letter_observed_at_seconds`; `omi_batch_record_barrier_refusals_total{blocker,token_kind}` and `omi_batch_record_barrier_aged_total{blocker,token_kind}` (`RECORD_BARRIER_CAUSE_METRICS`); existing pending dwell | `omi-batch-record-dead-letter-volume` (agent); existing pending dwell page | `BATCH_HELD_DEAD_LETTER_ENABLED` (true) | False preserves ordinary defer; no custody/audio/conversation writes; private OIDC requeue-record |
+| `batch:record_pending` | `utils/batch_pipeline/live.py:register_recording` | Normal record admission; `utils/batch_pipeline/live.py:drain_recordings` defer CAS → retained `dead` for aged barrier or deterministic admission refusal | `record_dead_letter_deadline_at`, stamped on first literal barrier failure; 14 days, including old rows | `omi_batch_record_dead_letter_total`, `omi_batch_record_dead_letter_units`, `omi_batch_record_dead_letter_observed_at_seconds`; `omi_batch_record_barrier_refusals_total{blocker,token_kind}` `omi_batch_record_barrier_aged_total{blocker,token_kind}` and `omi_batch_record_tail_refusals_total{source,close_reason,shortfall,finish_clock}` (`RECORD_BARRIER_CAUSE_METRICS`); existing pending dwell | `omi-batch-record-dead-letter-volume` (agent); existing pending dwell page | `BATCH_HELD_DEAD_LETTER_ENABLED` (true) | False preserves ordinary defer; no custody/audio/conversation writes; private OIDC requeue-record |
 | `batch:ready` | `J:Scheduler.enqueue_in_transaction`, `J:Scheduler.requeue_quarantined_in_transaction` | `J:Scheduler._pull_shard.commit` | none | T | T | No held-specific switch | Existing queue/ownership fences |
 | `batch:leased` | `J:Scheduler._pull_shard.commit` | `J:Scheduler.complete`, `J:Scheduler.recover` | `lease_until` | T | T | No held-specific switch | Token-fenced lease expiry |
 | `batch:retry` | `utils/batch_pipeline/scheduler.py:_defer`, `J:Scheduler.defer` | `J:Scheduler.recover`, then `J:Scheduler._pull_shard.commit` | `available_at` retry schedule; no total dwell deadline | T | T | No held-specific switch | Retain attempts and custody |
@@ -250,7 +250,7 @@ their existing classification. The `held_expired` stock still ages through
 refusal only, the two automatic requeue entry points — nightly
 `R:RecoveryStore.requeue_quarantined(dead_before=...)` and intake-status
 `J:Scheduler.redrive_in_transaction(operator=False)` — skip the row via the
-shared `retained_digest_changed_held` predicate. `held_requeue_eligible`, the
+shared `refused_for_good` predicate. `held_requeue_eligible`, the
 expiry window, retention and the reviewed operator redrive
 (`requeue_quarantined` without `dead_before`, `redrive_dead`,
 `expected_job` repair) are unchanged and still work in every flag mode.
@@ -268,6 +268,16 @@ metric.
 | `batch_projection:quarantine_held` | `S:ProjectionSession.persist/write_receipt` | `U:ProjectionReleaseStore.release`; nightly `H:ProjectionHeldDeadLetter.tick` | `held_deadline_at` for assignment holds only | `omi_batch_held_oldest_age_seconds`; expired subset `omi_batch_held_expired_units` | `omi-pipeline-held-row-age` (page); expired volume (agent) | `BATCH_HELD_DEAD_LETTER_ENABLED`; release expansion separately `BATCH_PIPELINE_PROJECTION_HOLD_RECOVERY_ENABLED`; ghost hint repair `BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED` (default OFF) | Physical state retained; capped attempt reset preserves pre-4b release eligibility. Committed assignment gate failures also stamp/expire under the same window and privacy/operator guards. |
 | `batch_projection:completed` | `P:ProjectionStore.acknowledge.commit` | Terminal | none | none | none | No held-specific switch | Keep receipts; no automatic reopening |
 | `batch_projection:erased` | `database/batch_pipeline_purge.py:_write_erased_result` | Terminal privacy disposition | none | none | none | No held switch bypasses privacy | This is explicit privacy deletion, never dead-lettering |
+
+#### Playback storage and overlap masks
+
+A receipt that requires audio stays `persisted` while its playback store fails transiently, and the step retries
+on the same pinned staging input. The async follow-up closes the step after the 24 h head bound. A strict chunk upload never overwrites
+different bytes already committed under its key; that conflict closes the step.
+
+A live/WAL overlap proof may mask samples only when the opposite job already holds a durable result
+(`result_ready` or `committed`) and retained input. A queued, leased, held or quarantined job never owns
+samples another job skips, and a masked job proves later overlaps only from its unmasked ranges.
 
 #### Projection delivery scheduling
 
@@ -330,6 +340,8 @@ after staging; a stale staged plan must retry. Late-append telemetry is emitted
 only after the durable frame window/object or accepted custody append commits.
 Intentionally disabled archives are not custody appends and preserve the route's
 original response, without a fence, revision bump or recovery job.
+A wake sets `partial_run.rescan_pending` on an unfinished run: a page with units still in work is finished before the
+stored audio is listed again, and only what is not covered is planned.
 Late WAL holes are retained create-only against actual sample coverage, so
 partial rows and interior gaps are processed without the tail-only gap-fill
 ramp. Partial results retain their partial marker; no completeness is invented.
@@ -349,7 +361,7 @@ counters on its scraped metrics port; the idle worker scanner remains disabled.
 | `record_audio_orphan:capturing` | Derived proven-dead subset of `A:set_record_upload_pending` tokens | `utils/batch_pipeline/record_seal_sweeper.py:sweep` | none by design | none | none | No held-specific switch | Preserve producer and tail proof requirements |
 | `record_audio:sealed` | `A:seal_record_audio`; proof-backed repair | `utils/batch_pipeline/live.py:admit_recording`; no-job manual repair only | none | `omi_record_seal_nojob_count` (no-job stock only) | `omi-record-nojob-stock` (agent) | No held-specific switch | Closed audio alone is not admission/publication |
 | `record_audio:record_upload_failed` | `A:mark_record_upload_failed` | `utils/batch_pipeline/record_seal_worker.py:Worker.tick` proof repair | none | none | none | `RECORD_SEAL_UPLOAD_FAILED_REPAIR_ENABLED` | False keeps failure bit; reconnect-only retry remains a gap |
-| `record_audio:record_audio_partial` | `database/record_partial.py:finish_partial` | `utils/batch_pipeline/record_partial.py:drain_partial` via B | Coordinator `next_inventory_at`, not conversation entry deadline | none | none | `RECORD_AUDIO_PARTIAL_ENABLED` | Retain partial inventory and pending phone bytes |
+| `record_audio:record_audio_partial` | `database/record_partial.py:finish_partial`; `database/record_partial.py:admit_with_gaps` for a closed recording with [an unreadable pack](../../docs/listen_pusher_pipeline/changes/2026-12-25-unreadable-pack-gap.md) | `utils/batch_pipeline/record_partial.py:drain_partial` via B | Coordinator `next_inventory_at`, not conversation entry deadline | none | none | `RECORD_AUDIO_PARTIAL_ENABLED` | Retain partial inventory and pending phone bytes |
 | `conversation:in_progress` | `C:create_in_progress_conversation` | `C:request_finalization`, stale-content reconciler | No deadline for every capture | none | none | No held-specific switch | Keep capture custody separate |
 | `conversation:processing` | `C:admit_processing`, `C:create_processing_conversation` | `C:complete`, `C:fail_and_discard_processing`; fenced F terminal writers | Processing lease is not a universal dwell deadline | `listen_finalization_oldest_nonterminal_age_seconds` (job proxy) | `omi-capture-oldest-nonterminal` (agent) | Finalization switches above | Keep current generation and honest terminal outcome |
 | `conversation:merging` | `C:begin_merge` | `C:complete`, finalization reconciler | none | none | none | No held-specific switch | Keep merge lineage |

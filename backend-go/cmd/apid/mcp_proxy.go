@@ -30,7 +30,9 @@ func configureMCPProxy(cfg *apix.Config, opt options, registry prometheus.Regist
 		return errors.New("hosted MCP requires the pinned direct backend-integration origin")
 	}
 	vector := slices.Contains([]string{"1", "true", "yes", "on"}, strings.ToLower(strings.TrimSpace(os.Getenv("OMI_PINECONE_ENABLED"))))
-	classify, err := mcpoauth.HostedRouter(vector)
+	// On unless explicitly off. Off serves both searches from Go, newest first.
+	searchForward := !slices.Contains([]string{"0", "false", "off", "no"}, strings.ToLower(strings.TrimSpace(os.Getenv("OMI_GO_MCP_SEARCH_FORWARD"))))
+	classify, err := mcpoauth.HostedRouter(vector, searchForward)
 	if err != nil {
 		return err
 	}

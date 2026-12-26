@@ -219,7 +219,7 @@ def test_surface_5_pinecone_typesense_and_transcript_search_excluded(monkeypatch
     monkeypatch.setattr(typesense_index, '_fetch_index_projection', lambda uid, cid, **kw: q_doc)
     monkeypatch.setattr(typesense_index, 'delete_conversation_index_doc', delete_mock)
     assert typesense_index.sync_conversation_index_after_write('owner-synth', q_doc['id']) is True
-    delete_mock.assert_called_once_with('owner-synth', q_doc['id'])
+    delete_mock.assert_called_once_with('owner-synth', q_doc['id'], firestore_client=None, record_retry=True)
 
     from database import vector_db
 
@@ -244,7 +244,7 @@ def test_surface_8_account_deletion_unconditionally_purges_quarantined_conversat
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: db)
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps=True: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda _key: None)
     monkeypatch.setattr(user_data_deletion, 'purge_finalization_jobs', lambda *_a, **_kw: None)
     result = user_data_deletion.purge_user_subtree('owner-synth', db, _delete_collection)

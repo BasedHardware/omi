@@ -102,7 +102,7 @@ func requiresPlan(chunks []session.Chunk) bool {
 
 func validateUpload(a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) (session.Kind, error) {
 	kind, known := details.Kind.Normalize()
-	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
+	if handle == "" || len(chunks) == 0 && len(details.Covered) == 0 || len(chunks) > 128 || details.Files < 1 ||
 		(details.Lane != "fresh" && details.Lane != "backfill") || !known {
 		return "", session.ErrStoreEnvelope
 	}
@@ -160,7 +160,10 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
 		s.ObserveCompleted("silent", out.silent)
 	}
-	s.observeAdmissions(out.routes, err)
+	s.observeAdmissions(out, err)
+	if err == nil && out.inserted && plan != nil && plan.metered() {
+		s.releaseSettled(ctx, a, plan.claimPeriod())
+	}
 	return out.chunks, out.inserted && err == nil, err
 }
 
@@ -221,11 +224,12 @@ type admittedUpload struct {
 	inserted bool
 	silent   int
 	routes   []session.Route
+	audioSeconds
 }
 
 func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
-	if err := s.lockAdmission(ctx, tx, uid); err != nil {
+	if err := s.lockUpload(ctx, tx, uid); err != nil {
 		return out, err
 	}
 	var sealed bool
@@ -246,11 +250,7 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	if unfundedBackfill(plan, details.Lane, chunks) {
 		return out, queue.ErrState
 	}
-	out, err := s.insertUpload(ctx, tx, uid, handle, chunks, details, plan)
-	if err == nil && s.SecondTranscriber && details.Kind == session.ExternalUpload {
-		err = s.reopenFailed(ctx, tx, chunks, &out)
-	}
-	return out, err
+	return s.insertUpload(ctx, tx, uid, handle, chunks, details, plan)
 }
 
 func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
@@ -259,11 +259,14 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
 		row, fresh, err := s.admitChunk(ctx, tx, handle, c, details)
+		if err == nil && !fresh {
+			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
+		}
 		if err != nil {
 			return out, err
 		}
 		out.chunks = append(out.chunks, row)
-		out.inserted = out.inserted || fresh
+		out.inserted = out.add(row, fresh) || out.inserted
 		if fresh && row.State == session.Pending {
 			pending = append(pending, string(row.Key))
 			out.routes = append(out.routes, row.Route)
@@ -272,7 +275,13 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			out.silent++
 		}
 	}
-	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {
+	// Before the allowance decision, which gives back what failed chunks reserved.
+	if s.SecondTranscriber && details.Kind == session.ExternalUpload {
+		if err := s.reopenFailed(ctx, tx, chunks, &out); err != nil {
+			return out, err
+		}
+	}
+	if err := stampAdmission(ctx, tx, uid, details.Kind, pending, plan); err != nil {
 		return out, err
 	}
 	if details.Kind == session.ExternalUpload {
@@ -435,12 +444,9 @@ func (s *Store) bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, ki
 		return session.ErrBindTarget
 	}
 	gap := session.CaptureGap.Seconds()
-	rows, err := tx.Query(ctx, `SELECT session_id,capture_start_s,capture_end_s,kind FROM sessions
-		WHERE uid=$1 AND empty_at IS NULL AND closed_at IS NULL AND journal_generation IS NOT DISTINCT FROM $6::bigint AND
-        (($4<>'' AND (target_conversation_id=$4 OR conversation_id=$4))
-         OR ($4='' AND kind=$5 AND target_conversation_id='' AND capture_start_s<=$2 AND capture_end_s>=$3))
-        ORDER BY (conversation_id=$4) DESC NULLS LAST, session_id`,
-		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration)
+	rows, err := tx.Query(ctx, sessionCandidatesSQL,
+		c.UID, c.CaptureEnd+gap, c.CaptureStart-gap, target, kind, meta.JournalGeneration,
+		meta.Source, meta.ClientDeviceID, meta.Locked, meta.UntrustedCapture, meta.RecoveryID)
 	if err != nil {
 		return err
 	}
@@ -469,17 +475,24 @@ func (s *Store) bindSession(ctx context.Context, tx pgx.Tx, c *session.Chunk, ki
 	// Keep matching deleted intervals as tombstones. A late upload cannot create
 	// another conversation for this session.
 	var deleted bool
+	// Postgres checks every UPDATE column even on a fresh insert. The apid
+	// upload login can widen a capture range but cannot write cohort evidence.
+	args := []any{c.UID, id, c.CaptureStart, c.CaptureEnd, target, kind, meta.JournalGeneration, c.Key.SessionID(), c.Key.ReplayFence()}
+	var stamp string
+	if s.SummaryRevision != "" {
+		stamp = strings.ReplaceAll(keepOriginalClose, "$6", "$10")
+		args = append(args, s.SummaryRevision)
+	}
 	reopenBoundSessionSQL := strings.ReplaceAll(reopenEmptySQL, "sessions.", "s.")
 	err = tx.QueryRow(ctx, `INSERT INTO sessions AS s(uid,session_id,capture_start_s,capture_end_s,target_conversation_id,kind,journal_generation)
-		VALUES ($1,$2,$3,$4,$5,$7,$8)
-		ON CONFLICT (uid,session_id) DO UPDATE SET `+keepOriginalClose+`
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (uid,session_id) DO UPDATE SET `+stamp+`
 		  capture_start_s=LEAST(s.capture_start_s,excluded.capture_start_s),
 		  capture_end_s=GREATEST(s.capture_end_s,excluded.capture_end_s),
 		  last_chunk_at=clock_timestamp(),
 		  `+reopenBoundSessionSQL+`
-		RETURNING deleted_at IS NOT NULL OR ($7='external_upload' AND EXISTS (
-            SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($9,$10)))`,
-		c.UID, id, c.CaptureStart, c.CaptureEnd, target, s.SummaryRevision, kind, meta.JournalGeneration, c.Key.SessionID(), c.Key.ReplayFence()).Scan(&deleted)
+		RETURNING deleted_at IS NOT NULL OR ($6='external_upload' AND EXISTS (
+            SELECT FROM session_privacy_purges WHERE uid=$1 AND conversation_id IN ($8,$9)))`, args...).Scan(&deleted)
 	if err == nil && deleted {
 		return session.ErrDeleted
 	}

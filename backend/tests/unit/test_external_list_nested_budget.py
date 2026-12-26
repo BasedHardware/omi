@@ -8,7 +8,8 @@ import pytest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from database import mcp_conversation_pages, conversations
+from database import daily_summaries, mcp_conversation_pages, conversations
+from database.conversation_sources import visible_records
 from models.product_memory import MemoryItem
 from utils.memory.memory_service import MemoryService
 from utils.memory import read_resilience
@@ -109,6 +110,11 @@ class Query:
         rows = [(path, data) for path, data in self.store.rows.items() if path.rsplit('/', 1)[0] == self.path]
         for field, op, value in self.filters:
             assert op in {'==', 'in', '>=', '<='}, op
+            if field == '__name__' and op == 'in':
+                assert 1 <= len(value) <= 30
+                paths = {ref.path for ref in value}
+                rows = [row for row in rows if row[0] in paths]
+                continue
             rows = [
                 row
                 for row in rows
@@ -134,6 +140,8 @@ class Query:
             rows = rows[index + 1 :]
         selected = rows[self.skip : self.skip + self.n]
         self.store.physical += min(self.skip, len(rows)) + len(selected)
+        if self.path.endswith('/deleted_conversations') and not selected:
+            self.store.physical += 1
         self.store.windows.append((self.path, self.orders, self.n, len(selected)))
         return iter(Snapshot(path, data) for path, data in selected)
 
@@ -415,7 +423,8 @@ def test_card_offsets_stop_before_rpc_and_small_pages_charge_skips():
     allowed = budget(50)
     result = mcp_conversation_pages.get_mcp_conversation_cards('owner', 10, 20, firestore_client=store, budget=allowed)
     assert len(result) == 10
-    assert store.physical == allowed.docs_scanned == 30
+    assert store.physical == 31  # 20 skips, 10 cards and one empty probe.
+    assert allowed.docs_scanned == 31  # The empty marker probe also costs one read.
 
 
 def test_legacy_transcript_folder_starred_reader_bounds_offsets(monkeypatch):
@@ -431,3 +440,245 @@ def test_legacy_transcript_folder_starred_reader_bounds_offsets(monkeypatch):
         )
         assert allowance.truncated
     assert store.streams == store.physical == 0
+
+
+def test_recap_sources_are_checked_before_offset_and_detail(monkeypatch):
+
+    store = Store(
+        {
+            'users/owner/deleted_conversations/hidden': {},
+            'users/owner/daily_summaries/a': {'id': 'a', 'date': '2026-10-04', 'conversation_refs': [{'id': 'hidden'}]},
+            'users/owner/daily_summaries/b': {'id': 'b', 'date': '2026-10-03', 'conversation_refs': [{'id': 'kept'}]},
+            'users/owner/daily_summaries/c': {
+                'id': 'c',
+                'date': '2026-10-02',
+                'highlights': [{'conversation_ids': ['hidden']}],
+            },
+            'users/owner/daily_summaries/d': {'id': 'd', 'date': '2026-10-01'},
+        }
+    )
+    monkeypatch.setattr(daily_summaries, 'db', store)
+    page = daily_summaries.get_daily_summaries('owner', limit=1, offset=1)
+    assert [row['id'] for row in page] == ['d']
+    assert daily_summaries.get_daily_summary('owner', 'a') is None
+    assert daily_summaries.get_daily_summary_by_date('owner', '2026-10-02') is None
+    assert daily_summaries.get_daily_summary('owner', 'a', for_delete=True)['id'] == 'a'
+
+
+def test_memory_sources_are_checked_even_when_the_last_evidence_is_current():
+
+    store = Store({'users/owner/deleted_conversations/hidden': {}})
+    mixed = SimpleNamespace(conversation_id='kept', evidence=[{'source_type': 'conversation', 'source_id': 'hidden'}])
+    unrelated = {'evidence': [{'source_type': 'manual', 'source_id': 'hidden'}]}
+    rows = [mixed, unrelated, {'conversation_id': 'hidden'}, {'id': 'unlinked'}]
+    assert visible_records('owner', rows, client=store) == [unrelated, {'id': 'unlinked'}]
+    assert visible_records('other', rows, client=store) == rows
+    assert store.batch_gets == 2
+
+
+@pytest.mark.parametrize('mode', ['keyset', 'offset', 'ingest'])
+@pytest.mark.parametrize('marked', [False, True])
+def test_card_page_reserves_marker_reads_and_resumes_at_last_checked_row(mode, marked):
+    at = datetime(2026, 10, 18, tzinfo=timezone.utc)
+    ids = [f'c-{i:02}' for i in range(60)]
+    store = Store(
+        {
+            f'users/owner/conversations/{cid}': {
+                'id': cid,
+                'created_at': at + timedelta(seconds=i),
+                'arrival_at': at,
+                'discarded': False,
+                'status': 'completed',
+            }
+            for i, cid in enumerate(ids)
+        }
+    )
+    if marked:
+        store.rows['users/owner/deleted_conversations/c-13'] = {}
+    allowance = budget(50)
+    if mode == 'offset':
+        page = mcp_conversation_pages.get_mcp_conversation_cards(
+            'owner', 50, 10, firestore_client=store, budget=allowance
+        )
+        assert [row['id'] for row in page] == ids[::-1][10:30]
+        assert allowance.truncated and store.physical <= allowance.max_documents
+        return
+    expected = [cid for cid in (ids if mode == 'ingest' else ids[::-1]) if not marked or cid != 'c-13']
+    seen = []
+    cursor = None
+    for _ in range(4):
+        before = store.physical
+        allowance = budget(50)
+        if mode == 'ingest':
+            page, cursor, _, more, _ = mcp_conversation_pages.get_mcp_conversation_ingest_page(
+                'owner', 50, ingested_since=at, query_started=at, firestore_client=store, budget=allowance, after=cursor
+            )
+        else:
+            page, cursor = mcp_conversation_pages.get_mcp_conversation_cards_page(
+                'owner', 50, firestore_client=store, budget=allowance, after=cursor
+            )
+            more = cursor is not None
+        assert 0 < store.physical - before <= allowance.max_documents
+        seen.extend(row['id'] for row in page)
+        if not more:
+            break
+        assert cursor is not None and allowance.truncated
+    assert seen == expected
+
+
+@pytest.mark.parametrize('mode,allowance_size', [('offset', 110), ('page', 135)])
+def test_memory_page_checks_only_the_prefix_that_fits_after_hydration(monkeypatch, mode, allowance_size):
+    monkeypatch.setenv('MEMORY_V3_CURSOR_SECRET', 'synthetic-mcp-list-test-secret')
+    ticks = iter(range(1000))
+    monkeypatch.setattr(read_resilience, '_retry_allowance', read_resilience.RetryAllowance(clock=lambda: next(ticks)))
+    now = datetime(2026, 10, 18, tzinfo=timezone.utc)
+    rows = {
+        f'users/owner/memories/h-{i}': {
+            'id': f'h-{i}',
+            'content': f'Legacy durable fact {i}',
+            'category': 'work',
+            'created_at': now - timedelta(seconds=i),
+            'updated_at': now - timedelta(seconds=i),
+            'data_protection_level': 'standard',
+            'reviewed': False,
+            'conversation_id': f'c-{i}',
+        }
+        for i in range(25)
+    }
+    store = Store(rows)
+    store.rows['users/owner/deleted_conversations/c-0'] = {}
+    service = MemoryService(db_client=store)
+    allowance = budget(allowance_size)
+    if mode == 'offset':
+        page = service.read('owner', limit=20, budget=allowance)
+    else:
+        result = service.read_page('owner', limit=20, request_budget=allowance)
+        assert result.truncated and result.next_cursor is None
+        page = result.memories
+    assert [memory.id for memory in page] == [f'h-{i}' for i in range(1, 10)]
+    assert allowance.truncated and store.physical <= allowance.docs_scanned <= allowance_size
+
+
+def test_rest_transcript_hydration_resumes_after_deep_offset_under_default_budget(monkeypatch):
+    import json
+
+    from routers import mcp as rest
+    from utils.other.list_budget import list_read_budget_for_request
+
+    # With the legacy offset path, the 11-card window leaves 13 reads for
+    # transcript documents and their marker checks, short of a full batch.
+    monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
+    monkeypatch.delenv('OMI_LIST_READ_MAX_DOCUMENTS', raising=False)
+    offset = 24964
+    at = datetime(2026, 10, 18, tzinfo=timezone.utc)
+    skipped_row = {'created_at': at, 'discarded': False, 'status': 'completed'}
+    rows = {f'users/owner/conversations/c-{i}': skipped_row for i in range(offset)}
+    for i in range(18):
+        rows[f'users/owner/conversations/t-{i}'] = {
+            **skipped_row,
+            'created_at': at - timedelta(seconds=i + 1),
+            'data_protection_level': 'standard',
+            'started_at': at,
+            'finished_at': at,
+            'structured': {'title': 'synthetic', 'overview': 'example'},
+            'transcript_segments': [
+                {'id': 's', 'text': f't-{i}', 'speaker_id': 0, 'is_user': True, 'start': 0, 'end': 1}
+            ],
+        }
+    rows['users/owner/deleted_conversations/t-13'] = {}
+    store = Store(rows)
+    monkeypatch.setattr(mcp_conversation_pages, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(conversations, 'get_firestore_client', lambda: store)
+    monkeypatch.setattr(rest, 'populate_speaker_names', lambda *a, **kw: None)
+    seen = []
+    cursor = None
+    for count in (6, 10, 1):
+        before = store.physical
+        allowance = list_read_budget_for_request(None, route='mcp_conversations')
+        skipped = 0 if cursor else offset
+        page, resume = rest.mcp_conversation_handlers.conversation_cards_page_core(
+            'owner',
+            limit=10,
+            offset=skipped,
+            cursor_token=cursor,
+            cursor_kind='rest_get_conversations',
+            budget=allowance,
+        )
+        response = rest._conversations_with_transcripts(
+            'owner',
+            page,
+            resume,
+            zone=timezone.utc,
+            start_date=None,
+            end_date=None,
+            categories=[],
+            budget=allowance,
+            cursor=cursor,
+            offset=skipped,
+        )
+        result = json.loads(response.body)
+        assert len(result) == count and all(item['transcript_segments'] for item in result)
+        assert store.physical - before <= allowance.docs_scanned <= allowance.max_documents
+        seen.extend(item['id'] for item in result)
+        cursor = response.headers.get('X-Next-Cursor')
+        if skipped:
+            assert allowance.truncated and cursor
+    assert cursor is None
+    assert seen == [f't-{i}' for i in range(18) if i != 13]
+
+
+def test_transcript_batch_exact_budget_reuses_checked_rows_without_probe(monkeypatch):
+    from utils.mcp_server.handlers.conversations import CardTranscripts
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    cards = [{'id': f'c-{i}', 'status': 'completed', 'discarded': False} for i in range(11)]
+    store = Store({f"users/owner/conversations/{card['id']}": card for card in cards})
+    store.rows['users/owner/deleted_conversations/c-2'] = {}
+    monkeypatch.setattr(conversations, 'get_firestore_client', lambda: store)
+    allowance = budget(20)
+    transcripts = CardTranscripts('owner', cards, chunk=10, budget=allowance)
+    assert transcripts.get(0)['id'] == 'c-0'
+    assert store.physical == 11 and allowance.docs_scanned == 20
+    # Ten transcripts and one matching marker. All ten marker slots stay reserved.
+    assert store.batch_gets == 1 and store.streams == 1
+    with pytest.raises(ListReadBudgetExhausted):
+        transcripts.get(10)
+    assert transcripts.get(9)['id'] == 'c-9'
+    assert transcripts.get(2) is None
+    assert store.physical == 11 and allowance.docs_scanned == 20
+
+
+def test_developer_memory_lookahead_and_offset_count_only_visible_sources(monkeypatch):
+    from fastapi import Response
+    from routers import developer
+
+    now = datetime(2026, 10, 18, tzinfo=timezone.utc)
+    rows = {
+        f'users/owner/memories/{mid}': {
+            'id': mid,
+            'content': f'Legacy durable fact {mid}',
+            'category': 'work',
+            'created_at': now - timedelta(seconds=i),
+            'updated_at': now - timedelta(seconds=i),
+            'data_protection_level': 'standard',
+            'reviewed': False,
+            'conversation_id': f'c-{mid}',
+        }
+        for i, mid in enumerate(['removed', 'A', 'B'])
+    }
+    rows['users/owner/deleted_conversations/c-removed'] = {}
+    monkeypatch.setattr(developer, 'db', Store(rows))
+    monkeypatch.setattr(
+        developer, 'authorize_memory_external_default_memory_read', lambda *a, **kw: SimpleNamespace(allowed=True)
+    )
+    monkeypatch.setattr(developer.external_lists, 'cached_external_list', lambda *a, **kw: None)
+    monkeypatch.setattr(read_resilience, '_retry_allowance', read_resilience.RetryAllowance())
+    for offset, expected, more in [(0, 'A', 'true'), (1, 'B', 'false')]:
+        response = Response()
+        result = developer.get_memories(
+            auth_context=SimpleNamespace(uid='owner'), response=response, limit=1, offset=offset
+        )
+        assert [row.id for row in result] == [expected]
+        assert response.headers['X-Omi-Has-More'] == more
+        if not offset:
+            assert response.headers['X-Omi-Next-Offset'] == '1'

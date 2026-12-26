@@ -66,9 +66,12 @@ deleters do not read Firestore holds. `hold place` therefore also sets `temporar
 (no 50,000-object cap) across the account's batch staging prefixes
 (`batch-pipeline/<ns>/session-staging/owners/<sha256(uid)>/` and
 `batch-pipeline/<ns>/owners/<sha256(uid)>/`, both namespaces) and temporal sync
-prefixes (`syncing/<uid>/`, `_incident-hold-1022/syncing/<uid>/`, and `/tmp/<uid>_`
-in `BUCKET_TEMPORAL_SYNC_LOCAL` / `syncing-local`, prioritizing objects with
-`custom_time` set before `session-staging/`, then remaining objects). The
+prefixes (`syncing/<uid>/`, `_incident-hold-1022/syncing/<uid>/`, `imports/<uid>/`
+and `/tmp/<uid>_` in `BUCKET_TEMPORAL_SYNC_LOCAL` / `syncing-local`, prioritizing
+objects with `custom_time` set before `session-staging/`, then remaining objects).
+`syncing-local` keeps versions: a delete without a generation only hides a file, and
+the age rule erases the hidden version later. `place` and `release` therefore also
+cover hidden versions that have a `custom_time`. The
 account-wipe path already treats those markers as a protected legal hold.
 `hold release` clears only objects carrying this marker for this uid and restores
 an operational temporary hold that was there before.
@@ -77,8 +80,15 @@ an operational temporary hold that was there before.
   with `apply: true` for each uid that `GET /holds` lists as active. It is
   idempotent: objects already held are skipped and the Firestore hold only gets
   its audit fields refreshed.
-- **New objects:** objects staged after a placement are not covered until `place`
-  runs again. Re-run it for each active hold before day 60 of any new staging.
+- **New objects:** chat voice messages (`/tmp/<uid>_` and `syncing/<uid>/`) and import
+  archives (`imports/<uid>/`) protect themselves: the upload and the delete both check
+  the hold (`utils/other/temporary_files.py`). If the hold cannot be read, the file gets
+  `owner_check=pending` and a `custom_time` seven days ahead, and nothing is erased
+  meanwhile. Watch `omi_temporary_files_total{reason}`: `unverified` and `unprotected`
+  should stay near zero. Every other object staged after a placement is not covered
+  until `place` runs again. An operations job outside this repository protects new
+  objects of every active hold each six hours and checks the pending marks. Without it,
+  re-run `place` for each active hold before day 6 of any new staging.
 - A partial failure or a capped scan answers 409 after the account hold is
   written; re-run the same call. `release` can be re-run after the account hold
   is already released, to finish clearing staging markers.
@@ -167,9 +177,50 @@ gcloud run services add-iam-policy-binding omi-support-api \
 ```
 
 `--timeout 3600` and the 2 GiB memory are for DSAR exports, which spool the zip to
-the instance's in-memory disk; a large account with audio needs more memory, not a
-longer timeout. Until `SUPPORT_API_AUDIENCE` is set, every operator route answers
+the instance's in-memory disk. For a large account use the separate job below.
+Until `SUPPORT_API_AUDIENCE` is set, every operator route answers
 503 (fail closed).
+
+## Prepare a large export privately
+
+Use a separate Cloud Run job with the reviewed backend image pinned by digest.
+Run `python -m scripts.support.dsar_job` with one task, zero retries and no
+arguments. Use the same customer database, Redis, encryption and storage
+configuration as the private service. Set `OMI_BACKEND_RELEASE_SHA` to the
+verified image's full source commit. The job needs create and read access to
+the private export bucket. It never signs URLs or sends data to a recipient.
+
+Restrict the job spec and the approval secret to the approving operator.
+Give the runner execution permission without overrides. Mount one immutable,
+explicitly numbered secret version at `/var/run/dsar/approval.json`. Its JSON
+must supply all of these fields.
+
+- `ticket`, `uid`, unique `approval_id`, recorded `approval_note_id` and `actor`.
+- `release` (the full commit), `issued_at` and `expires_at` (UTC epoch seconds,
+  at most four hours apart).
+- Explicit booleans for `audio`, `include_staging_audio` and `include_speech_profile`.
+
+The approval file is the authorization. Never accept a caller-supplied file
+or mutable secret alias. The first run claims the approval, including on
+subsequent failure. Obtain a fresh approval for another attempt.
+
+The job streams independent ZIP64 parts to
+`gs://based-hardware-privacy-exports/{ticket}/private/{approval_id}/`.
+It rotates at 14 GiB or before a member would exceed the 20 GiB ceiling.
+The final part and parts preceding an unusually large file can be smaller.
+Extract each into its own directory. Part 1 contains the account JSON.
+Each part has its own checksums and the last README has the full notes.
+The job caps inventory and audio members at 200,000 each. It rejects a sealed
+input larger than 128 MiB, a single audio member over 19.75 GiB or a ZIP over
+20 GiB. Allow memory for account metadata, inventory and one decrypted object.
+Allow time for a full generation-pinned readback of each part.
+
+Require the private `complete.json` receipt and matching successful
+`support_actions` audit digest before considering delivery. Verify the listed
+generations, sizes and SHA-256 values. Unknown omissions, incomplete data,
+changed access and verification failures block completion. Treat all objects
+without a verified receipt as private and unavailable for delivery. Leave
+them to the existing export lifecycle. Delivery requires a separate review.
 
 ## Verify
 

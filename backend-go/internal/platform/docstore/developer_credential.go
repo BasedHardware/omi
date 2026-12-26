@@ -52,11 +52,13 @@ func (s *Store) LookupDeveloperGrant(ctx context.Context, digest string) ([]Scan
 // snapshot. An optional document ID narrows the query to the calling key.
 func (t TenantReadTx) CredentialMetadata(mcp bool, id, afterID string) ([]ScanRow, error) {
 	root := "dev_api_keys"
+	fields := []string{"name", "key_prefix", "created_at", "last_used_at", "scopes", "app_id", "explicit_scopes"}
 	if mcp {
 		root = "mcp_api_keys"
+		fields = append(fields, "voice_inbox")
 	}
 	c := t.tx.store.client.Collection(root)
-	q := c.Select("name", "key_prefix", "created_at", "last_used_at", "scopes", "app_id", "explicit_scopes").
+	q := c.Select(fields...).
 		Where("user_id", "==", t.tx.owner).OrderBy(firestore.DocumentID, firestore.Asc).Limit(500)
 	if id != "" {
 		if _, err := Doc(root, id); err != nil {

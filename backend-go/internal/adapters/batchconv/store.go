@@ -19,6 +19,9 @@ type encoder struct {
 	now                time.Time
 	summaryLane, owner string
 	codec              crypt.Codec
+	// sidecarsPerPart leaves the speaker sidecar limit to transcriptparts.Prepare, which
+	// applies it to each part as Python does.
+	sidecarsPerPart bool
 }
 
 func value[T any](row map[string]any, key string) T {

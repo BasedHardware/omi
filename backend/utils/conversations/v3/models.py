@@ -16,6 +16,7 @@ from database.account_deletion_policy import account_deletion_marker_blocks_acce
 from langchain_core.callbacks import BaseCallbackHandler
 from openai import APIStatusError, APITimeoutError, DefaultAsyncHttpxClient
 
+from config.action_item_extraction_policy import normalized_name
 from config.llm_spend import (
     background_outline_flex_enabled,
     v3_outline_compact_reuse_enabled,
@@ -66,9 +67,6 @@ class BackfillNotesAdmissionTimeout(TimeoutError):
 
 
 _T = TypeVar('_T')
-_notes_mode: ContextVar[
-    tuple[str, bool, Callable[[str], None] | None, bool, tuple[str, str, datetime | None] | None] | None
-] = ContextVar('v3_notes_mode', default=None)
 
 
 class CallEvents(BaseCallbackHandler):
@@ -80,14 +78,42 @@ class CallEvents(BaseCallbackHandler):
 
 
 class SectionEvents(BaseCallbackHandler):
-    def __init__(self, emit):
+    def __init__(self, emit, emit_title=None):
         self.emit = emit
+        self.emit_title = emit_title
         self.text = ''
         self.sent = set()
+
+    def _read_title(self, decoder):
+        # Decode complete top-level members only. Nested titles and quoted JSON
+        # in a section body must never become the conversation title.
+        _, _, rest = self.text.partition('{')
+        try:
+            while rest:
+                rest = rest.lstrip()
+                key, end = decoder.raw_decode(rest)
+                rest = rest[end:].lstrip()
+                if not rest.startswith(':'):
+                    return
+                rest = rest[1:].lstrip()
+                value, end = decoder.raw_decode(rest)
+                if key == 'title':
+                    if self.emit_title and isinstance(value, str) and value.strip():
+                        self.emit_title(value.strip())
+                    self.emit_title = None
+                    return
+                rest = rest[end:].lstrip()
+                if not rest.startswith(','):
+                    return
+                rest = rest[1:]
+        except ValueError:
+            return  # Wait for the rest of this member.
 
     def on_llm_new_token(self, token, **kwargs):
         self.text += token
         decoder = json.JSONDecoder()
+        if self.emit_title and '"title"' in self.text:
+            self._read_title(decoder)
         for index, char in enumerate(self.text):
             if char != '{' or index in self.sent:
                 continue
@@ -100,9 +126,20 @@ class SectionEvents(BaseCallbackHandler):
                 self.emit('## ' + row['heading'] + '\n\n' + row['body_markdown'])
 
 
+_notes_mode: ContextVar[
+    tuple[str, bool, SectionEvents | None, bool, tuple[str, str, datetime | None] | None] | None
+] = ContextVar('v3_notes_mode', default=None)
+
+
 @contextmanager
-def notes_mode(uid, *, foreground=False, emit=None, backfilled=False, background_lease=None):
-    token = _notes_mode.set((uid, foreground, emit, backfilled, background_lease))
+def notes_mode(uid, *, foreground=False, emit=None, emit_title=None, backfilled=False, background_lease=None):
+    events = SectionEvents(emit, emit_title) if emit else None
+    # run_external opens a nested notes scope for the fenced v3 writer.
+    parent = _notes_mode.get()
+    if events is None and parent and parent[0] == uid and parent[2]:
+        events = parent[2]
+        foreground = parent[1]
+    token = _notes_mode.set((uid, foreground, events, backfilled, background_lease))
     try:
         deadline = pass_budget.deadline()
         if (
@@ -191,10 +228,10 @@ def _background_summary_lease() -> tuple[str, str, datetime | None] | None:
     mode = _notes_mode.get()
     if mode is None:
         return None
-    _, foreground, emit, backfilled, lease = mode
+    _, foreground, events, backfilled, lease = mode
     if (
         foreground
-        or emit is not None
+        or events is not None
         or backfilled
         or not background_outline_flex_enabled()
         or not pass_budget.active()
@@ -220,11 +257,13 @@ def _summary_window(closed_at):
     )
 
 
-def notes_client():
+def notes_client(*, stream=True):
+    """``stream=False``: a call whose sections are not sent to the reader as they are written."""
     mode = _notes_mode.get()
     if mode is None:
         return None
-    uid, foreground, emit, backfilled, _ = mode
+    uid, foreground, events, backfilled, _ = mode
+    events = events if stream else None
     feature = 'conversation_v3_summary_open' if foreground else 'conversation_v3_summary'
     require_current_generated_compute(feature, uid=uid, provider='openai', allow_byok=False)
     if backfilled:
@@ -237,13 +276,13 @@ def notes_client():
         timeout = BACKGROUND_SUMMARY_REQUEST_TIMEOUT_SECONDS
     options = {'request_timeout': timeout, 'max_retries': 0}
     model = get_or_create_omi_gateway_llm(
-        feature_auto_lane_id(feature), streaming=bool(emit), options=options, feature=feature
+        feature_auto_lane_id(feature), streaming=bool(events), options=options, feature=feature
     )
     inherited = model.callbacks
     callbacks = list(inherited if isinstance(inherited, list) else inherited.handlers if inherited else [])
     callbacks.append(CallEvents('summary_open' if foreground else 'summary_background'))
-    if emit:
-        callbacks.append(SectionEvents(emit))
+    if events:
+        callbacks.append(events)
     return model.model_copy(update={'callbacks': callbacks})
 
 
@@ -529,6 +568,12 @@ def short_tasks(uid, conversation, tz=None):
     structured.action_items = [
         ExtractedActionItem.model_validate(item).to_action_item() for item in _action_items(response.content)
     ]
+    # Read per line: one voice can have both owner and unlabelled lines, and only shown labels count.
+    if any(participants.for_segment(s).label == 'You' for s in conversation.transcript_segments):
+        for item in structured.action_items:
+            if normalized_name(item.owner_name) == 'you':
+                # A label, not a name: the ownership filter would read it as another person.
+                item.owner_name, item.capture_owner = None, 'user'
     normalize_action_item_due_dates(
         structured.action_items, user_tz=zone, now=datetime.now(timezone.utc), log_past_due_clears=False
     )

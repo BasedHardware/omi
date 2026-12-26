@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.os.SystemClock
+import com.friend.ios.ble.AppUpdatedReceiver
 import com.friend.ios.ble.BleHostApiImpl
 import com.friend.ios.phonecalls.PhoneCallsPlugin
 import com.friend.ios.ble.OmiBleForegroundService
@@ -123,6 +124,7 @@ class MainActivity: FlutterActivity() {
     override fun onResume() {
         super.onResume()
         OmiBleManager.isAppForeground = true
+        AppUpdatedReceiver.dismissNotice(this)
         OmiBleForegroundService.instance?.recordPermissionStates()
     }
 
@@ -149,6 +151,7 @@ class MainActivity: FlutterActivity() {
             .edit()
             .putBoolean("flutter.nativeBleForegroundReady", false)
             .apply()
+        OmiBleForegroundService.instance?.onFlutterEngineEnded()
         if (isFinishing) {
             // Background Mode and Transcribe Later both need the foreground service to keep
             // the device connected/capturing after a task close. With both off (default),

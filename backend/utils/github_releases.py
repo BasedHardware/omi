@@ -1,7 +1,9 @@
 import logging
 import os
 import re
-from typing import Any, Dict, List, Optional, cast
+import time
+from typing import Any, Dict, List, Optional, Tuple, cast
+from urllib.parse import quote
 
 from database.redis_db import get_generic_cache, set_generic_cache
 from utils.executors import db_executor, run_blocking
@@ -11,6 +13,46 @@ from utils.log_sanitizer import sanitize
 logger = logging.getLogger(__name__)
 
 MAX_PAGES = 20  # Safety cap to prevent runaway pagination
+
+RELEASE_BY_TAG_TTL_SECONDS = 3600
+RELEASE_BY_TAG_MISS_TTL_SECONDS = 60
+# Keyed by tag. Callers pass operator-configured tags only, so it cannot grow with traffic.
+_release_by_tag_cache: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
+
+
+def _github_headers() -> Dict[str, str]:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    github_token = os.getenv('GITHUB_TOKEN')
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+    return headers
+
+
+async def get_omi_github_release_by_tag(tag: str) -> Optional[Dict[str, Any]]:
+    """One release by its exact tag, or None. Both answers are cached in memory."""
+    cached = _release_by_tag_cache.get(tag)
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
+
+    release: Optional[Dict[str, Any]] = None
+    try:
+        url = f"https://api.github.com/repos/BasedHardware/omi/releases/tags/{quote(tag, safe='')}"
+        response = await get_web_fetch_client().get(url, headers=_github_headers())
+        if response.status_code == 200:
+            loaded: object = response.json()
+            if isinstance(loaded, dict):
+                release = cast(Dict[str, Any], loaded)
+        else:
+            logger.error("Error fetching GitHub release by tag: %d %s", response.status_code, sanitize(response.text))
+    except Exception as exc:
+        logger.exception("Exception fetching GitHub release by tag: %s", sanitize(str(exc)))
+
+    ttl = RELEASE_BY_TAG_TTL_SECONDS if release else RELEASE_BY_TAG_MISS_TTL_SECONDS
+    _release_by_tag_cache[tag] = (time.monotonic() + ttl, release)
+    return release
 
 
 async def get_omi_github_releases(
@@ -33,13 +75,7 @@ async def get_omi_github_releases(
     if cached_releases is not None:
         return cached_releases
 
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    }
-    github_token = os.getenv('GITHUB_TOKEN')
-    if github_token:
-        headers["Authorization"] = f"Bearer {github_token}"
+    headers = _github_headers()
 
     collected: List[Dict[str, Any]] = []
     fetch_failed = False

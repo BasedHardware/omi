@@ -285,6 +285,11 @@ def _calling_function() -> str:
         if module == this_module:
             frame = frame.f_back
             continue
+        if module == 'database.conversations' and frame.f_code.co_name == '_checked_list_rows':
+            # Iterating the caller's lazy page stream does not change its query.
+            # The separate marker probe is attributed to conversation_markers.
+            frame = frame.f_back
+            continue
         if module == 'database.firestore_document_probe':
             # SDK instrumentation forwards the operation to its product caller.
             frame = frame.f_back

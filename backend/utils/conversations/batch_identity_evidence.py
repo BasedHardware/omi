@@ -9,16 +9,16 @@ retention extension, whole-pass diarization or transcription is performed.
 import hashlib
 import math
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from typing import Callable
 
 import numpy as np
 from google.api_core.exceptions import DeadlineExceeded
 
-from config.backend_sync_workers import worker_budget
 from config.batch_conversation_speakers import batch_unit_scope, vendor_evidence_refused
-from utils.batch_pipeline import voice_centroids
+from config.refactor_modes import default_on
+from utils.batch_pipeline import go_unit_slots, go_units, voice_centroids
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.conversations.speaker_embed_order import longest_first
 from utils.conversations.speaker_resolution_inputs import batch_provider_keys
@@ -28,6 +28,7 @@ from utils.speaker_tag_prompts.clips import pcm_to_wav
 from utils.observability.owner_recognition_diagnostics import batch_embedding, read_stop, resolver_counts
 from utils.executors import BATCH_IDENTITY_REVALIDATION_WORKERS, batch_identity_revalidation_executor
 
+LONGEST_UNIT_FIRST_ENV = 'SPEAKER_RESOLUTION_LONGEST_UNIT_FIRST'
 # Every decoded unit is revalidated (one reference transaction plus source
 # fences) before anything leaves this invocation: before the cache upload and
 # again before publication (``speaker_resolution._resolve_original_batch``).
@@ -37,7 +38,7 @@ from utils.executors import BATCH_IDENTITY_REVALIDATION_WORKERS, batch_identity_
 # nothing, so they skip that serial check (ro-prod 2026-12-13: the serial checks
 # plus a third, back-to-back pass spent revalidation p50 13.8 s of the 45 s
 # budget on the 208 exits that then failed in ``revalidation_s``; SCA-8833).
-REVALIDATION_WORKERS = worker_budget(BATCH_IDENTITY_REVALIDATION_WORKERS)
+REVALIDATION_WORKERS = BATCH_IDENTITY_REVALIDATION_WORKERS
 REVALIDATION_PASSES = 2
 # Voiceprint load, grouping (bounded at 2 s) and cache upload: p95 2.6 s, p99 5.7 s (ro-prod 2026-12-13).
 POST_DECODE_SECONDS = 4.0
@@ -73,6 +74,7 @@ def check_all(checks, waited=None):
     ``waited`` receives how long the last check of this pass waited to start, so
     a slow pass can be told apart from a saturated shared executor.
     """
+    checks = go_units.joined(checks)
     if len(checks) <= 1:
         return all(check() for check in checks)
     submitted = time.monotonic()
@@ -105,6 +107,33 @@ class BatchEvidence:
     # Whether the cache upload and the second pass it requires still fit. If not, skip both: the pass that
     # just succeeded is then the last step before publication, as when nothing was embedded.
     upload_fits: Callable[[], bool] = lambda: True
+
+
+def can_hold_voice(segment, keys):
+    """Whether a stored segment may take an original-unit voice vector at all."""
+    return (
+        segment.id in keys
+        and segment.speaker_match_source != 'batch_abstention'
+        and not vendor_evidence_refused(segment)
+        and segment.end > segment.start
+    )
+
+
+def decode_order(references, segments, keys):
+    """``references`` with the units holding the most speech still to be voiced first; ties keep the given order.
+
+    Units arrive in id (hash) order. A run stopped by its time limit then kept whichever units sorted first, and the
+    one holding most of a long conversation could be the one never opened. Only segments of a second or more count,
+    because shorter ones never receive a vector.
+    """
+    if not default_on(LONGEST_UNIT_FIRST_ENV):
+        return references
+    speech = dict.fromkeys(references, 0.0)
+    for segment in segments:
+        unit = (batch_unit_scope(segment) or '').removeprefix('final:batch:')
+        if unit in speech and can_hold_voice(segment, keys) and segment.end - segment.start >= 1:
+            speech[unit] += segment.end - segment.start
+    return {unit: references[unit] for unit in longest_first(list(references), speech.__getitem__)}
 
 
 def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attempts, reason):
@@ -166,6 +195,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         reason('private_cloud_disabled')
         resolver_counts(stop_stage='reference_read_s', stop_reason='private_cloud_disabled')
         raise PermissionError('source privacy forbids durable identity evidence')
+    references = decode_order(references, conversation.transcript_segments, keys)
     # Whole-unit sharing, erasure, expiry and receipt ownership refusals are
     # intentionally identical to the established reconstruction contract.
     checks = []
@@ -194,7 +224,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
         while True:
             # Reads, embedding and the next decode all stop at the work
             # deadline; the remainder belongs to revalidation.
-            work_deadline = deadline - revalidation_reserve(len(checks), check_seconds, budget_seconds)
+            work_deadline = deadline - revalidation_reserve(len(go_units.joined(checks)), check_seconds, budget_seconds)
             budget.deadline = work_deadline
             if time.monotonic() >= work_deadline:
                 raise ArtifactReadLimit('artifact read deadline')
@@ -214,13 +244,7 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
             for word in words:
                 sid = word['segment_id']
                 segment = segments.get(sid)
-                if (
-                    segment is None
-                    or sid not in keys
-                    or segment.speaker_match_source == 'batch_abstention'
-                    or vendor_evidence_refused(segment)
-                    or segment.end <= segment.start
-                ):
+                if segment is None or not can_hold_voice(segment, keys):
                     continue
                 label = word['projection_speaker'][1]
                 by_label.setdefault(label, []).append(word)
@@ -270,9 +294,14 @@ def load(uid, conversation, deadline, *, cache, clip_seconds, extract, max_attem
                         raise TimeoutError('batch identity embedding budget')
                     result.attempted += 1
                     batch_embedding('attempted')
-                    vector = extract(
-                        clip, 'batch_voice.wav', timeout=min(10, work_deadline - time.monotonic()), use_cache=False
-                    )
+                    go_slot = isinstance(item, go_units.GoUnit)
+                    with go_unit_slots.slot(uid, work_deadline) if go_slot else nullcontext():
+                        # The wait may outlast the check made before this piece.
+                        if go_slot and not validate():
+                            raise PermissionError('batch evidence changed')
+                        vector = extract(
+                            clip, 'batch_voice.wav', timeout=min(10, work_deadline - time.monotonic()), use_cache=False
+                        )
                     result.successful += 1
                     batch_embedding('successful')
                     return vector

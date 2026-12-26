@@ -252,6 +252,12 @@ struct DesktopHomeView: View {
         // after a runtime service stopped while the app was inactive.
         restorePersistedCaptureServices(reason: "app active")
       }
+      // An outage longer than the transcription reconnect budget ends the recording.
+      // Pick it up again without waiting for the user to open the window.
+      .onReceive(NotificationCenter.default.publisher(for: .networkDidBecomeAvailable)) { _ in
+        guard AccountCutoverControlManager.shared.isProductShellAdmitted else { return }
+        restorePersistedCaptureServices(reason: "network available")
+      }
       .onChange(of: apiKeyService.isLoaded) { _, loaded in
         guard loaded, AccountCutoverControlManager.shared.isProductShellAdmitted else { return }
         log("DesktopHomeView: API keys loaded — retrying deferred services")
@@ -270,14 +276,13 @@ struct DesktopHomeView: View {
 
   private var mainContentWithLifecycle: some View {
     mainContentStartupLifecycle
-      // On sign-out: reset @AppStorage-backed onboarding flag and stop transcription.
+      // On sign-out: reset @AppStorage-backed onboarding flag.
       // hasCompletedOnboarding must be set here (in a View) because @AppStorage
       // on ObservableObject caches internally and ignores UserDefaults.removeObject().
-      // Stopping transcription here prevents FOREIGN KEY errors from an old
-      // transcription session writing to a new user's database.
+      // Recording is stopped by the owner transition itself, not by this view.
       .onReceive(NotificationCenter.default.publisher(for: .userDidSignOut)) { _ in
         log(
-          "DesktopHomeView: userDidSignOut — resetting hasCompletedOnboarding and stopping transcription"
+          "DesktopHomeView: userDidSignOut — resetting hasCompletedOnboarding"
         )
         chatFirstCapability.ownerDidChange(to: nil)
         resetSessionScopedStartupWarmups()
@@ -291,7 +296,6 @@ struct DesktopHomeView: View {
         appState.isLoadingConversations = false
         appState.isLoadingFolders = false
         appState.hasCompletedOnboarding = false
-        appState.stopTranscription()
       }
       .onReceive(NotificationCenter.default.publisher(for: .resetOnboardingRequested)) { _ in
         log(
@@ -318,7 +322,7 @@ struct DesktopHomeView: View {
             continue
           }
           log("DesktopHomeView: Triggering background file rescan")
-          await FileIndexerService.shared.backgroundRescan(
+          _ = await FileIndexerService.shared.backgroundRescan(
             fullDiskAccessGranted: await appState.refreshFullDiskAccess())
         }
       }
@@ -839,17 +843,13 @@ struct DesktopHomeView: View {
       onCancel: { initialFileIndexingBackfill.releaseReservation() },
       operation: {
         log("DesktopHomeView: Running delayed background file scan for existing user")
-        await FileIndexerService.shared.backgroundRescan(
+        let finished = await FileIndexerService.shared.backgroundRescan(
           fullDiskAccessGranted: await appState.refreshFullDiskAccess())
-        guard !Task.isCancelled,
-          sessionScope.matches(
+        initialFileIndexingBackfill.recordScan(
+          ranToItsEnd: finished && !Task.isCancelled,
+          sessionIsCurrent: sessionScope.matches(
             currentUserId: UserDefaults.standard.string(forKey: .authUserId),
-            isSignedIn: AuthState.shared.isSignedIn)
-        else {
-          initialFileIndexingBackfill.releaseReservation()
-          return
-        }
-        initialFileIndexingBackfill.markScanCompleted()
+            isSignedIn: AuthState.shared.isSignedIn))
         if initialFileIndexingBackfill.shouldMarkComplete {
           UserDefaults.standard.set(true, forKey: .hasCompletedFileIndexing)
           log(

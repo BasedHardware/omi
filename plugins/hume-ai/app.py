@@ -237,7 +237,7 @@ async def send_omi_notification(
             response = await client.post(url, headers=headers, timeout=30.0)
 
         if response.status_code >= 200 and response.status_code < 300:
-            print(f"✓ Sent Omi notification to user {uid}: {message}")
+            print(f"✓ Sent Omi notification to user {uid} ({len(message)} chars)")
             return {"success": True, "message": message}
         else:
             error_msg = f"Omi API error: {response.status_code} - {response.text}"

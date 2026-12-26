@@ -64,14 +64,14 @@ func TestMalformedProjectionCannotReleaseDeletion(t *testing.T) {
 
 // TestRefusalErasesUnpublishedVendorText applies each refusal kind after a
 // vendor receipt was saved. The refused owner keeps no transcript text on a
-// chunk that can no longer be published, and E2EE or sync-off also erase
+// chunk that can no longer be published, and E2EE also erases
 // settled text the session never flushed. Published chunks and other owners
 // are untouched.
 func TestRefusalErasesUnpublishedVendorText(t *testing.T) {
 	for name, notice := range map[string]Notice{
-		"e2ee or sync off": {Refused: true, PurgeStaging: true},
-		"deletion grace":   {Refused: true, Deleting: true},
-		"legacy refusal":   {Refused: true},
+		"e2ee":           {Refused: true, PurgeStaging: true},
+		"deletion grace": {Refused: true, Deleting: true},
+		"legacy refusal": {Refused: true},
 	} {
 		policy := notice.PurgeStaging
 		t.Run(name, func(t *testing.T) {
@@ -146,7 +146,7 @@ func TestRefusalErasesUnpublishedVendorText(t *testing.T) {
 			if err := rows.Err(); err != nil {
 				t.Fatal(err)
 			}
-			// E2EE and sync-off also erase settled text the session never
+			// E2EE also erases settled text the session never
 			// flushed. A deletion grace keeps it for a restore.
 			kept := map[string]bool{"owner/receipt": false, "owner/fenced": false, "owner/published": true,
 				"owner/flushed": true, "owner/unflushed": !policy, "other/fenced": true, "other/unflushed": true}

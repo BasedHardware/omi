@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, Union
 from datetime import datetime, timedelta, timezone
 
 import redis
+from database import marketplace_installs as installs
 import logging
 
 from database import api_key_cache
@@ -183,7 +184,7 @@ def delete_generic_cache(path: str) -> None:
 
 
 _PUBLISH_BETA_POINTER_CACHE = r.register_script("""
-local generation = tonumber(ARGV[1])
+local generation, pending = tonumber(ARGV[1]), cjson.decode(ARGV[2]).pending
 local newer = nil
 for _, key in ipairs(KEYS) do
     local raw = redis.call('GET', key)
@@ -191,7 +192,7 @@ for _, key in ipairs(KEYS) do
         local ok, item = pcall(cjson.decode, raw)
         if ok and type(item) == 'table' and type(item.pointer) == 'table' then
             local current = tonumber(item.pointer.generation)
-            if current and current > generation then
+            if current and (current > generation or (current == generation and pending and not item.pending)) then
                 generation = current
                 newer = raw
             end
@@ -513,12 +514,12 @@ def get_user_app_subscription_customer_id(app_id: str, uid: str) -> Optional[str
     return val.decode()
 
 
-def enable_app(uid: str, app_id: str) -> bool:
-    return bool(r.sadd(f'users:{uid}:enabled_plugins', app_id))
+def enable_app(uid: str, app_id: str, counted: bool = False) -> bool:
+    return bool(r.eval(installs.ENABLE, 3, *installs.keys(uid, app_id), app_id, uid, int(counted)))
 
 
 def disable_app(uid: str, app_id: str) -> bool:
-    return bool(r.srem(f'users:{uid}:enabled_plugins', app_id))
+    return bool(r.eval(installs.DISABLE, 3, *installs.keys(uid, app_id), app_id, uid))
 
 
 def is_app_enabled(uid: str, app_id: str) -> bool:
@@ -560,14 +561,6 @@ def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
 
 def set_app_installs_count(app_id: str, count: int) -> None:
     r.set(f'plugins:{app_id}:installs', count)
-
-
-def increase_app_installs_count(app_id: str) -> None:
-    r.incr(f'plugins:{app_id}:installs')
-
-
-def decrease_app_installs_count(app_id: str) -> None:
-    r.decr(f'plugins:{app_id}:installs')
 
 
 def get_apps_installs_count(app_ids: List[str]) -> Dict[str, int]:
@@ -1554,6 +1547,11 @@ def set_persona_update_timestamp(uid: str, tz: Optional[Any] = None) -> None:
     tomorrow = datetime.combine(now.date() + timedelta(days=1), _time.min, tzinfo=zone)
     ttl = max(1, int((tomorrow - now).total_seconds()))
     r.set(f'users:{uid}:persona_updated', '1', ex=ttl)
+
+
+def clear_persona_update_timestamp(uid: str) -> None:
+    """Let the next persona refresh run today."""
+    r.delete(f'users:{uid}:persona_updated')
 
 
 def can_update_persona(uid: str) -> bool:

@@ -320,6 +320,7 @@ SCHEMA_GROUPS = {
             'DevApiKeyCreated',
             'McpApiKey',
             'McpApiKeyCreated',
+            'VoiceInboxStatus',
         ),
     },
     'phone_calls': {
@@ -436,6 +437,8 @@ SCHEMA_GROUPS = {
             'AppSelectOption',
             'AppCapabilityAction',
             'AppCapabilityResponse',
+            'PersonaSources',
+            'PersonaSourcesUpdate',
             'AppThumbnailUploadResponse',
             'AppMutationResponse',
             'AppCreateResponse',

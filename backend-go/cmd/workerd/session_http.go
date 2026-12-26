@@ -36,6 +36,8 @@ type sessionHTTP struct {
 	store          *sessionstore.Store
 	queue          *queue.Store
 	secret         []byte
+	saverKey       []byte
+	pullAudio      bool
 	clock          session.Clock
 	vendor         map[session.Route]sessionVendor
 	observeIntake  func(outcome string)
@@ -43,7 +45,9 @@ type sessionHTTP struct {
 	observeCustody func(reason string)
 	// observeRelease counts paid-release calls by the state ReleasePaid returned.
 	observeRelease func(state string)
-	admitUpload    func(context.Context, string, []sessionprivacy.Capture, float64, func() error) error
+	admitUpload    func(context.Context, string, sessionprivacy.PrepareCaptures, float64, func() error) error
+	// ownerPending asks the authority whether a refused owner's refusal can still lift.
+	ownerPending func(context.Context, string) (bool, error)
 	// byok admits uploads whose owner proof claims BYOK funding. When false
 	// (the GO_BATCH_SESSION_BYOK=off kill switch) they are refused with 403.
 	byok bool
@@ -59,7 +63,7 @@ type sessionOwnerProof struct {
 	// expires is the proof's own expiry. An admission must be accepted by then
 	// (SCA-9064): the caller anchors it to its send-time cohort check.
 	expires time.Time
-	// allowance is the edge's signed allowance decision for this upload. It
+	// allowance is the edge's signed allowance decision for this upload or release. It
 	// rides a header of its own, so an older workerd ignores it and an older
 	// edge sends none; either way the plan is read here, as before.
 	allowance *session.AllowanceClaim
@@ -86,9 +90,7 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if err != nil {
 		return sessionOwnerProof{}
 	}
-	expected := hmac.New(sha256.New, s.secret)
-	expected.Write([]byte(r.Method + "\n" + r.URL.Path + "\n" + encoded))
-	if !hmac.Equal(proof, expected.Sum(nil)) {
+	if !signedSessionRequest(r, encoded, proof, s.secret) && !s.audioOwner(r, encoded, proof) {
 		return sessionOwnerProof{}
 	}
 	uid, err := base64.RawURLEncoding.DecodeString(subject)
@@ -99,22 +101,29 @@ func (s sessionHTTP) owner(r *http.Request) sessionOwnerProof {
 	if funding == "byok" {
 		proved.funding = session.BYOKFunded
 	}
-	if admission && funding == "platform" {
+	if admission && funding == "platform" || r.Method == http.MethodPost && r.URL.Path == sessionPaidRelease {
 		proved.allowance = s.allowanceClaim(r, encoded)
 	}
 	return proved
 }
 
 // mount registers every route that takes the session owner proof.
-func (s sessionHTTP) mount(mux *http.ServeMux) {
+func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
+	mux.Handle("POST "+sessionAudioClaimPath, http.HandlerFunc(s.claimAudio))
 	mux.Handle("POST "+sessionAdmissionPath, s.authFunded(s.admit))
 	mux.Handle("POST /internal/batch/session-receipt", s.auth(s.receipt))
 	mux.Handle("POST /internal/batch/session-seal", s.auth(s.seal))
 	mux.Handle("GET /internal/batch/session-backfill/{content}", s.auth(s.backfill))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", s.auth(s.status))
 	mux.Handle("POST "+summaryDeliveryPath, s.auth(s.summaryDelivery))
-	mux.Handle("POST "+sessionPaidRelease, s.auth(s.paidRelease))
+	mux.Handle("POST "+sessionPaidRelease, s.authFunded(s.paidRelease))
+	mux.Handle("POST "+sessionAudioPath, s.auth(s.audio))
+	mux.Handle("POST "+sessionAudioSavedPath, s.auth(s.audioSaved))
+	mux.Handle("POST "+sessionAudioOwnedPath, s.auth(s.audioOwned))
+	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
+	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
+	mux.Handle("POST "+sessionRepeatsPath, s.auth(s.repeats))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{
@@ -182,8 +191,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "wire", "")
 		return
 	}
-	if wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
-		(wire.Lane != "fresh" && wire.Lane != "backfill") || !s.validBackfill(wire) {
+	if wire.Version != 1 || !wire.validRepeat() || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
+		(wire.Lane != "fresh" && wire.Lane != "backfill") || len(wire.Chunks) > 0 && !s.validBackfill(wire) {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "envelope", "")
 		return
 	}
@@ -211,16 +220,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), limit)
 	defer cancel()
-	var receipt session.UploadReceipt
-	upload := func() error {
-		if err := s.checkClaim(ctx, wire, proof); err != nil {
-			return err
-		}
-		var err error
-		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
-		return err
-	}
-	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)
+	receipt, skipped, err := s.admitReplay(ctx, uid, wire, proof, details, input, spans)
+	err = s.settleRefusal(ctx, uid, err)
 	s.recordCustody(details.Kind, err)
 	s.recordIntake(err)
 	if err != nil {
@@ -232,7 +233,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		return
 	}
 	disposition := "cache_hit"
-	if len(receipt.Chunks) == 0 {
+	if len(receipt.Chunks) == 0 && !skipped {
 		disposition = "staged"
 	} else if receipt.Inserted {
 		disposition = "accepted"
@@ -242,6 +243,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 
 func admissionFailure(err error) (int, string) {
 	switch {
+	case errors.Is(err, session.ErrPrivacyPending):
+		return http.StatusServiceUnavailable, "privacy_pending"
 	case errors.Is(err, session.ErrDeleted):
 		return http.StatusGone, "deleted"
 	case errors.Is(err, queue.ErrErased):
@@ -406,13 +409,27 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	var status sessionstore.UploadStatus
+	var status struct {
+		sessionstore.UploadStatus
+		// Reopenable says a retry of this file at the owner's current epoch would be transcribed again.
+		Reopenable bool `json:"reopenable,omitempty"`
+	}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
-		status, err = s.store.Status(ctx, sc.Admitting(), handle)
+		if r.Header.Get("X-Omi-Session-Replay") == "1" {
+			if err = s.store.CheckVendorDeletion(ctx, sc.Admitting(), "", handle); err != nil {
+				return err
+			}
+		}
+		status.UploadStatus, err = s.store.Status(ctx, sc.Admitting(), handle)
+		if err == nil && status.Failed > 0 {
+			status.Reopenable, err = s.store.ReopenableUpload(ctx, sc.Admitting(), handle)
+		}
 		return err
 	})
 	switch {
+	case errors.Is(err, session.ErrDeleted):
+		batchComputeError(w, http.StatusConflict)
 	case errors.Is(err, session.ErrAbsent), errors.Is(err, queue.ErrErased):
 		batchComputeError(w, http.StatusNotFound)
 	case err != nil:
@@ -422,10 +439,14 @@ func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) 
 	}
 }
 
+// seal closes an epoch and pages its receipts once they are final. An early
+// request does not wait for the epoch's work to settle; "drained" then says only
+// that the receipts are final.
 func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	var request struct {
 		Epoch int64  `json:"epoch"`
 		After string `json:"after"`
+		Early bool   `json:"early"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
@@ -436,7 +457,11 @@ func (s sessionHTTP) seal(w http.ResponseWriter, r *http.Request, uid string) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	drained, err := s.store.SealEpoch(ctx, uid, request.Epoch)
+	seal := s.store.SealEpoch
+	if request.Early {
+		seal = s.store.SealEpochEarly
+	}
+	drained, err := seal(ctx, uid, request.Epoch)
 	if err != nil {
 		if s.observeCustody != nil && !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrDeleted) {
 			s.observeCustody("seal_error")

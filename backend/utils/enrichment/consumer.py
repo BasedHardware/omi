@@ -14,6 +14,8 @@ Mirrors ``utils.enrichment.outbox.run`` outcome for outcome, with every settleme
 | v3 custody conflict | DEFERRED / DISCARDED v3_custody_conflict | ``defer`` twice, then ``ack`` holds the row |
 | empty first summary | DEFERRED not_due (``empty_output``) | ``defer`` at +``ENRICHMENT_EMPTY_OUTPUT_BACKOFF_SECONDS`` (120s) |
 | unreadable transcript | DISCARDED transcript_unreadable | ``ack`` parks dormant; ciphertext untouched |
+| late words, switch off | DISCARDED late_words_off | ``ack``: retire, or keep the earlier summary's receipt |
+| late words, over the day's limit | DEFERRED | the claim: due the next day, no lease or attempt (``late_words.admit``) |
 | callback pending | RETRY callback_pending | ``release``: 409, the queue retry claims again |
 | transient Firestore / gateway fault | RETRY dependency_warming | ``release``: 409, the queue retry claims again |
 
@@ -43,7 +45,7 @@ from utils.workers.consumer import Result, Role, run_push
 from utils.sync import processing_hold
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from database.firestore_transaction_retry import is_transaction_retry_failure
-from utils.enrichment import early_abort, held_backlog
+from utils.enrichment import early_abort, held_backlog, late_words
 from config import held_backlog as held_backlog_policy
 from utils.conversations.processing_trigger import held_summary_authorized
 from utils.conversations.summary_delivery import field as summary_field, present as summary_present
@@ -254,8 +256,15 @@ class EnrichmentConsumer:
     def _process_claim(self, claim: Claim, heartbeat: Callable[[], bool]) -> Result:
         # Covers every store/gateway call below, including the effects-only path and the empty-output strike.
         # A consumer-side write that already moved ownership makes the release refuse, so that settles STALE.
+        row = {**claim.payload, 'uid': claim.owner_id}
         try:
-            return self._deliver(claim, heartbeat)
+            if late_words.switched_off(row):
+                # Settle as before late words asked for notes: a delivered summary keeps its receipt.
+                if row.get('summary_seen') and not self.outbox.record_summary(claim):
+                    return Result(Outcome.STALE, ConsumerReason.STALE_TOKEN)
+                return Result(Outcome.DISCARDED, ConsumerReason.LATE_WORDS_OFF)
+            with late_words.applied(row):
+                return self._deliver(claim, heartbeat)
         except Exception as error:
             if isinstance(error, SyncAssignmentConflict) and error.subtype == SyncAssignmentConflictReason.V3_CUSTODY:
                 reason = ConsumerReason.V3_CUSTODY_CONFLICT
@@ -275,7 +284,7 @@ class EnrichmentConsumer:
         from utils.enrichment import outbox as rows
         from config.action_item_identity import enrichment_revision_race_retry_enabled
         from database.action_item_refresh import RefreshRevisionChanged
-        from utils.enrichment.callback import SyncConversationPersistenceFenced
+        from utils.enrichment.callback import SummaryClaimTooLarge, SyncConversationPersistenceFenced
 
         now = time.time()
         row: dict[str, Any] = {**claim.payload, 'uid': claim.owner_id, 'document_id': claim.row_id}
@@ -333,6 +342,7 @@ class EnrichmentConsumer:
         )
         if context is not None:
             context.update(
+                hold_oversized_claim=True,
                 sync_hold=bool(row.get('sync_hold')),
                 merge_hold=bool(row.get('merge_hold')),
                 sync_hold_requested=bool(row.get('sync_hold_requested')),
@@ -398,6 +408,8 @@ class EnrichmentConsumer:
                 available_at=now + LIVE_DEFER_SECONDS,
                 defer_cause='held_summary_over_bound',
             )
+        except SummaryClaimTooLarge:
+            return Result(Outcome.DISCARDED, ConsumerReason.SUMMARY_CLAIM_TOO_LARGE)
         except rows.TranscriptUnreadable:
             # SCA-4178: the stored ciphertext cannot be decrypted, so rerunning this
             # delivery cannot produce a summary. Park the obligation on the FIRST delivery

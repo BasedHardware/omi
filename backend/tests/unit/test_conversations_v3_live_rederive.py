@@ -40,6 +40,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestoreSnapshot,
 )
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
+from tests.unit.fixtures.card_cut import cut_card
 
 UID = 'synthetic'
 RUN = 'run-live-1'
@@ -1029,7 +1030,9 @@ async def test_a_deleted_or_reprotected_conversation_keeps_no_undo_copy(
 @pytest.fixture
 def migration_client(strict, monkeypatch):
     monkeypatch.setattr(
-        strict, 'get_all', lambda refs, **kw: [SimpleNamespace(exists=True, id=r.id, reference=r) for r in refs]
+        strict,
+        'get_all',
+        lambda refs, **kw: [SimpleNamespace(exists=True, id=r.id, reference=r, to_dict=r.get().to_dict) for r in refs],
     )
     monkeypatch.setattr(strict, 'batch', MagicMock, raising=False)
     monkeypatch.setattr(
@@ -1481,7 +1484,7 @@ async def test_deleting_a_retired_bridge_releases_none_of_the_survivors_claims(o
     owner(*sources, *rows)
     await rederive()
     before = conversations(strict)
-    store.release_claims(UID, before['c1'], firestore_client=strict)
+    cut_card(UID, before['c1'], firestore_client=strict)
     after = conversations(strict)
     assert all(after[s['id']] == before[s['id']] for s in sources)
     assert not any(after[s['id']].get('v3_audio_purge_pending') for s in sources)

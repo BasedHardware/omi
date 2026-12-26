@@ -279,6 +279,13 @@ struct ConversationsPage: View {
         searchResults = []
         performSearch(query: searchQuery)
       }
+      .onReceive(appState.conversationChanged) { change in
+        if change.deleted {
+          searchResults.removeAll { $0.id == change.id }
+        } else if searchResults.contains(where: { $0.id == change.id }) {
+          Task { await refreshSearchResults() }
+        }
+      }
       .dismissableSheet(isPresented: $showCreateFolderSheet) {
         FolderFormSheet(folder: nil, onDismiss: { showCreateFolderSheet = false })
           .environmentObject(appState)
@@ -667,7 +674,8 @@ struct ConversationsPage: View {
   }
 
   private var homeConversations: [ServerConversation] {
-    ConversationFailurePlacement.home(appState.conversations, confirmed: failurePlacement.enabled)
+    ConversationFailurePlacement.home(
+      appState.conversations, confirmed: failurePlacement.enabled, stillWorking: failurePlacement.stillWorking)
   }
 
   /// Match the list's search branch, including the states that replace old hits with a message.
@@ -703,7 +711,7 @@ struct ConversationsPage: View {
         date: appState.selectedDateFilter,
         folderId: appState.selectedFolderId,
         includeDiscarded: appState.showDiscardedConversations
-      ), confirmed: failurePlacement.enabled)
+      ), confirmed: failurePlacement.enabled, stillWorking: failurePlacement.stillWorking)
   }
 
   /// Entry point for the multi-select / merge feature. Without this the whole
@@ -911,6 +919,17 @@ struct ConversationsPage: View {
     }
   }
 
+  /// Re-reads the rows on screen after one of them changed, without the loading state.
+  private func refreshSearchResults() async {
+    let query = searchQuery
+    // A search already on its way owns the list; starting another would cancel it.
+    guard !query.isEmpty, !isSearching,
+      let refreshed = try? await appState.searchConversations(query),
+      query == searchQuery
+    else { return }
+    searchResults = refreshed
+  }
+
   private func performSearch(query: String) {
     guard !query.isEmpty else {
       appState.cancelConversationSearch()
@@ -922,7 +941,7 @@ struct ConversationsPage: View {
 
     isSearching = true
     searchError = nil
-    log("Search: Starting search for '\(query)'")
+    log("Search: Starting search")
     let searchOwner = AuthState.shared.userId
 
     Task {
@@ -1305,6 +1324,7 @@ struct ConversationsPage: View {
 
       // Refresh conversations to show the merged one
       await appState.refreshConversations()
+      await refreshSearchResults()
 
       // Exit multi-select mode
       OmiMotion.withGated(.easeInOut(duration: 0.2)) {

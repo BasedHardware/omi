@@ -179,6 +179,7 @@ def _build_fakes() -> dict[str, ModuleType]:
         'validate_structured_source_segment_ids',
         'generate_summary_with_prompt',
         'SummaryProviderError',
+        'stream_app_result',
     ):
         setattr(conv_proc, attr, MagicMock())
     add('utils.llm.conversation_processing', conv_proc)
@@ -1190,7 +1191,7 @@ def _capture_segment_write(monkeypatch: pytest.MonkeyPatch, conv: Any) -> dict[s
 
     monkeypatch.setattr(conv.conversations_db, 'update_conversation_segments', fake_update)
 
-    def assign(uid, cid, **kwargs):
+    def assign(uid, cid, *, live_capture, **kwargs):
         conversation = conv.deserialize_conversation({})
         raw = conversation.model_dump()
         before = raw['transcript_segments']

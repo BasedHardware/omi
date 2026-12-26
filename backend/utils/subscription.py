@@ -11,7 +11,7 @@ from config.stt_cap_dispatch import any_legacy_admission_enabled as stt_cap_disp
 from utils.observability.stt_cap_dispatch import CONFIG_ERRORS
 import os
 from database.fsr_read_cache import fresh_reader, observe_funding_snapshot
-from config.policy.kill_switches import cloud_admission_enabled
+from config.policy.kill_switches import cloud_admission_enabled, cloud_admission_upload_scope
 from utils.observability.stt_cap_dispatch import record_cloud_admission_shadow
 from dataclasses import dataclass, replace
 import time
@@ -43,12 +43,13 @@ from config.plan_catalog import (
     plan_uses_overage,
     resolve_stripe_price_plan,
 )
+from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import PlanType, SubscriptionStatus, Subscription, PlanLimits
 from utils.byok import get_byok_key, get_byok_uid, get_cached_byok_state, has_validated_byok_keys
 from utils.log_sanitizer import sanitize
 from utils.metrics import OMI_NEW_BUYER_CHECKOUT_REJECTED
 from utils.plan_wire_capabilities import understands_plan_identity
-from utils.transcription_allowance import TranscriptionAllowance
+from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON, TranscriptionAllowance
 from utils.observability.fallback import record_fallback
 import logging
 from config import ladder_v1 as ladder_policy
@@ -58,7 +59,15 @@ from config.stt_provider_policy import deepgram_cloud_serves_streaming
 from utils import ladder_v1
 from database import cloud_admission_grace
 from utils import support_credit as credits
-from utils.cloud_admission import Facts, FundingReason, Grace, RefuseKeepOnDevice, admit_cloud
+from utils.cloud_admission import (
+    FIRST_PAIRING_WINDOW_SECONDS,
+    Facts,
+    FundingReason,
+    Grace,
+    RefuseKeepOnDevice,
+    admit_cloud,
+    first_pairing_window_live,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -316,17 +325,6 @@ def new_buyer_single_plan_enabled() -> bool:
     catalog.
     """
     return os.getenv(NEW_BUYER_SINGLE_PLAN_ENV, 'true').strip().lower() not in _NEW_BUYER_SINGLE_PLAN_OFF_VALUES
-
-
-def is_desktop_platform(platform: Optional[str]) -> bool:
-    """True for the X-App-Platform values desktop plan rules key off.
-
-    Anything that is not a real platform string (missing header, FastAPI's
-    Header default under direct invocation) is not desktop.
-    """
-    if not isinstance(platform, str):
-        return False
-    return platform.lower() in DESKTOP_PLATFORMS
 
 
 def new_buyer_single_plan_applies(current_plan: PlanType) -> bool:
@@ -930,7 +928,28 @@ def get_plan_limits(plan: PlanType) -> PlanLimits:
     )
 
 
-def get_plan_features(plan: PlanType, simplified: bool = False) -> List[str]:
+def free_plan_has_monthly_minutes(uid: str, plan: PlanType) -> bool:
+    """False once cloud admission is enforced for a free user: no monthly cloud minutes for live transcription."""
+    return not (plan == PlanType.basic and cloud_admission_enabled(uid))
+
+
+def free_plan_uploads_use_cloud(
+    uid: str, plan: PlanType, allowance: TranscriptionAllowance, window_ends_at: Optional[int] = None
+) -> bool:
+    """False when uploaded or kept recordings are refused and stay on the phone.
+
+    A percentage stage refuses only phone-first uploads, so there this is False while live minutes stay.
+    Support credit, the declined-charge grace, the user's own key and an open first-pairing window
+    (``window_ends_at``) still pay for a free account's uploads.
+    """
+    if allowance.managed and allowance.reason != 'plan_within_allowance':
+        return True
+    if window_ends_at is not None and time.time() < window_ends_at:
+        return True
+    return not (plan == PlanType.basic and cloud_admission_upload_scope(uid, phone_first=True) is not None)
+
+
+def get_plan_features(plan: PlanType, simplified: bool = False, *, monthly_cloud_minutes: bool = True) -> List[str]:
     """Returns the list of feature strings for the given plan.
 
     Args:
@@ -969,6 +988,14 @@ def get_plan_features(plan: PlanType, simplified: bool = False) -> List[str]:
                 if plan == PlanType.operator
                 else "Desktop capture with Free-tier allowance"
             ),
+        ]
+
+    if plan == PlanType.basic and not monthly_cloud_minutes:
+        return [
+            'Unlimited transcription on your phone',
+            'Cloud transcription on paid plans',
+            'Unlimited insights',
+            'Unlimited memories',
         ]
 
     if plan == PlanType.basic:
@@ -1064,7 +1091,9 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     return _find_active_paid_subscription_for_customer(uid, customer_id)
 
 
-def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | None) -> Optional[Subscription]:
+def _find_active_paid_subscription_for_customer(
+    uid: str, customer_id: str | None, *, verify_customer: bool = False
+) -> Optional[Subscription]:
     if not customer_id:
         return None
     try:
@@ -1076,7 +1105,14 @@ def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | Non
             raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return None
-    found = _first_active_paid(uid, subs.data)
+    subscriptions = subs.data
+    if verify_customer:
+        subscriptions = [
+            sub
+            for sub in subscriptions
+            if sub.get('customer') == customer_id and not (sub.get('metadata') or {}).get('app_id')
+        ]
+    found = _first_active_paid(uid, subscriptions)
     return found[0] if found else None
 
 
@@ -1090,6 +1126,21 @@ def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscripti
         logger.error(f"[find_active_paid_subscription_by_uid] Stripe search failed: {type(e).__name__}")
         return None
     return _first_active_paid(uid, subs)
+
+
+def _verified_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscription, Any]]:
+    """An active or trialing paid subscription on any Stripe customer, with that customer (#27876)."""
+    try:
+        for live in stripe_uid_heal.verified_candidates(uid):
+            found = _first_active_paid(uid, [live])
+            if found and not _stored_paid_period_lapsed(found[0]):
+                return found
+    except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
+        logger.error(f"[find_active_paid_subscription_by_uid] Stripe search failed: {type(e).__name__}")
+        return None
+    return None
 
 
 def _first_active_paid(uid: str, subs: List[Any]) -> Optional[Tuple[Subscription, Any]]:
@@ -1146,11 +1197,6 @@ def _target_price_is_unlimited_v2(target_price_id: Optional[str]) -> bool:
         return False
 
 
-# Closed label surfaces for omi_new_buyer_checkout_rejected_total. `reason`:
-# `non_omi_pro_price` — a checkout for a retired plan was rejected. `plan` is
-# the target price's plan id or `unknown`. Never widen these with a uid, price
-# id, or error text.
-NEW_BUYER_CHECKOUT_REJECT_REASONS = ('non_omi_pro_price',)
 NEW_BUYER_CHECKOUT_REJECT_PLANS = tuple(sorted({plan.value for plan in PlanType} | {'unknown'}))
 
 
@@ -1422,7 +1468,6 @@ def get_monthly_usage_for_subscription(uid: str, *, ready_only: bool = False) ->
 
 TRANSCRIPTION_MODE_MANAGED = 'managed'
 TRANSCRIPTION_MODE_ON_DEVICE = 'on_device'
-TRANSCRIPTION_MODE_BLOCKED = 'blocked'
 # Sentinel for "the caller did not pass one; read it" — distinct from None,
 # which is a real answer (no valid subscription).
 _UNRESOLVED: Any = object()
@@ -1529,11 +1574,15 @@ def _funding_facts(
     else:
         read_credit = credit_enabled and support_credit is credits.UNREAD
         if shadow_data is None:
-            raw, stored = cloud_admission_grace.read_funding(
+            raw, stored, first_paired_at = cloud_admission_grace.read_funding(
                 uid, include_credit=read_credit, firestore_client=firestore_client
             )
         else:
             raw, stored = shadow_data.get(cloud_admission_grace.FIELD), shadow_data.get(credits.FIELD)
+            first_paired_at = cloud_admission_grace.first_paired_seconds(shadow_data)
+        # First: the upload gate funds a percentage user on this answer alone, so grace must not hide it.
+        if first_pairing_window_live(first_paired_at, now):
+            return Facts(now, first_paired_at=first_paired_at), None
         grace = Grace(**raw) if raw is not None else None
         if grace and grace.live(now):
             return Facts(now, grace=grace), None
@@ -1578,6 +1627,37 @@ def _monthly_allowance(uid, limit, usage, support_credit):
     return _with_go_published(credits.after_plan(uid, support_credit, used=used, allowance=limit) or exhausted, usage)
 
 
+def pairing_cloud_window_ends_at(uid: str, subscription: Any, first_paired_at: Optional[int]) -> Optional[int]:
+    """Unix second the first-pairing window ends (or ended) for a Free account the policy covers, else None.
+
+    None while the policy is off for this account: nothing ends then, so no client may say it does.
+    """
+    if first_paired_at is None or subscription is None or is_paid_plan(subscription.plan):
+        return None
+    if cloud_admission_upload_scope(uid, phone_first=True) is None:
+        return None
+    return first_paired_at + FIRST_PAIRING_WINDOW_SECONDS
+
+
+def _percentage_pairing_window(uid, subscription, now, firestore_client, *, credit_funded) -> bool:
+    """Whether the window funds a percentage user whose monthly credits just ran out.
+
+    They keep monthly credits outside the upload gate, so this one read happens only at exhaustion. A failed
+    read keeps a support-credit answer; with nothing else funding the user it is transient, never a denial.
+    """
+    if is_paid_plan(subscription.plan) or cloud_admission_upload_scope(uid, phone_first=True) is None:
+        return False
+    try:
+        _, _, first_paired_at = cloud_admission_grace.read_funding(
+            uid, include_credit=False, firestore_client=firestore_client
+        )
+    except Exception:
+        if credit_funded:
+            return False
+        raise
+    return first_pairing_window_live(first_paired_at, now)
+
+
 def resolve_transcription_allowance(
     uid: str,
     source: Optional[str] = None,
@@ -1590,11 +1670,16 @@ def resolve_transcription_allowance(
     provision_subscription: bool = True,
     ready_usage_only: bool = False,
     support_credit: Any = credits.UNREAD,
+    enforce: Optional[bool] = None,
 ) -> TranscriptionAllowance:
-    """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission."""
+    """Resolve once for sync, batch and listen. Only the enabled gate retires monthly admission.
+
+    ``enforce`` None follows the per-user gate (named accounts only). The sync upload gate passes True
+    for a percentage user, and False to ask for the monthly-credit answer regardless of enrolment. The
+    first-pairing window funds every enrolled Free user either way."""
     now = time.time()
     limit = remaining = None
-    enforce = cloud_admission_enabled()
+    enforce = cloud_admission_enabled(uid) if enforce is None else enforce
     snapshots = []
     usage_read: list = []
     try:
@@ -1636,6 +1721,12 @@ def resolve_transcription_allowance(
                             if lookup and ready_usage_only and usage is None
                             else _monthly_allowance(uid, limit, usage, support_credit)
                         )
+                    if result.reason in ('plan_allowance_exhausted', credits.REASON) and _percentage_pairing_window(
+                        uid, subscription, now, firestore_client, credit_funded=result.managed
+                    ):
+                        result = TranscriptionAllowance(
+                            'managed', None, FIRST_PAIRING_WINDOW_REASON, limit_seconds=limit
+                        )
                     _shadow_allowance(now, subscription, usage, support_credit, snapshots, result)
                     return result
                 facts, remaining = _funding_facts(
@@ -1670,18 +1761,22 @@ def resolve_transcription_allowance(
             return _with_go_published(plan, usage_read[-1] if usage_read else None)
         case FundingReason.ONE_TIME_DECLINED_TRIAL_GRACE:
             return TranscriptionAllowance('managed', None, 'trial_charge_declined', limit_seconds=limit)
+        case FundingReason.FIRST_PAIRING_WINDOW:
+            return TranscriptionAllowance('managed', None, FIRST_PAIRING_WINDOW_REASON, limit_seconds=limit)
         case FundingReason.EXPLICIT_USER_CLICK:
             raise AssertionError('No explicit click producer')
     assert_never(decision.reason)
 
 
-def has_transcription_credits(uid: str, source: Optional[str] = None) -> bool:
+def has_transcription_credits(uid: str, source: Optional[str] = None, *, enforce: Optional[bool] = None) -> bool:
     """Whether the user may open Omi's managed STT right now — a thin wrapper over the one resolver.
 
     ``source`` is the listen-WS ``source`` query param (see
     :func:`resolve_transcription_allowance`).
     """
-    return resolve_transcription_allowance(uid, source).managed
+    if enforce is None:
+        return resolve_transcription_allowance(uid, source).managed
+    return resolve_transcription_allowance(uid, source, enforce=enforce).managed
 
 
 CONVERSATION_PROCESSING_MODE_ALLOWED = 'allowed'
@@ -1887,6 +1982,9 @@ async def reconcile_basic_plan_with_stripe(
     if subscription.plan != PlanType.basic and not _stored_paid_period_lapsed(subscription):
         return subscription
 
+    if await read_billing_db(stripe_uid_heal.stripe_binding_guard, uid):
+        return await _reconcile_verified_binding(uid, subscription, stripe_snapshot)
+
     try:
         if subscription.stripe_subscription_id:
             try:
@@ -1953,6 +2051,82 @@ async def reconcile_basic_plan_with_stripe(
             await read_billing_db(_persist_reconciled_subscription, uid, elsewhere[0], elsewhere[1])
             return elsewhere[0]
 
+    except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
+        # Don't break other user flows on reconciliation issues.
+        logger.error(f"[reconcile_basic_plan_with_stripe] Error reconciling Stripe subscription for user {uid}: {e}")
+
+    return subscription
+
+
+async def _reconcile_verified_binding(
+    uid: str, subscription: Subscription, stripe_snapshot: Optional[Dict[str, Any]]
+) -> Subscription:
+    if subscription.provider:
+        return subscription
+    try:
+        customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
+        active = None
+        replacement_customer = None
+        verified_history = False
+        if subscription.stripe_subscription_id:
+            try:
+                stripe_sub = await read_billing_stripe(
+                    stripe_read,
+                    stripe.Subscription.retrieve,
+                    'subscriptions',
+                    'retrieve',
+                    subscription.stripe_subscription_id,
+                )
+            except Exception as e:
+                if request_read_budget.get() is not None and not (
+                    isinstance(e, stripe.InvalidRequestError) and e.code == 'resource_missing'
+                ):
+                    raise
+                logger.warning('Stripe subscription reconciliation lookup failed: %s', type(e).__name__)
+                stripe_sub = None
+            if stripe_sub:
+                row = stripe_sub.to_dict()
+                metadata = row.get('metadata') or {}
+                owner = metadata.get('uid')
+                # A legacy subscription without metadata can only confirm its existing customer.
+                if (
+                    row.get('id') == subscription.stripe_subscription_id
+                    and not metadata.get('app_id')
+                    and (owner == uid or (not owner and customer_id and customer_id == row.get('customer')))
+                ):
+                    if stripe_snapshot is not None:
+                        stripe_snapshot.update(row)
+                    verified_history = owner == uid and row.get('status') in (
+                        'canceled',
+                        'incomplete_expired',
+                        'unpaid',
+                        'paused',
+                    )
+                    if row.get('status') in stripe_uid_heal.LIVE_STATUSES and row.get('customer'):
+                        direct = _first_active_paid(uid, [stripe_sub])
+                        if direct and not _stored_paid_period_lapsed(direct[0]):
+                            active, replacement_customer = direct
+
+        if not active and customer_id:
+            active = await read_billing_stripe(
+                _find_active_paid_subscription_for_customer, uid, customer_id, verify_customer=True
+            )
+        # Search only for a known customer or a verified historical Stripe relationship.
+        if not active and (customer_id or verified_history) and await read_billing_db(stripe_uid_heal.claim, uid):
+            elsewhere = await read_billing_stripe(_verified_paid_subscription_by_uid, uid)
+            if elsewhere:
+                active, replacement_customer = elsewhere
+        if active:
+            saved = await read_billing_db(
+                users_db.update_user_subscription,
+                uid,
+                active.model_dump(),
+                stripe_write=StripeSubscriptionWrite(subscription, replacement_customer, customer_id),
+            )
+            if saved == 'applied':
+                return active
     except Exception as e:
         if request_read_budget.get() is not None:
             raise

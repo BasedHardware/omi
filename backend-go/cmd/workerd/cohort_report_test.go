@@ -101,8 +101,8 @@ func TestCohortTransaction(t *testing.T) {
 			q[last-1].SQL != "rollback" || len(q[2].Args) != 1 || q[2].Args[0] != start {
 			t.Fatal("expected bound reads in one timeout-bounded repeatable read read-only transaction ending in rollback")
 		}
-		// #29311 @ 17dd5391d1d95aca4fec3a60b7c3035ec01ff409, including final LF.
-		if fmt.Sprintf("%x", sha256.Sum256([]byte(q[2].SQL))) != "6fa264b08525f088d5ba7e1228cf1b86d988fdade8ab3b41781e3a5e276b029b" {
+		// #29311 first dispatches excluding late rebuilds, including final LF.
+		if fmt.Sprintf("%x", sha256.Sum256([]byte(q[2].SQL))) != "0bb03c8d5cd67870826e71dd1d83f380983cf3c4c65595c6eea61c94a91c9760" {
 			t.Fatal("cohort SQL drift")
 		}
 		if !missing {
@@ -147,8 +147,8 @@ func TestCohortReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,summary_obligated_at,
-		summary_obligated_rev,summary_delivered_at,summary_attempts,summary_committed_retries)
-		VALUES ('private-owner','private-session','private-conversation',1,2,$1,repeat('a',40),$1::timestamptz+interval '12 seconds',2,1),
+		summary_obligated_rev,summary_delivered_at,summary_disposition,summary_committed_retries)
+		VALUES ('private-owner','private-session','private-conversation',1,2,$1,repeat('a',40),$1::timestamptz+interval '12 seconds','accepted',1),
 		('private-owner','private-gap','private-other',1,2,$1,NULL,NULL,NULL,NULL)`, start); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,8 @@ func TestCohortReport(t *testing.T) {
 			}
 		}
 	}
-	if rows[0]["on_time"] != 1.0 || rows[0]["revision"] != strings.Repeat("a", 40) || fmt.Sprint(rows[0]["delivery_seconds_p50_p90"]) != "[12 12]" ||
+	if rows[0]["committed_attempts"] != 2.0 || rows[0]["committed_retries"] != 1.0 ||
+		rows[0]["on_time"] != 1.0 || rows[0]["revision"] != strings.Repeat("a", 40) || fmt.Sprint(rows[0]["delivery_seconds_p50_p90"]) != "[12 12]" ||
 		rows[1]["revision"] != nil || rows[1]["unobserved"] != 1.0 || rows[1]["delivery_seconds_p50_p90"] != nil {
 		t.Fatal(rows)
 	}

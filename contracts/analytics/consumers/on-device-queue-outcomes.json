@@ -1,0 +1,17 @@
+{
+  "id": "on-device-queue-outcomes",
+  "kind": "question",
+  "owner": "Goal: Margin",
+  "question": "Does the on-device queue reuse saved transcripts instead of decoding again, and how often is one recording set aside so the others can continue? transcript_reused counts conversations committed from a saved transcript; deleted_settled counts recordings finished because the user deleted their conversation. The waiting results and transcript_not_saved are the fallbacks: a recording waits on the phone with its audio, or its transcript could not be saved and will be decoded again.",
+  "query": "contracts/analytics/consumers/on-device-queue-outcomes.sql",
+  "events": [
+    "onDeviceQueueOutcome"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "build_number",
+    "result"
+  ],
+  "zero_policy": "Zero events means no retry, refusal or failed save was observed for the selected namespace and build. An upload accepted on its first try emits nothing here; On Device Transcription Used is the denominator. Analytics consent and delivery can undercount it.",
+  "outcomes_query": "contracts/analytics/consumers/on-device-queue-outcomes-by-result.sql"
+}

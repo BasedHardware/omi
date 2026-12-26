@@ -57,7 +57,10 @@ final class StorageSyncService: ObservableObject {
   // MARK: - Properties
 
   private let logger = Logger(subsystem: "me.omi.desktop", category: "StorageSyncService")
-  private let walService: WALService
+  private let walServiceOverride: WALService?
+  /// The store of the current attempt, chosen when it starts. An attempt keeps
+  /// writing to that account's store even if the account changes meanwhile.
+  private var attemptStore: WALService?
   private let transportProvider: TransportProvider
 
   private var syncTask: Task<Void, Never>?
@@ -84,14 +87,15 @@ final class StorageSyncService: ObservableObject {
   // MARK: - Initialization
 
   /// - Parameters:
-  ///   - walService: WAL store that persists downloaded frames.
+  ///   - walService: WAL store that persists downloaded frames. Defaults to the
+  ///     signed-in account's store at the start of each attempt.
   ///   - transportProvider: resolves the active device transport. Defaults to
   ///     the live Bluetooth connection; tests inject a controlled transport.
   init(
-    walService: WALService = .shared,
+    walService: WALService? = nil,
     transportProvider: @escaping TransportProvider = { DeviceProvider.shared.activeConnection }
   ) {
-    self.walService = walService
+    self.walServiceOverride = walService
     self.transportProvider = transportProvider
   }
 
@@ -141,6 +145,12 @@ final class StorageSyncService: ObservableObject {
       throw StorageSyncError.deviceNotConnected
     }
 
+    // With nobody signed in the audio stays on the device.
+    let store = walServiceOverride ?? WALService.shared
+    guard store.acceptsRecordings else {
+      throw StorageSyncError.notSignedIn
+    }
+
     // Check storage status
     guard let (totalBytes, currentOffset) = await checkForStorageData() else {
       throw StorageSyncError.noDataToSync
@@ -167,7 +177,8 @@ final class StorageSyncService: ObservableObject {
     let generation = syncGeneration
 
     // Create WAL for this sync
-    currentWal = walService.createSdCardWal(
+    attemptStore = store
+    currentWal = store.createSdCardWal(
       device: device.id,
       deviceModel: device.type.displayName,
       codec: codec,
@@ -199,6 +210,7 @@ final class StorageSyncService: ObservableObject {
     // when this stop resumes.
     syncGeneration &+= 1
     let wal = currentWal
+    let store = attemptStore
     let frames = downloadedFrames
     let bytes = totalBytesDownloaded
 
@@ -212,13 +224,14 @@ final class StorageSyncService: ObservableObject {
 
     isSyncing = false
     currentWal = nil
+    attemptStore = nil
     downloadedFrames = []
     totalBytesDownloaded = 0
     lastProgressBytes = 0
 
     // Save partial progress
-    if let wal, persistsPartialAttempt {
-      await walService.updateWalWithDownloadedData(
+    if let wal, let store, persistsPartialAttempt {
+      await store.updateWalWithDownloadedData(
         walId: wal.id,
         downloadedBytes: bytes,
         frames: frames
@@ -446,7 +459,7 @@ final class StorageSyncService: ObservableObject {
   }
 
   private func finishSync(generation: Int) async {
-    guard generation == syncGeneration, let wal = currentWal else { return }
+    guard generation == syncGeneration, let wal = currentWal, let store = attemptStore else { return }
 
     // Snapshot this attempt's frames before suspending: a stop or a newer sync
     // may mutate the shared buffers while the write is in flight.
@@ -456,7 +469,7 @@ final class StorageSyncService: ObservableObject {
 
     // Take exclusive persistence ownership before the writer can suspend.
     guard claimPersistence() else { return }
-    await walService.updateWalWithDownloadedData(
+    await store.updateWalWithDownloadedData(
       walId: wal.id,
       downloadedBytes: bytes,
       frames: frames
@@ -472,7 +485,7 @@ final class StorageSyncService: ObservableObject {
     // Upload downloaded WALs to cloud (real POST /v2/sync-local-files) before
     // resetting isSyncing, so a concurrent BLE download cannot start and get
     // its own syncToCloud() skipped by WALService's isSyncing guard.
-    await walService.syncToCloud()
+    await store.syncToCloud()
 
     guard generation == syncGeneration else {
       logger.info("Sync completion superseded during upload; skipping state reset")
@@ -481,6 +494,7 @@ final class StorageSyncService: ObservableObject {
 
     isSyncing = false
     currentWal = nil
+    attemptStore = nil
     downloadedFrames = []
     totalBytesDownloaded = 0
 
@@ -492,6 +506,7 @@ final class StorageSyncService: ObservableObject {
 
 enum StorageSyncError: LocalizedError {
   case deviceNotConnected
+  case notSignedIn
   case noDataToSync
   case transferFailed(String)
   case timeout
@@ -500,6 +515,8 @@ enum StorageSyncError: LocalizedError {
     switch self {
     case .deviceNotConnected:
       return "Device not connected"
+    case .notSignedIn:
+      return "Sign in to sync recordings from your device"
     case .noDataToSync:
       return "No data available to sync"
     case .transferFailed(let reason):

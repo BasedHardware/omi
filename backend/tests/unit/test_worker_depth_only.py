@@ -76,9 +76,12 @@ class Cluster:
         self.sibling_reads = 0
         self.primary_reads = 0
         self.primary_admission = {}
+        self.canaries = []
 
     def call(self, *args):
         self.commands.append(args)
+        if args == depth.PB_LIST:
+            return {"items": copy.deepcopy(self.canaries)}
         if args[:3] == ("get", "deployment", depth.TARGET):
             self.primary_reads += 1
             result = copy.deepcopy(self.primary)
@@ -130,6 +133,19 @@ def depth_binding(obj):
 
 
 class WorkerDepthOnlyTest(unittest.TestCase):
+    def test_active_phrase_boost_canary_refuses_before_any_dry_run(self):
+        # SCA-9157: Helm copies the primary's live depth onto <target>-pb; this writer never moves it.
+        cluster = Cluster()
+        canary = workload("Deployment", f"{depth.TARGET}-pb")
+        canary["spec"]["replicas"] = 1
+        cluster.canaries = [canary]
+        with self.assertRaisesRegex(ValueError, "active phrase-boost canary"):
+            cluster.execute(operation="apply")
+        self.assertEqual((cluster.previews, cluster.writes), ([], []))
+        canary["spec"]["replicas"] = 0
+        cluster.execute()  # a canary scaled to 0 never blocks
+        self.assertEqual(len(cluster.previews), 2)
+
     def test_plan_sends_two_server_dry_runs_and_never_writes(self):
         cluster = Cluster()
         cluster.execute()

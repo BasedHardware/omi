@@ -19,7 +19,7 @@ abstract class NotificationInterface {
     NotificationLayout layout = NotificationLayout.Default,
   });
 
-  Future<bool> requestNotificationPermissions();
+  Future<bool> requestNotificationPermissions({bool onboarding = false});
   Future<void> register();
   Future<String> getTimeZone();
   Future<void> saveFcmToken(String? token);

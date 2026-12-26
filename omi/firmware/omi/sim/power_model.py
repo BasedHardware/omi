@@ -311,6 +311,8 @@ SIM_EXIT = re.compile(r"^SIM EXIT: (\w+)\s*$", re.M)
 # button.c logs this when it arms System OFF wake on release (button still
 # held after its bounded wait); otherwise wake is armed on press.
 WAKE_ON_RELEASE = "waking on release instead"
+# main.c prints this when it returns a depleted cell to System OFF at startup.
+STARTUP_CRITICAL = "Critical battery at startup"
 BOOTSTATE = re.compile(r"^BOOTSTATE: active=1 count=\d+ reason=(\d+)", re.M)
 
 
@@ -487,9 +489,16 @@ def inv_mute_blocks_capture(boots, outcome):
 
 
 def inv_poweroff_waits_release(boots, outcome):
+    """A held button must not re-wake System OFF. A normal power-off waits for
+    release (bounded). Only the critical-battery startup exit may skip the wait,
+    and only when it really armed the wake for release."""
+    def armed_for_release(boot):
+        log = boot.get("log", "")
+        return WAKE_ON_RELEASE in log or (STARTUP_CRITICAL in log and boot["state"].get("button_wake_on_release"))
+
     return [f"boot {b['index']}: System OFF entered with the button held (instant re-wake)"
             for b in boots if b["exit"] == "poweroff" and b["state"].get("button_held_at_poweroff")
-            and WAKE_ON_RELEASE not in b.get("log", "")]
+            and not armed_for_release(b)]
 
 
 def inv_no_watchdog_in_healthy_boot(boots, outcome):

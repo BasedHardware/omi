@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 void main() {
@@ -37,12 +38,38 @@ void main() {
     expect(prefs.getBool('showShortConversations'), isTrue);
   });
 
+  test('a pendant that refused an update is still not offered it after sign out', () async {
+    await (await FirmwareUpdateHold.load()).hold(deviceId: 'AA:BB', version: '3.0.26');
+    await clearPreferencesForSignOut();
+    await SharedPreferencesUtil.init();
+    final pendant = BtDevice(id: 'AA:BB', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.21');
+    expect(await FirmwareUpdateHold.heldFor(pendant, '3.0.26'), isTrue);
+    expect(FirmwareUpdateHold.mayOffer(pendant, '3.0.27'), isFalse);
+  });
+
   test('sign out clears account-scoped values', () async {
     await clearPreferencesForSignOut();
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('uid'), isNull);
     expect(prefs.getString('givenName'), isNull);
     expect(prefs.getBool('onboardingCompleted'), isNull);
+  });
+
+  test('sign out keeps the migrated installation reconnect cap and clears account enrollment', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('pendant_reconnect_nudge_last_shown_at:user-123', 100);
+    await prefs.setInt('pendant_reconnect_nudge_last_shown_at:another-user', 200);
+    await SharedPreferencesUtil.init();
+    final preferences = SharedPreferencesUtil();
+    preferences.pendantReconnectNudgeLastEnrolledAt = 123;
+    expect(preferences.pendantReconnectNudgeLastShownAt, 200);
+
+    await clearPreferencesForSignOut();
+    preferences.uid = 'another-user';
+    expect(preferences.pendantReconnectNudgeLastShownAt, 200);
+    expect(preferences.pendantReconnectNudgeLastEnrolledAt, 0);
+    expect(prefs.getInt('pendant_reconnect_nudge_last_enrolled_at:user-123'), isNull);
+    expect(prefs.getInt('pendant_reconnect_nudge_last_shown_at:another-user'), isNull);
   });
 
   for (final mode in ['light', 'dark', 'system']) {

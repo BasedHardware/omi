@@ -59,6 +59,7 @@ def _unreachable_db():
 
 def _popular(monkeypatch, records, *, from_cache=False):
     """The `/v1/apps/popular` listing: serve `records` from Redis or Firestore, never both."""
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [dict(r) for r in records if r.get('id') in ids])
     monkeypatch.setattr(apps_utils, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_utils, 'set_generic_cache', lambda *a, **kw: None)
     if from_cache:

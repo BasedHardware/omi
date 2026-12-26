@@ -88,10 +88,6 @@ _CURRENT_INDEX_MANIFEST = firebase_index_manifest()
 _CANDIDATE_GENERATIONS = (0, 1)
 
 
-def _run_legacy_read(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    trial(capture, memory_service._legacy_read_memories, 'u1', limit=50, offset=10)
-
-
 def _run_historical_read(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     adapter = memory_service.HistoricalMemoryAdapter(db_client=object())
     trial(capture, adapter.read, 'u1', limit=10, hydrate=False)
@@ -160,14 +156,6 @@ WITNESSES: dict[str, CallerWitness] = {
             ('candidate-list',),
             1,
             _run_review_sources,
-        ),
-        CallerWitness(
-            'utils/memory/memory_service.py:_legacy_read_memories:database.memories.get_memories',
-            'database.memories.get_memories',
-            'database.memories.get_memories',
-            ('legacy-scoring',),
-            1,
-            _run_legacy_read,
         ),
         CallerWitness(
             'utils/memory/memory_service.py:HistoricalMemoryAdapter.read:database.memories.list_memory_updated_or_created_index',

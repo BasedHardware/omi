@@ -41,7 +41,7 @@ LivePreviewController? composeLivePreview() {
     conversationGap: () => UplinkSilenceTimer.fromPreference(SharedPreferencesUtil().conversationSilenceDuration),
     requestAllowed: LivePreviewGate.requestAllowed,
     liveWordsLog: LiveWordsLog.event,
-  );
+  )..followLifecycle();
   if (android) {
     unawaited(DeviceInfoPlugin()
         .androidInfo
