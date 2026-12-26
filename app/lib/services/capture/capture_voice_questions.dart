@@ -76,7 +76,7 @@ extension _CaptureVoiceQuestions on CaptureController {
           source: leadAgentVoice?.uploadSource,
         );
         if (result.failure == VoiceQuestionFailure.unavailable || result.failure == VoiceQuestionFailure.busy) return;
-        // Not asked, and its account has left. One that was asked goes, so it is never asked twice.
+        // Not asked, and its account has left. One that was answered, or that the Lead Agent has, goes.
         if (_preferences.uid != owner && result.failure == VoiceQuestionFailure.quota) return;
         await file.delete();
       }

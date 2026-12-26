@@ -249,8 +249,21 @@ void main() {
       answer.complete(reply);
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await world.settle();
-      if (!stays) await until(() => !question.existsSync());
-      expect(question.existsSync(), stays);
+      if (!stays) {
+        await until(() => !question.existsSync());
+        expect(question.existsSync(), isFalse);
+        return;
+      }
+      // Its owner's next connection asks it again, so it was kept.
+      asked.pending = null;
+      asked.reply = const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+      SharedPreferencesUtil().uid = 'owner';
+      for (var i = 0; i < 100 && asked.sent.length < 2; i++) {
+        await world.controller.streamButton(pendant.id);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(asked.sent, hasLength(2));
+      expect(question.existsSync(), isTrue);
     });
   }
 
