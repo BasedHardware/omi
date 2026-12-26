@@ -13,7 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -426,9 +426,9 @@ func TestUnpublishedSessionsGauge(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	l := &leader{dsn: b.pool.Config().ConnString()}
 	t.Cleanup(func() { l.Close(t.Context()) })
-	custody := newCustodyCollector(b.store, clock.System{}, l)
-	registry.MustRegister(custody)
-	if err := custody.refresh(t.Context()); err != nil {
+	ages := newAgeCollector(b.store, l, 3)
+	registry.MustRegister(ages.unpublished)
+	if err := ages.refreshUnpublished(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	body := scrape(t, metricsHandler(registry))

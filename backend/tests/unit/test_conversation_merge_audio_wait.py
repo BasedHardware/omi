@@ -116,6 +116,16 @@ def test_a_clean_up_waits_for_a_legal_hold_longer_than_its_attempts(world, monke
     assert run(world, generation) == 'completed'
 
 
+def test_a_legal_hold_in_the_first_run_of_a_merge_is_not_postponed(world, monkeypatch):
+    def held(*_args, **_kwargs):
+        raise LegalHoldActive('held')
+
+    monkeypatch.setattr(merge_conversations, 'perform_merge_async', held)
+    with pytest.raises(LegalHoldActive):
+        run(world)
+    assert world.row()['status'] == 'leased' and world.row()['dispatch_generation'] == 1
+
+
 def test_a_worker_that_lost_the_clean_up_does_not_postpone_it(world):
     world.row().update(phase='source_cleanup')
     job = store.claim(world.job['job_id'], generation=1)
@@ -124,6 +134,17 @@ def test_a_worker_that_lost_the_clean_up_does_not_postpone_it(world):
     before = dict(world.row())
     assert merge_jobs._wait_for_hold({**job, 'job_id': world.job['job_id']}) == 'fenced'
     assert world.row() == before
+
+
+def test_a_wait_that_ends_after_a_delete_under_the_merged_id_keeps_every_source_claimed(world):
+    world.pending = True
+    status = run(world)
+    world.db.rows[('users', UID, 'deleted_conversations', world.job['merge_target_id'])] = {'conversation_id': 'x'}
+    while status == 'waiting_for_audio':
+        status = wake(world)
+    assert status == 'recovery_pending' and world.sources() == ['merging', 'merging']
+    assert merge_jobs.reconcile(world.job['job_id']) == 'manual_recovery'
+    assert world.sources() == ['merging', 'merging'] and world.row()['phase'] == 'held'
 
 
 def test_nothing_is_held_during_the_wait_and_only_the_new_delivery_can_run(world):

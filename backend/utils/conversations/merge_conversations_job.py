@@ -5,8 +5,9 @@ from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any
 
-from database import conversation_merge_jobs as store, conversation_merge_policy, raw_live_routes
-from database.legal_holds import LegalHoldActive
+from prometheus_client import Counter
+
+from database import conversation_merge_jobs as store, conversation_merge_policy, legal_holds, raw_live_routes
 from database.listen_audio_writers import REVISIONS
 from models.finalization_owner import python_owns_finalization
 from utils.executors import db_executor, lifecycle_executor, run_blocking, start_background_task
@@ -22,6 +23,15 @@ LAST_WRITE_SECONDS = 60
 AUDIO_WAIT = timedelta(seconds=HOLD_SECONDS + LAST_WRITE_SECONDS)
 AUDIO_WAIT_STEP = timedelta(seconds=30)
 HOLD_RECHECK = timedelta(hours=1)
+
+
+# ``held``: the sources stay claimed until a person decides. ``target_kept``: they are back, and a merged row was left.
+NEEDS_PERSON = Counter('omi_conversation_merge_needs_person_total', 'Stopped merges only a person can end', ['outcome'])
+# Start both series at zero so the first event counts as an increase.
+_PERSON_COUNTERS = {
+    'held': NEEDS_PERSON.labels(outcome='held'),
+    'target_kept': NEEDS_PERSON.labels(outcome='target_kept'),
+}
 
 
 class MergeLeaseLost(RuntimeError):
@@ -128,7 +138,9 @@ async def run(job_id: str, generation: int | None = None) -> str:
         return 'recovery_pending'
     except conversation_merge_policy.UploadPending:
         return await run_blocking(db_executor, _wait_for_audio, job)
-    except LegalHoldActive:
+    except legal_holds.LegalHoldActive:
+        if job.get('phase') != 'source_cleanup':
+            raise
         return await run_blocking(db_executor, _wait_for_hold, job)
     finally:
         stop.set()
@@ -164,13 +176,31 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
         client.collection('users').document(job['uid']).collection('conversations').document(job['merge_target_id'])
     )
     snapshot = target.get()
-    if (
-        snapshot.exists
-        and python_owns_finalization(snapshot.to_dict() or {})
-        and not cleanup_failed_merge_target(job['uid'], job['merge_target_id'], job['conversation_ids'])
-    ):
-        return 'cleanup_pending'
-    _delete_sources_with_their_card(job)
+    row = snapshot.to_dict() or {}
+    deleted = _deleted_card(client, job, row if snapshot.exists else None)
+    if deleted is None:
+        return _hold(job, firestore_client)
+    if not deleted and snapshot.exists and python_owns_finalization(row):
+        # A listen connection can record under any ID its client names, also this one.
+        claim = store.TargetClaim(job_id)
+        if not claim.mark(client, job):
+            # The originals come back. The row and its sound stay for a person to look at.
+            closed = store.finish_recovery(
+                job_id, job['lease_epoch'], failure_code='merge_target_unproven', firestore_client=firestore_client
+            )
+            if closed:
+                _needs_a_person('target_kept')
+            return 'target_kept' if closed else 'fenced'
+        # Keep the memory retraction's gate through the last delete. An owner's erasure or another
+        # recovery must not remove the marked row and free its ID while these calls are still running.
+        with legal_holds.destructive_operation_gate(job['uid'], firestore_client=client):
+            claim.check(client, None, job['uid'], target.id, target.get().to_dict() or {})
+            if not cleanup_failed_merge_target(job['uid'], target.id, job['conversation_ids'], claim=claim):
+                return 'cleanup_pending'
+    if deleted:
+        if not store.owner_deleted_card(job_id, job['lease_epoch'], firestore_client=firestore_client):
+            return 'fenced'
+        _delete_sources(job)
     return (
         'rolled_back'
         if store.finish_recovery(job_id, job['lease_epoch'], firestore_client=firestore_client)
@@ -178,16 +208,64 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
     )
 
 
-def _delete_sources_with_their_card(job: dict, *, sealed: bool = False) -> bool:
-    """If the owner deleted the merged card, its sources hold the same speech and go with it. False if they did not.
+def _deleted_card(client: Any, job: dict, row: dict | None) -> bool | None:
+    """Whether the owner deleted this job's merged card. None if the deleted recording with its ID may be another one.
 
-    Before the seal the rollback removes the card without a mark, so a mark is always the owner's.
+    The mark takes the job's ID from the row it hides, so the proof outlives the row. A mark from an older version
+    has no job ID, and nothing else in it names the job.
     """
+    from database import conversation_tombstones
+
+    owner, target, name = job['uid'], job['merge_target_id'], conversation_merge_policy.TARGET_JOB
+    if isinstance(job.get(store.CARD_DELETED), bool):  # Proven by an earlier try, or decided by a person.
+        return job[store.CARD_DELETED]
+    mark = conversation_tombstones.deletion_of(client, owner, target)
+    if mark is None:
+        return False
+    proven = mark.get(name) == job['job_id'] and (row is None or row.get(name) == job['job_id'])
+    return True if proven and not store.listen_session(client, owner, target) else None
+
+
+def _hold(job: dict, firestore_client: Any) -> str:
+    """Neither delete the originals nor bring back speech the owner may have deleted."""
+    held = store.finish_recovery(
+        job['job_id'],
+        job['lease_epoch'],
+        failure_code='merge_deletion_unproven',
+        hold=True,
+        firestore_client=firestore_client,
+    )
+    if held:
+        _needs_a_person('held')
+    return 'manual_recovery' if held else 'fenced'
+
+
+def remind(job_id: str, *, firestore_client: Any = None) -> str:
+    """Count a held merge again each day, so that its alert goes on until a person has ended it."""
+    if store.claim_reminder(job_id, firestore_client=firestore_client):
+        _needs_a_person('held')
+    return 'manual_recovery'
+
+
+def _needs_a_person(outcome: str) -> None:
+    _PERSON_COUNTERS[outcome].inc()
+    record_fallback(
+        component='other', from_mode='conversation_merge', to_mode='manual_recovery', reason='other', outcome='degraded'
+    )
+    logger.warning('event=conversation_merge outcome=%s reason=not_proven_ours', outcome)
+
+
+def clean_leftovers(job_id: str, *, firestore_client: Any = None) -> str:
+    from utils.conversations import merge_leftovers
+
+    return merge_leftovers.clean(job_id, firestore_client=firestore_client)
+
+
+def _delete_sources(job: dict, *, sealed: bool = False) -> None:
+    """The owner deleted the merged card. Its sources hold the same speech and go with it."""
     from database import conversation_tombstones, conversations, review_journal_erasure
 
     owner, target = job['uid'], job['merge_target_id']
-    if not conversation_tombstones.deleted_by_owner(owner, target):
-        return False
     for cid in job['conversation_ids']:
         if sealed:
             checkpoint(job['job_id'], job['lease_epoch'])
@@ -205,7 +283,6 @@ def _delete_sources_with_their_card(job: dict, *, sealed: bool = False) -> bool:
         redirected = source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source
         if bound and not redirected:
             conversation_tombstones.accept_like_owner(owner, cid)
-    return True
 
 
 def resume_source_cleanup(job: dict) -> bool:
@@ -213,13 +290,14 @@ def resume_source_cleanup(job: dict) -> bool:
 
     If the owner deleted the merged card meanwhile, its sources go with it. Else a legal hold stops it here.
     """
-    from database import conversations, conversations_v3, legal_holds, review_journal_erasure
+    from database import conversation_tombstones, conversations, conversations_v3, review_journal_erasure
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
-    if _delete_sources_with_their_card(job, sealed=True):
+    if conversation_tombstones.deleted_by_owner(owner, target):
+        _delete_sources(job, sealed=True)
         return True
     legal_holds.assert_account_deletion_permitted(owner)
     survivor = conversations.get_conversation(owner, target)
