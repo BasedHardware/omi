@@ -37,6 +37,8 @@ const parkReviewSQL = `UPDATE session_chunks c SET state='pending',ready_at='inf
 // A dispatch or publication can race a notice received after payment. Lock
 // the exact lease or unpublished revision and give back only the balance
 // still reserved. Drop an unpublished result before making its file retryable.
+// Usage receipts only grow. Remember which ones settled before dropping
+// the result, including a comparison that has not yet recorded speech.
 func holdReleased(ctx context.Context, tx pgx.Tx, uid, id string, token *string) error {
 	_, err := tx.Exec(ctx, `WITH held AS (
  SELECT c.chunk_key,c.metadata->>'free_period' AS period,
@@ -48,7 +50,10 @@ func holdReleased(ctx context.Context, tx pgx.Tx, uid, id string, token *string)
  OR ($3 IS NULL AND c.session_id=$2 AND c.state='complete' AND c.result_revision>s.flushed)) FOR UPDATE OF c
  ), parked AS (
  UPDATE session_chunks c SET state='pending',ready_at='infinity',allowance_deadline=statement_timestamp()+interval '12 hours',
- metadata=(c.metadata-ARRAY['paid_release','paid_until','free_reserved','free_period','free_settled','speech_due','vendor_job'])||'{"release_review":true}'::jsonb,
+ metadata=(c.metadata-ARRAY['paid_release','paid_until','free_reserved','free_period','free_settled','speech_due','vendor_job'])||'{"release_review":true}'::jsonb
+ ||CASE WHEN c.state<>'complete' OR c.metadata->>'release_usage'='speech' THEN '{}'::jsonb
+        WHEN c.metadata ? 'speech_due' OR c.speech_seconds=0 THEN '{"release_usage":"owner"}'::jsonb
+        ELSE '{"release_usage":"speech"}'::jsonb END,
  result=NULL,result_revision=NULL,speech_seconds=0,authorized_at=NULL,reservation=NULL,reserved_at=NULL,lease_until=NULL,
  settled_at=NULL,attempts=GREATEST(0,c.attempts-1)
  FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key RETURNING h.period,h.balance)

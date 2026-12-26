@@ -7,7 +7,7 @@ import "time"
 func ConversationTombstone(id string, row map[string]any, now time.Time) map[string]any {
 	marker := map[string]any{"conversation_id": id, "deleted_at": now,
 		"created_at": row["created_at"], "started_at": row["started_at"]}
-	if sources, ok := row["sync_merged_from"].([]any); len(sources) > 0 || (!ok && row["sync_merged_from"] != nil) {
+	if sources, ok := row["sync_merged_from"].([]any); row["smart_merge"] != nil || len(sources) > 0 || (!ok && row["sync_merged_from"] != nil) {
 		marker["has_merged_sources"] = true
 	}
 	// A manual merge names its sources here. Its own times come from one

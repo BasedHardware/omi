@@ -14,6 +14,7 @@ func TestConversationTombstoneMarksMergedSources(t *testing.T) {
 		{"plain", map[string]any{"external_data": map[string]any{"recording_session_id": "r"}}, false},
 		{"no external data", map[string]any{}, false},
 		{"absorbed donor", map[string]any{"sync_merged_from": []any{"donor"}}, true},
+		{"smart merge without source list", map[string]any{"smart_merge": map[string]any{"applied": true}}, true},
 		{"manual merge", map[string]any{"external_data": map[string]any{"merge_metadata": map[string]any{"source_conversation_ids": []any{"a", "b"}}}}, true},
 	} {
 		marker := ConversationTombstone("id", tc.row, time.Now())

@@ -11,7 +11,7 @@ import (
 )
 
 func TestReleasedUploadChecksRecordingAtEachStage(t *testing.T) {
-	for _, stage := range []string{"held", "expired", "notice", "queued", "settled", "flush"} {
+	for _, stage := range []string{"held", "expired", "notice", "queued", "settled", "flush", "immediate", "afterGrace", "beforeGrace"} {
 		t.Run(stage, func(t *testing.T) {
 			ctx := t.Context()
 			f, wire := closedUpload(t, false)
@@ -38,10 +38,17 @@ func TestReleasedUploadChecksRecordingAtEachStage(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			retry := stage == "immediate" || stage == "afterGrace" || stage == "beforeGrace"
+			if stage == "immediate" {
+				if _, err := f.pool.Exec(ctx, `UPDATE session_chunks SET metadata=metadata||'{"client_device_id":"android_0123abcd"}'::jsonb`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			original := f.recording()
 			remove := func() {
 				t.Helper()
 				user := f.db.Raw.Collection("users").Doc(f.uid)
-				row := f.recording()
+				row := original
 				if _, err := user.Collection("conversations").Doc("recording").Delete(ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -81,6 +88,9 @@ func TestReleasedUploadChecksRecordingAtEachStage(t *testing.T) {
 					})
 				} else {
 					f.settle()
+					if stage == "afterGrace" {
+						f.readSettledUsage()
+					}
 					if stage == "flush" {
 						if err := f.publishExternal(f.runtime.writer); err != nil {
 							t.Fatal(err)
@@ -109,6 +119,42 @@ func TestReleasedUploadChecksRecordingAtEachStage(t *testing.T) {
 					}
 				}
 			}
+			if retry {
+				user := f.db.Raw.Collection("users").Doc(f.uid)
+				if _, err := user.Collection("deleted_conversations").Doc("recording").Delete(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := user.Collection("conversations").Doc("recording").Set(ctx, original); err != nil {
+					t.Fatal(err)
+				}
+				got, err := f.store.ReleasePaid(ctx, f.uid, "restored", &claim, false)
+				if err != nil || got.Chunks != 1 {
+					t.Fatalf("retry %+v %v", got, err)
+				}
+				f.settle()
+				f.publishTwice()
+				f.readSettledUsage()
+				if f.count(`SELECT count(*) FROM session_audio_reservations WHERE request_key LIKE 'monthly:%' AND seconds=3.5`) != 1 {
+					t.Error("expected one 3.5 second reservation")
+				}
+			}
 		})
+	}
+}
+
+func (f *recordFixture) readSettledUsage() {
+	f.t.Helper()
+	ctx := f.t.Context()
+	if _, err := f.pool.Exec(ctx, `UPDATE session_chunks SET settled_at=now()-interval '3 hours';
+ DELETE FROM session_audio_reservations WHERE request_key='claimat:recordings'`); err != nil {
+		f.t.Fatal(err)
+	}
+	if f.count("SELECT count(*) FROM owner_usage WHERE speech_seconds=3.5 AND paid_calls=1") != 1 {
+		f.t.Error("expected one settled result")
+	}
+	all, _, metered, err := f.store.OwnerSpeech(ctx, f.uid)
+	period := time.Now().UTC().Format("2006-01")
+	if err != nil || all[period] != 3.5 || metered[period] != 3.5 {
+		f.t.Fatalf("speech %.1f metered %.1f, want 3.5 each, err %v", all[period], metered[period], err)
 	}
 }
