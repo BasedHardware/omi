@@ -35,7 +35,7 @@ def test_recovery_targets_integration_with_declared_platform_timeout(environment
         queue = integration['env']['BATCH_PIPELINE_RECOVERY_TASKS_QUEUE']
         assert queue == {'value': 'batch-quarantine-recovery', 'category': 'reliability'}
         assert queue['value'] != integration['env']['SYNC_TASKS_QUEUE']['value']
-        assert integration['env']['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'true'
+        assert integration['env']['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'false'  # CR-2 2026-12-18
     for host in services.values():
         if host['env'].get('BATCH_PIPELINE_SERVING_ENABLED', {}).get('value') != 'true':
             continue
