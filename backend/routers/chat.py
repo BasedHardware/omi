@@ -65,13 +65,9 @@ import database.llm_usage as llm_usage_db
 from database.apps import record_app_usage
 from models.app import App, UsageHistoryType
 from models.chat import (
-    ChatEvidenceEnvelope,
-    ChatSession,
     Message,
     SendMessageRequest,
-    MessageSender,
     ResponseMessage,
-    MessageConversation,
     FileChat,
     RateMessageRequest,
     ShareChatMessagesRequest,
@@ -233,17 +229,6 @@ def _parse_context_keywords(raw: Optional[str]) -> List[str]:
         if len(keywords) >= 100:
             break
     return keywords
-
-
-def filter_messages(messages, app_id):
-    logger.info(f'filter_messages {len(messages)} {app_id}')
-    collected = []
-    for message in messages:
-        if message.sender == MessageSender.ai and message.plugin_id != app_id:
-            break
-        collected.append(message)
-    logger.info(f'filter_messages output: {len(collected)}')
-    return collected
 
 
 @router.post('/v2/messages', tags=['chat'], response_model=ResponseMessage)

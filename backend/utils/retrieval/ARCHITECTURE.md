@@ -4,7 +4,7 @@
 
 ## Flow
 
-`graph.py` selects the chat path and streams the response. `agentic.py` owns the stable core-tool registry, tool schema conversion, and agentic execution. `chat_scope.py` builds the hard scope for an Ask from the request's `PageContext` — a conversation id and/or timezone-aware dates — and intersects it with any tool-supplied date bounds. `web_search_gate.py` re-decides the Anthropic server-side web_search offer on each agent-loop request once private tool output is in the transcript. `rag.py`, `hybrid.py`, and `safety.py` provide retrieval, ranking, and response-safety boundaries.
+`graph.py` selects the chat path and streams the response. `agentic.py` owns the stable core-tool registry, tool schema conversion, and agentic execution. `chat_scope.py` builds the hard scope for an Ask from the request's `PageContext` — a conversation id and/or timezone-aware dates — and intersects it with any tool-supplied date bounds. `rag.py`, `hybrid.py`, and `safety.py` provide retrieval, ranking, and response-safety boundaries.
 
 ## Tool boundaries
 
