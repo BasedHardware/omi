@@ -131,27 +131,30 @@ means that a check could not prove what the deletion took, for example because t
 sorted yet and it can hold speech of another recording. None of these is released by waiting: ask the approver before
 you change the limit. No value of the limit releases `unknown`.
 
-Production sets `HELD_COPY_DELETIONS_SINCE=off`, so a deletion releases no copy, apart from the exceptions listed
-below. The start needs the approver's yes and a passed trial on a test account. It is its own pull request: replace `off` on the four Cloud Run services in
-`backend/deploy/runtime_env/prod.overlay.yaml` with a date after the end of the rollout of #30168.
-
-To stop the releases again, change the live value first, because a merge takes hours:
+`HELD_COPY_DELETIONS_SINCE=off` is the emergency stop. Change the live value first, because a merge takes hours:
 
 ```bash
 sync=(backend-sync --region us-central1 --project based-hardware)
-gcloud run services describe "${sync[@]}" --format='yaml(status.traffic)'   # note the revision to go back to
+gcloud run services describe "${sync[@]}" --format='yaml(status.traffic)'
+live=...   # the revision that has percent: 100 above, also the one to go back to
 gcloud run services update "${sync[@]}" --no-traffic --update-env-vars HELD_COPY_DELETIONS_SINCE=off
 new=$(gcloud run services describe "${sync[@]}" --format='value(status.latestCreatedRevisionName)')
-gcloud run revisions describe "$new" --region us-central1 --project based-hardware --format=yaml | grep -A1 HELD_COPY_DELETIONS_SINCE
+spec() { gcloud run revisions describe "$1" --region us-central1 --project based-hardware --format='yaml(spec)'; }
+diff <(spec "$live") <(spec "$new")   # only the value of HELD_COPY_DELETIONS_SINCE may differ
 gcloud run services update-traffic "${sync[@]}" --to-revisions "$new=100"
 gcloud run services describe "${sync[@]}" --format='yaml(status.traffic)'   # the new revision has percent: 100
 ```
 
-Then set `off` in the overlay too, or the next deploy brings the date back. An empty value or one that is not a time
-also stops the releases. Requests that already run keep the old value, so count on the stop only after 30 minutes.
+The new revision is made from the newest template of the service, not from the revision that serves. If a deploy is under
+way or was rolled back, `diff` shows more than this value. Then do not move the traffic, and ask the person who runs the
+deploy.
+
+Then set `off` in `backend/deploy/runtime_env/prod.overlay.yaml` too, or the next deploy brings the date back. An empty
+value or one that is not a time also stops the releases. Requests that already run keep the old value, so count on the
+stop only after 30 minutes.
 It does not hold a copy
 - that is already released (it goes, usually within two minutes);
-- of an upload that has finished, also when it finishes during the stop;
+- of an upload that has finished, also when it finishes during the stop, unless a deletion comes before the slow rotation;
 - of a Go upload whose parts are all published or silent (its deletion releases it at once);
 - of an upload that its owner cancelled.
 

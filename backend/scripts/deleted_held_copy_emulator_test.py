@@ -1424,6 +1424,66 @@ def stop_keeps_a_shared_copy(owner):
     owner.assert_erased(path)
 
 
+def stopped():
+    return patch.dict(os.environ, {HELD_COPIES_SINCE: 'off'})
+
+
+def upload_that_finishes_during_a_stop(owner):
+    """The words are there, so the slow rotation erases the copy. A deletion before it ties the copy to the limit."""
+    owner.conversation('kept')
+    owner.conversation('gone')
+    with stopped():
+        paths = {}
+        for name in ('kept', 'gone'):
+            owner.python_upload(f'bp_{name}', [name], projected=True)
+            paths[name] = owner.held(name, job=f'bp_{name}')
+        owner.delete('gone')
+        owner.sweep(slow_pass_arrived=True)
+        owner.assert_erased(paths['kept'])
+        owner.assert_kept(paths['gone'])
+        assert owner.kept_reason('gone') == 'before_cutoff', owner.kept_reason('gone')
+    owner.later()
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(paths['gone'])
+    with patch.dict(os.environ, {HELD_COPIES_SINCE: 'all'}):
+        owner.later()
+        owner.sweep(slow_pass_arrived=True)
+    owner.assert_erased(paths['gone'])
+
+
+def copy_released_before_a_stop(owner):
+    """A stop holds back releases. It does not take back one that is already written."""
+    owner.conversation('gone')
+    owner.python_upload('bp_one', ['gone'])
+    path = owner.held('h', job='bp_one')
+    owner.delete('gone')
+    owner.assert_kept(path)
+    with stopped():
+        owner.sweep()
+    owner.assert_erased(path)
+
+
+def go_copy_with_all_words_during_a_stop(owner):
+    """Every part has its words, so nobody needs the audio. The deletion erases it at once, without a date."""
+    with stopped():
+        path = projected_copy_of_a_deleted_conversation(owner)
+        owner.sweep()
+    owner.assert_erased(path)
+
+
+def go_copy_deleted_during_a_stop(owner):
+    """It waits, and goes by the date that is set later, if the deletion is not older."""
+    with stopped():
+        path = go_copy_without_words(owner, released=True)
+        owner.delete('gone')
+        owner.sweep(slow_pass_arrived=True)
+        owner.assert_kept(path)
+        assert owner.kept_reason() == 'before_cutoff', owner.kept_reason()
+    owner.later()
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_erased(path)
+
+
 def last_card_of_a_recording(owner):
     """The person deletes the only card of a recording whose upload still waits for its words.
 
@@ -2167,6 +2227,10 @@ CASES = (
     unit_dropped_before_the_purge,
     merge_source_that_can_hold_another_recording,
     stop_keeps_a_shared_copy,
+    upload_that_finishes_during_a_stop,
+    copy_released_before_a_stop,
+    go_copy_with_all_words_during_a_stop,
+    go_copy_deleted_during_a_stop,
     go_copy_whose_live_part_has_no_words,
     go_copies_that_no_delete_touched,
     source_that_a_merge_removed,

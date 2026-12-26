@@ -51,15 +51,13 @@ copy stays while the living conversation exists.
 
 Deleting the last card of a v3 recording purges the recording itself. `claim_audio_purge` owes the batch purge under
 the same conditions as before, mostly for a recording with an original on the phone, and that purge releases the copy.
-For any other recording this change starts no batch purge, because one unit can hold the speech of two recordings.
-Nothing changes there.
+Other recordings are not part of this change.
 
 Copies that no delete touched keep their place in the slow rotation. Every erase rechecks the legal hold and takes the
 background gate from [the earlier change](2026-12-24-background-erase-gate.md), so live audio stays open.
 
-`HELD_COPY_DELETIONS_SINCE` is the first deletion date that releases a copy. Production starts with `off`, until a
-separate pull request sets a date there; where no value is set it is 2026-12-30. The date must be later than the end of
-this rollout, because the checks need the fields that this version writes. The limit looks at
+`HELD_COPY_DELETIONS_SINCE` (default 2026-12-30) is the first deletion date that releases a copy. The date must be
+later than the end of this rollout, because the checks need the fields that this version writes. The limit looks at
 the conversations that the upload still names when its copy is released. A Go upload also has to name the
 conversations that asked (`released_by`). One case needs no date: every part of a Go upload is published or silent,
 and Go names the conversation of every part that it erased. The slow rotation erases such a copy anyway, and the
