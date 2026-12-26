@@ -2708,7 +2708,7 @@ void main() {
               headers: {
                 'content-type': 'application/json; charset=utf-8',
                 'x-omi-conversation-page-size': '50',
-                'x-omi-has-more': 'true',
+                'x-omi-has-more': '${cursor != 'legacy-100'}',
                 'x-omi-next-cursor': cursor,
                 'x-omi-home-page-mode': mode,
               });
@@ -2728,7 +2728,7 @@ void main() {
       position.jumpTo(position.maxScrollExtent - 900);
       await settleDetailTab(tester);
 
-      expect(cursors.take(4), [null, 'indexed-50', null, 'legacy-50']);
+      expect(cursors, [null, 'indexed-50', null, 'legacy-50']);
       expect(home.conversations.conversations.map((c) => c.id), contains('p99'));
       await _dispose(tester, home);
     });

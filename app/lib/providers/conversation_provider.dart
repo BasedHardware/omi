@@ -2000,8 +2000,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (wasLoadedFromServer && _conversationServerLoadedIds.remove(conversationId)) {
         if (_conversationServerOffset > 0) _conversationServerOffset--;
       }
-      if (_readingFirstPage) _scheduleFirstPageAgain();
-      final invalidatedRevision = _conversationFetchRevision++;
+      final invalidatedRevision = _dropListRead();
       if (_conversationLoadingRevision == invalidatedRevision) {
         setLoadingConversations(false);
       }
@@ -2671,8 +2670,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (!current() || _mergedAwayConversationIds.contains(target.id)) return;
       final cached = await _conversationCacheLoader();
       if (!current()) return;
-      if (_readingFirstPage) _scheduleFirstPageAgain();
-      _conversationFetchRevision++;
+      final invalidatedRevision = _dropListRead();
       _searchRequestGeneration++;
       _mergedAwayConversationIds.addAll(removed);
       mergingConversationIds.removeAll({...removed, mergedConversationId});
@@ -2700,8 +2698,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       conversations.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       isFetchingConversations = false;
       _isLoadingConversationSearch = false;
-      _isLoadingConversationList = false;
-      setLoadingConversations(false);
+      setLoadingConversations(_isLoadingConversationList && _conversationLoadingRevision != invalidatedRevision);
       if (hasActiveSearch) {
         _groupSearchConvosByDateWithoutNotify();
       } else {
