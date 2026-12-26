@@ -123,7 +123,7 @@ if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>
   echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
 fi
 [[ "$chart_default" != *GO_BATCH_SAVE_SESSION_AUDIO* ]] || { echo 'default intake pinned the audio save switch' >&2; exit 1; }
-[[ "$intake_render" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "pull"}'* ]] || { echo 'prod must leave audio saving to the trial' >&2; exit 1; }
+[[ "$intake_render" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] || { echo 'prod must keep audio saving off' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
   { echo 'audio save kill switch did not render' >&2; exit 1; }
 [[ "$intake_render" != *GO_BATCH_REPEAT_CHECK_ENABLED* ]] || { echo 'default intake pinned the repeat check switch' >&2; exit 1; }

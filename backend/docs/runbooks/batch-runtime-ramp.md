@@ -190,10 +190,18 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
 2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
    `intake.saveSessionAudio` at `off`. Nothing is claimed.
-3. Trial: install `workerd` with `intake.saveSessionAudio=pull`. Without a saver nothing is claimed, as with `off`. Then,
-   from the merged commit in `backend/charts/batch-pipeline-worker`, with `DIGEST` the digest the live
-   `prod-omi-batch-pipeline-worker` runs, apply only the saver. Don't run a Helm install: the live workers carry image and
-   depth changes made outside Helm.
+3. Trial: let the saver claim work by changing the running Deployment, not by an install. Without a saver nothing is
+   claimed, as with `off`. This rolls the pods: go on only when they are healthy.
+
+   ```bash
+   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=pull
+   kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
+   ```
+
+   Install no `workerd` while it is `pull`: the chart says `off`, and Helm refuses a release that differs from a value
+   `kubectl set` owns. Then, from the merged commit in `backend/charts/batch-pipeline-worker`, with `DIGEST` the digest the
+   live `prod-omi-batch-pipeline-worker` runs, apply only the saver. Don't run a Helm install here either: the live workers
+   carry image and depth changes made outside Helm.
 
    ```bash
    helm template prod-omi-batch-pipeline-worker . -n prod-omi-backend -s templates/audio-saver.yaml \
@@ -203,9 +211,19 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    ```
 
    The saver is a Job with one pod. It ends once it has spent $2, after four hours, or when its pod stops for any other
-   reason, and nothing starts it again. `create` refuses a second Job of that name. To end it, or once it has ended:
-   `kubectl -n prod-omi-backend delete -f saver.yaml`, then set `pull` back to `off`. The live worker must not have
-   changed: `kubectl -n prod-omi-backend get deploy prod-omi-batch-pipeline-worker -o jsonpath='{.spec.template}' | shasum -a 256`
+   reason, and nothing starts it again. `create` refuses a second Job of that name. To end it, or once it has ended, delete
+   it, set `off` again and read `off` back from the running pods:
+
+   ```bash
+   kubectl -n prod-omi-backend delete -f saver.yaml
+   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=off
+   kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
+   kubectl -n prod-omi-backend get pods -l app.kubernetes.io/instance=prod-omi-workerd \
+     -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[*].env[?(@.name=="GO_BATCH_SAVE_SESSION_AUDIO")].value}{"\n"}{end}'
+   ```
+
+   The live worker must not have changed:
+   `kubectl -n prod-omi-backend get deploy prod-omi-batch-pipeline-worker -o jsonpath='{.spec.template}' | shasum -a 256`
    gives the same hash before and after. Resuming a trial needs the Chief of Staff's go: delete the Job first,
    and lower `stopUsd` by what was spent. Report the measured price per piece next to the list price.
 4. Full run: clear `stopUsd`, which replaces the Job with the Deployment. Add replicas only if
@@ -220,7 +238,8 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 - `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in
   every mode. It measures the oldest outstanding session by its latest result (fallback last chunk). It fires while paused
   days are caught up.
-- If `omi-batch-gpu-fresh-wait-rising` fires, **scale the saver to 0 and set `intake.saveSessionAudio=off`**. That alert
+- If `omi-batch-gpu-fresh-wait-rising` fires, **scale the saver to 0 and set `intake.saveSessionAudio=off`**. In the trial, use the
+  commands that end step 3. That alert
   measures fresh first-lease p95 over 30 minutes above 102 seconds for 15 minutes. Check
   `omi_batch_pipeline_ready_age_seconds` separately for the oldest GPU-ready wait.
 
