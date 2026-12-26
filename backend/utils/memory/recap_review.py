@@ -10,11 +10,13 @@ import logging
 import os
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, wait
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, TypeGuard
 
 from fastapi import HTTPException
 from google.cloud.firestore_v1 import FieldFilter
+from prometheus_client import Counter
 
 from database import memories as memories_db
 from database._client import get_firestore_client
@@ -28,9 +30,14 @@ from models.product_memory import MemoryItem
 from utils.executors import db_executor
 from utils.memory.canonical_memory_adapter import memory_item_to_memorydb
 from utils.memory.memory_service import MemoryService
+from utils.metric_collectors import reuse_or_create
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
+
+_CARDS = reuse_or_create(
+    Counter, 'omi_recap_learning_cards_total', 'Recaps by learning-card presence before and after refresh', ['state']
+)
 
 MAX_SUCCESSOR_HOPS = 12
 MAX_RESPONSE_READ_SECONDS = 5
@@ -317,6 +324,19 @@ def refresh_recap_learning_refs(
     The kill switch is on by default. No collection-wide memory scan, write,
     materialization, or model call is made. Memoization lasts one response only.
     """
+    refreshed = _refresh_cards(uid, summaries, firestore_client)
+    with suppress(Exception):
+        before = sum(not row.memories_learned for row in summaries)
+        after = sum(not row.memories_learned for row in refreshed)
+        _CARDS.labels('already_empty').inc(before)
+        _CARDS.labels('became_empty').inc(after - before)
+        _CARDS.labels('retained').inc(len(refreshed) - after)
+    return refreshed
+
+
+def _refresh_cards(
+    uid: str, summaries: list[DailySummaryResponse], firestore_client: Any
+) -> list[DailySummaryResponse]:
     if not any(summary.memories_learned for summary in summaries):
         return summaries
     client = firestore_client if firestore_client is not None else get_firestore_client()
