@@ -41,7 +41,7 @@ west build -b omi/nrf5340/cpuapp ../omi --sysbuild -d build --pristine always \
 - **Dev / custom ZIP over BLE:** Omi app → **Settings → Developer Settings → Firmware → Flash Custom Firmware**
   ([`developer_firmware_flash_page.dart`](../../../app/lib/pages/settings/developer_firmware_flash_page.dart)), or nRF Connect for Mobile.
 - **Published OTA:** Omi app → **Product Update** (`/v2/firmware/latest`, `/stable`, `/version` in
-  [`backend/routers/firmware.py`](../../../backend/routers/firmware.py)).
+  [`backend-go/internal/api/updates/rules/firmware.go`](../../../backend-go/internal/api/updates/rules/firmware.go)).
 - **SWD / J-Link recovery:** Follow [`docs/cv1-bootloader.md`](../docs/cv1-bootloader.md). Never flash stock MCUboot.
 
 ### Version & Downgrade Rules (Iterating Over BLE Without SWD)
@@ -74,7 +74,7 @@ app-only `Omi_CV1_OTA_vX.Y.Z+<tag>.zip` + `omi-X.Y.Z+<tag>.signed.bin`:
    verifier ([`firmware_install_verification.dart`](../../../app/lib/utils/firmware_install_verification.dart),
    which checks `observed != fromVersion`) reports **Installed** instead of a
    false `notInstalled`. Both app ([`device.dart`](../../../app/lib/utils/device.dart))
-   and backend ([`backend/routers/firmware.py`](../../../backend/routers/firmware.py))
+   and backend ([`backend-go/internal/api/updates/rules/firmware.go`](../../../backend-go/internal/api/updates/rules/firmware.go))
    ignore `+build` for version ordering.
 3. **Never commit `+build` to `main`:** [`scripts/ci/cv1_release.py`](../scripts/ci/cv1_release.py)
    enforces plain `X.Y.Z` for QA and release builds.

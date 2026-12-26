@@ -324,10 +324,9 @@ class LiveChainSession:
                         translated = epoch.translate(seg_list)
                         if not translated:
                             return
-                        if epoch.replay_origin_sample is not None:
-                            epoch.stitch_replayed_timestamps(translated)
-                        elif gate is not None and not passthrough:
-                            gate.remap_segments(translated)
+                        epoch.place_visible_times(
+                            translated, gate.remap_segments if gate is not None and not passthrough else None
+                        )
                         translated.sort(key=lambda item: item['start'])
                         retained = []
                         for segment in translated:
@@ -1318,6 +1317,13 @@ class LiveLegSocket(STTSocket):
                 self.session.recovery_enabled and getattr(self.session.receiver, 'recovery', None) is not None,
                 lambda: self.session.parakeet_failback_due(self.service),
             )
+
+    def note_dropped(self, start_sample: int, samples: int, *, resent: bool = False) -> None:
+        """Audio the live tail discarded: later words, and later legs, start after it."""
+        if not resent:  # Resent audio was counted when the refused connection took it.
+            self.session.audio_seconds += samples / self.sample_rate
+        if self._send_tracker is not None:
+            self._send_tracker.note_dropped(start_sample, samples)
 
     async def complete_send(self) -> bool:
         if getattr(self.raw, 'idle_reopen_cost_reselect_pending', False) is True:
