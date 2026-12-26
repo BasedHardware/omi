@@ -101,6 +101,11 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
     if row.get('state') == 'awaiting_audio':
         # Settlement or the receipt lookup may have raced a user purge. Only erase this handoff.
         handle = row['batch_job_id']
+        if row.get('_requires_opt_out'):
+            from utils.sync.cap_hold_reservations import private_cloud_sync_explicitly_disabled
+
+            if not private_cloud_sync_explicitly_disabled(uid):
+                raise RuntimeError('owner policy changed')
         row = snapshot.reference.get(timeout=2, retry=None).to_dict() or {}
         if (
             row.get('state') != 'awaiting_audio'

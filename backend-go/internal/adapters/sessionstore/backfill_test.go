@@ -101,7 +101,7 @@ func TestBackfillRemainingAudioFollowsManifest(t *testing.T) {
 	s, q := testStore(t)
 	ctx := t.Context()
 	const uid = "owner"
-	_, err := s.pool.Exec(ctx, `
+	if _, err := s.pool.Exec(ctx, `
  INSERT INTO queue_tenants(uid) VALUES ('owner');
  INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
  VALUES ('owner','sid','cid',1,3,1,1);
@@ -109,11 +109,10 @@ func TestBackfillRemainingAudioFollowsManifest(t *testing.T) {
  VALUES ('owner',repeat('a',64),1,'handle',true,ARRAY['one','two']);
  INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,state,result,result_revision,upload_ids,audio_state)
  VALUES ('owner','sid','one',1,2,'complete','{}',1,ARRAY['handle'],'saved'),
-        ('owner','sid','two',2,3,'complete','{}',1,ARRAY['handle'],NULL);`)
-	if err != nil {
+        ('owner','sid','two',2,3,'complete','{}',1,ARRAY['handle'],NULL);`); err != nil {
 		t.Fatal(err)
 	}
-	err = q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+	tenantErr := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		check := func(want bool) {
 			t.Helper()
 			row, err := s.Backfill(ctx, sc.Admitting(), strings.Repeat("a", 64))
@@ -129,6 +128,12 @@ func TestBackfillRemainingAudioFollowsManifest(t *testing.T) {
 				return err
 			}
 			check(state == "saved")
+		}
+		for _, state := range []string{"complete", "silent"} {
+			if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state=$1,result=NULL,result_revision=NULL,audio_state=NULL WHERE uid='owner' AND chunk_key='two'`, state); err != nil {
+				return err
+			}
+			check(false)
 		}
 		// A user purge can commit before the remaining piece gets its save.
 		if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET audio_state=NULL WHERE uid='owner' AND chunk_key='one'`); err != nil {
@@ -151,7 +156,7 @@ func TestBackfillRemainingAudioFollowsManifest(t *testing.T) {
 		check(true)
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
+	if tenantErr != nil {
+		t.Fatal(tenantErr)
 	}
 }

@@ -93,14 +93,14 @@ async def test_new_handoffs_settle_before_a_large_audio_recheck_backlog(monkeypa
     def cursor(kind):
         doc = Mock()
         doc.get.return_value.to_dict.return_value = cursors.get(kind)
-        doc.set.side_effect = lambda value: cursors.update({kind: value})
+        doc.set.side_effect = lambda value, **kwargs: cursors.update({kind: value})
         return doc
 
     class Query:
         after = ''
 
         def where(self, *, filter):
-            self.states = filter.value
+            self.states = filter.value if filter.field_path == 'state' else []
             return self
 
         def order_by(self, key):
@@ -153,5 +153,42 @@ async def test_new_handoffs_settle_before_a_large_audio_recheck_backlog(monkeypa
     assert len(visits) == 55
     assert cursors['awaiting_audio']['after'].endswith('/a000004')
     await redrive.sweep()
-    assert len(settled) == 50 and len(visits) == 60
-    assert cursors['awaiting_audio']['after'].endswith('/a000009')
+    assert len(settled) == 50 and len(visits) == 105
+    assert cursors['awaiting_audio']['after'].endswith('/a000054')
+    rows.update({f'zz{i:02}': fresh for i in range(9)})
+    await redrive.sweep()
+    assert len(settled) == 59 and len(visits) == 155
+    assert cursors['awaiting_audio']['after'].endswith('/a000095')
+    # Time spent on a slow RPC must not move the cursor past the rest of its page.
+    clock = [0.0]
+    monkeypatch.setattr(redrive, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def slow(*args):
+        clock[0] += 31
+        return receipt(*args)
+
+    monkeypatch.setattr(recovery.go_backfill, 'terminal_hold', slow)
+    await redrive.sweep()
+    assert cursors['awaiting_audio']['after'].endswith('/a000096')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('policy,owner,expected', [(True, 'synthetic', 1), (False, 'synthetic', 0), (True, 'other', 0)])
+async def test_opt_out_targets_only_owner_after_fresh_check(monkeypatch, policy, owner, expected):
+    from unittest.mock import AsyncMock, Mock
+
+    row = SimpleNamespace(reference=SimpleNamespace(path=f'users/{owner}/stt_cap_holds/held'))
+    page = Mock(return_value=[row])
+    finish = AsyncMock(return_value=True)
+    monkeypatch.setattr(cap_hold_redrive.store, 'owner_audio_page', page)
+    monkeypatch.setattr(
+        cap_hold_redrive.cap_hold_reservations, 'private_cloud_sync_explicitly_disabled', lambda uid: policy
+    )
+    monkeypatch.setattr(cap_hold_redrive, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(cap_hold_redrive.cap_hold_recovery, 'finish_handoff', finish)
+    await cap_hold_redrive.recheck_opt_out('synthetic')
+    assert finish.await_count == expected
+    if policy:
+        page.assert_called_once_with('synthetic', None)
+    else:
+        page.assert_not_called()

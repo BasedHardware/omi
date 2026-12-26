@@ -1328,9 +1328,9 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     }
     count_requests = len(ENTRIES) - len(partition_counts_by_key) + sum(partition_counts_by_key.values())
     # The once-per-hour exact pass; the other five passes skip both hourly stocks' ranges.
-    assert count_requests == 81
+    assert count_requests == 82
     hourly_ranges = sum(partition_counts_by_key[key] for key in batch_census_export.HOURLY_COUNT_STOCKS)
-    assert count_requests - hourly_ranges == 65
+    assert count_requests - hourly_ranges == 66
 
     def stock_bound_seconds(entry):
         partition_count = partition_counts_by_key.get(entry.key)
@@ -1352,13 +1352,13 @@ def test_scheduler_declares_the_census_run_without_creating_it_in_code():
     schedule_bound = (
         worker_seconds / sweep.SNAPSHOT_CONCURRENCY + (1 - 1 / sweep.SNAPSHOT_CONCURRENCY) * max_stock_seconds
     )
-    assert worker_seconds == 6_850
+    assert worker_seconds == 6_970
     assert partitioned_stock_bound == 170
-    assert schedule_bound == pytest.approx(1_333.3333333333)
+    assert schedule_bound == pytest.approx(1_353.3333333333)
     assert sweep.SNAPSHOT_CONCURRENCY == 6
     assert sweep.CONCURRENCY == 4  # hourly age reads retain their existing worker limit
     assert schedule_bound < endpoint_timeout
-    assert endpoint_timeout - schedule_bound == pytest.approx(166.6666666667)
+    assert endpoint_timeout - schedule_bound == pytest.approx(146.6666666667)
     assert int(census['attempt_deadline'][:-1]) - endpoint_timeout == 300
     assert schedule_bound < int(census['attempt_deadline'][:-1])
 

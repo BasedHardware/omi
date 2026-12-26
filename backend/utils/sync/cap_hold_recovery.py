@@ -575,6 +575,8 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
             ):
                 return False
             current = {**current, 'state': 'awaiting_audio', 'go_usage_job': job_id}
+            if not saved:
+                current['_requires_opt_out'] = True
         else:
             if not await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id):
                 return False

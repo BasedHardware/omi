@@ -25,7 +25,7 @@ KINDS = {
 }
 # Hand-offs arrive at held-recovery volume (~6.6k/day measured 11-01); 5 per 2-minute sweep is 3.6k/day.
 HANDOFF_PAGE = 50
-AUDIO_RECHECK_PAGE = 5
+MIN_AUDIO_RECHECK_PAGE = 5
 
 
 def _snapshot_timeout(timeout: float | None) -> float:
@@ -61,6 +61,19 @@ def discover(kind: str, *, limit: int | None = None):
     # next rotation; it cannot pin discovery forever on a poison first page.
     cursor.set({'after': rows[-1].reference.path if len(rows) == size else None}, timeout=10)
     return rows
+
+
+def resume_audio_after(last):
+    cursor = get_firestore_client().collection('cap_hold_redrive').document('awaiting_audio')
+    cursor.set({'after': last.reference.path}, timeout=10)
+
+
+def owner_audio_page(uid, after):
+    query = get_firestore_client().collection('users').document(uid).collection('stt_cap_holds')
+    query = query.where(filter=firestore.FieldFilter('state', '==', 'awaiting_audio')).order_by('__name__')
+    if after is not None:
+        query = query.start_after(after)
+    return list(query.limit(HANDOFF_PAGE).stream(timeout=5, retry=None))
 
 
 def choices_cursor(firestore_client=None) -> str | None:

@@ -595,6 +595,15 @@ async def test_go_handoff_owner_policy_and_late_hold(monkeypatch, artifacts, aut
     assert not await recovery.finish_handoff('synthetic', snapshot, row)
     assert objects == paths
     del authority.rows[('legal_holds', 'synthetic')]
+    if policy is False:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                recovery.cap_hold_reservations,
+                'private_cloud_sync_explicitly_disabled',
+                Mock(side_effect=[True, False]),
+            )
+            assert not await recovery.finish_handoff('synthetic', snapshot, row)
+            assert objects == paths
     assert await recovery.finish_handoff('synthetic', snapshot, row)
     assert not objects
 
