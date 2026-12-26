@@ -3556,6 +3556,7 @@ _add(
             'donor_id': 'conv-2',
             'copies': {'frame-1': 'copy-1'},
             'bucket': 'bucket-1',
+            'donor_kept': False,
             'choose': lambda present, arriving: (present, arriving),
         },
         setup=_seed_screen_frame_merge,

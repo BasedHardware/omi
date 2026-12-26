@@ -96,7 +96,7 @@ func (d deletion) partition(rows []docstore.ScanRow) (removed, survivors []docst
 	for _, row := range rows {
 		if d.frame == "" || (d.frame == documentID(row) && storageBucket(row) == d.bucket) {
 			removed = append(removed, row)
-		} else if storageBucket(row) == d.bucket {
+		} else if shown(row, d.bucket) {
 			survivors = append(survivors, row)
 		}
 	}

@@ -203,9 +203,12 @@ func TestScreenshotSettingsAndSharedAudienceGateSigning(t *testing.T) {
 	r.seed(t, conv+"/screen_frames/frame-one", map[string]any{
 		"id": "frame-one", "role": "banner", "captured_at": r.store.Clock.Now(), "storage_bucket": testBucket,
 	})
+	// A Python merge had no place for this one: never shown, never ranked, gone with all the others.
+	r.seed(t, conv+"/screen_frames/left-out", map[string]any{"id": "left-out", "role": "strip", "caption": "left out",
+		"captured_at": r.store.Clock.Now(), "storage_bucket": testBucket, "banner_suitability": 0.9, "not_shown": true})
 	const shared = "/v1/conversations/note/shared/screenshots"
 	out := r.want(t, http.MethodGet, shared, "", "", http.StatusOK)
-	if !strings.Contains(string(out), "https://screenshots.invalid/") {
+	if !strings.Contains(string(out), "https://screenshots.invalid/") || strings.Contains(string(out), "left out") {
 		t.Fatalf("shared screenshot missing: %s", out)
 	}
 	r.want(t, http.MethodPatch, "/v1/screen-frame-egress/settings", testOwner,
@@ -217,6 +220,13 @@ func TestScreenshotSettingsAndSharedAudienceGateSigning(t *testing.T) {
 	r.want(t, http.MethodDelete, "/v1/conversations/note/screenshots/frame-one", testOwner, "", http.StatusOK)
 	if r.bench.Exists(t, conv+"/screen_frames/frame-one") {
 		t.Fatal("deleted frame remains in Firestore")
+	}
+	if row, err := r.bench.Raw.Doc(conv + "/screen_frames/left-out").Get(t.Context()); err != nil || row.Data()["role"] != "strip" {
+		t.Fatalf("a frame that is not shown was changed: %v", err)
+	}
+	r.want(t, http.MethodDelete, "/v1/conversations/note/screenshots", testOwner, "", http.StatusOK)
+	if r.bench.Exists(t, conv+"/screen_frames/left-out") {
+		t.Fatal("a frame that is not shown outlived the deletion of all frames")
 	}
 }
 

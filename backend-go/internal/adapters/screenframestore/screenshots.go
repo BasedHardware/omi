@@ -159,7 +159,7 @@ func shareable(row map[string]any, owner, id string) bool {
 func scanFrames[P any](scan func(P, docstore.GroupScan) ([]docstore.ScanRow, error), ref P) ([]docstore.ScanRow, error) {
 	rows, err := scan(ref, docstore.GroupScan{Collection: framesCollection, Limit: frameBound + 1,
 		Fields: []string{"id", "captured_at", "role", "rank", "caption", "labels", "source_badge", "width", "height",
-			"ground", "banner_suitability", "storage_bucket", "data_protection_level"}})
+			"ground", "banner_suitability", "storage_bucket", "data_protection_level", "not_shown"}})
 	if err == nil && len(rows) > frameBound {
 		return nil, screenframes.ErrConflict
 	}
@@ -170,10 +170,16 @@ func storageBucket(row docstore.ScanRow) string {
 	return cmp.Or(text(row.Fields, "storage_bucket"), legacyBucket)
 }
 
+// shown is false for a frame of another environment, and for one a Python merge had no place for in the note.
+// That one is deleted with the conversation but never read or ranked.
+func shown(row docstore.ScanRow, bucket string) bool {
+	return storageBucket(row) == bucket && !boolField(row.Fields, "not_shown", false)
+}
+
 func (s Store) decodeFrames(owner, bucket string, rows []docstore.ScanRow) []screenframes.Frame {
 	frames := make([]screenframes.Frame, 0, len(rows))
 	for _, row := range rows {
-		if storageBucket(row) != bucket || text(row.Fields, "id") != documentID(row) {
+		if !shown(row, bucket) || text(row.Fields, "id") != documentID(row) {
 			continue
 		}
 		if frame, ok := s.decodeFrame(owner, row.Fields); ok {

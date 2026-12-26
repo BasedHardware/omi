@@ -4,8 +4,9 @@ They move to the conversation that now holds its words, also when the account ha
 off: that only hides them. The bytes and docs are in place there before anything of the donor's goes, so an
 interrupted move loses nothing and running it again finishes it.
 
-A merge deletes no picture for the cap. The survivor keeps all of its own, the newest of the donor's fill the
-places that are free, and the rest stay where they are, doc and files.
+A merge deletes no picture for the cap. The survivor keeps all of its own, and the newest of the donor's fill the
+places that are free. The rest stay with a donor that is kept as a hidden row. A merge by hand deletes the donor's
+row, so there they move as well, marked ``not_shown``: nothing shows or counts them, and they go with the survivor.
 
 Every attempt copies to names of its own and records them for cleanup first; the commit that names a copy
 takes it off that list. So no worker can delete a file another one needs, and no copy is ever unrecorded.
@@ -45,7 +46,7 @@ from models.screen_frame import ScreenFrameEgressPurpose
 from utils.observability.fallback import record_fallback
 from utils.screen_frames import store as screen_frame_store
 from utils.screen_frames.enforcement import _apply_cap_and_roles  # type: ignore[reportPrivateUsage]
-from utils.screen_frames.environment import own_frames
+from utils.screen_frames.environment import frame_storage_bucket
 from utils.screen_frames.policy import SCREEN_FRAME_PURPOSES
 
 logger = logging.getLogger(__name__)
@@ -79,12 +80,12 @@ def settle_merged_screen_frames(
     """Move the donor's pictures to the living conversation that now holds its words.
 
     A picture leaves the donor only once it is at a living conversation, or when the owner's deletion record
-    exists. One the living conversation has no place for stays with the donor and is settled. For any other this
-    raises, and the donor and its pictures stay for the retry.
+    exists. Otherwise this raises, and the donor and its pictures stay for the retry.
 
     ``donor_kept``: the donor stays as a hidden redirect that is purged with its survivor, so its pictures can
-    stay with it. What will not pass (a legal hold, a host that may not write the bucket) is counted and never
-    fails the merge. What will pass raises ``ScreenFrameMovePending``: a bridge goes on and leaves this donor owed.
+    stay with it. Those that do not fit and those in another environment's bucket do. What will not pass (a legal
+    hold, a host that may not write the bucket) is counted and never fails the merge. What will pass raises
+    ``ScreenFrameMovePending``: a bridge goes on and leaves this donor owed.
     """
     try:
         _settle(uid, donor_id, survivor_id, donor_kept)
@@ -109,31 +110,36 @@ def _settle(uid: str, donor_id: str, survivor_id: Optional[str], donor_kept: boo
     # meanwhile, or when a picture reached the donor meanwhile.
     for _ in range(_MAX_ROUNDS):
         frames = screen_frames_db.get_conversation_screen_frames(uid, donor_id)
+        if donor_kept:
+            frames = [frame for frame in frames if not _stays_with_a_kept_donor(frame)]
         if not frames:
             return
         living_id, deleted_by_owner = _living_end(uid, survivor_id or donor_id)
         deleted_by_owner = deleted_by_owner or _deleted_by_owner(uid, donor_id)
-        if not deleted_by_owner:
-            frames = [frame for frame in frames if not screen_frames_db.left_with_donor(frame)]
-            if not frames:
-                return
         assert_account_deletion_permitted(uid)
         if donor_kept and (deleted_by_owner or living_id in (None, donor_id)):
             return
         if not deleted_by_owner:
             if living_id in (None, donor_id):
                 raise RuntimeError('no living conversation holds the merged words, so the pictures stay')
-            if not _move(uid, donor_id, str(living_id), frames):
+            if not _move(uid, donor_id, str(living_id), frames, donor_kept):
                 continue
         if donor_kept:
             # A bridge runs beside live capture and must not take the exclusive gate, so it checks the hold again.
             assert_account_deletion_permitted(uid)
         with nullcontext() if donor_kept else destructive_operation_gate(uid):
             decided = _assert_moved_files_exist(uid, donor_id)
-            stay = set() if deleted_by_owner else {f['id'] for f in decided if screen_frames_db.left_with_donor(f)}
+            stay = {frame['id'] for frame in decided if donor_kept and _stays_with_a_kept_donor(frame)}
             settled = {frame['id'] for frame in frames} - stay
             screen_frame_store.delete_conversation_screen_frames(uid, donor_id, defer_refused=True, only=settled)
     raise ScreenFrameMovePending('the merged conversations keep changing')
+
+
+def _stays_with_a_kept_donor(frame: Dict[str, Any]) -> bool:
+    if screen_frames_db.left_with_donor(frame) or not screen_frames_db.is_shown(frame):
+        return True
+    bucket = storage.configured_screen_frames_bucket()
+    return bool(bucket) and frame_storage_bucket(frame) != bucket
 
 
 def _deleted_by_owner(uid: str, conversation_id: str) -> bool:
@@ -164,14 +170,14 @@ def _living_end(uid: str, conversation_id: str) -> Tuple[Optional[str], bool]:
     return merge_end(conversation_id, read(conversation_id), read), deleted_by_owner
 
 
-def _move(uid: str, donor_id: str, survivor_id: str, frames: List[Dict[str, Any]]) -> bool:
+def _move(uid: str, donor_id: str, survivor_id: str, frames: List[Dict[str, Any]], donor_kept: bool) -> bool:
     """Whether every one of ``frames`` is settled: at the survivor, or marked to stay with the donor. False: either
     conversation changed meanwhile and nothing moved."""
     bucket = storage.configured_screen_frames_bucket()
     if not bucket:
         raise RuntimeError('this host has no screen-frame bucket, so it cannot move merged pictures')
-    # Another environment's frames never move; the delete that follows records their cleanup.
-    arriving = [frame['id'] for frame in own_frames(frames, bucket) if not frame.get('moved_to')]
+    # Another environment's frames never move. The delete of a donor whose row goes records their cleanup.
+    arriving = [f['id'] for f in frames if frame_storage_bucket(f) == bucket and not f.get('moved_as')]
     if not arriving:
         return True
     attempt = {frame_id: str(uuid4()) for frame_id in arriving}
@@ -182,6 +188,7 @@ def _move(uid: str, donor_id: str, survivor_id: str, frames: List[Dict[str, Any]
         donor_id=donor_id,
         copies={fid: cid for fid, cid in attempt.items() if _copy_files(uid, donor_id, survivor_id, fid, cid)},
         bucket=bucket,
+        donor_kept=donor_kept,
         choose=_fill_free_places,
     )
     # Still on the list: the copies the commit did not take.

@@ -150,8 +150,14 @@ def store_conversation_screen_frames(
 
 
 def left_with_donor(frame: Mapping[str, Any]) -> bool:
-    """A merge had no free place for this picture, so it stays with the conversation it is in."""
+    """A merge had no free place for this picture, so it stays with the hidden conversation it is in."""
     return bool(frame.get('moved_to')) and not frame.get('moved_as')
+
+
+def is_shown(frame: Mapping[str, Any]) -> bool:
+    """False for a picture a merge by hand had no free place for. It is part of the conversation, so whatever
+    deletes the conversation or all its pictures deletes it, but nothing shows it and it takes no place."""
+    return not frame.get('not_shown')
 
 
 def move_conversation_screen_frames(
@@ -161,6 +167,7 @@ def move_conversation_screen_frames(
     donor_id: str,
     copies: Mapping[str, str],
     bucket: str,
+    donor_kept: bool,
     choose: Callable[[List[Dict[str, Any]], List[Dict[str, Any]]], Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]],
 ) -> bool:
     """Commit a merge's frame move. ``copies``: the donor's frame ids and the new ids their files are copied to.
@@ -168,8 +175,9 @@ def move_conversation_screen_frames(
     ``choose(present, arriving)`` returns the survivor's new set, which keeps all of ``present``, and the arriving
     frames that are left out of it. Both sides are read in the same transaction as the writes, so two donors at
     once keep the cap, two workers on one donor move a frame once, and a frame its owner deleted meanwhile does
-    not come back. Every decided frame is marked ``moved_to`` on the donor. ``moved_as`` is None for one left out:
-    it stays there (``left_with_donor``), and no retry puts it where the owner has since removed another.
+    not come back. Every decided frame is marked on the donor, so no retry puts one that was left out where the
+    owner has since removed another. ``donor_kept``: a frame left out stays with the donor (``left_with_donor``).
+    Otherwise the donor's row goes next, so it moves too, ``not_shown``, as does one an earlier merge left out.
     A copy leaves the cleanup list in the commit that names it; one whose record ran out fails the move, because
     a drain may be deleting it.
     False, writing nothing, when either conversation is gone, was deleted, or has itself been merged away: the
@@ -193,32 +201,42 @@ def move_conversation_screen_frames(
                 return False
         _assert_hold_inactive(db.collection(LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=transaction))
         arriving: Dict[str, Dict[str, Any]] = {}
+        left_out_before: List[Dict[str, Any]] = []
         for frame_id, copy_id in copies.items():
             # Raw rows: an encrypted caption is keyed by the owner, so it moves as it is.
             row = donor_frames.document(frame_id).get(transaction=transaction).to_dict()
-            if not row or row.get('moved_to'):
+            if not row or row.get('moved_as') or (donor_kept and row.get('moved_to')):
                 continue
             record = _cleanup_ref(bucket, copy_id).get(transaction=transaction).to_dict()
             if not record or record['created_at'] + _COPY_COMMIT_WITHIN < datetime.now(timezone.utc):
                 raise ScreenFrameMovePending('the copied screen frames waited too long to be committed')
-            arriving[copy_id] = {**row, 'id': copy_id}
+            frame = {**{name: row[name] for name in row if name not in ('moved_to', 'moved_as')}, 'id': copy_id}
+            if left_with_donor(row) or not is_shown(row):
+                left_out_before.append(frame)
+            else:
+                arriving[copy_id] = frame
         present = own_frames(get_conversation_screen_frames(uid, survivor_id, transaction=transaction), bucket)
         kept, left_out = choose(present, list(arriving.values()))
         donor_id_of = {copy_id: frame_id for frame_id, copy_id in copies.items()}
-        for frame in left_out:
-            transaction.update(
-                donor_frames.document(donor_id_of[frame['id']]), {'moved_to': survivor_id, 'moved_as': None}
-            )
-        if not any(frame['id'] in arriving for frame in kept):
-            return True
-        for frame in kept:
-            if frame['id'] in arriving:
-                transaction.set(survivor_frames.document(frame['id']), frame)
+        moving = [frame for frame in kept if frame['id'] in arriving]
+        left_out = [*left_out, *left_out_before]
+        if donor_kept:
+            for frame in left_out:
                 transaction.update(
-                    donor_frames.document(donor_id_of[frame['id']]), {'moved_to': survivor_id, 'moved_as': frame['id']}
+                    donor_frames.document(donor_id_of[frame['id']]), {'moved_to': survivor_id, 'moved_as': None}
                 )
-                transaction.delete(_cleanup_ref(bucket, frame['id']))
-            else:
+        else:
+            moving += [{**frame, 'not_shown': True, 'role': 'strip'} for frame in left_out]
+        if not moving:
+            return True
+        for frame in moving:
+            transaction.set(survivor_frames.document(frame['id']), frame)
+            transaction.update(
+                donor_frames.document(donor_id_of[frame['id']]), {'moved_to': survivor_id, 'moved_as': frame['id']}
+            )
+            transaction.delete(_cleanup_ref(bucket, frame['id']))
+        for frame in kept:
+            if frame['id'] not in arriving:
                 transaction.update(
                     survivor_frames.document(frame['id']), {'role': frame['role'], 'rank': frame['rank']}
                 )
@@ -334,7 +352,7 @@ SCREEN_FRAMES_FOREIGN_BUCKET_DROPPED_TOTAL = Counter(
 
 
 def own_frames(frames: Iterable[Dict[str, Any]], bucket: Optional[str]) -> List[Dict[str, Any]]:
-    """Frames whose recorded bucket is ``bucket``; none when no bucket is configured.
+    """The shown frames whose recorded bucket is ``bucket``; none when no bucket is configured.
 
     Every skipped frame is counted and logged (bucket names only, no frame
     content), so a reader that silently loses frames to another bucket shows up.
@@ -344,7 +362,7 @@ def own_frames(frames: Iterable[Dict[str, Any]], bucket: Optional[str]) -> List[
     kept: List[Dict[str, Any]] = []
     dropped: Dict[str, int] = {}
     unstamped = 0
-    for frame in frames:
+    for frame in filter(is_shown, frames):
         frame_bucket = frame_storage_bucket(frame)
         if frame_bucket == bucket:
             kept.append(frame)
