@@ -65,7 +65,11 @@ class _CollectionRef:
     def order_by(self, _field_path: str, *_args, **_kwargs):
         return self
 
-    def stream(self):
+    def select(self, fields):
+        assert fields == []
+        return self
+
+    def stream(self, **kwargs):
         prefix = f"{self.path}/"
         depth = self.path.count("/")
         emitted = 0
@@ -208,6 +212,16 @@ def test_get_knowledge_graph_merges_current_assertion_and_replaces_its_stale_leg
     assert edge["label"] == "resides_in"
     assert edge["memory_ids"] == ["mem-canonical", "mem-legacy"]
     assert edge["id"].startswith("edge_")
+
+
+def test_no_markers_adds_one_probe_and_no_citation_lookups():
+    db = _FakeDb(_legacy_graph_docs())
+    original = kg_db.get_knowledge_graph(UID, db_client=db)
+    db.limit_calls.clear()
+    assert kg_db.get_knowledge_graph(UID, db_client=db, check_sources=True) == original
+    probes = [(path, n) for path, n in db.limit_calls if path.endswith("/deleted_conversations")]
+    assert probes == [(f"users/{UID}/deleted_conversations", 1)]
+    assert db.get_all_batch_sizes == []
 
 
 def test_mixed_node_gets_its_name_from_an_active_assertion_with_the_same_identity(monkeypatch):

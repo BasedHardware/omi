@@ -14,7 +14,8 @@ from ._client import db, run_transactional
 from .conversation_effect_fence import ConversationEffectFenced
 from .conversation_effect_fence import require_active_account  # type: ignore[reportUnknownVariableType]
 from .conversation_markers import ConversationMarkersUnavailable
-from .conversation_sources import HISTORICAL_SOURCE_FIELDS, historical_memory_sources, visible_records
+from .conversation_sources import HISTORICAL_SOURCE_FIELDS, historical_memory_sources
+from .graph_sources import GraphSources
 from . import memories as memories_db
 from .read_boundary import parse_snapshot_or_none
 from config.firestore_quick_reads import kg_citation_index_enabled, indexed_string_value_safe
@@ -491,7 +492,7 @@ def _load_active_memory_graph_assertions(
     *,
     db_client: Any = None,
     scan_limit: int,
-    check_sources: bool = False,
+    checks: Optional[GraphSources] = None,
 ) -> Tuple[List[MemoryGraphAssertion], bool]:
     """Load fenced assertions with a required bounded Firestore scan."""
     client = _firestore_client(db_client)
@@ -525,8 +526,8 @@ def _load_active_memory_graph_assertions(
         return [], truncated
 
     items_by_id = _load_memory_items_by_ids(uid, sorted(candidates), db_client=client)
-    if check_sources:
-        visible = visible_records(uid, list(items_by_id.values()), client=client)
+    if checks is not None:
+        visible = checks.visible(list(items_by_id.values()))
         items_by_id = {item['memory_id']: item for item in visible}
 
     return (
@@ -559,7 +560,7 @@ def _legacy_citation_fences(
     legacy_nodes: Iterable[Dict[str, Any]],
     legacy_edges: Iterable[Dict[str, Any]],
     db_client: Any,
-    check_sources: bool,
+    checks: Optional[GraphSources],
 ) -> Tuple[set[str], set[str], bool]:
     """Return canonical citations to replace, records to hide by citation, and truncation.
 
@@ -582,7 +583,7 @@ def _legacy_citation_fences(
     user_ref = db_client.collection(users_collection).document(uid)
     control_snapshot = user_ref.collection('memory_state').document('apply_control').get()
     controlled = getattr(control_snapshot, 'exists', False)
-    if not controlled and not check_sources:
+    if not controlled and checks is None:
         return set(), set(), False
 
     bounded_ids = cited_ids[:MAX_KNOWLEDGE_GRAPH_CITATION_FENCES]
@@ -594,13 +595,13 @@ def _legacy_citation_fences(
 
     def read_all(refs: List[Any], **kwargs: Any) -> Dict[str, Any]:
         docs = {doc.id: doc for doc in db_client.get_all(refs, **kwargs)}
-        if check_sources and set(docs) != {ref.id for ref in refs}:
+        if checks is not None and set(docs) != {ref.id for ref in refs}:
             raise ConversationMarkersUnavailable('Incomplete graph source read')
         return {mid: doc for mid, doc in docs.items() if doc.exists}
 
     canonical = read_all(item_refs)
     authoritative = unchecked.union(canonical) if controlled else set()
-    if not check_sources:
+    if checks is None:
         return authoritative, set(), bool(unchecked)
 
     sources = {}
@@ -624,7 +625,7 @@ def _legacy_citation_fences(
             if row and row.get('user_review') is not False and row.get('invalid_at') is None:
                 sources[mid] = historical_memory_sources(mid, row)
     rows = [{**row, 'id': mid} for mid, row in sources.items()]
-    visible = {row['id'] for row in visible_records(uid, rows, client=db_client)}
+    visible = {row['id'] for row in checks.visible(rows)}
     return authoritative, set(cited_ids) - visible, bool(unchecked)
 
 
@@ -831,8 +832,7 @@ def merge_knowledge_graph_records(
 
 
 def _display_records(
-    uid: str,
-    client: Any,
+    checks: GraphSources,
     nodes: List[Dict[str, Any]],
     edges: List[Dict[str, Any]],
     hidden: set[str],
@@ -842,7 +842,7 @@ def _display_records(
     kept_nodes: List[Dict[str, Any]] = []
     kept_edges: List[Dict[str, Any]] = []
     unnamed: List[Dict[str, Any]] = []
-    direct = {id(row) for row in visible_records(uid, nodes + edges, client=client)}
+    direct = {id(row) for row in checks.visible(nodes + edges)}
     for page, kept in ((nodes, kept_nodes), (edges, kept_edges)):
         for row in page:
             citations = _string_values(row.get('memory_ids'))
@@ -882,11 +882,15 @@ def get_knowledge_graph(uid: str, *, db_client: Any = None, check_sources: bool 
     # Fetch one extra row past the cap to detect truncation without a count() round-trip.
     legacy_nodes = get_knowledge_nodes(uid, db_client=client, limit=MAX_KNOWLEDGE_GRAPH_NODES + 1)
     legacy_edges = get_knowledge_edges(uid, db_client=client, limit=MAX_KNOWLEDGE_GRAPH_EDGES + 1)
+    checks = GraphSources(uid, client) if check_sources else None
+    if checks is not None and not checks.present():
+        # An empty marker collection needs no additional legacy citation lookups.
+        checks = None
     assertions, assertions_truncated = _load_active_memory_graph_assertions(
         uid,
         db_client=client,
         scan_limit=MAX_KNOWLEDGE_GRAPH_ASSERTIONS,
-        check_sources=check_sources,
+        checks=checks,
     )
     legacy_node_page = legacy_nodes[:MAX_KNOWLEDGE_GRAPH_NODES]
     legacy_edge_page = legacy_edges[:MAX_KNOWLEDGE_GRAPH_EDGES]
@@ -895,12 +899,12 @@ def get_knowledge_graph(uid: str, *, db_client: Any = None, check_sources: bool 
         legacy_nodes=legacy_node_page,
         legacy_edges=legacy_edge_page,
         db_client=client,
-        check_sources=check_sources,
+        checks=checks,
     )
     unnamed_edges: List[Dict[str, Any]] = []
-    if check_sources:
+    if checks is not None:
         legacy_node_page, legacy_edge_page, unnamed_edges = _display_records(
-            uid, client, legacy_node_page, legacy_edge_page, hidden, authoritative_citation_ids
+            checks, legacy_node_page, legacy_edge_page, hidden, authoritative_citation_ids
         )
     merged = merge_knowledge_graph_records(
         {

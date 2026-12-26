@@ -106,7 +106,10 @@ class _UserRef:
 
     def collection(self, name: str):
         if name == "deleted_conversations":
-            return SimpleNamespace(document=lambda cid: _DocumentRef(cid, collection=name))
+            return SimpleNamespace(
+                document=lambda cid: _DocumentRef(cid, collection=name),
+                select=lambda _: SimpleNamespace(limit=lambda n: SimpleNamespace(stream=lambda **kw: iter([object()]))),
+            )
         if name == "memory_graph_assertions":
             return _AssertionCollection()
         if name == "memory_items":
