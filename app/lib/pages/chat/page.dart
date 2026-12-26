@@ -11,12 +11,14 @@ import 'dart:async';
 
 import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'package:collection/collection.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:pull_down_button/pull_down_button.dart';
 import 'package:uuid/uuid.dart';
@@ -759,8 +761,15 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     );
   }
 
-  Future<void> _attach(void Function(MessageProvider messages) pick) async {
-    if (!mounted || !await ValueMomentPaywall.proMoment(context, ProMoment.chatAttachment)) return;
+  /// [needs] is the iOS permission [pick] asks for; the photo and file pickers and Android need none.
+  Future<void> _attach(void Function(MessageProvider messages) pick, {Permission? needs}) async {
+    if (!mounted) return;
+    // Refused by the phone: [pick] only says so.
+    final refused = needs != null &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        ValueMomentPaywall.mayReachPro(context, ProMoment.chatAttachment) &&
+        await ValueMomentPaywall.refused(needs);
+    if (!mounted || !refused && !await ValueMomentPaywall.proMoment(context, ProMoment.chatAttachment)) return;
     if (mounted) pick(context.read<MessageProvider>());
   }
 
@@ -772,7 +781,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           iconWidget: const FaIcon(FontAwesomeIcons.camera, size: 16),
           onTap: () {
             OmiHaptics.selection();
-            unawaited(_attach((messages) => messages.captureImage()));
+            unawaited(_attach((messages) => messages.captureImage(), needs: Permission.camera));
           },
         ),
         PullDownMenuItem(

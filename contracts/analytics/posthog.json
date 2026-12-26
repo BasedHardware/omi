@@ -699,12 +699,13 @@
    "purpose": "product"
   },
   "$experiment_exposure": {
-   "est_events_per_day": 1458,
+   "est_events_per_day": 2158,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/home-discovery-wear.hogql",
-    "contracts/analytics/consumers/home-quiet-owner-wear.hogql"
+    "contracts/analytics/consumers/home-quiet-owner-wear.hogql",
+    "contracts/analytics/consumers/pro-moments.hogql"
    ],
    "waiver": {
     "by": "David Zhang",

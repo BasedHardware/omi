@@ -4,14 +4,17 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
+from google.api_core.exceptions import Aborted, ServiceUnavailable
 
 from database import conversations as db, recording_speakers as decisions_db
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from models.recording_speakers import RecordingSelection, RecordingSpeakerRequest, RecordingTappedLine, RecordingVoice
 from routers.recording_speakers import edit
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
 from tests.unit.test_manual_speaker_assignments import world
 from utils import recording_speakers as service
 from utils.manual_speaker_assignments import apply_manual_assignments
+from utils.other.account_gate_app import register_account_gate_handlers
 
 
 def decode(store, cid):
@@ -268,6 +271,63 @@ def test_every_rename_route_needs_an_existing_conversation(recording, route, sto
     assert recording.rows == before
 
 
+def marker_reads_fail(monkeypatch, *, allowed=0, error=ServiceUnavailable('down')):
+    """Marker reads inside a transaction fail after ``allowed`` of them. Returns what they asked for."""
+    asked, read = [], StrictFirestoreDocument.get
+
+    def get(self, *args, **kwargs):
+        if 'deleted_conversations' in self.path and kwargs.get('transaction') is not None:
+            asked.append(self.id)
+            if len(asked) > allowed:
+                raise error
+        return read(self, *args, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
+    return asked
+
+
+@pytest.mark.parametrize('route', list(RENAMES))
+def test_every_rename_route_can_be_sent_again_when_nobody_knows(recording, monkeypatch, route):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import conversations as conversation_routes, speaker_labels
+
+    app = FastAPI()
+    register_account_gate_handlers(app)
+    for module in (conversation_routes, speaker_labels):
+        app.include_router(module.router)
+        app.dependency_overrides[module.auth.get_current_user_uid] = lambda: 'u'
+    before = deepcopy(recording.rows)
+    asked = marker_reads_fail(monkeypatch)
+    method, url, body = RENAMES[route]
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.request(method, url, json=body)
+    assert (response.status_code, response.headers['retry-after']) == (503, '2')
+    assert response.json() == {'detail': 'Conversation temporarily unavailable'}
+    assert asked == ['c1']
+    assert recording.rows == before
+
+
+def test_a_contended_marker_read_stays_a_contended_transaction(recording, monkeypatch):
+    marker_reads_fail(monkeypatch, error=Aborted('contention'))
+    with pytest.raises(Aborted):
+        db.assign_conversation_speaker('u', 'c1', person_id='new', segment_ids=['c1-s'], firestore_client=recording)
+
+
+@pytest.mark.parametrize('allowed', [0, 1])
+def test_a_recording_rename_says_what_it_wrote_before_a_failed_check(recording, monkeypatch, allowed):
+    before = deepcopy(recording.rows)
+    asked = marker_reads_fail(monkeypatch, allowed=allowed)
+    with speakers_client() as client:
+        rename = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
+    if not allowed:
+        assert rename.status_code == 503
+        assert recording.rows == before and asked == ['c1']
+        return
+    assert rename.status_code == 200 and asked == ['c1', 'c0', 'c2']
+    assert [row.get('error') for row in rename.json()['conversations']] == [None, 'save_failed', 'save_failed']
+
+
 def test_a_neighbour_that_goes_away_during_the_rename_is_not_edited(recording, monkeypatch):
     commit = service.commit_manual_assignment
 
@@ -321,10 +381,62 @@ def test_a_failed_neighbour_check_keeps_the_open_conversation(recording, monkeyp
         return check(uid, ['c1'])
 
     monkeypatch.setattr(service, 'deleted_ids', only_the_open_one)
+    before = deepcopy(recording.rows)
     with speakers_client() as client:
         view = client.get('/v1/conversations/c1/recording-speakers')
+        rename = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
     assert shown_text(view) == {'c1': ['Synthetic speech', 'Synthetic speech']}
     assert view.json()['coverage'] == 'partial'
+    # A rename that skipped the others would look complete.
+    assert rename.status_code == 503
+    assert recording.rows == before
+
+
+@pytest.mark.parametrize('selected', ['c1', 'c2'])
+def test_a_rename_never_calls_an_unchecked_neighbour_stale(recording, monkeypatch, selected):
+    check = service.deleted_ids
+
+    def one_at_a_time(uid, ids):
+        if len(list(ids)) > 1:
+            raise ConversationMarkersUnavailable('Conversation visibility unavailable')
+        return check(uid, ids)
+
+    monkeypatch.setattr(service, 'deleted_ids', one_at_a_time)
+    body = request(selections=[RecordingSelection(conversation_id=selected, segment_ids=[f'{selected}-s'])])
+    with speakers_client() as client:
+        rename = client.patch('/v1/conversations/c1/recording-speakers', json=body.model_dump())
+    assert rename.status_code == 503
+
+
+@pytest.mark.parametrize('gone', ['marker', 'limit'])
+def test_the_open_conversation_can_go_away_while_the_others_are_read(recording, monkeypatch, gone):
+    read = service.conversations_db.get_conversation
+
+    def goes_away(uid, cid):
+        if cid == 'c2':
+            recording.rows[('users', 'u', 'deleted_conversations', 'c1')] = {'id': 'c1'}
+        row = read(uid, cid)
+        if cid == 'c2' and gone == 'limit':
+            row['transcript_segments'] = row['transcript_segments'] * 100_000
+        return row
+
+    monkeypatch.setattr(service.conversations_db, 'get_conversation', goes_away)
+    with speakers_client() as client:
+        view = client.get('/v1/conversations/c1/recording-speakers')
+    assert (view.status_code, view.json()) == (404, {'detail': 'Conversation not found'})
+
+
+@pytest.mark.parametrize('v3', [False, True])
+@pytest.mark.parametrize('field', ['discarded', 'relevance_decision'])
+def test_a_discarded_open_conversation_is_not_found(recording, field, v3):
+    value = True if field == 'discarded' else {'verdict': 'discard'}
+    recording.rows[('users', 'u', 'conversations', 'c1')].update({field: value, 'v3_derived': v3})
+    before = deepcopy(recording.rows)
+    with speakers_client() as client:
+        view = client.get('/v1/conversations/c1/recording-speakers')
+        rename = client.patch('/v1/conversations/c1/recording-speakers', json=request().model_dump())
+    assert (view.status_code, rename.status_code) == (404, 404)
+    assert recording.rows == before
 
 
 def test_a_failed_check_of_the_open_conversation_can_be_retried(recording, monkeypatch):

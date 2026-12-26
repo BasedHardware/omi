@@ -5139,6 +5139,9 @@ environments:
             ASANA_CLIENT_SECRET:
               secret: ASANA_CLIENT_SECRET
               version: latest
+            POSTHOG_PERSON_ERASE_API_KEY:
+              secret: POSTHOG_PERSON_ERASE_API_KEY
+              version: '1'
             RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
               secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
               version: '2'
@@ -7116,16 +7119,16 @@ environments:
               value: enabled
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_STATE:
-              value: closed
+              value: open
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
-              value: '25000'
+              value: '1000'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
               value: '0'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_MODE:
-              value: all
+              value: allowlist_only
               category: config
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'

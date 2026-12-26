@@ -229,8 +229,8 @@ def test_replay_reports_read_costs_on_success_and_each_deadline_phase(multi_unit
         apply = lambda *a, **kw: clock.__setitem__(0, clock[0] + 100)
         outcome = lab.reproduce(UID, multi_unit.lane.conversation, {}, load_prints=lambda *a, **kw: {}, apply=apply)
         assert batch.HttpDiarizer is diarize
-        # Two initial references, two decode/read phases, two revalidation reads.
-        assert outcome['read_wall_seconds'] == 2 * 2 + 2 * (3 + 5) + 2 * 2
+        # Two initial references, two decode/read phases, two revalidation reads on each side of the diarizer.
+        assert outcome['read_wall_seconds'] == 2 * 2 + 2 * (3 + 5) + 2 * 2 * 2
         assert (outcome['read_bytes'], outcome['read_reserved_bytes'], outcome['read_objects']) == (2200, 2200, 4)
     else:
         outcome = replay(multi_unit)

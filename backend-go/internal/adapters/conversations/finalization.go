@@ -45,7 +45,7 @@ func finalizationFields(row map[string]any, patch Finalization) (map[string]any,
 		fields["structured.overview"] = effectiveOverview(row, *patch.Overview)
 	}
 	structured := field[map[string]any](row, "structured")
-	stageNotesFields(fields, patch, structured)
+	stageNotesFields(fields, sectionsFor(row, patch), structured)
 	if !refused {
 		stageServingSyncFields(fields, row, structured, patch)
 		if source := patch.SyncSourceProjection; source != nil {
