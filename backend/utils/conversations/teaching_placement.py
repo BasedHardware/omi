@@ -42,7 +42,7 @@ from utils.observability.fallback import record_fallback
 from utils.other.audio_chunks import AudioChunkReadSession
 from utils.speaker_audio import legacy_speaker_clip_pcm
 from utils.speaker_tag_prompts.clips import pcm_to_wav, trim_pcm16
-from utils.stt import server_text
+from utils.stt import server_text_send
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +187,7 @@ async def recover_teaching_clip(
         stt_deadline = time.monotonic() + 30.0
         try:
             OMI_SPEAKER_PLACEMENT_SEARCH_AUDIO_SECONDS.inc(audio_seconds)
-            with speaker_sample.verification_stt_deadline(stt_deadline), server_text.sound_of(uid):
+            with speaker_sample.verification_stt_deadline(stt_deadline), server_text_send.sound_of(uid):
                 raw_words = await run_blocking(
                     sync_executor,
                     speaker_sample.deepgram_prerecorded_from_bytes,
@@ -233,7 +233,7 @@ async def recover_teaching_clip(
         wav = pcm_to_wav(recovered_pcm, sample_rate)
         OMI_SPEAKER_PLACEMENT_SEARCH_AUDIO_SECONDS.inc(len(recovered_pcm) / (sample_rate * 2))
         try:
-            with speaker_sample.verification_stt_deadline(stt_deadline), server_text.sound_of(uid):
+            with speaker_sample.verification_stt_deadline(stt_deadline), server_text_send.sound_of(uid):
                 transcript, is_valid, reason = await speaker_sample.verify_and_transcribe_sample(
                     wav, sample_rate, expected_text, language=language
                 )

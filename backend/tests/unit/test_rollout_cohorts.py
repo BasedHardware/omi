@@ -311,6 +311,7 @@ async def test_cache_and_executor_saturation_deny_without_unbounded_work(monkeyp
         lambda: type('Queue', (), {'submit': lambda self, *a: queued.append(a)})(),
     )
     value = cache(monkeypatch, lambda _: {'batch-pipeline': True}, capacity=2)
+    queued.clear()  # Binding the runtime also asks for the no-server-text list.
     for uid in ['one', 'two', 'three', 'three']:
         assert not cohorts.in_rollout_cohort(uid, 'batch-pipeline')
     assert len(queued) == 2 and len(value.entries) == 2

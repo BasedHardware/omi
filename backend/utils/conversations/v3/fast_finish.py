@@ -49,7 +49,7 @@ from config.rollout_cohorts import in_rollout_cohort
 from database import redis_db
 from utils.conversations.v3 import fast_finish_soniox
 from utils.executors import FAST_FINISH_CHUNK_WORKERS, get_fast_finish_chunk_executor, get_fast_finish_io_executor
-from utils.stt import long_finish_metrics, pre_recorded, server_text
+from utils.stt import long_finish_metrics, pre_recorded, server_text_send
 from utils.stt.batch_language import MAX_PROBE_SECONDS
 from utils.stt.prerecorded_deadline import verification_stt_deadline
 
@@ -955,7 +955,7 @@ def run(
     if deadline is None:
         deadline = time.monotonic() + PASS_DEADLINE_SECONDS
     try:
-        with server_text.sound_of(uid):
+        with server_text_send.sound_of(uid):
             outcome = _run(
                 uid,
                 conversation_id,

@@ -300,10 +300,9 @@ class ListenReceiver(ReplayFilterMixin):
         self.soniox_idle_budget = SonioxIdleBudget()
         self.host = host
         self.cap_admission: LiveAdmission | None = None
-        if not host.use_custom_stt:
-            if (
-                stt_cap_dispatch_configured() and stt_cap_dispatch_enabled(host.request.uid, 'live')
-            ) or server_text.refused(host.request.uid):
+        if (stt_cap_dispatch_configured() or server_text.bound()) and not host.use_custom_stt:
+            uid = host.request.uid
+            if (stt_cap_dispatch_configured() and stt_cap_dispatch_enabled(uid, 'live')) or server_text.refused(uid):
                 self.cap_admission = LiveAdmission(host.request.uid, host.request.source)
         self.live_hold = LiveHeldAudio(host) if self.cap_admission is not None else None
         self._cap_init_lock = asyncio.Lock()

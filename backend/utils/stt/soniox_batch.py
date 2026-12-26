@@ -20,7 +20,7 @@ from config.batch_language_recovery import MAX_AUDIO_SECONDS, allowed
 from config.batch_pipeline import second_multilingual_enabled
 from config.prerecorded_stt import SONIOX_HELD_RECOVERY_MODEL, require_provider_environment
 from utils.http_client import get_stt_client, get_stt_semaphore
-from utils.stt import long_finish_metrics, server_text
+from utils.stt import long_finish_metrics, server_text_send
 
 from config.stt_provider_policy import (
     normalized_stt_language,
@@ -280,8 +280,8 @@ def transcribe(
 ):
     """``until`` (a ``clock()`` value) ends the call earlier than DEADLINE_SECONDS; ``poll_seconds`` paces the status reads."""
     try:
-        server_text.require('soniox')
-    except server_text.ServerTextOff:
+        server_text_send.require('soniox')
+    except server_text_send.ServerTextOff:
         raise SonioxBatchError('admission_refused') from None
     headers = authorization(
         duration,
@@ -403,8 +403,8 @@ async def transcribe_async(
     /transcriptions`` left this process without a non-2xx answer (the paid step).
     """
     try:
-        await server_text.require_async('soniox')
-    except server_text.ServerTextOff:
+        await server_text_send.require_async('soniox')
+    except server_text_send.ServerTextOff:
         raise SonioxBatchError('admission_refused') from None
     headers = authorization(duration, second_chance=second_chance, failover=failover)
     client = get_stt_client() if client is None else client

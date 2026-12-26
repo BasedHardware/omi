@@ -26,7 +26,7 @@ from utils.observability.stt_cap_dispatch import (
 from utils.byok import get_byok_key
 from utils.executors import db_executor, run_blocking
 from utils import backfill_hours_cap
-from utils.stt import server_text
+from utils.stt import server_text, server_text_send
 
 logger = logging.getLogger(__name__)
 
@@ -409,7 +409,7 @@ def live_provider(provider, rate_index):
             ):
                 admission = None
             if admission is None:
-                await server_text.require_async(provider)
+                await server_text_send.require_async(provider)
                 return await fn(*args, **kwargs)
             rate = kwargs.get('sample_rate') or args[rate_index]
             target = connecting_target.get()

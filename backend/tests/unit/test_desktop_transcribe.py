@@ -1084,6 +1084,37 @@ class TestTranscribeStreamWebSocket:
         finally:
             _cleanup_chat_client(saved)
 
+    def test_ws_stops_when_the_owner_is_put_on_the_no_server_text_list(self):
+        """What was not sent yet stays unsent; the peer is told why."""
+        client, module, saved = _make_chat_client()
+        try:
+            provider = MagicMock(is_connection_dead=False, death_reason=None)
+            provider.send = MagicMock(return_value=True)
+            listed = MagicMock(side_effect=[False, True])
+
+            async def connect(_stream_transcript, **_kwargs):
+                return provider
+
+            with patch.object(
+                module, 'try_reserve_session_budget', return_value=(True, 120000, 120000, 7080000)
+            ), patch.object(
+                module, 'get_stt_service_for_language', return_value=(module.STTService.parakeet, 'en', 'parakeet')
+            ), patch.object(
+                module, 'process_audio_parakeet', side_effect=connect
+            ), patch.object(
+                module.server_text, 'refused', listed
+            ):
+                with client.websocket_connect(
+                    '/v2/voice-message/transcribe-stream?language=en&sample_rate=16000'
+                ) as ws:
+                    ws.send_bytes(b'\x01' * 1000)
+                    ws.send_bytes(b'\x02' * 960)
+                    closed = ws.receive()
+            assert (closed['code'], closed['reason']) == (1008, module.server_text.OFF_MESSAGE)
+            assert b''.join(call.args[0] for call in provider.send.call_args_list) == b'\x01' * 960
+        finally:
+            _cleanup_chat_client(saved)
+
     def test_ws_provider_connection_failure_closes_1011(self):
         """If both serving provider connections fail, WebSocket should close with 1011."""
         client, module, saved = _make_chat_client()

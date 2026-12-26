@@ -84,7 +84,7 @@ from utils.speaker_tag_prompts.selection import (
     speaker_id_of,
     select_prompts,
 )
-from utils.stt import server_text
+from utils.stt import server_text_send
 from utils.stt.speaker_embedding import extract_embedding_from_bytes
 from utils.speaker_permissions import named_speaker_prompts_allowed
 from utils.speakers.name_evidence import enabled as speaker_name_evidence_enabled
@@ -202,7 +202,7 @@ def verified_clip_pcm(
         if cached.get('valid') is True:
             return pcm
     try:
-        with server_text.sound_of(uid):
+        with server_text_send.sound_of(uid):
             if verification_deadline is None:
                 _transcript, valid, reason = asyncio.run(
                     verify_and_transcribe_sample(
@@ -1147,7 +1147,7 @@ async def store_owner_voice_sample(
             if len(pcm) < int(MIN_CLIP_SECONDS * CLIP_SAMPLE_RATE) * 2:
                 return 'clip_not_clean', b'', ''
             clip_wav = pcm_to_wav(pcm)
-            with server_text.sound_of(uid):
+            with server_text_send.sound_of(uid):
                 _, clip_valid, clip_reason = await verify_and_transcribe_sample(
                     clip_wav, CLIP_SAMPLE_RATE, text, language=language
                 )

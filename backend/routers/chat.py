@@ -1448,6 +1448,11 @@ async def transcribe_voice_message_stream(
                 await websocket.close(code=1008, reason='Transcription already finalized')
                 break
 
+            if server_text.refused(uid):
+                stt_audio_buffer.clear()
+                await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
+                break
+
             last_audio_time = asyncio.get_event_loop().time()
 
             # Guard against oversized frames (5 MB matches REST endpoint limit)

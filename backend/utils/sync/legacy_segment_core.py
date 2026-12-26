@@ -1055,13 +1055,10 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
         if ambiguous_binding_pending(uid, lineage_binding):
             phase = 'persistence'
             raise SyncAssignmentConflict('sync lineage ambiguous', subtype=Conflict.LINEAGE_OWNERSHIP_AMBIGUOUS)
-        if server_text.refused(uid):
+        if server_text.refused(uid) or cap_enforced() and not sync_allowed(uid, lane=cap_dispatch_lane):
             return hold_for_cap()
-        if cap_enforced():
-            if not sync_allowed(uid, lane=cap_dispatch_lane):
-                return hold_for_cap()
-            # Queue-time locks do not survive execution-time authorization.
-            is_locked = False
+        # Queue-time locks do not survive execution-time authorization.
+        is_locked = is_locked and not cap_enforced()
         url = get_syncing_file_temporal_signed_url(path)
         # A signed URL is not a success receipt. Staging survives provider
         # failure/retry; the coordinator cleans only after durable completion.

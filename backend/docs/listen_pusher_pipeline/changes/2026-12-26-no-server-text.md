@@ -10,6 +10,7 @@ defaults to empty, so nothing changes until an owner is listed. The rules per pa
 [cohort runbook](../../runbooks/rollout-cohorts.md#no-server-text).
 
 - The list is checked where permission to spend is given, and again right before each request with sound.
+- An open session or socket stops as well, within a minute or so of the listing.
 - Uploads get the existing capacity pause. A 503 would start a per-file wait that some released builds end for good
   after three days.
 - Limit: the apps have no message for this state. They show a paused upload or "Transcribing…".

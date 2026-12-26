@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -108,6 +109,31 @@ func TestUnreadableServerTextListSendsNothing(t *testing.T) {
 				t.Fatalf("attempts %d, next pass in %.0f s", attempts, seconds)
 			}
 		})
+	}
+}
+
+// The worker's wait can end while the list is read. The claim is saved by then, so the chunk must
+// still reach the worker or go back to the queue.
+func TestServerTextCheckOutlivesTheWorkersWait(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admit()
+	f.exec("UPDATE sessions SET conversation_id='bound'")
+	f.exec("UPDATE session_chunks SET received_at=now()-interval '1 day'")
+	ctx, giveUp := context.WithCancel(t.Context())
+	f.gpu.store.ReadServerTextOff = func(read context.Context, _ docstore.Live) (bool, error) {
+		giveUp()
+		select {
+		case <-read.Done():
+			return false, read.Err()
+		case <-time.After(50 * time.Millisecond):
+			return true, nil
+		}
+	}
+	if leases, err := f.gpu.Pull(ctx, batch.PullRequest{Limit: 4, BackfillSlots: 4, MaxItemSeconds: 7200}); err != nil || len(leases) != 0 {
+		t.Fatalf("leases %d, %v", len(leases), err)
+	}
+	if attempts, seconds := f.waiting(); attempts != 0 || seconds < 2800 {
+		t.Fatalf("attempts %d, next pass in %.0f s", attempts, seconds)
 	}
 }
 

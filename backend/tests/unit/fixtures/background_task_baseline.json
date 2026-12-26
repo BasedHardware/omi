@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "path": "utils/stt/server_text.py",
+      "function": "OwnerList.start",
+      "kind": "executor.submit",
+      "count": 1,
+      "why": "Rereads the no-server-text owner list about once a minute. Nothing is written. A read lost at SIGKILL dies with the process that asked for it; the next process reads the list before it lets any sound out."
+    },
+    {
       "path": "utils/hidden_paywall_signups.py",
       "function": "start_hidden_signup_check",
       "kind": "start_background_task",

@@ -463,6 +463,8 @@ async def _relay_session(
                             frame = msg.get("bytes")
                         if frame is None:
                             continue
+                        if server_text.refused(uid):
+                            raise QuotaStop(server_text.OFF_MESSAGE)
                         if needs_setup:
                             try:
                                 payload = json.loads(frame)

@@ -8,7 +8,7 @@ from config.policy import RecoveryPolicy
 from config.prerecorded_stt import missing_provider_environment
 from config.stt_provider_policy import provider_is_enabled, STTServingSurface
 from utils.executors import run_blocking, sync_executor
-from utils.stt import server_text
+from utils.stt import server_text_send
 from utils.batch_pipeline.contracts import projection_speech_spans, worker_vad_word_spans
 from utils.batch_pipeline.recovery_disposition import (
     inspect_audio,
@@ -85,7 +85,7 @@ def transcribe(item, binding, audio, *, multilingual=None, force_recognition=Fal
         dispatch = lambda: prerecorded_from_bytes(
             output, language=binding.language, return_language=True, attempts=2, language_hint=hint
         )
-    with parakeet_caller('batch_recovery'), server_text.sound_of(item.owner_id):
+    with parakeet_caller('batch_recovery'), server_text_send.sound_of(item.owner_id):
         try:
             response = at_stage('provider', 'provider_failed', dispatch)
         except RecoveryFailure as error:
@@ -108,7 +108,7 @@ def second_transcribe(item, audio, empty, second_chance=False, takeover_max_seco
     output, duration, spans = independent_audio(item, audio, empty)
     # Only an operator take-over carries its sealed plan bound to the Soniox gate.
     scoped = {'takeover_max_seconds': takeover_max_seconds} if takeover_max_seconds is not None else {}
-    with server_text.sound_of(item.owner_id):
+    with server_text_send.sound_of(item.owner_id):
         response = at_stage(
             'provider',
             'provider_failed',
@@ -136,7 +136,7 @@ async def second_transcribe_async(item, audio, empty, second_chance=False):
 
     output, duration, spans = await run_blocking(sync_executor, independent_audio, item, audio, empty)
     try:
-        with server_text.sound_of(item.owner_id):
+        with server_text_send.sound_of(item.owner_id):
             response = await soniox_transcribe_async(output, duration, second_chance=second_chance)
     except Exception as error:
         raise stage_failure('provider', 'provider_failed', error) from None

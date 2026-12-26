@@ -48,6 +48,7 @@ from prometheus_client import Counter
 from config import reliability_experiments
 from database.redis_db import get_async_redis_client
 from utils.async_tasks import create_named_task
+from utils.stt import server_text
 from utils.stt.live_failure import live_stt_socket_is_dead
 from utils.stt.provider_stream_end import begin_stream_close
 from utils.stt.replay_delivery import abort_replay_socket
@@ -281,6 +282,9 @@ class LiveWordsSession:
 
     async def _receive(self) -> None:
         while self.stop_reason is None:
+            if server_text.refused(self.uid):
+                self.stop('server_text_off')
+                break
             now = time.monotonic()
             if now - self.last_audio_at >= IDLE_SECONDS:
                 self.stop('idle')
@@ -347,7 +351,8 @@ class LiveWordsSession:
             self.joiner.words,
         )
         await self._cut_retired(None)
-        code = {'replaced': CLOSE_REPLACED, 'idle': CLOSE_IDLE, 'client': 1000, 'bad_frame': 1008}.get(reason, 1011)
+        codes = {'replaced': CLOSE_REPLACED, 'idle': CLOSE_IDLE, 'client': 1000, 'bad_frame': 1008}
+        code = {**codes, 'server_text_off': 1008}.get(reason, 1011)
         try:
             await self.websocket.close(code=code, reason=reason)
         except Exception:

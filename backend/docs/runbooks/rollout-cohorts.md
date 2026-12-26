@@ -132,12 +132,21 @@ operator's explicit approval each time.
 
 1. Every service that sends sound runs a build with the list. Over the last 24 hours
    `sum(increase(omi_server_text_unnamed_total[24h]))` is 0 and
-   `sum by (outcome) (increase(omi_server_text_list_reads_total[24h]))` shows good reads and few errors.
-2. Add the owner with `--cohort no-server-text --add --dry-run`, then `--apply`, as above.
-3. Wait two minutes: a process refreshes the list once a minute, and a request that already left still returns its
-   text. Then read back that the owner's newest text and newest request to a company are older than the listing.
-4. To undo, run the same command with `--remove`. Waiting queue pieces are asked again within two hours, live
-   sessions within a minute, and phones after their pause. Held live sound follows the normal held-audio rules.
+   `sum by (outcome) (increase(omi_server_text_list_reads_total[24h]))` shows good reads, few errors and no `unbound`.
+   The weight of the `sync-upload` wave is 0: apid does not know the list and would take the owner's uploads.
+2. Find the owner's pieces that already wait and make sure each has a copy that outlives the wait. Copies in
+   `session-staging/` go 14 days after the upload, and these pieces are not in the waiting-age alert.
+3. Add the owner with `--cohort no-server-text --add --dry-run`, then `--apply`, as above.
+4. Wait two minutes: a process refreshes the list once a minute, and a request that already left still returns its
+   text. An open realtime voice session on a computer ends by itself. Then read back that the owner's newest text and newest request to a company are older than the listing.
+5. To undo, run the same command with `--remove`. Waiting queue pieces are then recognised within two hours, live
+   sessions within a minute, and phones upload again after their pause, so run it only once the owner has agreed to
+   that. Held live sound follows the normal held-audio rules. A piece whose recovery was running when the owner was
+   listed can end as `failed_held`: its sound is kept, and it needs a new recovery.
+
+**Never roll back below this build while anyone is listed.** Older code does not know the list and sends their waiting
+pieces, new uploads and live sound to a recogniser. Fix forward. The list holds at most 499 owners: at 500 its reads
+fail, and a new process then holds everyone.
 
 The apps have no message for this state. They show a paused upload or "Transcribing…", so tell the person.
 

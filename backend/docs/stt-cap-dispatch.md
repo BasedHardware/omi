@@ -105,15 +105,16 @@ sound itself is kept:
 
 | Sound | What happens |
 |---|---|
-| Upload | `POST /v2/sync-local-files` answers the capacity pause (429, `backfill_capacity`, `Retry-After: 3600`) before it stores anything. The phone keeps the file. |
-| Live session | Nothing is sent to a recogniser. The sound goes to the held store, as past a spent allowance, and no release sends it on while the owner is listed. A session whose sound goes to the queue is closed with 1013 and reconnects into the held store. |
+| Upload | `POST /v2/sync-local-files` answers the capacity pause (429, `backfill_capacity`, `Retry-After: 3600`, or 60 while the list is unread) before it stores anything. The phone keeps the file. |
+| Live session | Nothing is sent to a recogniser. The sound goes to the held store, as past a spent allowance, and no release sends it on while the owner is listed. An open session that is not checked at each packet (its sound goes to the queue, or no spending check applied when it started) is closed with 1013 within ten seconds and reconnects into the held store. |
 | Piece already in the Python queue | Waits with `server_text_off`; its attempt is given back. |
 | Piece already in the Go queue | Goes back to `pending` for an hour with its attempt. Its copy in `session-staging/` is still deleted 14 days after the upload, so decide before then. |
-| Voice message, dictation, realtime voice | The request is refused (503, or WebSocket close 1008). |
+| Voice message, dictation, live words, realtime voice | The request is refused (503, or WebSocket close 1008), and an open socket is closed at the next sound. A realtime voice session that a computer has already opened with its token goes straight to the provider and ends by itself. |
 
 A process in production that has not read the list yet holds every owner's sound until its first good read.
 Right before each request with sound, the sender checks the owner once more. `omi_server_text_unnamed_total` counts
-requests that name no owner; it must stay 0 before anyone is listed. Steps: [rollout cohorts](runbooks/rollout-cohorts.md#no-server-text).
+requests that name no owner, and `omi_server_text_list_reads_total{outcome="unbound"}` checks made in a process that
+never bound the list, where nobody is stopped. Both must stay 0 before anyone is listed. Steps: [rollout cohorts](runbooks/rollout-cohorts.md#no-server-text).
 What changed where: [change note](listen_pusher_pipeline/changes/2026-12-26-no-server-text.md).
 
 ## Cohort and lane rollout (David 2026-10-18)

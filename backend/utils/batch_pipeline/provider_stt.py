@@ -88,7 +88,7 @@ from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, 
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, age_deleted, staged_enqueue
 from config import batch_pipeline_ambient as ambient
 from utils.batch_pipeline import dispatch_hold, slot_precheck
-from utils.stt import server_text
+from utils.stt import server_text, server_text_send
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,
@@ -843,7 +843,7 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
     try:
         async with track(scope):
             await scope.reserve_async(service)
-            with server_text.sound_of(item.owner_id):
+            with server_text_send.sound_of(item.owner_id):
                 response = await _vendor_words(service, _wav(pcm), duration, language, terms, language_hint=hint)
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise

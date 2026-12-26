@@ -809,6 +809,13 @@ class ListenSessionRuntime:
             logger.warning('Listen heartbeat send after close type=%s', type(error).__name__)
         return self.state.active
 
+    def _sends_past_the_list(self) -> bool:
+        """Whether this session was admitted without the check that stops its sound at each packet."""
+        if getattr(self, 'server_batch_only', False):
+            return True
+        receiver = getattr(self, 'receiver', None)
+        return receiver is not None and not self.use_custom_stt and receiver.cap_admission is None
+
     async def _heartbeat(self) -> None:
         while self.state.active:
             telemetry_call(getattr(self, 'receiver', None), 'lane_meter', 'flush')
@@ -823,8 +830,8 @@ class ListenSessionRuntime:
                 )
             if not await self._send_ping():
                 break
-            if getattr(self, 'server_batch_only', False) and server_text.refused(self.request.uid):
-                # This session's sound goes to the queue. The next one goes to the held store.
+            if self._sends_past_the_list() and server_text.refused(self.request.uid):
+                # This session's sound goes to the queue or to a recogniser. The next one goes to the held store.
                 await self.conversations.reconnect_for_capture_policy()
                 break
             if self.state.last_activity_time and time.time() - self.state.last_activity_time > 90:

@@ -27,7 +27,7 @@ from utils.other.storage import (
     schedule_syncing_temporal_file_deletion,
 )
 from utils.retrieval.graph import execute_graph_chat, execute_graph_chat_stream
-from utils.stt import server_text
+from utils.stt import server_text_send
 from utils.stt.pre_recorded import (
     postprocess_words,
     prerecorded,
@@ -255,7 +255,7 @@ def transcribe_voice_message_segment(
                 return None, detected_language, provider, provider_model
             return None, detected_language
 
-        with server_text.sound_of(uid):
+        with server_text_send.sound_of(uid):
             return _transcribe_voice_message_url(
                 url, path, language, detect_language, **({"return_provider": True} if return_provider else {})
             )
@@ -306,7 +306,7 @@ def transcribe_pcm_bytes(
     served_provider = provider
     served_model = stt_model
     try:
-        with parakeet_caller('voice_message'), server_text.sound_of(uid):
+        with parakeet_caller('voice_message'), server_text_send.sound_of(uid):
             result = prerecorded_from_bytes(
                 audio_bytes,
                 sample_rate=sample_rate,

@@ -12,7 +12,7 @@ import pytest
 from config import rollout_cohorts as cohorts, server_batch
 from database.batch_pipeline_store import is_allowance_policy_hold
 from routers import desktop_realtime, omni_relay, stt as stt_router, sync as sync_router
-from routers.listen import local_preview, preview_custody
+from routers.listen import live_words, local_preview, preview_custody
 from tests.unit import test_batch_pipeline_admission as gpu, test_batch_provider_stt as vendors
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 from tests.unit.test_batch_provider_stt import world  # noqa: F401
@@ -26,7 +26,16 @@ from utils import rollout_cohorts, stt_cap_dispatch as cap
 from utils.batch_pipeline.provider_stt_admission import SttRoute
 from utils.observability.reasons import VendorAttemptOutcome
 from utils.observability.stt_cap_dispatch import DispatchPath, DispatchReason
-from utils.stt import allowance_session, batch_language, modulate_batch, pre_recorded, server_text, soniox_batch
+from utils.stt import (
+    allowance_session,
+    batch_language,
+    language_gate,
+    modulate_batch,
+    pre_recorded,
+    server_text,
+    server_text_send,
+    soniox_batch,
+)
 
 LISTED = 'listed-owner'
 
@@ -82,7 +91,7 @@ def test_the_list_ships_empty_and_is_runtime_membership_only():
 def test_a_process_that_never_bound_the_list_changes_nothing(monkeypatch):
     monkeypatch.setattr(server_text, '_list', None)
     assert not server_text.refused(LISTED)
-    server_text.require('modulate')
+    server_text_send.require('modulate')
 
 
 def test_the_rollout_runtime_binds_the_list(monkeypatch):
@@ -181,7 +190,7 @@ async def test_own_keys_do_not_open_a_live_session(listing, live, own_key):
 async def test_a_session_without_an_admission_is_refused(listing):
     listing(LISTED)
     factory = AsyncMock()
-    with server_text.sound_of(LISTED), pytest.raises(server_text.ServerTextOff):
+    with server_text_send.sound_of(LISTED), pytest.raises(server_text_send.ServerTextOff):
         await cap.live_provider('soniox', 0)(factory)(16000)
     factory.assert_not_called()
 
@@ -212,11 +221,19 @@ def test_a_local_preview_session_does_not_join_the_queue(listing, monkeypatch):
     assert local_preview.local_preview_reason(session) == 'kill_switch'
 
 
-@pytest.mark.parametrize('batch_only,listed', [(True, True), (True, False), (False, True)])
-async def test_only_an_open_queue_session_of_a_listed_owner_reconnects(listing, batch_only, listed):
+# queue: the sound goes to the queue. paid: no check at each packet. metered: checked at each packet.
+@pytest.mark.parametrize(
+    'kind,listed,reconnects',
+    [('queue', True, 1), ('queue', False, 0), ('paid', True, 1), ('paid', False, 0), ('metered', True, 0)]
+    + [('own recogniser', True, 0), ('starting', True, 0)],
+)
+async def test_an_open_session_of_a_listed_owner_reconnects(listing, kind, listed, reconnects):
     listing(*([LISTED] if listed else []))
     runtime = _heartbeat_runtime(AsyncMock())
-    runtime.request.uid, runtime.server_batch_only = LISTED, batch_only
+    runtime.request.uid, runtime.server_batch_only = LISTED, kind == 'queue'
+    runtime.use_custom_stt = kind == 'own recogniser'
+    if kind != 'starting':
+        runtime.receiver = SimpleNamespace(cap_admission=object() if kind == 'metered' else None)
     runtime.state.first_audio_byte_timestamp = runtime.state.last_audio_received_time = None
 
     async def reconnect():
@@ -225,7 +242,7 @@ async def test_only_an_open_queue_session_of_a_listed_owner_reconnects(listing, 
     runtime.conversations = SimpleNamespace(reconnect_for_capture_policy=AsyncMock(side_effect=reconnect))
     runtime.wait = AsyncMock(return_value=True)
     await runtime._heartbeat()
-    assert runtime.conversations.reconnect_for_capture_policy.await_count == int(batch_only and listed)
+    assert runtime.conversations.reconnect_for_capture_policy.await_count == reconnects
 
 
 # --- uploads ---
@@ -240,6 +257,13 @@ def test_an_upload_stays_on_the_phone(admission, listing, tmp_path):
     assert answer.headers['X-Omi-Rate-Limit-Reason'] == 'backfill_capacity'
     assert answer.headers['Retry-After'] == '3600'
     assert answer.json()['code'] == 'backfill_capacity' and not staged
+
+
+def test_an_unread_list_pauses_uploads_for_a_minute_only(admission, listing, tmp_path):
+    http, _, _, staged = admission
+    listing(reader=Reader(RuntimeError('synthetic outage')))
+    answer = send(http, recording(tmp_path, 1_790_000_000))
+    assert (answer.status_code, answer.headers['Retry-After']) == (429, '60') and not staged
 
 
 # --- the queue ---
@@ -304,6 +328,7 @@ SENDERS = {
     'parakeet': lambda: pre_recorded.parakeet_prerecorded_from_bytes(b'0' * 64),
     'soniox': lambda: soniox_batch.transcribe(b'0' * 64, 1.0),
     'language': lambda: batch_language.detect(b'0' * 64),
+    'own language': lambda: language_gate.self_detect(b'0' * 64, surface='batch'),
     'modulate async': lambda: asyncio.run(modulate_batch.modulate_batch_async(b'0' * 64)),
     'soniox async': lambda: asyncio.run(soniox_batch.transcribe_async(b'0' * 64, 1.0)),
 }
@@ -318,26 +343,38 @@ def test_every_sender_refuses_before_a_request(listing, monkeypatch, sender):
     sent = Mock(side_effect=AssertionError('sound left the server'))
     for client in (httpx.Client, httpx.AsyncClient):
         monkeypatch.setattr(client, 'send', sent)
-    provider = 'modulate' if sender == 'language' else sender.split()[0]
-    before = server_text.REFUSED.labels(provider)._value.get()
-    with server_text.sound_of(LISTED), pytest.raises(Exception) as refusal:
+    provider = {'language': 'modulate', 'own': 'parakeet'}.get(sender.split()[0], sender.split()[0])
+    before = server_text_send.REFUSED.labels(provider)._value.get()
+    with server_text_send.sound_of(LISTED), pytest.raises(Exception) as refusal:
         SENDERS[sender]()
-    assert isinstance(refusal.value, server_text.ServerTextOff) or refusal.value.kind == 'admission_refused'
-    assert server_text.REFUSED.labels(provider)._value.get() == before + 1
+    assert isinstance(refusal.value, server_text_send.ServerTextOff) or refusal.value.kind == 'admission_refused'
+    assert server_text_send.REFUSED.labels(provider)._value.get() == before + 1
     sent.assert_not_called()
 
 
 def test_the_owner_comes_from_the_scope_the_sound_is_in(listing, live):
     listing(LISTED)
-    assert server_text.owner() is None
-    before = server_text.UNNAMED.labels('modulate')._value.get()
-    server_text.require('modulate')  # Nobody named: counted, so that it can be found and named.
-    assert server_text.UNNAMED.labels('modulate')._value.get() == before + 1
+    assert server_text_send.owner() is None
+    before = server_text_send.UNNAMED.labels('modulate')._value.get()
+    server_text_send.require('modulate')  # Nobody named: counted, so that it can be found and named.
+    assert server_text_send.UNNAMED.labels('modulate')._value.get() == before + 1
     token = cap.current_live_admission.set(live)
     try:
-        assert server_text.owner() == LISTED
+        assert server_text_send.owner() == LISTED
     finally:
         cap.current_live_admission.reset(token)
+
+
+async def test_an_upload_probes_its_language_under_its_owner(listing, monkeypatch):
+    from utils.batch_pipeline import intake, language_probe_authorization
+
+    listing('someone-else')
+    seen = []
+    monkeypatch.setattr(batch_language, 'resolve_language', lambda *a, **k: seen.append(server_text_send.owner()))
+    monkeypatch.setattr(language_probe_authorization, 'ServingLanguageProbeGuard', Mock())
+    memo = SimpleNamespace(reusable=AsyncMock(return_value=None), remember=AsyncMock())
+    await intake._classify_unit(memo, None, SimpleNamespace(owner_id=LISTED), 'multi', b'')
+    assert seen == [LISTED]
 
 
 @pytest.mark.asyncio
@@ -346,7 +383,7 @@ async def test_a_queue_piece_sends_its_sound_under_its_owner(listing, monkeypatc
     seen = []
 
     async def words(*args, **kwargs):
-        seen.append(server_text.owner())
+        seen.append(server_text_send.owner())
         raise vendors.provider_stt.VendorCallFailure('provider', 'provider_failed', VendorAttemptOutcome.LOCAL_FAILURE)
 
     monkeypatch.setattr(allowance_session.Operation, 'reserve_async', AsyncMock())
@@ -354,7 +391,7 @@ async def test_a_queue_piece_sends_its_sound_under_its_owner(listing, monkeypatc
     item = SimpleNamespace(owner_id=LISTED, segment_id='piece')
     with pytest.raises(vendors.provider_stt.VendorCallFailure):
         await vendors.provider_stt.transcribe_async(item, 'en', (b'\0' * 32000, 1.0, []), service='soniox')
-    assert seen == [LISTED] and server_text.owner() is None
+    assert seen == [LISTED] and server_text_send.owner() is None
 
 
 # --- requests that carry sound themselves ---
@@ -373,6 +410,38 @@ def test_direct_transcription_requests_are_refused(listing, monkeypatch):
     assert (answer.status_code, answer.json()['detail']) == (503, server_text.OFF_MESSAGE)
 
 
+async def test_the_desktop_service_binds_the_list(monkeypatch):
+    import desktop_backend
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    monkeypatch.setattr(server_text, '_read', lambda: (LISTED,))
+    for name in ('prepare_google_credentials', '_initialize_firebase_admin', 'install_month_shadow'):
+        monkeypatch.setattr(desktop_backend, name, Mock())
+    for name in ('start_metrics_sidecar_server', 'stop_metrics_sidecar_server'):
+        monkeypatch.setattr(desktop_backend, name, Mock())
+    app = desktop_backend._build_app()
+    assert '/v2/realtime/session' in {getattr(route, 'path', '') for route in app.routes}
+    async with desktop_backend.lifespan(app):
+        answer = await desktop_realtime.mint_session(SimpleNamespace(provider='openai'), uid=LISTED)
+    assert answer.status_code == 503
+
+
+def test_a_check_without_a_bound_list_is_counted(monkeypatch):
+    before = server_text.READS.labels('unbound')._value.get()
+    server_text.refused(LISTED)
+    server_text_send.require('modulate')
+    assert server_text.READS.labels('unbound')._value.get() == before + 2
+
+
+async def test_live_words_end_when_the_owner_is_listed(listing):
+    listing(LISTED)
+    websocket = SimpleNamespace(receive=AsyncMock(side_effect=AssertionError('sound was read')), close=AsyncMock())
+    session = live_words.LiveWordsSession(websocket, LISTED, 'device', 'pcm16', 'en')
+    session._dial = Mock()
+    await session.run()
+    assert websocket.close.await_args.kwargs == {'code': 1008, 'reason': 'server_text_off'}
+
+
 async def test_realtime_voice_is_refused(listing):
     listing(LISTED)
     websocket = SimpleNamespace(close=AsyncMock(), accept=AsyncMock())
@@ -382,11 +451,12 @@ async def test_realtime_voice_is_refused(listing):
     assert answer.status_code == 503
 
 
-async def test_voice_messages_are_refused(listing):
+async def test_voice_messages_are_refused(listing, monkeypatch):
     from fastapi import HTTPException
 
     from routers import chat
 
+    monkeypatch.setattr(chat, 'server_text', server_text)  # Another file may have imported chat with stubs.
     listing(LISTED)
     with pytest.raises(HTTPException) as sent:
         chat.create_voice_message_stream(files=[], uid=LISTED)

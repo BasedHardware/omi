@@ -33,7 +33,7 @@ from utils.executors import db_executor, storage_executor, run_blocking
 from utils.subscription import resolve_transcription_allowance, TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
 from utils.observability.fallback import record_fallback
 from utils.async_tasks import create_named_task
-from utils.stt import duration_probe, server_text
+from utils.stt import duration_probe, server_text, server_text_send
 from utils.stt.parakeet_request_metrics import observe_parakeet_request
 
 logger = logging.getLogger(__name__)
@@ -232,7 +232,7 @@ async def stt_transcribe(
             await observe_async(uid, 'one_shot', provider, seconds)
         if retired:
             try:
-                with server_text.sound_of(uid):
+                with server_text_send.sound_of(uid):
                     payload = await vendor_proxy_payload(
                         audio_bytes,
                         diarize=diarize,
