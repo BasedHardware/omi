@@ -21,6 +21,7 @@ def retry(writer, monkeypatch):  # noqa: F811
     monkeypatch.delenv(CREATION_AGE_GUARD_ENV)  # The writer fixture turns the rule off.
     due = {'id': 't1', 'description': 'Send the budget', 'completed': False, 'due_at': RECENT}
     monkeypatch.setattr(pc.action_items_db, 'get_action_items_by_ids', lambda uid, ids: [due])
+    monkeypatch.setattr(pc, 'replaceable', lambda *a: None)
     monkeypatch.setattr(pc, '_get_structured', lambda *a, **k: (MagicMock(), False))
     monkeypatch.setattr(pc.lifecycle_service, 'persist_processed_conversation', lambda *a, **k: True)
     for name in ('trigger_conversation_apps', '_extract_memories', 'update_goal_progress', 'record_usage'):

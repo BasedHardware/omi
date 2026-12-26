@@ -87,6 +87,9 @@ python scripts/omi_flags.py --project <flag-project> delete screen_task_jev_gate
 - Only registry `kind: posthog` keys can be written; `experiment` keys stay on PostHog, except
   `posthog.role: readout` experiments, which are assigned here and keep a 0% PostHog row for the
   Experiment results only (never mirrored; `product/experiments/README.md`).
+- Keys in `backend/config/refused_flag_rules.py` never get a rule: `set`, `import-posthog`, `experiment-start`,
+  `scripts/posthog_flag_sync.py --apply-missing-kills` and `write_rule` refuse them, because any rule for them
+  would let phones remove recordings. `delete` works and skips the live preflight; reads are unchanged.
 - `set --dry-run` prints one JSON receipt for the current snapshot. It includes
   the full flag, metadata, and audit document paths and fields, plus the global
   version before and after the proposed write. `writes_sha256` hashes the UTF-8

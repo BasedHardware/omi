@@ -1,3 +1,4 @@
 {
-  "change": "Bringing back recordings missing from your list starts only after Omi turns it on"
+  "kind": "none",
+  "reason": "Recovery of recordings missing from the list is paused until the server allows it."
 }
