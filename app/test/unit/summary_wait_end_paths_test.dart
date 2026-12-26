@@ -51,6 +51,7 @@ void main() {
         },
         uid: () => 'u1',
         cached: 'u1:1',
+        streamFinish: false,
         summaryWaitEnabled: () => true,
         summaryWait: (id, {untilOutline = false}) {
           asked.add((id, untilOutline));
@@ -105,6 +106,7 @@ void main() {
           fetchLive: () async => _live(true),
           uid: () => 'u1',
           cached: 'u1:1',
+          streamFinish: false,
           summaryWaitEnabled: () => true,
           summaryWait: (id, {untilOutline = false}) async =>
               untilOutline ? (result: outline, settled: false) : await summary.future,
@@ -139,6 +141,7 @@ void main() {
         fetchLive: () async => _live(true),
         uid: () => 'u1',
         cached: 'u1:1',
+        streamFinish: false,
         summaryWaitEnabled: () => true,
         summaryWait: (id, {untilOutline = false}) async => (result: _read(id, 'done'), settled: true),
       );

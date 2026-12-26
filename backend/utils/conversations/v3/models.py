@@ -110,6 +110,10 @@ class SectionEvents(BaseCallbackHandler):
             return  # Wait for the rest of this member.
 
     def on_llm_new_token(self, token, **kwargs):
+        if token and not self.text:
+            first_token = getattr(self.emit, 'first_token', None)
+            if first_token is not None:
+                first_token()
         self.text += token
         decoder = json.JSONDecoder()
         if self.emit_title and '"title"' in self.text:

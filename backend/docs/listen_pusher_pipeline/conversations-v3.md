@@ -1,6 +1,6 @@
 # Recording-derived conversations v3
 
-Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outline cache controls](../runbooks/conversation-flex-replay.md#outline-cache-controls) for the gateway wire contract and rollback.
+Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [Deliberate Finish delivery and rollback](changes/2026-12-15-direct-finish.md#delivery-details) and [outline cache controls](../runbooks/conversation-flex-replay.md#outline-cache-controls) for the gateway wire contract and rollback.
 
 ## Day pagination and reconcile reads
 

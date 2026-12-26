@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, cast
 
 gc.disable()
 
-from fastapi import FastAPI, Form, UploadFile, File, Request, WebSocket, WebSocketDisconnect, Query
+from fastapi import FastAPI, Header, Form, UploadFile, File, Request, WebSocket, WebSocketDisconnect, Query
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter, Gauge, Histogram
 from prometheus_client import make_asgi_app  # type: ignore[reportUnknownVariableType]  # prometheus_client partially typed
@@ -418,6 +418,7 @@ async def transcribe_v2(
     num_speakers: Optional[int] = Form(None, gt=0),
     min_speakers: Optional[int] = Form(None, gt=0),
     max_speakers: Optional[int] = Form(None, gt=0),
+    surface: Optional[str] = Header(None, alias="X-Omi-STT-Surface"),
 ) -> JSONResponse | Dict[str, Any]:
     if gpu_worker is not None and not gpu_worker.is_ready:
         REQUESTS_TOTAL.labels(endpoint="v2_transcribe", status="error").inc()
@@ -467,7 +468,16 @@ async def transcribe_v2(
 
         if batch_engine is not None:
             PENDING_REQUESTS.set(len(batch_engine._pending))  # type: ignore[reportPrivateUsage]  # batch_engine internal queue
-            gpu_result = await submit_audio(batch_engine, file_path, _io_pool, packing=_packing_enabled)
+            # Deliberate Finish uses the bounded live lane and retains v2 speaker attribution.
+            priority = surface == 'finish'
+            gpu_result = await submit_audio(
+                batch_engine,
+                file_path,
+                _io_pool,
+                packing=_packing_enabled,
+                lane='live' if priority else 'backfill',
+                queue_deadline=time.monotonic() + _LIVE_QUEUE_BUDGET_CAP_SECONDS if priority else None,
+            )
             PENDING_REQUESTS.set(len(batch_engine._pending))  # type: ignore[reportPrivateUsage]  # batch_engine internal queue
             result = cast(
                 Dict[str, Any],

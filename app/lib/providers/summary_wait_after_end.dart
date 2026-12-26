@@ -5,8 +5,11 @@ import 'dart:async';
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
+import 'package:omi/providers/finish_streams.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 
+/// Streaming builds attach on acceptance, when the actual End timestamp is available.
+/// The legacy fast_end_feedback path below remains for builds without Finish SSE.
 /// After a conversation is ended (End Conversation, Finish, Wrap Up, the record button's stop or a
 /// pendant double-tap), asks the server for it twice, each time with a request the server holds until
 /// that step is reached: first "when it is committed with its outline" (title, emoji and one-liner,
@@ -26,6 +29,7 @@ class SummaryWaitAfterEnd {
   SummaryWaitAfterEnd({
     required this.apply,
     required this.active,
+    this.finishes,
     this.wait = waitForConversationSummary,
     this.outlineAttempts = 6,
     this.summaryAttempts = 3,
@@ -55,6 +59,7 @@ class SummaryWaitAfterEnd {
   final bool Function(String conversationId) active;
   final bool Function() _enabled;
 
+  final FinishStreams? finishes;
   final Set<String> _waiting = {};
 
   bool isWaiting(String conversationId) => _waiting.contains(conversationId);
@@ -63,8 +68,14 @@ class SummaryWaitAfterEnd {
   int failedWaits = 0;
 
   /// Returns whether a request was started.
-  bool start(String? conversationId) {
-    if (conversationId == null || !_enabled() || !_waiting.add(conversationId)) return false;
+  bool start(String? conversationId, {DateTime? finishTap}) {
+    if (conversationId == null) return false;
+    final streams = finishes;
+    if (streams != null) {
+      // The page also calls at tap time. Never race acceptance with a legacy wait.
+      return finishTap != null && streams.start(conversationId, finishTap, apply);
+    }
+    if (!_enabled() || !_waiting.add(conversationId)) return false;
     unawaited(_run(conversationId));
     return true;
   }

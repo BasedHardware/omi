@@ -811,6 +811,7 @@ and an explicit empty literal renders as `''`.
 | `OMI_EXTERNAL_LIST_CACHE_ENABLED` | Default on unless false; Encrypted authorized external list responses; ten seconds unless collection write coverage admits a versioned cache; expiry anchored before the origin query | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_EXTERNAL_LIST_METRICS_ENABLED` | Default on unless false; Count four external list GETs and staged promote POST including auth rate-limit validation and server errors | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_EXTERNAL_LIST_SINGLE_FLIGHT_ENABLED` | Default on; coalesce simultaneous identical external-list cache misses after each request passes authorization | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
+| `OMI_FINISH_STREAM` | Default on. Stream deliberate Finish sections over authenticated SSE when requested via X-Omi-Finish-Stream: 1. Set 0 or false to disable. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `OMI_GEMINI_OVERFLOW_ENABLED` | Enable overflow routing to Gemini | backend, llm-gateway | env | open | — | — | — | — | keep | keep | — | unowned |
 | `OMI_GO_MCP_SEARCH_FORWARD` | Default on. Go apid sends hosted MCP search_conversations and search_memories to Python backend-integration, which ranks by relevance. false/off/0/no serves both from Go, which sorts newest first. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Churn |
 | `OMI_HOME_VISIBILITY_INDEX_ENABLED` | Default on; kill switch for the hybrid indexed default v3 Home read and its bit audit. false/off/0/no serves every owner from the legacy scan. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
@@ -822,6 +823,7 @@ and an explicit empty literal renders as `''`.
 | `OMI_MCP_MEMORY_LIST_BUDGET_ENABLED` | Default on unless false; Single mixed-view MCP REST memory scan with shared request deadline and document budget | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_MEMORY_INCREMENTAL_INDEX_WINDOWS_ENABLED` | Default on unless false; historical memory metadata expansions seek after snapshots instead of rereading prefixes | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_MEMORY_L1_ACTIVE_ONLY_ENABLED` | Default on; background L1 memory extraction runs only for owners with hosted-MCP or Chat use in 14 days (curated rows and recordings from the owner's first day are exempt); false restores extraction for every owner | backend | env | open | — | — | — | — | keep | keep | — | Goal: Margin |
+| `OMI_PRIORITY_FINISH_ENABLED` | Default on. Route sealed native Finish to Parakeet for supported languages, synchronous Soniox for declared unsupported languages. | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `OMI_STAGED_PROMOTE_LONG_TTL_ENABLED` | Default on unless false; one-hour write-invalidated promote empty TTL; false restores 90 seconds | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED` | Default on unless false; Cache empty staged promote projections for one hour (90 seconds with long-TTL kill switch disabled) with UID generation and write-version fences | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `OMI_SUPPORT_CORRECT_PLAN_ENABLED` | Default on for manual support plan correction applies. Set false, off, 0 or no in the operator command environment to block plan writes while keeping dry runs available. | backend | env | open | — | — | — | — | keep | keep | — | support-ops / SCA-3359 |
@@ -1990,6 +1992,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `OMI_EXTERNAL_LIST_CACHE_ENABLED` — Default on unless false; Encrypted authorized external list responses; ten seconds unless collection write coverage admits a versioned cache; expiry anchored before the origin query (fail: open)
 - `OMI_EXTERNAL_LIST_METRICS_ENABLED` — Default on unless false; Count four external list GETs and staged promote POST including auth rate-limit validation and server errors (fail: open)
 - `OMI_EXTERNAL_LIST_SINGLE_FLIGHT_ENABLED` — Default on; coalesce simultaneous identical external-list cache misses after each request passes authorization (fail: open)
+- `OMI_FINISH_STREAM` — Default on. Stream deliberate Finish sections over authenticated SSE when requested via X-Omi-Finish-Stream: 1. Set 0 or false to disable. (fail: open)
 - `OMI_GEMINI_OVERFLOW_ENABLED` — Enable overflow routing to Gemini (fail: open)
 - `OMI_GOALS_LLM_ENABLED` — Default off; set true to restore background goal-progress LLM extraction after conversation processing and after each chat message. Goal CRUD, /v1/goals/{id}/advice, /v1/goals/advice, /v1/goals/suggest and /v1/goals/extract-progress are unchanged. (fail: closed)
 - `OMI_GO_MCP_SEARCH_FORWARD` — Default on. Go apid sends hosted MCP search_conversations and search_memories to Python backend-integration, which ranks by relevance. false/off/0/no serves both from Go, which sorts newest first. (fail: open)
@@ -2010,6 +2013,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `OMI_MESSAGING_KILL_SWITCH_DOC` — Optional Firestore channel switch document, cached at most 60 seconds; missing/read failure denies. Unset uses env admission only. (fail: closed)
 - `OMI_MESSAGING_RETENTION_DAYS` — Hourly messaging maintenance retains done inbox markers and unknown identities for 30 days by default; minimum seven; does not send. (fail: closed)
 - `OMI_PINECONE_ENABLED` — Default off (Pinecone Exit PR 1): no Pinecone RPC, no OpenAI/Gemini query or document embedding, no ns1 chat_extraction metadata LLM call and no pinecone_partition_routes read; conversation, memory, task, screen, X-post and workstream readers serve Typesense/Firestore lexical and recency results. true/1/on/yes restores every legacy vector path. (fail: closed)
+- `OMI_PRIORITY_FINISH_ENABLED` — Default on. Route sealed native Finish to Parakeet for supported languages, synchronous Soniox for declared unsupported languages. (fail: open)
 - `OMI_READ_CACHE_SHADOW_RATE` — Default 0.01; sample episode-members cache hits for fresh-read correctness comparison; 0 disables (fail: open)
 - `OMI_ROLLOUT_MEMBERSHIP_SHARED_CACHE_ENABLED` — Default on; share encrypted cohort observations across replicas within the existing sixty-second source lease (fail: closed)
 - `OMI_STAGED_PROMOTE_LONG_TTL_ENABLED` — Default on unless false; one-hour write-invalidated promote empty TTL; false restores 90 seconds (fail: open)
@@ -2199,6 +2203,7 @@ reason:
 
 | Key | Reason | owner | decision | review_by | notes |
 | --- | --- | --- | --- | --- | --- |
+| `OMI_FINISH_SOCKET` | SCA-9360 private co-located apid Unix socket path for priority native Finish (not a feature flag; OMI_PRIORITY_FINISH_ENABLED is the ops_kill switch) | — | — | — | — |
 | `BATCH_VENDOR_VAD_SLICING_ENABLED` | Inert since #29270 deleted VAD slicing (SCA-3656); no code reads it. The four Cloud Run '0' pins stay as the explicit disable literal because Cloud Run merges env (check_prod_activation_pin). Drop the pins and this entry once no live revision predates #29270. | — | — | — | — |
 | `RECORD_TOKEN_LEASE_SECONDS` | Lease timing parameter, default 3600 seconds; bounded to 1800-7200; mode owns rollback | — | — | — | — |
 | `RECORD_TOKEN_LEASE_DEPLOYED_AT` | Shared serve-enable epoch for bounded stock-token seed; missing epoch preserves the legacy producer fence | — | — | — | — |

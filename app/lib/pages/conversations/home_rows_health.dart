@@ -36,15 +36,22 @@ class HomeRowsHealth {
     final base = Env.apiBaseUrl;
     if (base == null || base.isEmpty) return;
     final root = base.endsWith('/') ? base : '$base/';
-    _send(root, rowCount);
+    _send(root, {'row_count': rowCount});
   }
 
-  static Future<void> _send(String root, int rowCount) async {
+  static void finish(Map<String, Object> receipt) {
+    if (Platform.environment['FLUTTER_TEST'] == 'true') return;
+    final base = Env.apiBaseUrl;
+    if (base == null || base.isEmpty) return;
+    _send(base.endsWith('/') ? base : '$base/', receipt);
+  }
+
+  static Future<void> _send(String root, Map<String, Object> payload) async {
     final result = await executeApi<void>(
       request: ApiRequest(
         url: '${root}v1/telemetry/home-rows',
         method: 'POST',
-        body: jsonEncode({'row_count': rowCount}),
+        body: jsonEncode(payload),
       ),
       decode: (_) {},
     );

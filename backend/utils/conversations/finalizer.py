@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from config import historical_tier, listen_reconnect
 from utils.llm import structure_flex
 from config.batch_pipeline import RecordOwnerContention
+from config.batch_pipeline_finish import priority_finish_enabled
 from config.merge_before_processing import enabled as merge_before_processing_enabled
 from utils.llm.background_flex import MEMORY_FEATURES, background_flex
 from utils.enrichment.admission import ConversationAbsorbed
@@ -477,6 +478,12 @@ async def _finalize_admitted_conversation(
             return ConversationFinalizationDisposition.fenced
         if completion != 'completed':
             raise RuntimeError('desktop batch completion fenced')
+        if trigger is ProcessingTrigger.CLIENT_FINALIZE:
+            from utils.batch_pipeline import direct_finish
+            from utils.executors import start_background_task
+
+            if priority_finish_enabled() and conversation_data.get('recording') is True:
+                start_background_task(direct_finish.kick(uid, conversation_id), name='native_finish')
         return ConversationFinalizationDisposition.completed
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL
 

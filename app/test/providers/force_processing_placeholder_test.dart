@@ -47,7 +47,7 @@ class _RecordingActions extends NoopCaptureExternalActions {
   }
 
   @override
-  void onEndAccepted(ServerConversation saved, {String? liveConversationId}) {
+  void onEndAccepted(ServerConversation saved, {String? liveConversationId, DateTime? finishTap}) {
     ended.add((saved.id, liveConversationId));
   }
 
@@ -212,6 +212,30 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
+  test('streaming Finish sends source and tap without checkpoint credentials', () async {
+    Env.overrideApiBaseUrl('https://finish.test/');
+    addTearDown(Env.clearApiBaseUrlOverride);
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
+    final sent = <ApiRequest>[];
+    final provider = _provider(
+        actions: _RecordingActions(),
+        finalizeGate: Completer<void>()..complete(),
+        processRequestSender: (request) async {
+          sent.add(request);
+          return http.Response('', 404);
+        });
+    addTearDown(provider.dispose);
+    for (final pendant in [true, false]) {
+      await provider.forceProcessingCurrentConversation(manualFinish: true, pendant: pendant);
+      await _flushEventQueue();
+      expect(sent.last.headers['X-Omi-Finish-Source'], pendant ? 'pendant' : 'app');
+      expect(sent.last.headers[endTappedAtHeader], isNotEmpty);
+      expect(sent.last.headers.containsKey(endIdHeader), isFalse);
+      expect(sent.last.headers.containsKey(endLaneHeader), isFalse);
+    }
+  }, skip: !finishStreamEnabled);
+
   test('manual Finish serializes its optional window in the outbound POST', () async {
     Env.overrideApiBaseUrl('https://finish.test/');
     addTearDown(Env.clearApiBaseUrlOverride);
@@ -315,7 +339,7 @@ void main() {
     await provider.forceProcessingCurrentConversation(manualFinish: true);
     await _flushEventQueue();
     expect(requests.last.headers[endIdHeader], isNot(checkpointed[endIdHeader]));
-  });
+  }, skip: finishStreamEnabled);
 
   // The tap instant (X-Omi-End-Tapped-At) is measurement only: every End sends it, whatever the experiments,
   // and the End time header (X-Omi-Ended-At) is sent exactly as without it.
@@ -325,6 +349,8 @@ void main() {
     {'end_checkpoint'},
   ]) {
     final name = arm.isEmpty ? 'every experiment off' : '${arm.single} on';
+    final sendsCheckpoint = !finishStreamEnabled && arm.contains('end_checkpoint');
+    final stampsEnd = sendsCheckpoint || arm.contains('end_open_conversation');
     test('every End carries the instant it was asked for: $name', () async {
       Env.overrideApiBaseUrl('https://finish.test/');
       addTearDown(Env.clearApiBaseUrlOverride);
@@ -355,15 +381,22 @@ void main() {
         expect(tapped, greaterThanOrEqualTo(before.millisecondsSinceEpoch / 1000 - 0.001));
         expect(tapped, lessThanOrEqualTo(after.millisecondsSinceEpoch / 1000 + 0.001));
         // The End time is sent by the two experiments only, and the checkpoint by its own, as before.
-        expect(request.headers.containsKey(endedAtHeader), arm.isNotEmpty);
-        expect(request.headers.containsKey(endIdHeader), arm.contains('end_checkpoint'));
-        expect(request.headers.containsKey(endLaneHeader), arm.contains('end_checkpoint'));
-        if (arm.isNotEmpty) {
+        expect(request.headers.containsKey(endedAtHeader), stampsEnd);
+        expect(request.headers.containsKey(endIdHeader), sendsCheckpoint);
+        expect(request.headers.containsKey(endLaneHeader), sendsCheckpoint);
+        if (stampsEnd) {
           // The tap is taken first, so it is never after the End time the same call stamps.
           expect(tapped, lessThanOrEqualTo(double.parse(request.headers[endedAtHeader]!)));
         }
-        expect(request.headers.keys.toSet().difference({endTappedAtHeader, endedAtHeader, endIdHeader, endLaneHeader}),
-            arm.contains('end_checkpoint') ? {endBarrierHeader} : isEmpty);
+        expect(
+            request.headers.keys.toSet().difference({
+              endTappedAtHeader,
+              endedAtHeader,
+              endIdHeader,
+              endLaneHeader,
+              if (finishStreamEnabled) 'X-Omi-Finish-Source'
+            }),
+            sendsCheckpoint ? {endBarrierHeader} : isEmpty);
       }
       expect(requests.map((request) => request.body), [
         '{"live_conversation_id":"window-1"}',
@@ -399,7 +432,7 @@ void main() {
       final asked = DateTime.now();
       await Future<void>.delayed(const Duration(milliseconds: 150));
       // Off, the request waits for the queue however long it takes; on, it leaves after the bounded wait.
-      expect(requests, hasLength(arm.isEmpty ? 0 : 1));
+      expect(requests, hasLength(!stampsEnd ? 0 : 1));
       held.complete();
       await ending;
       await _flushEventQueue();
@@ -409,9 +442,9 @@ void main() {
       expect(tapped, greaterThanOrEqualTo(before.millisecondsSinceEpoch / 1000 - 0.001));
       expect(tapped, lessThanOrEqualTo(asked.millisecondsSinceEpoch / 1000 + 0.001));
       final waited = sentAt.single.difference(asked);
-      expect(waited, greaterThanOrEqualTo(Duration(milliseconds: arm.isEmpty ? 140 : 50)),
+      expect(waited, greaterThanOrEqualTo(Duration(milliseconds: !stampsEnd ? 140 : 50)),
           reason: 'the request left after the wait; the tap instant is from before it');
-      expect(requests.single.headers.containsKey(endedAtHeader), arm.isNotEmpty);
+      expect(requests.single.headers.containsKey(endedAtHeader), stampsEnd);
     });
   }
 
@@ -471,7 +504,7 @@ void main() {
     expect(requests, hasLength(2));
     expect(requests.first.headers[endIdHeader], isNotEmpty);
     expect(requests.last.headers[endIdHeader], isNot(requests.first.headers[endIdHeader]));
-  });
+  }, skip: finishStreamEnabled);
 
   // Nik, 2026-11-30 (TestFlight 1.0.603 build 1658, pendant, v3, an 84 minute conversation): End spun and
   // nothing else happened. No End request reached the server; the phone's file queue had not finished.
