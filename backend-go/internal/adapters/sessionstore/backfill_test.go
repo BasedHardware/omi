@@ -130,7 +130,9 @@ func TestBackfillRemainingAudioFollowsManifest(t *testing.T) {
 			check(state == "saved")
 		}
 		for _, state := range []string{"complete", "silent"} {
-			if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state=$1,result=NULL,result_revision=NULL,audio_state=NULL WHERE uid='owner' AND chunk_key='two'`, state); err != nil {
+			if _, err := s.pool.Exec(ctx, `UPDATE session_chunks SET state=$1,
+ session_id=CASE WHEN $1='silent' THEN NULL ELSE session_id END,
+ result=NULL,result_revision=NULL,audio_state=NULL WHERE uid='owner' AND chunk_key='two'`, state); err != nil {
 				return err
 			}
 			check(false)
