@@ -608,6 +608,25 @@ async def test_undo_restores_every_row_and_claim_exactly(owner, strict, ledger):
 
 
 @pytest.mark.asyncio
+async def test_a_source_that_an_undo_leaves_empty_is_looked_at_when_a_term_cut_it(owner, strict, ledger):
+    """The run made a card of it and the undo takes that card away. What the term cut is still stored."""
+    start = AT + timedelta(minutes=30)
+    cut = {'conversation_id': 'hidden_speech_term', 'start': start - timedelta(seconds=30), 'end': start}
+    sources, rows = lunch()
+    alone = [source('r9', start, words=400, deleted_spans=[cut]), source('r8', AT + timedelta(minutes=60), words=400)]
+    owner(*sources, *rows, *alone)
+    before = conversations(strict)
+    await rederive()
+    changed = conversations(strict)
+    assert changed['r9']['claims'] and changed['r8']['claims'] and 'v3_hidden_until' not in changed['r9']
+    assert rederive_store.record_baselines(UID, RUN) == len(priors(strict))
+    assert backfill.undo_run(UID, RUN)['outcome'] == 'undone'
+    after = conversations(strict)
+    look = after['r9'].pop('v3_hidden_until')
+    assert after == before and timedelta(0) < look - datetime.now(timezone.utc) <= timedelta(days=1)
+
+
+@pytest.mark.asyncio
 async def test_undo_refuses_after_the_owner_deleted_a_rebuilt_row(owner, strict, ledger):
     sources, rows = lunch(count=3)
     owner(*sources, *rows)

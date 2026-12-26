@@ -3144,12 +3144,12 @@ def commit_projection(
             if recording.get('_v3_rederive_live'):
                 # A live re-derive loads only settled sources (never pending) and changes nothing but their
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
-                update = {'claims': claims}
+                update = {'claims': claims, **deleted_copies.look_at_empty(observed[rid], claims)}
             elif recording.get(SIZE_HELD):
                 # Held for size (freeze_size_held): the plan saw only its claimed lines, so it cannot say the
                 # recording is done. It stays owed with its stored pending and purge fields, and its claims change
                 # only as the rows it already feeds change. Unchanged claims write nothing to the full document.
-                update = {'claims': claims}
+                update = {'claims': claims, **deleted_copies.look_at_empty(observed[rid], claims)}
             if not recording.get('_v3_rederive_live'):
                 update.update(_source_quarantine_patch(recording, observed.get(rid), claims, rows_by_id, existing))
             conversation_headroom.make_space(tx, coll.document(rid), uid, observed[rid], update, lane=key)

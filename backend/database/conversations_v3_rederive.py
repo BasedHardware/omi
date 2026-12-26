@@ -601,7 +601,8 @@ def undo_live_rederive(uid, held_leases, run_id, entries, *, firestore_client=No
                 restored += 1
         repaired = 0
         for rid, snapshot in sources.items():
-            claims = (snapshot.to_dict() or {}).get('claims') or []
+            row = snapshot.to_dict() or {}
+            claims = row.get('claims') or []
             kept = [c for c in claims if c.get('conversation_id') not in ours]
             back = sorted(
                 (
@@ -616,7 +617,7 @@ def undo_live_rederive(uid, held_leases, run_id, entries, *, firestore_client=No
             for index, claim in back:
                 kept.insert(min(index, len(kept)), claim)
             if kept != claims:
-                tx.update(coll.document(rid), {'claims': kept})
+                tx.update(coll.document(rid), {'claims': kept, **deleted_copies.look_at_empty(row, kept)})
                 repaired += 1
         return {'rows_restored': restored, 'created': created, 'sources_repaired': repaired}
 

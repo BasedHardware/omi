@@ -37,6 +37,12 @@ HIDDEN_SPEECH_CALL_SECONDS = 30
 STALE_CURSOR_KEY = 'v3:sweep:stale'
 
 
+def begun():
+    """A sweep that dies before its last phase leaves nothing else that tells of it. An alert compares this number with
+    how often that phase finished."""
+    metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels('hidden_speech', 'begun').inc())
+
+
 def failure(phase, error):
     """Count one failed owner, row or phase; returns 1 for the caller's total."""
     metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'failed').inc())

@@ -314,6 +314,16 @@ def term_cuts(row: Mapping[str, Any], now: datetime) -> tuple[list[dict[str, Any
     return cuts, left
 
 
+def look_at_empty(row: Mapping[str, Any], claims: list[Any], now: datetime | None = None) -> dict[str, Any]:
+    """What a writer adds that changes only what a recording shows (``claims``). What a term cut is still stored, and a
+    recording that shows nothing is erased for that. So somebody has to look, also when it showed something until now, or
+    when another recording shows its last hidden part, which was opened."""
+    if claims or not term_cut_already(row):
+        return {}
+    soon = (now or datetime.now(timezone.utc)) + LATER
+    return {HIDDEN_UNTIL: min(utc(row.get(HIDDEN_UNTIL)) or soon, soon)}
+
+
 def stored(row: Mapping[str, Any], claims: list[Any], now: datetime) -> dict[str, Any]:
     """What the builder's commit writes on a recording about its hidden speech. ``claims`` is what it shows then."""
 
@@ -334,19 +344,14 @@ def stored(row: Mapping[str, Any], claims: list[Any], now: datetime) -> dict[str
             )
         )
 
-    until = utc(row.get(HIDDEN_UNTIL))
-    # What a term cut is still stored, and a recording that shows nothing is erased for that. So somebody has to look,
-    # also when it showed something until this pass, or when another recording shows its last hidden part, which was
-    # opened.
-    waits_to_go = bool(term_cut_already(row)) and not claims
-    if waits_to_go:
-        until = min(until or now + LATER, now + LATER)
+    look = look_at_empty(row, claims, now)
+    until = look.get(HIDDEN_UNTIL) or utc(row.get(HIDDEN_UNTIL))
     if not hides_speech(row):
         if HIDES_SPEECH not in row:
             return {}
         nothing: dict[str, Any] = {HIDES_SPEECH: False, **NOTHING_HIDDEN}
-        if waits_to_go:
-            nothing.update({HIDDEN_SINCE: row.get(HIDDEN_SINCE), HIDDEN_UNTIL: until})
+        if look:
+            nothing.update({HIDDEN_SINCE: row.get(HIDDEN_SINCE), **look})
         elif not row[HIDES_SPEECH]:
             # A look that is due can have been set since this pass began.
             del nothing[HIDDEN_UNTIL], nothing[HIDDEN_SINCE]

@@ -25,7 +25,7 @@ QUERIES = {node['refId']: node['model']['expr'] for node in RULE['data'] if node
         (0, 0, 900, 0, 0, 0),  # The backend does not have the phase yet.
         (3600, 0, 900, 290, 290, 1),  # Words in workerd are late.
         (0, 1, 900, 290, 290, 1),  # A recording is late.
-        (0, 0, 900, 290, 0, 1),  # The phase runs and never gets to its end.
+        (0, 0, 900, 290, 0, 1),  # The phase never gets to its end, or every sweep dies before it.
         (0, 0, 0, 0, 0, 1),  # Nothing sweeps at all.
     ],
 )

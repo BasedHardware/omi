@@ -218,6 +218,26 @@ async def test_the_end_of_hidden_speech_stops_with_the_time_of_the_sweep(sweep, 
 
 
 @pytest.mark.asyncio
+async def test_a_sweep_that_dies_before_its_last_phase_leaves_a_number(sweep, monkeypatch):
+    """An alert compares the sweeps that began with those that ended hidden speech."""
+
+    def numbers():
+        return [steps('hidden_speech', outcome) for outcome in ('begun', 'finished')]
+
+    begun, finished = numbers()
+    assert (await post_sweep()).status_code == 200
+    assert numbers() == [begun + 1, finished + 1]
+
+    async def dies(*_):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(recovery_sweep, 'run_phase', dies)
+    with pytest.raises(asyncio.CancelledError):
+        await service.sweep()
+    assert numbers() == [begun + 2, finished + 1]
+
+
+@pytest.mark.asyncio
 async def test_a_sweep_without_failures_still_answers_with_its_counts(sweep):
     sweep.scans.add('v3_pending', 'first', 'r')
     sweep.scans.add('v3_process_pending', 'second', 'c')

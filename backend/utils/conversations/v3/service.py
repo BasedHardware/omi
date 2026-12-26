@@ -3269,6 +3269,7 @@ async def sweep():
     from utils.conversations.v3 import memory
 
     started = time.monotonic()
+    recovery_sweep.begun()
     try:
         async with asyncio.timeout(recovery_sweep.CLIENT_SECONDS):
             client = await run_blocking(db_executor, store.get_firestore_client)
