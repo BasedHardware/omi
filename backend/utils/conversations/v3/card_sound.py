@@ -31,12 +31,12 @@ from uuid import NAMESPACE_URL, uuid5
 from google.api_core.exceptions import GoogleAPIError
 
 from config.conversations_v3 import card_sound_enabled
-from database.audio_timeline import chunk_span_bounds
+from database.audio_timeline import chunk_span_bounds, playback_origin
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversations_v3_nearby import nearby
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.v3 import planner
-from utils.conversations.v3.outline import playback_origin, utc
+from utils.conversations.v3.outline import utc
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)

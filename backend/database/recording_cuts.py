@@ -6,7 +6,7 @@ The planners only read. A delete commits their writes together with the card's t
 from datetime import timedelta
 from typing import Any
 
-from utils.conversations.v3.outline import playback_origin
+from database.audio_timeline import playback_origin
 
 # A deleted interval whose cut still waits for the erasure. Only the vendor send check reads it.
 SEND_BLOCKED = 'send_blocked_spans'

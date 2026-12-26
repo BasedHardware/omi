@@ -8,8 +8,9 @@ from typing import Any
 from fastapi import HTTPException
 
 from database import conversations as conversations_db
+from database.audio_timeline import playback_origin
 from utils.conversations.media_disclosure import audio_allowed
-from utils.conversations.v3.outline import utc, playback_origin
+from utils.conversations.v3.outline import utc
 from models.pre_pairing_quarantine import utc_datetime
 from utils.other.gcs_read_reuse import ReadMemo
 

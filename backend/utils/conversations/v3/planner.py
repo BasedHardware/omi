@@ -11,6 +11,7 @@ from config.conversations_v3 import (
     transcript_size_cap_enabled,
     uncertain_background_min_words,
 )
+from database.audio_timeline import playback_origin
 from database.go_conversation_purge import stored_cloud_sync
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
@@ -25,7 +26,7 @@ from utils.conversations.v3 import (
 import utils.conversations.v3.quality_guards as quality_guards
 import utils.conversations.v3.section_clip as section_clip
 from utils.conversations.v3.late_absorb import ABSORB_REACH, absorb_unowned
-from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
+from utils.conversations.v3.outline import SILENCE, sitdown as is_sitdown
 from utils.conversations.admission import user_curated, home_hide_reason
 from utils.conversations.pre_pairing_quarantine import (
     QUARANTINE_EXPIRES_FIELD,

@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from typing import Dict, List, Mapping, Optional, Tuple
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 # 1 ms: filename-rounding tolerance for coverage and continuity checks.
 COVERAGE_TOLERANCE_SECONDS = 0.001
@@ -22,6 +23,23 @@ MAX_EXACT_PARTS = 50
 NEAR_SECONDS = 1.0
 # Go builds a whole part in memory, at most 256 MiB (2.3 hours) of sound.
 MAX_JOINED_SECONDS = 7200.0
+
+
+def _utc(value: Any) -> Any:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
+
+
+def playback_origin(audio_file: Mapping, recording: Mapping) -> Optional[datetime]:
+    """When a saved file starts on the recorded clock, or None when neither it nor its recording says."""
+    value = audio_file.get('playback_start')
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return datetime.fromtimestamp(value, timezone.utc)
+    stamps = audio_file.get('chunk_timestamps') or []
+    return _utc(audio_file.get('started_at')) or (
+        datetime.fromtimestamp(min(stamps), timezone.utc) if stamps else _utc(recording.get('started_at'))
+    )
 
 
 def chunk_span(chunk: Mapping) -> Optional[Dict]:
