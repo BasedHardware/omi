@@ -826,9 +826,10 @@ account. Deleting single conversations never sets it. A time in the future is re
 | Recorded | Answer |
 | --- | --- |
 | Outside every deleted time | Goes on, from the first second |
-| Runs into kept time, with at most 120 s of deleted time | Goes on |
-| Inside, or with more than 120 s of deleted time | Held |
-| No sure date: the recorder doubted its clock, a date before 2024 or in the future, or a receipt time | Held for 60 days after the time was set, then goes on |
+| Touches a deleted time, however little | Held whole. Of a piece that runs over the border, up to about a minute of kept speech waits too: it is not split |
+| No sure date: the recorder doubted its clock, a date before 2024 or in the future, or a receipt time | Held for as long as the account has a deleted time |
+
+The upload door knows only where a file starts and judges by that. The check before a vendor call knows its length.
 
 A necklace that lost power goes on from the time it last saved, so new speech can carry a past date that looks right.
 That is why the only answer is to hold: the sound is neither shown nor erased. No answer tells a phone that it is done,
@@ -836,13 +837,15 @@ because older apps then erase their file.
 
 | Way in | With `on` |
 | --- | --- |
-| `POST /v2/sync-local-files`, before anything is staged | `409 record_capture_conflict`. Unreadable: `503` |
+| `POST /v2/sync-local-files`, before the age limit and before anything is staged | `409 record_capture_conflict`. Unreadable: `503`. If the files of one request need different answers, `413 deleted_time_mixed` makes the phone (1.0.573 and later) send them one by one; other clients get the `409` for all |
 | The same route served by Go | Handed to Python before Go reads the body, if the owner has a deleted time or it cannot be read |
 | Any piece before a vendor call, Python and Go: live, late, held and released, recovered | Waits like a partly deleted piece. Newer sound passes it |
 | GPU admission | Waits an hour, spends nothing. An owner whose time answers slower than 1 s waits for the next round alone |
 | Finish on the phone | The fast pass is refused before it sends anything, and again inside the write. The queue then decides piece by piece |
-| v3 builder | Lines from the deleted time join no conversation. The time is read before the recordings and compared inside the commit, so one set in between stops that commit. Unreadable: no commit, retried |
-| Reading a recording, playing a conversation, data export, the waiting card | Without the deleted time |
+| Replay of held sound (`/v1/held-audio`) | Not listed, not given out (`404`), and its text is refused (`409 deleted_time`), again inside the write. Unreadable: `503` |
+| Text of a recording from the phone or a desktop (`from-segments`) | Whole recording inside: `422`, the client keeps it and goes on with the next. Over the border: only the lines outside are stored, and the client's own notes are dropped. Unreadable: `503` |
+| v3 builder | Lines from the deleted time join no conversation, wherever the header says the recording ends. The time is read before the recordings and compared inside the commit, so one set in between stops that commit. Unreadable: no commit, retried |
+| Reading a recording or a conversation, playback, data export, the waiting card | Without the deleted time. Playback keeps everything outside it |
 
 `DELETED_TIME_ENABLED` is `off` (default, also when empty or not set) or `on`, in exactly these words. Any other word
 stops the process as it starts, in Python and in Go. Off reads nothing of it, also not what an earlier run left behind:
@@ -855,18 +858,29 @@ values file, and drain draft images, before relying on off. Turn on workerd and 
 route; turn off in the opposite order. While some of them are on and others off, held sound can still get through, so
 set no real time until all of them are on.
 
-Cost while on: one more document in the batched read before a vendor call and in the builder's commit, and one small read
-per upload, per owner in a GPU admission batch, per Finish, per builder pass and per recording shown. Counters:
+Hardly any account has a deleted time, and the others must not wait for a lookup. Each process keeps the list of those
+that have one (`database/deleted_time.py`, `AccountScope`), at most five minutes old, and asks Firestore for the
+document only if the account is on it. If the list cannot be refreshed, the last one clears accounts for six hours. The
+checks before a vendor call and inside a commit always read the document. So a new time counts at once where sound is
+sent and stored, and **everywhere after five minutes**: until then an upload is still taken in, and then waits before
+the vendor.
+
+Cost while on: one more document in the batched read before a vendor call and in the builder's commit, one list query
+per process and minute, and one small read per request for the accounts on the list. Counters:
 `omi_deleted_time_verdicts_total{site,verdict}` and `omi_go_deleted_time_verdicts_total{verdict}`.
 
 The builder keeps the deleted time in memory only (`ACCOUNT_DELETED`). Stored on a recording as `deleted_spans` it would
-start the erasure of its sound. After `lift`, held pieces go on by themselves, those on a
-phone until about 90 days after they were recorded (`waiting_uploads`, best effort from day 60). A recording that was already built
-shows its lines again at its next build.
+start the erasure of its sound.
 
-Not covered: up to 120 s of deleted time in a piece that runs into kept time still reaches the vendor, though the
-builder shows none of it. Text from an app, an import, on-device transcription or a replay of held sound
-is not held, nor is sound on the live socket.
+After `lift`, held pieces go on by themselves. The document remembers the time that was taken back, so files that grew
+old while they waited pass the age limit. `lift` also marks the recordings that may have been built without their lines,
+and the v3 sweep builds them again. If marking broke off, `ops.py deleted-time rebuild` repeats it. Lines that were cut
+from a text recording at the border do not come back: they were never stored.
+
+Not held, on purpose: conversations that the owner or an app they chose brings in (`external_integration`, `limitless`),
+because a deletion of the account's own sound is not about them. Not held yet: sound on the live socket. It is recorded
+as it arrives, so it cannot be older than the deletion unless the recorder's clock is wrong. The summary of held minutes
+still counts the minutes that wait.
 
 A piece that waits on the server still follows the staging bucket's lifecycle. The phone then finds no job, sends its
 file again and gets the `409`, so its copy stays with the phone.

@@ -15,6 +15,7 @@ cloud credentials, for holds, retention checks, DSAR exports and account operati
     python scripts/support/ops.py --ticket T --actor A --reason R deleted-time show UID
     python scripts/support/ops.py --ticket T --actor A --reason R deleted-time set UID --everything --before 2026-12-01T10:00Z --apply
     python scripts/support/ops.py --ticket T --actor A --reason R deleted-time lift UID --index 0 --revision 1 --apply
+    python scripts/support/ops.py --ticket T --actor A --reason R deleted-time rebuild UID --apply
     python scripts/support/ops.py --ticket T --actor A --reason R retention check UID [--conversation CID] [--month 2025-08]
     python scripts/support/ops.py --ticket T --actor A --reason R dsar export UID --approval NOTE_ID --apply
     python scripts/support/ops.py --ticket T --actor A --reason R account summary UID

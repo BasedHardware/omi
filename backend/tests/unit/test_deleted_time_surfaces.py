@@ -16,6 +16,7 @@ from config.deleted_time import DeletedSpan
 from database import batch_pipeline_privacy, conversation_disclosure, deleted_time as stored
 from database import _client as db_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from tests.unit import test_conversations_v3_fast_finish as finish_tests
 from tests.unit.test_conversation_playback_artifact import _v3_fixture
@@ -314,6 +315,23 @@ def test_a_plain_card_is_not_shown_while_the_time_cannot_be_read(account, monkey
     monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
     with pytest.raises(media_disclosure.CardUnreadable):
         media_disclosure.read_card(UID, 'plain', plain(), firestore_client=account.strict)
+
+
+def test_a_page_of_cards_reads_the_time_once(account, monkeypatch):
+    account.deletes(end=T0 + timedelta(seconds=50))
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: account.strict)
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda *_a, **_k: set())
+    read = Mock(wraps=media_disclosure.deleted_intervals)
+    monkeypatch.setattr(media_disclosure, 'deleted_intervals', read)
+    rows = [plain(), plain(id='app', source='external_integration'), plain(id='locked', is_locked=True)]
+    cards = media_disclosure.visible_cards(UID, rows, owner=True)
+    # A locked row comes back as stored: its caller withholds the text.
+    assert [len(card['transcript_segments']) for card in cards] == [1, 2, 2]
+    read.assert_called_once()
+    account.strict.rows[PLACE]['version'] = 2
+    with pytest.raises(ConversationMarkersUnavailable):
+        media_disclosure.visible_cards(UID, rows, owner=True)
 
 
 # ------------------------------------------------------------------ the waiting card and the exports

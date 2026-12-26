@@ -130,11 +130,14 @@ for a request to delete the whole account.
 | `deleted-time show <uid>` | Lists the deleted times with their `index`, and the `revision` that `lift` needs |
 | `deleted-time set <uid> --everything --before <time> --apply` | Everything recorded before that time |
 | `deleted-time set <uid> --from <time> --before <time> --apply` | Only that period. Times need a zone and may not be in the future |
-| `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on the phone within a day if the app syncs, but not once it is about 90 days old |
+| `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on the phone within a day if the app syncs, however old it is by then. Recordings that were built without their lines are built again |
+| `deleted-time rebuild <uid> --apply` | Repeats that last step, if `lift` says that not every recording is marked |
 
 Look twice: run `show`, compare the times with the owner's own words, then run the change with the `revision` you saw.
 It is refused if anything changed in between. Check the account id against the ticket: a wrong one holds a stranger's
 sound until somebody lifts it.
+
+A new time is in force everywhere after five minutes. Before that, look at nothing the owner might still see.
 
 The command erases nothing that is stored. It exists only where `DELETED_TIME_ENABLED=on` is set: without it `ops.py`
 does not know `deleted-time`. Set it only when every server has it on too: the command cannot see their setting, and
