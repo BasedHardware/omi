@@ -8,7 +8,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/services/notifications/full_phone_notice.dart';
 
 import '../support/crashlytics_recorder.dart';
 
@@ -105,6 +107,60 @@ void main() {
     expect(calls.last, 'createNewNotification');
     expect(messaging.subscriptions, 1);
     expect(messaging.initialMessages, 1);
+  });
+
+  testWidgets('a storage alert respects a delayed permission check, post result, payload and cancellation id',
+      (tester) async {
+    await SharedPreferencesUtil.init();
+    final prefs = SharedPreferencesUtil()..uid = 'owner';
+    final permission = Completer<bool>();
+    final posted = Completer<bool>();
+    final ids = <int>[];
+    final posts = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getBadgeCount') return 0;
+      if (call.method.endsWith('TimeZoneIdentifier')) return 'UTC';
+      if (call.method == 'isNotificationAllowed') return permission.future;
+      if (call.method == 'cancelNotification') ids.add(call.arguments as int);
+      if (call.method == 'createNewNotification') {
+        posts.add((call.arguments as Map)['content'] as Map);
+        return posts.length == 1 ? posted.future : true;
+      }
+      return true;
+    });
+    final service = NotificationService.instance;
+    addTearDown(() => WidgetsBinding.instance.removeObserver(service as WidgetsBindingObserver));
+    await service.initialize();
+    await tester.pump();
+    expect(ids, [15502]);
+    ids.clear();
+    var now = DateTime(2026, 12, 26);
+    var state = AppLifecycleState.paused;
+    final notice = FullPhoneNotice(now: () => now, lifecycle: () => state);
+    void warn() => notice.onRecordingSaved(low: true, stillLow: () async => true);
+    warn();
+    state = AppLifecycleState.resumed;
+    permission.complete(true);
+    await tester.pump();
+    expect(posts, isEmpty);
+    state = AppLifecycleState.paused;
+    now = now.add(const Duration(minutes: 10));
+    warn();
+    await tester.pump();
+    expect(posts.single['id'], 15502);
+    expect(posts.single['payload'], {'navigate_to': '/offline-sync'});
+    final key = FullPhoneNoticeKind.almostFull.shownAtKey;
+    expect(prefs.getInt(key), 0);
+    posted.complete(false);
+    await tester.pump();
+    expect(prefs.getInt(key), 0);
+    now = now.add(const Duration(minutes: 10));
+    warn();
+    await tester.pump();
+    expect(prefs.getInt(key), now.millisecondsSinceEpoch);
+    notice.reset();
+    await tester.pump();
+    expect(ids, [15502]);
   });
 
   testWidgets('unrelated initialization errors still reach startup diagnostics', (tester) async {

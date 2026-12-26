@@ -2397,6 +2397,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     }
 
     if (indexSaved) {
+      if (flushedCount > 0 && _isCurrent(generation)) _recordingSaved();
       for (final wal in durableWals) {
         // Recorded before the in-memory copy is released; observational only.
         if (_isCurrent(generation)) {

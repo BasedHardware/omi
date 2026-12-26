@@ -10954,10 +10954,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get captureStarting => '正在启动…';
 
   @override
-  String get phoneStorageAlmostFull => '手机存储空间即将用完';
+  String get phoneStorageAlmostFull => '手机存储空间不足';
 
   @override
-  String get phoneStorageAlmostFullBody => '可用空间约为 1 GB 或更少。';
+  String get phoneStorageAlmostFullBody => '请释放空间以继续录音。';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi 无法保存音频';
+
+  @override
+  String get phoneStorageCannotSaveBody => '请释放手机存储空间。';
 
   @override
   String get capturePhoneStorageFull => '手机存储空间已满';
@@ -14393,7 +14399,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncHealthAlerts => '同步状态提醒';
 
   @override
-  String get syncHealthAlertsDescription => '如果 Omi 超过一天未同步录音，则发出提醒';
+  String get syncHealthAlertsDescription => '当手机存储空间不足或录音停止同步时提醒我。';
 
   @override
   String get syncStallAlertTitle => 'Omi 未同步';

@@ -3140,6 +3140,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneStorage',
     'phoneStorageAlmostFull',
     'phoneStorageAlmostFullBody',
+    'phoneStorageCannotSave',
+    'phoneStorageCannotSaveBody',
     'phoneStorageDesc',
     'phoneTryAgain',
     'phoneUnmute',
@@ -18396,6 +18398,14 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get phoneStorageAlmostFullBody =>
       RemoteCopy.active?.text('phoneStorageAlmostFullBody', localeName) ?? super.phoneStorageAlmostFullBody;
+
+  @override
+  String get phoneStorageCannotSave =>
+      RemoteCopy.active?.text('phoneStorageCannotSave', localeName) ?? super.phoneStorageCannotSave;
+
+  @override
+  String get phoneStorageCannotSaveBody =>
+      RemoteCopy.active?.text('phoneStorageCannotSaveBody', localeName) ?? super.phoneStorageCannotSaveBody;
 
   @override
   String get phoneStorageDesc => RemoteCopy.active?.text('phoneStorageDesc', localeName) ?? super.phoneStorageDesc;

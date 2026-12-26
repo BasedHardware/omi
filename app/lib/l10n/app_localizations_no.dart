@@ -11146,10 +11146,16 @@ class AppLocalizationsNo extends AppLocalizations {
   String get captureStarting => 'Starter…';
 
   @override
-  String get phoneStorageAlmostFull => 'Telefonlagringen er nesten full';
+  String get phoneStorageAlmostFull => 'Telefonlagring nesten full';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Omtrent 1 GB eller mindre er ledig.';
+  String get phoneStorageAlmostFullBody => 'Frigjør plass for å fortsette opptak.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi kan ikke lagre lyd';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Frigjør plass på telefonen din.';
 
   @override
   String get capturePhoneStorageFull => 'Telefonlagringen er full';
@@ -14627,7 +14633,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncHealthAlerts => 'Synkroniseringsvarsler';
 
   @override
-  String get syncHealthAlertsDescription => 'Varsle hvis Omi ikke har synkronisert opptak på over et døgn';
+  String get syncHealthAlertsDescription => 'Advar meg om lav telefonlagring eller opptak som slutter å synkronisere.';
 
   @override
   String get syncStallAlertTitle => 'Omi synkroniserer ikke';

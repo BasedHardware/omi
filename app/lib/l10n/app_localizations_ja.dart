@@ -10975,10 +10975,16 @@ class AppLocalizationsJa extends AppLocalizations {
   String get captureStarting => '開始中…';
 
   @override
-  String get phoneStorageAlmostFull => '端末の空き容量わずか';
+  String get phoneStorageAlmostFull => 'スマートフォンのストレージが不足しています';
 
   @override
-  String get phoneStorageAlmostFullBody => '空き容量は約1GB以下です。';
+  String get phoneStorageAlmostFullBody => '録音を続けるには空き容量を増やしてください。';
+
+  @override
+  String get phoneStorageCannotSave => 'Omiは音声を保存できません';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'スマートフォンの空き容量を増やしてください。';
 
   @override
   String get capturePhoneStorageFull => '端末の空き容量なし';
@@ -14408,7 +14414,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncHealthAlerts => '同期状態の通知';
 
   @override
-  String get syncHealthAlertsDescription => 'Omi の録音が 1 日以上同期されていないときに通知します';
+  String get syncHealthAlertsDescription => 'スマートフォンのストレージ不足や同期が停止した録音について警告します。';
 
   @override
   String get syncStallAlertTitle => 'Omi が同期されていません';

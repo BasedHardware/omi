@@ -11175,10 +11175,16 @@ class AppLocalizationsLv extends AppLocalizations {
   String get captureStarting => 'Sāk…';
 
   @override
-  String get phoneStorageAlmostFull => 'Tālruņa krātuve ir gandrīz pilna';
+  String get phoneStorageAlmostFull => 'Tālruņa atmiņa gandrīz pilna';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Brīvs ir aptuveni 1 GB vai mazāk.';
+  String get phoneStorageAlmostFullBody => 'Atbrīvojiet vietu, lai turpinātu ierakstīšanu.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi nevar saglabāt audio';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Atbrīvojiet vietu tālrunī.';
 
   @override
   String get capturePhoneStorageFull => 'Tālruņa krātuve ir pilna';
@@ -14660,7 +14666,8 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncHealthAlerts => 'Sinhronizācijas stāvokļa brīdinājumi';
 
   @override
-  String get syncHealthAlertsDescription => 'Brīdināt, ja Omi vairāk nekā dienu nav sinhronizējis ierakstus';
+  String get syncHealthAlertsDescription =>
+      'Brīdināt mani par zemu tālruņa atmiņu vai ierakstiem, kas pārtrauc sinhronizāciju.';
 
   @override
   String get syncStallAlertTitle => 'Omi nesinhronizējas';

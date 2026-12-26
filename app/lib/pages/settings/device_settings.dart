@@ -8,6 +8,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:omi/services/notifications/full_phone_notice.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/connect.dart';
@@ -634,6 +635,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             onChanged: (value) {
               setState(() => _syncAlertsEnabled = value);
               SharedPreferencesUtil().syncAlertsEnabled = value;
+              if (!value) FullPhoneNotice.instance.reset();
             },
           ),
         // Native diagnostics persist per device, so a disconnected pendant can still send its

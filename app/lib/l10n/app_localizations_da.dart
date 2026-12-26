@@ -11133,10 +11133,16 @@ class AppLocalizationsDa extends AppLocalizations {
   String get captureStarting => 'Starter…';
 
   @override
-  String get phoneStorageAlmostFull => 'Telefonens lager er næsten fuldt';
+  String get phoneStorageAlmostFull => 'Telefonlager næsten fuldt';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Der er cirka 1 GB eller mindre ledigt.';
+  String get phoneStorageAlmostFullBody => 'Frigør plads for at fortsætte optagelsen.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi kan ikke gemme lyd';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Frigør plads på din telefon.';
 
   @override
   String get capturePhoneStorageFull => 'Telefonens lager er fuldt';
@@ -14618,7 +14624,8 @@ class AppLocalizationsDa extends AppLocalizations {
   String get syncHealthAlerts => 'Synkroniseringsadvarsler';
 
   @override
-  String get syncHealthAlertsDescription => 'Advar, hvis Omi ikke har synkroniseret optagelser i over et døgn';
+  String get syncHealthAlertsDescription =>
+      'Advar mig om lav telefonlagerplads eller optagelser, der stopper med at synkronisere.';
 
   @override
   String get syncStallAlertTitle => 'Omi synkroniserer ikke';

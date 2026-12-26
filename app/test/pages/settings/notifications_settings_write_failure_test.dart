@@ -55,15 +55,24 @@ void main() {
     SharedPreferencesUtil().notificationFrequency = 2;
   });
 
+  testWidgets('phone-only users can turn off recording alerts', (tester) async {
+    await _pumpPage(tester);
+    final toggle = find.byKey(const Key('sync_health_alerts_toggle'));
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: toggle, matching: find.byType(Switch)));
+    await tester.pump();
+    expect(SharedPreferencesUtil().syncAlertsEnabled, isFalse);
+  });
+
   testWidgets('a failed daily summary toggle puts the switch back', (tester) async {
     await _pumpPage(tester);
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
-
-    await tester.tap(find.byType(Switch));
+    final toggle = find.descendant(of: find.byKey(const Key('daily_summary_toggle')), matching: find.byType(Switch));
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    await tester.tap(toggle);
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
     await tester.pump();
-
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(tester.widget<Switch>(toggle).value, isTrue);
   });
 
   testWidgets('a failed frequency change keeps the saved frequency', (tester) async {

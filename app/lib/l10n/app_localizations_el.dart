@@ -11222,10 +11222,16 @@ class AppLocalizationsEl extends AppLocalizations {
   String get captureStarting => 'Έναρξη…';
 
   @override
-  String get phoneStorageAlmostFull => 'Ο χώρος του τηλεφώνου σχεδόν γέμισε';
+  String get phoneStorageAlmostFull => 'Ο χώρος αποθήκευσης τηλεφώνου είναι χαμηλός';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Απομένει περίπου 1 GB ή λιγότερο.';
+  String get phoneStorageAlmostFullBody => 'Ελευθερώστε χώρο για να συνεχίσετε την εγγραφή.';
+
+  @override
+  String get phoneStorageCannotSave => 'Το Omi δεν μπορεί να αποθηκεύσει ήχο';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Ελευθερώστε χώρο στο τηλέφωνό σας.';
 
   @override
   String get capturePhoneStorageFull => 'Ο χώρος του τηλεφώνου γέμισε';
@@ -14724,7 +14730,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncHealthAlerts => 'Ειδοποιήσεις κατάστασης συγχρονισμού';
 
   @override
-  String get syncHealthAlertsDescription => 'Ειδοποίηση αν το Omi δεν συγχρόνισε ηχογραφήσεις για πάνω από μια μέρα';
+  String get syncHealthAlertsDescription =>
+      'Να με ειδοποιείτε για χαμηλό χώρο αποθήκευσης τηλεφώνου ή εγγραφές που σταματούν να συγχρονίζονται.';
 
   @override
   String get syncStallAlertTitle => 'Το Omi δεν συγχρονίζεται';

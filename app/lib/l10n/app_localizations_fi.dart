@@ -11148,10 +11148,16 @@ class AppLocalizationsFi extends AppLocalizations {
   String get captureStarting => 'Käynnistetään…';
 
   @override
-  String get phoneStorageAlmostFull => 'Puhelimen tallennustila melkein täynnä';
+  String get phoneStorageAlmostFull => 'Puhelimen tallennustila vähissä';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Vapaana on noin 1 Gt tai vähemmän.';
+  String get phoneStorageAlmostFullBody => 'Vapauta tilaa jatkaaksesi tallennusta.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ei voi tallentaa ääntä';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Vapauta tilaa puhelimestasi.';
 
   @override
   String get capturePhoneStorageFull => 'Puhelimen tallennustila täynnä';
@@ -14629,7 +14635,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get syncHealthAlerts => 'Synkronoinnin tila-ilmoitukset';
 
   @override
-  String get syncHealthAlertsDescription => 'Ilmoita, jos Omi ei ole synkronoinut tallenteita yli vuorokauteen';
+  String get syncHealthAlertsDescription =>
+      'Varoita minua, jos puhelimen tallennustila on vähissä tai tallennukset lakkaavat synkronoitumasta.';
 
   @override
   String get syncStallAlertTitle => 'Omi ei synkronoi';

@@ -11155,10 +11155,16 @@ class AppLocalizationsMr extends AppLocalizations {
   String get captureStarting => 'सुरू होत आहे…';
 
   @override
-  String get phoneStorageAlmostFull => 'फोन स्टोरेज जवळजवळ भरले';
+  String get phoneStorageAlmostFull => 'फोनची स्टोरेज कमी आहे';
 
   @override
-  String get phoneStorageAlmostFullBody => 'सुमारे 1 GB किंवा त्यापेक्षा कमी जागा रिकामी आहे.';
+  String get phoneStorageAlmostFullBody => 'रेकॉर्डिंग सुरू ठेवण्यासाठी जागा मोकळी करा.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ऑडिओ सेव्ह करू शकत नाही';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'तुमच्या फोनवर जागा मोकळी करा.';
 
   @override
   String get capturePhoneStorageFull => 'फोन स्टोरेज भरले';
@@ -14632,7 +14638,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get syncHealthAlertsDescription =>
-      'Omi ने एका दिवसापेक्षा जास्त काळ रेकॉर्डिंग्ज सिंक केल्या नाहीत तेव्हा सूचित करा';
+      'फोनची स्टोरेज कमी असल्यास किंवा रेकॉर्डिंग सिंक होणे थांबल्यास मला सूचित करा.';
 
   @override
   String get syncStallAlertTitle => 'Omi सिंक होत नाहीये';

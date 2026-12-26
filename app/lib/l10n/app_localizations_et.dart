@@ -11144,7 +11144,13 @@ class AppLocalizationsEt extends AppLocalizations {
   String get phoneStorageAlmostFull => 'Telefoni mälu on peaaegu täis';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Vaba on umbes 1 GB või vähem.';
+  String get phoneStorageAlmostFullBody => 'Salvestamise jätkamiseks vabastage ruumi.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ei saa heli salvestada';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Vabastage ruumi oma telefonis.';
 
   @override
   String get capturePhoneStorageFull => 'Telefoni mälu on täis';
@@ -14623,7 +14629,8 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncHealthAlerts => 'Sünkroonimise hoiatused';
 
   @override
-  String get syncHealthAlertsDescription => 'Teavita, kui Omi pole üle päeva salvestusi sünkrooninud';
+  String get syncHealthAlertsDescription =>
+      'Hoiata mind telefoni mälu nappuse või sünkroonimise lõpetanud salvestiste kohta.';
 
   @override
   String get syncStallAlertTitle => 'Omi ei sünkrooni';

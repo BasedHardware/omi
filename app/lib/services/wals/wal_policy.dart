@@ -68,6 +68,31 @@ extension _FreeDiskBytes on LocalWalSyncImpl {
   }
 }
 
+/// Alert decisions use measured volume space after cleanup, never transfer reservations.
+extension CaptureStorageNotice on LocalWalSyncImpl {
+  Future<bool> _belowAfterWrites(int threshold) async {
+    final generation = _sessionGeneration;
+    await _bufferQueue;
+    await _retentionSweepInFlight;
+    if (!_isCurrent(generation) || _admissionReservations.isNotEmpty) return false;
+    final free = await _freeDiskBytes();
+    return _isCurrent(generation) && free != null && free < threshold;
+  }
+
+  bool get storageRefusedFrame =>
+      !_lastFrameAccepted && !_stopIngressClosed && _retentionRisk?.reason == 'disk_reserve';
+
+  Future<bool> cannotSaveFrame(int bytes) async =>
+      await _belowAfterWrites(minFreeDiskReserveBytes + bytes) && _retentionRisk?.reason == 'disk_reserve';
+
+  void _recordingSaved() {
+    FullPhoneNotice.instance.onRecordingSaved(
+      low: _lowPhoneStorageSince != null,
+      stillLow: () => _belowAfterWrites(lowPhoneStorageWarningBytes),
+    );
+  }
+}
+
 extension FreeDiskProbeTesting on LocalWalSyncImpl {
   /// Free-space probes this ledger issued so far; [FreeDiskSpace] may answer one without a volume query.
   @visibleForTesting
@@ -111,7 +136,6 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
         _lowPhoneStorageSince = low ? _lowPhoneStorageSince ?? _now() : null;
         if (_retentionRisk?.refusesAudio == true) _retentionRisk = null;
         if (changed) _notifyUpdated(admittedGeneration);
-        FullPhoneNotice.instance.onRecordingAccepted(low: low);
       }
     }
     if (blockReason == null) {

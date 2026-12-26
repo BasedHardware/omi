@@ -11192,10 +11192,16 @@ class AppLocalizationsHu extends AppLocalizations {
   String get captureStarting => 'Indítás…';
 
   @override
-  String get phoneStorageAlmostFull => 'A telefon tárhelye majdnem megtelt';
+  String get phoneStorageAlmostFull => 'Kevés a telefon tárhelye';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Körülbelül 1 GB vagy kevesebb szabad.';
+  String get phoneStorageAlmostFullBody => 'Szabadítson fel helyet a felvétel folytatásához.';
+
+  @override
+  String get phoneStorageCannotSave => 'Az Omi nem tud hanganyagot menteni';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Szabadítson fel helyet a telefonján.';
 
   @override
   String get capturePhoneStorageFull => 'A telefon tárhelye megtelt';
@@ -14683,7 +14689,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get syncHealthAlertsDescription =>
-      'Figyelmeztetés, ha az Omi több mint egy napja nem szinkronizált felvételeket';
+      'Figyelmeztessen, ha kevés a telefon tárhelye, vagy ha a felvételek szinkronizálása leáll.';
 
   @override
   String get syncStallAlertTitle => 'Az Omi nem szinkronizál';

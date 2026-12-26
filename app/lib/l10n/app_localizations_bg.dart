@@ -11190,7 +11190,13 @@ class AppLocalizationsBg extends AppLocalizations {
   String get phoneStorageAlmostFull => 'Паметта на телефона е почти пълна';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Свободни са около 1 GB или по-малко.';
+  String get phoneStorageAlmostFullBody => 'Освободете място, за да продължите да записвате.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi не може да запази аудио';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Освободете място на телефона си.';
 
   @override
   String get capturePhoneStorageFull => 'Паметта на телефона е пълна';
@@ -14674,7 +14680,8 @@ class AppLocalizationsBg extends AppLocalizations {
   String get syncHealthAlerts => 'Сигнали за състоянието на синхронизацията';
 
   @override
-  String get syncHealthAlertsDescription => 'Сигнал, ако Omi не е синхронизирал записи повече от ден';
+  String get syncHealthAlertsDescription =>
+      'Предупреждавай ме за малко място в паметта на телефона или за записи, които спират да се синхронизират.';
 
   @override
   String get syncStallAlertTitle => 'Omi не се синхронизира';

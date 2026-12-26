@@ -279,7 +279,7 @@ void main() {
       await _openActivity(tester, _Sync([_phone(), _pendant()]), multi: multi);
       final opened = await openHomeDeepLink(
         tester.element(find.byKey(_row)),
-        HomeDeepLink.parse(FullPhoneNotice.route)!,
+        HomeDeepLink.parse(FullPhoneNotice.payload['navigate_to']!)!,
         openSettings: () async {},
       );
       await tester.pumpAndSettle();

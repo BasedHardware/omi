@@ -11148,10 +11148,16 @@ class AppLocalizationsCs extends AppLocalizations {
   String get captureStarting => 'Spouštění…';
 
   @override
-  String get phoneStorageAlmostFull => 'Úložiště telefonu je téměř plné';
+  String get phoneStorageAlmostFull => 'Málo místa v úložišti telefonu';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Volný je přibližně 1 GB nebo méně.';
+  String get phoneStorageAlmostFullBody => 'Uvolněte místo pro pokračování v nahrávání.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi nemůže uložit zvuk';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Uvolněte místo v telefonu.';
 
   @override
   String get capturePhoneStorageFull => 'Úložiště telefonu je plné';
@@ -14626,7 +14632,8 @@ class AppLocalizationsCs extends AppLocalizations {
   String get syncHealthAlerts => 'Upozornění na stav synchronizace';
 
   @override
-  String get syncHealthAlertsDescription => 'Upozornit, když Omi déle než den nesynchronizuje nahrávky';
+  String get syncHealthAlertsDescription =>
+      'Upozornit mě na nedostatek místa v úložišti telefonu nebo na nahrávky, které se přestaly synchronizovat.';
 
   @override
   String get syncStallAlertTitle => 'Omi se nesynchronizuje';

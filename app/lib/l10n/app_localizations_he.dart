@@ -11063,7 +11063,13 @@ class AppLocalizationsHe extends AppLocalizations {
   String get phoneStorageAlmostFull => 'אחסון הטלפון כמעט מלא';
 
   @override
-  String get phoneStorageAlmostFullBody => 'נותר מקום פנוי של כ-1 GB או פחות.';
+  String get phoneStorageAlmostFullBody => 'פנה מקום כדי להמשיך להקליט.';
+
+  @override
+  String get phoneStorageCannotSave => 'אומי לא יכול לשמור שמע';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'פנה מקום בטלפון שלך.';
 
   @override
   String get capturePhoneStorageFull => 'אחסון הטלפון מלא';
@@ -14518,7 +14524,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get syncHealthAlerts => 'התראות תקינות סנכרון';
 
   @override
-  String get syncHealthAlertsDescription => 'התראה אם Omi לא סנכרן הקלטות במשך יותר מיממה';
+  String get syncHealthAlertsDescription => 'התראה על אחסון טלפון נמוך או הקלטות שמפסיקות להסתנכרן.';
 
   @override
   String get syncStallAlertTitle => 'Omi לא מסתנכרן';

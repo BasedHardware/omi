@@ -26,16 +26,16 @@ abstract class NotificationInterface {
   void saveNotificationToken();
   Future<bool> hasNotificationPermissions();
 
-  /// Returns whether the permission check passed and the notification was handed
-  /// to the presenter. False means it was not presented.
+  /// True only when the local plugin accepts the post. Revalidate after permission checks.
   Future<bool> createNotification({
     String title = '',
     String body = '',
     int notificationId = 1,
+    Future<bool> Function()? beforePost,
     Map<String, String?>? payload,
   });
 
-  void clearNotification(int id);
+  Future<void> clearNotification(int id);
   Future<void> listenForMessages();
 
   Stream<ServerMessage> get listenForServerMessages;

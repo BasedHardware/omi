@@ -11150,7 +11150,13 @@ class AppLocalizationsBn extends AppLocalizations {
   String get phoneStorageAlmostFull => 'ফোনের স্টোরেজ প্রায় পূর্ণ';
 
   @override
-  String get phoneStorageAlmostFullBody => 'প্রায় 1 GB বা তার কম জায়গা খালি আছে।';
+  String get phoneStorageAlmostFullBody => 'রেকর্ডিং চালিয়ে যেতে স্থান খালি করুন।';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi অডিও সেভ করতে পারছে না';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'আপনার ফোনে স্থান খালি করুন।';
 
   @override
   String get capturePhoneStorageFull => 'ফোনের স্টোরেজ পূর্ণ';
@@ -14620,7 +14626,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get syncHealthAlerts => 'সিঙ্ক স্বাস্থ্য সতর্কতা';
 
   @override
-  String get syncHealthAlertsDescription => 'Omi এক দিনের বেশি রেকর্ডিং সিঙ্ক না করলে সতর্কতা দিন';
+  String get syncHealthAlertsDescription => 'ফোনের স্টোরেজ কম থাকলে বা রেকর্ডিং সিঙ্ক হওয়া বন্ধ হলে আমাকে সতর্ক করুন।';
 
   @override
   String get syncStallAlertTitle => 'Omi সিঙ্ক হচ্ছে না';

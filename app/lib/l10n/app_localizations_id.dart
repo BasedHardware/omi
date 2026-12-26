@@ -11153,7 +11153,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get phoneStorageAlmostFull => 'Penyimpanan ponsel hampir penuh';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Ruang kosong sekitar 1 GB atau kurang.';
+  String get phoneStorageAlmostFullBody => 'Kosongkan ruang untuk terus merekam.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi tidak dapat menyimpan audio';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Kosongkan ruang di ponsel Anda.';
 
   @override
   String get capturePhoneStorageFull => 'Penyimpanan ponsel penuh';
@@ -14640,7 +14646,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get syncHealthAlertsDescription =>
-      'Beri tahu saya jika Omi tidak menyinkronkan rekaman selama lebih dari sehari';
+      'Peringatkan saya tentang penyimpanan ponsel yang rendah atau rekaman yang berhenti disinkronkan.';
 
   @override
   String get syncStallAlertTitle => 'Omi tidak tersinkronisasi';

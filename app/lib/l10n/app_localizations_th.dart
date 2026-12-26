@@ -11089,10 +11089,16 @@ class AppLocalizationsTh extends AppLocalizations {
   String get captureStarting => 'กำลังเริ่ม…';
 
   @override
-  String get phoneStorageAlmostFull => 'พื้นที่โทรศัพท์ใกล้เต็ม';
+  String get phoneStorageAlmostFull => 'พื้นที่เก็บข้อมูลในโทรศัพท์เหลือน้อย';
 
   @override
-  String get phoneStorageAlmostFullBody => 'เหลือพื้นที่ว่างประมาณ 1 GB หรือน้อยกว่า';
+  String get phoneStorageAlmostFullBody => 'เพิ่มพื้นที่ว่างเพื่อบันทึกต่อไป';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ไม่สามารถบันทึกเสียงได้';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'เพิ่มพื้นที่ว่างในโทรศัพท์ของคุณ';
 
   @override
   String get capturePhoneStorageFull => 'พื้นที่โทรศัพท์เต็ม';
@@ -14556,7 +14562,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get syncHealthAlerts => 'การแจ้งเตือนสถานะการซิงค์';
 
   @override
-  String get syncHealthAlertsDescription => 'แจ้งเตือนหาก Omi ไม่ได้ซิงค์การบันทึกเป็นเวลาเกินหนึ่งวัน';
+  String get syncHealthAlertsDescription => 'เตือนฉันเมื่อพื้นที่เก็บข้อมูลในโทรศัพท์เหลือน้อยหรือการบันทึกหยุดซิงค์';
 
   @override
   String get syncStallAlertTitle => 'Omi ไม่ได้ซิงค์';

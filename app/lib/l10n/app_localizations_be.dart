@@ -11176,10 +11176,16 @@ class AppLocalizationsBe extends AppLocalizations {
   String get captureStarting => 'Запуск…';
 
   @override
-  String get phoneStorageAlmostFull => 'Памяць тэлефона амаль запоўнена';
+  String get phoneStorageAlmostFull => 'Мала месца на тэлефоне';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Вольна каля 1 ГБ або менш.';
+  String get phoneStorageAlmostFullBody => 'Вызваліце месца, каб працягваць запіс.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi не можа захаваць аўдыя';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Вызваліце месца на тэлефоне.';
 
   @override
   String get capturePhoneStorageFull => 'Памяць тэлефона запоўнена';
@@ -14661,7 +14667,8 @@ class AppLocalizationsBe extends AppLocalizations {
   String get syncHealthAlerts => 'Апавяшчэнні пра стан сінхранізацыі';
 
   @override
-  String get syncHealthAlertsDescription => 'Апавяшчаць, калі запісы Omi не сінхранізуюцца больш за суткі';
+  String get syncHealthAlertsDescription =>
+      'Папярэджваць мяне пра мала месца на тэлефоне або пра запісы, якія перасталі сінхранізавацца.';
 
   @override
   String get syncStallAlertTitle => 'Omi не сінхранізуецца';

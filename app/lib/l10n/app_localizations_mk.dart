@@ -11205,7 +11205,13 @@ class AppLocalizationsMk extends AppLocalizations {
   String get phoneStorageAlmostFull => 'Меморијата на телефонот е речиси полна';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Слободни се околу 1 GB или помалку.';
+  String get phoneStorageAlmostFullBody => 'Ослободете простор за да продолжите со снимање.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi не може да зачува аудио';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Ослободете простор на вашиот телефон.';
 
   @override
   String get capturePhoneStorageFull => 'Меморијата на телефонот е полна';
@@ -14689,7 +14695,8 @@ class AppLocalizationsMk extends AppLocalizations {
   String get syncHealthAlerts => 'Известувања за состојба на синхронизација';
 
   @override
-  String get syncHealthAlertsDescription => 'Извести ме ако Omi повеќе од ден не синхронизира снимки';
+  String get syncHealthAlertsDescription =>
+      'Предупреди ме за мала меморија на телефонот или снимки што престануваат да се синхронизираат.';
 
   @override
   String get syncStallAlertTitle => 'Omi не се синхронизира';

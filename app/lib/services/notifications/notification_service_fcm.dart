@@ -1,3 +1,4 @@
+import 'package:omi/services/notifications/full_phone_notice.dart';
 import 'package:omi/services/recap_events.dart';
 import 'package:omi/env/physical_qualification.dart';
 import 'dart:async';
@@ -154,6 +155,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       final listener = _actionListener;
       if (listener != null) await _awesomeNotifications.setListeners(onActionReceivedMethod: listener);
       _localReady = true;
+      FullPhoneNotice.instance.reset(restarting: true);
     } on PlatformException catch (error, stack) {
       // Android rejects every method, including setListeners, when engine attachment left the core null.
       if (error.code != 'INITIALIZATION_EXCEPTION' || error.details != 'initialization.awesomeNotifications.core') {
@@ -189,8 +191,13 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     if (!allowed) {
       return;
     }
+    await _post(id, title, body, payload, layout);
+  }
+
+  Future<bool> _post(
+      int id, String title, String body, Map<String, String?>? payload, NotificationLayout layout) async {
     try {
-      await _awesomeNotifications.createNotification(
+      return await _awesomeNotifications.createNotification(
         content: NotificationContent(
           id: id,
           channelKey: channel.channelKey!,
@@ -203,6 +210,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
       );
     } catch (e) {
       Logger.debug('Failed to create notification (channel may be disabled): $e');
+      return false;
     }
   }
 
@@ -264,6 +272,7 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    FullPhoneNotice.instance.reset();
     if (!_localReady) unawaited(_ensureLocalNotifications());
     if (_registrationReady) {
       unawaited(register());
@@ -318,19 +327,22 @@ class _FCMNotificationService with WidgetsBindingObserver implements Notificatio
     String title = '',
     String body = '',
     int notificationId = 1,
+    Future<bool> Function()? beforePost,
     Map<String, String?>? payload,
   }) async {
-    final allowed = await hasNotificationPermissions();
-    Logger.debug('createNotification: $allowed');
-    if (!allowed) return false;
-    Logger.debug('createNotification ~ Creating notification: $title');
-    showNotification(id: notificationId, title: title, body: body, wakeUpScreen: true, payload: payload);
-    return true;
+    if (!await hasNotificationPermissions()) return false;
+    if (beforePost != null && !await beforePost()) return false;
+    return _post(notificationId, title, body, payload, NotificationLayout.Default);
   }
 
   @override
-  void clearNotification(int id) {
-    if (_localReady) unawaited(_awesomeNotifications.cancel(id));
+  Future<void> clearNotification(int id) async {
+    if (!_localReady) return;
+    try {
+      await _awesomeNotifications.cancel(id);
+    } catch (e) {
+      Logger.debug('Notification cancellation failed: ${e.runtimeType}');
+    }
   }
 
   bool _shouldShowForegroundNotificationOnFCMMessageReceived() {

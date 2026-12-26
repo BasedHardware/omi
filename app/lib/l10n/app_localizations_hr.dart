@@ -11182,10 +11182,16 @@ class AppLocalizationsHr extends AppLocalizations {
   String get captureStarting => 'Pokretanje…';
 
   @override
-  String get phoneStorageAlmostFull => 'Pohrana telefona je gotovo puna';
+  String get phoneStorageAlmostFull => 'Memorija telefona je skoro puna';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Slobodno je oko 1 GB ili manje.';
+  String get phoneStorageAlmostFullBody => 'Oslobodite prostor za nastavak snimanja.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ne može spremiti zvuk';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Oslobodite prostor na telefonu.';
 
   @override
   String get capturePhoneStorageFull => 'Pohrana telefona je puna';
@@ -14661,7 +14667,8 @@ class AppLocalizationsHr extends AppLocalizations {
   String get syncHealthAlerts => 'Upozorenja o stanju sinkronizacije';
 
   @override
-  String get syncHealthAlertsDescription => 'Upozori me ako Omi nije sinkronizirao snimke dulje od jednog dana';
+  String get syncHealthAlertsDescription =>
+      'Upozori me na nisku memoriju telefona ili snimke koje se prestanu sinkronizirati.';
 
   @override
   String get syncStallAlertTitle => 'Omi se ne sinkronizira';

@@ -11141,10 +11141,16 @@ class AppLocalizationsFa extends AppLocalizations {
   String get captureStarting => 'در حال شروع…';
 
   @override
-  String get phoneStorageAlmostFull => 'حافظه تلفن تقریباً پر است';
+  String get phoneStorageAlmostFull => 'فضای گوشی کم است';
 
   @override
-  String get phoneStorageAlmostFullBody => 'حدود ۱ گیگابایت یا کمتر فضای خالی باقی مانده است.';
+  String get phoneStorageAlmostFullBody => 'برای ادامه ضبط، فضا را آزاد کنید.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi نمی‌تواند فایل صوتی را ذخیره کند';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'فضای گوشی خود را آزاد کنید.';
 
   @override
   String get capturePhoneStorageFull => 'حافظه تلفن پر است';
@@ -14622,7 +14628,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get syncHealthAlerts => 'هشدارهای سلامت همگام‌سازی';
 
   @override
-  String get syncHealthAlertsDescription => 'اگر Omi بیش از یک روز ضبط‌ها را همگام‌سازی نکرده باشد هشدار بده';
+  String get syncHealthAlertsDescription =>
+      'در مورد کمبود فضای گوشی یا ضبط‌هایی که همگام‌سازی آن‌ها متوقف شده است، به من هشدار بده.';
 
   @override
   String get syncStallAlertTitle => 'Omi همگام‌سازی نمی‌شود';

@@ -20349,17 +20349,29 @@ abstract class AppLocalizations {
   /// **'Starting…'**
   String get captureStarting;
 
-  /// Notification title while the app is closed: the phone has little free space left, recordings are still saved.
+  /// Low phone space notification title
   ///
   /// In en, this message translates to:
-  /// **'Phone storage almost full'**
+  /// **'Phone storage low'**
   String get phoneStorageAlmostFull;
 
-  /// Notification text under 'Phone storage almost full'.
+  /// Low phone space notification body
   ///
   /// In en, this message translates to:
-  /// **'About 1 GB or less is free.'**
+  /// **'Free up space to keep recording.'**
   String get phoneStorageAlmostFullBody;
+
+  /// Current capture cannot save audio because phone space is low
+  ///
+  /// In en, this message translates to:
+  /// **'Omi can’t save audio'**
+  String get phoneStorageCannotSave;
+
+  /// Current capture cannot save audio because phone space is low
+  ///
+  /// In en, this message translates to:
+  /// **'Free up space on your phone.'**
+  String get phoneStorageCannotSaveBody;
 
   /// Transcribe Later card, line 2 after the timer: recording paused because the phone is out of storage.
   ///
@@ -25971,10 +25983,10 @@ abstract class AppLocalizations {
   /// **'Sync Health Alerts'**
   String get syncHealthAlerts;
 
-  /// Device Settings toggle subtitle under Sync Health Alerts
+  /// Explain recording and phone storage alerts.
   ///
   /// In en, this message translates to:
-  /// **'Alert if Omi hasn\'t synced recordings for over a day'**
+  /// **'Warn me about low phone storage or recordings that stop syncing.'**
   String get syncHealthAlertsDescription;
 
   /// Local notification title when the sync stall alert fires

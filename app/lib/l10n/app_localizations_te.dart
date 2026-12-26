@@ -11195,10 +11195,16 @@ class AppLocalizationsTe extends AppLocalizations {
   String get captureStarting => 'ప్రారంభమవుతోంది…';
 
   @override
-  String get phoneStorageAlmostFull => 'ఫోన్ స్టోరేజ్ దాదాపు నిండింది';
+  String get phoneStorageAlmostFull => 'ఫోన్ నిల్వ తక్కువగా ఉంది';
 
   @override
-  String get phoneStorageAlmostFullBody => 'సుమారు 1 GB లేదా అంతకంటే తక్కువ స్థలం ఖాళీగా ఉంది.';
+  String get phoneStorageAlmostFullBody => 'రికార్డింగ్ కొనసాగించడానికి స్థలాన్ని ఖాళీ చేయండి.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi ఆడియోను సేవ్ చేయలేదు';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'మీ ఫోన్‌లో స్థలాన్ని ఖాళీ చేయండి.';
 
   @override
   String get capturePhoneStorageFull => 'ఫోన్ స్టోరేజ్ నిండింది';
@@ -14686,7 +14692,8 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncHealthAlerts => 'సింక్ ఆరోగ్య అలర్ట్‌లు';
 
   @override
-  String get syncHealthAlertsDescription => 'Omi రికార్డింగ్‌లను రోజు కంటే ఎక్కువ సింక్ చేయకపోతే అలర్ట్ చేయండి';
+  String get syncHealthAlertsDescription =>
+      'తక్కువ ఫోన్ నిల్వ లేదా సమకాలీకరించడం ఆగిపోయిన రికార్డింగ్‌ల గురించి నాకు హెచ్చరించండి.';
 
   @override
   String get syncStallAlertTitle => 'Omi సింక్ కావడం లేదు';

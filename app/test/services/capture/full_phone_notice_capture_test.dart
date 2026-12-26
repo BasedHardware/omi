@@ -12,8 +12,8 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 
-const _almostFull = 'Phone storage almost full';
-const _full = 'Phone storage full';
+const _almostFull = 'Phone storage low';
+const _full = 'Omi can’t save audio';
 
 class _Input implements MicrophoneInput {
   late void Function(WalFrame) emit;
@@ -63,11 +63,12 @@ void main() {
     FullPhoneNotice.instance = FullPhoneNotice(
       now: () => now,
       lifecycle: () => AppLifecycleState.paused,
-      show: (title, _) async {
+      show: (title, _, valid) async {
+        if (!await valid()) return false;
         shown.add(title);
         return true;
       },
-      clear: () {},
+      clear: (_) async {},
     );
     addTearDown(() async {
       FullPhoneNotice.instance = FullPhoneNotice();
@@ -88,17 +89,34 @@ void main() {
     phone().debugRefusePendantFrames = true;
   }
 
-  test('a nearly full phone is named while recordings still fit, a refused one does not say it again', () async {
+  test('transfer reservations are not recordings and do not predict live space', () async {
     await boot();
+    const mib = 1024 * 1024;
+    expect(minFreeDiskReserveBytes, 512 * mib);
+    expect(lowPhoneStorageWarningBytes, 1024 * mib);
+    world.freeDiskBytes = 3072 * mib;
+    final release = await phone().reserveStorageSpool(2304 * mib, admittedGeneration: phone().sessionGeneration);
+    expect(release, isNotNull);
+    await world.settle();
+    release!();
+    expect(await phone().reserveStorageSpool(2700 * mib, admittedGeneration: phone().sessionGeneration), isNull);
+    expect(await phone().cannotSaveFrame(1024), isFalse);
+    world.freeDiskBytes = 600 * mib;
+    expect(await phone().reserveStorageSpool(100 * mib, admittedGeneration: phone().sessionGeneration), isNull);
+    expect(await phone().cannotSaveFrame(1024), isFalse);
     expect(await store(), isTrue);
     await world.settle();
     expect(shown, isEmpty);
-    world.freeDiskBytes = lowPhoneStorageWarningBytes;
-    expect(await store(), isTrue);
-    await world.settle();
-    expect(shown, [_almostFull]);
-    world.freeDiskBytes = minFreeDiskReserveBytes;
-    expect(await store(), isFalse);
+  });
+
+  test('a saved microphone recording can warn about measured low space', () async {
+    await boot();
+    await world.controller.startPhoneMic();
+    world.freeDiskBytes = 800 << 20;
+    for (var i = 0; i < 600; i++) {
+      input.frame(i);
+    }
+    await phone().finalizeCurrentSession();
     await world.settle();
     expect(shown, [_almostFull]);
   });
@@ -139,8 +157,10 @@ void main() {
     await fillPhone();
     await pendantFrame();
     expect(shown, isEmpty);
-    now = now.add(FullPhoneNotice.pausedAfter);
-    await pendantFrame();
+    for (var i = 0; i < 60; i++) {
+      now = now.add(const Duration(seconds: 1));
+      await pendantFrame();
+    }
     expect(shown, [_full]);
   });
 
@@ -148,7 +168,9 @@ void main() {
     await boot(connected: false);
     await world.controller.streamDeviceRecording(device: pendant);
     await world.settle();
-    phone().debugRefusePendantFrames = true;
+    await fillPhone();
+    world.freeDiskBytes = null;
+    expect(await phone().cannotSaveFrame(1024), isFalse);
     await pendantFrame();
     now = now.add(const Duration(hours: 1));
     await pendantFrame();

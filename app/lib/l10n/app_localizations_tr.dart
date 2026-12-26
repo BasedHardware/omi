@@ -11157,10 +11157,16 @@ class AppLocalizationsTr extends AppLocalizations {
   String get captureStarting => 'Başlatılıyor…';
 
   @override
-  String get phoneStorageAlmostFull => 'Telefon depolama alanı neredeyse dolu';
+  String get phoneStorageAlmostFull => 'Telefon depolama alanı düşük';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Yaklaşık 1 GB veya daha az boş alan var.';
+  String get phoneStorageAlmostFullBody => 'Kaydetmeye devam etmek için yer açın.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi sesi kaydedemiyor';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Telefonunuzda yer açın.';
 
   @override
   String get capturePhoneStorageFull => 'Telefon depolama alanı dolu';
@@ -14641,7 +14647,8 @@ class AppLocalizationsTr extends AppLocalizations {
   String get syncHealthAlerts => 'Eşitleme durumu uyarıları';
 
   @override
-  String get syncHealthAlertsDescription => 'Omi bir günden uzun süre kayıt eşitlemezse uyar';
+  String get syncHealthAlertsDescription =>
+      'Düşük telefon depolama alanı veya senkronize etmeyi durduran kayıtlar hakkında beni uyar.';
 
   @override
   String get syncStallAlertTitle => 'Omi eşitlemiyor';

@@ -11210,7 +11210,13 @@ class AppLocalizationsCa extends AppLocalizations {
   String get phoneStorageAlmostFull => 'Emmagatzematge del telèfon gairebé ple';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Queda aproximadament 1 GB lliure o menys.';
+  String get phoneStorageAlmostFullBody => 'Allibera espai per continuar gravant.';
+
+  @override
+  String get phoneStorageCannotSave => 'Omi no pot desar l\'àudio';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Allibera espai al teu telèfon.';
 
   @override
   String get capturePhoneStorageFull => 'Emmagatzematge del telèfon ple';
@@ -14700,7 +14706,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncHealthAlerts => 'Alertes d\'estat de sincronització';
 
   @override
-  String get syncHealthAlertsDescription => 'Avisa si l\'Omi no ha sincronitzat enregistraments durant més d\'un dia';
+  String get syncHealthAlertsDescription =>
+      'Aviseu-me sobre l\'emmagatzematge baix del telèfon o les gravacions que deixen de sincronitzar-se.';
 
   @override
   String get syncStallAlertTitle => 'Omi no se sincronitza';

@@ -3513,6 +3513,7 @@ class CaptureController extends ChangeNotifier
     _rollCaptureSession('disposed');
     unawaited(_setCaptureForegroundRequired(false));
     _clearSessionLocation();
+    FullPhoneNotice.instance.onFrameAccepted();
     _recordingTelemetry.complete(reason: 'pipeline_closed');
     _socket?.unsubscribe(this);
     _metrics.dispose();
@@ -3738,6 +3739,7 @@ class CaptureController extends ChangeNotifier
       cleanDevice ? CaptureEndType.disconnect : CaptureEndType.userInitiated,
       DateTime.now(),
     ));
+    FullPhoneNotice.instance.onFrameAccepted();
     _recordingTelemetry.complete(reason: cleanDevice ? 'device_disconnected' : 'user_stopped');
   }
 
@@ -3953,6 +3955,7 @@ class CaptureController extends ChangeNotifier
     if (generation != null && generation != _socketEventGeneration) return null;
     liveHeldAudio.reset();
     _transcriptionSocketRecovered();
+    if (_sendsLive) FullPhoneNotice.instance.onLiveRecovery();
     _recordingTelemetry.observeConnected();
     _transcriptServiceReady = true;
     final socket = _socket;

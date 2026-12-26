@@ -1,14 +1,16 @@
+import 'dart:async';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/services/notifications/full_phone_notice.dart';
 
-const _almostFull = 'Phone storage almost full|About 1 GB or less is free.';
-const _paused = 'Phone storage full|Recording paused';
+const _almostFull = 'Phone storage low|Free up space to keep recording.';
+const _paused = 'Omi can’t save audio|Free up space on your phone.';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -22,15 +24,19 @@ void main() {
   FullPhoneNotice make() => FullPhoneNotice(
         now: () => now,
         lifecycle: () => lifecycle,
-        show: (title, body) async {
+        show: (title, body, valid) async {
+          if (!await valid()) return false;
           if (allowed) shown.add('$title|$body');
           return allowed;
         },
-        clear: () => cleared++,
+        clear: (id) async {
+          expect(id, 15502);
+          cleared++;
+        },
       );
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'owner'});
     await SharedPreferencesUtil.init();
     now = DateTime(2026, 12, 26, 12);
     lifecycle = AppLifecycleState.paused;
@@ -44,9 +50,20 @@ void main() {
         body();
         async.flushMicrotasks();
       });
-  void accepted({required bool low}) => run(() => notice.onRecordingAccepted(low: low));
-  void refused({bool reachesServer = false, bool microphone = false}) =>
-      run(() => notice.onSoundRefused(reachesServer: reachesServer, microphone: microphone));
+  void accepted({required bool low}) => run(() => notice.onRecordingSaved(low: low, stillLow: () async => low));
+  void refused({bool reachesServer = false, bool microphone = false, String capture = 'session'}) => run(() {
+        if (reachesServer) {
+          notice.onLiveRecovery();
+        } else {
+          notice.onSoundRefused(capture: capture, microphone: microphone, stillBlocked: () async => true);
+        }
+      });
+  void continuous(int seconds, {String capture = 'session'}) {
+    for (var i = 0; i < seconds; i++) {
+      now = now.add(const Duration(seconds: 1));
+      refused(capture: capture);
+    }
+  }
 
   test('one notice of each kind a day, also after a restart of the app', () {
     accepted(low: true);
@@ -80,20 +97,24 @@ void main() {
     expect(shown, [_almostFull]);
   });
 
-  test('a pendant counts as paused only after a minute without the phone or the server taking its sound', () {
+  test('a gap, accepted frame, live recovery or different capture restarts the minute', () {
     refused();
-    now = now.add(const Duration(seconds: 59));
+    now = now.add(const Duration(hours: 1));
     refused();
+    continuous(59);
     refused(reachesServer: true);
-    now = now.add(const Duration(minutes: 5));
-    refused(reachesServer: true);
     refused();
-    now = now.add(const Duration(seconds: 59));
+    continuous(59);
+    notice.onFrameAccepted();
     refused();
+    continuous(59);
+    refused(capture: 'new');
+    continuous(59, capture: 'new');
     expect(shown, isEmpty);
-    now = now.add(const Duration(seconds: 1));
-    refused();
+    continuous(1, capture: 'new');
     expect(shown, [_paused]);
+    refused(reachesServer: true);
+    expect(cleared, 1);
   });
 
   test('stays silent when recording alerts are off', () {
@@ -109,27 +130,73 @@ void main() {
     allowed = true;
     refused(microphone: true);
     expect(shown, isEmpty);
-    now = now.add(FullPhoneNotice.retryAfter);
+    now = now.add(const Duration(minutes: 9, seconds: 59));
+    refused(microphone: true);
+    expect(shown, isEmpty);
+    now = now.add(const Duration(seconds: 1));
     refused(microphone: true);
     expect(shown, [_paused]);
   });
 
-  test('goes away once there is space again, not while the phone is still nearly full', () {
-    accepted(low: false);
-    expect(cleared, 0);
+  test('recovery clears a pause even when a low warning is rate limited', () {
+    accepted(low: true);
     refused(microphone: true);
     accepted(low: true);
-    expect(cleared, 0);
-    accepted(low: false);
-    accepted(low: false);
+    expect(shown, [_almostFull, _paused]);
     expect(cleared, 1);
+    notice = make();
+    notice.reset(restarting: true);
+    expect(cleared, 2);
   });
 
-  test('a clock set back does not silence the notice', () {
+  test('sign-out preserves the opt-out and both daily limits, including clock rollback', () async {
     accepted(low: true);
-    now = now.subtract(const Duration(days: 40));
+    refused(microphone: true);
+    SharedPreferencesUtil().syncAlertsEnabled = false;
+    await clearPreferencesForSignOut();
+    final prefs = SharedPreferencesUtil();
+    expect(prefs.syncAlertsEnabled, isFalse);
+    prefs.uid = 'new';
+    prefs.syncAlertsEnabled = true;
+    now = now.subtract(const Duration(seconds: 1));
+    notice = make();
     accepted(low: true);
-    expect(shown, [_almostFull, _almostFull]);
+    refused(microphone: true);
+    now = now.add(const Duration(minutes: 11));
+    accepted(low: true);
+    refused(microphone: true);
+    expect(shown, [_almostFull, _paused]);
+  });
+
+  test('permission delay rechecks foreground and an in-flight late post is cancelled', () async {
+    final permission = Completer<void>();
+    final posted = Completer<bool>();
+    final posting = Completer<void>();
+    notice = FullPhoneNotice(
+        now: () => now,
+        lifecycle: () => lifecycle,
+        show: (title, body, valid) async {
+          await permission.future;
+          if (!await valid()) return false;
+          posting.complete();
+          return posted.future;
+        },
+        clear: (id) async {
+          expect(id, 15502);
+          cleared++;
+        });
+    notice.onRecordingSaved(low: true, stillLow: () async => true);
+    lifecycle = AppLifecycleState.resumed;
+    permission.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(posting.isCompleted, isFalse);
+    lifecycle = AppLifecycleState.paused;
+    notice.onSoundRefused(capture: 'mic', microphone: true, stillBlocked: () async => true);
+    await posting.future;
+    notice.onFrameAccepted();
+    posted.complete(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(cleared, 1);
   });
 
   test('every language has its own text', () {

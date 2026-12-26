@@ -75,7 +75,10 @@ extension _CaptureFrameRouting on CaptureController {
         final handle = _wedgeSession?.handle;
         if (handle != null && handle >= 0) _wedgeMonitor.setTranscriptExpected(handle, !batched);
       }
-      if (batched) return;
+      if (batched) {
+        FullPhoneNotice.instance.onFrameAccepted();
+        return;
+      }
     }
 
     // Local safety copy. A connected socket proves only that send() accepted
@@ -93,8 +96,19 @@ extension _CaptureFrameRouting on CaptureController {
         if (frames.length == 1) positionedFrame = positioned;
         if (phone is LocalWalSyncImpl && !phone.lastFrameAccepted) walAccepted = false;
       }
-      if (!walAccepted && phone is LocalWalSyncImpl && phone.retentionRisk?.reason == 'disk_reserve') {
-        FullPhoneNotice.instance.onSoundRefused(reachesServer: !microphone && _sendsLive, microphone: microphone);
+      if (frames.isNotEmpty && phone is LocalWalSyncImpl) {
+        if (walAccepted || !phone.storageRefusedFrame || (!microphone && _sendsLive)) {
+          FullPhoneNotice.instance.onFrameAccepted();
+        } else {
+          final recording = activeRecordingId;
+          final bytes = payload.length;
+          FullPhoneNotice.instance.onSoundRefused(
+            capture: (deviceId, recording, phone.sessionGeneration, _preferences.uid),
+            microphone: microphone,
+            stillBlocked: () async =>
+                await phone.cannotSaveFrame(bytes) && (microphone || (activeRecordingId == recording && !_sendsLive)),
+          );
+        }
       }
     }
 

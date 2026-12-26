@@ -11243,10 +11243,16 @@ class AppLocalizationsTl extends AppLocalizations {
   String get captureStarting => 'Nagsisimula…';
 
   @override
-  String get phoneStorageAlmostFull => 'Halos puno na ang storage ng telepono';
+  String get phoneStorageAlmostFull => 'Mababa ang storage ng telepono';
 
   @override
-  String get phoneStorageAlmostFullBody => 'Humigit-kumulang 1 GB o mas kaunti ang libre.';
+  String get phoneStorageAlmostFullBody => 'Magbakante ng espasyo para makapag-record pa.';
+
+  @override
+  String get phoneStorageCannotSave => 'Hindi makapag-save ng audio ang Omi';
+
+  @override
+  String get phoneStorageCannotSaveBody => 'Magbakante ng espasyo sa iyong telepono.';
 
   @override
   String get capturePhoneStorageFull => 'Puno na ang storage ng telepono';
@@ -14745,7 +14751,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get syncHealthAlertsDescription =>
-      'I-alerto kung hindi nag-sync ang Omi ng mga recording nang mahigit isang araw';
+      'Babalaan ako tungkol sa mababang storage ng telepono o mga recording na huminto sa pag-sync.';
 
   @override
   String get syncStallAlertTitle => 'Hindi nagri-sync ang Omi';

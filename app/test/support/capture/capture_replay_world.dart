@@ -320,7 +320,7 @@ class CaptureReplayWorld {
   static bool useRealPreferences = false;
 
   /// Free phone storage reported to WAL admission, in bytes.
-  int freeDiskBytes = 1 << 40;
+  int? freeDiskBytes = 1 << 40;
 
   /// Scripted pendant codec read (the GATT codec characteristic). Throw to
   /// model a failed read; return null for the world's [pendantCodec].
