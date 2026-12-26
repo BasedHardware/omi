@@ -31910,6 +31910,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t transcribe'**
   String get summaryTranscriptionFailedTitle;
+
+  /// The one line in the middle of the Tasks page when the task list could not be loaded and there is nothing to show. A Try Again button is under it.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your tasks.'**
+  String get tasksLoadFailed;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

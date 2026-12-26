@@ -18285,4 +18285,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+
+  @override
+  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
 }

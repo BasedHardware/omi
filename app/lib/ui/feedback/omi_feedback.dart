@@ -112,7 +112,14 @@ abstract final class OmiFeedback {
 
   /// Reports a failure. Stays 8 s with a close button, or until [onAction] ("Try Again"). The result
   /// takes this message down early, and does nothing once it is gone or another one replaced it.
-  static VoidCallback error(BuildContext context, String message, {String? actionLabel, VoidCallback? onAction}) {
+  /// [icon] replaces the red mark with a neutral glyph when nothing was lost (a refresh that failed).
+  static VoidCallback error(
+    BuildContext context,
+    String message, {
+    String? actionLabel,
+    VoidCallback? onAction,
+    IconData? icon,
+  }) {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final shown = _show(
       context,
@@ -122,6 +129,7 @@ abstract final class OmiFeedback {
       actionLabel: actionLabel,
       onAction: onAction,
       showClose: true,
+      icon: icon,
     );
     var gone = shown == null;
     shown?.closed.then((_) => gone = true);

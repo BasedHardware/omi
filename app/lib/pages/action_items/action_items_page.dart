@@ -674,7 +674,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     if (!mounted || provider.apiViewState.phase != ApiViewPhase.error || provider.actionItems.isEmpty) return;
     OmiFeedback.error(
       context,
-      context.l10n.somethingWentWrong,
+      context.l10n.couldNotRefreshConversations,
+      icon: Icons.cloud_off_rounded,
       actionLabel: context.l10n.tryAgain,
       onAction: () => _refresh(provider),
     );
@@ -729,7 +730,11 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                                           child: TaskSuggestionsSection(controller: provider.suggestions)),
                                       SliverFillRemaining(
                                         hasScrollBody: false,
-                                        child: Center(child: ActionItemsApiStatus(provider: provider)),
+                                        // The empty state's place on the page.
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(bottom: 120),
+                                          child: Center(child: ActionItemsApiStatus(provider: provider)),
+                                        ),
                                       ),
                                     ],
                                   )
@@ -765,7 +770,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
       physics: const NeverScrollableScrollPhysics(),
       slivers: [
         const SliverPadding(padding: EdgeInsets.only(top: 16)),
-        const ActionItemsShimmerList(itemCount: 7),
+        const SliverToBoxAdapter(child: ActionItemsShimmerList()),
         SliverPadding(padding: EdgeInsets.only(bottom: homeBottomClearance(context))),
       ],
     );
@@ -786,8 +791,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
 
   /// Over the centred empty state the actions float; with suggestions to review they sit in the
   /// list above them, where they cannot cover one.
-  bool _emptyActionsFloat(ActionItemsProvider p) =>
-      !isLargeText(context) && p.suggestions?.loadProblem == null && (p.suggestions?.items.isEmpty ?? true);
+  bool _emptyActionsFloat(ActionItemsProvider p) => !isLargeText(context) && (p.suggestions?.items.isEmpty ?? true);
 
   Widget _buildEmptyTasksList(ActionItemsProvider provider) {
     return CustomScrollView(
