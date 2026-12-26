@@ -87,6 +87,30 @@ def test_the_run_is_the_backoff_ladder_of_an_owner_nothing_else_unparks():
     assert sum(delays[:-1], timedelta()) == store.HEAD_SET_ASIDE_SPAN
 
 
+def test_a_park_answers_since_when_the_owner_has_been_stopped(lease):
+    timed(lease, 'a')
+    row = lease.rows[LEASE]
+    assert store.record_blocked('u', 'token', BUDGET) == row['v3_blocked_since']
+    began = row['v3_blocked_since'] = row['v3_blocked_since'] - timedelta(hours=30)
+    assert store.record_blocked('u', 'token', BUDGET) == row['v3_blocked_since'] == began
+    assert store.record_blocked('u', 'stale', BUDGET) is None
+    row['v3_blocked_count'] = 0  # A commit.
+    assert store.record_blocked('u', 'token', BUDGET) == row['v3_blocked_since'] > began + timedelta(hours=29)
+
+
+def test_a_run_of_parks_from_before_the_start_time_starts_its_day_now(lease):
+    timed(lease, 'a')
+    before = datetime.now(timezone.utc)
+    lease.rows[LEASE]['v3_blocked_count'] = 200
+    since = store.record_blocked('u', 'token', BUDGET)
+    assert before <= since == lease.rows[LEASE]['v3_blocked_since'] == store.record_blocked('u', 'token', BUDGET)
+
+
+def test_the_series_an_alert_reads_exist_before_the_first_park():
+    series = {tuple(sample.labels.values()) for metric in metrics.BLOCKED.collect() for sample in metric.samples}
+    assert {(reason, 'over_a_day') for reason in (BUDGET, 'document_too_large', 'target_deleted')} <= series
+
+
 def test_a_head_is_set_aside_after_its_run_and_the_next_seed_skips_the_backoff(lease, switched_on):
     timed(lease, 'a')
     timed(lease, 'b', 1)
