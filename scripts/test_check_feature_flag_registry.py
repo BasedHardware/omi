@@ -340,6 +340,18 @@ class RegistryFixture(unittest.TestCase):
         self.write("backend/consumer.py", "import os\nNAME = 'EXAMPLE_ENABLED'\nos.getenv(NAME)\n")
         self.assertIn("EXAMPLE_ENABLED decided kill but code still reads it", self.delta_errors())
 
+    def test_shorter_notes_do_not_reopen_an_overdue_row(self) -> None:
+        row = dict(self.overdue_base(), notes="Read once. The arm had an invented result.")
+        self.write("config/feature-flags.yaml", self.yaml([row]))
+        base = self.commit_fixture()
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", base], cwd=self.root, check=True)
+        self.write("config/feature-flags.yaml", self.yaml([dict(row, notes="Read once.")]))
+        self.assertEqual("", self.delta_errors())
+        for edit in ({"notes": row["notes"] + " More."}, {"notes": "Read once.", "summary": "Changed ramp behavior"}):
+            with self.subTest(edit):
+                self.write("config/feature-flags.yaml", self.yaml([dict(row, **edit)]))
+                self.assertIn("overdue beyond the 7-day grace: EXAMPLE_ENABLED", self.delta_errors())
+
     def test_touched_baseline_row_requires_a_current_ruling_for_its_key(self) -> None:
         row = self.overdue_base()
         other = flag("OTHER_ENABLED", review_by="2026-11-01")

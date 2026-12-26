@@ -1,3 +1,0 @@
-{
-  "change": "Removed the Local VAD Gate setting, which had no effect because silence is already skipped before transcription"
-}

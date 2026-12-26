@@ -419,10 +419,10 @@ final class OnboardingPagedIntroCoordinator: ObservableObject {
     guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
 
     await AppleNotesReaderService.shared.rememberSelectedFolder(path: selectedURL.path)
-    await refreshAppleNotesInsights()
+    await RecordingOwnerScope.forCurrentSession { await refreshAppleNotesInsights() }
   }
 
-  func refreshAppleNotesInsights() async {
+  private func refreshAppleNotesInsights() async {
     lastActionError = nil
     appleNotesInsightsFailed = false
     isSyncingAppleNotes = true
@@ -649,8 +649,8 @@ final class OnboardingPagedIntroCoordinator: ObservableObject {
 
     // Start local/web enrichment in parallel with the file scan. Connected
     // account imports stay behind an explicit Apps/Settings action.
-    // Must use Task.detached to avoid @MainActor serialization with the scan.
-    Task.detached { await self.startBackgroundInsightsIfNeeded() }
+    // Must be detached to avoid @MainActor serialization with the scan.
+    RecordingOwnerScope.detached { await self.startBackgroundInsightsIfNeeded() }
 
     let result = await executeTool(name: "scan_files", arguments: [:])
     if result.lowercased().hasPrefix("error") {
@@ -1653,8 +1653,8 @@ final class OnboardingPagedIntroCoordinator: ObservableObject {
     await ChatToolExecutor.execute(
       ToolCall(name: name, arguments: arguments, thoughtSignature: nil),
       isOnboardingSurface: true,
-      expectedOwnerID: expectedOwnerID,
-      authorizationSnapshot: authorizationSnapshot
+      expectedOwnerID: expectedOwnerID ?? RecordingOwnerScope.authorization?.ownerID,
+      authorizationSnapshot: authorizationSnapshot ?? RecordingOwnerScope.authorization
     )
   }
 

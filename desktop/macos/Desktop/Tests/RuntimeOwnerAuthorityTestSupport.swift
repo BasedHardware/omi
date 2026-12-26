@@ -82,6 +82,7 @@ final class RuntimeOwnerAuthorityTestFixture: @unchecked Sendable {
         defaults: defaults.value,
         allowAutomationOverride: true,
         plannedNextOwner: { _, _ in nextOwner },
+        quiesceCapture: {},
         quiesceVoice: { _, _ in },
         revokeKernelOwner: { _, _ in },
         retargetLocalStorage: { _, _ in },

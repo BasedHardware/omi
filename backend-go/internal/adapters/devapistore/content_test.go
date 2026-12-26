@@ -9,13 +9,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
 func TestCredentialMetadataDoesNotDiscloseSecretsOrOtherOwners(t *testing.T) {
 	t.Parallel()
 	fs := docstoretest.Open(t)
-	s := devapistore.New(fs.Store, 0)
+	s := devapistore.New(fs.Store, clock.System{}, 0)
 	seed(t, fs, "dev_api_keys/key-1", developer.Document{
 		"user_id": "uid-test-owner", "name": "omi_dev_" + strings.Repeat("a", 32),
 		"key_prefix": "omi_dev_" + strings.Repeat("b", 32), "hashed_key": strings.Repeat("c", 64),
@@ -51,7 +52,7 @@ func TestCredentialMetadataDoesNotDiscloseSecretsOrOtherOwners(t *testing.T) {
 func TestScreenCursorBindsOwnerAndFilterAndKeepsTheTieBreak(t *testing.T) {
 	t.Parallel()
 	fs := docstoretest.Open(t)
-	s := devapistore.New(fs.Store, 0)
+	s := devapistore.New(fs.Store, clock.System{}, 0)
 	app := "Éditor <🙂>"
 	for _, id := range []string{"a", "b"} {
 		seed(t, fs, "users/uid-test-owner/screen_activity/"+id, developer.Document{
@@ -94,7 +95,7 @@ func TestScreenCursorBindsOwnerAndFilterAndKeepsTheTieBreak(t *testing.T) {
 func TestMemoryGrantIsPerKeyAndRequiresDefaultRead(t *testing.T) {
 	t.Parallel()
 	fs := docstoretest.Open(t)
-	s := devapistore.New(fs.Store, 0)
+	s := devapistore.New(fs.Store, clock.System{}, 0)
 	path := "users/uid-test-owner/memory_control/app_key_memory_grants"
 	call := testCall(t, "uid-test-owner")
 	for _, trial := range []struct {
@@ -121,13 +122,13 @@ func TestMemoryGrantIsPerKeyAndRequiresDefaultRead(t *testing.T) {
 func TestRecapPagingUsesReadableRowsAndPeopleDropsDismissedProfiles(t *testing.T) {
 	t.Parallel()
 	fs := docstoretest.Open(t)
-	s := devapistore.New(fs.Store, 0)
+	s := devapistore.New(fs.Store, clock.System{}, 0)
 	const owner = "uid-test-owner"
 	seed(t, fs, "users/"+owner+"/daily_summaries/bad", developer.Document{"date": "2026-12-11", "headline": 123})
 	seed(t, fs, "users/"+owner+"/daily_summaries/dec10", developer.Document{"id": "dec10", "date": "2026-12-10", "headline": "Test day"})
 	seed(t, fs, "users/"+owner+"/daily_summaries/dec09", developer.Document{"id": "dec09", "date": "2026-12-09", "headline": "Earlier day"})
 	call := testCall(t, owner)
-	limited := devapistore.New(fs.Store, 2)
+	limited := devapistore.New(fs.Store, clock.System{}, 2)
 	if _, err := limited.Summaries(t.Context(), call, developer.SummaryQuery{Offset: 1, Limit: 1}); err == nil {
 		t.Fatal("malformed and skipped rows must both consume the recap budget")
 	}
@@ -168,13 +169,18 @@ func testCall(t *testing.T, uid string) apix.Call {
 func TestCredentialInventoryRespectsDeletion(t *testing.T) {
 	t.Parallel()
 	fs := docstoretest.Open(t)
-	s := devapistore.New(fs.Store, 0)
+	s := devapistore.New(fs.Store, clock.System{}, 0)
 	call := testCall(t, "uid-test-owner")
-	seed(t, fs, "mcp_api_keys/mine", developer.Document{"user_id": call.Tenant(), "name": "mine"})
+	seed(t, fs, "mcp_api_keys/mine", developer.Document{"user_id": call.Tenant(), "name": "mine", "voice_inbox": developer.Document{
+		"mode": "webhook", "webhook_url": "https://agent.example.com/omi", "webhook_secret": "ciphertext",
+	}})
 	seed(t, fs, "mcp_api_keys/other", developer.Document{"user_id": "other", "name": "other"})
 	items, err := s.ListKeys(t.Context(), call, true)
 	if err != nil || len(items) != 1 || items[0]["id"] != "mine" {
 		t.Fatalf("MCP inventory: %v %v", items, err)
+	}
+	if inbox, ok := items[0]["voice_inbox"].(developer.Document); !ok || inbox["mode"] != "webhook" || inbox["ready"] != true || len(inbox) != 4 {
+		t.Fatalf("voice inbox: %v", items[0]["voice_inbox"])
 	}
 	fs.Mark(t, call.Tenant(), map[string]any{"wipe_status": "pending"})
 	for _, mcp := range []bool{true, false} {
