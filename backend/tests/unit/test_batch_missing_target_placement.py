@@ -1034,6 +1034,7 @@ def test_a_run_of_neighbours_counts_only_within_its_reach(monkeypatch):
     [
         ('untrusted', 'placement_unclear'),
         ('locked', 'placement_unclear'),
+        ('locked_owner_pays', 'placement_unclear'),
         ('other_source', 'placement_unclear'),
         ('other_device', 'placement_unclear'),
         ('twice', 'placement_unclear'),
@@ -1054,8 +1055,9 @@ def test_an_unclear_neighbour_is_never_counted(monkeypatch, order, why, subtype)
     job = lane.client.rows[(NAMESPACE + '_jobs', 'b')]
     if why == 'untrusted':
         job['capture_time_trust'] = 'untrusted'
-    elif why == 'locked':
+    elif why.startswith('locked'):
         job['projection_binding']['is_locked'] = True
+        monkeypatch.setattr(projection.paid_upload_lock, 'eligible', lambda uid: why == 'locked_owner_pays')
     elif why == 'other_source':
         job['projection_binding']['source'] = 'phone'
     elif why == 'other_device':

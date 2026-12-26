@@ -293,9 +293,9 @@ def assign_in_transaction(
     collection = user_ref.collection('conversations')
     read: dict[str, dict | None] = {}
 
-    def without_paid_lock(row: dict | None) -> dict | None:
+    def without_paid_lock(row: dict) -> dict:
         # The owner pays now, so a row still locked by an older upload is one recording with this speech.
-        if opens_paid_lock and row and row.get('is_locked') and not row.get('processing_deferred'):
+        if opens_paid_lock and row.get('is_locked') and not row.get('processing_deferred'):
             return {**row, 'is_locked': False}
         return row
 
@@ -311,7 +311,7 @@ def assign_in_transaction(
                     decode(row)
                 except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
                     row = {**row, 'deleted': True, 'transcript_segments': [], 'transcript_segments_compressed': False}
-            read[cid] = without_paid_lock(row)
+            read[cid] = without_paid_lock(row) if row else row
         return read[cid]
 
     tombstones: dict[str, bool] = {}
