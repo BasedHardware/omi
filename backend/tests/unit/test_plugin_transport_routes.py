@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
+import fakeredis
 import pytest
 from redis.exceptions import ConnectionError
 from fastapi import FastAPI
@@ -18,6 +19,7 @@ import utils.app_integrations as integrations
 import utils.plugin_backup_audio as backup_audio
 from database import conversation_tombstones
 from testing.plugin_transport_test_keys import config_for
+from tests.support.lost_reply import lose_reply
 from utils.plugin_transport import BACKUP_AUDIO, ZAPIER_CONNECTION, PluginTransport
 from utils.plugin_transport_wire import b64encode, decode_base64url, nonce_key, query_digest
 
@@ -107,6 +109,13 @@ def test_zapier_connect_issues_a_backend_credential_once_and_requires_current_ca
         _registry(monkeypatch, [BACKUP_AUDIO, ZAPIER_CONNECTION])
         assert exchange(pending).status_code == 200
 
+        store = fakeredis.FakeRedis()
+        monkeypatch.setattr(apps, 'request_deadline_redis_client', lambda: store)
+        answered = launch()
+        with lose_reply(store, 'execute_command', error=ConnectionError('reset')):
+            assert exchange(answered).status_code == 200
+        assert exchange(answered).status_code == 401
+
         down = MagicMock()
         down.set.side_effect = ConnectionError('offline')
         monkeypatch.setattr(apps, 'request_deadline_redis_client', lambda: down)
@@ -159,7 +168,7 @@ async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(con
     ordinary.id, ordinary.uid, ordinary.enabled = ORDINARY, 'author', True
     ordinary.external_integration.webhook_url = BASE + '/ordinary'
     ordinary.triggers_on_conversation_creation.return_value = True
-    monkeypatch.setattr(integrations, 'get_available_apps', lambda uid: [app, ordinary])
+    monkeypatch.setattr(integrations, 'get_available_apps', lambda uid, **kwargs: [app, ordinary])
     monkeypatch.setattr(integrations, 'account_deletion_blocks_user_work', lambda uid: False)
     monkeypatch.setattr(integrations, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(

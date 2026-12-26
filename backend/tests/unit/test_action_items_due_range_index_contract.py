@@ -170,8 +170,7 @@ def test_completed_created_range_composite_is_declared_descending(monkeypatch):
 
 
 def test_scores_weekly_count_composite_is_declared_ascending():
-    """``get_scores`` counts completed tasks created in the last week through
-    ``ACTION_ITEMS_COMPLETED_CREATED_RANGE_QUERY.build`` with no ordering; Firestore serves that
+    """``ACTION_ITEMS_COMPLETED_CREATED_RANGE_QUERY.build`` has no ordering; Firestore serves that
     aggregation only from the ascending composite, which must stay declared alongside the
     newest-first list composite (both were missing on an isolated development database, 2026-09-10).
     """

@@ -12,6 +12,7 @@ this module opens no connection.
 from typing import List
 
 import database.redis_db as redis_db
+from database.redis_claims import claim_key
 
 _DAY_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60
 
@@ -30,7 +31,7 @@ def claim_account(uid: str, gap_seconds: int) -> bool:
     Claimed before the send and never refunded, so a failed delivery costs the push rather
     than risking a second one.
     """
-    return bool(redis_db.r.set(_account_key(uid), '1', nx=True, ex=gap_seconds))
+    return claim_key(redis_db.r, _account_key(uid), gap_seconds)
 
 
 def hold_account(uid: str, gap_seconds: int) -> None:

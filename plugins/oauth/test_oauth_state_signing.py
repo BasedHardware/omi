@@ -88,7 +88,9 @@ def _stub_fastapi():
     far = types.ModuleType("fastapi.responses")
 
     class HTMLResponse:
-        pass
+        def __init__(self, content="", status_code=200):
+            self.content = content
+            self.status_code = status_code
 
     far.HTMLResponse = HTMLResponse
     sys.modules["fastapi.responses"] = far
@@ -262,6 +264,23 @@ class RouterFlowTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.store = sys.modules["db"]
         self.store.records.clear()
+        patches = [
+            unittest.mock.patch.object(
+                conversation_created, "page_account", side_effect=lambda request, uid, omi_token='': uid
+            ),
+            unittest.mock.patch.object(
+                conversation_created, "start_oauth", side_effect=lambda response, uid, state=None: state or "state"
+            ),
+            unittest.mock.patch.object(
+                conversation_created, "start_session", side_effect=lambda response, uid: response
+            ),
+            unittest.mock.patch.object(
+                conversation_created, "finish_oauth", side_effect=lambda request, state: "uid-abc"
+            ),
+        ]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     async def test_setup_page_issues_consumable_state(self):
         """The setup page renders a Connect URL whose state consumes to the uid."""

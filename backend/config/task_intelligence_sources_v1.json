@@ -283,12 +283,7 @@
       "writer_anchors": [
         {
           "path": "backend/utils/conversations/process_conversation.py",
-          "symbol": "action_items_db.create_action_items_batch",
-          "discover": true
-        },
-        {
-          "path": "backend/utils/conversations/process_conversation.py",
-          "symbol": "action_items_db.delete_action_items_for_conversation",
+          "symbol": "action_item_refresh_db.replace",
           "discover": true
         }
       ]
@@ -408,6 +403,7 @@
       "policy_class": "shared_capture_policy",
       "owner_paths": [
         "backend/utils/llm/goals.py",
+        "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/Goals/GoalGenerationService.swift",
         "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/Goals/GoalsAIService.swift"
       ],
       "test_adapter": "transcript_capture_v2",
@@ -415,6 +411,11 @@
         {
           "path": "backend/utils/llm/goals.py",
           "symbol": "goals_db.update_goal_progress",
+          "discover": true
+        },
+        {
+          "path": "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/Goals/GoalGenerationService.swift",
+          "symbol": "client.deleteGoal",
           "discover": true
         }
       ]

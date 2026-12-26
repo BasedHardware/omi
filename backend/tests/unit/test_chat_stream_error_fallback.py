@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database import voice_chat_wake
 from tests.unit import _chat_router_test_harness as harness
 from tests.unit._chat_router_test_harness import BACKEND_DIR
 
@@ -84,6 +85,8 @@ def _make_client():
     vad.VADProcessingError = type('VADProcessingError', (Exception,), {})
     vad.linear16_pcm_is_silent = MagicMock(return_value=False)
     vad.vad_is_empty_strict = MagicMock(return_value=False)
+    vad.linear16_speech_seconds = MagicMock(return_value=1.0)
+    vad.strict_speech_seconds = MagicMock(return_value=1.0)
 
     pre_recorded = _install('utils.stt.pre_recorded')
     pre_recorded.get_deepgram_model_for_language = MagicMock(return_value=('en', 'nova-2'))
@@ -100,7 +103,6 @@ def _make_client():
     # utils.retrieval.graph is imported by both utils.chat and routers.chat -- stub it
     # so tests can install per-scenario streaming behaviour.
     graph = _install('utils.retrieval.graph')
-    graph.execute_graph_chat = MagicMock()
     graph.execute_graph_chat_stream = MagicMock()
     graph.execute_chat_stream = MagicMock()
 
@@ -323,6 +325,28 @@ def test_voice_stream_emits_fallback_done_frame_on_pipeline_error(chat_environme
         # Fail-open correctness degrade is recorded once, as a persisted degrade.
         chat_utils.record_fallback.assert_called_once()
         assert chat_utils.record_fallback.call_args.kwargs['outcome'] == 'degraded'
+    finally:
+        _cleanup(saved)
+
+
+def test_a_dead_redis_connection_does_not_fail_a_stored_voice_question(chat_environment, monkeypatch):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        closed = 'unable to perform operation on <TCPTransport closed=True 0x1>; the handler is closed'
+        redis = AsyncMock()
+        redis.xadd.side_effect = RuntimeError(closed)
+        monkeypatch.setattr(voice_chat_wake, 'get_async_redis_client', AsyncMock(return_value=redis))
+        monkeypatch.setattr(
+            sys.modules['database.voice_chat_wake'], 'publish_voice_message', voice_chat_wake.publish_voice_message
+        )
+
+        frames = _collect_voice_frames(chat_utils)
+
+        assert redis.xadd.await_count == 2
+        assert [frame.split(':')[0] for frame in frames if frame.startswith(('message:', 'done:'))] == [
+            'message',
+            'done',
+        ]
     finally:
         _cleanup(saved)
 

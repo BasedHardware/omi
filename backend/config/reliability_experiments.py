@@ -51,6 +51,7 @@ STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
 OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
+LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
 LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
@@ -60,6 +61,7 @@ GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 ACCOUNT_ANALYTICS_ERASE_FLAG_KEY = 'account_analytics_erase'
 PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
+AUDIO_RESEND_FLAG_KEY = 'audio_resend'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -347,6 +349,11 @@ EXPERIMENTS = {
         'whose lines, prompt or context changed is outlined again as before. Off, a pass that is not partial '
         'writes only the outlines of the stretches it visited, as on main.'
     ),
+    LATE_ROLLOVER_UPLOAD_FLAG_KEY: (
+        'Accept audio over an hour old that the phone still sends under the first session of a recording that silence '
+        'has split (utils/batch_pipeline/late_rollover.py), for accounts in Go custody. Only what no conversation holds '
+        'is transcribed, into a conversation of its own. Off, the upload is refused as before, with no added read.'
+    ),
     LEAN_BUILDER_PASS_FLAG_KEY: (
         'The live builder pass (utils/conversations/v3/service.py reconcile, not on-open, not backfill) reads and '
         'writes its own bookkeeping less often. It stores the same conversations: every change is to how the pass '
@@ -418,6 +425,13 @@ EXPERIMENTS = {
         'the rule admits gets up to 100 of their explicit, learned and People spellings (about 3 document reads per '
         '15 minutes fleet-wide) and that owner\'s windows decode boosted. Off, the owner gets the empty entry with no '
         'read, so the worker forgets any phrases it held and decodes that owner exactly as before.'
+    ),
+    AUDIO_RESEND_FLAG_KEY: (
+        'GET /v2/sync-local-files/audio-resend lists the stretches of time whose saved sound the server asks this '
+        'account\'s phone for, and POST /v2/sync-local-files/audio-resend/{window_id} takes the phone\'s files for one '
+        'of them (utils/batch_pipeline/resent_audio.py). Sound is stored only where it reproduces the key of a piece '
+        'that was already transcribed, in that piece\'s own conversation. Nothing is transcribed, no conversation is '
+        'created and no allowance is used. Off, both paths return 404 and nothing is read or written.'
     ),
 }
 

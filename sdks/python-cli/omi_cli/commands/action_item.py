@@ -59,10 +59,12 @@ def list_action_items(
         params["end_date"] = end_date.isoformat()
 
     with ctx.make_client() as client:
-        items = client.get("/v1/dev/user/action-items", params=params)
+        items, unfinished = client.list_rows("/v1/dev/user/action-items", params)
 
     if ctx.renderer.json_mode:
         ctx.renderer.emit(items)
+        if unfinished:
+            raise unfinished
         return
     rows = []
     if isinstance(items, list):
@@ -80,6 +82,8 @@ def list_action_items(
     elif items is not None:
         ctx.renderer.warn("Unexpected API response envelope; expected a list.")
     ctx.renderer.emit(rows, columns=_LIST_COLUMNS, title=f"action items (limit={limit})")
+    if unfinished:
+        raise unfinished
 
 
 @app.command("get", help="Fetch a single action item by ID. (Not directly exposed by the dev API; uses list scan.)")

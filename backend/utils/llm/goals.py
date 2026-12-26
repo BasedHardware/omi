@@ -296,7 +296,7 @@ USER FACTS:
 Give ONE specific action in 1-2 sentences. Be concise but complete. No generic advice."""
 
         logger.info(
-            f"[GOAL-ADVICE] Generating advice for '{goal_title}' with {len(context['conversation_context'])} chars conv, {len(context['chat_context'])} chars chat"
+            f"[GOAL-ADVICE] Generating advice for goal {goal_id} with {len(context['conversation_context'])} chars conv, {len(context['chat_context'])} chars chat"
         )
 
         # Use the better model for high-quality advice
@@ -425,9 +425,7 @@ Only include a goal if you're confident the message is about that SPECIFIC goal.
                         )
                     goals_db.update_goal_progress(uid, goal_id, new_value, **progress_kwargs)
                     goal_title = goal.get('title', '')
-                    logger.info(
-                        f"[GOAL-AUTO] Updated '{goal_title}': {old_value} -> {new_value} (reasoning: {result_dict.get('reasoning', 'N/A')})"
-                    )
+                    logger.info(f"[GOAL-AUTO] Updated goal {goal_id}: {old_value} -> {new_value}")
                     updates.append(
                         {
                             "goal_id": goal_id,

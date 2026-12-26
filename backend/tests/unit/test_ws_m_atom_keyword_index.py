@@ -302,6 +302,8 @@ def _universal_memory(monkeypatch):
         }
     )
     configure_universal_memory(monkeypatch, CANONICAL_UID)
+    # These index fixtures provide candidates without a conversation store.
+    monkeypatch.setattr("database.conversation_sources.deleted_ids", lambda *a, **kw: set())
     monkeypatch.setattr(atom_index, "ensure_canonical_apply_control_state", lambda *args, **kwargs: None)
 
     @contextmanager
@@ -400,6 +402,7 @@ def mock_typesense():
 
     with (
         patch("utils.memory.atom_keyword_index._typesense_client", return_value=typesense_client),
+        patch("utils.memory.atom_keyword_index._typesense_search_client", return_value=typesense_client),
         patch("utils.memory.atom_keyword_index.default_db_client", _data_protection_db()),
     ):
         yield typesense_client, docs_store

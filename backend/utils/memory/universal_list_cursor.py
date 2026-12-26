@@ -68,6 +68,7 @@ class UniversalListCursorState:
     # minted before the belief beta shipped.
     view: str = 'released'
     as_of: Optional[str] = None
+    include_own_sensitive: bool = False
 
 
 @dataclass(frozen=True)
@@ -170,6 +171,9 @@ def encode_universal_list_cursor(
         'as_of': state.as_of,
         'expires_at_epoch_seconds': now + max(1, ttl),
     }
+    # Written only when set, so other cursors keep the released payload.
+    if state.include_own_sensitive:
+        payload['include_own_sensitive'] = True
     payload_segment = _b64encode(_canonical_json(payload))
     return f'{_CURSOR_PREFIX}.{payload_segment}.{_signature(payload_segment, secret)}'
 
@@ -186,6 +190,7 @@ def decode_universal_list_cursor(
     view: str = 'released',
     as_of: Optional[str] = None,
     now_epoch_seconds: Optional[int] = None,
+    include_own_sensitive: bool = False,
 ) -> UniversalListCursorClaims:
     parts = cursor.split('.') if cursor else []
     if len(parts) != 3 or parts[0] != _CURSOR_PREFIX:
@@ -249,6 +254,7 @@ def decode_universal_list_cursor(
             historical_created_exhausted=bool(data.get('historical_created_exhausted')),
             view=str(data.get('view') or 'released'),
             as_of=data.get('as_of') if isinstance(data.get('as_of'), str) else None,
+            include_own_sensitive=data.get('include_own_sensitive') is True,
         )
     except UniversalListCursorError:
         raise
@@ -264,6 +270,8 @@ def decode_universal_list_cursor(
         raise UniversalListCursorError('include_archive_mismatch')
     if state.include_pending_processing != bool(include_pending_processing):
         raise UniversalListCursorError('include_pending_processing_mismatch')
+    if state.include_own_sensitive != bool(include_own_sensitive):
+        raise UniversalListCursorError('include_own_sensitive_mismatch')
     if state.device_scope != device_scope:
         raise UniversalListCursorError('device_scope_mismatch')
     if (state.client_device_id or None) != (client_device_id or None):
@@ -275,9 +283,3 @@ def decode_universal_list_cursor(
     if as_of is not None and (state.as_of or None) != as_of:
         raise UniversalListCursorError('as_of_mismatch')
     return UniversalListCursorClaims(state=state, expires_at_epoch_seconds=expires_at)
-
-
-def scope_fingerprint(device_scope: str, client_device_id: Optional[str]) -> str:
-    """Stable content-free fingerprint for logging only."""
-    material = f'{device_scope}|{client_device_id or ""}'.encode('utf-8')
-    return hashlib.sha256(material).hexdigest()[:12]

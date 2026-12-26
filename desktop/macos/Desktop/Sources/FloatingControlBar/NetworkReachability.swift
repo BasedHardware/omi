@@ -1,6 +1,11 @@
 import Foundation
 import Network
 
+extension Notification.Name {
+  /// Posted on the main actor when a network path returns after an outage.
+  static let networkDidBecomeAvailable = Notification.Name("com.omi.desktop.networkDidBecomeAvailable")
+}
+
 /// Whether this Mac currently has a usable network path.
 ///
 /// Dictation must keep working with no wifi and no service. The model that
@@ -33,6 +38,18 @@ final class NetworkReachability {
     return online
   }
 
+  /// Suspends until the network returns, or for `seconds` when it does not change.
+  nonisolated static func waitForRetry(seconds: TimeInterval) async {
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+      group.addTask {
+        for await _ in NotificationCenter.default.notifications(named: .networkDidBecomeAvailable) { return }
+      }
+      await group.next()
+      group.cancelAll()
+    }
+  }
+
   /// Begins watching. Safe to call repeatedly; only the first call starts.
   func start() {
     guard !started else { return }
@@ -43,6 +60,9 @@ final class NetworkReachability {
         guard let self, self.online != satisfied else { return }
         self.online = satisfied
         log("NetworkReachability: network \(satisfied ? "available" : "unavailable")")
+        if satisfied {
+          NotificationCenter.default.post(name: .networkDidBecomeAvailable, object: nil)
+        }
       }
     }
     monitor.start(queue: queue)

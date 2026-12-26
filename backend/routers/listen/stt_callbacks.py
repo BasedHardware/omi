@@ -132,10 +132,12 @@ def build_stt_callbacks(receiver: Any) -> Tuple[Any, Any, Optional[ProviderEpoch
             translated = epoch.translate(segments)
             if not translated:
                 return
-            if epoch.replay_origin_sample is not None:
-                epoch.stitch_replayed_timestamps(translated)
-            elif receiver.vad_gate is not None and not passthrough:
-                receiver.vad_gate.remap_segments(translated)
+            gated = receiver.vad_gate is not None and not passthrough
+            epoch.place_visible_times(
+                translated,
+                receiver.vad_gate.remap_segments if gated else None,
+                wall_anchored=gated and getattr(receiver.vad_gate, 'mode', None) == 'active',
+            )
             receiver._enqueue_clock_positioned_segments(
                 translated, provider=epoch.provider_label, speaker_epoch=stream_epoch
             )

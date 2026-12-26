@@ -148,7 +148,7 @@ void main() {
   });
   setUp(() async {
     AnalyticsManager.resetForTesting();
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'reader-1'});
     PackageInfo.setMockInitialValues(
       appName: 'Omi Test',
       packageName: 'com.omi.test',
@@ -300,7 +300,7 @@ void main() {
 
     testWidgets('a device change while the field is focused keeps focus and text', (tester) async {
       final device = _device(paired: _omi);
-      final l10n = await _pumpFlow(tester, savedOmi: false, device: device);
+      final l10n = await _pumpFlow(tester, device: device);
       await _pickReason(tester, l10n.cancelReasonNotUsing, l10n);
       await tester.tap(find.byType(TextField));
       await tester.enterText(find.byType(TextField), 'Mic seems off');
@@ -309,7 +309,7 @@ void main() {
       expect(focus.hasFocus, isTrue);
       expect(_link, findsOneWidget);
 
-      device.pairedDevice = _forgotten; // forgotten elsewhere: the link goes
+      await SharedPreferencesUtil().btDeviceForget(_omi.id); // forgotten elsewhere: the link goes
       device.notifyListeners();
       await tester.pumpAndSettle();
       expect(_link, findsNothing);
@@ -317,7 +317,7 @@ void main() {
       expect(focus.hasFocus, isTrue);
       expect(find.text('Mic seems off'), findsOneWidget);
 
-      device.pairedDevice = _omi; // and comes back
+      await SharedPreferencesUtil().btDeviceSet(_omi); // and comes back
       device.notifyListeners();
       await tester.pumpAndSettle();
       expect(_link, findsOneWidget);
@@ -326,7 +326,12 @@ void main() {
     });
 
     testWidgets('remembered Omi, disconnected: link shows', (tester) async {
-      await expectLink(tester, true, device: _device(paired: _omi));
+      await expectLink(tester, true, savedOmi: true, device: _device(paired: _omi));
+    });
+
+    testWidgets('an Omi only another account connected: no link', (tester) async {
+      await SharedPreferencesUtil().saveStringList('pairedDeviceIds:last-reader', [_omi.id]);
+      await expectLink(tester, false, savedOmi: true, device: _device(paired: _omi));
     });
 
     testWidgets('connected Omi: link shows', (tester) async {

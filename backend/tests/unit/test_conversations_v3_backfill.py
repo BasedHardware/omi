@@ -510,6 +510,12 @@ def test_loader_resumes_its_own_run_and_rederive_resets_prior_copies(loader):
     rows = {
         'donor': {**legacy('donor', AT, 100), 'recording': True, 'v3_backfill_run': RUN},
         'other-run': {**legacy('other-run', AT, 100), 'recording': True, 'v3_backfill_run': 'run-0'},
+        'deleted-meanwhile': {
+            **legacy('deleted-meanwhile', AT, 100),
+            'recording': True,
+            'v3_backfill_run': RUN,
+            'v3_owner_deleted': True,
+        },
         'copy': {
             'v3_derived': True,
             'backfilled': True,
@@ -533,6 +539,29 @@ def test_loader_resumes_its_own_run_and_rederive_resets_prior_copies(loader):
     # The rebuilt window decides its own notes obligation; no stale marker rides along.
     assert existing['copy']['v3_backfill_process_pending'] is False and existing['copy']['v3_process_pending'] is False
     assert existing['copy']['v3_backfill_attempts'] == 0
+
+
+@pytest.mark.parametrize('persisted', [False, True])
+@pytest.mark.parametrize('link', ['claims', 'v3_recording_ids', 'recording_pieces'])
+def test_a_parked_backfill_donor_never_retires_its_copy(loader, monkeypatch, persisted, link):
+    donor = dict(legacy('donor', AT, 100), recording=True, v3_backfill_run=RUN)
+    if persisted:
+        donor['v3_owner_deleted'] = True
+    else:
+        monkeypatch.setattr(store, 'recording_input', lambda *_: {'v3_owner_deleted': True, '_v3_unreadable': True})
+    copy = dict(v3_derived=True, backfilled=True, v3_backfill_run=RUN, started_at=AT, status='completed')
+    if link == 'claims':
+        donor['claims'] = [{'conversation_id': 'copy'}]
+    elif link == 'recording_pieces':
+        copy[link] = [{'recording_id': 'donor'}]
+    else:
+        copy[link] = ['donor']
+    client = Client({'donor': donor, 'copy': copy})
+    for rederive in (False, True):
+        with pytest.raises(store.Conflict, match='backfill_source_unreadable'):
+            store.load_derive(
+                'u', since=AT, until=AT + timedelta(hours=1), run_id=RUN, rederive=rederive, firestore_client=client
+            )
 
 
 def test_an_unreadable_converted_donor_blocks_instead_of_retiring_its_copy(loader, monkeypatch):

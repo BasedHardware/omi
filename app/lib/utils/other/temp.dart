@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:intl/intl.dart';
@@ -38,6 +39,17 @@ Future routeToPage(BuildContext context, Widget page, {bool replace = false, boo
     return Navigator.of(context).pushAndRemoveUntil(route, (route) => false);
   }
   return OmiPanes.push(context, route);
+}
+
+/// [routeToPage] for a page opened from an embedded Superwall view, which must stay on stage on iOS
+/// ([OmiSuperwallCoverRoute]). It covers both panes on every phone.
+Future routeOverSuperwall(BuildContext context, Widget page) {
+  if (!context.mounted || defaultTargetPlatform != TargetPlatform.iOS) {
+    return routeToPage(context, page, fullWindow: true);
+  }
+  final route = OmiSuperwallCoverRoute<dynamic>(builder: (_) => page);
+  lagRouteLabels[route] = page.runtimeType.toString();
+  return Navigator.of(context).push(route);
 }
 
 /// A moment in a feed: the time today, "Yesterday at 10:43 AM", then the date with the time.

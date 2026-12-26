@@ -207,7 +207,7 @@ async def test_conflict_outcome_survives_telemetry_failure_after_projection_comm
         monkeypatch.setattr(service.logger, 'info', fail_metric)
     else:
         monkeypatch.setattr(metrics.RECONCILES.labels('blocked'), 'inc', fail_metric)
-        monkeypatch.setattr(metrics.BLOCKED.labels(reason), 'inc', fail_metric)
+        monkeypatch.setattr(metrics.BLOCKED.labels(reason, 'under_a_day'), 'inc', fail_metric)
         monkeypatch.setattr(service.logger, 'warning', fail_metric)
         monkeypatch.setattr(service.store, 'record_blocked', lambda *_args, **_kwargs: None)
 

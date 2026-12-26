@@ -150,7 +150,7 @@ def ceremony(monkeypatch, world):
         database.account_deletion_grace database.account_deletion_marker database.users database.processing_backlog
         database.action_items database.conversations database.screen_activity database.frame_requests database.vector_db
         firebase_admin firebase_admin.auth utils utils.stripe utils.cloud_tasks utils.executors utils.log_sanitizer
-        utils.observability utils.observability.fallback utils.other utils.other.endpoints utils.other.storage
+        utils.observability utils.observability.fallback utils.other utils.other.chat_file utils.other.endpoints utils.other.storage
         utils.memory utils.memory.canonical_memory_adapter utils.memory.memory_service utils.memory.memory_system
         utils.retrieval utils.retrieval.frame_request_storage utils.twilio_service utils.integration_telemetry
         utils.sync utils.sync.cap_hold services.users.agent_vm_account_cleanup

@@ -504,7 +504,9 @@ def test_restore_drops_the_tests_key_when_none_remain():
 def assert_tests_hold(snap):
     m = api(snap)
     assert urlmap.test_failures("api.omi.me", m, snap.get("tests", [])) == []
-    assert [t for t in snap["tests"] if t["host"] == "api.omi.me"] == urlmap.tests("api.omi.me", m)
+    mine = [t for t in snap["tests"] if t["host"] == "api.omi.me"]
+    assert mine == urlmap.tests("api.omi.me", m)
+    assert len({t["path"] for t in mine}) == len(mine)  # two rules can sample one path
 
 
 def test_every_stage_and_inverse_keeps_every_test_true(cards_budget_accepted):

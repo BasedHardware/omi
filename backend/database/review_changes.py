@@ -20,6 +20,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import BaseModel, ConfigDict, Field
 
 from database import (
+    action_items,
     entities,
     memory_ledger,
     transcript_pointer,
@@ -67,6 +68,15 @@ def _wire(data: dict) -> ReviewChange:
         data['change'],
         document_path='review_changes/' + store.safe_id(data['change'].get('change_id', 'unknown')),
     )
+
+
+def _mirror_completion(uid: str, edits: list[dict], state: str) -> None:
+    """Tick or reopen the copy of each task that its conversation lists, as every other task write does."""
+    for edit in edits:
+        if edit['collection'] == 'action_items' and 'completed' in edit[state]:
+            action_items.mirror_completion_to_conversation(
+                uid, edit['document_id'], edit[state]['completed'].get('value')
+            )
 
 
 def agent_change_allowed(uid: str, edit_key: str) -> bool:
@@ -133,6 +143,7 @@ def record_agent_change(
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change.change_id))
     marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(edit_key))
     result = {}
+    applied = True
 
     def build(tx):
         existing = store.decode_doc(uid, ref.get(transaction=tx).to_dict())
@@ -217,10 +228,12 @@ def record_agent_change(
             except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
                 raise store.ReviewConflict('Transcript unavailable') from None
     except _Unchanged:
-        pass
+        applied = False
     sync_conversations(uid, edits, firestore_client=store.client())
     if edits and any(edit.collection == 'action_items' for edit in edits):
         bump_action_items_list_version(uid)
+    if applied:  # a retry must not tick a task the person has reopened since
+        _mirror_completion(uid, result['edits'], 'after')
     return _wire(result)
 
 
@@ -501,6 +514,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
     sync_conversations(uid, result['edits'], firestore_client=store.client())
     if any(edit.get('collection') == 'action_items' for edit in result.get('edits', [])):
         bump_action_items_list_version(uid)
+    _mirror_completion(uid, result['edits'], 'before' if undone else 'after')
     return tracked(_wire(result), transitioned=True)
 
 
