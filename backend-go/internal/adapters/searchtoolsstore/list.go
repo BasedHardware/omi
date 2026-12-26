@@ -3,6 +3,7 @@ package searchtoolsstore
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -86,11 +87,13 @@ func scanTasks(tx *docstore.Tx, parent docstore.Ref, f searchtools.Filters, date
 // earlyRecording reports whether a list asks for the tasks of a recording that is answered as missing.
 func earlyRecording(tx *docstore.Tx, uid, id string) (bool, error) {
 	ref, err := docstore.Doc("users", uid, "conversations", id)
-	if err != nil {
-		return false, nil //nolint:nilerr // Not a document id, so no recording: the list is empty by its filter.
+	if errors.Is(err, docstore.ErrPath) {
+		return false, nil // Not a document id, so no recording: the list is empty by its filter.
 	}
 	var row fields
-	_, err = tx.Get(ref, &row)
+	if err == nil {
+		_, err = tx.Get(ref, &row)
+	}
 	return playback.Quarantined(row), err
 }
 

@@ -70,7 +70,7 @@ func TestAHiddenTaskIsAnsweredAsOneThatDoesNotExist(t *testing.T) {
 // Asking for the tasks of a recording with the pre-pairing mark gives what an unknown recording gives.
 func TestTasksOfAnEarlyRecordingAreNotListed(t *testing.T) {
 	t.Parallel()
-	a := serve(t, options{})
+	a := serve(t, options{search: []string{"marked", "task-later"}})
 	for id, mark := range map[string]map[string]any{
 		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "later": {"title": "x"},
 	} {
@@ -84,5 +84,17 @@ func TestTasksOfAnEarlyRecordingAreNotListed(t *testing.T) {
 		if rows := cast[[]any](body["action_items"]); len(rows) != want {
 			t.Errorf("%s: %v", id, body)
 		}
+	}
+	a.seed(t, "marked", map[string]any{"description": "synthetic", "completed": false, "pre_pairing_quarantined": true, "idempotency_key": "key"})
+	if ids := texts(a.ok(t, "GET /v1/action-items/ids", request{})["ids"]); slices.Contains(ids, "marked") || !slices.Contains(ids, "task-later") {
+		t.Errorf("ids = %v", ids)
+	}
+	found := a.ok(t, "GET /v1/action-items/search", request{query: map[string]string{"query": "synthetic"}})
+	if rows := listed(found); !slices.Equal(rows, []string{"task-later"}) {
+		t.Errorf("search = %v", rows)
+	}
+	made := a.ok(t, "POST /v1/action-items", request{headers: map[string]string{"Idempotency-Key": "key"}, body: `{"description":"new"}`})
+	if made["id"] == "marked" || made["description"] != "new" {
+		t.Errorf("a retry key answered with a marked task: %v", made)
 	}
 }

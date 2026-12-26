@@ -83,6 +83,15 @@ def test_it_cannot_be_reordered(client, auth_headers, marked_task):
     assert marked_task.get().to_dict() == before
 
 
+def test_ticking_its_task_changes_no_row_in_it(live_user):
+    from database.conversations import set_task_completion_on_action_items
+
+    for cid, word, changed in (('early', WORD, False), ('later', 'harbor', True)):
+        assert set_task_completion_on_action_items(UID, cid, 'task', f'{word} task', True) == changed
+        (row_in_it,) = live_user.collection('conversations').document(cid).get().to_dict()['structured']['action_items']
+        assert row_in_it['completed'] == changed
+
+
 def test_other_readers_of_a_task_with_the_mark(live_user, fake_firestore, marked_task):
     from database import action_items, proactivity, task_recommendations, workstreams
     from utils.summary_context.composer_default_context import live
@@ -122,9 +131,10 @@ def test_the_protection_level_migration(account, client, auth_headers, live_user
     assert recordings.document('later').get().to_dict()['data_protection_level'] == 'enhanced'
 
 
-def test_a_correction_in_it_is_neither_listed_nor_undone(client, auth_headers, live_user):
+def test_a_correction_in_it_is_neither_listed_nor_undone(client, auth_headers, live_user, monkeypatch):
     from database import review_changes, review_store
 
+    monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')
     row('other', PAIRED + timedelta(days=2))
     for cid in ('other', 'later'):
         line = {'segment_id': 's1', 'text': f'{cid} corrected'}
@@ -142,7 +152,7 @@ def test_a_correction_in_it_is_neither_listed_nor_undone(client, auth_headers, l
     before = live_user.collection('conversations').document('other').get().to_dict()
     assert listed() == {change['later']}
     refused = client.post(f"/v1/review/changes/{change['other']}/undo", headers=auth_headers)
-    assert refused.status_code == 409 and WORD not in refused.text and 'corrected' not in refused.text
+    assert (refused.status_code, refused.json()) == (409, {'detail': 'Transcript no longer available'})
     assert live_user.collection('conversations').document('other').get().to_dict() == before
     assert client.post(f"/v1/review/changes/{change['later']}/undo", headers=auth_headers).status_code == 200
 

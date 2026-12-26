@@ -161,7 +161,7 @@ func TestScoresUseDueDayAndCreatedWeek(t *testing.T) {
 	seed(t, b, "/action_items/weekly", goals.Document{"created_at": day.AddDate(0, 0, -6), "completed": false})
 	seed(t, b, "/action_items/deleted", goals.Document{"due_at": day, "created_at": day, "deleted": true, "completed": true})
 	for id, mark := range map[string]goals.Document{
-		"flag": {"pre_pairing_quarantined": true, "deleted": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"},
+		"flag": {"pre_pairing_quarantined": true}, "both": {"pre_pairing_quarantined": true, "deleted": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"},
 		"hidden": {"hidden": true, "suppressed": true},
 	} {
 		mark["due_at"], mark["created_at"], mark["completed"] = day, day, false
