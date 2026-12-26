@@ -666,6 +666,13 @@ def test_an_owner_with_more_than_can_be_counted_is_held(asks, monkeypatch, limit
     assert asked == ('free_uncounted', None)
 
 
+def test_an_owner_with_just_as_many_as_can_be_counted_is_counted(asks, monkeypatch):
+    for index in range(5):
+        piece(asks, f'g{index}', BEHIND + index * 61, 1, upload=f'v{index}', fresh_capture=True)
+    monkeypatch.setattr(unpaid, 'MAX_SIBLINGS', 5)
+    assert known(asks) is not None
+
+
 def test_too_many_parked_pieces_hold_the_owner(asks, monkeypatch):
     for index in range(4):
         piece(
