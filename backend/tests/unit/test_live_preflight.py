@@ -641,6 +641,24 @@ class LivePreflightTest(unittest.TestCase):
             ok, token, detail = self.check()
             self.assertEqual((ok, token, detail['up']), (False, 'scrape_dead', 'absent'))
 
+    def test_absent_cloud_run_scrape_requires_proven_zero_capacity(self):
+        query = (
+            'run_googleapis_com:container_instance_count{monitored_resource="cloud_run_revision",'
+            'service_name="backend",location="us-central1"}'
+        )
+        zero = {'value': 0, 'age': 10}
+        for counts, expected in [
+            ([zero], 'pass'),
+            ([], 'scrape_dead'),
+            ([zero, {'value': 1, 'age': 10}], 'scrape_dead'),
+            ([{'value': 0, 'age': 600}], 'scrape_dead'),
+        ]:
+            with self.subTest(counts=counts), patch.object(
+                lp.Prover, 'metric_latest', side_effect=[[], counts]
+            ) as latest:
+                self.assertEqual(self.check()[1], expected)
+                latest.assert_called_with(query)
+
     def test_up_zero_absent_empty_or_nan(self):
         for result, expected in [
             ([], 'scrape_dead'),

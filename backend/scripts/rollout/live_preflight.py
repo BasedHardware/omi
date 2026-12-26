@@ -906,6 +906,16 @@ class Prover:
             # so a dead or stale sibling hides behind a healthy one and the age of
             # the aggregate says nothing about each expected target.
             samples = self.metric_latest('up{' + matcher + '}')
+            if not samples and service is not None:
+                # A scaled-to-zero service has no scrape target. Require explicit,
+                # fresh zero counts: missing capacity evidence cannot excuse absence.
+                counts = self.metric_latest(
+                    'run_googleapis_com:container_instance_count{monitored_resource="cloud_run_revision",'
+                    f'service_name={json.dumps(service)},location={json.dumps(self.region)}}}'
+                )
+                if counts and all(c['value'] == 0 and 0 <= c['age'] <= SCRAPE_STALE_SECONDS for c in counts):
+                    print(f'RAMP_PREFLIGHT NOTE scrape_capacity service={service} running=0')
+                    continue
             if not samples:
                 return (
                     False,
