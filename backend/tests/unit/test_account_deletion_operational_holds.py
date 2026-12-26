@@ -1,10 +1,12 @@
 """Privacy erasure may release proven operational holds, never legal holds."""
 
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from copy import deepcopy
 import hashlib
 import json
 import os
 import sqlite3
+import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -248,11 +250,362 @@ def test_unheld_legal_marker_never_bypasses_approval_checks(setup, approval_stat
 
 
 def test_account_purge_protects_unheld_legal_marker_outside_sync_bucket():
-    blob = SimpleNamespace(temporary_hold=False, metadata={'legal_hold': 'case'}, delete=MagicMock())
+    blob = SimpleNamespace(name='a', temporary_hold=False, metadata={'legal_hold': 'case'}, delete=MagicMock())
     bucket = SimpleNamespace(name='other-configured-owner-bucket', list_blobs=MagicMock(return_value=[blob]))
     with pytest.raises(holds.OperationalStorageHoldBlocked, match='protected'):
-        holds.delete_owner_bucket_prefix(bucket, f'{UID}/', real_gcs=False, account_deletion_uid=UID)
+        holds.delete_owner_bucket_prefix(
+            bucket, f'{UID}/', real_gcs=False, account_deletion_uid=UID, before_page=lambda: None
+        )
     blob.delete.assert_not_called()
+
+
+def test_account_purge_without_its_check_deletes_nothing():
+    bucket = AccountBucket(*names(1))
+    with pytest.raises(ValueError, match='may continue'):
+        holds.delete_owner_bucket_prefix(bucket, f'{UID}/', real_gcs=True, account_deletion_uid=UID)
+    assert not bucket.order
+
+
+class AccountBucket:
+    """Object versions of one owner; ``order`` is the order their deletes finished."""
+
+    def __init__(self, *names):
+        self.name = 'private-sync'
+        self.objects = {(name, generation): self._blob(name, generation) for name, generation in names}
+        self.order = []
+
+    def _blob(self, name, generation):
+        def delete(**kwargs):
+            assert kwargs == {'if_generation_match': generation, 'if_metageneration_match': 1}
+            self.order.append((name, generation))
+            del self.objects[(name, generation)]
+
+        return SimpleNamespace(
+            name=name, generation=generation, metageneration=1, temporary_hold=False, metadata={}, delete=delete
+        )
+
+    def list_blobs(self, *, prefix, versions):
+        assert versions is True
+        return iter([blob for (name, _), blob in sorted(self.objects.items()) if name.startswith(prefix)])
+
+
+@pytest.fixture
+def purge(monkeypatch):
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_PAGE_NAMES', 2)
+
+    def run(bucket, *, before_page=lambda: None, purge_submit=lambda: None):
+        return holds.delete_owner_bucket_prefix(
+            bucket,
+            f'{UID}/',
+            real_gcs=True,
+            account_deletion_uid=UID,
+            before_page=before_page,
+            purge_submit=purge_submit,
+        )
+
+    return run
+
+
+def names(count):
+    return [(f'{UID}/{index}', 1) for index in range(count)]
+
+
+def test_account_purge_asks_before_every_page_and_a_refusal_keeps_the_rest(purge):
+    bucket = AccountBucket(*names(5))
+    refuse = MagicMock(side_effect=[None, RuntimeError('hold placed')])
+    with pytest.raises(RuntimeError, match='hold placed'):
+        purge(bucket, before_page=refuse)
+    assert bucket.order == names(2)
+    assert list(bucket.objects) == names(5)[2:]
+
+    # The next attempt goes on with what is left.
+    allow = MagicMock()
+    assert purge(bucket, before_page=allow) == 3
+    assert allow.call_count == 2
+    assert not bucket.objects
+
+
+def test_account_purge_reads_the_switch_for_every_page(purge):
+    bucket = AccountBucket(*names(5))
+    with ThreadPoolExecutor(2) as pool:
+        submit = MagicMock(side_effect=pool.submit)
+        assert purge(bucket, purge_submit=MagicMock(side_effect=[submit, None, submit])) == 5
+    assert submit.call_count == 3
+    assert not bucket.objects
+
+
+def test_account_purge_deletes_the_versions_of_one_name_in_one_worker(purge):
+    bucket = AccountBucket((f'{UID}/a', 1), (f'{UID}/a', 2), (f'{UID}/a', 3), (f'{UID}/b', 1))
+    with ThreadPoolExecutor(4) as pool:
+        submit = MagicMock(side_effect=pool.submit)
+        assert purge(bucket, purge_submit=lambda: submit) == 4
+    assert submit.call_count == 2
+    assert [version for name, version in bucket.order if name.endswith('a')] == [1, 2, 3]
+
+
+def test_account_purge_failure_waits_for_running_deletes_and_starts_no_more(purge, monkeypatch):
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_PAGE_NAMES', 5)
+    bucket = AccountBucket(*names(5))
+    failed, slow = bucket.objects[names(1)[0]], bucket.objects[names(2)[1]]
+    slow_started, slow_delete = threading.Event(), slow.delete
+
+    def fail(**_kwargs):
+        assert slow_started.wait(5)
+        raise PreconditionFailed('changed after listing')
+
+    def hang(**kwargs):
+        slow_started.set()
+        threading.Event().wait(0.2)  # Outlast the failure; the purge must still wait for this delete.
+        slow_delete(**kwargs)
+
+    failed.delete, slow.delete = fail, hang
+    with ThreadPoolExecutor(2) as pool:
+        with pytest.raises(PreconditionFailed):
+            purge(bucket, purge_submit=lambda: pool.submit)
+        settled = list(bucket.order)
+    assert (slow.name, 1) in settled
+    assert bucket.order == settled
+    assert (failed.name, 1) in bucket.objects
+
+
+def test_account_purge_leaves_nothing_behind_when_the_pool_stops_taking_work(purge, monkeypatch):
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_PAGE_NAMES', 5)
+    bucket = AccountBucket(*names(5))
+    first, refused = bucket.objects[names(1)[0]], threading.Event()
+    delete = first.delete
+
+    def running_when_refused(**kwargs):
+        assert refused.wait(5)
+        delete(**kwargs)
+
+    first.delete = running_when_refused
+    with ThreadPoolExecutor(1) as pool:
+
+        def submit(fn, versions):
+            future = pool.submit(fn, versions)
+            if versions[0].name == names(4)[3][0]:
+                refused.set()
+                raise RuntimeError("can't start new thread")  # Queued all the same, as in the standard pool.
+            return future
+
+        with pytest.raises(RuntimeError, match="can't start"):
+            purge(bucket, purge_submit=lambda: submit)
+        settled = list(bucket.order)
+    assert settled == bucket.order == names(1)
+
+
+def telling_when_the_attempt_is_over(pool, over):
+    """Submit to ``pool``, and set ``over`` when the attempt has ended and cancels what is left."""
+
+    def submit(fn, *args):
+        future = pool.submit(fn, *args)
+        cancel = future.cancel
+
+        def cancelled():
+            over.set()
+            return cancel()
+
+        future.cancel = cancelled
+        return future
+
+    return submit
+
+
+@pytest.mark.parametrize('in_pool', [False, True])
+def test_account_purge_checks_again_inside_a_slow_page(purge, monkeypatch, in_pool):
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_PAGE_NAMES', 5)
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_CHECK_SECONDS', 0.01)
+    bucket = AccountBucket(*names(5))
+    first, checks, over = bucket.objects[names(1)[0]], [], threading.Event()
+    delete = first.delete
+
+    def slow(**kwargs):
+        over.wait(5 if in_pool else 0.05)
+        delete(**kwargs)
+
+    def before_page():
+        checks.append(len(bucket.order))
+        if len(checks) == 2:
+            raise RuntimeError('run lock lost')
+
+    first.delete = slow
+    with ThreadPoolExecutor(1) as pool:
+        submit = telling_when_the_attempt_is_over(pool, over)
+        with pytest.raises(RuntimeError, match='run lock lost'):
+            purge(bucket, before_page=before_page, purge_submit=lambda: submit if in_pool else None)
+        settled = list(bucket.order)
+    assert settled == bucket.order == names(1)
+    assert checks == [0, 0 if in_pool else 1]
+
+
+@pytest.mark.parametrize('in_pool', [False, True])
+def test_account_purge_checks_again_between_the_versions_of_one_name(purge, monkeypatch, in_pool):
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_CHECK_SECONDS', 0.0)
+    bucket = AccountBucket(*((f'{UID}/a', version) for version in range(1, 6)))
+    second, asked, over = bucket.objects[(f'{UID}/a', 2)], threading.Event(), threading.Event()
+    delete = second.delete
+
+    def slow(**kwargs):
+        asked.set()
+        if in_pool:
+            assert over.wait(5)
+        delete(**kwargs)
+
+    def before_page():
+        if asked.is_set():
+            raise RuntimeError('run lock lost')
+
+    second.delete = slow
+    with ThreadPoolExecutor(1) as pool:
+        submit = telling_when_the_attempt_is_over(pool, over)
+        with pytest.raises(RuntimeError, match='run lock lost'):
+            purge(bucket, before_page=before_page, purge_submit=lambda: submit if in_pool else None)
+        settled = list(bucket.order)
+    assert settled == bucket.order == [(f'{UID}/a', 1), (f'{UID}/a', 2)]
+
+
+def test_account_purge_checks_once_a_minute_and_not_before_every_file(monkeypatch):
+    clock, checks = iter([0, 59, 60, 61, 119, 120]), []
+    monkeypatch.setattr(holds, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    now = [next(clock)]
+    may_go_on = holds._asked_again_every_minute(lambda: checks.append(now[0]))
+    for now[0] in clock:
+        assert may_go_on()
+    assert checks == [60, 120]
+
+
+def test_account_purge_waits_for_work_that_a_failed_submit_already_started(purge, monkeypatch):
+    bucket = AccountBucket(*names(1))
+    only, started, finish = bucket.objects[names(1)[0]], threading.Event(), threading.Event()
+    delete = only.delete
+
+    def slow(**kwargs):
+        started.set()
+        assert finish.wait(5)
+        delete(**kwargs)
+
+    only.delete = slow
+    with ThreadPoolExecutor(1) as pool:
+
+        def submit(fn, *args):
+            pool.submit(fn, *args)
+            assert started.wait(5)  # An idle worker took it, and then no new thread could start.
+            threading.Timer(0.1, finish.set).start()
+            raise RuntimeError("can't start new thread")
+
+        with pytest.raises(RuntimeError, match="can't start"):
+            purge(bucket, purge_submit=lambda: submit)
+        assert bucket.order == names(1)
+
+
+def test_account_purge_finishes_a_slow_page_that_may_continue(purge, monkeypatch):
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_PAGE_NAMES', 5)
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_CHECK_SECONDS', 0.01)
+    bucket = AccountBucket(*names(5))
+    first, checks, renewed = bucket.objects[names(1)[0]], [], threading.Event()
+    delete = first.delete
+
+    def slow(**kwargs):
+        assert renewed.wait(5)
+        delete(**kwargs)
+
+    def before_page():
+        checks.append(1)
+        if len(checks) == 3:
+            renewed.set()
+
+    first.delete = slow
+    with ThreadPoolExecutor(2) as pool:
+        assert purge(bucket, before_page=before_page, purge_submit=lambda: pool.submit) == 5
+    assert not bucket.objects
+
+
+def test_account_purge_ends_when_its_pool_shuts_down(purge, monkeypatch):
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_PAGE_NAMES', 5)
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_CHECK_SECONDS', 0.01)
+    bucket = AccountBucket(*names(5))
+    first = bucket.objects[names(1)[0]]
+    delete, queued = first.delete, threading.Event()
+    pool = ThreadPoolExecutor(1)
+
+    def shut_down(**kwargs):
+        assert queued.wait(5)
+        pool.shutdown(wait=False, cancel_futures=True)
+        delete(**kwargs)
+
+    def submit(fn, versions):
+        future = pool.submit(fn, versions)
+        if versions[0].name == names(5)[4][0]:
+            queued.set()
+        return future
+
+    first.delete = shut_down
+    ended = []
+
+    def run():
+        try:
+            purge(bucket, purge_submit=lambda: submit)
+        except CancelledError as error:
+            ended.append(error)
+
+    # A daemon thread, so a purge that waits for the cancelled work forever fails here instead of hanging.
+    caller = threading.Thread(target=run, daemon=True)
+    caller.start()
+    caller.join(5)
+    assert len(ended) == 1
+    assert bucket.order == names(1)
+
+
+def test_account_purge_checks_the_whole_page_before_its_first_delete(purge):
+    bucket = AccountBucket(*names(2))
+    bucket.objects[names(2)[1]].metadata = {'legal_hold': 'case'}
+    with pytest.raises(holds.OperationalStorageHoldBlocked, match='protected'):
+        purge(bucket)
+    assert not bucket.order
+
+
+def test_account_purge_never_goes_past_a_held_object(purge, monkeypatch):
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_PAGE_NAMES', 5)
+    monkeypatch.setattr(
+        holds,
+        'release_operational_hold_for_account_deletion',
+        MagicMock(side_effect=holds.OperationalStorageHoldBlocked('unapproved')),
+    )
+    bucket = AccountBucket(*names(4))
+    bucket.objects[names(3)[2]].temporary_hold = True
+    submit = MagicMock(side_effect=AssertionError('a held page went to the pool'))
+    with pytest.raises(holds.OperationalStorageHoldBlocked, match='unapproved'):
+        purge(bucket, purge_submit=lambda: submit)
+    submit.assert_not_called()
+    assert list(bucket.objects) == names(4)[2:]
+
+
+def test_account_purge_ends_only_after_an_empty_listing(purge):
+    bucket = AccountBucket(*names(2))
+    first, late = bucket.objects[names(1)[0]], (f'{UID}/late', 1)
+    delete = first.delete
+
+    def delete_while_a_late_upload_lands(**kwargs):
+        delete(**kwargs)
+        bucket.objects[late] = bucket._blob(*late)
+
+    first.delete = delete_while_a_late_upload_lands
+    with pytest.raises(RuntimeError, match='left objects'):
+        purge(bucket)
+    assert list(bucket.objects) == [late]
+
+
+def test_account_purge_counts_an_object_that_is_already_gone(purge):
+    bucket = AccountBucket(*names(3))
+    delete = bucket.objects[names(1)[0]].delete
+
+    def lost_answer(**kwargs):
+        delete(**kwargs)
+        raise NotFound('deleted by the first try')
+
+    bucket.objects[names(1)[0]].delete = lost_answer
+    assert purge(bucket) == 3
+    assert not bucket.objects
 
 
 PREFIX = 'raw-live/synthetic-owner/conversation/'

@@ -169,6 +169,20 @@ def test_a_missing_reconnect_record_stops_mattering_after_a_day(client, record, 
     assert recording_retry.can_release(row) is released
 
 
+@pytest.mark.parametrize('days, received, released', [(2, False, True), (0, False, False), (2, True, False)])
+def test_a_missing_close_stops_mattering_a_day_after_the_session_ended(client, days, received, released):
+    row = client.rows[ROW]
+    # Silent since its last words two days ago. Only the lease says when the session really ended.
+    row.update(record_audio_closed=None, server_batch_audio_received=received, finished_at=NOW - timedelta(days=2))
+    active = {'version': 1, 'phase': 'active'}
+    row[listen_reconnect.FIELD] = {**active, 'lease_expires_at': NOW - timedelta(days=days)}
+    assert recording_retry.can_release(row) is released
+    row[listen_reconnect.FIELD] = active
+    assert not recording_retry.can_release(row)
+    row.pop(listen_reconnect.FIELD)
+    assert not recording_retry.can_release(row)
+
+
 @pytest.mark.parametrize('record', [True, False])
 @pytest.mark.parametrize(
     'stored',
@@ -262,6 +276,53 @@ def test_retry_all_replays_one_handoff(client, monkeypatch):
     client.rows[CARD]['v3_process_attempts'] = 1
     assert routes.retry_all(request, BackgroundTasks(), 'u') == first
     assert client.rows[CARD]['v3_process_attempts'] == 1
+
+
+@pytest.mark.parametrize('second', ['same tap', 'another tap', 'the other item'])
+def test_retry_all_pays_once_for_recordings_that_share_a_card(client, monkeypatch, second):
+    other = linked(client)
+    items = [client.rows[(*USER, 'processing_attention_items', item)] for item in (ITEM, other)]
+    monkeypatch.setattr(ledger, 'list_items', lambda uid: [deepcopy(item) for item in items])
+    for cid in ('card', 'own'):
+        row = client.rows[(*CARD[:-1], cid)]
+        row.update(created_at=NOW, kind='conversation', summary_output_present=True)
+        row['transcript_segments'][0]['is_user'] = False
+    monkeypatch.setattr(writers.store, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(service.summary_wake, 'publish', lambda *args: None)
+    paid = []
+
+    def process_once(uid, language, conversation, **kwargs):
+        paid.append(conversation.id)
+        kwargs['persistence_observer'](True)
+        return conversation
+
+    monkeypatch.setattr(process, 'process_conversation', process_once)
+
+    def sweep():
+        for cid in ('card', 'own'):
+            row = deepcopy(client.rows[(*CARD[:-1], cid)])
+            if row.get('v3_process_pending'):
+                token = leases.acquire('u', 'summary-' + cid, firestore_client=client)
+                service._process('u', row, token)
+                leases.release('u', 'summary-' + cid, token, firestore_client=client)
+
+    first = routes.retry_all(routes.RetryAllRequest(idempotency_key='tap'), BackgroundTasks(), 'u')
+    assert [operation['state'] for operation in first['operations']] == ['in_progress'] * 2
+    sweep()
+    if second == 'the other item':
+        routes.retry(other, BackgroundTasks(), 'u', 'later')
+    else:
+        key = 'tap' if second == 'same tap' else 'later'
+        routes.retry_all(routes.RetryAllRequest(idempotency_key=key), BackgroundTasks(), 'u')
+    sweep()
+
+    assert sorted(paid) == ['card', 'own']
+    for key in (ROW, ROW2):
+        assert client.rows[key]['finalization_status'] == 'completed'
+    for cid in ('card', 'own'):
+        row = client.rows[(*CARD[:-1], cid)]
+        assert row['v3_notes_written'] and not row['v3_process_failed'] and not row['v3_process_pending']
+        assert row['summary_covers_through'] == row['finished_at']
 
 
 @pytest.mark.parametrize('block', ['privacy', 'deleted', 'hold', 'job', 'busy', 'source'])

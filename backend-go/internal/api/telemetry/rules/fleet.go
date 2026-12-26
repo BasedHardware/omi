@@ -67,6 +67,7 @@ type FleetBacklogRegistry struct {
 	FirmwareBands []string
 	Observations  map[string][]FleetEdge
 	PassOutcomes  []string
+	UploadFiles   []string
 }
 
 type registryWire struct {
@@ -87,6 +88,7 @@ type registryWire struct {
 			Observations  map[string][]any `json:"observations"`
 			PassOutcomes  []string         `json:"pass_outcomes"`
 		} `json:"ring"`
+		UploadFiles []string `json:"upload_files"`
 	} `json:"sync_backlog"`
 }
 
@@ -106,6 +108,7 @@ func ParseFleetRegistry(raw []byte) (FleetRegistry, error) {
 			Builds: wire.SyncBacklog.Builds, Amounts: map[string][]FleetEdge{},
 			DrainCohorts: wire.SyncBacklog.Ring.DrainCohorts, FirmwareBands: wire.SyncBacklog.Ring.FirmwareBands,
 			Observations: map[string][]FleetEdge{}, PassOutcomes: wire.SyncBacklog.Ring.PassOutcomes,
+			UploadFiles: wire.SyncBacklog.UploadFiles,
 		},
 	}
 	for name, item := range wire.Histograms {
@@ -153,10 +156,12 @@ type FleetRing struct {
 	Passes       map[string]float64
 }
 
-// FleetBacklog is an accepted sync backlog snapshot.
+// FleetBacklog is an accepted sync backlog snapshot. UploadFiles is nil when the phone did
+// not report its refused recording files; an empty map is a report of none.
 type FleetBacklog struct {
-	Amounts map[string]float64
-	Ring    *FleetRing
+	Amounts     map[string]float64
+	Ring        *FleetRing
+	UploadFiles map[string]float64
 }
 
 // FleetSummary is a validated fleet beacon: closed labels and bounded counts only.
@@ -325,7 +330,7 @@ func fleetInstantShape(text string) bool {
 // fleetBacklog reads the snapshot's registered amounts and ring observations. The schema
 // has already bounded them; this refuses a non-finite number, as Python does.
 func fleetBacklog(snapshot map[string]any, registry FleetBacklogRegistry) (*FleetBacklog, bool) {
-	out := &FleetBacklog{Amounts: map[string]float64{}}
+	out := &FleetBacklog{Amounts: map[string]float64{}, UploadFiles: fleetUploadFiles(snapshot)}
 	for name := range registry.Amounts {
 		if raw, present := snapshot[name]; present {
 			value, ok := numeric(raw)
@@ -359,6 +364,21 @@ func fleetBacklog(snapshot map[string]any, registry FleetBacklogRegistry) (*Flee
 		}
 	}
 	return out, true
+}
+
+// fleetUploadFiles reads the refused recording files by state; nil when the phone sent none.
+func fleetUploadFiles(snapshot map[string]any) map[string]float64 {
+	files, reported := snapshot["upload_files"].(map[string]any)
+	if !reported {
+		return nil
+	}
+	out := map[string]float64{}
+	for state, raw := range files {
+		if value, ok := numeric(raw); ok {
+			out[state] = value
+		}
+	}
+	return out
 }
 
 // fleetCounts enforces unique keys, integer and monotone counts and the absurd total, then
