@@ -436,8 +436,8 @@ def carry_out(order: Mapping[str, Any], now: datetime, out_of_time: Callable[[],
                 group.append(purchase['id'])
                 purchases[purchase['id']] = group
 
-        def change(subscription_id: str, current_order: Mapping[str, Any]) -> Optional[str]:
-            return _resume(subscription_id, current_order, purchases[subscription_id])
+        def change(subscription_id: str, order: Mapping[str, Any]) -> Optional[str]:
+            return _resume(subscription_id, order, purchases[subscription_id])
 
     else:
         outcome, change = 'stopped', _stop
