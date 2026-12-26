@@ -14,6 +14,7 @@ import pytest
 
 from database import conversation_merge_jobs as jobs, review_overlay_merge
 from database.conversation_markers import ConversationMarkersUnavailable
+from database.conversation_merge_policy import TARGET_JOB
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations import merge_conversations as merge, merge_conversations_job, process_conversation as pc
 
@@ -99,7 +100,7 @@ async def test_a_failed_summary_gives_every_source_back_even_when_the_first_roll
     job = jobs.admit(uid, list(SOURCES), True)
     # The merged record stays until a rollback removes it.
     target = ('users', uid, 'conversations', job['merge_target_id'])
-    store.rows[target] = {'id': job['merge_target_id'], 'status': 'processing'}
+    store.rows[target] = {'id': job['merge_target_id'], 'status': 'processing', TARGET_JOB: job['job_id']}
     cleanup = MagicMock(side_effect=[False, True])
     monkeypatch.setattr(merge, 'cleanup_failed_merge_target', cleanup)
 

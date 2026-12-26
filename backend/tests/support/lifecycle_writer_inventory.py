@@ -2030,7 +2030,7 @@ FIELD_SITES = {
             'finish_recovery.commit',
             'status',
             "'dead_letter'",
-            ('expires_at', 'failure_code', 'phase', 'reconcile_after_at', 'status', 'updated_at'),
+            ('failure_code', 'phase', 'status', 'updated_at'),
         ),
         (
             'wait_for_audio.commit',
