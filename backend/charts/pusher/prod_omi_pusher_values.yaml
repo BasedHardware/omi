@@ -491,11 +491,6 @@ env:
     value: "100"
   - name: NOTES_TIER_ESCALATION_ENABLED
     value: 'true'
-  - name: FAL_KEY
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: FAL_KEY
   - name: GROQ_API_KEY
     valueFrom:
       secretKeyRef:
@@ -564,8 +559,6 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: GOOGLE_CLIENT_SECRET
-  - name: NO_SOCKET_TIMEOUT
-    value: "true"
   - name: BUCKET_TEMPORAL_SYNC_LOCAL
     value: "syncing-local"
   - name: ENCRYPTION_SECRET
@@ -588,25 +581,8 @@ env:
         key: LANGCHAIN_API_KEY
   - name: LANGCHAIN_PROJECT
     value: "production"
-  - name: DD_API_KEY
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: DD_API_KEY
-  - name: DD_SITE
-    value: "us5.datadoghq.com"
-  - name: DD_TRACE_ENABLED
-    value: "true"
-  - name: DD_TRACE_PROPAGATION_STYLE
-    value: "datadog"
-  - name: DD_TRACE_SAMPLE_RATE
-    value: "1"
-  - name: DD_LOGS_ENABLED
-    value: "false"
   - name: DD_SERVICE
     value: "pusher"
-  - name: DD_ENV
-    value: "prod"
   - name: DD_VERSION
     value: "1"
   - name: STRIPE_API_KEY

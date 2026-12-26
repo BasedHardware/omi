@@ -478,8 +478,6 @@ env:
     value: "https://api.omi.me"
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA
     value: "208440318997-compute@developer.gserviceaccount.com"
-  - name: REFERRAL_PUBLIC_BASE_URL
-    value: "https://omi.me"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
   - name: BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS
@@ -622,11 +620,6 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: MEMORY_V3_CURSOR_SECRET
-  - name: FAL_KEY
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: FAL_KEY
   - name: GROQ_API_KEY
     valueFrom:
       secretKeyRef:
@@ -690,8 +683,6 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: GOOGLE_CLIENT_SECRET
-  - name: NO_SOCKET_TIMEOUT
-    value: "true"
   - name: BUCKET_TEMPORAL_SYNC_LOCAL
     value: "syncing-local"
   - name: OMI_CUSTOMER_DATA_PROJECT
@@ -711,25 +702,8 @@ env:
         key: LANGCHAIN_API_KEY
   - name: LANGCHAIN_PROJECT
     value: "production"
-  - name: DD_API_KEY
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: DD_API_KEY
-  - name: DD_SITE
-    value: "us5.datadoghq.com"
-  - name: DD_TRACE_ENABLED
-    value: "true"
-  - name: DD_TRACE_PROPAGATION_STYLE
-    value: "datadog"
-  - name: DD_TRACE_SAMPLE_RATE
-    value: "1"
-  - name: DD_LOGS_ENABLED
-    value: "false"
   - name: DD_SERVICE
     value: "backend-listen"
-  - name: DD_ENV
-    value: "prod"
   - name: DD_VERSION
     value: "1"
   - name: STRIPE_API_KEY
@@ -830,8 +804,6 @@ env:
     value: "3"
   - name: PARAKEET_WINDOW_POST_TIMEOUT_SECONDS
     value: "8"
-  - name: PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS
-    value: "1.2"
   - name: PARAKEET_WINDOW_PACE_SECONDS
     value: "6"
   - name: PARAKEET_WINDOW_MAX_CONTEXT_SECONDS
