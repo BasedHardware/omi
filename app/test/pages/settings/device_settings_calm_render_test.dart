@@ -62,7 +62,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   bool get supportsInteractiveTutorial => device.type == DeviceType.omi;
 
   @override
-  BtDevice? get connectedDevice => device;
+  BtDevice? get connectedDevice => linked ? device : null;
+  bool linked = true;
   @override
   BtDevice? pairedDevice; // Null while the page loads: no BLE feature discovery in a hermetic test.
   @override
@@ -359,6 +360,14 @@ void main() {
       await writeFrame(tester, '006-mobile-ios-bee-audio-unreadable');
 
       status(BeeEncryptionStatus.ready);
+      await tester.pump();
+      expect(row, findsOneWidget);
+      expect(find.text(en.beeAudioUnreadable), findsNothing);
+
+      // The status outlives the link: a disconnected Bee gets no sentence.
+      device.linked = false;
+      status(BeeEncryptionStatus.sealedNoKey);
+      device.publishBatteryLevel(72);
       await tester.pump();
       expect(row, findsOneWidget);
       expect(find.text(en.beeAudioUnreadable), findsNothing);

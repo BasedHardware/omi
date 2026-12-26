@@ -269,10 +269,9 @@ extension _CaptureUplinkPolicy on CaptureController {
     // locked_uplink_park: no keepalive or recovery reconnects.
     if (_lockedPark.parked || _lockedPark.defersUplink) return false;
     // The server closes a socket that hears nothing after 90 s and files an empty conversation for
-    // each one opened, so a Bee without readable audio waits for its first frame (onBeeEncryptionChanged).
-    final beeSilent = _recordingDevice?.type == DeviceType.bee && !pendantCaptureVerified;
+    // each one opened, so a silent Bee's socket waits for its next sound (_noteBeeSound).
     final activeDeviceCapture =
-        _recordingDevice != null && recordingState == RecordingState.deviceRecord && !isPaused && !beeSilent;
+        _recordingDevice != null && recordingState == RecordingState.deviceRecord && !isPaused && !_beeSilent;
     return _microphone != null || activeDeviceCapture || recordingState == RecordingState.systemAudioRecord;
   }
 

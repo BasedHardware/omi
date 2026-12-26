@@ -100,14 +100,6 @@ class BeeDeviceConnection extends CustomDeviceConnection {
       status != BeeEncryptionStatus.keySaved &&
       status != BeeEncryptionStatus.connecting;
 
-  /// The device page says this bracelet's audio can't be read: the user has to
-  /// act, or it never reported its firmware and has not sent a readable frame.
-  /// Plain firmware never awaits audio, so a stored [firmware] that says plain
-  /// is the 0.6.0 older app versions saved for a bracelet that didn't answer.
-  static bool beeAudioUnreadable(BeeEncryptionStatus? status, String? firmware) =>
-      beeCaptureActionRequired(status) ||
-      (status == BeeEncryptionStatus.awaitingAudio && beeFirmwareUsesEncryption(firmware) != true);
-
   /// Each bracelet's secure-id device id (hex) from its last handshake, keyed by
   /// the Omi device id. Needed as the `deviceId` in Bee's /ble/secure-key request
   /// and to check that a stored token belongs to the bracelet.
@@ -335,17 +327,28 @@ class BeeDeviceConnection extends CustomDeviceConnection {
         return const [];
       }
       final frames = _adts.append(plaintext);
-      if (!_keyVerified) _checkKey(plaintext.length);
+      if (!_keyVerified) {
+        _checkKey(plaintext.length);
+      } else if (frames.isNotEmpty && encryptionStatus.value[device.id] != BeeEncryptionStatus.ready) {
+        // A newly saved key says keySaved while this session still decodes.
+        _status(BeeEncryptionStatus.ready);
+      }
       return frames;
     }
-    if (!_appendAudioPayload(data)) return const [];
-    final frames = <List<int>>[];
-    for (var frame = _nextAdtsFrame(); frame != null; frame = _nextAdtsFrame()) {
-      frames.add(frame);
+    final List<List<int>> frames;
+    if (beeFirmwareUsesEncryption(_cachedFirmwareVersion) == null) {
+      // These bytes may be encrypted, and noise can look like one frame: each
+      // frame needs the next one's header, as on the encrypted path.
+      frames = data.length < 2 ? const [] : _adts.append(data.sublist(2));
+    } else {
+      if (!_appendAudioPayload(data)) return const [];
+      frames = [];
+      for (var frame = _nextAdtsFrame(); frame != null; frame = _nextAdtsFrame()) {
+        frames.add(frame);
+      }
     }
-    if (frames.isNotEmpty && encryptionStatus.value[device.id] == BeeEncryptionStatus.awaitingAudio) {
-      _clearStatus(device.id);
-    }
+    // Sound that decodes is readable, whatever the setup said.
+    if (frames.isNotEmpty) _clearStatus(device.id);
     return frames;
   }
 

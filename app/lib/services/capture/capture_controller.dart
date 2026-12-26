@@ -768,12 +768,12 @@ class CaptureController extends ChangeNotifier
       omiCall.addListener(_onOmiCallStateChanged);
       lifetime.own(() => omiCall.removeListener(_onOmiCallStateChanged));
     }
-    // A Bee bracelet's capture-live state follows its encryption status, which changes outside the
-    // capture pipeline. Rebuild the capture surfaces, and reopen the socket once audio decodes.
+    // A Bee bracelet's capture-live state follows its encryption status (key
+    // installed, audio decoding), which changes outside the capture pipeline.
+    // Rebuild the capture surfaces when it does, so "needs key / no audio"
+    // clears the instant audio starts decoding and shows the instant it stops.
     void onBeeEncryptionChanged() {
-      if (_recordingDevice?.type != DeviceType.bee || _captureControllerDisposed) return;
-      notifyListeners();
-      if (pendantCaptureVerified) _reopenForReadableBee();
+      if (_recordingDevice?.type == DeviceType.bee && !_captureControllerDisposed) notifyListeners();
     }
 
     BeeDeviceConnection.encryptionStatus.addListener(onBeeEncryptionChanged);
@@ -1758,7 +1758,7 @@ class CaptureController extends ChangeNotifier
     // A BLE identity update does not change an active phone microphone session.
     if (!_capture.readModel.phoneOwnsCapture) _rollCaptureSession(next?.id ?? 'none');
     _deviceIdentityRevision++;
-    _recordingDevice = next;
+    _setRecordingDevice(next);
     _syncContinuityWatch();
     if (next == null) _endOfflineSession();
     notifyListeners();
@@ -1773,7 +1773,7 @@ class CaptureController extends ChangeNotifier
         !_capture.readModel.callActive) {
       _rollCaptureSession(device?.id ?? 'none');
     }
-    _recordingDevice = _recordingDevicePreservingNormalizedType(device);
+    _setRecordingDevice(_recordingDevicePreservingNormalizedType(device));
     if (device == null) _forgetPendantMute();
     _syncContinuityWatch();
     notifyListeners();
@@ -2266,8 +2266,7 @@ class CaptureController extends ChangeNotifier
       _mobileStandardBatch?.authorize(false);
       _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
       _beginWedgeSession(socket);
-      _lockedPark
-          .drainRefusedFrames((bytes) => _sendPendantToSocket(HeldPendantFrame(bytes, null, false, _now(), null)));
+      _sendHeldFrames();
       if (_sessionStartSeconds == 0) {
         liveHeldAudio.reset();
         _sessionStartSeconds = _now().millisecondsSinceEpoch ~/ 1000;

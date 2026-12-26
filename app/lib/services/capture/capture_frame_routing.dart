@@ -90,12 +90,14 @@ extension _CaptureFrameRouting on CaptureController {
       }
     }
 
+    // Only sound a Bee decoded gets here. It has no phone copy, so its packets carry no WAL frames.
+    final beeSound = !microphone && _recordingDevice?.type == DeviceType.bee;
+    if (beeSound) _noteBeeSound();
     if (_lockedPark.parked && frames.isNotEmpty) {
       _checkParkedCustody(walAccepted, payload);
     } else if (!walAccepted &&
         _lockedPark.awaitingReconnect &&
-        // A Bee has no phone copy, so its packets carry no WAL frames.
-        (frames.isNotEmpty || _recordingDevice?.type == DeviceType.bee) &&
+        (beeSound ? !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal : frames.isNotEmpty) &&
         _socket?.state != SocketServiceState.connected) {
       _lockedPark.holdRefusedFrame(payload);
     }

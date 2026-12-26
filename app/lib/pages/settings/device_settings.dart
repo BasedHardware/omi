@@ -575,8 +575,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
               key: const Key('bee_audio_key'),
               leading: const FaIcon(FontAwesomeIcons.key),
               title: l10n.beeAudioKeyTitle,
-              subtitle: connected != null &&
-                      BeeDeviceConnection.beeAudioUnreadable(status[paired!.id], paired.firmwareRevision)
+              subtitle: connected != null && BeeDeviceConnection.beeCaptureActionRequired(status[paired!.id])
                   ? l10n.beeAudioUnreadable
                   : null,
               onTap: () => routeToPage(context, BeeAudioKeyPage(deviceId: paired!.id)),

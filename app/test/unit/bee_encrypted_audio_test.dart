@@ -653,7 +653,10 @@ void main() {
       expect(await run(''), isTrue);
       expect(transport.writes, [beeCmdGetSecureIds]);
       expect(BeeDeviceConnection.beeCaptureVerified(status()), isFalse);
-      expect(conn.processAudioPackets([0, 0, ...vStreamFrames.first]), [vStreamFrames.first]);
+      // One frame may be noise from an encrypted bracelet: the next header confirms it.
+      expect(conn.processAudioPackets([0, 0, ...vStreamFrames.first]), isEmpty);
+      expect(BeeDeviceConnection.beeCaptureVerified(status()), isFalse);
+      expect(conn.processAudioPackets([0, 0, ...vStreamFrames[1]]), [vStreamFrames.first]);
       expect(BeeDeviceConnection.beeCaptureVerified(status()), isTrue);
       expect(conn.isEncryptedStream, isFalse);
       expect(transport.audioSubscriptions, 1);
@@ -841,30 +844,6 @@ void main() {
       expect(status(), isNull);
       expect(t.audioSubscriptions, 0);
     });
-  });
-
-  test('the device page says the audio is unreadable only when it is', () {
-    bool unreadable(BeeEncryptionStatus? status, String? firmware) =>
-        BeeDeviceConnection.beeAudioUnreadable(status, firmware);
-
-    for (final status in [
-      BeeEncryptionStatus.sealedNoKey,
-      BeeEncryptionStatus.needsFullToken,
-      BeeEncryptionStatus.keyDoesNotDecrypt,
-      BeeEncryptionStatus.opusNotSupported,
-      BeeEncryptionStatus.noSecureIds,
-    ]) {
-      expect(unreadable(status, '0.6.20'), isTrue, reason: status.name);
-    }
-    // The firmware was never reported and no readable frame came. Older app
-    // versions stored that bracelet as 0.6.0.
-    expect(unreadable(BeeEncryptionStatus.awaitingAudio, 'Unknown'), isTrue);
-    expect(unreadable(BeeEncryptionStatus.awaitingAudio, '0.6.0'), isTrue);
-    // A key is in and its first audio is on the way.
-    expect(unreadable(BeeEncryptionStatus.awaitingAudio, '0.6.20'), isFalse);
-    expect(unreadable(BeeEncryptionStatus.connecting, 'Unknown'), isFalse);
-    expect(unreadable(BeeEncryptionStatus.ready, '0.6.20'), isFalse);
-    expect(unreadable(null, '0.6.0'), isFalse);
   });
 
   group('firmware gate', () {
