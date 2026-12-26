@@ -262,6 +262,7 @@ def persist_processed_conversation(
     uid: str,
     conversation_data: dict[str, Any],
     *,
+    reprocess_input=None,
     smart_merge_refresh: tuple[int, str] | None = None,
     expected_capture_group: tuple[str, int] | None = None,
     capture_group_notes_refresh: tuple[str, str] | None = None,
@@ -290,6 +291,8 @@ def persist_processed_conversation(
         'on_first_completion': _observe_first_completion,
         'smart_merge_refresh': smart_merge_refresh,
     }
+    if reprocess_input is not None:
+        kwargs['reprocess_input'] = reprocess_input
     if expected_capture_group is not None:
         kwargs['expected_capture_group'] = expected_capture_group
     if capture_group_notes_refresh is not None:

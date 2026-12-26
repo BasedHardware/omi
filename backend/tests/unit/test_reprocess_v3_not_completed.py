@@ -395,3 +395,16 @@ def test_the_budget_answer_is_not_gated_by_the_provider_retry_switch(reprocess_r
     assert raised.value.detail == RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
     assert reprocess_refusal == ['failed']
     assert released_slots == [('u', 'conversations:reprocess', 42)]
+
+
+def test_changed_input_requires_a_refresh_instead_of_automatic_retry(reprocess_refusal, monkeypatch):
+    def changed(*args, **kwargs):
+        raise ProcessingNotCompleted('reprocess_input_changed')
+
+    monkeypatch.setattr(conv_router, 'execute_reprocess', changed)
+    with pytest.raises(HTTPException) as raised:
+        _call_reprocess()
+    assert raised.value.status_code == 409
+    assert raised.value.detail['code'] == 'reprocess_input_changed'
+    assert 'Retry-After' not in (raised.value.headers or {})
+    assert reprocess_refusal == ['failed']

@@ -2707,7 +2707,7 @@ def _is_ingress_create(
 
 # Bound for reject-log provenance only. Schema caps are larger; logs must stay
 # a single line even when the payload never passed validation.
-def _store_budget_waiting(uid, conversation, *, client_projection=None, before_persist=None):
+def _store_budget_waiting(uid, conversation, *, client_projection=None, before_persist=None, reprocess_input=None):
     initial = _is_ingress_create(conversation)
     estimate = defer_estimate(conversation)
     # Model-free title only; preserve every transcript and external text field.
@@ -2733,7 +2733,8 @@ def _store_budget_waiting(uid, conversation, *, client_projection=None, before_p
             payload.update(client_processing_mutation(client_projection))
         persisted = lifecycle_service.create_completed_conversation(uid, payload, idempotent=True)
     else:
-        persisted = lifecycle_service.persist_processed_conversation(uid, payload)
+        kwargs = {'reprocess_input': reprocess_input} if reprocess_input is not None else {}
+        persisted = lifecycle_service.persist_processed_conversation(uid, payload, **kwargs)
     return result, persisted
 
 
@@ -3003,6 +3004,7 @@ def _preserve_capture_steps(function):
                     captured,
                     client_projection=kwargs.get('client_projection'),
                     before_persist=kwargs.get('before_persist'),
+                    reprocess_input=kwargs.get('reprocess_input'),
                 )
             if kwargs.get('persistence_observer') is not None:
                 kwargs['persistence_observer'](persisted)
@@ -3031,6 +3033,7 @@ def _process_conversation_steps(
     derived_effects_disposition_observer: Callable[[DerivedEffectsDisposition], None] | None = None,
     *,
     before_persist: Callable[[Conversation], None] | None = None,
+    reprocess_input=None,
     client_projection: ClientProcessing | None = None,
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     user_kept: bool = False,
@@ -3171,6 +3174,8 @@ def _process_conversation_steps(
             return lifecycle_service.persist_processed_conversation(
                 uid, payload, smart_merge_refresh=smart_merge_refresh
             )
+        if reprocess_input is not None:
+            return lifecycle_service.persist_processed_conversation(uid, payload, reprocess_input=reprocess_input)
         return lifecycle_service.persist_processed_conversation(uid, payload)
 
     idle = historical_minimum.idle_policy(uid, conversation, trigger, idle_first_open_at)
@@ -3197,7 +3202,11 @@ def _process_conversation_steps(
             )
             if is_initial_creation or waiting or raw_capture:
                 stored, persisted = _store_budget_waiting(
-                    uid, conversation, client_projection=client_projection, before_persist=before_persist
+                    uid,
+                    conversation,
+                    client_projection=client_projection,
+                    before_persist=before_persist,
+                    reprocess_input=reprocess_input,
                 )
                 report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
                 return stored

@@ -1408,7 +1408,10 @@ def _prepare_reprocess(
     user_kept = was_discarded or bool(conversation.get('sync_relevance_user_kept'))
     # A hidden conversation's derived effects are not trusted to be current.
     effects_transcript = None if was_discarded else conversation.get(DERIVED_EFFECTS_TRANSCRIPT_FIELD)
+    from database.reprocess_input import ReprocessInput
+
     before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation)
+    reprocess_input = ReprocessInput.capture(uid, conversation)
     conversation = deserialize_conversation(conversation)
     if not language_code:
         language_code = conversation.language or 'en'
@@ -1467,6 +1470,7 @@ def _prepare_reprocess(
                         effects_transcript if isinstance(effects_transcript, str) else None
                     ),
                     before_persist=before_persist,
+                    reprocess_input=reprocess_input,
                 )
         except lifecycle_service.RestoredRecordingRegistrationUnavailable as error:
             attention_db.finish(uid, operation, 'failed')
@@ -1474,7 +1478,15 @@ def _prepare_reprocess(
         except Exception as error:
             attention_db.finish(uid, operation, 'failed')
             retry_response = error
-            if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
+            if isinstance(error, ProcessingNotCompleted) and error.stage == 'reprocess_input_changed':
+                retry_response = HTTPException(
+                    status_code=409,
+                    detail={
+                        'code': error.stage,
+                        'message': 'The conversation changed. Refresh it before trying again.',
+                    },
+                )
+            elif isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
                 retry_response = reprocess_not_completed_http_exception(error)
             elif isinstance(error, V3Conflict) and str(error) == 'account_deletion':
                 retry_response = HTTPException(status_code=403, detail='account_deletion_in_progress')
@@ -1538,6 +1550,7 @@ def execute_reprocess(
     user_kept: bool = False,
     derived_effects_transcript_sha256: Optional[str] = None,
     before_persist: Optional[Callable[[Any], None]] = None,
+    reprocess_input=None,
 ):
     receipt_applied: list = []
 
@@ -1558,6 +1571,7 @@ def execute_reprocess(
         automatic_retry=automatic_retry,
         derived_effects_transcript_sha256=derived_effects_transcript_sha256,
         before_persist=before_persist,
+        reprocess_input=reprocess_input,
     )
 
     # Reprocessing a hidden conversation is an explicit recovery. Processing kept it

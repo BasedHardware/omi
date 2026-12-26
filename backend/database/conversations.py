@@ -1148,6 +1148,36 @@ def _reapply_current_manual_assignments(uid: str, write_data: dict, existing: di
     write_data['data_protection_level'] = level
 
 
+def _reprocess_input_current(uid, source, incoming, existing, transaction):
+    from database import review_store
+
+    if source.scope != review_store.fingerprint((uid, incoming['id'])):
+        return False
+    if bool(existing.get('has_transcript_corrections')) != (source.captured is not None):
+        return False
+    speakers = decode_manual_speaker_assignments(
+        uid, existing.get('manual_speaker_assignments'), bool(existing.get('manual_speaker_assignments_compressed'))
+    )
+    if source.speakers != review_store.fingerprint(speakers):
+        return False
+    if source.captured is None:
+        return True
+    current = decode_transcript_segments_verified(
+        uid, existing.get('transcript_segments', []), bool(existing.get('transcript_segments_compressed'))
+    )
+    if not source.matches(uid, existing, current, transaction):
+        return False
+    # A speaker pass on the projected text can only certify the exact projection
+    # it consumed. Persist the matching original receipt alongside the original words.
+    resolution = incoming.get('speaker_resolution') or {}
+    expected = resolution.get('input_membership_sha256')
+    if expected:
+        if expected not in (source.projected, source.captured):
+            return False
+        resolution['input_membership_sha256'] = source.captured
+    return True
+
+
 def _batch_identity_membership_current(uid, incoming, existing):
     from utils.conversations.speaker_resolution_inputs import transcript_membership
 
@@ -2200,6 +2230,7 @@ def persist_processing_result_with_lifecycle(
     uid: str,
     conversation_data: dict,
     *,
+    reprocess_input=None,
     on_first_completion: Callable[[], None] | None = None,
     smart_merge_refresh: tuple[int, str] | None = None,
     expected_capture_group: tuple[str, int] | None = None,
@@ -2367,6 +2398,10 @@ def persist_processing_result_with_lifecycle(
             stale_sync_revision = True
             return 'fenced'
 
+        if reprocess_input is not None and not _reprocess_input_current(
+            uid, reprocess_input, write_data, existing, transaction
+        ):
+            return declined('reprocess_input_changed')
         if not _batch_identity_membership_current(uid, write_data, existing):
             stale_sync_revision = True
             return declined('identity_membership_changed', transient=True)
@@ -2481,11 +2516,17 @@ def persist_processing_result_with_lifecycle(
         _quality_processing_notes(uid, write_data, existing)
 
         structured = write_data.get('structured')
-        if existing.get('v3_rederive_live_run') and isinstance(structured, dict):
-            # Late repair notes must retain the owner's current embedded state.
+        corrected_retry = reprocess_input is not None and reprocess_input.captured is not None
+        if (existing.get('v3_rederive_live_run') or corrected_retry) and isinstance(structured, dict):
+            # Late repairs and corrected notes must retain the owner's current embedded state.
             stored = existing.get('structured')
             stored = stored if isinstance(stored, dict) else {}
-            if existing.get(ACTION_ITEMS_EDIT_REVISION):
+            if existing.get(ACTION_ITEMS_EDIT_REVISION) or (
+                corrected_retry
+                and any(
+                    isinstance(item, dict) and item.get('target_task_id') for item in stored.get('action_items') or []
+                )
+            ):
                 structured['action_items'] = stored.get('action_items', [])
             if existing.get(EVENTS_EDIT_REVISION) or has_created_calendar_events(stored):
                 structured['events'] = stored.get('events', [])

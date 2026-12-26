@@ -458,3 +458,36 @@ def test_an_untouched_card_keeps_its_own_revision(store, card):
     store.written['source'] = _seconds(60)
     row = dict(card, transcript_segments=LINES, updated_at=_seconds(50))
     assert media_disclosure.project_card(UID, 'visible', row, owner=True) is row
+
+
+@pytest.mark.parametrize('during', [False, True])
+def test_corrected_words_do_not_bypass_a_cut(card, store, run, http, during):
+    card.update(
+        has_transcript_corrections=True,
+        transcript_correction_overlay={
+            'source': [
+                dict(
+                    kind='transcript',
+                    segment_id='b',
+                    segment_index=1,
+                    start=3,
+                    before='withdrawn words',
+                    after='replacement words',
+                    undone=False,
+                )
+            ]
+        },
+    )
+    if during:
+        _undelete(store)
+        run.during = lambda: _delete(store)
+    response = http.post('/v1/conversations/visible/reprocess')
+    if during:
+        assert run.read == [['kept before', 'replacement words', 'kept after']]
+        assert response.status_code == 503
+    else:
+        assert run.read == []
+        assert response.status_code == 200
+    assert not run.saved
+    assert 'replacement words' not in response.text
+    assert 'withdrawn words' not in response.text
