@@ -13234,7 +13234,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'أسماء المتحدثين، تُكتشف تلقائيًا';
 
   @override
-  String get paywallTrialSlideAskTitle => 'أسئلة Unlimited، عبر كل محادثة';
+  String get paywallTrialSlideAskTitle => '1,000 سؤال شهريًا، عبر كل محادثاتك';
 
   @override
   String get paywallTrialBubbleFollowUp => 'صِغ بريدًا إلكترونيًا للمتابعة من هذا الاجتماع.';
@@ -13279,7 +13279,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialProofLabel => 'ماذا يقول الناس';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1,000 سؤال لـ Omi شهريًا';
 
   @override
   String get paywallTrialBilledMonthly => 'يتم الفوترة شهريًا';

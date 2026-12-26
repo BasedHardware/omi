@@ -636,7 +636,6 @@ AREA_TESTS = (
             'tests/unit/test_stripe_*.py',
             'tests/unit/test_subscription_*.py',
             'tests/unit/test_available_plans_resilience.py',
-            'tests/unit/test_trial_metadata.py',
             'tests/unit/test_paywall_reconnect_gate.py',
             'tests/unit/test_chat_quota.py',
         ),
@@ -1096,6 +1095,20 @@ def _select_paths(
     if any(is_memory_policy_core_path(path) for path in backend_paths):
         mapped_backend_sources.update(path for path in backend_paths if is_memory_policy_core_path(path))
         selected.update(test for test in MEMORY_POLICY_CORE_TESTS if test in all_tests)
+
+    # Static deploy contracts miss readers of the composed file. An overlay
+    # with no direct readers must not trigger the graph's full-suite fallback.
+    runtime_inputs = {
+        path.removeprefix('backend/')
+        for path in backend_paths
+        if path in {'backend/deploy/runtime_env.yaml', 'backend/deploy/compose_runtime_env.py'}
+        or path.startswith('backend/deploy/runtime_env/')
+    }
+    if runtime_inputs and graph_selection_enabled():
+        graph = import_graph()
+        runtime_inputs.add('deploy/runtime_env.yaml')
+        for source in runtime_inputs:
+            selected.update(graph.dependent_tests(source, all_tests, max_hops))
 
     unmapped_backend_sources = [
         path

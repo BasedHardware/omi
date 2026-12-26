@@ -740,6 +740,8 @@ async def admit_session_upload(
         # Same v3 admission as Python's projection, or admitted owners get legacy duplicates.
         if await run_blocking(db_executor, v3_triggers.admits_new, uid, {'source': source or 'omi'}):
             facts['v3'] = True
+        if backfill:
+            facts |= backfill.capture_facts()
         if facts:
             upload.bind_capture(facts)
         if not session_cohort_contains(uid, established=True):

@@ -311,7 +311,7 @@ checks:
     reason: "Registry extraction, uniqueness, date warnings, retirement and rendered-doc drift must remain covered by hermetic fixtures"
   - id: posthog-flag-sync-fixtures
     command: ["python3", "scripts/test_posthog_flag_sync.py"]
-    triggers: ["config/feature-flags.yaml", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", ".github/checks-manifest.yaml"]
+    triggers: ["config/feature-flags.yaml", "backend/config/refused_flag_rules.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PostHog sync remains read-only by default and creation may only arm a missing kill switch at zero percent"
   - id: openfoodfacts-robustness-and-coercion-tests

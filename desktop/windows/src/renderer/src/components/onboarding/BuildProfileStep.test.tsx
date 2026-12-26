@@ -22,7 +22,6 @@ const addAppNodes = vi.fn()
 vi.mock('../../lib/onboardingGraph', () => ({
   addAppNodes: (apps: unknown) => addAppNodes(apps)
 }))
-vi.mock('../../lib/appMemories', () => ({ runAppIndexing: vi.fn(async () => {}) }))
 
 const app = (name: string): IndexedAppRecord => ({
   name,

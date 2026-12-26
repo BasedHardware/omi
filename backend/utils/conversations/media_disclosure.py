@@ -1,6 +1,6 @@
 """Read-time privacy checks for existing media and operator or shared views."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, TypeGuard
@@ -11,9 +11,12 @@ from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
+from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils.conversations import pre_pairing_quarantine as pairing
+
+_READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
 
 PAIRING_FIELDS = (
     'pre_pairing_quarantined',
@@ -29,7 +32,6 @@ PAIRING_FIELDS = (
 )
 
 
-_READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
 # A delete releases its claims right after it writes its marker. An older marker is not waited for.
 _RELEASE_TIME = timedelta(minutes=10)
 
@@ -42,7 +44,11 @@ def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = Non
         return True
     try:
         anchor = pairing.resolve_pairing_anchor(
-            uid, recordings=[row], device_key=row.get("client_device_id"), firestore_client=firestore_client
+            uid,
+            recordings=[row],
+            device_key=row.get("client_device_id"),
+            firestore_client=firestore_client,
+            strict=strict,
         )
         if anchor is None or not any(pairing.utc_datetime(row.get(key)) for key in ('started_at', 'finished_at')):
             return False
@@ -75,7 +81,10 @@ _SOURCE_FIELDS = [
 
 
 _Window = tuple[datetime, datetime]
-_Source = tuple[dict[str, Any] | None, bool]
+# A row, and its deletion marker: the id a merge wrote there, or True.
+_Source = tuple[dict[str, Any] | None, str | bool]
+# Sources by id and deletion markers by path, read once for a page of cards.
+_Page = tuple[dict[str, _Source], dict[str, bool]]
 
 
 def _interval(span: object) -> _Window:
@@ -97,6 +106,13 @@ def _claim_window(claim: dict[str, Any]) -> _Window:
 
 def _valid_id(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value) and '/' not in value
+
+
+def _ids(values: object, key: str | None = None) -> set[str]:
+    items = values if isinstance(values, list) else []
+    if key:
+        items = [item.get(key) for item in items if isinstance(item, dict)]
+    return {item for item in items if _valid_id(item)}
 
 
 # Why a save is refused for good: the text it was made from holds a deleted piece.
@@ -209,6 +225,85 @@ def _claimed(segments: object, origin: datetime, windows: list[_Window]) -> bool
     return all(any(a <= line['start'] and line['end'] <= b for a, b in bounds) for line in segments)
 
 
+def _nothing_removed(row: dict[str, Any], removed: list[_Window], others: dict[str, list[dict[str, Any]]]) -> bool:
+    """By time: no deletion reaches the card or a line of it. False also when that cannot be told.
+
+    An app reads every live conversation of the account, so a late, missing or overlapping claim hides nothing from it.
+    """
+    start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
+    lines = row.get('transcript_segments')
+    if start is None or end is None or start > end or not lines:
+        return False
+    claims = [claim for group in others.values() for claim in group]
+    if any(pairing.utc_datetime(claim.get(key)) is None for claim in claims for key in ('start', 'end')):
+        return False
+    try:
+        offsets = [(line['start'], line['end']) for line in lines]
+        if any(not 0 <= a <= b for a, b in offsets):
+            return False
+        # A line can run past the end of its card.
+        spots = [(start, end), *((start + timedelta(seconds=a), start + timedelta(seconds=b)) for a, b in offsets)]
+    except (TypeError, KeyError, OverflowError):
+        return False
+    # A word at a single instant belongs to both sides of it.
+    instant = timedelta(microseconds=1)
+    low = min(a - instant if a == b else a for a, b in spots)
+    high = max(b + instant if a == b else b for a, b in spots)
+    return not any(a < high and b > low for a, b in removed)
+
+
+def _merged_from(row: dict[str, Any]) -> list[str] | None:
+    """The conversations the owner merged into this one, now or in an earlier merge. None if it does not say from what."""
+    external = row.get('external_data')
+    merge = external.get('merge_metadata') if isinstance(external, dict) else None
+    if not merge:
+        return []
+    ids = merge.get('source_conversation_ids') if isinstance(merge, dict) else None
+    earlier = merge.get('earlier_source_ids', []) if isinstance(merge, dict) else None
+    if not isinstance(ids, list) or not ids or not isinstance(earlier, list):
+        return None
+    return [*ids, *earlier] if all(map(_valid_id, [*ids, *earlier])) else None
+
+
+def _followed(sources: dict[str, _Source], rid: str) -> Iterator[dict[str, Any]]:
+    """The row, then every row it was merged into."""
+    for _ in range(16):
+        source = sources[rid][0] if rid in sources else None
+        if source is None:
+            return
+        yield source
+        if not _valid_id(target := source.get('sync_merged_into')):
+            return
+        rid = target
+
+
+def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, markers: Any) -> bool:
+    """By origin: nothing merged into the card or into one of its recordings was deleted, whatever the times say.
+
+    False also when that cannot be told. An app then gets nothing of the card. A merge removes its sources without a
+    marker, or with one that names the merged card. Any other marker is the owner's. ``project_card`` checks the
+    recordings themselves.
+    """
+    sources, deleted = page
+    merged = _merged_from(row)
+    used = [source for rid in _ids(row.get('v3_recording_ids')) for source in _followed(sources, rid)]
+    donors = [item.get('sync_merged_from') or [] for item in (row, *used)]
+    if merged is None or any(not isinstance(group, list) or not all(map(_valid_id, group)) for group in donors):
+        return False
+    if any(deleted[markers.document(rid).path] for group in donors for rid in group):
+        return False
+    # A source of an earlier merge moved into a card that is itself a source of this one.
+    kept_in = {row['id'], *merged}
+    for rid in merged:
+        source, marker = sources[rid]
+        if marker and marker not in kept_in or source and _withdrawn(uid, source, client):
+            return False
+        moved = any(step.get('sync_merged_into') in kept_in for step in _followed(sources, rid))
+        if source and source.get('deleted') and not moved:
+            return False
+    return True
+
+
 def _project(
     row: dict[str, Any],
     allowed: list[_Window],
@@ -279,16 +374,49 @@ def _stamp(view: dict[str, Any], row: dict[str, Any], reads: list[datetime | Non
         view['updated_at'] = max([own, *(at for at in reads if at)])
 
 
-def _load(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
+def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _Source]:
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
-    snapshots = {doc.reference.path: doc for doc in client.get_all(refs, field_paths=_SOURCE_FIELDS)}
+    snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits)
+    rows: dict[str, dict[str, Any] | None] = {
+        doc.reference.path: {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
+        for doc in snapshots
+    }
+    found = [(ref.id, rows[ref.path], rows[marker.path]) for ref, marker in pairs]
+    return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
-    def stored(doc: Any) -> dict[str, Any] | None:
-        return {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
 
-    return {ref.id: (stored(snapshots[ref.path]), snapshots[marker.path].exists) for ref, marker in pairs}
+def _load_page(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
+    """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
+    limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
+    sources: dict[str, _Source] = {}
+    for start in range(0, len(ids), 100):
+        batch = ids[start : start + 100]
+        try:
+            sources.update(_load(client, user, batch, **limits))
+        except _READ_ERRORS:
+            sources.update(_load(client, user, batch, **limits))
+    return sources
+
+
+def _withdrawn(uid: str, source: dict[str, Any], client: Any) -> bool:
+    return bool(
+        source.get('v3_audio_erased')
+        or source.get('v3_audio_purge_pending')
+        or source.get('is_locked')
+        or not pairing_allows(uid, source, firestore_client=client, strict=True)
+    )
+
+
+def _only_locked(uid: str, source: dict[str, Any], marker: Any, client: Any) -> bool:
+    """Withheld by the plan alone. Nobody deleted it."""
+    return bool(source.get('is_locked')) and not (
+        marker
+        or source.get('deleted')
+        or source.get('v3_claims_transferred_to')
+        or _withdrawn(uid, {**source, 'is_locked': False}, client)
+    )
 
 
 def _resolve_source(
@@ -310,9 +438,7 @@ def _resolve_source(
         if not isinstance(source, dict) or source.get('id', rid) != rid or source.get('owner_uid', uid) != uid:
             raise ValueError
         erased = marker or source.get('v3_audio_erased') or source.get('v3_audio_purge_pending')
-        blocked = (
-            erased or source.get('is_locked') or not pairing_allows(uid, source, firestore_client=client, strict=True)
-        )
+        blocked = marker or _withdrawn(uid, source, client)
         target = source.get('sync_merged_into')
         if target or seen:
             if blocked:
@@ -370,11 +496,25 @@ def project_card(
     firestore_client: Any = None,
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
+    page: _Page | None = None,
 ) -> dict[str, Any] | None:
-    """What may be shown of a card. None also when that cannot be read now (``read_card`` tells the two apart)."""
+    """What may be shown of a card. None also when that cannot be read now (``read_card`` tells the two apart).
+
+    With ``page`` a failed read raises instead of hiding the card.
+    """
     try:
-        card = read_card(uid, cid, row, firestore_client=firestore_client, owner=owner, resolved_merges=resolved_merges)
-    except CardUnreadable:
+        card = read_card(
+            uid,
+            cid,
+            row,
+            firestore_client=firestore_client,
+            owner=owner,
+            resolved_merges=resolved_merges,
+            page=page,
+        )
+    except CardUnreadable as error:
+        if page and isinstance(error.__cause__, _READ_ERRORS):
+            raise error.__cause__
         return None
     return card.view
 
@@ -387,8 +527,13 @@ def read_card(
     firestore_client: Any = None,
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
+    page: _Page | None = None,
 ) -> CardRead:
-    """Verify live reciprocal sources with masked reads, then check each card segment."""
+    """Verify live reciprocal sources with masked reads, then check each card segment.
+
+    With ``page`` an app gets nothing of a card if one of its recordings was deleted or is missing, the card as stored
+    if no deleted time and no locked recording reaches it, and otherwise only the lines the check leaves.
+    """
     ids = row.get('v3_recording_ids')
     if ids is None or ids == []:
         return CardRead(row)
@@ -399,7 +544,7 @@ def read_card(
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
-        sources = _load(client, user, ids)
+        sources = page[0] if page else _load(client, user, ids)
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
         deleted: list[_Window] = []
@@ -409,27 +554,33 @@ def read_card(
         elsewhere: list[dict[str, Any]] = []
         redirects: dict[str, str] = {}
         reads: list[datetime | None] = []
-        withheld = uncertain = False
+        withheld = uncertain = missing = withdrawn = False
         for rid in dict.fromkeys(ids):
             source, blocked, gone = _resolve_source(uid, rid, client, user, sources)
             if source is None:
-                uncertain = True
-            elif blocked:
+                uncertain = missing = True
+                continue
+            if blocked:
                 # An unavailable source can only be isolated with authoritative bounds.
                 bounds = _interval(dict(start=source.get('started_at'), end=source.get('finished_at')))
                 (deleted if gone else unavailable).append(bounds)
                 withheld = True
+                marker = sources.get(str(source.get('id')), (None, True))[1]
+                if page is not None and not owner and _only_locked(uid, source, marker, client):
+                    # Its words are withheld, but what the owner deleted from it still counts.
+                    _windows(source, cid, others, [], deleted, [])
+                else:
+                    withdrawn = True
             elif not _windows(source, cid, others, allowed, deleted, reach):
                 uncertain = True
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
-            if source is not None:
-                reads.append(source['updated_at'])
+            reads.append(source['updated_at'])
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
-            found = list(client.get_all(refs, field_paths=['id']))
-            intents = {doc.reference.path: doc.exists for doc in found}
+            found = [] if page else list(client.get_all(refs, field_paths=['id']))
+            intents = page[1] if page else {doc.reference.path: doc.exists for doc in found}
             marked = [at for doc in found if doc.exists and (at := _revision(doc))]
             releasing = any(datetime.now(timezone.utc) - at < _RELEASE_TIME for at in marked)
             reads.extend(_revision(doc) for doc in found)
@@ -443,6 +594,11 @@ def read_card(
                         shared.append(_claim_window(claim))
                     else:
                         elsewhere.append(claim)
+        if page and not owner:
+            if withdrawn or missing:
+                return CardRead(None)
+            if not withheld and _nothing_removed(row, deleted, others):
+                return CardRead(row)
         cuts, _ = _reaching(row, [*deleted, *unavailable])
         _, holds_deleted = _reaching(row, deleted)
         if uncertain:
@@ -450,7 +606,7 @@ def read_card(
             view = _owner_text(row) if owner and not withheld and not cuts else None
         else:
             view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
-        if cuts and view is not None:
+        if cuts and view is not None and not page:  # a page does not read when each marker was written
             _stamp(view, row, reads)
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
@@ -475,16 +631,64 @@ def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[An
     return check
 
 
-def is_visible(uid: str, cid: str | None, row: dict[str, Any]) -> bool:
-    """A deletion marker revokes access even if the document still exists."""
+def is_visible(uid: str, cid: str | None, row: dict[str, Any], *, marked: bool | None = None) -> bool:
+    """A deletion marker revokes access even if the document still exists. ``marked`` is that marker, already read."""
     if cid is None or not _valid_id(cid):
         return False
     if row.get('deleted') or row.get('v3_audio_erased') or row.get('v3_audio_purge_pending'):
         return False
+    if marked is not None:
+        return not marked and pairing_allows(uid, row, strict=True)
     try:
         return pairing_allows(uid, row) and not conversation_tombstones.is_deleted(uid, cid)
-    except (GoogleAPICallError, RetryError, TimeoutError):
+    except _READ_ERRORS:
         return False
+
+
+def visible_cards(uid: str, rows: list[dict[str, Any]], *, owner: bool = False) -> list[dict[str, Any]]:
+    """What a reader may see of a page: ``is_visible``, then ``project_card``, with the reads of the page in batches.
+
+    An app gets nothing of a conversation if something it was made from was deleted.
+
+    Rows need ``v3_recording_ids``, ``started_at``, ``finished_at``, the decoded ``transcript_segments`` and, unless
+    the reader is the owner, ``external_data`` and ``sync_merged_from``. A query that leaves out ``v3_recording_ids``
+    gets nothing cut. Raises ConversationMarkersUnavailable if a source, a deletion marker or the pairing of an
+    account cannot be read, so a failed read never looks like a shorter list. A locked row comes back as stored: the
+    caller must withhold its text.
+    """
+    if not rows:
+        return []
+    client = get_firestore_client()
+    user = client.collection('users').document(uid)
+    markers = user.collection('deleted_conversations')
+    sources: dict[str, _Source] = {}
+
+    try:
+        wanted = set[str]().union(*(_ids(row.get('v3_recording_ids')) for row in rows))
+        # What was merged into a card or its recordings. The owner's view does not ask.
+        wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
+        while wanted := wanted - sources.keys():
+            sources.update(_load_page(client, user, [*wanted]))
+            # The claims of a merged recording are on the one it was merged into.
+            wanted = _ids([source for source, _ in sources.values()], 'sync_merged_into')
+        found = [source for source, _ in sources.values() if source]
+        cids = _ids(rows, 'id').union(*(_ids(source.get('claims'), 'conversation_id') for source in found))
+        cids.update(*(_ids(item.get('sync_merged_from')) for item in [*rows, *found] if not owner))
+        deleted = deleted_ids(uid, cids, client=client)
+        page = sources, {markers.document(cid).path: cid in deleted for cid in cids}
+        cards = [
+            (
+                row
+                if row.get('is_locked')
+                else project_card(uid, row['id'], row, firestore_client=client, owner=owner, page=page)
+            )
+            for row in rows
+            if is_visible(uid, row.get('id'), row, marked=row.get('id') in deleted)
+            and (owner or _origins_kept(uid, row, page, client, markers))
+        ]
+    except (*_READ_ERRORS, KeyError) as exc:
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+    return [card for card in cards if card is not None]
 
 
 def audio_allowed(uid: str, cid: str, row: dict[str, Any], *, trim_source: bool = False) -> bool:

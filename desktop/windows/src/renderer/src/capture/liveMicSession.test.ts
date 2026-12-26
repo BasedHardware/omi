@@ -43,10 +43,6 @@ vi.mock('../lib/liveConversation', () => ({
   onFinalizeRequest: () => () => {}
 }))
 
-vi.mock('../lib/retentionRules', () => ({
-  transcriptWordCount: (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0)
-}))
-
 vi.mock('../lib/voice/injectedTranscript', () => ({
   isInjectedLineId: () => false
 }))
@@ -351,6 +347,37 @@ describe('startLiveMicSession in-place reconnect', () => {
     flag.longBuffer = false // the account setting refreshed; this session opened with it on
     await vi.advanceTimersByTimeAsync(31_000)
     expect(stop).not.toHaveBeenCalled()
+    ctrl.stop()
+  })
+
+  it('a five-letter japanese reply after a pause does not become its own conversation', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onBackend('omi')
+    latest().cb.onLine({ id: 's1', speaker: 'You', text: 'こんにちは' })
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(stop).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(1)
+    ctrl.stop()
+  })
+
+  it('a japanese sentence is rescued when the connection never comes back', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    latest().cb.onSegments?.([
+      {
+        id: 's1',
+        text: '庭のパーティーを土曜日の午後に移しました',
+        is_user: true,
+        start: 0,
+        end: 4
+      }
+    ])
+    for (let i = 0; i <= MAX_RECONNECT_ATTEMPTS; i++) {
+      latest().cb.onError(new Error('outage'))
+      await vi.advanceTimersByTimeAsync(32_000)
+    }
+    expect(insertLocalConversation).toHaveBeenCalledOnce()
     ctrl.stop()
   })
 
