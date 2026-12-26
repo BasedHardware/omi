@@ -445,8 +445,13 @@ def _have_words(jobs: Rows, results: Rows, parts: Iterable[str]) -> bool:
 
 
 def _dropped(result: dict[str, Any]) -> bool:
-    """Projection drops the words of a part whose conversation has a tombstone. A merge writes that record too."""
-    return bool((result.get('projection') or {}).get('privacy_reason'))
+    """Projection drops the words of a part whose conversation has a tombstone. A merge writes that record too.
+
+    It also drops new words for a conversation that its owner has edited. Only the stretch itself says so.
+    """
+    projection = result.get('projection') or {}
+    stretches = [projection, *(result.get('projection_parts') or {}).values()]
+    return bool(projection.get('privacy_reason')) or any(row.get('disposition') == 'superseded' for row in stretches)
 
 
 def _dropped_parts(results: Rows) -> list[str]:

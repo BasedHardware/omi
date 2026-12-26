@@ -10,7 +10,7 @@ from config.conversation_purge_switches import HELD_COPIES_SINCE
 from database import held_copy_deletions
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_purge import purge_batch_owner
-from tests.integration.test_batch_pipeline_projection_firestore import lane  # noqa: F401
+from tests.integration.test_batch_pipeline_projection_firestore import active_rows, lane  # noqa: F401
 from utils.batch_pipeline.cap_hold_admission import handoff_projected
 from utils.batch_pipeline.projection import StepDeadline
 from utils.sync import cap_hold_recovery
@@ -103,17 +103,23 @@ def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, dele
     assert slow_rotation()['state'] == ('completed' if stage == 'published' else 'batch_admitted')
 
 
+def two_talks(lane, *second):  # noqa: F811
+    """One unit with two talks five minutes apart."""
+    word = lambda text, at: {'word': text, 'timestamp': [at, at + 1.0]}
+    lane.payload.update(
+        words=[word('We', 0.0), word('discussed', 1.0), *(word(text, 300.0 + at) for at, text in enumerate(second))],
+        diarization={'turns': [{'start': 0.0, 'end': 400.0, 'speaker': 'SPEAKER_00'}]},
+        audio_seconds=400,
+        speech_seconds=float(2 + len(second)),
+        speech_spans=[{'start': 0, 'end': 2}, {'start': 300, 'end': 300 + len(second)}],
+    )
+
+
 @pytest.mark.parametrize('stage', ['halfway', 'resumed', 'dropped', 'sorted'])
 def test_a_unit_of_two_recordings_keeps_the_copy_until_all_of_it_is_sorted(lane, monkeypatch, stage):  # noqa: F811
     """One unit, two talks five minutes apart. The deletion takes the first one, and the whole upload with it."""
     monkeypatch.setenv(HELD_COPIES_SINCE, 'all')
-    word = lambda text, at: {'word': text, 'timestamp': [at, at + 1.0]}
-    lane.payload.update(
-        words=[word('We', 0.0), word('discussed', 1.0), word('Another', 300.0), word('talk.', 301.0)],
-        diarization={'turns': [{'start': 0.0, 'end': 400.0, 'speaker': 'SPEAKER_00'}]},
-        audio_seconds=400,
-        speech_spans=[{'start': 0, 'end': 2}, {'start': 300, 'end': 302}],
-    )
+    two_talks(lane, 'Another', 'talk.')
     batch, intake, hold = held_upload(lane, ('one',), duration_seconds=400.0)
     part = batch.ids[0]
     lane.finish(batch)
@@ -163,3 +169,36 @@ def test_a_unit_of_two_recordings_keeps_the_copy_until_all_of_it_is_sorted(lane,
         assert (row['state'], row.get('held_copy_kept')) == ('completed', None)
     else:
         assert (row['state'], row.get('held_copy_kept')) == ('batch_admitted', 'unknown')
+
+
+@pytest.mark.parametrize('projection', ['true', 'false'])
+@pytest.mark.parametrize('edit', [{'starred': True}, {'user_title': True}, None])
+def test_new_words_for_an_edited_conversation_keep_the_copy(lane, monkeypatch, edit, projection):  # noqa: F811
+    """The recording comes again with more of its second talk. Its owner has edited that conversation, so projection
+    does not add the words to it. Only the stretch says so."""
+    monkeypatch.setenv(HELD_COPIES_SINCE, 'all')
+    monkeypatch.setenv('BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED', projection)
+    two_talks(lane, 'Another', 'talk.')
+    lane.finish(lane.seed(('one',), duration_seconds=400.0))
+    project(lane)
+    first, second = (row['id'] for row in sorted(active_rows(lane), key=lambda row: row['started_at']))
+    if edit:
+        lane.user.collection('conversations').document(second).update(edit)
+    two_talks(lane, 'Another', 'talk.', 'With', 'new', 'words.')
+    batch, intake, hold = held_upload(lane, ('two',), duration_seconds=400.0)
+    lane.finish(batch)
+    project(lane)
+    tombstone(lane, first)
+    held_copy_deletions.erase_intake(
+        lane.client,
+        lane.store.namespace,
+        lane.uid,
+        intake,
+        {first},
+        fence=lambda _tx: None,
+        in_transaction=lambda body: firestore.transactional(body)(lane.client.transaction()),
+    )
+    row = hold.get().to_dict() or {}
+    # Without an edit the words did arrive. In the first mode a later step still publishes them.
+    arrived = ('batch_admitted', 'shared') if projection == 'true' else ('completed', None)
+    assert (row['state'], row.get('held_copy_kept')) == (('batch_admitted', 'unknown') if edit else arrived)

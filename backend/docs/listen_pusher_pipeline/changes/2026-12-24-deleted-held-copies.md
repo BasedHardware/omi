@@ -62,7 +62,7 @@ the conversations that the upload still names when its copy is released. A Go up
 conversations that asked (`released_by`). One case needs no date: every part of a Go upload is published or silent,
 and Go names the conversation of every part that it erased. The slow rotation erases such a copy anyway, and the
 deletion does it at once. `off`, an empty value, or any other value that is not a time, stops the releases, also of
-copies that are marked `shared`. [The runbook](../../runbooks/held-content-acceptance.md) says what a stop does not reach, and
+copies that are marked `shared`. A date before the default counts as the default. [The runbook](../../runbooks/held-content-acceptance.md) says what a stop does not reach, and
 explains the reasons counted in `omi_held_content_copy_kept_total`.
 
 An owner with no held audio pays for one query per purge run. The transaction reads each part's job and result once.

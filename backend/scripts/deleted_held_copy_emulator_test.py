@@ -39,6 +39,7 @@ from database import (
     held_copy_deletions,
     legal_holds,
 )
+from config import conversation_purge_switches
 from config.conversation_purge_switches import HELD_COPIES_SINCE
 from config.record_wal_duplicate import DEVICE_ORIGINAL_FIELD
 from database.batch_pipeline_privacy import privacy_owner_key
@@ -1541,13 +1542,17 @@ def shared_upload_whose_recovery_was_cancelled(owner):
 
 
 def shared_upload_whose_last_words_are_dropped(owner):
-    """The other part is deleted too, and projection drops its words. They never came, so the copy stays."""
+    """The other part is deleted too, and projection drops its words. The copy stays until the purge of that part."""
+    owner.known_to_batch()
     path = shared_upload_whose_live_part_waits(owner)
     owner.tombstone('live')
     owner.transcribed('bp_two-1', **DROPPED)
     visit(owner, limit='all')
     owner.assert_kept(path)
     assert owner.kept_reason() == 'shared', owner.kept_reason()
+    owner.delete('live')
+    visit(owner, limit='all')
+    owner.assert_erased(path)
 
 
 def part_that_names_an_unknown_conversation(owner):
@@ -2427,9 +2432,10 @@ def main():
         client = firestore.Client(project=f'demo-held-{uuid4().hex[:12]}', credentials=AnonymousCredentials())
         bucket = Bucket()
         owner = Owner(client, bucket)
-        since = (purge_jobs._now() - timedelta(hours=1)).isoformat()
+        since = purge_jobs._now() - timedelta(hours=1)
         with ExitStack() as stack:
-            stack.enter_context(patch.dict(os.environ, {HELD_COPIES_SINCE: since}))
+            stack.enter_context(patch.object(conversation_purge_switches, '_HELD_COPIES_SINCE_DEFAULT', since))
+            stack.enter_context(patch.dict(os.environ, {HELD_COPIES_SINCE: since.isoformat()}))
             for module in (purge_jobs, cap_hold, redrive_store):
                 stack.enter_context(patch.object(module, 'get_firestore_client', lambda: client))
             from utils.sync import cap_hold_reservations

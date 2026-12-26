@@ -13,7 +13,7 @@ GATE_PEER_BUSY = 'CONVERSATION_PURGE_GATE_PEER_BUSY_ENABLED'
 # Copies of held audio are erased only for conversations deleted at or after this ISO time. ``all`` ends the limit:
 # erasing the copies that earlier deletions left behind is a separate decision. ``off``, an empty value and anything
 # that is not a time stop the erasing. The default date lies after the rollout of the code that writes the reasons,
-# because an older worker's deletion does not say who still needs the audio.
+# because an older worker's deletion does not say who still needs the audio. An earlier date counts as the default.
 HELD_COPIES_SINCE = 'HELD_COPY_DELETIONS_SINCE'
 _HELD_COPIES_SINCE_DEFAULT = datetime(2026, 12, 30, tzinfo=timezone.utc)
 HELD_COPIES_STOPPED = datetime.max.replace(tzinfo=timezone.utc)
@@ -33,7 +33,7 @@ def gate_peer_busy_enabled() -> bool:
 
 
 def held_copies_deleted_since() -> datetime | None:
-    """None when every deletion counts. Any value that is not a time stops the erasing, so a typo never erases more."""
+    """None when every deletion counts. No other value erases more than the default, so a typo never does."""
     value = os.getenv(HELD_COPIES_SINCE)
     if value is None:
         return _HELD_COPIES_SINCE_DEFAULT
@@ -44,4 +44,4 @@ def held_copies_deleted_since() -> datetime | None:
         since = datetime.fromisoformat(value)
     except ValueError:
         return HELD_COPIES_STOPPED
-    return since if since.tzinfo else since.replace(tzinfo=timezone.utc)
+    return max(since if since.tzinfo else since.replace(tzinfo=timezone.utc), _HELD_COPIES_SINCE_DEFAULT)

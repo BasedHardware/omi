@@ -26,6 +26,8 @@ BOUND = {'projection_binding': {'segment_ids': ['p']}}
         (' ', switches.HELD_COPIES_STOPPED),
         ('off', switches.HELD_COPIES_STOPPED),
         ('2099-1-1', switches.HELD_COPIES_STOPPED),
+        ('2026-12-03', LIMIT),
+        ('2026-12-30T00:00:00+14:00', LIMIT),
         ('2026-12-31T08:00:00Z', LIMIT + timedelta(hours=32)),
         ('2026-12-31', LIMIT + timedelta(days=1)),
         (' ALL ', None),

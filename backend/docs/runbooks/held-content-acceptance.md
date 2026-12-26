@@ -149,14 +149,18 @@ The new revision is made from the newest template of the service, not from the r
 way or was rolled back, `diff` shows more than this value. Then do not move the traffic, and ask the person who runs the
 deploy.
 
-Then set `off` in `backend/deploy/runtime_env/prod.overlay.yaml` too, or the next deploy brings the date back. An empty
-value or one that is not a time also stops the releases. Requests that already run keep the old value, so count on the
-stop only after 30 minutes.
-It does not hold a copy
+Then set `off` on `backend-sync` in `backend/deploy/runtime_env/prod.overlay.yaml` too, or the next deploy brings the date
+back. In the same commit run `python3 backend/deploy/compose_runtime_env.py` and
+`python3 scripts/render_feature_flag_registry.py`. An empty value or one that is not a time also stops the releases. A date
+before the one in the code counts as that one. Requests that already run keep the old value, so count on the stop only
+after 30 minutes. It does not hold a copy
 - that is already released (it goes, usually within two minutes);
 - of an upload that has finished, also when it finishes during the stop, unless a deletion comes before the slow rotation;
 - of a Go upload whose parts are all published or silent (its deletion releases it at once);
 - of an upload that its owner cancelled.
+
+A later date does not hold a copy that is already marked `shared`. Use `off` for that.
+[Why this exists](../listen_pusher_pipeline/changes/2026-12-24-deleted-held-copies.md).
 
 A Python copy of a conversation deleted during a stop, or before a new date, stays until the limit is lifted with
 `all`, unless its upload finishes. A Go copy is judged again on each slow rotation, by the value that is set then.
