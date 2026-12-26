@@ -6,6 +6,7 @@ so no migration is needed. Summaries are a derived dream cache only.
 """
 
 from utils.conversations.layer import read_product as read_product_conversation
+import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -17,11 +18,13 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import action_items, conversations, knowledge_graph, review_queries, review_store as store, users
 from database import conversation_markers, transcript_multipart
+from database.conversation_sources import memory_conversation_ids, visible_records
 from database.firestore_read_scope import request_read_budget
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
 from models.memory_apply import ApplyStatus, WriterAdmissionError, WriterMode
 from models.product_memory import LedgerWriteReason, MemorySubjectScope
 from models.review import EntityRef, ReviewItem
+from utils.action_item_visibility import visible_action_items
 from utils.memory.canonical_memory_adapter import (
     extraction_memory_id,
     mint_direct_user_write_authority,
@@ -31,6 +34,8 @@ from utils.memory.knowledge_ledger import LedgerProvenance, evidence_id_for_ledg
 from utils.memory.memory_system import ensure_canonical_apply_control_state
 from utils.memory.required_promotion import required_processing_payload
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_document_get
+
+logger = logging.getLogger(__name__)
 
 MAX_RELATED = 30
 # Each page considers at most 20 fact IDs and runs at most 20 fact source
@@ -44,6 +49,14 @@ def _id(value: str) -> str:
     if not value or '/' in value or len(value) > 128:
         raise store.ReviewNotFound('Invalid entity id')
     return value
+
+
+def _checkable(kind: str, sources: list) -> bool:
+    """One invalid conversation reference leaves out its own row, not the whole page."""
+    if all(isinstance(key, str) and key and '/' not in key for key in sources):
+        return True
+    logger.warning('Entity page skipped a %s with an invalid conversation reference', kind)
+    return False
 
 
 @contextmanager
@@ -149,7 +162,7 @@ def project_refs(uid: str) -> list[EntityRef]:
 
 
 def _facts(
-    uid: str, entity_ids: list[str], conversation_cache: dict[str, dict]
+    uid: str, entity_ids: list[str], conversation_cache: dict[str, dict], withheld: set[str]
 ) -> tuple[list[Fact], list[Fact], set[str]]:
     ids = set()
     remaining = MAX_FACT_LOOKUP_IDS
@@ -197,6 +210,16 @@ def _facts(
         except HTTPException as exc:
             if exc.status_code not in {402, 404}:
                 raise
+        except conversation_markers.InvalidConversationReference:
+            logger.warning('Entity page skipped a fact with an invalid conversation reference')
+    # A fact stays only while every conversation it came from still exists.
+    linked = {}
+    for memory_id, row in rows.items():
+        sources = [key for key in memory_conversation_ids(row) if key]
+        if _checkable('fact', sources) and withheld.isdisjoint(sources):
+            linked[memory_id] = row
+    kept = {id(row) for row in visible_records(uid, list(linked.values()), client=store.client())}
+    rows = {memory_id: row for memory_id, row in linked.items() if id(row) in kept}
     conversation_ids = {row.conversation_id for row in rows.values() if isinstance(row.conversation_id, str)}
     missing_conversations = sorted(conversation_ids - conversation_cache.keys())[:MAX_FACT_LOOKUP_IDS]
     if missing_conversations:
@@ -250,8 +273,11 @@ def _title(conversation: dict) -> str:
 
 
 @transcript_multipart.bounded_read_attempt
-def _entity_page_conversation_page(uid: str) -> dict[str, dict]:
-    """Read a bounded page with speech for speaker links and without photos."""
+def _entity_page_conversation_page(uid: str) -> tuple[dict[str, dict], set[str]]:
+    """Read a bounded page with speech for speaker links and without photos.
+
+    Also return the ids the page withholds, so no later lookup adds them again.
+    """
     fields = [
         'id',
         'recording',
@@ -276,18 +302,26 @@ def _entity_page_conversation_page(uid: str) -> dict[str, dict]:
     ]
     query = store.user(uid).collection('conversations').where(filter=FieldFilter('discarded', '==', False))
     query = query.order_by('created_at', direction='DESCENDING').select(fields).limit(100)
-    result, ids = {}, {}
+    result, ids, withheld = {}, {}, set()
     for snapshot in query.stream():
         conversation = conversations.document_data_with_revision(snapshot)
         if conversation is None:
             continue
-        ids[snapshot.id] = {snapshot.id, conversation.get('id') or snapshot.id}
+        stored = conversation.get('id') or snapshot.id
+        if not _checkable('conversation', [stored]):
+            withheld.add(snapshot.id)
+            continue
+        ids[snapshot.id] = {snapshot.id, stored}
         conversation['id'] = snapshot.id
         conversation = conversations.prepare_conversation_for_read(conversation, uid)
         if conversations.is_visible_conversation(conversation):
             result[snapshot.id] = conversation
     removed = conversation_markers.deleted_ids(uid, [key for cid in result for key in ids[cid]], client=store.client())
-    return {cid: conversation for cid, conversation in result.items() if removed.isdisjoint(ids[cid])}
+    kept = {cid: conversation for cid, conversation in result.items() if removed.isdisjoint(ids[cid])}
+    for cid in result.keys() - kept.keys():
+        withheld |= ids[cid]
+    # A stored id can also be the document id of another conversation that still exists.
+    return kept, withheld - kept.keys()
 
 
 def _entity_ids_for_conversation(conversation: dict) -> list[str]:
@@ -418,10 +452,11 @@ def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None =
                 store.decode_doc(uid, store.user(uid).collection('entity_pages').document(entity_id).get().to_dict())
                 or {}
             )
-            conversation_cache = _entity_page_conversation_page(uid)
-            facts, decisions, conversation_ids = _facts(uid, identities, conversation_cache)
-            conversation_ids.update(node.get('conversation_ids', [])[:MAX_RELATED])
-            open_tasks = []
+            conversation_cache, withheld = _entity_page_conversation_page(uid)
+            facts, decisions, conversation_ids = _facts(uid, identities, conversation_cache, withheld)
+            conversation_ids.update(
+                key for key in node.get('conversation_ids', [])[:MAX_RELATED] if _checkable('link', [key])
+            )
             if node['type'] == 'project':
                 query = review_queries.PROJECT_TASKS.build(
                     store.user(uid).collection('action_items'),
@@ -430,6 +465,7 @@ def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None =
                 )
                 from database.task_intelligence_control import get_task_workflow_control
 
+                tasks = []
                 generation = get_task_workflow_control(uid).account_generation
                 for snapshot in query.order_by('created_at', direction='DESCENDING').limit(100).stream():
                     task_data = snapshot.to_dict()
@@ -444,21 +480,33 @@ def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None =
                         or task.get('account_generation', 0) != generation
                     ):
                         continue
-                    open_tasks.append(
-                        TaskRef(
-                            task_id=snapshot.id,
-                            description=task['description'],
-                            owner_label=task.get('owner_label') or task.get('owner'),
-                            due_at=task.get('due_at'),
-                            waiting_on=task.get('waiting_on'),
-                        )
+                    source = task['conversation_id'] = task.get('conversation_id') or None
+                    if source is None or (_checkable('task', [source]) and source not in withheld):
+                        tasks.append(task)
+                try:
+                    tasks = visible_action_items(uid, tasks)
+                except HTTPException as exc:
+                    # Keep the reason, so an ended read budget gives a partial page.
+                    cause = exc.__cause__
+                    if isinstance(cause, conversation_markers.ConversationMarkersUnavailable):
+                        raise cause
+                    raise
+                open_tasks = [
+                    TaskRef(
+                        task_id=task['id'],
+                        description=task['description'],
+                        owner_label=task.get('owner_label') or task.get('owner'),
+                        due_at=task.get('due_at'),
+                        waiting_on=task.get('waiting_on'),
                     )
-                    if task.get('conversation_id'):
-                        conversation_ids.add(task['conversation_id'])
+                    for task in tasks
+                ]
+                conversation_ids.update(task['conversation_id'] for task in tasks if task.get('conversation_id'))
             # Existing speaker-tagged conversations need no graph node backfill.
             for conversation in conversation_cache.values():
                 if set(_entity_ids_for_conversation(conversation)).intersection(identities):
                     conversation_ids.add(conversation['id'])
+            conversation_ids -= withheld
             missing_conversations = sorted(conversation_ids - conversation_cache.keys())[:100]
             if missing_conversations:
                 for conversation in conversations.get_mcp_conversations_by_id(

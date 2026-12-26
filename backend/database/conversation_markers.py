@@ -31,6 +31,10 @@ def _marker_timeout(budget: ListReadBudget | None, *, standard_tail: bool = Fals
     return timeout
 
 
+class InvalidConversationReference(ConversationMarkersUnavailable):
+    """A stored reference cannot name a conversation. Asking again gives the same answer."""
+
+
 class PartialMarkerCheck(ConversationMarkersUnavailable):
     """Only IDs in fully checked batches have a known deletion status."""
 
@@ -77,7 +81,7 @@ def deleted_ids(
     unique: dict[str, None] = {}
     for key in ids:
         if not uid or not isinstance(key, str) or not key or '/' in key:
-            raise ConversationMarkersUnavailable('Invalid conversation reference')
+            raise InvalidConversationReference('Invalid conversation reference')
         unique[key] = None
     if not unique:
         return set()

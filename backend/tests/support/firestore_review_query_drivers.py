@@ -25,7 +25,7 @@ def _project_dependencies(client):
     )
     stack.enter_context(patch.object(entity_pages, '_facts', return_value=([], [], set())))
     stack.enter_context(patch.object(entity_pages.knowledge_graph, 'get_knowledge_edges', return_value=[]))
-    stack.enter_context(patch.object(entity_pages, '_entity_page_conversation_page', return_value={}))
+    stack.enter_context(patch.object(entity_pages, '_entity_page_conversation_page', return_value=({}, set())))
     stack.enter_context(patch.object(entity_pages.store, 'list_proposals', return_value=[]))
     return stack
 
