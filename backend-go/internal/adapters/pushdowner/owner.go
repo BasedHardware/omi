@@ -12,6 +12,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Errors a caller can match with errors.Is. docstore.ErrOwnerDeleting is returned as is.
@@ -84,7 +85,7 @@ func ownerFrom(exists bool, fields map[string]any) Owner {
 		return owner
 	}
 	if value, ok := fields["private_cloud_sync_enabled"]; ok {
-		owner.PrivateCloudSync = truthy(value)
+		owner.PrivateCloudSync = pyvalue.Truthy(value)
 	}
 	if value, ok := fields["data_protection_level"]; ok {
 		level, isString := value.(string)
@@ -181,7 +182,7 @@ func gateBlocks(exists bool, gate map[string]any, now time.Time) (bool, error) {
 		return false, nil
 	}
 	age := now.Sub(started)
-	if truthy(gate["remote_inflight"]) {
+	if pyvalue.Truthy(gate["remote_inflight"]) {
 		// An erasure whose outcome is unknown may still land: only settlement clears it.
 		return true, nil
 	}
@@ -215,26 +216,4 @@ func validGate(gate map[string]any) (time.Time, error) {
 		}
 	}
 	return started, nil
-}
-
-// truthy is Python's bool() of a Firestore value.
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case string:
-		return v != ""
-	case []any:
-		return len(v) > 0
-	case map[string]any:
-		return len(v) > 0
-	default:
-		return true
-	}
 }

@@ -35,7 +35,7 @@ func stampStorageMetadata(codec crypt.Codec, owner string, fields, current map[s
 			fields[key] = v
 		}
 	}
-	if fields["arrival_at"] == nil && (fields["created_at"] != nil || fields["started_at"] != nil && hasSegments) {
+	if fields["arrival_at"] == nil && current["arrival_at"] == nil && (fields["created_at"] != nil || fields["started_at"] != nil && hasSegments) {
 		fields["arrival_at"] = now
 	}
 	if _, has := fields["structured"]; has {

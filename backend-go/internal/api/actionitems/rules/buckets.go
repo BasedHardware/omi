@@ -24,9 +24,6 @@ const (
 	SeparateOverdue
 )
 
-// BucketModels lists every BucketModel value.
-func BucketModels() []BucketModel { return []BucketModel{FoldOverdue, SeparateOverdue} }
-
 // DueBucket places an open task in a bucket by local calendar day. now, due and created are
 // read in now's location; a nil due is an undated task and a nil created is unknown.
 func DueBucket(model BucketModel, now time.Time, due, created *time.Time) string {

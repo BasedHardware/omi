@@ -105,6 +105,9 @@ func readConfig(lookup lookupEnv) (config, error) {
 			return config{}, durationErr
 		}
 	}
+	if cfg.receiveTimeout == 0 {
+		return config{}, errors.New("PUSHD_RECEIVE_TIMEOUT must be positive")
+	}
 	cfg.shadowSettings, err = readShadowSettings(lookup)
 	return cfg, err
 }

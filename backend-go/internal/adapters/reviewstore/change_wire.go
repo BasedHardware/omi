@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func (s *ChangesStore) decodeJournal(uid string, row map[string]any) (map[string]any, error) {
@@ -148,29 +149,10 @@ func text(value any) string {
 }
 
 func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case json.Number:
-		n, err := v.Float64()
-		return err != nil || n != 0
-	case map[string]any:
-		return len(v) > 0
-	case orderedFields:
-		return len(v.values) > 0
-	case []any:
-		return len(v) > 0
-	default:
-		return true
+	if fields, ok := value.(orderedFields); ok {
+		return len(fields.values) != 0
 	}
+	return pyvalue.WithNumber(value)
 }
 
 func wireDate(value any, assumeUTC bool) (string, bool) {

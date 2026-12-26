@@ -7,6 +7,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authfences/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // StateStore reads one tenant's BYOK enrolment. A missing enrolment yields zero State.
@@ -50,7 +51,7 @@ func decodeState(value any) rules.State {
 		return rules.State{Malformed: true}
 	}
 	lastSeen, hasLastSeen := fields["last_seen_at"].(time.Time)
-	state := rules.State{Active: truthy(fields["active"]), LastSeen: lastSeen, HasLastSeen: hasLastSeen}
+	state := rules.State{Active: pyvalue.WithBytes(fields["active"]), LastSeen: lastSeen, HasLastSeen: hasLastSeen}
 	raw, exists := fields["fingerprints"]
 	if !exists {
 		return state
@@ -79,27 +80,4 @@ func ascii(value string) bool {
 		}
 	}
 	return true
-}
-
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case string:
-		return v != ""
-	case []any:
-		return len(v) != 0
-	case []byte:
-		return len(v) != 0
-	case map[string]any:
-		return len(v) != 0
-	default:
-		return true // timestamps, references and other Firestore objects
-	}
 }

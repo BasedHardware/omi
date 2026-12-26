@@ -160,13 +160,6 @@ func (s Session) MatchesDevice() bool {
 		s.Metadata.ConversationID == "" && s.Metadata.ClientDeviceID != ""
 }
 
-// OwnerUsage is incremented in the same transaction that settles a chunk.
-type OwnerUsage struct {
-	UID           string
-	SpeechSeconds float64
-	PaidCalls     int64
-}
-
 // Conversation identifies the document selected for a session.
 type Conversation struct {
 	ID         string
