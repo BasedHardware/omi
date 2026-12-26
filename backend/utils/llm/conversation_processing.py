@@ -79,6 +79,7 @@ from utils.other.request_deadline import (
     RequestDeadlineExceeded,
     capped_deadline_seconds,
     await_within_request_deadline,
+    claim_upload_model_call,
     own_key_upload_active,
     request_deadline_absolute,
     request_deadline_exceeded,
@@ -735,7 +736,7 @@ def _shaped_conversation_notes_steps(
                     # A provider that excludes every endpoint of this route by
                     # account data policy reroutes once instead of failing the
                     # notes step (SCA-5512); every other failure is unchanged.
-                    require_request_budget()
+                    claim_upload_model_call()
                     if held_summary or own_key_upload_active():
                         response = await call_model.ainvoke(messages)
                     else:
@@ -855,7 +856,16 @@ def stream_app_result(emit):
 def _invoke_app_result(model, messages) -> str | EmptyAppResult:
     require_request_budget()
     emit = _app_result_stream.get()
-    if emit is None:
+    if own_key_upload_active():
+
+        async def invoke_template():
+            async with isolated_notes_model(model) as isolated:
+                claim_upload_model_call()
+                return await isolated.ainvoke(messages)
+
+        response = asyncio.run(await_within_request_deadline(invoke_template))
+        text = _content_str(response) if response.content else ''
+    elif emit is None:
         response = model.invoke(messages)
         text = _content_str(response) if response.content else ''
     else:
@@ -932,7 +942,7 @@ def get_app_result(
 Name: {app.name}
 Description: {app.description}
 Task: {app.memory_prompt}'''
-        explicit_cache_enabled = shared_conversation_cache_supported()
+        explicit_cache_enabled = not own_key_upload_active() and shared_conversation_cache_supported()
         cache_enabled = explicit_cache_enabled and has_cacheable_prefix(instructions)
         model = get_llm(
             'conv_app_result',
@@ -967,7 +977,7 @@ Task: {app.memory_prompt}'''
     )
     # The None/legacy split keys on gateway mode so
     # gateway-on requests never fall back to a legacy implicit routing key.
-    cache_key = marked_key or (None if gateway_mode_enabled else 'omi-app-result')
+    cache_key = marked_key or (None if gateway_mode_enabled or own_key_upload_active() else 'omi-app-result')
     cache_options = GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled and not has_byok_keys() else None
     app_result_llm = get_llm(
         'conv_app_result',

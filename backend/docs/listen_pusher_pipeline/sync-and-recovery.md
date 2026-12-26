@@ -566,9 +566,11 @@ recovery skips personal-key uploads claimed in the last day. A verified discard 
 Inline uploads on a personal model key share a single deadline with the HTTP wait.
 A repeatable upload allows 19 seconds of work and reserves one second for settlement.
 Admission reserves an attempt before dispatch. A stale reservation with no recorded result
-settles without a new call. The automatic template step is skipped for personal-key uploads.
-A timeout, a typed key refusal or five transient failures end automatic notes attempts.
-The next matching upload gets the saved transcript. The user can request notes with Reprocess.
+settles without a new call. A usable preferred template takes the single notes request.
+Once processing starts, only a connection failure before dispatch permits another attempt,
+up to five. Uncertain delivery ends automatic attempts. The next matching upload gets the saved
+transcript. The user can request notes through the app picker. Competing uploads and polls
+also check the session and ordered words before success. Stale settlement requires the same revision.
 
 A delete during processing wins: the job finds the row gone, or the recording's
 session id tombstoned, and writes nothing. See the change notes for

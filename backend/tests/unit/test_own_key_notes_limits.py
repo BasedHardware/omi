@@ -71,3 +71,23 @@ def test_a_template_never_dispatches_with_a_spent_request_budget():
     with own_key_upload_budget(0), pytest.raises(RequestDeadlineExceeded):
         notes._invoke_app_result(model, [])
     model.invoke.assert_not_called()
+
+
+def test_model_permit_is_shared_with_executor_and_expires_with_the_upload():
+    from contextvars import copy_context
+    from utils.other.request_deadline import (
+        RequestDeadlineExceeded,
+        claim_upload_model_call,
+        take_unused_upload_attempt,
+    )
+
+    with own_key_upload_budget(20):
+        worker = copy_context()
+        worker.run(claim_upload_model_call)
+        assert not take_unused_upload_attempt()
+        with pytest.raises(RequestDeadlineExceeded):
+            claim_upload_model_call()
+    with own_key_upload_budget(20):
+        assert take_unused_upload_attempt()
+        with pytest.raises(RequestDeadlineExceeded):
+            worker.run(claim_upload_model_call)

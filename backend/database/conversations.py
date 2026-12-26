@@ -5004,6 +5004,7 @@ def claim_conversation_status(
     *,
     expected_fields: Optional[Dict[str, Any]] = None,
     expected_updated_at: datetime | None = None,
+    guard_upload: bool = False,
     prepare_terminal: Callable[[str, dict, Any, dict], dict] | None = None,
     allow_discarded: bool = False,
 ) -> bool:
@@ -5020,13 +5021,32 @@ def claim_conversation_status(
         snapshot = conversation_ref.get(transaction=transaction)
         if not snapshot.exists:
             raise NotFound(f'Conversation {conversation_id} not found')
-        if expected_updated_at is not None and firestore_revision_datetime(snapshot.update_time) != expected_updated_at:
+        if (
+            expected_updated_at is not None
+            and firestore_revision_datetime(getattr(snapshot, 'update_time', None)) != expected_updated_at
+        ):
             return False
         current = snapshot.to_dict() or {}
         if not _conversation_claim_matches(
             current, expected_status.value, expected_fields, allow_discarded=allow_discarded
         ):
             return False
+        if guard_upload:
+            from database.conversation_effect_fence import (
+                ConversationEffectFenced,
+                require_active_account,
+                require_conversation_not_tombstoned,
+            )
+
+            session = (current.get('external_data') or {}).get('from_segments_client_session_id')
+            if not session:
+                return False
+            try:
+                require_active_account(transaction, db, uid)
+                for identity in (conversation_id, session):
+                    require_conversation_not_tombstoned(transaction, db, uid, identity)
+            except ConversationEffectFenced:
+                return False
         bound_updates = None
         if extra_updates:
             # Digest check against THIS snapshot, after the CAS guards and before

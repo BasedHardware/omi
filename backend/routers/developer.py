@@ -2302,14 +2302,15 @@ def _ingest_conversation_from_segments(
         )
         if existing_conversation:
             metadata = existing_conversation.get('external_data') or {}
+            if resumable:
+                _check_saved_upload(existing_conversation, request)
             if (
                 resumable
                 and existing_conversation.get('discarded')
                 and existing_conversation.get('status') == ConversationStatus.completed
             ):
-                return _replay_from_segments(uid, existing_conversation, request)
+                return _replay_from_segments(uid, existing_conversation, request, verify=resumable)
             if resumable and existing_conversation.get('deferred'):
-                _check_saved_upload(existing_conversation, request)
                 personal = has_own_llm_key() or bool(metadata.get('from_segments_own_key_attempt'))
                 if existing_conversation.get('status') not in (
                     'in_progress',
@@ -2322,8 +2323,6 @@ def _ingest_conversation_from_segments(
                 return _conversation_response_from_data(
                     {**existing_conversation, 'status': 'completed', 'deferred': not personal}
                 )
-            if resumable and (metadata.get('own_key_notes_failures') or has_own_llm_key()):
-                _check_saved_upload(existing_conversation, request)
             # A durable job owns its row however old the claim is; only an abandoned
             # in-request claim is taken over.
             if not existing_conversation.get('finalization_job_id') and _is_stale_from_segments_claim(
@@ -2336,15 +2335,20 @@ def _ingest_conversation_from_segments(
                 if metadata.get('from_segments_own_key_attempt'):
                     # The provider may have received this request even if the response
                     # or the settlement write was lost. Never buy the same attempt again.
-                    _check_saved_upload(existing_conversation, request)
+                    revision = existing_conversation.get('updated_at')
                     admitted = existing_conversation.get('processing_admitted_at')
-                    if not isinstance(admitted, datetime) or not lifecycle_service.settle_own_key_upload_failure(
-                        uid,
-                        conversation_id,
-                        None,
-                        admitted_at=admitted,
-                        prior_failures=int(metadata.get('own_key_notes_failures') or 0),
-                        expected_metadata=metadata,
+                    if (
+                        not isinstance(revision, datetime)
+                        or not isinstance(admitted, datetime)
+                        or not lifecycle_service.settle_own_key_upload_failure(
+                            uid,
+                            conversation_id,
+                            None,
+                            admitted_at=admitted,
+                            prior_failures=int(metadata.get('own_key_notes_failures') or 0),
+                            expected_metadata=metadata,
+                            expected_updated_at=revision,
+                        )
                     ):
                         raise retryable_processing_response('from_segments_processing_in_flight')
                     return _conversation_response_from_data({**existing_conversation, 'status': 'completed'})
@@ -2360,7 +2364,7 @@ def _ingest_conversation_from_segments(
             elif stale_claim is None:
                 if resumable and existing_conversation.get('status') == ConversationStatus.processing:
                     return _FromSegmentsUpload(request, conversation_id)
-                return _replay_from_segments(uid, existing_conversation, request)
+                return _replay_from_segments(uid, existing_conversation, request, verify=resumable)
 
     resolved_client_device_id = client_device_id or request.client_device_id
     resolved_client_platform = client_platform or request.client_platform
@@ -2484,19 +2488,14 @@ def _ingest_conversation_from_segments(
 
 
 def _replay_from_segments(
-    uid: str, existing_conversation: dict, request: CreateConversationFromTranscriptRequest
+    uid: str, existing_conversation: dict, request: CreateConversationFromTranscriptRequest, *, verify: bool = True
 ) -> ConversationResponse:
-    metadata = existing_conversation.get('external_data') or {}
-    if (
-        existing_conversation.get('discarded')
-        and existing_conversation.get('status') == ConversationStatus.completed
-        and (
-            own_key_upload_active()
-            or metadata.get('from_segments_own_key_attempt')
-            or metadata.get('own_key_notes_failures')
-        )
-    ):
+    # Creation lost a race, polling completed, or a repeat found the row directly.
+    # A signed-in client can discard its local transcript on any of these responses.
+    if verify:
         _check_saved_upload(existing_conversation, request)
+    metadata = existing_conversation.get('external_data') or {}
+    if verify and existing_conversation.get('discarded'):
         return _conversation_response_from_data(existing_conversation)
     if metadata.get('own_key_notes_failures') or metadata.get('from_segments_transcript_only'):
         _check_saved_upload(existing_conversation, request)
@@ -2510,6 +2509,8 @@ def _replay_from_segments(
         # until the admitted worker has persisted the completed conversation.
         raise retryable_processing_response('from_segments_processing_in_flight')
     existing_conversation = _apply_late_from_segments_context(uid, existing_conversation, request)
+    if verify:
+        _check_saved_upload(existing_conversation, request)
     receipt = record_finalized_meeting_receipt(uid, existing_conversation)
     if receipt is not None:
         existing_conversation['meeting_treatment_eligible'] = bool(receipt.get('meeting_treatment_eligible'))
@@ -2576,7 +2577,7 @@ def _process_from_segments_inline(
                     conversations_db.get_conversation, uid, conversation_id
                 )
                 if existing_conversation:
-                    return _replay_from_segments(uid, existing_conversation, request)
+                    return _replay_from_segments(uid, existing_conversation, request, verify=resumable_processing)
                 raise HTTPException(status_code=409, detail="Conversation creation already in progress")
 
     # Process conversation. The idempotent (client_session_id) path creates a
@@ -2624,14 +2625,20 @@ def _process_from_segments_inline(
             ):
                 try:
                     if own_key_upload_active():
-                        lifecycle_service.settle_own_key_upload_failure(
+                        settled = lifecycle_service.settle_own_key_upload_failure(
                             uid,
                             conversation_id,
                             error,
                             admitted_at=admitted_at,
                             prior_failures=prior_failures,
-                            started=started and not isinstance(error, ConversationMarkersUnavailable),
+                            started=started,
                         )
+                        if not settled and (
+                            conversation_tombstones.is_deleted(uid, conversation_id)
+                            or conversation_tombstones.is_deleted(uid, request.client_session_id)
+                        ):
+                            remove_deleted_upload_or_retry(uid, conversation_id)
+                            return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
                     else:
                         lifecycle_service.rollback_processing_admission(uid, conversation_id)
                 except Exception:
@@ -2667,9 +2674,12 @@ def _process_from_segments_inline(
             remove_deleted_upload_or_retry(uid, conversation.id)
             return ConversationResponse(id=conversation.id, status='deleted', discarded=True)
 
-        lifecycle_service.persist_processed_conversation(
-            uid, omit_null_processing_state(strip_client_processing(conversation.model_dump()))
-        )
+        payload = omit_null_processing_state(strip_client_processing(conversation.model_dump()))
+        if resumable_processing:
+            _check_saved_upload(payload, request)
+        persisted = lifecycle_service.persist_processed_conversation(uid, payload)
+        if resumable_processing and persisted is False:
+            raise retryable_processing_response('from_segments_processing_in_flight')
 
     if request.folder_id is not None:
         # A preset folder skips AI folder assignment, and with it the count refresh that assignment does.

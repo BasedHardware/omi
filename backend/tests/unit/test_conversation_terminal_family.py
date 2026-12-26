@@ -573,3 +573,54 @@ def test_timed_out_upload_keeps_text_and_a_title_in_one_write(store, existing_ti
         assert saved['structured']['title'] == existing_title
     assert saved['external_data']['from_segments_transcript_only']
     assert saved['external_data']['from_segments_client_session_id'] == 'local'
+
+
+@pytest.mark.parametrize('marker', ['raw', 'derived', 'pending_deletion', 'running'])
+def test_upload_cannot_publish_a_title_when_deletion_wins(store, marker):
+    store.rows[PATH].update(
+        processing_admitted_at=NOW,
+        transcript_segments=[{'text': 'a synthetic recording'}],
+        structured={'title': ''},
+        external_data={'from_segments_client_session_id': 'session'},
+    )
+    if marker in ('raw', 'derived'):
+        identity = 'session' if marker == 'raw' else 'capture'
+        store.rows[('users', 'synthetic', 'deleted_conversations', identity)] = {'deleted': True}
+    else:
+        store.rows[('account_deletions', 'synthetic')] = {'wipe_status': marker}
+    before = copy.deepcopy(store.rows)
+    assert not lifecycle.settle_own_key_upload_failure(
+        'synthetic', 'capture', TimeoutError(), admitted_at=NOW, prior_failures=0
+    )
+    assert store.rows == before
+    assert not store.transactions[-1].updates
+
+
+@pytest.mark.parametrize('revision', [None, NOW, NOW + timedelta(microseconds=1)])
+def test_reserved_upload_requires_exact_snapshot_revision(store, monkeypatch, revision):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
+
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', revision, raising=False)
+    metadata = {'from_segments_client_session_id': 'session', 'from_segments_own_key_attempt': True}
+    store.rows[PATH].update(
+        processing_admitted_at=NOW,
+        transcript_segments=[{'text': 'original words' if revision == NOW else 'original'}],
+        structured={'title': ''},
+        external_data=metadata,
+    )
+    before = copy.deepcopy(store.rows)
+    accepted = lifecycle.settle_own_key_upload_failure(
+        'synthetic',
+        'capture',
+        None,
+        admitted_at=NOW,
+        prior_failures=0,
+        expected_updated_at=NOW,
+        expected_metadata=metadata,
+    )
+    assert accepted == (revision == NOW)
+    if accepted:
+        assert store.rows[PATH]['status'] == 'completed'
+    else:
+        assert not store.transactions[-1].updates
+        assert store.rows == before

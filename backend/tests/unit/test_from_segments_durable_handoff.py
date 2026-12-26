@@ -54,6 +54,7 @@ class Store:
         if data['id'] in self.rows:
             return False
         self.rows[data['id']] = copy.deepcopy(data)
+        self.rows[data['id']]['updated_at'] = datetime.now(timezone.utc)
         return True
 
     def get(self, _uid, conversation_id, **_kwargs):
@@ -436,6 +437,10 @@ def claims(store, monkeypatch):
 
 
 def _provider_down():
+    return httpx.ConnectError('connection refused')
+
+
+def _provider_status():
     request = httpx.Request('POST', 'https://provider.invalid')
     return httpx.HTTPStatusError('down', request=request, response=httpx.Response(503, request=request))
 
@@ -445,8 +450,11 @@ def _provider_down():
     [
         (lambda: httpx.ReadTimeout('slow'), 1),
         (_provider_down, developer.lifecycle_service.OWN_KEY_AUTOMATIC_NOTES_TRIES),
+        (_provider_status, 1),
+        (lambda: httpx.ReadError('lost response'), 1),
+        (lambda: httpx.WriteError('partial upload'), 1),
     ],
-    ids=['timeout', 'provider-down'],
+    ids=['timeout', 'connect', 'http-status', 'lost-response', 'partial-write'],
 )
 def test_a_client_that_repeats_for_ever_stops_charging_the_persons_own_key(
     store, client, byok, claims, error, charged_calls
@@ -491,7 +499,7 @@ def test_admission_wait_is_cancelled_before_dispatch(store, client, byok, claims
     _exercise_shaped_notes(store, client, monkeypatch, 'admission')
 
 
-def test_successful_notes_skip_repair_and_preferred_app(store, client, byok, claims, monkeypatch):
+def test_successful_notes_skip_repair_and_a_second_app_call(store, client, byok, claims, monkeypatch):
     _exercise_shaped_notes(store, client, monkeypatch, 'success')
 
 
@@ -749,7 +757,7 @@ def test_expired_creation_releases_an_unused_attempt(store, client, byok, claims
     developer.process_conversation.assert_called_once()
 
 
-@pytest.mark.parametrize('race', ['metadata', 'job', 'owner'])
+@pytest.mark.parametrize('race', ['metadata', 'job', 'owner', 'shortened'])
 def test_stale_reservation_cannot_settle_after_takeover(store, client, byok, claims, monkeypatch, race):
     developer.process_conversation.side_effect = httpx.ReadTimeout('slow')
     original = conversations_db.claim_conversation_status
@@ -761,6 +769,9 @@ def test_stale_reservation_cannot_settle_after_takeover(store, client, byok, cla
     def takeover(*args, **kwargs):
         if race == 'metadata':
             row['external_data']['from_segments_own_key_attempt'] = False
+        elif race == 'shortened':
+            row['transcript_segments'][0]['text'] = 'hello'
+            row['updated_at'] += timedelta(seconds=1)
         elif race == 'job':
             row['finalization_job_id'] = 'new-job'
         else:
@@ -772,3 +783,169 @@ def test_stale_reservation_cannot_settle_after_takeover(store, client, byok, cla
     assert row['status'] == ConversationStatus.processing
     assert not row['external_data'].get('from_segments_transcript_only')
     developer.process_conversation.assert_called_once()
+
+
+@pytest.mark.parametrize('route', ['lost-create', 'key-removed', 'managed', 'poll'])
+@pytest.mark.parametrize('text', ['hello world and more', 'different words'])
+def test_no_upload_success_can_replace_newer_words(store, client, claims, monkeypatch, route, text):
+    store.byok_keys = {'openai': 'synthetic'}
+    developer.process_conversation.side_effect = _Provider(None)
+    assert client.post(PATH, json=_body()).status_code == 200
+    [row] = store.rows.values()
+    row['status'] = ConversationStatus.completed
+    if route == 'lost-create':
+        # The competing Mac committed between this request's lookup and its create.
+        monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(side_effect=[None, copy.deepcopy(row)]))
+    elif route == 'poll':
+        pending = copy.deepcopy(row)
+        pending.update(status=ConversationStatus.processing, transcript_segments=[{'text': text}])
+        monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(side_effect=[pending, copy.deepcopy(row)]))
+    else:
+        store.byok_keys = {}
+        if route == 'managed':
+            row['external_data'].pop('from_segments_own_key_attempt', None)
+    before = copy.deepcopy(row)
+    sent = _body()
+    sent['transcript_segments'][0]['text'] = text
+    assert client.post(PATH, json=sent).status_code == 503
+    developer.process_conversation.assert_called_once()
+    assert row == before and not store.jobs
+
+
+def test_a_later_connect_error_cannot_release_an_already_dispatched_request(store, client, byok, claims):
+    from utils.other.request_deadline import claim_upload_model_call
+
+    def lost(*args, **kwargs):
+        claim_upload_model_call()
+        raise httpx.ConnectError('a later dependency failed')
+
+    developer.process_conversation.side_effect = lost
+    assert [client.post(PATH, json=_body()).status_code for _ in range(3)] == [503, 200, 200]
+    developer.process_conversation.assert_called_once()
+
+
+@pytest.mark.parametrize('template', [False, True])
+@pytest.mark.parametrize('response', ['ok', 'reset', 'slow'])
+def test_single_upload_call_uses_the_chosen_format(store, client, claims, byok, monkeypatch, template, response):
+    from contextlib import nullcontext
+    from importlib import import_module
+    from utils.llm import clients, shaped_notes_transport
+
+    coordinator = import_module('utils.conversations.process_conversation')
+    transcript = (
+        'The engineering group reviewed the test plan for Friday and discussed the schedule for next week. '
+        'We agreed to move the demonstration to another date so the team can finish the final round of testing.'
+    )
+    app = SimpleNamespace(
+        id='test',
+        name='Template',
+        memory_prompt='Use custom format',
+        description='test',
+        enabled=True,
+        works_with_memories=lambda: True,
+    )
+    monkeypatch.setattr(coordinator.redis_db, 'get_user_preferred_app', lambda _: app.id if template else None)
+    monkeypatch.setattr(coordinator.notification_db, 'get_user_time_zone', lambda _: 'UTC')
+    monkeypatch.setattr(coordinator, 'track_usage', lambda *args: nullcontext())
+    monkeypatch.setenv('OMI_SHAPED_AGENT_MODE', 'on')
+    monkeypatch.setenv('CONVERSATION_RELEVANCE_JEV_PERCENT', '100')
+    for name, answer in {
+        'resolve_output_language': 'en',
+        'conversation_transcripts_for_llm': (transcript, transcript, {}),
+        'adjacent_conversation': None,
+        'occasion_retention': None,
+        'calendar_overlap_retains_conversation': False,
+        'before_notes': None,
+        'rich_notes_inputs': (None, None, False, [], 0),
+        'conversation_known_spellings': [],
+        '_fetch_dedup_candidates_for_query': [],
+        'record_app_usage': None,
+        'get_available_apps': [app],
+        'jev_discard_probability': None,
+        'should_discard_conversation': False,
+    }.items():
+        monkeypatch.setattr(coordinator, name, MagicMock(return_value=answer))
+    monkeypatch.setattr(clients, 'should_route_features_through_gateway', lambda: False)
+    if response == 'slow':
+        monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 1.5)
+    calls = []
+    cancelled = threading.Event()
+
+    class Interrupted(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"choices":[{"message":{"content":"started'
+            raise httpx.ReadError('response body interrupted')
+
+    async def provider(request):
+        calls.append(request.content)
+        assert request.headers['authorization'] == 'Bearer synthetic'
+        if response == 'reset':
+            return httpx.Response(200, headers={'content-type': 'application/json'}, stream=Interrupted())
+        if response == 'slow':
+            try:
+                await asyncio.sleep(5)
+            finally:
+                cancelled.set()
+        content = 'Selected format' if template else '{"title":"Test plan","overview":"Synthetic appointment."}'
+        return httpx.Response(
+            200,
+            json={
+                'id': 'msg',
+                'object': 'chat.completion',
+                'created': 10,
+                'model': 'gpt-4o',
+                'choices': [
+                    {'index': 0, 'message': {'role': 'assistant', 'content': content}, 'finish_reason': 'stop'}
+                ],
+            },
+        )
+
+    monkeypatch.setattr(
+        shaped_notes_transport,
+        'httpx',
+        SimpleNamespace(AsyncClient=lambda: httpx.AsyncClient(transport=httpx.MockTransport(provider))),
+    )
+
+    def process(uid, language, conversation, *, trigger, **kwargs):
+        conversation.structured, conversation.discarded = coordinator._get_structured(
+            uid, language, conversation, trigger=trigger
+        )
+        conversation.status = ConversationStatus.completed
+        coordinator.trigger_conversation_apps(uid, conversation)
+        return conversation
+
+    developer.process_conversation.side_effect = process
+    body = _body(transcript_segments=[{'text': transcript, 'start': 0.0, 'end': 40.0}])
+    first = client.post(PATH, json=body)
+    if response == 'ok':
+        assert first.status_code == 200
+        processed = developer.process_conversation.call_args.args[2]
+        if template:
+            assert [(x.app_id, x.content) for x in processed.apps_results] == [(app.id, 'Selected format')]
+            coordinator.record_app_usage.assert_called_once()
+        else:
+            assert processed.structured.overview
+    else:
+        assert first.status_code == 503
+        assert cancelled.is_set() == (response == 'slow')
+        assert [client.post(PATH, json=body).status_code for _ in range(6)] == [200] * 6
+        coordinator.record_app_usage.assert_not_called()
+    assert len(calls) == 1
+    assert (b'Use custom format' in calls[0]) == template
+    coordinator.should_discard_conversation.assert_not_called()
+
+
+@pytest.mark.parametrize('reason', ['shorter', 'declined'])
+def test_inline_upload_requires_all_words_and_an_accepted_write(store, client, byok, monkeypatch, reason):
+    def process(uid, language, conversation, **kwargs):
+        conversation.status = ConversationStatus.completed
+        if reason == 'shorter':
+            conversation.transcript_segments[0].text = 'hello'
+        return conversation
+
+    persist = MagicMock(return_value=False)
+    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', persist)
+    developer.process_conversation.side_effect = process
+    assert client.post(PATH, json=_body()).status_code == 503
+    assert persist.call_count == int(reason == 'declined')
+    developer.record_product_event.assert_not_called()

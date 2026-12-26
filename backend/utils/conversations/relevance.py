@@ -361,7 +361,7 @@ def decide_relevance(
         if verdict == 'discard':
             return discard_unless_calendar('rule', rule)
 
-    if model_discards is None:
+    if model_discards is None and jev_discard_probability is None:
         return keep('policy', 'model_withheld')
 
     jev_failed = False

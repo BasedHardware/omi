@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import threading
 import time
 from contextlib import contextmanager
 from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
@@ -163,17 +164,31 @@ def call_within_request_deadline(fn: Callable[..., T], *args: object, **kwargs: 
         raise RequestDeadlineExceeded('request budget spent while the call was in flight') from error
 
 
-_own_key_upload = contextvars.ContextVar('own_key_upload', default=False)
+# Context copies in the notes event loop and executors share one dispatch permit.
+_own_key_upload: contextvars.ContextVar[threading.Semaphore | None] = contextvars.ContextVar(
+    'own_key_upload', default=None
+)
 
 
 def own_key_upload_active() -> bool:
-    return _own_key_upload.get()
+    return _own_key_upload.get() is not None
+
+
+def take_unused_upload_attempt() -> bool:
+    permit = _own_key_upload.get()
+    return permit is not None and permit.acquire(blocking=False)
+
+
+def claim_upload_model_call() -> None:
+    require_request_budget()
+    if own_key_upload_active() and not take_unused_upload_attempt():
+        raise RequestDeadlineExceeded('upload model attempt already used')
 
 
 @contextmanager
 def own_key_upload_budget(wait_seconds: float):
     """Reserve time for settling the upload before the HTTP waiter gives up."""
-    marker = _own_key_upload.set(True)
+    marker = _own_key_upload.set(threading.Semaphore(1))
     deadline = set_request_deadline(wait_seconds - min(1.0, wait_seconds / 10))
     try:
         yield

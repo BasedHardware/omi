@@ -17,6 +17,7 @@ from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
 
 import logging
+import httpx
 import os
 import threading
 from datetime import datetime, timedelta, timezone
@@ -67,6 +68,7 @@ from utils.llm.gateway_error_contract import (
 )
 from utils.observability.fallback import record_fallback
 from utils.observability.transcription import record_sync_intake_outcome
+from utils.other.request_deadline import take_unused_upload_attempt
 from utils.other.storage import count_retained_raw_conversation_objects
 from utils.journey_metrics_contract import bounded_client_kind
 from utils.observability.journeys import record_client_journey_accepted, record_journey_accepted
@@ -577,23 +579,28 @@ def settle_own_key_upload_failure(
     prior_failures: int,
     started: bool = True,
     expected_metadata: dict | None = None,
+    expected_updated_at: datetime | None = None,
 ) -> bool:
     """Only the upload that owns this admission may stop or release it."""
     # No error object survives a lost settlement. A stale reserved attempt is
     # uncertain and must never be automatically dispatched again.
     failures = prior_failures + int(started)
-    stop = started and (
-        error is None
-        or is_own_key_timeout(error)
-        or is_byok_account_state_http_exception(error)
-        or failures >= OWN_KEY_AUTOMATIC_NOTES_TRIES
+    # An HTTP error or a dropped response can follow a billable request.
+    # A failed connection is the only automatic retry after entering processing.
+    retry_connect = (
+        isinstance(error, httpx.ConnectError)
+        and failures < OWN_KEY_AUTOMATIC_NOTES_TRIES
+        and take_unused_upload_attempt()
     )
+    stop = started and not retry_connect
     return conversations_db.claim_conversation_status(
         uid,
         conversation_id,
         ConversationStatus.processing,
         ConversationStatus.completed if stop else ConversationStatus.in_progress,
         prepare_terminal=title_transcript_only_upload if stop else None,
+        guard_upload=True,
+        **({'expected_updated_at': expected_updated_at} if expected_updated_at is not None else {}),
         expected_fields={
             'processing_admitted_at': admitted_at,
             **(
@@ -637,6 +644,7 @@ def finish_deferred_upload(uid: str, conversation_id: str, row: dict[str, Any], 
         ConversationStatus.completed,
         expected_updated_at=revision,
         prepare_terminal=title_transcript_only_upload if personal else None,
+        guard_upload=True,
         expected_fields={'deferred': True, 'deleted': False, 'is_locked': False, 'recording': False},
         extra_updates=updates,
     )

@@ -731,6 +731,11 @@ def test_retryable_cut_retains_claim_and_fast_retry_returns_completed(
         source=source, client_session_id=session, transcript_segments=[{**_segment(), 'text': 'retry payload'}]
     )
     retry = segment_api_client.post(path, headers=headers, json=replay.model_dump(mode='json'))
+    assert retry.status_code == 503
+    admit.assert_not_called()
+    retry = segment_api_client.post(
+        path, headers=headers, json=_request(source=source, client_session_id=session).model_dump(mode='json')
+    )
     assert retry.status_code == 200
     assert retry.json()['id'] == row['id']
     assert retry.json()['status'] == 'completed'
@@ -1144,6 +1149,8 @@ def test_product_creation_metric_through_http(monkeypatch, platform, client_kind
         MagicMock(
             return_value={
                 'id': response.json()['id'],
+                'external_data': {'from_segments_client_session_id': 'metric-session'},
+                'transcript_segments': payload['transcript_segments'],
                 'status': 'completed',
                 'discarded': False,
             }
