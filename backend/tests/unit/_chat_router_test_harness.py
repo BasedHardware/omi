@@ -66,6 +66,8 @@ _PROCESS_MODULES = (
     'utils.observability.firestore_request_reads',
     'utils.sync.upload_response_attribution',
     'utils.stt.parakeet_request_metrics',
+    'utils.stt.server_text',
+    'utils.stt.server_text_send',
 )
 
 
@@ -260,6 +262,9 @@ def wire_common_stubs(install) -> SimpleNamespace:
     cap_dispatch = _real_observability_module('stt_cap_dispatch', 'DispatchReason')
     sys.modules['utils.observability.stt_cap_dispatch'] = cap_dispatch
     observability.stt_cap_dispatch = cap_dispatch
+    # Keep both owner checks with their process-wide Prometheus counters across chat fixtures.
+    _real_module_once('utils.stt.server_text', BACKEND_DIR / 'utils' / 'stt' / 'server_text.py', 'READS')
+    _real_module_once('utils.stt.server_text_send', BACKEND_DIR / 'utils' / 'stt' / 'server_text_send.py', 'REFUSED')
     # utils.metrics also installs the logged exception-event counter (SCA-7910).
     exception_events = _real_observability_module('exception_events', 'EXCEPTION_EVENTS')
     sys.modules['utils.observability.exception_events'] = exception_events
