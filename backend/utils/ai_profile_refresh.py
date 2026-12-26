@@ -43,7 +43,6 @@ from database.ai_profile_current import (
     ProfileSourcesDeleted,
     current_profile,
     deleted_since,
-    sources_read_from,
     usable_profile,
 )
 from database.conversation_markers import ConversationMarkersUnavailable
@@ -249,10 +248,14 @@ def collect_sources(
 
 
 def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None) -> tuple[dict, bool]:
-    """Synthesize and write; returns (stored profile, written). Raises ``RefreshError`` without writing."""
+    """Synthesize and write; returns (stored profile, written). Raises ``RefreshError`` without writing.
+
+    To use the text it returns, pass it through ``usable_profile``.
+    """
     now = datetime.now(timezone.utc)
-    sources_read_at = sources_read_from(uid)
-    stored = users_db.get_ai_user_profile_fresh(uid) or {}
+    # Read before the sources, so its time also dates them.
+    stored, sources_read_at = users_db.get_ai_user_profile_and_time(uid)
+    stored = stored or {}
     try:
         previous = current_profile(uid, stored) or {}
     except ConversationMarkersUnavailable as error:
@@ -300,7 +303,7 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
         raise RefreshError('ai_profile_refresh_unavailable') from error
     if not written:
         logger.info('event=ai_profile_refresh outcome=superseded uid=%s', uid)
-        return usable_profile(uid, users_db.get_ai_user_profile_fresh(uid)) or {}, False
+        return users_db.get_ai_user_profile_fresh(uid) or {}, False
     logger.info(
         'event=ai_profile_refresh outcome=written uid=%s items=%d chars=%d sources=%s',
         uid,
@@ -308,7 +311,7 @@ def _generate(uid: str, *, effect_source: ConversationEffectSource | None = None
         len(synthesis.profile_text),
         ','.join(synthesis.data_sources_used),
     )
-    return usable_profile(uid, profile) or {}, True
+    return profile, True
 
 
 def _release_in_progress(uid: str) -> None:
@@ -327,7 +330,7 @@ def refresh_now(uid: str) -> dict:
     if not acquired:
         raise RefreshError('ai_profile_refresh_in_progress')
     try:
-        return _generate(uid)[0]
+        return usable_profile(uid, _generate(uid)[0]) or {}
     except ConversationEffectFenced as error:
         raise RefreshError('ai_profile_refresh_superseded') from error
     finally:
@@ -445,7 +448,7 @@ def schedule_refresh(
     try:
         if not uid or not automatic_refresh_enabled():
             return False
-        if not is_stale(profile if known else users_db.get_ai_user_profile(uid)):
+        if not is_stale(profile if known else users_db.ai_user_profile_for_schedule(uid)):
             return False
         if not _automatic_slots.acquire(blocking=False):
             return False  # Busy: the next trigger retries.

@@ -4,7 +4,7 @@ from typing import Any, Dict, Optional, cast
 from firebase_admin import auth
 
 from database._client import get_firestore_client
-from database.ai_profile_current import usable_profile
+from database.ai_profile_current import usable_profile, user_text
 from database.redis_db import cache_user_name
 import logging
 
@@ -73,8 +73,10 @@ def _get_firestore_user_full_name(uid: str, *, firestore_client: Any = None) -> 
                 return name
             ai_profile = data.get('ai_user_profile')
             if isinstance(ai_profile, dict):
-                profile = usable_profile(uid, cast(Dict[str, Any], ai_profile), client=client) or {}
-                return _profile_name(profile.get('profile_text'))
+                profile = cast(Dict[str, Any], ai_profile)
+                if not _profile_name(profile.get('profile_text')) and not _profile_name(user_text(profile)):
+                    return None  # No name in it, so whether it may be used does not matter.
+                return _profile_name((usable_profile(uid, profile, client=client) or {}).get('profile_text'))
     except Exception as e:
         logger.error(f"Firestore user name lookup failed: {e}")
     return None

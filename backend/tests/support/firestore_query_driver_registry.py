@@ -5081,6 +5081,7 @@ _profile_check = {
     'timeout': (1.0, 'RPC deadline only'),
     'budget': (None, 'counts reads only'),
 }
+_lately = {'lately': (False, 'may skip the query, never changes it')}
 _add(
     DriverEntry(
         'database.ai_profile_current.deleted_since',
@@ -5099,7 +5100,7 @@ _add(
                 {'profile_text': 'synthetic', 'source': 'backend', 'refreshed_at': T0.isoformat()},
             ]
         },
-        neutrals=_profile_check,
+        neutrals={**_profile_check, **_lately},
     )
 )
 _add(
@@ -5112,7 +5113,7 @@ _add(
                 {'profile_text': 'synthetic', 'source': 'backend', 'refreshed_at': T0.isoformat()},
             ]
         },
-        neutrals=_profile_check,
+        neutrals={**_profile_check, **_lately},
     )
 )
 

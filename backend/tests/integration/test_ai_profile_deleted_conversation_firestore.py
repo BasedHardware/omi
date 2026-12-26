@@ -165,7 +165,7 @@ def test_a_merge_keeps_the_profile(db, how):  # noqa: F811
 def test_the_database_decides_whether_a_deletion_came_before_the_sources(db):  # noqa: F811
     """Two servers' clocks can differ, so the time of the commit counts, not the stamp."""
     delete(db, 'before', at=datetime.now(timezone.utc) + timedelta(seconds=30))  # Its clock is ahead.
-    read_at = ai_profile_current.sources_read_from(UID)
+    read_at = users_db.get_ai_user_profile_and_time(UID)[1]
     stored = profile(written=datetime.now(timezone.utc), sources_read_at=read_at)
     store(db, stored)
     assert users_db.get_ai_user_profile(UID) == stored
@@ -175,7 +175,7 @@ def test_the_database_decides_whether_a_deletion_came_before_the_sources(db):  #
 
 @pytest.fixture
 def generate(db, monkeypatch):  # noqa: F811
-    """One refresh. ``during`` runs while the model does; the profile it wrote is returned."""
+    """One refresh. ``during`` runs while the model does; what ``refresh`` answers is returned."""
     seen = SimpleNamespace(sources=None, options=None)
     tasks = [{'description': SECRET, 'conversation_id': 'gone'}, {'description': 'Buy tape', 'conversation_id': 'kept'}]
     monkeypatch.setattr(
@@ -197,14 +197,14 @@ def generate(db, monkeypatch):  # noqa: F811
     service = SimpleNamespace(read=lambda *args, **kwargs: memories)
     monkeypatch.setattr(ai_profile_refresh, 'MemoryService', lambda **kwargs: service)
 
-    def run(during=lambda: None):
+    def run(during=lambda: None, refresh=ai_profile_refresh._generate):
         def synthesize(uid, sources, **options):
             seen.sources, seen.options = sources, options
             during()
             return ProfileSynthesis(profile_text='- Buys tape', data_sources_used=['tasks'], item_count=1)
 
         monkeypatch.setattr(ai_profile_refresh.profile_llm, 'synthesize_ai_user_profile', synthesize)
-        return ai_profile_refresh._generate(UID)
+        return refresh(UID)
 
     run.seen = seen
     return run
@@ -256,14 +256,15 @@ def test_a_previous_profile_feeds_the_next_one_only_while_it_is_used(db, generat
 
 
 @pytest.mark.parametrize('source', ['client', 'user_edit'])
-def test_a_refresh_that_came_second_returns_only_a_usable_profile(db, generate, source):  # noqa: F811
+def test_a_refresh_that_came_second_returns_only_a_usable_profile(db, generate, monkeypatch, source):  # noqa: F811
+    hold_locks(monkeypatch)
     delete(db, 'gone')
 
     def other_writer():
         store(db, profile(source))
 
-    answer = generate(other_writer)
-    assert answer == ((profile(source) if source == 'user_edit' else {}), False)
+    answer = generate(other_writer, ai_profile_refresh.refresh_now)
+    assert answer == (profile(source) if source == 'user_edit' else {})
 
 
 def test_saving_text_after_a_deletion_asks_for_a_new_profile(db, monkeypatch, no_shared_cache):  # noqa: F811
@@ -290,13 +291,17 @@ def test_a_refresh_an_older_server_began_before_the_deletion_is_not_used(db):  #
     assert ai_profile_refresh.is_stale(users_db.get_ai_user_profile(UID))
 
 
-def refresh_outcome(monkeypatch, **redis):
+def hold_locks(monkeypatch):
     for name, value in {
         'try_acquire_ai_profile_auto_cooldown': True,
         'try_acquire_ai_profile_refresh_lock': True,
         'release_ai_profile_refresh_lock': None,
     }.items():
         monkeypatch.setattr(ai_profile_refresh.redis_db, name, lambda *args, value=value, **kwargs: value)
+
+
+def refresh_outcome(monkeypatch):
+    hold_locks(monkeypatch)
     monkeypatch.setattr(ai_profile_refresh, 'generated_compute_allowed', lambda *args: True)
     return ai_profile_refresh.refresh_if_stale(UID)
 
@@ -341,7 +346,8 @@ def test_a_deletion_during_the_write_itself_goes_through_and_ends_the_profile(db
         took.append(time.monotonic() - started)
 
     monkeypatch.setattr(users_db, 'require_current', deleted_right_after)
-    generate()
+    hold_locks(monkeypatch)
+    assert generate(refresh=ai_profile_refresh.refresh_now) == {}
     assert len(took) == 1 and took[0] < 2, 'the deletion waited for the profile'
     assert user(db).get().to_dict()['ai_user_profile']['profile_text'] == '- Buys tape'
     assert users_db.get_ai_user_profile(UID) is None
@@ -426,6 +432,33 @@ def test_a_deletion_stored_with_an_old_time_counts_within_the_hour(db):  # noqa:
     ((key, (client, full, last, retired)),) = ai_profile_current._checked.items()
     ai_profile_current._checked[key] = (client, full - timedelta(hours=1), last, retired)
     assert ai_profile_current.current_profile(UID, same, client=db) is None
+
+
+def test_only_the_question_whether_a_new_profile_is_due_takes_an_earlier_check(
+    db, monkeypatch, no_shared_cache
+):  # noqa: F811
+    store(db, profile(written=datetime.now(timezone.utc)))
+    reads, check = [], ai_profile_current.deleted_since
+
+    def counted(*args, **kwargs):
+        reads.append(args)
+        return check(*args, **kwargs)
+
+    monkeypatch.setattr(ai_profile_current, 'deleted_since', counted)
+    assert users_db.ai_user_profile_for_schedule(UID) and len(reads) == 1
+    assert users_db.ai_user_profile_for_schedule(UID) and len(reads) == 1
+    delete(db, 'gone')
+    assert users_db.ai_user_profile_for_schedule(UID) and len(reads) == 1
+    assert users_db.get_ai_user_profile(UID) is None and len(reads) == 2  # A reader looks now.
+    assert users_db.ai_user_profile_for_schedule(UID) is None and len(reads) == 2
+
+    ai_profile_current._checked.clear()
+    store(db, profile(written=datetime.now(timezone.utc) + timedelta(seconds=30)))
+    assert users_db.ai_user_profile_for_schedule(UID)
+    ((key, (client, full, last, retired)),) = ai_profile_current._checked.items()
+    ai_profile_current._checked[key] = (client, full, last - ai_profile_current.CHECKED_LATELY, retired)
+    delete(db, 'later', at=datetime.now(timezone.utc) + timedelta(minutes=1))
+    assert users_db.ai_user_profile_for_schedule(UID) is None  # Minutes later it looks again.
 
 
 def test_a_check_reads_each_deletion_record_once(db):  # noqa: F811

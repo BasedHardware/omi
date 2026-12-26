@@ -70,7 +70,6 @@ def nothing_deleted(monkeypatch):
         monkeypatch.setattr(module, 'deleted_since', lambda uid, since: False)
         monkeypatch.setattr(module, 'usable_profile', lambda uid, profile: profile)
         monkeypatch.setattr(module, 'current_profile', lambda uid, profile: profile)
-        monkeypatch.setattr(module, 'sources_read_from', lambda uid: NOW.isoformat())
     monkeypatch.setattr(refresh, 'undeleted_records', lambda uid, rows, client: rows)
     monkeypatch.setattr(refresh.users_db, 'require_current', lambda uid, profile, client: None)
     users_db = refresh.users_db
@@ -90,6 +89,7 @@ def wired(monkeypatch):
 
     monkeypatch.setattr(refresh.users_db, 'get_ai_user_profile', store.get)
     monkeypatch.setattr(refresh.users_db, 'get_ai_user_profile_fresh', store.get)
+    monkeypatch.setattr(refresh.users_db, 'get_ai_user_profile_and_time', lambda uid: (store.get(uid), NOW.isoformat()))
     monkeypatch.setattr(refresh.users_db, 'write_ai_user_profile_if_unchanged', store.write_if_unchanged)
     monkeypatch.setattr(refresh.redis_db, 'try_acquire_ai_profile_refresh_lock', lock.acquire)
     monkeypatch.setattr(refresh.redis_db, 'release_ai_profile_refresh_lock', lock.release)

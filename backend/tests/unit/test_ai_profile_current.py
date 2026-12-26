@@ -195,7 +195,9 @@ def test_many_deletions_make_one_new_profile(wired, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(refresh, 'datetime', Clock)
     monkeypatch.setattr(refresh, 'deleted_since', lambda uid, since: current.deleted_since(uid, since, client=records))
-    monkeypatch.setattr(refresh, 'sources_read_from', lambda uid: clock[0].isoformat())
+    monkeypatch.setattr(
+        refresh.users_db, 'get_ai_user_profile_and_time', lambda uid: (store.profile, clock[0].isoformat())
+    )
     monkeypatch.setattr(current, 'datetime', Clock)
     for name in ('usable_profile', 'current_profile'):
         check = REAL[name]

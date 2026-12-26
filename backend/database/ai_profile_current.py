@@ -8,7 +8,7 @@ from typing import Any, Optional
 from cachetools import LRUCache
 from google.cloud.firestore_v1 import FieldFilter
 
-from database._client import get_data_plane_firestore_client
+from database._client import db as shared_client, get_data_plane_firestore_client, get_firestore_client
 from database.conversation_effect_fence import ConversationEffectFenced
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
@@ -45,6 +45,8 @@ EXPLORATION_TAKES = timedelta(hours=1)
 # After this long it reads them all again, in case one was stored with an old stamp.
 CHECKED_FOR = timedelta(hours=1)
 _checked: LRUCache = LRUCache(maxsize=20_000)
+# Enough for deciding whether to ask for a new profile. Every use of the text itself checks now.
+CHECKED_LATELY = timedelta(minutes=5)
 _checked_lock = Lock()
 
 
@@ -58,14 +60,6 @@ def _time(value: Any) -> Optional[datetime]:
     except ValueError:
         return None
     return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
-
-
-def sources_read_from(uid: str, *, client: Any = None) -> Optional[str]:
-    """The database's clock, read before a profile's sources: a deletion that commits later was not seen."""
-    client = client if client is not None else get_data_plane_firestore_client()
-    snapshot = client.collection('users').document(uid).get(field_paths=['ai_user_profile.refreshed_at'])
-    at = getattr(snapshot, 'read_time', None)
-    return at.isoformat() if isinstance(at, datetime) else None
 
 
 def deleted_since(
@@ -111,9 +105,13 @@ def _window(profile: dict) -> tuple[Optional[datetime], Optional[datetime]]:
     return written and written - CLOCK_MARGIN, None
 
 
-def _outdated(uid: str, profile: dict, *, client: Any, timeout: Optional[float], budget: Any) -> bool:
+def _outdated(
+    uid: str, profile: dict, *, client: Any, timeout: Optional[float], budget: Any, lately: bool = False
+) -> bool:
     """``deleted_since`` for this text. What an earlier check here has read is not read again."""
     client = client if client is not None else get_data_plane_firestore_client()
+    if client is shared_client:  # The same one under two names.
+        client = get_firestore_client()
     since, committed = _window(profile)
     key, started = (id(client), uid, since, committed), datetime.now(timezone.utc)
     with _checked_lock:
@@ -122,6 +120,8 @@ def _outdated(uid: str, profile: dict, *, client: Any, timeout: Optional[float],
         full, last = started, None
     elif retired:
         return True  # A deletion is final.
+    elif lately and last and started - last <= CHECKED_LATELY:
+        return False
     newer = max(filter(None, (since, last and last - STAMP_MARGIN)), default=None)
     retired = deleted_since(uid, newer, committed=committed, client=client, timeout=timeout, budget=budget)
     with _checked_lock:
@@ -142,6 +142,7 @@ def current_profile(
     client: Any = None,
     timeout: Optional[float] = CHECK_SECONDS,
     budget: Any = None,
+    lately: bool = False,
 ) -> Optional[dict]:
     """The profile to use, or ``None`` when it may hold a conversation that is deleted now. Raises if unreadable.
 
@@ -149,12 +150,13 @@ def current_profile(
     hold, so that record alone retires the profile. The deletion itself does no extra work.
     The person's own edit is their text and stays, and it comes back when a text made from it
     is retired. Only this server knows when it read a profile's sources: a text from an app
-    lasts until the first deletion.
+    lasts until the first deletion. ``lately`` accepts a check of the last minutes: only for
+    deciding whether a new profile is due, never for using this one.
     """
     if not profile or not profile.get('profile_text') or profile.get('source') == SOURCE_USER_EDIT:
         return profile
     try:
-        outdated = _outdated(uid, profile, client=client, timeout=timeout, budget=budget)
+        outdated = _outdated(uid, profile, client=client, timeout=timeout, budget=budget, lately=lately)
     except ListReadBudgetExhausted:
         raise
     except Exception as error:

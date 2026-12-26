@@ -3561,6 +3561,12 @@ def get_ai_user_profile(uid: str) -> Optional[dict]:
     )
 
 
+def ai_user_profile_for_schedule(uid: str) -> Optional[dict]:
+    """``get_ai_user_profile`` to see whether a new one is due. Its text is not for use: the check can be minutes old."""
+    stored = get_or_fetch(_USER_AI_PROFILE_CACHE, uid, lambda: _get_ai_user_profile_from_firestore(uid))
+    return usable_profile(uid, stored, client=db, lately=True)
+
+
 def get_checked_ai_user_profile(uid: str) -> Optional[dict]:
     """``get_ai_user_profile`` for a decision to replace it: an unreadable check raises, it is not an absent profile."""
     stored = get_or_fetch(_USER_AI_PROFILE_CACHE, uid, lambda: _get_ai_user_profile_from_firestore(uid))
@@ -3570,6 +3576,13 @@ def get_checked_ai_user_profile(uid: str) -> Optional[dict]:
 def get_ai_user_profile_fresh(uid: str) -> Optional[dict]:
     """Uncached stored value for read-modify-write. To use its text, pass it through ``usable_profile``."""
     return _get_ai_user_profile_from_firestore(uid)
+
+
+def get_ai_user_profile_and_time(uid: str) -> tuple[Optional[dict], Optional[str]]:
+    """The stored value, and the database's clock at that read: a deletion that commits later was not seen."""
+    doc = db.collection('users').document(uid).get(['ai_user_profile'])
+    at = getattr(doc, 'read_time', None)
+    return (doc.to_dict() or {}).get('ai_user_profile'), at.isoformat() if isinstance(at, datetime) else None
 
 
 def update_ai_user_profile(
