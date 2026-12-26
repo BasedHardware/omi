@@ -207,6 +207,32 @@ async def test_an_old_card_shown_during_an_audio_repair_is_never_announced(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('new_words', [True, False])
+async def test_a_card_without_notes_that_is_shown_during_a_repair_is_judged_after_it(
+    strict, monkeypatch, new_words  # noqa: F811
+):
+    """Nothing can go out before its notes. The repair may bring today's words, and then it is a new conversation."""
+    monkeypatch.setattr(store, 'outline_attempt', lambda *args, **kwargs: True)  # three passes read the same words
+    repair = {'generation': 1, 'applied_generation': 0}
+    put(strict, synced('old', T0, 1000, READY, record_audio_partial=repair))
+    await run(strict, monkeypatch, READY + timedelta(minutes=5))
+    hidden = finished(strict, 'old')
+    strict.rows[path(hidden['id'])].update(HIDDEN)
+    strict.rows[path('old')].update(v3_pending=True, v3_pending_since=READY)
+    await run(strict, monkeypatch, NOW)
+    shown = finished(strict, 'old')
+    assert shown['home_hidden'] is False and shown['tile_state'] == 'transcribing'
+    assert not shown.get('v3_notes_written') and not shown.get('v3_quiet_repair')
+    at = NOW + timedelta(minutes=5) if new_words else READY + timedelta(hours=1)
+    whole = synced('old', T0, 1000, at, record_audio_partial={**repair, 'applied_generation': 1, 'applied_at': at})
+    put(strict, {**whole, 'claims': strict.rows[path('old')]['claims']})
+    await run(strict, monkeypatch, NOW + timedelta(minutes=10))
+    card = finished(strict, 'old')
+    assert card['id'] == hidden['id'] and card['v3_process_pending'] is True
+    assert card.get('v3_quiet_repair') is (None if new_words else True)
+
+
+@pytest.mark.asyncio
 async def test_a_short_card_that_stays_hidden_beside_a_full_one_is_not_marked(strict, monkeypatch):  # noqa: F811
     """Every pass lists it and then hides it again: it was not shown, and new words may still make it a conversation."""
     monkeypatch.setenv('CONVERSATIONS_V3_HOME_LIST_SHORT', 'on')

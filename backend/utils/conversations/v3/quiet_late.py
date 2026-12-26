@@ -54,6 +54,17 @@ def first_owed(row, prior):
     return _announced(row) and not _announced(prior)
 
 
+def decides(row, prior, first_finish, waiting):
+    """Whether this pass decides if the card is announced: it finishes the card, or first owes it an announcement.
+
+    While an audio repair is pending only a card with notes can go out. One without them waits: the repair may bring
+    new words, and the pass after it decides.
+    """
+    if waiting and not (prior or {}).get('v3_notes_written'):
+        return False
+    return first_finish and not waiting or first_owed(row, prior)
+
+
 def mark(row, prior, recordings, now):
     """Mark a card this pass finishes, or first owes an announcement, when its text has been ready for over a day."""
     if row.get('backfilled') or ((prior or {}).get('v3_notes_written') and not first_owed(row, prior)):
