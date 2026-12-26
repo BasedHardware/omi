@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,11 +22,20 @@ import (
 
 func retryRecording(t *testing.T) *recordFixture {
 	t.Helper()
+	return retryPartFixture(t, true)
+}
+
+func retryPartFixture(t *testing.T, finish bool) *recordFixture {
+	t.Helper()
 	f := openRecordFixture(t, nil)
 	f.store.SecondTranscriber = true
 	f.edit("recording", map[string]any{"recording": true, "record_audio_closed": true, "private_cloud_sync_enabled": true, "record_upload_revision": 1, "record_sealed_at": f.finish.SealedAt, "v3_manual_end_requested": true, "finalization_job_id": f.finish.JobID, "finalization_revision": 1,
 		"v3_native_manual_stop": map[string]any{"job_id": f.finish.JobID, "revision": 1, "finished_at": time.Unix(recordCapture+6, 0).UTC()}})
-	if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
+	wire := sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges}
+	if finish {
+		wire.Finish = &f.finish
+	}
+	if code := f.admit(wire); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	return f
@@ -63,7 +73,7 @@ func TestNativeEmptyRetry(t *testing.T) {
 		{name: "speech then zeros", prior: []float64{4, 0}, want: "positive"},
 		{name: "unknown silence after retry", prior: []float64{0}, want: "unknown"},
 		{name: "new copy", prior: []float64{4}, replace: true, want: "unknown"},
-		{name: "deferred speech", prior: []float64{4}, deferGPU: true, want: "first"},
+		{name: "deferred speech", prior: []float64{4}, deferGPU: true, want: "positive"},
 		{name: "speech without words", current: true, want: "first"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,7 +88,7 @@ func TestNativeEmptyRetry(t *testing.T) {
 						}
 						return err
 					}
-					state, err := f.store.FailMeasuredGPU(ctx, a, k, token, 3, false, seconds > 0)
+					state, err := f.store.FailMeasuredGPU(ctx, a, k, token, 3, false, &seconds)
 					if state != session.Pending {
 						t.Fatal(state, err)
 					}
@@ -127,7 +137,7 @@ func TestNativeEmptyRetryDoesNotBlockNextFinish(t *testing.T) {
 	ctx := t.Context()
 	f := retryRecording(t)
 	retryGPU(t, f, func(a queue.Admitting, k session.IdempotencyKey, token string) error {
-		_, err := f.store.FailMeasuredGPU(ctx, a, k, token, 3, false, true)
+		_, err := f.store.FailMeasuredGPU(ctx, a, k, token, 3, false, new(4.0))
 		return err
 	})
 	retryGPU(t, f, func(a queue.Admitting, k session.IdempotencyKey, token string) error {
@@ -234,6 +244,140 @@ func TestNativeEmptyRetryFirstMeasurement(t *testing.T) {
 			if f.state().dirty != (seconds < 2) {
 				t.Fatalf("wrong publication decision for %g seconds", seconds)
 			}
+			publishRetryParts(t, f)
+			if ended := f.recording()["v3_manual_end"] == true; ended != (seconds < 2) {
+				t.Fatal("wrong first Finish")
+			}
 		})
+	}
+}
+
+func publishRetryParts(t *testing.T, f *recordFixture) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := f.pool.Exec(ctx, "UPDATE sessions SET last_result_at=now()-interval '2 minutes',dirty_since=now()-interval '2 minutes' WHERE dirty_since IS NOT NULL"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := f.runtime.publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.runtime.promote(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestNativeEmptyRetryKeepsSiblingsTogether(t *testing.T) {
+	for _, mode := range []string{"retry", "deferred", "terminal", "first", "words first"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			f := retryPartFixture(t, mode != "words first")
+			f.edit("recording", map[string]any{"finished_at": time.Unix(recordCapture+15, 0).UTC(), "v3_native_manual_stop": map[string]any{"job_id": f.finish.JobID, "revision": 1, "finished_at": time.Unix(recordCapture+15, 0).UTC()}})
+			words := func() {
+				retryGPU(t, f, func(a queue.Admitting, k session.IdempotencyKey, token string) error {
+					raw := []byte(`{"audio_seconds":6,"speech_seconds":2,"words":[{"word":"More words.","timestamp":[1,3]}],"diarization":{"turns":[{"start":1,"end":3,"speaker":"SPEAKER_02"}]}}`)
+					_, err := f.store.Settle(ctx, a, k, token, session.Result{Paid: true, Payload: raw, SpeechSeconds: 2})
+					return err
+				})
+			}
+			empty := func() { settleEmptyPart(t, f, mode) }
+			first, second := empty, words
+			if mode == "words first" {
+				first, second = words, empty
+			}
+			first()
+			sid := f.sid
+			publishRetryParts(t, f)
+			later := recordAdmission(f.audio, sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish})
+			later.Chunks[0].Capture = recordCapture + 9
+			if code := f.post(f.uid, later); code != http.StatusOK {
+				t.Fatal(code)
+			}
+			second()
+			if f.sid != sid {
+				t.Fatal("publication split a recording")
+			}
+			publishRetryParts(t, f)
+			r := f.recording()
+			if r["v3_manual_end"] == true || r["record_transcription_empty"] != nil || f.state().finished {
+				t.Fatal("ended without the held part")
+			}
+			if !strings.Contains(strings.Join(f.transcript(), " "), "More words.") {
+				t.Fatal("lost other part")
+			}
+		})
+	}
+}
+
+func settleEmptyPart(t *testing.T, f *recordFixture, mode string) {
+	t.Helper()
+	ctx := t.Context()
+	fail := func(seconds float64) {
+		retryGPU(t, f, func(a queue.Admitting, k session.IdempotencyKey, token string) error {
+			return f.runtime.gpu.fail(ctx, a, k, token, false, &seconds, &batch.SettlementReceipt{})
+		})
+	}
+	switch mode {
+	case "terminal":
+		fail(4)
+		fail(0)
+		fail(0)
+		var count int
+		err := f.pool.QueryRow(ctx, `SELECT count(*) FROM session_chunks WHERE attempts=3 AND state='complete' AND result IS NULL AND result_revision IS NULL
+ AND metadata->'gpu_two_seconds_generation'=to_jsonb(object_generation)
+ AND metadata->'gpu_terminal_empty_generation'=to_jsonb(object_generation)`).Scan(&count)
+		if err != nil || count != 1 {
+			t.Fatal("terminal evidence", count, err)
+		}
+		return
+	case "deferred":
+		deferEmptyPart(t, f)
+	case "first":
+	default:
+		fail(4)
+	}
+	retryGPU(t, f, func(a queue.Admitting, k session.IdempotencyKey, token string) error {
+		_, evidence, err := f.store.SettleWithRetry(ctx, a, k, token, session.Result{Paid: true, GPUHeard: mode == "first"})
+		if mode == "deferred" && evidence != "unknown" {
+			t.Fatalf("deferred evidence %q", evidence)
+		}
+		return err
+	})
+}
+
+func deferEmptyPart(t *testing.T, f *recordFixture) {
+	t.Helper()
+	var id batchIdentityWire
+	retryGPU(t, f, func(_ queue.Admitting, k session.IdempotencyKey, token string) error {
+		job, err := batch.NewJob(batch.Job{Kind: batch.KindComputeFresh, OwnerID: f.uid, Epoch: 1, SegmentID: string(k)})
+		if err != nil {
+			return err
+		}
+		id = batchIdentityWire{f.uid, 1, string(k), job.Key, token}
+		return nil
+	})
+	endpoint := batchComputeEndpoint{compute: &f.runtime.gpu, caller: func(context.Context, string) int { return http.StatusOK }}
+	body := computeJSON(t, batchDeferWire{batchHeartbeatWire: batchHeartbeatWire{batchWireVersion{1}, id}, RetryAfter: 30, Refused: true})
+	got := computeRequest(t, endpoint.routes(), "defer", body, "token")
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"changed":true`) {
+		t.Fatalf("defer %d %s", got.Code, got.Body)
+	}
+}
+
+func TestNativeEmptyRetryOldTerminalReport(t *testing.T) {
+	f := retryRecording(t)
+	settleEmptyPart(t, f, "terminal")
+	// Helm 60 left a completed part with no result revision and no marker.
+	ctx := t.Context()
+	if _, err := f.pool.Exec(ctx, `UPDATE sessions SET revision=0,flushed=0;
+ UPDATE session_chunks SET metadata=metadata-'gpu_terminal_empty_generation'-'gpu_two_seconds_generation'-'gpu_heard_generation'`); err != nil {
+		t.Fatal(err)
+	}
+	publishRetryParts(t, f)
+	var kept bool
+	err := f.pool.QueryRow(ctx, `SELECT empty_at IS NULL AND revision=flushed AND revision>0 AND dirty_since IS NULL FROM sessions`).Scan(&kept)
+	if err != nil || !kept || f.recording()["v3_manual_end"] == true {
+		t.Fatal("lost previous worker's unresolved part", err)
 	}
 }

@@ -188,7 +188,7 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 	if done, err := s.handover(ctx, a, key, token, quarantine, speech, receipt); done || err != nil {
 		return err
 	}
-	state, err := s.store.FailMeasuredGPU(ctx, a, key, token, s.attemptCap(), quarantine, speech != nil && *speech > 0)
+	state, err := s.store.FailMeasuredGPU(ctx, a, key, token, s.attemptCap(), quarantine, speech)
 	if err != nil {
 		return err
 	}

@@ -108,24 +108,28 @@ func (s *Store) SettleWithRetry(ctx context.Context, a queue.Admitting, key sess
 	uid := a.Tenant()
 	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := lockEmptyRecording(ctx, tx, uid, key, token, result); err != nil {
+			return err
+		}
 		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio, &retry)
 		changed = updated
 		return err
 	})
-	if changed && err == nil && charged != "" {
+	if err != nil || !changed {
+		return false, "", err
+	}
+	if charged != "" {
 		s.releaseSettled(ctx, a, charged)
 	}
-	if changed && err == nil {
-		s.afterSettle(route, result, audio)
-	}
+	s.afterSettle(route, result, audio)
 	// A transcript is not terminal until its revision has been published.
-	if changed && err == nil && len(handles) > 0 && (result.Failed || result.Payload == nil) && s.ReceiptCandidates != nil {
+	if len(handles) > 0 && (result.Failed || result.Payload == nil) && s.ReceiptCandidates != nil {
 		s.ReceiptCandidates(ctx, uid, handles)
 	}
-	if changed && err == nil && !result.Failed && s.ObserveCompleted != nil {
+	if !result.Failed && s.ObserveCompleted != nil {
 		s.ObserveCompleted("complete", 1)
 	}
-	return changed && err == nil, retry, err
+	return true, retry, nil
 }
 
 // A closed grant can also be an expired attempt. A transcript is durable
@@ -153,7 +157,8 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
         ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),((c.kind='native_record' OR c.result IS NOT NULL) AND NOT ` + withheldGPU + `),
         CASE WHEN c.state='complete' AND ` + withheldGPU + ` THEN
-          CASE WHEN c.attempts<=1 THEN 'first' WHEN ` + heardOnCopy + ` THEN 'positive' ELSE 'unknown' END
+          CASE WHEN ` + heardOnCopy + ` THEN 'positive'
+               WHEN c.attempts>1 OR ` + deferredOnCopy + ` THEN 'unknown' ELSE 'first' END
         ELSE '' END`
 
 // settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
@@ -168,17 +173,15 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	var period string
 	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, result.GPUHeard).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, retry)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var same bool
-		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
-			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
-			  AND `+matchingSettlement+`)`, uid, key, token, state, result.Payload != nil).Scan(&same)
-		if readErr == nil && !same {
-			return false, session.ErrLease
-		}
-		return false, readErr
+		return false, verifySettlement(ctx, tx, uid, key, token, state, result.Payload != nil)
 	}
 	if err != nil {
 		return false, err
+	}
+	if *retry != "" {
+		if err = keepRecording(ctx, tx, uid, sid); err != nil {
+			return false, err
+		}
 	}
 	// A BYOK chunk keeps its own speech_seconds and paid mark as cost evidence,
 	// but owner_usage meters platform funding only. A chunk is metered once, when
@@ -340,4 +343,15 @@ func meterOwner(ctx context.Context, tx pgx.Tx, uid string, result session.Resul
 		ON CONFLICT(uid) DO UPDATE SET speech_seconds=owner_usage.speech_seconds+excluded.speech_seconds,
 		paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid, result.SpeechSeconds, calls)
 	return err
+}
+
+func verifySettlement(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, state session.State, hasText bool) error {
+	var same bool
+	readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
+			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
+			  AND `+matchingSettlement+`)`, uid, key, token, state, hasText).Scan(&same)
+	if readErr == nil && !same {
+		return session.ErrLease
+	}
+	return readErr
 }
