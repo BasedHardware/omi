@@ -7,6 +7,8 @@ check and the real idle socket; only storage and the provider's transport are re
 """
 
 import asyncio
+import json
+from collections import OrderedDict
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -16,6 +18,7 @@ from fastapi import WebSocketException
 
 from config import reliability_experiments
 from routers import transcribe
+from routers.listen import receiver as receiver_module
 from routers.listen import watched_stream as module
 from routers.listen.receiver import ListenReceiver
 from tests.unit.test_listen_preview_batch_custody import receiving
@@ -299,3 +302,84 @@ async def test_a_frame_that_waited_for_its_conversation_is_not_archived_once_the
     await asyncio.wait_for(session.receiver.receive_data(), timeout=2)
     assert state.current_conversation_id == 'synthetic-successor'
     assert session.archived == []
+
+
+@pytest.mark.parametrize('timeline', [True, False])
+@pytest.mark.parametrize('waits_for', ['archive', 'recogniser'])
+async def test_a_frame_that_waited_is_not_passed_on_once_the_account_is_refused(monkeypatch, timeline, waits_for):
+    session = Session(monkeypatch)
+    relay = Relay(session)
+    refused = session.host.request.owner_access_refused = asyncio.Event()
+    session.receiver.capture_timeline_v2 = session.receiver.capture_timeline_spans = False
+    session.host.state.audio_ring_buffer = None
+    if not timeline:
+        session.receiver.capture_timeline = None
+
+    async def wait(*_, **__):
+        refused.set()
+
+    if waits_for == 'archive':
+        session.host.use_custom_stt = True  # The phone transcribes: no recogniser is asked in between.
+        session.receiver.raw_archive.append = wait
+    else:
+        monkeypatch.setattr(session.receiver, '_flush_stt_buffer', wait)
+    session.messages.put_nowait({'bytes': FIRST})
+    session.messages.put_nowait({'type': 'websocket.disconnect', 'code': 4005})
+    await asyncio.wait_for(session.receiver.receive_data(), timeout=2)
+    assert refused.is_set()
+    assert await relay.pcm() == b''
+
+
+@pytest.mark.parametrize('refuse', [True, False])
+async def test_a_two_channel_frame_that_waited_is_not_mixed_once_the_account_is_refused(monkeypatch, refuse):
+    session = Session(monkeypatch)
+    relay = Relay(session)
+    receiver, host = session.receiver, session.host
+    refused = host.request.owner_access_refused = asyncio.Event()
+    host.is_multi_channel = host.use_custom_stt = True
+    receiver.channel_id_to_index = {1: 0, 2: 1}
+    receiver.channel_mix_buffers = [bytearray(), bytearray()]
+    receiver.multi_opus_decoders = [None, None]
+    host.state.last_audio_received_time = 0.0
+
+    async def wait(*_, **__):
+        if refuse:
+            refused.set()
+
+    await receiver._handle_multi_channel_audio(b'\x01' + FIRST)
+    assert await relay.pcm() == b''  # One channel alone is not mixed yet.
+    receiver.raw_archive.append = wait
+    await receiver._handle_multi_channel_audio(b'\x02' + SECOND)
+    assert bool(await relay.pcm()) is not refuse
+
+
+@pytest.mark.parametrize('refused_when', ['behind the reopen', 'while the phone is told', None])
+async def test_no_photo_is_described_once_the_account_is_refused(monkeypatch, refused_when):
+    session = Session(monkeypatch)
+    refused = session.host.request.owner_access_refused = asyncio.Event()
+    session.host.transcripts = SimpleNamespace(photo_buffer=[])
+    limits = {'image_chunk_cleanup_interval': 60, 'image_chunk_ttl': 60, 'max_image_chunks': 2}
+    session.host.limits = SimpleNamespace(**vars(session.host.limits), **limits)
+    session.receiver.last_image_chunk_cleanup = 0.0
+    session.receiver.image_chunks = OrderedDict()
+    told, describe = asyncio.Event(), AsyncMock(return_value='synthetic')
+    monkeypatch.setattr(receiver_module, 'describe_image', describe)
+
+    async def tell(_event):
+        told.set()
+        if refused_when == 'while the phone is told':
+            refused.set()
+
+    session.host.asend_event = tell
+    await session.reopen()
+    photo = {'type': 'image_chunk', 'id': 'synthetic', 'index': 0, 'total': 1, 'data': 'c3ludGhldGlj'}
+    session.messages.put_nowait({'text': json.dumps(photo)})
+    session.messages.put_nowait({'type': 'websocket.disconnect', 'code': 1000})
+    if refused_when == 'behind the reopen':
+        refused.set()
+    session.watched.reported_at -= module.STALE_REPORT_SECONDS + 1  # The recording goes on and reads the photo.
+    await asyncio.wait_for(session.receive, timeout=2)
+    await asyncio.sleep(0.01)
+    assert told.is_set() is (refused_when != 'behind the reopen')
+    assert describe.await_count == len(session.host.transcripts.photo_buffer) == (0 if refused_when else 1)
+    await session.finish()
