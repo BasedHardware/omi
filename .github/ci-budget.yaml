@@ -283,7 +283,7 @@
     "backend-hermetic-e2e.yml/hermetic-e2e": {
       "budget_p50_minutes": 3,
       "display_name": "Hermetic Backend E2E",
-      "expected_merge_group_runs_per_day": 60,
+      "expected_merge_group_runs_per_day": 862,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 53,
@@ -292,7 +292,7 @@
       "matrix_size": 1,
       "needs": "scope",
       "owner": "CI maintainers",
-      "rationale": "2026-12-25 SCA-9202: skipped on same-repository train/* pull requests, whose members each passed it. 73 of 493 pull-request runs on 2026-12-24 were trains (15%), so 61 daily PR runs become 52, plus the nightly. Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. 2026-12-26 SCA-9202: merge groups run this workflow again, for Hermetic Backend E2E only, because #30680 broke main after its own pull-request run went stale. Forecast on this file's 60-group/day basis, all backend-scoped (862 of 897 groups on 2026-12-25/26 were), at the same 3-minute p50 on ubuntu-latest. That 24 hours built 901 groups, 15 times the basis, as every other merge-group row did.",
+      "rationale": "2026-12-25 SCA-9202: skipped on same-repository train/* pull requests, whose members each passed it. 73 of 493 pull-request runs on 2026-12-24 were trains (15%), so 61 daily PR runs become 52, plus the nightly. Post-#19593 PR estimate: fork tier + narrowed PR paths applied to the 2026-09-26 internal share; re-seed from the weekly audit after 2026-10-05 P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 17.55 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (62.00/212.00) across 60 main merges/day. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. 2026-12-26 SCA-9202: merge groups run this workflow again, for Hermetic Backend E2E only, because #30680 broke main after its own pull-request run went stale. Forecast at the measured rate, not the 60-group/day basis of older rows: 862 of the 897 groups that got a runner on 2026-12-25/26 were backend-scoped, at the same 3-minute p50 on ubuntu-latest.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -323,7 +323,7 @@
     "backend-hermetic-e2e.yml/merge-gate": {
       "budget_p50_minutes": 1,
       "display_name": "Backend Hermetic Merge Gate",
-      "expected_merge_group_runs_per_day": 60,
+      "expected_merge_group_runs_per_day": 901,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 139,
@@ -337,7 +337,7 @@
         "sync-cloud-tasks-stack-gauntlet"
       ],
       "owner": "CI maintainers",
-      "rationale": "Defers draft PR runs until ready_for_review and fails closed on cancelled merge_group siblings. Keep the required gate active after merge-group cancellation. 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): runs only where the path-filtered workflow starts: 65% of PRs (replay of 732 main merges since 2026-12-15). 2026-12-26 SCA-9202: merge groups run this workflow again, for Hermetic Backend E2E only, because #30680 broke main after its own pull-request run went stale. Forecast on this file's 60-group/day basis, one ubuntu-slim job per group; the merge-group-only needs are deleted.",
+      "rationale": "Defers draft PR runs until ready_for_review and fails closed on cancelled merge_group siblings. Keep the required gate active after merge-group cancellation. 2026-12-10 CI queue: moved to ubuntu-slim (kill switch OMI_CI_SLIM_DISABLED) because ubuntu-latest jobs queued a median 21 minutes while ubuntu-slim jobs started in 0.9; same Linux forecast. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): runs only where the path-filtered workflow starts: 65% of PRs (replay of 732 main merges since 2026-12-15). 2026-12-26 SCA-9202: merge groups run this workflow again, for Hermetic Backend E2E only, because #30680 broke main after its own pull-request run went stale. Forecast at the measured 901 groups on 2026-12-25/26, one ubuntu-slim job per group; the merge-group-only needs are deleted.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -396,7 +396,7 @@
     "backend-hermetic-e2e.yml/scope": {
       "budget_p50_minutes": 1,
       "display_name": "Detect Hermetic Backend Scope",
-      "expected_merge_group_runs_per_day": 60,
+      "expected_merge_group_runs_per_day": 901,
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
       "expected_runs_per_day": 139,
@@ -405,7 +405,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 48s on 7 executions). Linux forecast unchanged. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): native pull_request paths and a draft skip; 65% of PRs match (replay of 732 main merges since 2026-12-15), so 138 PR runs/day plus the nightly call. 2026-12-26 SCA-9202: merge groups run this workflow again, for Hermetic Backend E2E only, because #30680 broke main after its own pull-request run went stale. Forecast on this file's 60-group/day basis, one ubuntu-slim job per group.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 48s on 7 executions). Linux forecast unchanged. 2026-12-16 merge-queue runner relief (David-approved .github change): the merge_group trigger is removed because no ruleset or branch protection requires a check from this workflow; queue runs held runners the required Backend unit shards waited on (shard runner wait p50 11.8 min, p90 30.5 min). Merge-group-only jobs stay inert and return with the trigger. SCA-9202 (2026-12-22, David-approved runner cut, ANX event:ev-5b264e7bbecd9e4afce6): native pull_request paths and a draft skip; 65% of PRs match (replay of 732 main merges since 2026-12-15), so 138 PR runs/day plus the nightly call. 2026-12-26 SCA-9202: merge groups run this workflow again, for Hermetic Backend E2E only, because #30680 broke main after its own pull-request run went stale. Forecast at the measured 901 groups on 2026-12-25/26, one ubuntu-slim job per group.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
