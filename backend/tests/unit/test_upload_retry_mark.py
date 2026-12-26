@@ -227,6 +227,7 @@ GO_REFUSALS = [
     _go('go_byok'),
     _go('go_missing_target'),
     _go('go_pin_changed'),
+    _go('go_v3_closed'),
     _go('python_intake_refused'),
     _go('repaired_clock_batch_declined'),
 ]

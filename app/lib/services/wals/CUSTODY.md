@@ -774,21 +774,24 @@ references across refreshes; incomplete reference checks retain the audio and
 are reported. Empty receipt directories do not trigger an index-reference scan.
 
 A listed deleted account can be restored: on this phone, on another one or by support. So a listed
-account that is signed in again keeps its recordings at launch (`readErasableAccountUids`), and the
-server's deletion status settles it (`settleDeletedAccount`, whenever `AuthenticationProvider` reads
-the status: at launch, or later when the launch got no answer, at sign-in and after a restore):
+account that signs in again keeps its recordings at launch (`readErasableAccountUids`), also after a
+sign-out (`returnedAccountUids`), and the server's deletion status settles it (`settleDeletedAccount`,
+whenever `AuthenticationProvider` reads the status: at launch, or later when the launch got no answer, at
+sign-in and after a restore):
 
 | Server's answer | What the phone does |
 |---|---|
 | Active: no deletion, or a cancelled one | Takes the account off the list and ends the in-memory fences |
 | The deletion stands | Erases the account's audio, as at launch for an account that is not signed in |
-| `billing_failed`: the account works, and its deletion may still finish | Nothing. The list stays, and the recordings too while the account is signed in |
+| `billing_failed`: the account works, and its deletion may still finish | The recordings and the list stay. An erase that failed earlier is not finished any more |
 | No answer, an older server, or a value the app does not know | Nothing. The recordings and the list stay |
 
-A deletion this phone began and did not finish is still finished at the next launch
-(`unfinishedAccountDeletionUid`), whatever the server answers until it says active. An answer the app only
-assumed offline is kept until the status is read again. A listed account that signs out, or whose session ends,
-before an active answer is erased at the next launch. Guard:
+An erase that this phone began and did not finish is finished at the next launch
+(`unfinishedAccountDeletionUid`): after a deletion on this phone, and after the server said that the deletion
+stands. It ends when the server says that the account works (active or `billing_failed`). An answer the app only
+assumed offline is kept until the status is read again. A listed account that came back and signs out, or whose
+session ends, before a clear answer keeps its recordings until it signs in again and the server answers, or until
+it is deleted on this phone again. Guard:
 `test/services/wals/restored_account_recordings_test.dart`.
 
 Unreadable, invalid, changed or unresolved index, journal, preference or consent

@@ -225,7 +225,11 @@ func (s *Store) Prompts(ctx context.Context, c apix.Call, excerpt bool) (api.Pro
 		if e != nil {
 			return e
 		}
-		candidates = recent(rows, since)
+		gone, e := removed(tx, uid, root, rows)
+		if e != nil {
+			return e
+		}
+		candidates = recent(rows, gone, since)
 		return nil
 	})
 	if err != nil || out.Status != "ok" {
@@ -269,13 +273,13 @@ func markerKey(r api.Speaker) string {
 	return key
 }
 
-func recent(rows []docstore.ScanRow, since time.Time) []api.Conversation {
+func recent(rows []docstore.ScanRow, gone map[string]bool, since time.Time) []api.Conversation {
 	var candidates []api.Conversation
 
 	for _, doc := range rows {
 		v := doc.Fields
 		v["id"] = path.Base(doc.Path)
-		if v["deleted"] != true && v["is_locked"] != true && v["discarded"] != true && !started(v).Before(since) {
+		if !gone[str(v["id"])] && v["deleted"] != true && v["is_locked"] != true && v["discarded"] != true && !started(v).Before(since) {
 			candidates = append(candidates, v)
 		}
 	}

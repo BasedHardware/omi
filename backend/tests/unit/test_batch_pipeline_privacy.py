@@ -258,7 +258,9 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     user_ref = MagicMock()
     user_ref.get.return_value.exists = False
     user_ref.collections.return_value = []
-    client.collection.side_effect = lambda name: {'plugins_data': plugins, 'users': users}[name]
+    drafts = MagicMock()
+    collections = {'plugins_data': plugins, 'users': users, 'marketplace_drafts': drafts}
+    client.collection.side_effect = collections.__getitem__
     users.document.return_value = user_ref
 
     app_ref = MagicMock()
@@ -272,10 +274,11 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     delete_generic_cache = MagicMock()
     delete_app_cache = MagicMock()
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
-    monkeypatch.setattr(
-        'database.user_data_deletion._creator_owned_apps',
-        lambda uid, _client: [('creator-app', {'id': 'creator-app'})] if uid == 'creator' else [],
-    )
+    app = MagicMock(id='creator-app', reference=app_ref)
+    app.to_dict.return_value = {}
+    plugins.where.return_value.stream.return_value = [app]
+    orphan = MagicMock()
+    drafts.where.return_value.stream.return_value = [orphan]
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr('database.user_data_deletion.read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
     monkeypatch.setattr(
@@ -293,7 +296,10 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
 
     assert purge_user_subtree('creator', client, recursive)['status'] == 'ok'
 
-    plugins.document.assert_called_once_with('creator-app')
+    drafts.document.assert_called_once_with('creator-app')
+    drafts.document.return_value.delete.assert_called_once_with()
+    assert drafts.where.call_args.kwargs['filter'].value == 'creator'
+    orphan.reference.delete.assert_called_once_with()
     assert [call.args[0] for call in recursive.call_args_list] == [api_keys, reviews]
     assert all(call.kwargs == {'client': client} for call in recursive.call_args_list)
     app_ref.delete.assert_called_once_with()
@@ -301,6 +307,10 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     delete_generic_cache.assert_called_once()
     # Every instance drops its catalog copy, and only after the creator's apps are gone.
     assert invalidated_after_app_delete == [True]
+    drafts.document.return_value.delete.side_effect = RuntimeError('retry draft')
+    with pytest.raises(RuntimeError, match='retry draft'):
+        purge_user_subtree('creator', client, recursive)
+    app_ref.delete.assert_called_once_with()
 
 
 def test_from_segments_ttl_policy_is_separately_reviewable_and_defaults_do_not_expand_batch_scope():

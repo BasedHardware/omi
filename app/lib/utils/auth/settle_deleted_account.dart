@@ -29,15 +29,19 @@ Future<void> whileFinishingDeletion(String uid, Future<void> Function() finish) 
 }
 
 /// An active account was restored, here or elsewhere: nothing erases or refuses its recordings any more. A deletion
-/// that stands is finished, as it is at launch for an account that is not signed in. [AccountStanding.unknown]
-/// changes nothing.
+/// that stands is finished, as it is at launch for an account that is not signed in.
+/// [AccountStanding.billingFailed] erases nothing and keeps the account listed. [AccountStanding.unknown] changes
+/// nothing.
 Future<void> settleDeletedAccount(String uid, AccountStanding standing,
     {@visibleForTesting LocalWalSync? phone}) async {
   if (standing == AccountStanding.unknown || uid == finishingDeletionUid) return;
   LocalWalSync audio() => phone ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
   try {
     final listed = (await readDeletedAccountUids()).contains(uid);
-    if (standing == AccountStanding.active) {
+    if (standing == AccountStanding.billingFailed) {
+      // The account works again: an erase that failed earlier must not take what it records from now on.
+      if (listed) await endUnfinishedDeletion(uid);
+    } else if (standing == AccountStanding.active) {
       try {
         if (listed) await endUnfinishedDeletion(uid);
         audio().accountRestored(uid);
@@ -48,6 +52,7 @@ Future<void> settleDeletedAccount(String uid, AccountStanding standing,
         if (listed) await forgetDeletedAccountUid(uid);
       }
     } else if (listed) {
+      await beginErase(uid); // First, so the next launch erases what a step that failed left behind.
       await audio().purgeAccountWals(uid);
       await eraseLegacyPendantRecordings(uid);
       await endUnfinishedDeletion(uid);

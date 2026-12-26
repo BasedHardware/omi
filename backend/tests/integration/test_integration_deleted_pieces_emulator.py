@@ -79,7 +79,9 @@ def app(user, monkeypatch):
     external = dict(actions=[{'action': 'read_conversations'}])
     monkeypatch.setattr(integration, 'verify_api_key', lambda app_id, key: True)
     monkeypatch.setattr(
-        integration.apps_db, 'get_app_by_id_db', lambda _: dict(id='app', external_integration=external)
+        integration.apps_utils,
+        'get_app_by_id_db',
+        lambda _: dict(id='app', approved=True, private=False, external_integration=external),
     )
     monkeypatch.setattr(integration.redis_db, 'get_enabled_apps', lambda uid: ['app'])
     found = dict(items=[dict(id=f'card{n:02}') for n in range(CARDS)], current_page=1, total_pages=1, per_page=CARDS)

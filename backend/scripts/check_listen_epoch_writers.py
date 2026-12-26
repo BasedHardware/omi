@@ -101,17 +101,9 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
     ),
-    'backend/database/apps.py::apply_versioned_app_review': _writer(
-        NOT_LIVE,
-        'The guarded update targets a plugins_data app document. Its status is the Marketplace review state.',
-    ),
     'backend/database/apps.py::change_app_approval_status': _writer(
         NOT_LIVE,
         "Updates the `apps` collection doc (apps.py:337-339). 'status' is the app approval state",
-    ),
-    'backend/database/apps.py::complete_mcp_oauth_authorization': _writer(
-        NOT_LIVE,
-        'The transaction updates only app_ref in the apps collection. _oauth_completion_status sets app review status.',
     ),
     'backend/database/batch_pipeline_intake.py::admit': _writer(
         NOT_LIVE,

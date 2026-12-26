@@ -27,3 +27,15 @@ never equals an integer revision here, where Python's `True == 1` would.
 | A requested Finish is promoted, withdrawn or left alone by the recording, its redirect and its live window. | `TestRequestedFinishPromotesWholeRecordProjection`, `TestRequestedFinishSilentWindow` |
 | The transcript receipt names the current finalization, one closed seal, one supported lane and a valid priority. | `TestTranscriptIdentityNamesTheCurrentFinalization`, `TestMatchesSealRequiresOneClosedUpload`, `TestLane`, `TestTranscriptTargetFencesIdentityAndRecord`, `TestSettleTranscript` |
 | Document identities match Python's hashes. | `TestRecordAndOwnerIdentityMatchPython` |
+
+## Finish a sealed recording after every result lands
+
+For recordings admitted to the existing Go native lane, an empty answer now publishes too. It never removes live words already shown: unlike Python's empty result, it comes from one provider. Such a recording finishes as one with speech. The final publication can commit a manual Finish in the same write. A failed, withheld or unfinished sibling cannot prove completion. A silent window request also checks the live window in that transaction.
+
+The existing v3 builder consumes the pending mark and can show “No speech detected”. Intake rules and rollout settings stay unchanged. See `TestSealedRecordingPublishesFinish`, `TestFinishRequiresEverySibling` and `TestFinishMatchesPython` in backend-go.
+
+## Refresh notes when recording words arrive late
+
+Native recordings now use the upload quiet period and request limit when newly published words arrive after a summary request. Python handles the quiet rebuild, including edited tasks and the v3 recording wake. The v3 builder still applies its own rewrite thresholds. Empty results and replays request nothing. A recording without any words settles its request without notes, so it doesn't hold up a handover to Python.
+
+No rollout settings change. See `TestLateRecordingWordsReopenNotes` and `TestLateRecordingUsesQuietPythonRebuild` in backend-go.
