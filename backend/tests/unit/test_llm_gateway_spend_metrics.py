@@ -17,8 +17,6 @@ def registry(monkeypatch):
         'ACCOUNTED_ATTEMPTS_TOTAL',
         'ACCOUNTED_TOKENS_TOTAL',
         'ESTIMATED_COST_MICRO_USD_TOTAL',
-        'SPOKEN_DATE_ATTEMPTS',
-        'SPOKEN_DATE_COST',
         'MARGIN_ATTEMPTS_TOTAL',
         'MARGIN_COST_MICRO_USD_TOTAL',
     ):
@@ -73,20 +71,6 @@ def samples(registry, name):
 
 def tokens(registry):
     return {s.labels['token_type']: s.value for s in samples(registry, 'llm_gateway_accounted_tokens_total')}
-
-
-def test_spoken_dates_count_only_their_own_written_omi_attempts(registry):
-    value = replace(event(), lane_id='omi:auto:conv-action-items', feature='spoken_task_dates')
-    metrics.observe_accounting_event(value, delivery='written')
-    metrics.observe_accounting_event(value, delivery='duplicate')
-    metrics.observe_accounting_event(replace(value, feature='conv_action_items'), delivery='written')
-    metrics.observe_accounting_event(replace(value, payer='byok'), delivery='written')
-    unknown = replace(value, cost_status=a.CostStatus.UNPRICED, estimated_cost_micro_usd=None)
-    metrics.observe_accounting_event(unknown, delivery='written')
-    attempts = samples(registry, 'llm_gateway_spoken_task_dates_attempts_total')
-    assert {s.labels['pricing']: s.value for s in attempts} == {'priced': 1, 'unpriced': 1}
-    [cost] = samples(registry, 'llm_gateway_spoken_task_dates_cost_micro_usd_total')
-    assert cost.value == value.estimated_cost_micro_usd and cost.value > 0
 
 
 def test_written_receipt_counts_full_usage_even_below_cache_minimum(registry):
