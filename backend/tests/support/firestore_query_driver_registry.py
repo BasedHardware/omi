@@ -218,6 +218,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
+    'database.merged_sources.claim': '33a8a2307d2977e1e89482c56fa27801a9ae276dd0eb1fb0ecdf3b00bc4386a0',
     'database.conversations_v3.record_blocked': '6b2b866396550223961f9d200e4a6381dc35816bc95115c43887ba431a2f0c26',
     'database.conversations_v3.commit_projection': '49d9ee75d4cfa5db4018b686ffb6f9facdeb3c151aa6b5e6397d40f5fc03bd8b',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
@@ -4690,7 +4691,7 @@ _add(
         'database.merged_sources.claim',
         reason='AST doc-get false positive: point reads and writes by id. Its queries are in listed_by_a_living and '
         '_open_merge, which have their own drivers.',
-        body_digest='33a8a2307d2977e1e89482c56fa27801a9ae276dd0eb1fb0ecdf3b00bc4386a0',
+        body_digest=BODY_DIGEST['database.merged_sources.claim'],
     )
 )
 
