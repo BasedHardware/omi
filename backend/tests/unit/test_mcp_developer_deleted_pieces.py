@@ -461,7 +461,8 @@ def test_a_deletion_between_two_pages_of_lines_starts_over(store, monkeypatch, f
 
 
 @pytest.mark.parametrize('deleted', [False, True])
-def test_a_page_of_untrusted_times_reads_the_account_once(store, monkeypatch, deleted):
+@pytest.mark.parametrize('untrusted', ['card', 'recording'])
+def test_a_page_of_untrusted_times_reads_the_account_once(store, monkeypatch, untrusted, deleted):
     reads, get = [], store.get
     monkeypatch.setattr(store, 'get', lambda *args, **kwargs: reads.append(1) or get(*args, **kwargs))
     monkeypatch.setattr('database.sync_capture_clock.account_created_at', lambda uid: 1.0)
@@ -469,18 +470,12 @@ def test_a_page_of_untrusted_times_reads_the_account_once(store, monkeypatch, de
         store.tombstones.add('past')
     times = dict(started_at=AT, finished_at=_at(10), capture_time_trust='untrusted', v3_derived=True)
     rows = [dict(times, id=f'c{i}') for i in range(20)]
-    assert len(media_disclosure.visible_cards(UID, rows, owner=True)) == 20 and len(reads) == 1
-
-
-def test_a_page_of_untrusted_recordings_reads_the_account_once(store, monkeypatch):
-    reads = []
-    monkeypatch.setattr(
-        media_disclosure.pairing, 'resolve_pairing_anchor', lambda *args, **kwargs: reads.append(1) or AT
-    )
-    rows = []
-    for cid in (f'c{i}' for i in range(20)):
-        _source(store, f'{cid}-source', [_claim(cid)], capture_time_trust='untrusted', v3_derived=True)
-        rows.append(dict(_add(store, cid, sources=[f'{cid}-source']), transcript_segments=SPEECH))
+    if untrusted == 'recording':
+        for row in rows:
+            _source(store, f'{row["id"]}-source', [_claim(row['id'])], capture_time_trust='untrusted', v3_derived=True)
+        rows = [
+            dict(_add(store, row['id'], sources=[f'{row["id"]}-source']), transcript_segments=SPEECH) for row in rows
+        ]
     assert media_disclosure.visible_cards(UID, rows, owner=True) == rows and len(reads) == 1
 
 
@@ -503,19 +498,30 @@ def test_card_with_no_words_left_is_absent(store, read, name):
     assert 'card' not in result.cards and 'withdrawn' not in result.text
 
 
+@pytest.fixture
+def lose_lines(monkeypatch):
+    """From this call on, a conversation read by its id comes without its lines. Only the MCP reader says so."""
+
+    def lose():
+        for reader in ('get_mcp_conversations_by_id', 'get_conversations_by_id'):
+            by_id = getattr(handlers.conversations_db, reader)
+
+            def unavailable(*args, by_id=by_id, mark=reader.startswith('get_mcp'), **kwargs):
+                rows = [dict(row) for row in by_id(*args, **kwargs)]
+                for row in rows:
+                    if row.pop('transcript_segments', None) is not None and mark:
+                        row['_mcp_transcript_unavailable'] = True
+                return rows
+
+            monkeypatch.setattr(handlers.conversations_db, reader, unavailable)
+
+    return lose
+
+
 @pytest.mark.parametrize('name', ['tool_cards', 'mcp_cards', 'dev_cards', 'tool_one', 'mcp_one'])
-def test_cut_card_whose_lines_cannot_be_read_keeps_no_notes(store, read, monkeypatch, name):
+def test_cut_card_whose_lines_cannot_be_read_keeps_no_notes(store, read, lose_lines, name):
     _cut(store, starred=True)['structured'] = WHOLE
-    by_id = handlers.conversations_db.get_mcp_conversations_by_id
-
-    def unavailable(*args, **kwargs):
-        rows = by_id(*args, **kwargs)
-        for row in rows:
-            if row.pop('transcript_segments', None) is not None:
-                row['_mcp_transcript_unavailable'] = True
-        return rows
-
-    monkeypatch.setattr(handlers.conversations_db, 'get_mcp_conversations_by_id', unavailable)
+    lose_lines()
     result = read(name)
     assert 'withdrawn' not in result.text
     if name in CARDS:
@@ -526,19 +532,13 @@ def test_cut_card_whose_lines_cannot_be_read_keeps_no_notes(store, read, monkeyp
 
 @pytest.mark.parametrize('name', BY_TITLE)
 @pytest.mark.parametrize('reach', [5, 0], ids=['past the card', 'into the card'])
-def test_a_search_does_not_drop_a_card_whose_lines_cannot_be_read(store, read, monkeypatch, name, reach):
+def test_a_search_does_not_drop_a_card_whose_lines_cannot_be_read(store, read, lose_lines, name, reach):
     """Only its lines tell whether the deletion reached it."""
     store.tombstones.add('past')
     _source(store, 'source', [_claim('card', 0, 4)], deleted_spans=[_claim('past', reach, reach + 1)])
     _add(store, 'card', sources=['source'])['finished_at'] = _at(4)
-    assert ('card' in read(name).text) == bool(reach)
-    for reader in ('get_mcp_conversations_by_id', 'get_conversations_by_id'):
-        by_id = getattr(handlers.conversations_db, reader)
-
-        def unavailable(*args, by_id=by_id, **kwargs):
-            return [{k: v for k, v in row.items() if k != 'transcript_segments'} for row in by_id(*args, **kwargs)]
-
-        monkeypatch.setattr(handlers.conversations_db, reader, unavailable)
+    assert ('card' in read(name).cards) == bool(reach)
+    lose_lines()
     assert read(name).status == 503
 
 
