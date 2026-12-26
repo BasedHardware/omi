@@ -119,7 +119,10 @@ def lane(monkeypatch):
     monkeypatch.setattr(
         payment.stripe.Subscription,
         'retrieve',
-        lambda *args: stripe.Subscription.construct_from(state.stripe_obj, 'fixture'),
+        lambda *args, **kwargs: stripe.Subscription.construct_from(
+            state.stripe_obj if state.stripe_obj is not None else (state.event or {}).get('data', {}).get('object'),
+            'fixture',
+        ),
     )
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', effect('stripe_metadata'))
     monkeypatch.setattr(
@@ -537,22 +540,20 @@ def _spy_fallbacks(monkeypatch):
 
 @pytest.mark.parametrize('mismatch', [{'customer': 'cus-other'}, {'id': 'sub-other'}], ids=['customer', 'id'])
 def test_live_object_of_another_owner_is_never_projected(lane, monkeypatch, caplog, mismatch):
-    """Defence in depth: the live object is fetched by the verified event's subscription id, but if it
-    names a different customer or subscription it must not be written under the event's user. The
-    event is applied as delivered, one retrieve, no projection, and the skip is visible to ops."""
+    """Defence in depth: the live object is fetched by the verified event's subscription id, and if it
+    names a different customer or subscription neither the live object nor the mismatched event is
+    written under the event's user."""
     caplog.set_level('INFO')
     seen = _capture_applied_snapshots(monkeypatch, lane)
     reads = _count_retrieves(monkeypatch, lane)
-    fallbacks = _spy_fallbacks(monkeypatch)
     # Differs from the event in price too, so only the owner check keeps it from being projected.
     lane.stripe_obj = _paid_snapshot(PlanType.unlimited_v2, 'live', **mismatch)
     lane.event = _delivery(_paid_snapshot(PlanType.plus), created=NOW - 50)
-    assert run(lane) == {'status': 'success'}
+    assert run(lane) == {'status': 'success', 'message': 'Late subscription event ignored.'}
     assert reads == ['sub-current']
-    assert [obj['metadata']['source'] for obj in seen] == ['event']
-    assert lane.current.plan == PlanType.plus
+    assert seen == []
+    assert lane.current is None
     assert 'Projecting live state' not in caplog.text
-    assert [f['from_mode'] for f in fallbacks] == ['late_subscription_event_guard']
 
 
 def test_live_object_without_a_customer_is_still_projected(lane, monkeypatch):
@@ -2341,7 +2342,8 @@ def test_code_year_with_a_second_discount_keeps_its_year(lane, two_discounts, mo
     run(lane)
     assert lane.current.plan == PlanType.unlimited_v2
     assert lane.current.current_period_end == CODE_YEAR_END
-    assert two_discounts.reads == [['discounts']]
+    # One expanded read for with_discounts, then one live verification read for the canceled paid-through snapshot.
+    assert two_discounts.reads == [['discounts'], ['discounts']]
 
 
 def test_late_event_of_a_code_year_with_a_second_discount_still_keeps_its_year(lane, two_discounts):

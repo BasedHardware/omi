@@ -2589,21 +2589,21 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             dunning_grace = dunning_grace and new_subscription is not None and is_paid_plan(new_subscription.plan)
             stale_guard = late_subscription_event.guard_enabled()
             if new_subscription and stale_guard and is_paid_plan(new_subscription.plan):
-                live_subscription = await run_blocking(
-                    stripe_executor, late_subscription_event.resolve_stale_paid_snapshot, subscription_obj
-                )
-                if live_subscription is not None:
-                    if live_subscription.get('status') not in late_subscription_event.LIVE_PAID_STATUSES:
-                        logger.info(
-                            f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
-                            "Stripe no longer reports the subscription as active."
-                        )
-                        return {"status": "success", "message": "Late subscription event ignored."}
-                    logger.info(
-                        f"Projecting live state for late {event['type']} (sub {subscription_obj.get('id')}) "
-                        f"for user {uid}: a newer paid snapshot already landed."
+                try:
+                    action, live_sub, live_kept = await run_blocking(
+                        stripe_executor, late_subscription_event.reconcile_webhook_snapshot, subscription_obj, now
                     )
-                    subscription_obj = live_subscription
+                except late_subscription_event.CanceledVerificationUnavailable as error:
+                    raise HTTPException(503, f"Canceled subscription verification: {type(error).__name__}") from None
+                if action == 'ignore':
+                    logger.info(f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}.")
+                    return {"status": "success", "message": "Late subscription event ignored."}
+                if live_sub is not None:
+                    logger.info(
+                        f"Projecting live state for {event['type']} (sub {subscription_obj.get('id')}) for user {uid}."
+                    )
+                    subscription_obj = graced = live_sub
+                    kept_until = live_kept
                     new_subscription = _build_subscription_from_stripe_object(
                         subscription_obj, grant_cancel_grace=True, now=now, kept_until=kept_until
                     )
