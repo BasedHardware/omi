@@ -82,10 +82,12 @@ class PendantJournalStore {
       _db.execute('PRAGMA foreign_keys=ON');
       _db.execute('PRAGMA max_page_count=$maxPages');
       if (_db.select('PRAGMA user_version').single['user_version'] != 2) _create();
-      // The offline recording that holds frames after [release], so that it proves them to the pendant instead.
+      // The offline recording that holds frames after [release], so that it proves them to the pendant instead. The
+      // pendant may ask long after, so a row names its position itself and only [erase] removes it.
       _db.execute('''CREATE TABLE IF NOT EXISTS adopted(
-          source INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE, first_frame INTEGER NOT NULL,
-          end_frame INTEGER NOT NULL, file TEXT NOT NULL, PRIMARY KEY(source,first_frame)) WITHOUT ROWID''');
+          owner TEXT NOT NULL, capture_root TEXT NOT NULL, clock_epoch INTEGER NOT NULL, first_frame INTEGER NOT NULL,
+          end_frame INTEGER NOT NULL, file TEXT NOT NULL,
+          PRIMARY KEY(owner,capture_root,clock_epoch,first_frame)) WITHOUT ROWID''');
       // A new process cannot continue a dead producer's clock.
       _db.execute('UPDATE sources SET closed=$_ended WHERE closed=$_open');
     } catch (_) {
@@ -176,11 +178,10 @@ class PendantJournalStore {
         _sql('''DELETE FROM frames WHERE (source,frame) IN
           (SELECT source,frame FROM frames WHERE stored=1 AND state<>$_cut ORDER BY source,frame LIMIT $_evictFrames)''')
             .execute();
-        final count = _db.updatedRows;
-        // A newer recording without frames still says which offline recordings hold them.
-        _sql('''DELETE FROM sources WHERE closed<>$_open AND id<(SELECT min(source) FROM frames)
-            AND NOT EXISTS(SELECT 1 FROM frames WHERE source=sources.id)''').execute();
-        return count;
+        final frames = _db.updatedRows;
+        _sql('DELETE FROM sources WHERE closed<>$_open AND NOT EXISTS(SELECT 1 FROM frames WHERE source=sources.id)')
+            .execute();
+        return frames + _db.updatedRows;
       });
       if (evicted == 0) return false;
       _forget();
@@ -241,9 +242,8 @@ class PendantJournalStore {
           row['frame'] as int: row['packet'] as Uint8List
       },
       adopted: [
-        for (final row in _sql('''SELECT a.* FROM sources s JOIN adopted a ON a.source=s.id
-            WHERE s.owner=? AND s.capture_root=? AND s.clock_epoch=? AND a.end_frame>? AND a.first_frame<?''')
-            .select(range))
+        for (final row in _sql('''SELECT first_frame,end_frame,file FROM adopted
+            WHERE owner=? AND capture_root=? AND clock_epoch=? AND end_frame>? AND first_frame<?''').select(range))
           (first: row['first_frame'], end: row['end_frame'], file: row['file'])
       ],
     );
@@ -549,11 +549,13 @@ class PendantJournalStore {
 
   /// The offline queue holds [run] durably in [file] now, so this copy goes.
   void release(JournalRun run, String file) {
-    final end = run.first + run.packets.length;
+    final end = run.first + run.packets.length, source = run.source;
     _transaction(() {
-      _sql('INSERT OR REPLACE INTO adopted(source,first_frame,end_frame,file) VALUES(?,?,?,?)')
-          .execute([run.sourceId, run.first, end, file]);
       _sql('DELETE FROM frames WHERE source=? AND frame>=? AND frame<?').execute([run.sourceId, run.first, end]);
+      // The owner erased the recording in the meantime.
+      if (_db.updatedRows == 0) return;
+      _sql('''INSERT OR REPLACE INTO adopted(owner,capture_root,clock_epoch,first_frame,end_frame,file)
+          VALUES(?,?,?,?,?,?)''').execute([source.owner, source.captureRoot, source.clockEpoch, run.first, end, file]);
     });
     _forget();
   }
@@ -581,6 +583,7 @@ class PendantJournalStore {
     _transaction(() {
       if (accountDeleted) _sql('INSERT OR IGNORE INTO erased(owner) VALUES(?)').execute([owner]);
       _sql('DELETE FROM sources WHERE owner=?').execute([owner]);
+      _sql('DELETE FROM adopted WHERE owner=?').execute([owner]);
     });
     _forget();
   }

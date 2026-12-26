@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/pendant_journal/store.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_frame_encoder.dart';
@@ -396,6 +397,31 @@ void main() {
             expect(offers, 0);
             expect(await journal.hasReplayWork('owner-a'), isFalse);
           });
+    });
+
+    test('audio that was handed over is still proven to the pendant once the journal made room for newer audio',
+        () async {
+      host.repairs = false;
+      await sending((_, __) => (503, null), 200, () async {
+        final proof = journal.evidence('owner-a', journalRoot, 0, 50, 200);
+        journal.disconnect(controller, keepSending: true);
+        await settleRounds();
+        final path = '${dir.path}/omi-pendant-v1.sqlite';
+        final newer = PendantJournalStore.open(path);
+        newer.append(newer.start(journalSource(recording: 'newer', epoch: 1)), 0, 0, journalPacket(0), live: true);
+        newer.dispose();
+        final full = PendantJournalStore.open(path, maxPages: 1);
+        expect(full.makeRoom(), isFalse, reason: 'all that may go is gone, and it is still full');
+        expect(full.unsettled('owner-a'), hasLength(1));
+        full.dispose();
+
+        expect(journal.evidence('owner-a', journalRoot, 0, 0, 1), isNull, reason: 'the receipted frames went');
+        final name = PendantJournal.evidenceName(journalRoot, 0, 50);
+        Future<List<List<int>>?> packets(String file) async =>
+            framesReceived([File('${dir.path}/$file').readAsBytesSync()]);
+        expect(proof, isNotNull);
+        expect(await journal.evidenceNamed('owner-a', name, 200, packets), proof);
+      });
     });
 
     test('a gap that was already cut stops being offered when repair is turned off, and is not lost', () async {
