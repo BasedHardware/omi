@@ -219,7 +219,7 @@ def accept_deletion(
         _write_recordings(transaction, client, blocked)
         if owed is None:
             return
-        arm(transaction, client, uid, conversation_id, row)
+        arm(transaction, client, uid, conversation_id, row, owner_deleted=True)
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
         if owed.exists:
             # The acceptance owes a full cascade. An earlier response-time audio purge cannot settle it.
@@ -446,7 +446,11 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
 
 
 @cache_writer('tombstone_negative_cache')
-def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+def record_deletion(
+    uid: str, conversation_id: str, *, expected_exists: bool = False, kept_by_merge: bool = False
+) -> None:
+    """Tombstone the row and owe its erasures. ``kept_by_merge`` is a merge that removes a source, not its owner."""
+    from config.go_batch import workerd_url
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
@@ -489,7 +493,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             if not tombstone.exists:
                 transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
             # A retried delete preserves the original tombstone and re-arms both passes.
-            arm(transaction, db, uid, conversation_id, row)
+            arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
             for reference, fields in obligations:
                 transaction.set(reference, fields, merge=True)
             if owes_audio:
@@ -499,16 +503,16 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
         uncut = _commit_delete(db, body, path='delete')
     else:
         tombstone_payload = _tombstone_payload(conversation_id, row)
-        if row.get(GO_SESSION_BINDING):
+        if row.get(GO_SESSION_BINDING) or not kept_by_merge and workerd_url():
             try:
                 batch = db.batch()
                 batch.create(tombstone_ref, tombstone_payload)
-                arm(batch, db, uid, conversation_id, row)
+                arm(batch, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
                 batch.commit()
             except AlreadyExists:
                 # A retried delete preserves the original tombstone.
                 batch = db.batch()
-                arm(batch, db, uid, conversation_id, row)
+                arm(batch, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
                 batch.commit()
         else:
             try:

@@ -217,6 +217,39 @@ def test_v2_upload_observes_split_timings_only_at_fresh_admission(
             histogram.labels.return_value.observe.assert_called_once_with(seconds)
 
 
+@pytest.mark.parametrize('fresh', [True, False])
+def test_v2_upload_tells_a_returned_recording_from_a_repeat(client, monkeypatch, fresh):
+    monkeypatch.setattr(router, 'resolve_batch_policy', lambda _: BatchUnitPolicy(batch_enabled=True))
+    monkeypatch.setattr(router, 'registered_record_response', AsyncMock(return_value=router.RecordUploadRoute.BATCH))
+    monkeypatch.setattr(legacy_dark, 'current_mode', lambda _: legacy_dark.LegacySyncMode.ON)
+    monkeypatch.setattr(upload_entitlement, 'classify', lambda _: 'free')
+
+    async def accept(*args, **kwargs):
+        kwargs['evidence'].batch_accepted = fresh
+        return JSONResponse(status_code=202, content={'job_id': 'synthetic'})
+
+    monkeypatch.setattr(router, 'accept_batch_upload', accept)
+    counter = Mock()
+    monkeypatch.setattr(router.capture_end, '_returned_recordings', lambda: counter)
+    trace = f'sealed={int(router.time.time()) - 60};first=1;gate=none;attempts=1;returned=1'
+    response = client.post(
+        '/v2/sync-local-files',
+        headers={'X-Omi-Upload-Trace': trace, 'X-App-Platform': 'android', 'X-App-Build': '1930'},
+        files=[('files', (_filename(-60), b'\x00' * 32, 'application/octet-stream'))],
+    )
+    assert response.status_code == 202, response.text
+    assert [call.kwargs['outcome'] for call in counter.labels.call_args_list] == [
+        *('new', 'repeat'),  # Both start at 0 when the upload arrives.
+        'new' if fresh else 'repeat',
+    ]
+    assert counter.labels.call_args.kwargs | {'outcome': ''} == {
+        'outcome': '',
+        'platform': 'android',
+        'build_band': '1930',
+    }
+    counter.labels.return_value.inc.assert_called_once_with(1)
+
+
 def test_split_hold_series_are_declared_and_exported():
     root = Path(__file__).resolve().parents[2]
     inventory = json.loads((root / 'charts/monitoring/metric-inventory.prod.json').read_text())

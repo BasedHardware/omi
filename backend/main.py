@@ -57,6 +57,7 @@ from routers.pushd_app_integrations import validate_pushd_app_integrations_confi
 from routers.listen.registry import proactive_message_dispatcher
 
 from utils import auto_monthly_runner, mcp_daily_rollup
+from utils.conversations import search_index_retry, typesense_index
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
@@ -92,6 +93,8 @@ from services.conversation_finalization import reconcile_stale_processing_conver
 from database.durable_queue_age import publish_all_queue_oldest_ready_ages
 from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
 from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
+from services.users import account_analytics_erasure
+from services.users.account_analytics_erasure import reconcile_account_analytics_erases
 from services.users.account_deletion import reconcile_pending_deletion_wipes
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
 from utils.other.storage import reconcile_audio_purges
@@ -349,10 +352,16 @@ def _start_maintenance() -> None:
     # Only hosts that can reach workerd compete for this lease; elsewhere a won tick would do nothing.
     if go_paid_release.session_log_configured():
         start_background_task(_periodic_go_paid_release_reconcile(), name='periodic_go_paid_release_reconcile')
+    # Only the host that holds the PostHog erase key competes for this lease.
+    if account_analytics_erasure.analytics_erase_configured():
+        start_background_task(_periodic_account_analytics_erase(), name='periodic_account_analytics_erase')
     if is_conversation_batch_purge_dispatch_configured():
         start_background_task(
             _periodic_batch_privacy_dead_letter_stock(), name='periodic_batch_privacy_dead_letter_stock'
         )
+    # Only hosts that can reach the search index compete for the retry slot.
+    if typesense_index.typesense_configured():
+        start_background_task(search_index_retry.drain_forever(), name='conversation_search_index_retry')
     start_background_task(_periodic_durable_queue_age_publish(), name='periodic_durable_queue_age_publish')
 
 
@@ -439,6 +448,26 @@ async def _periodic_go_paid_release_reconcile(interval_seconds: int = go_paid_re
                 logger.info(f"Periodic Go paid release reconciliation: {result}")
         except Exception as e:
             logger.error(f"Periodic Go paid release reconciliation failed: {e}")
+
+
+async def _periodic_account_analytics_erase(
+    interval_seconds: int = account_analytics_erasure.RECONCILE_INTERVAL_SECONDS,
+):
+    """Erase finished account deletions from PostHog under their own lease; the wipe never waits for it."""
+    from utils.other.fsr_leader_lease import poll_delay
+
+    while True:
+        await asyncio.sleep(poll_delay(interval_seconds))
+        try:
+            await run_blocking(
+                db_executor,
+                _run_fsr_loop,
+                'reconcile_account_analytics_erases',
+                reconcile_account_analytics_erases,
+                interval_seconds,
+            )
+        except Exception as e:
+            logger.error(f"Periodic account analytics erase failed: {e}")
 
 
 def _drain_conversation_batch_purges():

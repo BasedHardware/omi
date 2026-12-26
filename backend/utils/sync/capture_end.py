@@ -26,6 +26,7 @@ from utils.observability.reasons import (
     CaptureEndProofOutcome,
     CaptureEndTypeReason,
     ReasonFamily,
+    ReturnedRecordingOutcome,
     UploadTraceGateReason,
     reason_label,
 )
@@ -56,6 +57,9 @@ TRACE_GATES = frozenset(
 UPLOAD_TRACE_BUILD_FLOORS = {'ios': 1620, 'android': 1500}
 UPLOAD_TRACE_MAX_EXACT_BUILDS = 8
 UPLOAD_TRACE_SIX_HOURS = 21600
+RETURNED_FILES_MAX = 20  # ``utils.sync.input_limits.MAX_BACKFILL_FILES``: what one upload can carry.
+RETURNED_MAX_EXACT_BUILDS = 64  # Two builds appear on an ordinary day.
+_returned_builds: set[str] = set()  # Only builds that send ``returned``.
 
 
 def enabled() -> bool:
@@ -185,6 +189,16 @@ def _upload_trace_age() -> Counter:
         'omi_sync_upload_trace_age_total',
         'Uploads with a valid trace, by age of the oldest sealed phone file, platform and release build band',
         ['age', 'platform', 'build_band'],
+    )
+
+
+@cache
+def _returned_recordings() -> Counter:
+    return _collector(
+        Counter,
+        'omi_sync_returned_recordings_total',
+        'Recordings a phone had lost from its list and found again, in uploads that were admitted (new) or only accepted',
+        ['outcome', 'platform', 'build_band'],
     )
 
 
@@ -378,17 +392,19 @@ def record_proof(result: str) -> None:
     _proof().labels(result=reason_label(ReasonFamily.CAPTURE_END, result, CaptureEndProofOutcome)).inc()
 
 
+def _trace_fields(header: str | None) -> dict[str, str]:
+    if not isinstance(header, str) or len(header) > 200:
+        return {}
+    return {key.strip(): value.strip() for key, _, value in (part.partition('=') for part in header.split(';'))}
+
+
 def parse_trace(header: str | None, *, received_at: float) -> tuple[str, float] | None:
     """``sealed=<epoch>;first=<epoch>;gate=<label>;attempts=<n>`` to ``(gate, seconds)``.
 
     Measurement only. Anything malformed is dropped, never an upload error.
+    ``returned=<n>`` may follow (``_returned_files``).
     """
-    if not header or len(header) > 200:
-        return None
-    fields: dict[str, str] = {}
-    for part in header.split(';'):
-        key, _, value = part.partition('=')
-        fields[key.strip()] = value.strip()
+    fields = _trace_fields(header)
     try:
         sealed = float(fields['sealed'])
     except (KeyError, ValueError):
@@ -409,12 +425,52 @@ def observe_trace(
         return
     gate, age = parsed
     _seal_to_accept().labels(gate=reason_label(ReasonFamily.CAPTURE_END, gate, UploadTraceGateReason)).observe(age)
+    _upload_trace_age().labels(
+        age='gt_6h' if age > UPLOAD_TRACE_SIX_HOURS else 'le_6h', **_client_labels(client_headers)
+    ).inc()
+    if _returned_files(header) is not None:
+        # An ordinary upload says 0. Its series start there, so the first recording that returns is an increase.
+        labels = _returned_labels(client_headers)
+        _returned_recordings().labels(outcome=ReturnedRecordingOutcome.NEW, **labels)
+        _returned_recordings().labels(outcome=ReturnedRecordingOutcome.REPEAT, **labels)
+
+
+def _client_labels(
+    client_headers: Mapping[str, str | None] | None,
+    max_exact: int = UPLOAD_TRACE_MAX_EXACT_BUILDS,
+    seen: set[str] | None = None,
+) -> dict[str, str]:
     platform = ((client_headers or {}).get('x-app-platform') or '').strip().lower()
     platform = platform if platform in ('ios', 'android') else 'unknown'
-    _upload_trace_age().labels(
-        age='gt_6h' if age > UPLOAD_TRACE_SIX_HOURS else 'le_6h',
-        platform=platform,
-        build_band=release_build_band(
-            client_headers, platform, floors=UPLOAD_TRACE_BUILD_FLOORS, max_exact=UPLOAD_TRACE_MAX_EXACT_BUILDS
-        ),
-    ).inc()
+    band = release_build_band(
+        client_headers, platform, floors=UPLOAD_TRACE_BUILD_FLOORS, max_exact=max_exact, seen=seen
+    )
+    return {'platform': platform, 'build_band': band}
+
+
+def _returned_labels(client_headers: Mapping[str, str | None] | None) -> dict[str, str]:
+    return _client_labels(client_headers, RETURNED_MAX_EXACT_BUILDS, _returned_builds)
+
+
+def _returned_files(header: str | None) -> int | None:
+    """How many files of this upload the phone had lost and found again. None from an app that does not say."""
+    returned = _trace_fields(header).get('returned', '')
+    if not returned.isascii() or not returned.isdigit():
+        return None
+    return files if (files := int(returned)) <= RETURNED_FILES_MAX else None
+
+
+def observe_returned(
+    header: str | None, *, admitted: bool, status_code: int, client_headers: Mapping[str, str | None] | None
+) -> None:
+    """Count the recordings of an accepted upload that the phone had lost and found again (``returned=<n>``).
+
+    ``admitted`` is a durable admission, also of an upload without speech. An accepted answer without one is a repeat.
+    """
+    files = _returned_files(header)
+    if files and enabled() and status_code < 300:
+        outcome = ReturnedRecordingOutcome.NEW if admitted else ReturnedRecordingOutcome.REPEAT
+        _returned_recordings().labels(
+            outcome=reason_label(ReasonFamily.CAPTURE_END, outcome, ReturnedRecordingOutcome),
+            **_returned_labels(client_headers),
+        ).inc(files)
