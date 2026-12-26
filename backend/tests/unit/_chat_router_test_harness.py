@@ -148,6 +148,9 @@ def wire_common_stubs(install) -> SimpleNamespace:
     deletion_marker = install('database.account_deletion_marker')
     deletion_marker.account_deletion_blocks_user_work = MagicMock(return_value=False)
 
+    # The real module pulls firestore_v1 protos into suites that stub it.
+    legal_holds = install('database.legal_holds')
+    legal_holds.LegalHoldActive = type('LegalHoldActive', (RuntimeError,), {})
     notification_db = install('database.notifications')
     notification_db.get_user_time_zone = MagicMock(return_value=None)
     notification_db.set_user_time_zone = MagicMock()
@@ -386,9 +389,11 @@ def wire_common_stubs(install) -> SimpleNamespace:
     chat_file_thumbnails.sign_message_chat_thumbnails = MagicMock(side_effect=lambda _uid, messages: messages)
     chat_file = install('utils.other.chat_file', ModuleType('utils.other.chat_file'))
     chat_file.FileChatTool = MagicMock()
+    chat_file.delete_session_files = MagicMock()
     # routers.chat imports this name; these suites never exercise the file branch (their
     # file_ids are empty), so a stub that returns nothing keeps the module importable.
     chat_file.safe_file_chats = MagicMock(return_value=[])
+    chat_file.stored_file_row = MagicMock()
     # routers.chat imports this name; the stub must carry it or the module fails to load. A local
     # subclass keeps the real module (PIL, openai, database) out of these suites' import graph.
     chat_file.UnsupportedChatFileError = type('UnsupportedChatFileError', (Exception,), {})

@@ -27,8 +27,7 @@ import {
   startRewindEmbedding
 } from './embeddingService'
 import { EMBED_MODEL } from './embedVector'
-
-const SESSION = { desktopApiBase: 'https://desktop.example', token: 'tok' }
+import { setRewindAccount } from './rewindAccount'
 
 /** A session whose token is a real-shaped Firebase JWT for `uid` — so the service
  *  can tell a user SWITCH from an hourly token refresh. */
@@ -39,6 +38,8 @@ function sessionFor(uid: string): { desktopApiBase: string; token: string } {
     token: `${b64({ alg: 'RS256' })}.${b64({ sub: uid })}.sig`
   }
 }
+
+const SESSION = sessionFor('user-a')
 
 const frame = (id: number, ocrText: string): RewindFrame => ({
   id,
@@ -75,6 +76,7 @@ function supply(...batches: RewindFrame[][]): void {
 beforeEach(() => {
   vi.useFakeTimers()
   __resetRewindEmbeddingForTests()
+  setRewindAccount('user-a')
   vi.clearAllMocks()
   db.linkRewindEmbedding.mockReturnValue(true) // the vector is there unless a test says otherwise
   client.embedBatch.mockImplementation(async (_s: unknown, texts: string[]) =>
@@ -317,6 +319,7 @@ describe('sign-out and user switch', () => {
 
     configureRewindEmbedSession(null) // sign out (the DB wipe runs about here)
     configureRewindEmbedSession(B) // user B signs in on the same machine
+    setRewindAccount('user-b')
 
     await settle() // the 5s tick fires; A's items are now past the 60s deadline
 
@@ -357,6 +360,43 @@ describe('sign-out and user switch', () => {
 
     // A refresh is not a sign-out: it must not throw away the queue or the sweep.
     expect(client.embedBatch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the Rewind account', () => {
+  const B = sessionFor('user-b')
+
+  it('reads no stored frame until the session and the account are the same person', async () => {
+    db.rewindFramesNeedingEmbedding.mockReturnValue([frame(1, 'stored screen text')])
+    startRewindEmbedding()
+    setRewindAccount(null)
+    configureRewindEmbedSession(B) // local data is still being switched
+    await settle()
+    expect(rewindEmbeddingsAvailable()).toBe(false)
+    expect(await embedRewindQuery('query')).toBeNull()
+    setRewindAccount('user-a')
+    await settle()
+    expect(db.rewindFramesNeedingEmbedding).not.toHaveBeenCalled()
+    expect(client.embedBatch).not.toHaveBeenCalled()
+
+    supply([frame(2, 'new screen text')])
+    setRewindAccount('user-b')
+    await settle()
+    expect(client.embedBatch).toHaveBeenCalledTimes(1)
+    expect(client.embedBatch.mock.calls[0][0]).toMatchObject({ token: B.token })
+  })
+
+  it('stops a running sweep and empties the queue when the account is cleared', async () => {
+    startRewindEmbedding()
+    supply([frame(1, 'first page')], [frame(2, 'second page')])
+    client.embedBatch.mockImplementation(async (_s: unknown, texts: string[]) => {
+      setRewindAccount(null)
+      return texts.map(() => vec(1))
+    })
+    configureRewindEmbedSession(SESSION)
+    await settle()
+    expect(client.embedBatch).toHaveBeenCalledTimes(1)
+    expect(db.upsertRewindEmbedding).not.toHaveBeenCalled()
   })
 })
 

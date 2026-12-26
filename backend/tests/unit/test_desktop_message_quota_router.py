@@ -78,6 +78,7 @@ def _make_client():
     product_metrics.record_product_event = MagicMock()
     product_metrics.sanitize_app_build = MagicMock(return_value='unknown')
 
+    _install_module('utils.other.chat_file')
     chat_utils = _install_module('utils.chat', ModuleType('utils.chat'))
     chat_utils.initial_message_util = MagicMock()
     llm_clients = _install_module('utils.llm.clients', ModuleType('utils.llm.clients'))
@@ -88,7 +89,7 @@ def _make_client():
     auth.with_rate_limit = lambda func, _policy: func
 
     chat_file = _install_module('utils.other.chat_file', ModuleType('utils.other.chat_file'))
-    chat_file.delete_chat_session_files = MagicMock()
+    chat_file.delete_session_files = MagicMock()
 
     sys.modules.pop('routers.chat_sessions', None)
     spec = importlib.util.spec_from_file_location('routers.chat_sessions', BACKEND_DIR / 'routers' / 'chat_sessions.py')

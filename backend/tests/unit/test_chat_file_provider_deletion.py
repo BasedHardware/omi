@@ -47,6 +47,7 @@ def world(monkeypatch):
     }
     provider = Provider({'file-photo', 'file-sheet', 'file-strip', 'file-elsewhere'})
     sessions = {'s1': {'id': 's1', 'file_ids': ['photo', 'video']}}
+    order = []
     monkeypatch.setattr(chat_file.openai, 'files', provider)
     monkeypatch.setattr(
         chat_db, 'get_chat_files', lambda uid, ids=None: [r for k, r in rows.items() if not ids or k in ids]
@@ -56,15 +57,19 @@ def world(monkeypatch):
     monkeypatch.setattr(
         chat_db, 'delete_chat_session', lambda uid, sid, cascade_messages=False: sessions.pop(sid, None)
     )
-    unlinked = []
-    monkeypatch.setattr(chat_db, 'remove_files_from_chat_session', lambda uid, sid, ids: unlinked.append((sid, ids)))
-    monkeypatch.setattr(chat_sessions, 'submit_with_context', lambda _pool, fn, *args: fn(*args))
+    monkeypatch.setattr(
+        chat_db, 'remove_file_text', lambda uid, files: order.append(('text', [row['id'] for row in files]))
+    )
+    monkeypatch.setattr(
+        chat_db, 'remove_files_from_chat_session', lambda uid, sid, ids: order.append(('unlink', sid, ids))
+    )
+    monkeypatch.setattr(chat_file.legal_holds, 'assert_account_deletion_permitted', lambda _uid: None)
     record = []
     monkeypatch.setattr(users_db, 'get_pending_chat_provider_files', lambda uid: list(record))
     monkeypatch.setattr(
         users_db, 'set_pending_chat_provider_files', lambda uid, ids: record.__setitem__(slice(None), ids)
     )
-    return SimpleNamespace(rows=rows, provider=provider, sessions=sessions, unlinked=unlinked, record=record)
+    return SimpleNamespace(rows=rows, provider=provider, sessions=sessions, order=order, record=record)
 
 
 NO_KEY = openai.OpenAIError('The api_key client option must be set')
@@ -83,17 +88,38 @@ def test_a_file_the_provider_refuses_keeps_its_row_but_leaves_the_chat(world):
     world.provider.refused = {'file-strip'}
     assert chat_sessions.delete_chat_session('s1', uid=UID) == {'status': 'ok'}
     assert set(world.rows) == {'video', 'elsewhere'}
-    assert world.unlinked == [('s1', ['photo', 'video'])]
+    assert world.order == [('text', ['photo', 'video']), ('unlink', 's1', ['photo', 'video'])]
 
 
-def test_deleting_a_chat_does_not_wait_for_the_provider(world, monkeypatch):
-    waiting = []
-    monkeypatch.setattr(chat_sessions, 'submit_with_context', lambda _pool, fn, *args: waiting.append((fn, args)))
+@pytest.mark.parametrize('down', [NO_KEY, OUTAGE])
+def test_an_outage_is_met_once_and_the_chat_still_goes(world, down):
+    world.provider.down = down
     assert chat_sessions.delete_chat_session('s1', uid=UID) == {'status': 'ok'}
-    assert world.sessions == {} and world.provider.calls == []
-    [(run, args)] = waiting
-    run(*args)
-    assert world.provider.files == {'file-elsewhere'}
+    assert world.sessions == {} and len(world.provider.calls) == 1
+    assert set(world.rows) == {'photo', 'video', 'elsewhere'}
+    assert [step[0] for step in world.order] == ['text', 'unlink']
+
+
+def test_a_kept_row_loses_the_text_and_a_removed_row_does_not_come_back(monkeypatch):
+    store = setup_fake_firestore()
+    monkeypatch.setattr(chat_db, 'db', store)
+    try:
+        files = store.collection('users').document(UID).collection('files')
+        stored = [
+            {'id': 'note', 'openai_file_id': 'file-note', 'document_text': 'sealed'},
+            {'id': 'clip', 'openai_file_id': 'file-sheet', 'video': {'strip_file_id': 's', 'transcript': 'sealed'}},
+            {'id': 'photo', 'openai_file_id': 'file-photo', 'video': None},
+        ]
+        for row in stored:
+            files.document(row['id']).set(row)
+        chat_db.remove_file_text(UID, [{'id': 'gone', 'document_text': 'sealed'}, *stored])
+        assert {doc.id: doc.to_dict() for doc in files.stream()} == {
+            'note': {'id': 'note', 'openai_file_id': 'file-note'},
+            'clip': {'id': 'clip', 'openai_file_id': 'file-sheet', 'video': {'strip_file_id': 's'}},
+            'photo': stored[2],
+        }
+    finally:
+        teardown_fake_firestore()
 
 
 @pytest.mark.parametrize('down', [NO_KEY, OUTAGE])

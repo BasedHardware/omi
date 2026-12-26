@@ -2397,6 +2397,11 @@ checks:
     triggers: ["plugins/oauth/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "oauth notion-crm callback used the raw uid as OAuth state, letting an attacker bind their own Notion grant under a victim uid (login CSRF); state must be HMAC-signed at issuance and verified before the token exchange"
+  - id: plugin-notion-crm-delivery-auth-tests
+    command: ["bash", "scripts/run-plugin-notion-crm-tests.sh"]
+    triggers: ["plugins/oauth/**", "plugins/plugin_transport_wire.py", "backend/utils/plugin_transport.py", "scripts/run-plugin-notion-crm-tests.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the Notion CRM conversation webhook must bind its write to a verified Plugin Transport v2 delivery credential in enforce mode and only accept a counted legacy unsigned call in transition mode"
   - id: hive-update-task-status-tests
     command: ["python3", "plugins/omi-hive-app/test_update_task_status.py"]
     triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]
