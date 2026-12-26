@@ -177,6 +177,7 @@ def test_cascade_gate_precedes_intent_and_covers_retraction_and_cleanup(monkeypa
 
         def retraction_required(*args, **kwargs):
             assert events == ['gate', 'intent']
+            assert kwargs['cascade_sources'] == {'conversation-1', 'joined'}
             return False
 
         monkeypatch.setattr(conversations, 'retraction_can_be_skipped', retraction_required)
@@ -188,11 +189,16 @@ def test_cascade_gate_precedes_intent_and_covers_retraction_and_cleanup(monkeypa
             events.append('release')
 
         monkeypatch.setattr(conversations, 'destructive_operation_gate', gate)
-        conversations.conversation_tombstones.record_deletion.side_effect = lambda *args, **kwargs: events.append(
-            'intent'
-        )
+
+        def record(*args, **kwargs):
+            events.append('intent')
+            return frozenset({'conversation-1', 'joined'})
+
+        conversations.conversation_tombstones.record_deletion.side_effect = record
         conversations.MemoryService.return_value.retract_conversation_memories.side_effect = (
-            lambda *args: events.append('retract')
+            lambda *args, cascade_sources: events.append(
+                'retract' if cascade_sources == {'conversation-1', 'joined'} else 'merge'
+            )
         )
         conversations.delete_conversation_and_frame_evidence.side_effect = lambda *args: events.append('delete')
         response = client.delete('/v1/conversations/conversation-1?cascade=true')
