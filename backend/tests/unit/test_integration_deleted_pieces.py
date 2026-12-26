@@ -21,7 +21,7 @@ from tests.unit.test_go_merge_redirect import delete  # noqa: F401
 from tests.unit.test_merge_own_audio import world  # noqa: F401
 from tests.unit.test_recording_reader_visibility import AT, UID, _row, store  # noqa: F401
 from utils.conversations import media_disclosure
-from utils.conversations.media_disclosure import project_card, visible_cards
+from utils.conversations.media_disclosure import _owner_text, project_card, visible_cards
 
 LIST = '/v2/integrations/app/conversations'
 SEARCH = '/v2/integrations/app/search/conversations'
@@ -564,7 +564,13 @@ def test_page_gives_the_same_cards_as_one_by_one_and_an_app_every_undeleted_card
     whole = {row['id'] for row, card in zip(rows, single) if card is row}
     assert whole == {f'{shape}-card' for shape in UNCUT + ['neighbor_live'] * owner}
     assert sum(card is None for card in single) == (1 if owner else 3)
-    if not owner:
+    if owner:
+        # A page keeps the stored row where a single read keeps its title and lines only, or trims unclaimed lines.
+        uncut = lambda row, card: card == _owner_text(row) or row['id'] == 'piece_unclaimed-card'
+        text = [row if uncut(row, card) else card for row, card in zip(rows, single)]
+        assert text != single
+        single = text
+    else:
         single = [row if row['id'].removesuffix('-card') in APP_UNCUT else card for row, card in zip(rows, single)]
         single = [None if row['id'].removesuffix('-card') in APP_NOTHING else card for row, card in zip(rows, single)]
     assert visible_cards(UID, rows, owner=owner) == [card for card in single if card is not None]
@@ -779,12 +785,16 @@ def test_what_was_deleted_from_a_locked_recording_still_counts(store, deleted):
     )
 
 
-def test_a_page_for_the_owner_shows_a_locked_recording_like_a_single_card(store):
-    """Its claims for a neighbor give the owner no words, on a page or on one card."""
+def test_a_page_for_the_owner_asks_the_plan_on_the_card(store):
+    """A locked recording hides nothing from its owner there. What was deleted from it still counts."""
     row = _stored(store, claims=[('card', 0, 1), ('next', 2, 3)], other=[('card', 0, 2)])
     store._rows['source'].update(started_at=_at(0), finished_at=_at(1), is_locked=True)
-    assert project_card(UID, 'card', row, owner=True) is None
-    assert visible_cards(UID, [row], owner=True) == []
+    assert visible_cards(UID, [row], owner=True) == [row]
+    store.tombstones.add('next')
+    (card,) = visible_cards(UID, [row], owner=True)
+    assert card['structured']['title'] == '' and [line['text'] for line in card['transcript_segments']] != [
+        line['text'] for line in SPEECH
+    ]
 
 
 @pytest.mark.parametrize(

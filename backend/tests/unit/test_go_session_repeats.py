@@ -18,6 +18,7 @@ from utils.batch_pipeline import go_session, go_session_intake, go_session_repea
 from utils.batch_pipeline.audio import RATE, audio_unit
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.pcm_overlap import pcm
+from utils.capture import coverage
 
 OWNER = 'synthetic-owner'
 CONTENT = 'c' * 64
@@ -93,6 +94,7 @@ def held(monkeypatch):
     monkeypatch.setattr(go_session_repeats, 'fetch_session_audio', state.fetch)
     monkeypatch.setattr(go_session_repeats, 'is_session_item', lambda artifacts, item: state.staged_here)
     monkeypatch.setattr(go_session_repeats, 'inspect_audio', state.inspect)
+    monkeypatch.setattr(go_session_repeats, 'conversation_row', lambda uid, cid: state.rows.get(cid))
     return state
 
 
@@ -106,7 +108,7 @@ def repeats(state):
         generation=0,
         content_id=CONTENT,
         artifacts=lambda: object(),
-        conversations=lambda uid, cid: state.rows.get(cid),
+        conversations=go_session_repeats.conversation_row,
     )
 
 
@@ -294,7 +296,7 @@ def edge(monkeypatch, held, tmp_path):
     monkeypatch.setattr(batch_coverage, 'decode_for_intake', decoded)
     upload = tmp_path / f'audio_phone_pcm16_16000_1_fs160_{int(NOW - 598)}.bin'
 
-    def admit(platform='ios', audio=b'', device='phone'):
+    def admit(platform='ios', audio=b'', device='phone', context=None):
         frames = (audio[at : at + 320] for at in range(0, len(audio), 320))
         upload.write_bytes(b''.join(struct.pack('<I', len(frame)) + frame for frame in frames))
         return asyncio.run(
@@ -312,7 +314,7 @@ def edge(monkeypatch, held, tmp_path):
                 False,
                 'fresh',
                 None,
-                intake_context=None,
+                intake_context=context,
                 store=None,
                 vendor_table=False,
                 unsupported=False,
@@ -323,7 +325,64 @@ def edge(monkeypatch, held, tmp_path):
             )
         )
 
-    return SimpleNamespace(admit=admit, units=units, workerd=workerd, held=held, directory=tmp_path)
+    return SimpleNamespace(
+        admit=admit, units=units, workerd=workerd, held=held, directory=tmp_path, filename=upload.name
+    )
+
+
+@pytest.mark.parametrize('platform', ['ios', 'android'])
+def test_unbound_phone_recording_reuses_held_audio_with_a_recording_id(edge, platform):
+    b = samples(3, 2)
+    whole = edge.held.add('A+B', NOW - 600, samples(2, 1) + b, conversation='live')
+    response = edge.admit(platform, audio=b, context={'recording_session_id': 'phone-recording'})
+    [wire] = edge.workerd.posts
+    assert wire['captures'] == [] and wire['covered_keys'] == [whole]
+    assert json.loads(response.body)['job_id'] == go_session.upload_handle([whole])
+
+
+@pytest.mark.parametrize('mode, cohort', [('shadow', '0'), ('shadow', '100'), ('serve', '0')])
+def test_phone_frame_claims_do_not_disable_comparison_unless_the_ledger_serves(edge, monkeypatch, mode, cohort):
+    monkeypatch.setenv(coverage.FLAG, mode)
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE_SERVE_PERCENT', cohort)
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE_SERVE_UID_SHA256S', '')
+    monkeypatch.setattr(coverage.store, 'read', lambda *_: [])
+    monkeypatch.setattr(coverage.store, 'read_shared', lambda *_: [])
+    b, c = samples(3, 2), samples(4, 3)
+    whole = edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+    claim = {
+        'capture_root': '00000000-0000-4000-8000-000000000001',
+        'clock_epoch': 1,
+        'source_frame_start': 200,
+        'frame_count': 700,
+        'rate_hz': RATE,
+        'codec': 'pcm16',
+        'channel': 'mono',
+    }
+    context = {'capture_evidence_claims': {edge.filename: claim}}
+    assert edge.admit(audio=b + c, context=context).status_code == 202
+    [wire] = edge.workerd.posts
+    if mode == 'serve' or cohort == '100':
+        assert wire['captures'] == [NOW - 598] and 'covered_keys' not in wire
+        return
+    tail = key_of(audio_unit(NOW - 595, c))
+    assert wire['captures'] == [NOW - 595] and wire['chunk_keys'] == sorted([whole, tail])
+    edge.held.admitted((whole, NOW - 600, NOW - 595, True), (tail, NOW - 595, NOW - 591, False))
+    edge.held.audio.clear()
+    assert edge.admit(audio=b + c).status_code == 202
+    assert edge.workerd.posts[-1] == wire
+
+
+@pytest.mark.parametrize(
+    'extra', [{}, {'capture_clock_policy': 'estimated'}, {'capture_source_conversation_id': 'old'}]
+)
+def test_recording_id_never_proves_a_match_or_overrides_a_recovery_clock(edge, extra):
+    b = samples(3, 2)
+    edge.held.add('A+B', NOW - 600, samples(2, 1) + b)
+    incoming = b if extra else samples(3, 3)
+    edge.units.append(audio_unit(NOW - 598, incoming))
+    edge.admit(context={'recording_session_id': 'phone-recording', **extra})
+    [wire] = edge.workerd.posts
+    assert wire['chunk_keys'] == [key_of(edge.units[0])] and 'covered_keys' not in wire
 
 
 @pytest.mark.parametrize('platform', ['ios', 'android'])

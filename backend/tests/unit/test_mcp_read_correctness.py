@@ -21,6 +21,8 @@ from utils.mcp_server.payloads import tool_response_serialized_chars
 from utils.mcp_server.constants import MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
 from utils.other.list_budget import ListReadBudgetExhausted
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 NOW = datetime(2026, 10, 22, tzinfo=timezone.utc)
 OWNER = 'synthetic-owner'
 
