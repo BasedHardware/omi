@@ -15757,6 +15757,16 @@ class AppLocalizationsTr extends AppLocalizations {
       'Bazı kayıtlar hâlâ cihazınızda. Telefonunuza senkronize edilmelerini bekleyin, ardından güncellemeyi başlatın.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Senkronize Etmeden Güncelle';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Senkronize etmeden güncellensin mi?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Kayıtlarınız Omi cihazınızda kalır, ancak güncelleme başarısız olursa kaybolabilir.';
+
+  @override
   String get deleteFromServerTitle => 'Her yerden silinsin mi?';
 
   @override

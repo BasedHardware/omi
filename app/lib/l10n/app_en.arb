@@ -19336,6 +19336,18 @@
     "@firmwareSyncRecordingsFirstMessage": {
         "description": "Dialog body explaining that recordings must finish syncing from the pendant to the phone before the firmware update can start."
     },
+    "firmwareUpdateWithoutSyncing": "Update Without Syncing",
+    "@firmwareUpdateWithoutSyncing": {
+        "description": "Red button in the 'Sync your recordings first' dialog: starts the firmware update although recordings are still stored on the pendant."
+    },
+    "firmwareUpdateWithoutSyncingTitle": "Update without syncing?",
+    "@firmwareUpdateWithoutSyncingTitle": {
+        "description": "Title of the confirmation shown after choosing to update without syncing first."
+    },
+    "firmwareUpdateWithoutSyncingMessage": "Your recordings stay on your Omi, but they can be lost if the update fails.",
+    "@firmwareUpdateWithoutSyncingMessage": {
+        "description": "Body of that confirmation: the recordings stay on the pendant, but can be lost if the firmware update fails."
+    },
     "deleteFromServerTitle": "Delete Everywhere?",
     "@deleteFromServerTitle": {
         "description": "Confirmation title when deleting an uploaded recording that the server has not transcribed yet; the server copy is erased too"

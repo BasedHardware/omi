@@ -15870,6 +15870,16 @@ class AppLocalizationsTl extends AppLocalizations {
       'May mga recording pa na nasa iyong device. Hayaang matapos munang i-sync ang mga ito sa iyong phone, pagkatapos ay simulan ang pag-update.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'I-update Nang Hindi Nagsi-sync';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'I-update nang hindi nagsi-sync?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Mananatili ang mga recording mo sa iyong Omi, pero maaaring mawala ang mga ito kung mabigo ang update.';
+
+  @override
   String get deleteFromServerTitle => 'Burahin sa lahat ng lugar?';
 
   @override

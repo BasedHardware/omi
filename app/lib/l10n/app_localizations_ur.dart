@@ -15755,6 +15755,16 @@ class AppLocalizationsUr extends AppLocalizations {
       'کچھ ریکارڈنگز ابھی آپ کے ڈیوائس پر ہیں۔ انہیں فون پر سنک ہونے دیں، پھر اپڈیٹ شروع کریں۔';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'سنک کیے بغیر اپ ڈیٹ کریں';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'سنک کیے بغیر اپ ڈیٹ کریں؟';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'آپ کی ریکارڈنگز آپ کے Omi پر رہتی ہیں، لیکن اپ ڈیٹ ناکام ہونے پر وہ ضائع ہو سکتی ہیں۔';
+
+  @override
   String get deleteFromServerTitle => 'ہر جگہ سے حذف کریں؟';
 
   @override

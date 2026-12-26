@@ -15629,6 +15629,16 @@ class AppLocalizationsHe extends AppLocalizations {
       'חלק מההקלטות עדיין נמצאות במכשיר שלך. תן להן להשלים את הסינכרון לטלפון, ואז התחל את העדכון.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'עדכן בלי לסנכרן';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'לעדכן בלי לסנכרן?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'ההקלטות נשארות ב-Omi שלך, אבל הן עלולות ללכת לאיבוד אם העדכון ייכשל.';
+
+  @override
   String get deleteFromServerTitle => 'למחוק מכל מקום?';
 
   @override

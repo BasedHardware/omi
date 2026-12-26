@@ -15741,6 +15741,16 @@ class AppLocalizationsCs extends AppLocalizations {
       'Některé nahrávky jsou stále ve vašem zařízení. Počkejte, až se synchronizují do telefonu, a potom spusťte aktualizaci.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Aktualizovat bez synchronizace';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Aktualizovat bez synchronizace?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Vaše nahrávky zůstanou v zařízení Omi, ale pokud se aktualizace nezdaří, můžete o ně přijít.';
+
+  @override
   String get deleteFromServerTitle => 'Smazat všude?';
 
   @override

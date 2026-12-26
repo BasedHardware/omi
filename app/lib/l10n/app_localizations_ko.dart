@@ -15516,6 +15516,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get firmwareSyncRecordingsFirstMessage => '일부 녹음이 아직 기기에 남아 있습니다. 휴대폰으로의 동기화가 완료되면 업데이트를 시작해 주세요.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => '동기화하지 않고 업데이트';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => '동기화하지 않고 업데이트할까요?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage => '녹음은 Omi에 그대로 남지만, 업데이트에 실패하면 사라질 수 있습니다.';
+
+  @override
   String get deleteFromServerTitle => '모든 곳에서 삭제할까요?';
 
   @override

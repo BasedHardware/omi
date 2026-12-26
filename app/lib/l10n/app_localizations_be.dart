@@ -15776,6 +15776,16 @@ class AppLocalizationsBe extends AppLocalizations {
       'Некаторыя запісы ўсё яшчэ на вашай прыладзе. Дайце ім завяршыць сінхранізацыю на тэлефон, а потым пачніце абнаўленне.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Абнавіць без сінхранізацыі';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Абнавіць без сінхранізацыі?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Вашы запісы застануцца на Omi, але могуць быць страчаны, калі абнаўленне не ўдасца.';
+
+  @override
   String get deleteFromServerTitle => 'Выдаліць усюды?';
 
   @override

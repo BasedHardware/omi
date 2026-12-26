@@ -15782,6 +15782,16 @@ class AppLocalizationsMs extends AppLocalizations {
       'Sebahagian rakaman masih berada pada peranti anda. Biarkan ia selesai disegerakkan ke telefon anda, kemudian mulakan kemas kini.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Kemas Kini Tanpa Segerak';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Kemas kini tanpa segerak?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Rakaman anda kekal pada Omi anda, tetapi boleh hilang jika kemas kini gagal.';
+
+  @override
   String get deleteFromServerTitle => 'Padam di semua tempat?';
 
   @override

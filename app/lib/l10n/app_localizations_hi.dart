@@ -15724,6 +15724,16 @@ class AppLocalizationsHi extends AppLocalizations {
       'कुछ रिकॉर्डिंग अभी भी आपके डिवाइस पर हैं। उन्हें आपके फ़ोन पर सिंक होने दें, फिर अपडेट शुरू करें।';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'सिंक किए बिना अपडेट करें';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'सिंक किए बिना अपडेट करें?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'आपकी रिकॉर्डिंग आपके Omi पर रहती हैं, लेकिन अपडेट विफल होने पर वे खो सकती हैं।';
+
+  @override
   String get deleteFromServerTitle => 'हर जगह से हटाएं?';
 
   @override

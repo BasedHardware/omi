@@ -15787,6 +15787,16 @@ class AppLocalizationsNl extends AppLocalizations {
       'Sommige opnames staan nog op je apparaat. Laat ze eerst volledig synchroniseren naar je telefoon en start daarna de update.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Bijwerken zonder synchroniseren';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Bijwerken zonder te synchroniseren?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Je opnames blijven op je Omi staan, maar ze kunnen verloren gaan als de update mislukt.';
+
+  @override
   String get deleteFromServerTitle => 'Overal verwijderen?';
 
   @override

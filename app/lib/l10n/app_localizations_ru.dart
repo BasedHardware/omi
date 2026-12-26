@@ -15790,6 +15790,16 @@ class AppLocalizationsRu extends AppLocalizations {
       'Некоторые записи всё ещё находятся на устройстве. Дождитесь завершения их синхронизации с телефоном, а затем начните обновление.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Обновить без синхронизации';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Обновить без синхронизации?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Записи останутся на вашем Omi, но могут быть потеряны, если обновление не удастся.';
+
+  @override
   String get deleteFromServerTitle => 'Удалить везде?';
 
   @override

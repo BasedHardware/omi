@@ -15876,6 +15876,16 @@ class AppLocalizationsFr extends AppLocalizations {
       'Certains enregistrements sont encore sur votre appareil. Laissez-les terminer leur synchronisation vers votre téléphone, puis lancez la mise à jour.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Mettre à jour sans synchroniser';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Mettre à jour sans synchroniser ?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Vos enregistrements restent sur votre Omi, mais ils peuvent être perdus si la mise à jour échoue.';
+
+  @override
   String get deleteFromServerTitle => 'Supprimer partout ?';
 
   @override

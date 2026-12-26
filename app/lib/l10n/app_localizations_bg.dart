@@ -15792,6 +15792,16 @@ class AppLocalizationsBg extends AppLocalizations {
       'Някои записи все още са на устройството. Оставете ги да приключат със синхронизирането към телефона, след което започнете актуализацията.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Актуализиране без синхронизиране';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Да се актуализира ли без синхронизиране?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Записите ви остават на вашия Omi, но може да бъдат загубени, ако актуализацията е неуспешна.';
+
+  @override
   String get deleteFromServerTitle => 'Изтриване навсякъде?';
 
   @override

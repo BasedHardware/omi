@@ -218,8 +218,75 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.text(en.firmwareSyncRecordingsFirstTitle), findsOneWidget);
+    // Firmware 2.0.10 keeps recordings in the old card layout, which an update does not carry over.
+    expect(find.text(en.firmwareUpdateWithoutSyncing), findsNothing);
     expect(find.byKey(const Key('firmware_update_sheet_start')), findsNothing);
     expect(provider.updateStarts, 0);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  // The start button keeps its spinner while a question is open, so the page never settles.
+  Future<void> pumpFrames(WidgetTester tester) async {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  Future<_DeviceProvider> startWithRecordingsOnRing(WidgetTester tester, {bool rollback = false}) async {
+    debugUnsyncedDeviceRecordings = () => 2;
+    addTearDown(() => debugUnsyncedDeviceRecordings = null);
+    _lookupBody = <String, dynamic>{'version': '3.0.26'};
+    final provider = _DeviceProvider(batteryLevel: 80);
+    await pumpPage(tester, provider, firmwareVersion: '3.0.24', rollback: rollback);
+    await tester.tap(find.byKey(const Key('firmware_update_start')));
+    await pumpFrames(tester);
+    expect(find.text(en.firmwareSyncRecordingsFirstTitle), findsOneWidget);
+    return provider;
+  }
+
+  testWidgets('updating without syncing asks twice, then starts without asking again', (tester) async {
+    final provider = await startWithRecordingsOnRing(tester);
+    await capture(tester, '001-mobile-ios-update-sync-first.png');
+    await tester.tap(find.text(en.firmwareUpdateWithoutSyncing));
+    await pumpFrames(tester);
+    expect(find.text(en.firmwareUpdateWithoutSyncingTitle), findsOneWidget);
+    expect(find.text(en.firmwareUpdateWithoutSyncingMessage), findsOneWidget);
+    expect(provider.updateStarts, 0);
+    await capture(tester, '002-mobile-ios-update-without-syncing.png');
+    await tester.tap(find.descendant(of: find.byType(OmiAlertDialog), matching: find.text(en.updateNow)));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const Key('firmware_update_sheet_start')));
+    await pumpFrames(tester);
+    expect(find.text(en.firmwareSyncRecordingsFirstTitle), findsNothing);
+    expect(provider.updateStarts, 1);
+
+    // The download failed here; a second attempt asks again.
+    await tester.tap(find.byKey(const Key('firmware_update_try_again')));
+    await pumpFrames(tester);
+    expect(find.text(en.firmwareSyncRecordingsFirstTitle), findsOneWidget);
+    expect(provider.updateStarts, 1);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('OK and Cancel both leave the recordings and the pendant alone', (tester) async {
+    final provider = await startWithRecordingsOnRing(tester);
+    await tester.tap(find.text(en.ok));
+    await pumpFrames(tester);
+    expect(find.byType(OmiAlertDialog), findsNothing);
+    await tester.tap(find.byKey(const Key('firmware_update_start')));
+    await pumpFrames(tester);
+    await tester.tap(find.text(en.firmwareUpdateWithoutSyncing));
+    await pumpFrames(tester);
+    await tester.tap(find.text(en.cancel));
+    await pumpFrames(tester);
+    expect(find.byKey(const Key('firmware_update_sheet_start')), findsNothing);
+    expect(provider.updateStarts, 0);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('a rollback never offers to skip syncing', (tester) async {
+    await startWithRecordingsOnRing(tester, rollback: true);
+    expect(find.text(en.firmwareUpdateWithoutSyncing), findsNothing);
     debugDefaultTargetPlatformOverride = null;
   });
 

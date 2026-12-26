@@ -15739,6 +15739,16 @@ class AppLocalizationsFa extends AppLocalizations {
       'برخی ضبط‌ها هنوز روی دستگاه شما هستند. اجازه دهید همگام‌سازی آن‌ها به گوشی شما کامل شود، سپس بروزرسانی را شروع کنید.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'به‌روزرسانی بدون همگام‌سازی';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'بدون همگام‌سازی به‌روزرسانی شود؟';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'ضبط‌های شما روی Omi می‌مانند، اما اگر به‌روزرسانی ناموفق باشد ممکن است از بین بروند.';
+
+  @override
   String get deleteFromServerTitle => 'همه‌جا حذف شود؟';
 
   @override

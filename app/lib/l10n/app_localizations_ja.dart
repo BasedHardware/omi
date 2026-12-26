@@ -15503,6 +15503,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get firmwareSyncRecordingsFirstMessage => '一部の録音はまだデバイスに残っています。スマートフォンへの同期が完了してから、更新を開始してください。';
 
   @override
+  String get firmwareUpdateWithoutSyncing => '同期せずに更新';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => '同期せずに更新しますか？';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage => '録音はOmiに残りますが、更新に失敗すると失われることがあります。';
+
+  @override
   String get deleteFromServerTitle => 'すべての場所から削除しますか？';
 
   @override

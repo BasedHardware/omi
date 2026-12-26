@@ -15821,6 +15821,16 @@ class AppLocalizationsCa extends AppLocalizations {
       'Alguns enregistraments encara són al vostre dispositiu. Deixeu que acabin de sincronitzar-se al telèfon i, després, inicieu l\'actualització.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Actualitza sense sincronitzar';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Voleu actualitzar sense sincronitzar?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Els enregistraments es queden al vostre Omi, però es poden perdre si l\'actualització falla.';
+
+  @override
   String get deleteFromServerTitle => 'Vols eliminar-ho a tot arreu?';
 
   @override

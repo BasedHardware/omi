@@ -15799,6 +15799,16 @@ class AppLocalizationsHu extends AppLocalizations {
       'Néhány felvétel még az eszközödön van. Várd meg, amíg a telefonodra szinkronizálásuk befejeződik, majd indítsd el a frissítést.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Frissítés szinkronizálás nélkül';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Frissíted szinkronizálás nélkül?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'A felvételeid az Omi eszközödön maradnak, de elveszhetnek, ha a frissítés sikertelen.';
+
+  @override
   String get deleteFromServerTitle => 'Törlés mindenhonnan?';
 
   @override

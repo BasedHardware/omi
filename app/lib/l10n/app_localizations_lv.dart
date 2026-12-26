@@ -15777,6 +15777,16 @@ class AppLocalizationsLv extends AppLocalizations {
       'Daži ieraksti vēl atrodas jūsu ierīcē. Ļaujiet tiem pabeigt sinhronizēšanu ar tālruni, pēc tam sāciet atjaunināšanu.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Atjaunināt bez sinhronizēšanas';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Vai atjaunināt bez sinhronizēšanas?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Jūsu ieraksti paliek jūsu Omi, taču tie var pazust, ja atjaunināšana neizdosies.';
+
+  @override
   String get deleteFromServerTitle => 'Dzēst visur?';
 
   @override

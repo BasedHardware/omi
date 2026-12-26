@@ -15746,6 +15746,16 @@ class AppLocalizationsFi extends AppLocalizations {
       'Osaa nauhoituksista on vielä laitteella. Anna niiden synkronoitua puhelimeen loppuun ja käynnistä sitten päivitys.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'Päivitä synkronoimatta';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'Päivitetäänkö synkronoimatta?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'Nauhoituksesi pysyvät Omi-laitteellasi, mutta ne voivat kadota, jos päivitys epäonnistuu.';
+
+  @override
   String get deleteFromServerTitle => 'Poistetaanko kaikkialta?';
 
   @override

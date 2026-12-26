@@ -15653,6 +15653,15 @@ class AppLocalizationsAr extends AppLocalizations {
       'لا تزال بعض التسجيلات على جهازك. دعها تكمل المزامنة إلى هاتفك، ثم ابدأ التحديث.';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'التحديث دون مزامنة';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'هل تريد التحديث دون مزامنة؟';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage => 'تبقى تسجيلاتك على جهاز Omi، لكنها قد تُفقد إذا فشل التحديث.';
+
+  @override
   String get deleteFromServerTitle => 'حذف من كل مكان؟';
 
   @override

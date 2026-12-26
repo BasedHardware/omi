@@ -15736,6 +15736,16 @@ class AppLocalizationsBn extends AppLocalizations {
       'কিছু রেকর্ডিং এখনও আপনার ডিভাইসে রয়েছে। সেগুলিকে আপনার ফোনে সিঙ্ক শেষ হতে দিন, তারপর আপডেট শুরু করুন।';
 
   @override
+  String get firmwareUpdateWithoutSyncing => 'সিঙ্ক না করে আপডেট করুন';
+
+  @override
+  String get firmwareUpdateWithoutSyncingTitle => 'সিঙ্ক না করে আপডেট করবেন?';
+
+  @override
+  String get firmwareUpdateWithoutSyncingMessage =>
+      'আপনার রেকর্ডিং আপনার Omi-তে থেকে যাবে, কিন্তু আপডেট ব্যর্থ হলে সেগুলি হারিয়ে যেতে পারে।';
+
+  @override
   String get deleteFromServerTitle => 'সব জায়গা থেকে মুছবেন?';
 
   @override
