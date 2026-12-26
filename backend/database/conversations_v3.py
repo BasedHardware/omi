@@ -138,11 +138,13 @@ from database.conversations_v3_source_fence import (
 from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
+from utils.conversations.v3.deleted_copies import HIDES_SPEECH
 from utils.conversations.v3 import (
     Conflict,
     SiblingReads,
     UnlockedPage,
     card_trace,
+    deleted_copies,
     metrics,
     policy,
     preview_wakes,
@@ -1932,6 +1934,7 @@ def load(
         )
         cursor = ordered_unlocked[-1] if ordered_unlocked else state.get('v3_unlocked_cursor')
         unlocked_page.cursor = cursor if unlocked_page.remaining else None
+    deleted_copies.find(client, uid, recordings.values())
     # Last, so every read above (time neighbours, successors, sibling holds) is main's.
     for rid in recordings.keys() & (held - size_held):
         recordings[rid][HELD_WHOLE] = True
@@ -3068,9 +3071,7 @@ def commit_projection(
                 for row in batch_rows:
                     if rid not in row.get('v3_recording_ids', []) or row.get('deleted'):
                         continue
-                    spans = row.get('_v3_claims', {}).get(
-                        rid, [{'start': row['started_at'], 'end': row['finished_at']}]
-                    )
+                    spans = deleted_copies.planned_claims(row, rid, recordings)
                     claims.extend({'conversation_id': row['id'], **span} for span in spans)
                 if original_claims_changed(observed[rid], claims):
                     raise Conflict('source_changed')
@@ -3082,6 +3083,7 @@ def commit_projection(
                     'v3_pending_since': observed[rid].get('v3_pending_since')
                     or recording.get('v3_pending_since')
                     or datetime.now(timezone.utc),
+                    **({HIDES_SPEECH: True} if deleted_copies.hides_speech(recording) else {}),
                 }
                 if recording.get(SIZE_HELD):
                     # Held for size: its claims only, as below.
@@ -3099,7 +3101,7 @@ def commit_projection(
             for row in batch_rows:
                 if rid not in row.get('v3_recording_ids', []) or row.get('deleted'):
                     continue
-                spans = row.get('_v3_claims', {}).get(rid, [{'start': row['started_at'], 'end': row['finished_at']}])
+                spans = deleted_copies.planned_claims(row, rid, recordings)
                 claims.extend({'conversation_id': row['id'], **span} for span in spans)
             # Identical copies (left by an earlier duplicate plan) collapse, so a bloated source shrinks
             # on its next commit instead of failing every pass at the document limit.
@@ -3108,6 +3110,7 @@ def commit_projection(
                 raise Conflict('source_changed')
             wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
+            hides_speech = deleted_copies.hides_speech(recording)
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
                 wake_at = min(wake_at, existing_pending_at or wake_at)
             update = {
@@ -3135,6 +3138,7 @@ def commit_projection(
                 and not recording.get('_v3_derive')
                 and not recording.get('v3_backfill_run')
                 and recording.get('status') == 'completed',
+                **({HIDES_SPEECH: hides_speech} if hides_speech or recording.get(HIDES_SPEECH) else {}),
                 **(backfill_conversion(recording) if recording.get('_v3_derive') else {}),
             }
             if recording.get('_v3_rederive_live'):
@@ -3319,6 +3323,7 @@ def commit_projection(
                     'v3_pending',
                     'v3_pending_since',
                     'v3_audio_purge_pending',
+                    HIDES_SPEECH,
                     'backfill_superseded',
                     QUARANTINE_FIELD,
                     QUARANTINE_EXPIRES_FIELD,
@@ -3410,6 +3415,7 @@ BACKFILL_TRACKED = (
     'backfill_superseded',
     'deleted_spans',
     'v3_backfill_deleted_copies',
+    HIDES_SPEECH,
 )
 BACKFILL_SOURCES = frozenset({'omi', 'phone'})
 # Metadata page for planning an owner's window; a larger window is refused, never truncated.
@@ -3557,6 +3563,8 @@ def load_derive(uid, *, since, until, run_id, rederive=False, firestore_client=N
     # Re-deriving without a parked donor could retire or overwrite its published copies.
     if parked and (claimed & existing.keys() or any(parked & _direct_documents(row) for row in existing.values())):
         raise Conflict('backfill_source_unreadable')
+    # Ordinary conversations stay as their owner sees them. Speech the live builder hid since the move stays hidden.
+    deleted_copies.find(client, uid, [row for row in recordings.values() if row.get(HIDES_SPEECH)])
     state = leases.lease_ref(client, uid, BACKFILL_LEASE).get().to_dict() or {}
     cache = json.loads(decrypt(state['outline_cache'], uid)) if state.get('outline_cache') else []
     return recordings, existing, cache

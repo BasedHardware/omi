@@ -19,7 +19,7 @@ from config.conversations_v3 import (
     surgical_cohesion_enabled,
 )
 from utils.conversations import quality_text
-from utils.conversations.v3 import pending_hold, policy, receipt_copy, sync_repeats
+from utils.conversations.v3 import deleted_copies, pending_hold, policy, receipt_copy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
 from config.output_language import episode_output_language_pinned
@@ -522,6 +522,12 @@ def stretches(
                 continue
             start = origin + timedelta(seconds=float(segment.get('start') or 0))
             end = origin + timedelta(seconds=max(float(segment.get('end') or 0), float(segment.get('start') or 0)))
+            hidden = {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
+            if deleted_copies.hides(row, start, end):
+                # Before the comparison with other recordings: their copy of these words is judged on its own.
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
+                    spent.append(hidden)
+                continue
             normalized = ' '.join(text.casefold().split())
             # Only duplicate capture is dropped: the same speech recorded by another recording at an
             # overlapping time. A speaker repeating a sentence within one recording is real speech.
@@ -545,9 +551,7 @@ def stretches(
                 for old, o_start, o_end, rid in seen[left:right]
             ):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
-                    spent.append(
-                        {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
-                    )
+                    spent.append(hidden)
                 continue
             position = bisect_right(starts, offset, left, right)
             if not independent_copy:
@@ -559,9 +563,7 @@ def stretches(
                 covering.append((start, end, text))
             if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
-                    spent.append(
-                        {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
-                    )
+                    spent.append(hidden)
                 continue
             speaker = (
                 'ME'

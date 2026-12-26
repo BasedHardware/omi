@@ -74,6 +74,7 @@ class ExportAudio:
             for k in (
                 'deleted',
                 'deleted_spans',
+                'v3_hides_speech',
                 SEND_BLOCKED,
                 'v3_audio_erased',
                 'v3_audio_purge_pending',
@@ -122,6 +123,7 @@ class ExportAudio:
                 for key in (
                     'deleted',
                     'deleted_spans',
+                    'v3_hides_speech',
                     SEND_BLOCKED,
                     'v3_pending',
                     'v3_audio_erased',

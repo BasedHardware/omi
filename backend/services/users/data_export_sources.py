@@ -100,7 +100,7 @@ class ExportSources:
             self._removed.add(cid)
         elif row.get('deleted') and isinstance(target, str):
             self._merged[cid] = target
-        if row.get('deleted_spans'):
+        if row.get('deleted_spans') or row.get('v3_hides_speech'):
             self._cut.add(cid)
         for claim in claims if isinstance(claims, list) else ():
             if isinstance(claim, Mapping) and isinstance(claimant := claim.get('conversation_id'), str):

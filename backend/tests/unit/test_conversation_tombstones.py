@@ -468,6 +468,8 @@ def test_account_wipe_erases_kept_person_memories_and_tombstones_even_without_ro
     from database._client import delete_collection_recursive
 
     tombstones.record_deletion('u', 'c')
+    # A recording whose speech is only hidden, because its owner deleted it in another recording.
+    store.rows['users/u/conversations/copy'] = {'recording': True, 'v3_hides_speech': True, 'claims': []}
     monkeypatch.setattr(user_data_deletion, 'account_authority_writer_enabled', lambda: False)
     if root_exists:
         store.rows['users/u'] = {'id': 'u'}

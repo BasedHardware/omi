@@ -215,6 +215,35 @@ def scenario(rng):
     return store, card
 
 
+def around_hidden_speech():
+    """Two claims of the card on one recording, and between them a hole where deleted speech was hidden."""
+
+    def line(start, end):
+        return {'id': f's{start}', 'start': float(start), 'end': float(end), 'text': 'Synthetic line.', 'is_user': True}
+
+    outside, inside = [line(0, 10), line(10, 20), line(40, 60)], [line(0, 20), line(25, 35), line(40, 60)]
+    for hides, stored, neighbour, marked in [
+        ({}, outside, None, False),
+        ({'v3_hides_speech': True}, outside, None, False),
+        ({'v3_hides_speech': False}, outside, None, False),
+        ({'v3_hides_speech': True}, inside, None, False),
+        ({'v3_hides_speech': True}, outside, 'n1', False),
+        ({'v3_hides_speech': True}, outside, 'n1', True),
+    ]:
+        windows = [('c', 0, 20), ('c', 40, LENGTH)] + ([(neighbour, 25, 35)] if neighbour else [])
+        claims = [{'conversation_id': cid, 'start': at(a), 'end': at(b)} for cid, a, b in windows]
+        store = {
+            ('users', UID): {'created_at': at(-3600)},
+            ('users', UID, 'conversations', 'r0'): {'id': 'r0', 'recording': True, 'claims': claims, **hides},
+        }
+        if marked:
+            store[('users', UID, 'deleted_conversations', neighbour)] = {'deleted_at': T0}
+        yield store, {
+            'id': 'c', 'started_at': at(0), 'finished_at': at(LENGTH), 'status': 'completed', 'v3_recording_ids': ['r0'],
+            'structured': {'title': 'Synthetic title'}, 'transcript_segments': stored,
+        }  # fmt: skip
+
+
 def encode(value):
     if isinstance(value, datetime):
         return {'$t': value.isoformat()}
@@ -243,8 +272,7 @@ def answer(store, card):
 def main(count=200, seed=9191, out=None):
     rng = random.Random(int(seed))
     cases = []
-    for _ in range(int(count)):
-        store, card = scenario(rng)
+    for store, card in [*(scenario(rng) for _ in range(int(count))), *around_hidden_speech()]:
         given = {'/'.join(path[2:]): encode(doc) for path, doc in store.items()}
         cases.append({'store': given, 'card': encode(card), **answer(store, card)})
     path = out or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'oracle.json')
