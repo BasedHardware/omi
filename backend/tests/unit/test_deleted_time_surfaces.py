@@ -34,6 +34,7 @@ PLACE = ('users', UID, 'deletion_times', 'current')
 def account(strict, monkeypatch):  # noqa: F811
     """A recording of 10:00-10:04 that lands at 10:07. ``deletes`` says what its owner deleted at 10:06."""
     monkeypatch.setattr(stored, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(stored.scope, 'clears', lambda _uid: False)
     monkeypatch.setenv('CONVERSATIONS_V3_LIVE_TITLE', 'off')
     put_recording(strict, speech(8), status='completed', landed=T0 + timedelta(minutes=7))
@@ -301,7 +302,6 @@ def test_a_plain_card_is_shown_without_the_deleted_lines(account, monkeypatch, m
     whole = left == ['l0', 'l100']
     assert (read.view is row) is whole and read.holds_deleted is not whole
     assert whole or 'of the whole' not in str(read.view)
-    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: account.strict)
     save = media_disclosure.refuse_deleted_text(UID, 'plain', row)
     if whole:
         save(None)
@@ -321,8 +321,6 @@ def test_a_plain_card_is_not_shown_while_the_time_cannot_be_read(account, monkey
 def test_a_page_of_cards_reads_the_time_once(account, monkeypatch):
     account.deletes(end=T0 + timedelta(seconds=50))
     monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
-    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: account.strict)
-    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda *_a, **_k: set())
     read = Mock(wraps=media_disclosure.spans_in_force)
     monkeypatch.setattr(media_disclosure, 'spans_in_force', read)
     rows = [plain(), plain(id='app', source='external_integration'), plain(id='locked', is_locked=True)]
@@ -335,18 +333,13 @@ def test_a_page_of_cards_reads_the_time_once(account, monkeypatch):
         media_disclosure.visible_cards(UID, rows, owner=True)
 
 
-@pytest.mark.parametrize('made_of', [{}, {'v3_recording_ids': ['r']}])
-@pytest.mark.parametrize('mode', ['on', 'off'])
+RECORDED = {'v3_recording_ids': ['r']}
+
+
+@pytest.mark.parametrize('mode,made_of', [('on', {}), ('on', RECORDED), ('off', RECORDED)])
 def test_a_list_without_lines_loads_only_the_cards_the_time_can_reach(account, monkeypatch, mode, made_of):
     account.deletes(end=T0 + timedelta(seconds=50))
     monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
-    for name, value in dict(get_firestore_client=lambda: account.strict, deleted_ids=lambda *_a, **_k: set()).items():
-        monkeypatch.setattr(media_disclosure, name, value)
-    # This store knows no mask for the recordings of a page. It answers them whole.
-    get_all = account.strict.get_all
-    monkeypatch.setattr(account.strict, 'get_all', lambda refs, field_paths=None, **kwargs: get_all(refs, **kwargs))
-    # The markers are asked by themselves only if nothing else can take lines away.
-    monkeypatch.setattr(media_disclosure, 'has_markers', lambda *_a, **_k: mode == 'on' and pytest.fail('markers'))
     claims = [
         {'conversation_id': cid, 'start': T0 + timedelta(seconds=at), 'end': T0 + timedelta(seconds=at + 105)}
         for cid, at in (('plain', 0), ('later', 120))

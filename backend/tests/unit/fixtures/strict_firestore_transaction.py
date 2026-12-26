@@ -105,6 +105,31 @@ _CUT_FIELDS = [
     'v3_audio_purge_pending',
     'v3_audio_erased',
 ]
+# The recordings behind a page of cards (media_disclosure._SOURCE_FIELDS).
+_PAGE_SOURCE_FIELDS = [
+    'id',
+    'recording',
+    'owner_uid',
+    'deleted',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'v3_claims_transferred_to',
+    'sync_merged_into',
+    'sync_merged_from',
+    'is_locked',
+    'claims',
+    'deleted_spans',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'capture_time_trust',
+    'v3_derived',
+    'manual_end',
+    'client_device_id',
+    'device_key',
+    'capture_device_key',
+    'started_at',
+    'finished_at',
+]
 
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
@@ -325,6 +350,7 @@ class StrictFirestoreDocument:
                     'v3_claims_transferred_to',
                 ],
                 _CUT_FIELDS[1:],  # 'recording' is filtered out above
+                [name for name in _PAGE_SOURCE_FIELDS if name != 'recording'],
                 ['sync_batch_session_id'],
                 [
                     'discarded',
@@ -864,6 +890,7 @@ class StrictFirestore:
             ['v3_pending', 'v3_pending_since'],
             ['id'],
             _CUT_FIELDS,
+            _PAGE_SOURCE_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []
