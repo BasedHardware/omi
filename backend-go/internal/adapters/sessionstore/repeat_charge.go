@@ -161,3 +161,44 @@ func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat 
 	})
 	return seconds, txErr
 }
+
+const overdueOwnersSQL = `SELECT DISTINCT uid FROM session_chunks
+ WHERE state='complete' AND metadata ? 'speech_due' AND uid>$1
+ AND settled_at<=statement_timestamp()-interval '2 hours'
+ ORDER BY uid LIMIT 10`
+
+// ResolveOverdueSpeech checks idle owners without waiting for a usage publication.
+// Replicas share the recording read receipt and decideSpeech consumes speech_due
+// in the same transaction as the charge or refund.
+func (s *Store) ResolveOverdueSpeech(ctx context.Context) error {
+	owners, err := s.overdueOwners(ctx)
+	if err != nil {
+		return err
+	}
+	var passErr error
+	for _, uid := range owners {
+		if err := s.resolveSpeech(ctx, uid); err != nil {
+			passErr = errors.Join(passErr, err)
+		}
+	}
+	return passErr
+}
+
+func (s *Store) overdueOwners(ctx context.Context) ([]string, error) {
+	s.speechMu.Lock()
+	defer s.speechMu.Unlock()
+	rows, err := s.pool.Query(ctx, overdueOwnersSQL, s.speechAfter)
+	if err != nil {
+		return nil, err
+	}
+	owners, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	// Advance even when every lookup is taken or inconclusive.
+	s.speechAfter = ""
+	if len(owners) == 10 {
+		s.speechAfter = owners[len(owners)-1]
+	}
+	return owners, nil
+}

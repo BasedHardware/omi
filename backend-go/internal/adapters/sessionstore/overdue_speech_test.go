@@ -1,0 +1,127 @@
+package sessionstore
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+const countedSpeech = "SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations WHERE request_key LIKE 'speech:%'"
+
+func TestOverdueSpeech(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		overdue, repeat        bool
+		due, counted, reserved float64
+	}{
+		{"idle", true, false, 0, 30, 30},
+		{"repeat", true, true, 0, 0, 0},
+		{"young repeat", false, true, 1, 0, 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			settlePhone(t, f, freshPhone)
+			if tc.repeat {
+				f.conversation("live", recording(900, span{900, 1100}))
+			}
+			if tc.overdue {
+				f.exec(twoHours)
+			}
+			for range 2 {
+				if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if f.one(dueCount) != tc.due || f.one(countedSpeech) != tc.counted || f.one(monthlyReserved) != tc.reserved {
+				t.Fatal("unexpected pending speech, charge or reserve")
+			}
+		})
+	}
+}
+
+func TestOverdueSpeechConcurrent(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	f.exec(twoHours)
+	other := New(f.pool, f.queue)
+	other.Plans = f.Plans
+	var wg sync.WaitGroup
+	for _, s := range []*Store{f.Store, other} {
+		wg.Go(func() {
+			if err := s.ResolveOverdueSpeech(t.Context()); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if f.one(dueCount) != 0 || f.one(countedSpeech) != 30 {
+		t.Fatal("expected exactly one charge")
+	}
+}
+
+func TestOverdueSpeechPassesBlockedOwners(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	for i := range 10 {
+		uid := fmt.Sprintf("blocked%d", i)
+		if _, err := f.docs.Raw.Doc("users/"+uid).Set(t.Context(), map[string]any{}); err != nil {
+			t.Fatal(err)
+		}
+		admitWithMetadata(t, f.Store, uid, 1000, 40, freshPhone, &session.AllowanceClaim{Period: thisMonth(), Seconds: 40})
+		settleNext(t, f.Store, uid, session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
+		if err := f.takeRecordingRead(t.Context(), uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.exec(twoHours)
+	for _, want := range []float64{11, 10, 0} {
+		if want == 0 {
+			f.exec(nextMinute)
+		}
+		if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.one(dueCount); got != want {
+			t.Fatalf("pending %v, want %v", got, want)
+		}
+	}
+}
+
+func TestOverdueSpeechContinuesAfterOwnerError(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	admitWithMetadata(t, f.Store, "neighbour", 1000, 40, freshPhone, &session.AllowanceClaim{Period: thisMonth(), Seconds: 40})
+	settleNext(t, f.Store, "neighbour", session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
+	f.exec(twoHours)
+	f.exec(`UPDATE session_chunks SET metadata=metadata-'free_period' WHERE uid='neighbour'`)
+	err := f.ResolveOverdueSpeech(t.Context())
+	if err == nil || f.one(dueCount) != 1 || f.one(countedSpeech) != 30 {
+		t.Fatal("failed owner should stay pending and next owner should count")
+	}
+}
+
+func TestOverdueSpeechIndex(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := t.Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Production already has this index. The migration arrives in #30851.
+	if _, err := tx.Exec(ctx, `CREATE INDEX IF NOT EXISTS session_speech_due ON session_chunks(uid,capture_start_s,chunk_key)
+ WHERE state='complete' AND metadata ? 'speech_due';
+ SET LOCAL enable_seqscan=off`); err != nil {
+		t.Fatal(err)
+	}
+	var plan string
+	if err := tx.QueryRow(ctx, "EXPLAIN (FORMAT JSON) "+overdueOwnersSQL, "").Scan(&plan); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan, "session_speech_due") {
+		t.Fatal("overdue owner query missed partial index")
+	}
+}
