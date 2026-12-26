@@ -610,7 +610,8 @@ def test_extraction_only_proposes_and_never_accepts_or_writes_a_task(monkeypatch
     )
     records = []
 
-    def create(uid, proposal, **kwargs):
+    def create(uid, proposal, *, source_conversation_id, **kwargs):
+        assert source_conversation_id == 'conversation-1'  # its transaction reads that deletion marker
         record = _record(proposal, len(records) + 1)
         records.append(record)
         return record

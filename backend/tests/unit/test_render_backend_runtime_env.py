@@ -951,6 +951,11 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
         'MODULATE_API_KEY',
         'OMI_LLM_GATEWAY_SERVICE_TOKEN',
         'SONIOX_API_KEY',
+        # Task export renews Google Tasks and Asana sign-ins on every role that can export a task.
+        'GOOGLE_TASKS_CLIENT_ID',
+        'GOOGLE_TASKS_CLIENT_SECRET',
+        'ASANA_CLIENT_ID',
+        'ASANA_CLIENT_SECRET',
     }
     # Plugin Transport v2 backend issuer secrets (David, 2026-12-07: wire v2 Ed25519 keys + registry).
     plugin_transport = {
@@ -1981,3 +1986,15 @@ def test_prod_import_jobs_tasks_queue_binds_on_backend_and_integration(monkeypat
                 assert service['env'][key] == {'value': value, 'category': 'reliability'}, (name, key)
         else:
             assert actual == {}, name
+
+
+@pytest.mark.parametrize('stage', ['dev', 'prod'])
+@pytest.mark.parametrize('service', ['backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'])
+def test_cloud_run_services_name_the_private_archive_bucket(stage, service):
+    """Recordings are saved, read and erased here, so no service may depend on a code default."""
+    env = _MANIFEST['environments'][stage]['cloud_run']['services'][service]['env']
+    live_only = Path(__file__).resolve().parents[2] / 'deploy/ops/live_only.yaml'
+    carried = yaml.safe_load(live_only.read_text())['prod']['manifest']
+    if stage == 'prod' and service in carried['BUCKET_PRIVATE_CLOUD_SYNC']:
+        return  # omi-deployer carries the serving revision's value.
+    assert env['BUCKET_PRIVATE_CLOUD_SYNC']['value'] == 'omi-private-cloud-sync'

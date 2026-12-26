@@ -22,6 +22,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | signInFailureDetail | Sign In Failure Detail | provider, error_code | active | onboarding-activation-funnel |
 | onboardingNotificationRequest | Onboarding Notification Request | stage | active | onboarding-activation-funnel |
 | onboardingPermissionResult | Onboarding Permission Result | permission, granted, permanently_denied, services_disabled | active | onboarding-activation-funnel |
+| onboardingWaitingRoom | Onboarding Waiting Room | action | active | onboarding-activation-funnel |
 | devicePairingBlocked | Device Pairing Blocked | reason, android_sdk, ios_version | active | onboarding-activation-funnel |
 | deviceScanEmpty | Device Scan Empty | after_seconds | active | onboarding-activation-funnel |
 | deviceScanEmptyDiagnosis | Device Scan Empty Diagnosis | scan_outcome, peripherals_seen | active | device-scan-empty-diagnosis |
@@ -183,7 +184,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | chatAppConnected | Chat App Connected | channel | active | chat-apps-funnel |
 | chatAppDisconnected | Chat App Disconnected | channel | active | chat-apps-funnel |
 | chatAppWaitlistJoined | Chat App Waitlist Joined | none | active | chat-apps-funnel |
-| paywallOpened | Paywall Opened | source, current_plan | active | subscription-funnel |
+| paywallOpened | Paywall Opened | source, current_plan, has_omi, omi_recording | active | subscription-funnel |
 | freeCapSheetChoice | Free Cap Sheet Choice | choice | active | subscription-funnel |
 | upgradePlanSelected | Upgrade Plan Selected | plan, billing_interval, source | active | subscription-funnel |
 | checkoutOpened | Checkout Opened | plan, billing_interval, source, provider | active | subscription-funnel |
@@ -260,6 +261,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | walIndexMix | WAL Index Mix | rows, encoded_bytes, invalid_rows, invalid_bytes, not_disk_rows, not_disk_bytes, playback_copy_rows, playback_copy_bytes, empty_ring_marker_rows, empty_ring_marker_bytes, protected_rows, protected_bytes, pending_rows, pending_bytes, synced_unconfirmed_rows, synced_unconfirmed_bytes, synced_recent_rows, synced_recent_bytes, synced_old_rows, synced_old_bytes, duplicate_groups, duplicate_extra_rows, duplicate_extra_bytes, duplicate_file_missing_rows, same_path_variant_rows, census_complete | active | wal-index-mix |
 | walCustodyAudit | WAL Custody Audit | agree_covered, agree_pending, disagree, unknown, released | active | wal-custody-audit |
 | appForegroundEnded | App Foreground Ended | foreground_seconds, capturing_seconds | active | app-foreground-time |
+| accountCheckErrorShown | Account Check Error Shown | reason | active | account-check-error |
 | batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
 | conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
 | subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
@@ -276,6 +278,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | agentConnectOptionTapped | Agent Connect Option Tapped | surface, option | active | agent-connect |
 | agentKeyCreated | Agent Key Created | agent, method | active | agent-connect |
 | onboardingAiToolsAnswered | Onboarding AI Tools Answered | chatgpt, claude, coding_agents, personal_agents, other, none | active | agent-connect |
+| onboardingAboutYouAnswered | Onboarding About You Answered | work, meetings, memory, tasks, studying | active | onboarding-activation-funnel |
+| onboardingOrderShown | Onboarding Order Shown | order | active | onboarding-activation-funnel |
 | homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
 | homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
 | homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |

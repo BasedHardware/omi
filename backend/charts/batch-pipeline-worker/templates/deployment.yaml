@@ -106,8 +106,11 @@ kind: Deployment
 metadata:
   name: {{ .instance.name }}
   {{- $hasCompanion := and .Values.autoscaling.balancedPools.enabled (eq .instance.name .Release.Name) }}
-  {{- if or $hasCompanion $privateBinding }}
+  {{- if or $hasCompanion $privateBinding .Values.chartSourceCommit }}
   annotations:
+    {{- with .Values.chartSourceCommit }}
+    omi.ai/chart-source-commit: {{ . | quote }}
+    {{- end }}
     {{- if $hasCompanion }}
     # The existing deployment reporter verifies the required Spot sibling too.
     omi.ai/required-companion-deployment: {{ printf "%s-spot" .Release.Name | quote }}
@@ -176,6 +179,10 @@ spec:
       app.kubernetes.io/instance: {{ .instance.name }}
   template:
     metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
       labels:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
@@ -420,6 +427,9 @@ spec:
             - {name: OMI_ENV_STAGE, value: {{ .Values.stage | quote }}}
             - {name: BATCH_PIPELINE_NAMESPACE, value: {{ .Values.namespace | quote }}}
             - {name: BUCKET_BATCH_PIPELINE, value: {{ required "dedicated staging bucket required" .Values.bucket | quote }}}
+            {{- if .Values.privateCloudSyncBucket }}
+            - {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ .Values.privateCloudSyncBucket | quote }}}
+            {{- end }}
 {{- include "batch-pipeline-worker.canonicalAudioEnv" $ | nindent 12 }}
             # Retained-audio references may name the regional chunk bucket; empty admits only the private bucket.
             - {name: BUCKET_AUDIO_DERIVED, value: {{ .Values.audioDerivedBucket | quote }}}

@@ -251,11 +251,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   String get latestStableFirmwareVersion => _latestStableFirmwareVersion;
   String _latestStableFirmwareMinVersion = '';
 
-  /// Rollback is offered only when the stable release differs from the pendant's firmware and its
-  /// declared minimum lets it install there.
+  /// Rollback is offered only when the stable release differs from the pendant's firmware, its declared
+  /// minimum lets it install there, and the pendant has not refused it ([FirmwareUpdateHold.mayOffer]).
   bool get offersStableFirmwareRollback {
     final current = pairedDevice?.firmwareRevision ?? '';
-    return latestStableFirmwareVersion.isNotEmpty &&
+    return FirmwareUpdateHold.mayOffer(pairedDevice, latestStableFirmwareVersion) &&
         DeviceUtils.normalizeFirmwareVersion(current) != latestStableFirmwareVersion &&
         DeviceUtils.firmwareFloor(currentFirmware: current, minVersion: _latestStableFirmwareMinVersion) ==
             FirmwareFloor.met;
@@ -391,6 +391,21 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       // Tests and early construction may not have WAL ready.
     }
     captureProvider?.updateRecordingDevice(null);
+  }
+
+  /// The live link was made for the account signed in now. [clearUserData] leaves a link up, and one from
+  /// before records for nobody.
+  bool get isConnectedForAccount =>
+      isConnected &&
+      connectedDevice != null &&
+      _admittedConnectGeneration == _sessionGeneration &&
+      _connectedFor?.uid == SharedPreferencesUtil().uid;
+
+  /// Drops a link that is not [isConnectedForAccount], so the device can be found and connected again.
+  Future<void> dropLinkOfPreviousAccount() async {
+    final device = connectedDevice;
+    if (device == null || isConnectedForAccount) return;
+    await ServiceManager.instance().device.disconnectDevice(device.id);
   }
 
   /// Invalidates in-flight connect, firmware, and auto-sync work. The BLE link

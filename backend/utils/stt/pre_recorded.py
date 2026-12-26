@@ -714,12 +714,17 @@ def modulate_prerecorded_from_bytes(
         with httpx.Client(timeout=_verification_timeout(300)) as client:
             burn_seconds = _wav_duration_seconds(audio_bytes)
             observe_request('prerecorded', 'modulate', burn_seconds)
-            from utils.batch_pipeline.vendor_admission import before_post
+            from utils.batch_pipeline.vendor_admission import AudioDispatch, before_post
 
             before_post('modulate', burn_seconds)
             posted = True
             record_vendor_payload('modulate', 'stt', len(audio_bytes))
-            response = client.post(url, headers=headers, files=files, data=data)
+            guard = AudioDispatch()
+            try:
+                response = client.post(url, headers=headers, files=files, data=data, **guard.options())
+            except Exception as error:
+                posted = not guard.refused(error)  # refused before its first byte: no burn, no breaker
+                raise
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as error:

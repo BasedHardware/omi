@@ -1224,6 +1224,16 @@ async def test_completed_copy_inside_a_derived_budget_head_no_longer_blocks_unre
     assert store.size_quarantined('u') == frozenset()
 
 
+@pytest.mark.asyncio
+async def test_a_lapsed_full_card_hold_does_not_keep_the_group_from_being_held(frozen, budget_group):
+    held = frozen.rows[LEASE]
+    held.update(hold('a', ago=2 * store.SIZE_QUARANTINE_HOLD), **{WHY: {'a': store.FULL_CARD}})
+    assert await frozen.run(PASSES - 1) == ['blocked'] * (PASSES - 1)
+    ripen(held)
+    assert await frozen.run(2) == ['blocked', 'committed']
+    assert held[LIST] == ['a', 'b'] and held[WHY] == dict.fromkeys('ab', BUDGET)
+
+
 def test_all_contained_peers_must_fit_together_before_any_is_held(frozen, budget_group, monkeypatch):
     late_copy(frozen.rows, 'd', seconds=10)
     held = frozen.rows[LEASE]

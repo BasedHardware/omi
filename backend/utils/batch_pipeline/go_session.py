@@ -16,6 +16,7 @@ import httpx
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
+from config.go_audio_saver import audio_saver_key
 from config.go_batch import session_edge_key, workerd_endpoint
 from utils.batch_pipeline.go_transport import (
     AdmissionFailure,
@@ -266,10 +267,14 @@ def _submit_failure(status, phase, error, detail=None):
 # A workerd built before these facts ignores the header. Its body decoder would refuse them.
 CAPTURE_HEADER = 'X-Omi-Session-Capture'
 MAX_CAPTURE_BYTES = 4096
+AUDIO_CLAIM_LIMIT = 64
+AUDIO_CLAIM_PATH = '/internal/batch/session-audio-claim'
 AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
 AUDIO_PIECES_PER_CALL = 5000
+EVIDENCE_PATH = '/internal/batch/session-evidence'
+MAX_EVIDENCE_BYTES = 64 << 20  # workerd stops adding results at 4 MiB, but always sends the first one.
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
 COVER_DUE_PATH = '/internal/batch/session-cover-due'
 USAGE_PATH = '/internal/batch/session-usage'
@@ -289,9 +294,12 @@ def _call(
     grant=None,
     capture=None,
     replay=False,
+    limit=65536,
 ):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
+    if not secret and method == 'POST' and path in (AUDIO_CLAIM_PATH, AUDIO_PATH, AUDIO_SAVED_PATH, AUDIO_OWNED_PATH):
+        secret = audio_saver_key().encode()
     parsed = urlsplit(origin)
     if (
         len(secret) < 32
@@ -361,7 +369,7 @@ def _call(
                     detail = response.headers.get('X-Omi-Session-Rejection-Detail')
                 raise ValueError
             reason = 'receipt'
-            reply = json.loads(read_workerd_receipt(response, 65536))
+            reply = json.loads(read_workerd_receipt(response, limit))
             if not isinstance(reply, dict):
                 raise ValueError
             return reply
@@ -505,6 +513,26 @@ def _session_call(path, uid, body):
     return reply
 
 
+def claim_audio() -> list[tuple[str, str]]:
+    # Empty subject. Owner proofs require a nonempty uid.
+    claims = _session_call(AUDIO_CLAIM_PATH, '', {'limit': AUDIO_CLAIM_LIMIT}).get('sessions')
+    if not isinstance(claims, list) or len(claims) > AUDIO_CLAIM_LIMIT:
+        raise GoAdmissionUnavailable('invalid audio claims')
+    result = []
+    for claim in claims:
+        if not isinstance(claim, dict) or not all(
+            isinstance(claim.get(k), str) and claim[k] for k in ('uid', 'session')
+        ):
+            raise GoAdmissionUnavailable('invalid audio target')
+        result.append((claim['uid'], claim['session']))
+    return result
+
+
+def hand_back_audio(uid, session):
+    """Have workerd ask Cloud Run to finish this save. The saver may not list everything its conversation holds."""
+    _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'hand_back': True})
+
+
 def unsaved_audio(uid, session):
     """``(conversation_id, pieces)``: a published session's pieces without saved audio, or None once it is gone."""
     pieces, after = [], ''
@@ -539,6 +567,22 @@ def owns_pieces(uid, session, keys):
         if not reply['owned']:
             return False
     return True
+
+
+def unit_evidence(uid, keys, *, results=False, timeout):
+    """The owner's published pieces among ``keys``, with their words when ``results``.
+
+    None when workerd is too old to say; an erased owner has none.
+    """
+    body = {'keys': keys, 'results': True} if results else {'keys': keys}
+    reply = _call(
+        'POST', EVIDENCE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2, limit=MAX_EVIDENCE_BYTES
+    )
+    if reply is None:
+        return None
+    if reply.get('version') != 1 or not (reply.get('gone') is True or isinstance(reply.get('pieces'), list)):
+        raise GoAdmissionUnavailable('session evidence unavailable')
+    return reply.get('pieces') or []
 
 
 def settle_audio(uid, session, states, *, finished):

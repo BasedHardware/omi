@@ -11,7 +11,8 @@ account, the shared `record_wal_rollover.lifecycle_blocked` guard, current priva
 record whose units are all committed.
 
 It compares packet hashes with the record's admitted live packets. It never uses timestamps alone or sound
-likeness. **Even a full match keeps the 409 and the phone copy**: Android phones on one OS build shared an
+likeness. It always reads every live pack of the record, unlike the phone's own answer, which stops once the packs near
+the file prove it. So `none` never means a pack was left unread: a read that hits a limit is `over_limit`. **Even a full match keeps the 409 and the phone copy**: Android phones on one OS build shared an
 id, so a shared platform cannot prove one phone. Nothing is archived, appended, filled, settled or retried.
 
 ## Reading it

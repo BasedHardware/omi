@@ -17,6 +17,7 @@ import pytz
 import utils.other.silent_device_push as push
 import utils.other.wear_sequence_config as config
 from database.notifications import NewestConversation
+from tests.unit.fixtures.deletion_marks import DeletionMarks
 from utils.executors import run_blocking as real_run_blocking
 from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus, NotificationKind
 from utils.omi_flags import FlagRule, Snapshot
@@ -53,6 +54,7 @@ class World:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.now = NOW
+        self.marks = DeletionMarks(monkeypatch)
         self.users: Dict[str, Dict[str, Any]] = {UID: _user()}
         self.newest: Dict[str, Optional[datetime]] = {UID: NOW - timedelta(hours=50)}
         # (source, client_platform) of each account's newest conversation.
@@ -1765,3 +1767,30 @@ def test_an_active_rule_never_raises_a_dry_run_env_to_on(world: World, monkeypat
     monkeypatch.setenv(push.MODE_ENV, 'dry_run')
     assert push.mode() == 'dry_run'
     assert world.run()[push.WOULD_SEND] == 1 and world.sent == []
+
+
+# ------------------------------------------------------------------ accounts that asked for deletion
+
+
+def test_a_marked_account_gets_no_push_until_the_mark_is_cleared(world: World) -> None:
+    world.add_silent_owner('other')
+    world.marks.uids = {UID}
+    outcomes = world.run()
+    assert [intent.user_id for intent in world.sent] == ['other']
+    assert outcomes['mass_send_skipped'] == 1 and world.marks.loads == 1
+    world.marks.uids = set()
+    world.run()
+    assert [intent.user_id for intent in world.sent] == ['other', UID]
+
+
+def test_no_push_goes_out_while_the_marks_cannot_be_read(world: World) -> None:
+    world.marks.readable = False
+    assert world.run()['mass_send_skipped'] == 1 and world.sent == []
+
+
+def test_a_marked_account_gets_no_trial_lesson(world: World, morning_world: Any) -> None:
+    world.newest[UID] = NOW - timedelta(minutes=40)
+    world.marks.uids = {UID}
+    assert world.run()['mass_send_skipped'] == 1 and world.sent == []
+    world.marks.uids = set()
+    assert world.run()['morning_sent'] == 1

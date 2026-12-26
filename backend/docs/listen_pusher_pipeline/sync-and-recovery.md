@@ -417,6 +417,13 @@ An old progress timestamp alone cannot fail an active worker, override standby, 
 completed result. Inline coordinators retain terminal-write authority. See the
 [two-lane sync runbook](../runbooks/sync-two-lane.md) for recovery and retained-audio limits.
 
+On the Python route, authentication and Python batch status reads share
+`SYNC_STATUS_READ_DEADLINE_SECONDS` from request arrival (default 8 seconds, 0 disables both limits).
+An auth timeout returns 503 with `auth_deadline_exceeded` and `Retry-After: 1`.
+After authentication, an expired batch read returns 200 with `processing` and a 3-second poll hint.
+A transient Firestore transport failure during the status transaction returns 503 with
+`Retry-After: 10`. None of these responses acknowledges audio custody.
+
 ### Sync backfill handler-budget deferral (Cloud Run request timeout)
 
 `backend-sync-backfill` runs each Cloud Tasks sync job inside one `POST /v2/sync-jobs/run` request. Stale sequencer epochs and no-op
@@ -1020,8 +1027,9 @@ server admission timestamp and wait the existing orphan age bound.
 
 ### Historical batch projection
 
-`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats a metered
-release as historical regardless of its clock. It also applies the historical age rule to trusted
+`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats results
+marked `backlog_release` as historical. The [release cutoff](changes/2026-12-23-held-release.md)
+separates this mark from the token debit. Projection also applies the historical age rule to trusted
 batch capture starts. Surviving speech sets the tier on the canonical row in the assignment transaction.
 A v3 recording still reaches the builder. A stretch with historical speech skips the model outline,
 and cards containing that speech retain the tier. Existing notes remain readable. The owner can
@@ -1042,7 +1050,9 @@ To stop, set `stopped=1` there (create if absent), then remove the override. Eac
 
 ## Held audio replay acknowledgement
 
-[Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves the conversation, then validates all jobs in one transaction before releasing holds. A competing settlement returns 409. Retry unchanged until all IDs succeed. Fully linked replays return the original conversation.
+Only the held WAV GET has a [90-second minimum](changes/2026-12-25-held-wav-preparation.md) to finish authorization and prepare the response. Flutter's 120-second attempt includes the transfer.
+
+[Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. A deleted target returns 404. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
 
 ### V3 paid outline replay
 

@@ -2,6 +2,7 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -13,7 +14,9 @@ Future<ApiResult<AccountDeletionStatus>> readAccountDeletionForSignIn({
 }) async {
   final result = await api.status();
   if (result case ApiFailure<AccountDeletionStatus>(:final problem)) {
-    if (problem.kind == ApiProblemKind.transport && allowCachedOfflineAccount) {
+    // Without a network an expired sign-in cannot be renewed, so the request is never even sent.
+    final unanswered = problem.kind == ApiProblemKind.transport || problem.kind == ApiProblemKind.authTransient;
+    if (unanswered && allowCachedOfflineAccount) {
       (fallback ?? recordFallback)(
           const ApiFallbackEvent(reason: ApiFallbackReason.offline, outcome: ApiFallbackOutcome.degraded));
       return const ApiSuccess(AccountDeletionStatus());
@@ -25,6 +28,23 @@ Future<ApiResult<AccountDeletionStatus>> readAccountDeletionForSignIn({
     }
   }
   return result;
+}
+
+/// The account appears signed in a moment before sign-in finishes writing its session, and that write
+/// turns away every request already on its way. Asks again when that happened, so a new sign-in does not
+/// open on an error page. At most [attempts] reads; a failure in a session that stood still is the answer.
+Future<ApiResult<AccountDeletionStatus>> readForSettledSession({
+  required Future<ApiResult<AccountDeletionStatus>> Function() read,
+  required AuthSessionSnapshot? Function() session,
+  required bool Function(AuthSessionSnapshot) isCurrent,
+  int attempts = 3,
+}) async {
+  for (var attempt = 1;; attempt++) {
+    final before = session();
+    final result = await read();
+    if (result is! ApiFailure<AccountDeletionStatus> || before == null || attempt >= attempts) return result;
+    if (isCurrent(before) || session() == null) return result;
+  }
 }
 
 /// Preserve an existing owner's offline startup without admitting another account
