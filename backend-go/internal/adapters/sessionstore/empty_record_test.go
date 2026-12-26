@@ -100,8 +100,15 @@ func TestNativeRecordConcurrentEmptyAndWords(t *testing.T) {
 }
 
 // Stop a mixed upload after binding its new part and before updating the
-// repeated one. A terminal failure must still leave the repeat unlocked.
+// repeated one. A direct report must still leave the repeat unlocked.
 func TestNativeTerminalReportWaitsBeforeTakingTheRepeatedPart(t *testing.T) {
+	for _, kind := range []string{"handover", "held", "words", "silence"} {
+		t.Run(kind, func(t *testing.T) { checkAdmissionBarrier(t, kind) })
+	}
+}
+
+func checkAdmissionBarrier(t *testing.T, kind string) {
+	t.Helper()
 	s, q := testStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -142,7 +149,7 @@ func TestNativeTerminalReportWaitsBeforeTakingTheRepeatedPart(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- q.Tenant(ctx, recordOwner, func(sc *queue.Scope) error {
-			ok, e := s.HandoverGPU(ctx, sc.Admitting(), l.Chunk.Key, l.Reservation(), 3, true, nil)
+			ok, e := finishDuringAdmission(ctx, s, sc.Admitting(), l, kind)
 			if e == nil && !ok {
 				return session.ErrLease
 			}
@@ -170,4 +177,16 @@ func TestNativeTerminalReportWaitsBeforeTakingTheRepeatedPart(t *testing.T) {
 	if err = <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func finishDuringAdmission(ctx context.Context, s *Store, a queue.Admitting, l Lease, kind string) (bool, error) {
+	if kind == "handover" {
+		return s.HandoverGPU(ctx, a, l.Chunk.Key, l.Reservation(), 3, true, nil)
+	}
+	result := session.Result{Paid: true, GPUHeard: kind == "held"}
+	if kind == "words" {
+		result.Payload = []byte(`{"words":[{"word":"yes"}]}`)
+		result.SpeechSeconds = 1
+	}
+	return s.Settle(ctx, a, l.Chunk.Key, l.Reservation(), result)
 }
