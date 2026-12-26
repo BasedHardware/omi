@@ -25,6 +25,11 @@ deletion: the end of the merge chain gives the date. A manual merge purges the r
 once through `purge_batch_owner`, which marks the copy before it erases a part that a living conversation still needs.
 If another purge took the job of a part, and with it the names, the copy stays, as `unknown` or `shared`.
 
+One unit can hold the speech of two recordings. Until projection sorts its words (`conversation_ids`), a unit names the
+recording that it begins in, unless the upload was made for one conversation (`target_conversation_id`). So when a
+deletion takes a unit without words and without such a target, nothing proves that it took no living speech, and the
+copy stays as `unknown`, also after the other parts have their words.
+
 The binding of every part names all the original parts of its upload (`projection_binding.segment_ids`). A purge
 records on the upload which parts it asked about before the upload lost them (`held_copy_checked_parts`), and no
 release that a deletion causes goes ahead while a binding names a part that the upload has lost and no purge has
@@ -46,8 +51,9 @@ copy stays while the living conversation exists.
 Deleting the last card of a v3 recording purges the recording itself. `claim_audio_purge` owes the batch purge under
 the same conditions as before, mostly for a recording with an original on the phone, and that purge releases the copy.
 For any other recording this change starts no batch purge, because one unit can hold the speech of two recordings and
-the purge would take the living one's part as well. Its copy goes with the slow rotation, as before, once projection has
-dropped the words.
+the purge would take the living one's part as well. If its unit already had a result, projection drops the words and the
+copy goes with the slow rotation. If the unit still waited for its result, it is blocked for good, the upload never
+completes and the copy stays. Both are as before.
 
 Copies that no delete touched keep their place in the slow rotation. Every erase rechecks the legal hold and takes the
 background gate from [the earlier change](2026-12-24-background-erase-gate.md), so live audio stays open.
@@ -57,8 +63,9 @@ later than the end of this rollout, because the checks need the fields that this
 the conversations that the upload still names when its copy is released. A Go upload also has to name the
 conversations that asked (`released_by`). One case needs no date: every part of a Go upload is published or silent,
 and Go names the conversation of every part that it erased. The slow rotation erases such a copy anyway, and the
-deletion does it at once. The reasons are counted in `omi_held_content_copy_kept_total`; [the
-runbook](../../runbooks/held-content-acceptance.md) explains them.
+deletion does it at once. `off`, or any other value that is not a time, stops the releases, also of copies that are
+marked `shared`. [The runbook](../../runbooks/held-content-acceptance.md) says what a stop does not reach, and
+explains the reasons counted in `omi_held_content_copy_kept_total`.
 
 An owner with no held audio pays for one query per purge run. The transaction reads each part's job and result once.
 

@@ -16,7 +16,7 @@ from typing import Any, Callable, Iterable
 
 from google.cloud import firestore
 
-from config.conversation_purge_switches import held_copies_deleted_since
+from config.conversation_purge_switches import HELD_COPIES_STOPPED, held_copies_deleted_since
 from database.conversation_batch_purge_jobs import COLLECTION, TOMBSTONES
 from database.conversation_tombstones import TAKEN_IN_FIELDS, taken_in_by
 from database.go_conversation_purge import MAX_MERGE_HOPS
@@ -283,7 +283,10 @@ def reason_gone(client: Any, namespace: str, row: dict[str, Any]) -> bool:
     An upload never completes once it has lost a part without a result, so nothing but this check sees that its other
     parts have their words by now.
     """
-    why, lifted = row.get(KEPT), held_copies_deleted_since() is None
+    why, since = row.get(KEPT), held_copies_deleted_since()
+    lifted = since is None
+    if since == HELD_COPIES_STOPPED:
+        return False
     if why in UNDATED:
         return lifted  # Nothing else kept it.
     if why != Kept.SHARED and not (why == Kept.SHARED_BEFORE_CUTOFF and lifted):
@@ -360,11 +363,28 @@ def _deleted(tx: Any, client: Any, uid: str, names: set[str]) -> set[str]:
     return {tombstone.id for tombstone in _tombstones(client, uid, names, tx) if tombstone.exists}
 
 
-def _owed_words(tx: Any, client: Any, uid: str, parts: list[set[str]], gone: AbstractSet[str]) -> Kept | None:
+def _unplaced(jobs: Rows, results: Rows, parts: Iterable[str]) -> bool:
+    """Whether speech without words in these parts can belong to a conversation that they do not name.
+
+    A part can hold the speech of several recordings. Until projection sorts its words, it names the one that it
+    begins in, unless the upload was made for one conversation.
+    """
+    return any(
+        not jobs[part].get('conversation_ids')
+        and not (jobs[part].get('projection_binding') or {}).get('target_conversation_id')
+        and not _have_words(jobs, results, [part])
+        for part in parts
+    )
+
+
+def _owed_words(
+    tx: Any, client: Any, uid: str, jobs: Rows, results: Rows, parts: list[str], gone: AbstractSet[str]
+) -> Kept | None:
     """Why the audio of deleted parts without words can still feed a living conversation."""
-    if not all(parts):
-        return Kept.UNKNOWN  # Another purge erased the job, and with it the names.
-    names: set[str] = set().union(*parts)
+    named = _names(jobs, results, parts)
+    if not all(named) or _unplaced(jobs, results, parts):
+        return Kept.UNKNOWN  # Without names another purge has erased the job.
+    names: set[str] = set().union(*named)
     if any(_fate(tx, client, uid, name)[0] for name in sorted(names - gone)):
         return Kept.CLAIMED
     return next((why for name in sorted(names & gone) if (why := _fate(tx, client, uid, name)[0])), None)
@@ -433,8 +453,8 @@ def _dropped_fates(tx: Any, client: Any, uid: str, dropped: list[set[str]]) -> s
     reasons: set[Kept] = set()
     for names in dropped:
         fates = {_fate(tx, client, uid, name)[0] for name in sorted(names)}
-        # A part also names the conversations that took its other words, and those owe nothing. But some deleted
-        # conversation is behind every drop. If the part does not name it, nothing says that it was not merged.
+        # Some deleted conversation is behind every drop. If the part does not name it, nothing says that it was not
+        # merged.
         reasons |= {why for why in OWED_WORDS if why in fates} or (set() if None in fates else {Kept.UNKNOWN})
     return reasons
 
@@ -470,7 +490,9 @@ def _needed(
         return needed or _too_early(client, uid, _deleted(tx, client, uid, named) or gone, tx)
     if intake.get('coalesce_group') or intake.get('coalesce_target'):
         return Kept.COALESCED
-    return _why_kept(tx, client, uid, named) if all(names) else Kept.SHARED
+    if not all(names):
+        return Kept.SHARED
+    return Kept.UNKNOWN if _unplaced(jobs, results, jobs) else _why_kept(tx, client, uid, named)
 
 
 def _waiting(client: Any, uid: str, intake_id: str) -> list[Any]:
@@ -563,7 +585,7 @@ def release_transcribed(
             jobs, results = _read(tx, client, namespace, intake)
             names = _names(jobs, results, lost)
             if not _have_words(jobs, results, lost):
-                if used := _owed_words(tx, client, uid, names, set(gone)):
+                if used := _owed_words(tx, client, uid, jobs, results, lost, set(gone)):
                     return used
             if _lost_unchecked(intake, jobs):
                 return Kept.UNKNOWN
@@ -598,7 +620,7 @@ def keep_owed_words(client: Any, namespace: str, uid: str, part: Any, conversati
             jobs, results = _read(tx, client, namespace, {'segment_ids': [part.id]})
             if _have_words(jobs, results, jobs):
                 return None
-            return _owed_words(tx, client, uid, _names(jobs, results, jobs), {conversation_id})
+            return _owed_words(tx, client, uid, jobs, results, list(jobs), {conversation_id})
 
         why, rows = _settle_holds(tx, holds, upload.id, needed)
         _remember(tx, upload, intake, why if rows else needed(), [part.id])

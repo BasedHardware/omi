@@ -127,8 +127,12 @@ now. `shared`, `claimed`, `merged`, `coalesced` and `retained` mean that a livin
 audio. The slow rotation asks again for a `shared` copy and releases it only when the upload record shows that every
 other part is published with its words, or silent. `before_cutoff` and `shared_before_cutoff` mean that the deletion is
 outside `HELD_COPY_DELETIONS_SINCE`, and `no_date` that its date or the conversation that asked is not known. `unknown`
-means that a check could not prove what the deletion took. None of these is released by waiting: ask the approver
-before you change the limit. `go_outdated` waits for a Go worker that sends `released`; one slow
+means that a check could not prove what the deletion took, for example because the part had no words yet and can hold
+speech of another recording. None of these is released by waiting: ask the approver before you change the limit.
+To stop the releases set `HELD_COPY_DELETIONS_SINCE=off` on `backend-sync`, and in the deploy configuration, or the
+next deploy lifts the stop. A copy that is already released still goes, usually within two minutes. The stop also does
+not hold the copy of an upload that finished normally, or that its owner cancelled. Copies of conversations deleted
+during a stop, or before a new date, stay until the limit is lifted with `all`. `go_outdated` waits for a Go worker that sends `released`; one slow
 rotation after that worker is live it must be 0.
 
 `omi_processing_backlog_choice_total{source,outcome}` counts owner choices:

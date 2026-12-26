@@ -107,18 +107,22 @@ class Owner:
         self.user.collection('stt_cap_holds').document(hold_id).set(row)
         return path
 
-    def python_upload(self, job, units, *, projected=False, **intake):
-        """An upload admitted by the Python pipeline: one unit per conversation id."""
+    def python_upload(self, job, units, *, projected=False, placed=True, **intake):
+        """An upload admitted by the Python pipeline: one unit per conversation id, made for that conversation.
+
+        Without ``placed`` the units come from the capture clock, and only name the recording that they begin in.
+        """
         segments = [f'{job}-{index}' for index in range(len(units))]
         binding = {'owner_id': self.uid, 'job_id': job, 'content_id': f'{job}-content', 'segment_ids': segments}
         for segment, conversation_id in zip(segments, units):
+            target = {'target_conversation_id': conversation_id} if placed else {}
             self.client.collection(f'{NS}_jobs').document(segment).set(
                 {
                     'owner_id': self.uid,
                     'owner_key': privacy_owner_key(self.uid),
                     'segment_id': segment,
                     'conversation_id': conversation_id,
-                    'projection_binding': binding,
+                    'projection_binding': {**binding, **target},
                     'state': 'ready',
                     'priority': 1,
                     'duration_seconds': 30.0,
@@ -1325,12 +1329,67 @@ def shared_upload_whose_record_expires(owner):
     owner.assert_kept(path)
 
 
+def unit_that_can_hold_another_recording(owner):
+    """A unit from the capture clock can hold the speech of two recordings, and names only the first one.
+
+    Until its words are sorted nothing says that the deletion took all of its speech, so the copy stays.
+    """
+    owner.known_to_batch()
+    owner.conversation('live')
+    for words in (False, True):
+        for shared in (False, True):
+            job = f'bp_{words}_{shared}'
+            owner.conversation('gone')
+            owner.python_upload(job, ['gone', 'live'] if shared else ['gone'], placed=False)
+            path = owner.held(f'h-{job}', job=job)
+            if words:
+                owner.transcribed(f'{job}-0', conversation_id='gone')
+                owner.client.collection(f'{NS}_jobs').document(f'{job}-0').update({'conversation_ids': ['gone']})
+            owner.delete('gone')
+            if shared:
+                owner.transcribed(f'{job}-1')
+            owner.sweep(slow_pass_arrived=True)
+            if words:
+                owner.assert_erased(path)
+            else:
+                owner.assert_kept(path)
+                assert owner.kept_reason(f'h-{job}') == 'unknown', owner.kept_reason(f'h-{job}')
+                with patch.dict(os.environ, {HELD_COPIES_SINCE: 'all'}):
+                    owner.sweep(slow_pass_arrived=True)
+                owner.assert_kept(path)
+            owner.user.collection('deleted_conversations').document('gone').delete()
+
+
+def merge_source_that_can_hold_another_recording(owner):
+    """The same for a part that a manual merge erases there and then."""
+    owner.known_to_batch()
+    owner.conversation('older')
+    owner.tombstone('older')
+    owner.python_upload('bp_one', ['older', 'live'], placed=False)
+    path = owner.held('h', job='bp_one')
+    inline_purge.purge_batch_owner(owner.uid, firestore_client=owner.client, conversation_id='older')
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'unknown', owner.kept_reason()
+
+
+def stop_keeps_a_shared_copy(owner):
+    """``off`` also stops the release of a copy that a deletion before it had marked."""
+    path = shared_upload_whose_live_part_waits(owner)
+    owner.transcribed('bp_two-1')
+    with patch.dict(os.environ, {HELD_COPIES_SINCE: 'off'}):
+        owner.sweep(slow_pass_arrived=True)
+        owner.assert_kept(path)
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_erased(path)
+
+
 def last_card_of_a_recording(owner):
     """The person deletes the only card of a recording whose upload still waits for its words.
 
     The recording's own purge owes the batch rows only when the recording has an original on the phone, as before.
-    Otherwise it leaves the unit whole, which another recording can share, and the copy goes with the slow rotation
-    once projection has dropped the words.
+    Otherwise it leaves the unit whole, which another recording can share. If the unit had a result, projection drops
+    the words and the copy goes with the slow rotation. A unit that still waits for its result is blocked for good,
+    and the copy stays, as before.
     """
     end = purge_jobs._now()
     span = {'started_at': end - timedelta(minutes=1), 'finished_at': end}
@@ -2065,6 +2124,9 @@ CASES = (
     shared_upload_whose_live_part_is_deleted_too,
     shared_upload_whose_record_expires,
     last_card_of_a_recording,
+    unit_that_can_hold_another_recording,
+    merge_source_that_can_hold_another_recording,
+    stop_keeps_a_shared_copy,
     go_copy_whose_live_part_has_no_words,
     go_copies_that_no_delete_touched,
     source_that_a_merge_removed,

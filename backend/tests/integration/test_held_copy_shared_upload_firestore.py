@@ -1,4 +1,4 @@
-"""An upload that lost a part without a result, with the real purge and projector: its held copy must not stay."""
+"""An upload that lost its deleted part, with the real purge and projector: when its held copy goes, and when not."""
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -17,9 +17,12 @@ from utils.sync import cap_hold_recovery
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.parametrize('deleted', [0, 1])
-@pytest.mark.parametrize('had_words', [True, False])
-def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, deleted, had_words):  # noqa: F811
+# Parts are published in order, so the second one alone is never published.
+@pytest.mark.parametrize(
+    'stage,deleted',
+    [('waiting', 0), ('waiting', 1), ('transcribed', 0), ('transcribed', 1), ('published', 0)],
+)
+def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, deleted, stage):  # noqa: F811
     monkeypatch.setenv(HELD_COPIES_SINCE, 'all')
     batch = lane.seed(('first', 'second'))
     namespace, job = lane.store.namespace, batch.binding.job_id
@@ -35,8 +38,12 @@ def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, dele
     )
     hold = lane.user.collection('stt_cap_holds').document('h')
     hold.set({'state': 'batch_admitted', 'batch_job_id': job})
-    if had_words:
+    if stage != 'waiting':
         lane.finish(batch, deleted)
+    if stage == 'published':
+        lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+        words = lane.projector.store.ref('results', gone).get().to_dict() or {}
+        assert (words.get('projection') or {}).get('state') == 'ready'
 
     conversation = batch.items[deleted].conversation_id
     tombstone = {'deleted_at': datetime.now(timezone.utc), 'merged_into': None}
@@ -58,7 +65,8 @@ def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, dele
         namespaces=[namespace],
         delete_uri=lambda *_: None,
     )
-    assert (hold.get().to_dict() or {})['held_copy_kept'] == 'shared'
+    # Before its words are sorted, the deleted part could also hold speech of a recording that it does not name.
+    assert (hold.get().to_dict() or {})['held_copy_kept'] == ('shared' if stage == 'published' else 'unknown')
 
     monkeypatch.setattr(cap_hold_recovery.cap_hold, 'get_firestore_client', lambda: lane.client)
     monkeypatch.setattr(cap_hold_recovery, '_namespace', lambda: namespace)
@@ -72,6 +80,6 @@ def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, dele
     lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
     assert (lane.projector.store.ref('results', living).get().to_dict() or {})['projection']['state'] == 'ready'
     # The upload completes only if the deleted part came first and had a result. Otherwise it stays open for good,
-    # and the copy must go all the same.
-    assert handoff_projected(lane.uid, job, store=lane.store) is (had_words and deleted == 0)
-    assert slow_rotation()['state'] == 'completed'
+    # and that must not decide about the copy.
+    assert handoff_projected(lane.uid, job, store=lane.store) is (stage != 'waiting' and deleted == 0)
+    assert slow_rotation()['state'] == ('completed' if stage == 'published' else 'batch_admitted')
