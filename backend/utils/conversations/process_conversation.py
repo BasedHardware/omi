@@ -3469,6 +3469,7 @@ def _process_conversation_steps(
         finalization_fence is not None
         and not is_reprocess
         and not lazy_effects
+        and not quiet
         and not conversation.discarded
         and not payload.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD)
         and conversation.structured
@@ -3537,7 +3538,8 @@ def _process_conversation_steps(
 
     if quiet and not (historical or content_excluded):
         with suppress(Exception):  # Search and chat find it, but the notes stand without it. The saver counts errors.
-            save_structured_vector(uid, conversation)
+            if not known_deleted(uid, conversation.id):
+                save_structured_vector(uid, conversation)
         # Extraction sends nothing. The v3 builder has a stage of its own for it.
         if not v3_policy.flag(conversation, 'v3_derived'):
             if not defer_derived_effects:

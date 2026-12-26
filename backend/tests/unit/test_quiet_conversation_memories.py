@@ -54,6 +54,7 @@ def run(harness, trigger, deferred):
 def test_only_memories_are_made_and_they_carry_a_check(quiet, trigger, deferred):
     run(quiet, trigger, deferred)
     assert quiet.ran == ['summary', 'persist', 'memories']
+    quiet.pc.save_structured_vector.assert_called_once()
     [source] = quiet.sources
     if trigger in OWN_CHECK:
         assert source == UndeletedConversation(CID)
@@ -67,6 +68,7 @@ def test_a_conversation_deleted_while_its_notes_were_saved_gets_none(quiet, trig
     quiet.delete_during = 'persist'
     run(quiet, trigger, deferred)
     assert quiet.ran == ['summary', 'persist'] and quiet.sources == []
+    quiet.pc.save_structured_vector.assert_not_called()  # Nor a search entry.
 
 
 @pytest.mark.parametrize('trigger', ALL)

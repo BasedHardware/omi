@@ -2528,6 +2528,14 @@ class TestFinalizationTaskCapture:
         assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
         pc._get_structured.assert_called_once()
         pc.upsert_action_item_vectors_batch.assert_called_once()
+
+    async def test_a_quiet_conversation_owes_no_tasks(self, capture):
+        """With a marker nobody takes off, it could never be quiet again once new words made it ordinary."""
+        capture.rows[_CAPTURE_ROW]['v3_quiet_repair'] = True
+        assert (await _deliver_capture(1)).value == 'completed'
+        row = capture.rows[_CAPTURE_ROW]
+        assert row['status'] == 'completed' and row.get(finalization_tasks.PENDING_JOB) is None
+        assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
         persisted_finalizer.lifecycle_service.complete_finalization_fanout.assert_called_once()
 
     async def test_lazy_rollout_cannot_take_over_eager_capture(self, capture, monkeypatch):
