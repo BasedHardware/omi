@@ -369,7 +369,13 @@ void main() {
           reason: 'a changed estimate requires another confirmation',
         );
         expect(confirm, findsOneWidget);
-        expect(find.textContaining('About 30 minutes'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byWidgetPredicate((widget) => widget is AlertDialog || widget is CupertinoAlertDialog),
+            matching: find.textContaining('About 30 minutes'),
+          ),
+          findsOneWidget,
+        );
 
         usage.debugSetSubscription(
           _backlogSubscription('waiting_choice', hours: 0.501),
