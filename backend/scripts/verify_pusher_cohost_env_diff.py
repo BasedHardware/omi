@@ -274,7 +274,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "USE_VERTEX_AI",
             "VAD_GATE_MODE",
             "WAKE_WORD_ADJUDICATION_ENABLED",
-            "X_OAUTH_CLIENT_SECRET",
         }
     )
     | _TRANSLATION_LISTEN_ONLY
@@ -434,7 +433,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "USE_VERTEX_AI",
             "VAD_GATE_MODE",
             "WAKE_WORD_ADJUDICATION_ENABLED",
-            "X_OAUTH_CLIENT_SECRET",
         }
     )
     | _TRANSLATION_LISTEN_ONLY

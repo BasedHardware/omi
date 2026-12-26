@@ -23,6 +23,10 @@ def account(monkeypatch):
         registered: list = []
         looked_up: list = []
         posts = [{'id': '1', 'text': 'first', 'created_at': 'd'}, {'id': '2', 'text': 'second', 'created_at': 'd'}]
+        configured = True
+        provider_down = False
+        being_deleted = False
+        disconnects_midway = False
 
     state = Account()
     state.saved, state.registered, state.looked_up = {}, [], []
@@ -32,17 +36,24 @@ def account(monkeypatch):
 
     async def timeline(handle):
         state.looked_up.append(handle)
+        if state.provider_down:
+            raise RuntimeError('provider down')
         return social.TwitterTimeline(timeline=state.posts)
 
+    def save(_uid, posts):
+        if state.disconnects_midway:
+            state.saved['connected'] = False
+        return len(posts)
+
     monkeypatch.setattr(x_connector, 'run_blocking', inline)
-    monkeypatch.setattr(x_connector, 'account_deletion_blocks_user_work', lambda _uid: False)
+    monkeypatch.setattr(x_connector, 'account_deletion_blocks_user_work', lambda _uid: state.being_deleted)
     monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *_args: dict(state.saved))
     monkeypatch.setattr(x_connector.users_db, 'set_integration', lambda _uid, _key, data: state.saved.update(data))
     monkeypatch.setattr(x_connector, '_register_user', state.registered.append)
-    monkeypatch.setattr(x_connector.x_posts_db, 'save_x_posts', lambda _uid, posts: len(posts))
+    monkeypatch.setattr(x_connector.x_posts_db, 'save_x_posts', save)
     monkeypatch.setattr(x_connector.x_posts_db, 'get_pending_memory_extraction_posts', lambda *_args: [])
     monkeypatch.setattr(x_connector.x_posts_db, 'count_x_posts', lambda _uid: len(state.posts))
-    monkeypatch.setattr(social, 'is_rapid_api_configured', lambda: True)
+    monkeypatch.setattr(social, 'is_rapid_api_configured', lambda: state.configured)
     monkeypatch.setattr(social, 'get_twitter_timeline', timeline)
     return state
 
@@ -82,15 +93,12 @@ def test_text_that_is_not_an_x_name_is_never_looked_up(client, account, name):
     assert account.looked_up == []
 
 
-def test_a_failed_or_unconfigured_lookup_is_not_a_success(client, account, monkeypatch):
-    async def broken(_handle):
-        raise RuntimeError('provider down')
-
-    monkeypatch.setattr(social, 'get_twitter_timeline', broken)
+def test_a_failed_or_unconfigured_lookup_is_not_a_success(client, account):
+    account.provider_down = True
     assert client.post('/v1/x/sync?handle=someone').json()['error'] == 'fetch_failed'
     assert account.saved == {'syncing': False}
 
-    monkeypatch.setattr(social, 'is_rapid_api_configured', lambda: False)
+    account.configured = False
     assert client.post('/v1/x/sync?handle=someone').json()['error'] == 'rapidapi_not_configured'
 
 
@@ -103,14 +111,9 @@ def test_released_apps_refresh_the_saved_account_without_sending_a_name(client, 
     assert client.post('/v1/x/sync').json()['error'] == 'not_connected'
 
 
-async def test_a_disconnect_during_a_refresh_stays_disconnected(account, monkeypatch):
+async def test_a_disconnect_during_a_refresh_stays_disconnected(account):
     account.saved = {'connected': True, 'handle': 'someone'}
-
-    def save(_uid, posts):
-        account.saved['connected'] = False
-        return len(posts)
-
-    monkeypatch.setattr(x_connector.x_posts_db, 'save_x_posts', save)
+    account.disconnects_midway = True
     await x_connector.sync_x_for_user('uid-1')
 
     assert account.saved['connected'] is False
@@ -148,15 +151,13 @@ async def test_accounts_with_nothing_to_read_do_not_fail_the_scheduled_run(monke
     x_connector.raise_if_x_sync_job_failed(summary)
 
 
-async def test_pending_deletion_skips_before_loading_the_connection(monkeypatch):
-    get_integration = Mock()
-    monkeypatch.setattr(x_connector, 'account_deletion_blocks_user_work', lambda _uid: True)
-    monkeypatch.setattr(x_connector.users_db, 'get_integration', get_integration)
+async def test_an_account_being_deleted_is_neither_read_nor_written(account):
+    account.being_deleted = True
 
     result = await x_connector.sync_x_for_user('pending-owner', handle='someone')
 
     assert (result['success'], result['skipped']) == (False, 'account_deletion')
-    get_integration.assert_not_called()
+    assert (account.looked_up, account.saved) == ([], {})
 
 
 def test_clearing_tokens_touches_only_x_connections_and_only_when_applied():
