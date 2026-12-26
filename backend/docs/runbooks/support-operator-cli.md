@@ -121,24 +121,32 @@ names no account, no API returns the mark, and the account wipe erases it.
 
 ## Deleted time
 
+**Do not set a time on a real account, and erase nothing because of one, before the Chief of Staff has said yes for that
+account.** Each account needs its own yes. Until then use `set` only on our own test account.
+
 For an owner who asked to erase a period, or everything so far, and keeps the account. Sound from that time that
 arrives later is held instead of becoming a conversation. Set it only on such a request: never because
 somebody deleted conversations in the app, and never for a request to delete the whole account.
 
 | Command | Effect |
 | --- | --- |
-| `deleted-time show <uid>` | The `switch`, the deleted times with their `index`, the `revision` that `lift` needs, in `notes` what else waits because of them, and `erase_nothing_before`: 10 minutes after the deleted time ended and 5 minutes after it was set, whichever is later. `set` prints the same before it writes |
-| `deleted-time set <uid> --everything --before <time> --apply` | Everything recorded before that time |
-| `deleted-time set <uid> --from <time> --before <time> --apply` | Only that period. Times need a zone and may not be in the future. If the owner named single recordings, set one period for each, from its start to its end: a piece that comes back can have another id and other cuts, but not another time |
+| `deleted-time show <uid>` | The `switch`, the deleted times with their `index`, the `revision` that a change needs, in `notes` what else waits because of them, and `erase_nothing_before`: 10 minutes after the deleted time ended and 5 minutes after it was set, whichever is later. `set` without `--apply` prints the same and writes nothing |
+| `deleted-time set <uid> --everything --before <time> --revision R --apply` | Everything recorded before that time |
+| `deleted-time set <uid> --from <time> --before <time> --revision R --apply` | Only that period. Times need a zone and may not be in the future. If the owner named single recordings, set one period for each, from its start to its end: a piece that comes back can have another id and other cuts, but not another time |
 | `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on the phone within a day if the app syncs, however old it is by then. Recordings that were built without their lines are built again |
 | `deleted-time rebuild <uid> --apply` | Repeats that last step, if `lift` says that not every recording is marked |
 
-Look twice: run `show`, compare the times with the owner's own words, then run the change with the `revision` you saw.
-It is refused if anything changed in between. Check the account id against the ticket: a wrong one holds a stranger's
-sound until somebody lifts it.
+Look twice: run the change without `--apply`, compare the times with the owner's own words, then run it again with
+`--apply` and the `revision` printed under `before`. It is refused without one, and if anything changed in between.
+Check the account id against the ticket: a wrong one holds a stranger's sound until somebody lifts it.
 
 Erase nothing before `erase_nothing_before`. No server uses a list of accounts for longer than a minute, also when it
 cannot get a new one, so by then all of them know the time.
+
+**Before anything is erased, a person must look at everything dated in the 10 minutes after the deleted time ended.** A
+desktop app that lost its connection sends old live sound up to 6 minutes late, and it is dated as it arrives: it is not
+held, and it can belong to the deleted time. If you cannot tell, do not erase, and ask. The other way round is fine: new
+sound from a recorder with a slow clock can wait although it was recorded just after the border.
 
 The command erases nothing that is stored. Without `DELETED_TIME_ENABLED=on` where it runs, `ops.py` knows only `show`.
 Set it only when every server has it on too: `switch` is the setting of the command, not of the servers, and
@@ -303,3 +311,29 @@ uses a separate flow with proof tied to the anonymous source account.
    account change, record explicit consent in the private ticket for the
    affected accounts, the specific action, and its expected effects. Then use
    an approved operator procedure for that action.
+
+## Early recordings
+
+A recording without a trusted date that seems older than the account's first pairing is closed, because it may be from
+someone who used the pendant before. When the owner misses their own recordings, find out which ones are theirs. Write
+the ids of exactly those into a file, one per line, and open them:
+
+```bash
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings status UID
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE --sha256 SUM --apply
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings undo UID --apply
+```
+
+- There is no way to open a whole account. Everything that is not on the list stays closed, and later recordings are
+  judged by their date as before.
+- List recordings, not the cards made from them. A card opens only when all of its recordings are open; the dry run
+  counts the cards that would open and those that stay closed.
+- The dry run prints the checksum of the list. `--apply` needs the same one, so an approval holds for one list only.
+- One entry that is deleted, on hold, a card, or not closed as early refuses the whole list.
+- Opened recordings appear as they are stored: nothing is summarized, sent or indexed for search.
+- `undo` closes everything that is open on the account. Neither command erases
+  anything, sets an expiry date or prints an id. A card that is rebuilt while it is closed gets the usual expiry date.
+- A stopped `open` or `undo` can be run again; it goes on with what is left.
+
+How the servers treat these recordings: `backend/docs/listen_pusher_pipeline/changes/2026-12-26-recordings-before-pairing.md`.

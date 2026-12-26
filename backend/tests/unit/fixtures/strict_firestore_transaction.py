@@ -40,6 +40,8 @@ from google.cloud.firestore_v1.base_query import FieldFilter, Or
 from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, WITHHELD_FIELDS
+
 
 class ReadAfterWriteError(RuntimeError):
     """Raised when a transaction performs a read after staging a write."""
@@ -132,7 +134,16 @@ _PAGE_SOURCE_FIELDS = [
     'capture_device_key',
     'started_at',
     'finished_at',
+    'early_recording_opened',
 ]
+
+# An undo reads the marks of what its change names (review_change_sources.without_marked);
+# test_early_recording_undo_emulator.py proves these reads.
+_EARLY_RECORDING_FIELDS = (
+    [*PAIRING_READ_FIELDS],
+    [*PAIRING_READ_FIELDS, 'conversation_id'],
+    [*WITHHELD_FIELDS],
+)
 
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
@@ -453,6 +464,7 @@ class StrictFirestoreDocument:
                     'home_hidden_reason',
                     'finished_at',
                 ],
+                *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(
                     "only privacy, folder membership, language, episode visibility and speaker-evidence projections "
@@ -894,6 +906,7 @@ class StrictFirestore:
             ['id'],
             _CUT_FIELDS,
             _PAGE_SOURCE_FIELDS,
+            *_EARLY_RECORDING_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []

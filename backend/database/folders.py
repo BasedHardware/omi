@@ -27,6 +27,7 @@ from database.ports.folders import (
     FolderUpdate,
     resolve_category_folder_id as resolve_category_folder_id,
 )
+from models.pre_pairing_quarantine import QUARANTINE_REASON, is_pre_pairing_quarantined
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ _COPY_COUNT_FIELDS = (
     'dream_duplicate_of',
     'status',
     'pre_pairing_quarantined',
+    'home_hidden_reason',
 )
 
 
@@ -58,7 +60,7 @@ def counts_in_folder(row: dict[str, Any]) -> bool:
         or row.get('deleted')
         or row.get('dream_duplicate_of')
         or row.get('status') == 'failed'
-        or row.get('pre_pairing_quarantined')
+        or is_pre_pairing_quarantined(row)
     )
 
 
@@ -474,6 +476,7 @@ class FirestoreFolders:
         for layer in (
             listed.where(filter=FieldFilter('deleted', '==', True)),
             listed.where(filter=FieldFilter('pre_pairing_quarantined', '==', True)),
+            listed.where(filter=FieldFilter('home_hidden_reason', '==', QUARANTINE_REASON)),
             listed.where(filter=FieldFilter('status', '==', 'failed')),
             # Owner-wide, like the shared conversation count: with a folder it would need its own index.
             conversations.where(filter=FieldFilter('dream_duplicate_of', '>', '')),
