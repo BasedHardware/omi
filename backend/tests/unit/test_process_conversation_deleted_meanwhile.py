@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from database.action_item_refresh import Rewrite
 from database.conversation_effect_fence import ConversationEffectSourceChanged, UndeletedConversation
 from database.conversation_markers import ConversationMarkersUnavailable
 from models.conversation_enums import ConversationSource
@@ -71,8 +72,7 @@ class Harness:
         monkeypatch.setattr(pc, 'conversation_created_webhook', AsyncMock(side_effect=self.stage('webhook')))
         monkeypatch.setattr(pc.conversations_db, 'create_audio_files_from_chunks', self.stage('audio', []))
         monkeypatch.setattr(pc.conversation_capture, 'canonical_conversation_fields', lambda *a: {})
-        monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', self.create_tasks)
-        monkeypatch.setattr(pc, 'replaceable', lambda *a: None)
+        monkeypatch.setattr(pc.action_item_refresh_db, 'replace', self.create_tasks)
         monkeypatch.setattr(pc, '_deliver_written_action_items', MagicMock())
         monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, run, *a, **k: run(*a, **k))
 
@@ -109,12 +109,12 @@ class Harness:
         assert effect_source == UndeletedConversation(CID)
         self.stage('goals')()
 
-    def create_tasks(self, _uid, items, *, source_conversation_id, **_kwargs):
-        assert source_conversation_id == CID
+    def create_tasks(self, _uid, conversation_id, items):
+        assert conversation_id == CID
         if CID in self.deleted:  # as the task transaction does with that id
-            raise ConversationEffectSourceChanged('deleted')
+            return Rewrite()
         self.stage('tasks')()
-        return ['task' for _ in items]
+        return Rewrite(live=[{**item, 'id': 'task'} for item in items], created=['task' for _ in items])
 
     def process(self, trigger=ProcessingTrigger.USER_REPROCESS, **kwargs):
         return self.pc.process_conversation(

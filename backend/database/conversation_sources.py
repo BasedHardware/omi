@@ -5,7 +5,7 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
+from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
 
 T = TypeVar('T')
@@ -80,6 +80,55 @@ def names_a_document(key: str) -> bool:
     """Firestore refuses to look up any other id, so it names no conversation."""
     refused = re.fullmatch(r'\.\.?|__.*__|.*[/\ud800-\udfff].*', key, re.S)
     return not refused and 0 < len(key.encode()) <= 1500
+
+
+def deletions_carried_out(uid: str, ids: set[str], *, client=None) -> set[str]:
+    """The ids whose owner deleted the conversation for good.
+
+    An id without a record is not one of them, nor is a record that a merge wrote (its words live on in
+    another conversation) or that still waits on a legal hold.
+    """
+    if not uid or not names_a_document(uid):
+        raise ConversationMarkersUnavailable("Invalid owner")
+    keys = sorted(filter(names_a_document, ids))
+    deleted: set[str] = set()
+    if not keys:
+        return deleted
+    try:
+        if client is None:
+            from database._client import get_firestore_client
+
+            client = get_firestore_client()
+        user = client.collection('users').document(uid)
+        for start in range(0, len(keys), 100):
+            markers = client.get_all(
+                [user.collection('deleted_conversations').document(key) for key in keys[start : start + 100]],
+                field_paths=['sync_merged_into', 'kept_by_merge', 'legal_hold_deferred'],
+                timeout=BATCH_READ_SECONDS,
+                retry=FIRESTORE_NO_RETRY,
+            )
+            candidates = []
+            for doc in markers:
+                if not doc.exists:
+                    continue
+                marker = doc.to_dict() or {}
+                if any(marker.get(key) for key in ('sync_merged_into', 'kept_by_merge', 'legal_hold_deferred')):
+                    continue
+                candidates.append(user.collection('conversations').document(doc.id))
+            # A marker alone proves intent. Until the raw row is gone or retired it still backs shared rows.
+            if candidates:
+                for row in client.get_all(
+                    candidates,
+                    field_paths=['deleted', 'sync_merged_into'],
+                    timeout=BATCH_READ_SECONDS,
+                    retry=FIRESTORE_NO_RETRY,
+                ):
+                    data = row.to_dict() or {}
+                    if not row.exists or (data.get('deleted') is True and not data.get('sync_merged_into')):
+                        deleted.add(row.id)
+    except Exception as exc:
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
+    return deleted
 
 
 def _tool_call_ids(row):

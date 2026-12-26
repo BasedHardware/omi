@@ -219,7 +219,7 @@ def test_a_source_that_a_merge_still_holds_is_waited_for(cards, workerd, ends, r
 def test_many_sources_go_in_pages(plane, workerd):
     sources = [f's{index}' for index in range(120)]
     _rows(plane).document('merged').set({'id': 'merged', 'sync_merged_from': [*sources, 'not/an id', None]})
-    tombstones.record_deletion(plane.uid, 'merged', by_owner=True)
+    tombstones.accept_deletion(plane.uid, 'merged', by_owner=True)
     assert hidden.reconcile() == 1
     assert [len(page) for page in workerd.told] == [50, 50, 21]
     assert sum(workerd.told, []) == ['merged', *sources]
