@@ -1149,7 +1149,7 @@ jobs:
         env:
           IMAGE_DIGEST: ${{ steps.promote.outputs.image_digest }}
         run: |
-          timeout 360 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
+          timeout 1440 python3 .github/firestore-workflow/backend/scripts/deploy_status_report.py \
             --env prod --include-gke --gke-service batch-pipeline-worker --worker-rollback-digest "${IMAGE_DIGEST:?}"
 
       - name: Dry-run the dormant T4 image repin

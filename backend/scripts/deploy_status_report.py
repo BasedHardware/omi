@@ -87,7 +87,8 @@ def main() -> int:
     if include_gke:
         gke_services = cast(list[str], args.gke_services or list(DEFAULT_GKE_SERVICES))
         retries = 2
-        startup_deadline = time.monotonic() + 300
+        # Allow the worker startup probe (120 x 10 seconds) plus scheduling/readiness lag.
+        startup_deadline = time.monotonic() + 1320
         while True:
             k8s_state = load_json(args.k8s_state) if args.k8s_state else fetch_k8s_state(namespace)
             section, gke_findings = render_gke_report(
