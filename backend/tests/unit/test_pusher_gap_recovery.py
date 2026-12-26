@@ -13,6 +13,7 @@ from utils.other import live_audio_archive, raw_audio_read
 from utils.other import relay_archive_recovery as recovery
 from utils.other.relay_recovery_metrics import SAMPLES
 from utils.other.audio_outbox import commit_pcm
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_audio_durable_outbox import remote, host  # noqa: F401
 from tests.unit.test_raw_live_gapped_packs import build_pack, native_opus, tone, wire, RATE, UID, CID  # noqa: F401
 from tests.unit.utils.test_listen_pusher_session import FakePusherWebSocket, make_session
@@ -51,6 +52,10 @@ async def test_send_success_without_consumption_recovers_from_original(remote):
 
 @pytest.mark.asyncio
 async def test_marker_failure_retains_pack_and_withholds_phone_receipt(remote, monkeypatch):
+    db = StrictFirestore()
+    db.rows['users', UID] = {'private_cloud_sync_enabled': True}
+    db.rows['users', UID, 'conversations', CID] = {'private_cloud_sync_enabled': True}
+    monkeypatch.setattr(live_audio_archive.listen_audio_writers, 'get_firestore_client', lambda: db)
     h = host()
     archive = live_audio_archive.LiveAudioArchive(h)
     pcm = tone(320, 44)

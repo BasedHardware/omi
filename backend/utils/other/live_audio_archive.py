@@ -1059,6 +1059,9 @@ class LiveAudioArchive:
             )
             if id(pack) not in self._committed:
                 samples = sum(frame['samples'] for frame in frames)
+                if self.hold and (receipt.conversation_id != linked or receipt.samples != samples):
+                    window.stage = 'receipt_mismatch'
+                    raise RuntimeError('late audio receipt does not match recording')
                 self._committed[id(pack)] = receipt
                 self.audio.committed += samples
                 SAMPLES.labels(stage='committed').inc(samples)
