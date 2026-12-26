@@ -91,6 +91,7 @@ abstract final class PaywallRouter {
             ? testPage(source: source, onOfferPresented: onOfferPresented, onPresented: onPresented)
             : SuperwallPaywallPage(
                 source: source, onOfferPresented: onOfferPresented, onPresented: onPresented, hold: hold),
+        fullWindow: true,
       );
       if (result != SuperwallPaywallPage.notShown) {
         onResult?.call(result);
@@ -121,7 +122,7 @@ abstract final class PaywallRouter {
       PaywallVariant.control => null,
     };
     if (page == null) return false;
-    final result = await routeToPage(context, page);
+    final result = await routeToPage(context, page, fullWindow: true);
     onResult?.call(result);
     // Closed without buying: the one-time new-owner price, once the page has fully closed. Onboarding
     // places it itself, in the slot of its 30-day trial downsell (`OnboardingWrapper`).
@@ -158,6 +159,7 @@ abstract final class PaywallRouter {
           PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
         },
       ),
+      fullWindow: true,
     );
     if (result == SuperwallPaywallPage.notShown) return false;
     if (result != true && context.mounted) await NewOwnerCloseOffer.showAfterClose(context, source: source);
