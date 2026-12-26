@@ -537,7 +537,9 @@ Process. A tap starts a new manual choice and asks intake again at the next swee
 a reservation open, it only clears the pause. A finite plan's release still ends with its month, waiting or not.
 
 `go_missing_target`, `go_unsupported_target` and `python_prior_content` concern one hold, so the release
-passes it over: waiting for it would block every other hold.
+passes it over: waiting for it would block every other hold. A hold whose conversation the live lane owns
+(`go_record_target`, or `record_capture_pending` off Go) is passed over for the same reason. Its hours are
+given back and its audio stays held.
 
 A paid owner's tap expires at the monthly rollover only when recovery spends a
 finite allowance (Plus keeps the monthly tap, so prior consent never spends a new
