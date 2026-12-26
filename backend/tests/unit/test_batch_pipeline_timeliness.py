@@ -1154,3 +1154,35 @@ def test_write_paths_stamp_and_clear_input_age_deleted():
     row['audio_uri'] = kept_uri
     sync_input_age_deleted(row)
     assert INPUT_AGE_DELETED_FIELD not in row
+
+
+def test_elected_walk_advances_past_full_retry_prefix_and_wraps():
+    jobs = [
+        {'state': 'retry', 'priority': 0, 'enqueued_at': NOW - 600, 'retry_started_at': NOW - 300}
+        for _ in range(2 * TIMELINESS_HOLD_SCAN_LIMIT)
+    ]
+    jobs.append({'state': 'retry', 'priority': 0, 'enqueued_at': EPOCH, 'retry_started_at': NOW - 60})
+    client = _Client(jobs)
+    cursors = {}
+
+    def tick():
+        return timeliness_sample(client, 'ns', EPOCH, NOW, SLA, walk_cursors=cursors)
+
+    assert tick()['truncated']['uncommitted']
+    assert not tick()['truncated']['uncommitted']
+    assert tick()['new_oldest']['uncommitted'] == EPOCH
+    assert not cursors
+    assert tick()['truncated']['uncommitted']
+
+
+def test_projection_continues_without_losing_the_head():
+    jobs = [{'id': str(i), 'state': 'committed', 'enqueued_at': NOW - 600} for i in range(101)]
+    jobs[0]['enqueued_at'] = EPOCH + 1
+    jobs[-1]['enqueued_at'] = EPOCH
+    results = [{'id': str(i), 'projection_state': 'pending', 'committed_at': NOW - 200 + i} for i in range(101)]
+    client = _Client(jobs, results)
+    cursors = {}
+    samples = [timeliness_sample(client, 'ns', EPOCH, NOW, SLA, walk_cursors=cursors) for _ in range(3)]
+    assert [s['new_oldest']['projection'] for s in samples] == [EPOCH + 1, EPOCH + 1, EPOCH]
+    assert [s['truncated']['projection'] for s in samples] == [True, False, False]
+    assert not cursors

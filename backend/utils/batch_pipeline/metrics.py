@@ -650,6 +650,7 @@ class QueueMetrics:
             registry=registry,
         )
         self._timeliness_due = 0.0
+        self._timeliness_cursors = {}
         phase_gauge = partial(_FreshQueueGauge, fresh=self._worker_sample_visible)
         self.record_pending = PhaseMetrics(
             'omi_batch_record_pending',
@@ -1256,6 +1257,7 @@ class QueueMetrics:
                 now,
                 SLA_SECONDS,
                 terminal_empty_processed=TERMINAL_EMPTY_IS_PROCESSED,
+                walk_cursors=self._timeliness_cursors if elected else None,
             )
         except Exception as error:
             self.timeliness_samples.labels('error').inc()
