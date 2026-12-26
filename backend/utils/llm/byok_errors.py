@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from typing import Optional
+from typing import Dict, Optional
 
 try:
     from firebase_admin import messaging
@@ -286,7 +286,7 @@ def _send_byok_llm_error_notification(uid: str, provider: str, reason: str, *, r
     data = {'type': 'byok_llm_error', 'provider': provider, 'reason': reason}
     messages = [messaging.Message(token=token, notification=notification, data=data) for token in tokens]
 
-    invalid_tokens = []
+    invalid_tokens: Dict[str, str] = {}
     success_count = 0
     # Firebase rejects send_each() with more than 500 messages, so send in batches.
     for start in range(0, len(messages), _FCM_SEND_EACH_LIMIT):
@@ -309,7 +309,7 @@ def _send_byok_llm_error_notification(uid: str, provider: str, reason: str, *, r
             elif result.exception:
                 error_code = getattr(result.exception, 'code', None)
                 if error_code in _PERMANENT_FAILURE_CODES:
-                    invalid_tokens.append(batch_tokens[idx])
+                    invalid_tokens[batch_tokens[idx]] = error_code
                 else:
                     logger.error(
                         'BYOK LLM notification FCM send failed uid=%s error=%s',

@@ -672,6 +672,7 @@ class TestRouterPolicyMapping(unittest.TestCase):
             "speaker_tag_prompts:list",
             "speaker_tag_prompts:clip",
             "speaker_tag_prompts:answer",
+            "users:lead_agent_test",
         ]
         for policy in used_policies:
             self.assertIn(policy, RATE_POLICIES, f"Policy '{policy}' used in router but missing from config")

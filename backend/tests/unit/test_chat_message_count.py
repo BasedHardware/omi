@@ -15,7 +15,10 @@ os.environ.setdefault(
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
 )
 
+import pytest  # noqa: E402
+
 import database.chat as chat_db  # noqa: E402
+from tests.support.direct_account_writes import direct_account_writes  # noqa: E402,F401
 
 
 def _count(value):
@@ -148,6 +151,7 @@ def test_cache_aligned_history_all_automatic_is_empty_without_loading_payloads()
     get_messages.assert_not_called()
 
 
+@pytest.mark.usefixtures('direct_account_writes')
 def test_voice_upload_marker_is_set_only_by_server_and_survives_storage():
     db = MagicMock()
     messages = _messages_ref(db)
@@ -161,7 +165,7 @@ def test_voice_upload_marker_is_set_only_by_server_and_survives_storage():
             'server_input_source': 'voice_upload',
         }
         chat_db.add_message("test-user", row, voice_upload=server_marked)
-        return messages.add.call_args.args[0]
+        return messages.document.return_value.create.call_args.args[0]
 
     with patch.object(chat_db, "db", db):
         assert 'server_input_source' not in send('human', False, False)

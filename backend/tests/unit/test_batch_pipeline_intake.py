@@ -1624,9 +1624,9 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
         store.prepare_go = lambda uid, keys: ('test-bucket', 1025)
         kwargs.update(admission_store=store, backfill=go_backfill.Backfill(content, generation=generation))
     else:
-        kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial'))
+        kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial', accepted_at=1791000000.5))
     durable = {'content_id': content, 'found': False}
-    sends = []
+    sends, headers = [], []
 
     def call(method, path, uid, *args, **kwargs):
         if method == 'GET':
@@ -1634,6 +1634,7 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
             return durable.copy()
         body = json.loads(args[0])
         sends.append(body)
+        headers.append(json.loads(kwargs['capture'] or b'{}'))
         durable.update(found=True, job_id='bp_go_' + body['chunk_keys'][0], segments=1)
         raise TimeoutError('synthetic lost reply')
 
@@ -1646,8 +1647,11 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
     assert meta['fresh'] is False and meta['engine_epoch'] == 5
     if generation is None:
         assert meta['hold_period'] == '2026-10' and meta['hold_release'] == 'trial' and meta['hold_content'] == content
+        assert headers[0]['hold_accepted_at'] == '2026-10-03T04:00:00.500000+00:00'
+        assert 'hold_accepted_at' not in meta  # A workerd that does not know a body field refuses the upload.
     else:
         assert meta['journal_generation'] == generation and sent['journal_claim'] == store.claim_token
+        assert 'hold_accepted_at' not in headers[0]
     kwargs.update(routing_pin=EnginePin('go', 5), decode=lambda _: pytest.fail('re-decoded committed work'))
     replay = await intake.accept_upload(**kwargs)
     assert replay.status_code == 202 and json.loads(replay.body)['job_id'] == durable['job_id']
