@@ -122,6 +122,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
 	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
+	mux.Handle("POST "+sessionRepeatsPath, s.auth(s.repeats))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{
@@ -189,8 +190,8 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "wire", "")
 		return
 	}
-	if wire.Version != 1 || len(wire.Chunks) == 0 || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
-		(wire.Lane != "fresh" && wire.Lane != "backfill") || !s.validBackfill(wire) {
+	if wire.Version != 1 || !wire.validRepeat() || len(wire.Chunks) > 128 || len(wire.Keys) > 128 || wire.Files < 1 ||
+		(wire.Lane != "fresh" && wire.Lane != "backfill") || len(wire.Chunks) > 0 && !s.validBackfill(wire) {
 		s.rejectSession(w, r, http.StatusUnprocessableEntity, "envelope", "")
 		return
 	}

@@ -53,11 +53,16 @@ import {
   getFilteredActionItemsOn,
   updateCompletionStatusOn,
   updateActionItemFieldsOn,
+  savePendingEditsOn,
+  getPendingEditsOn,
+  markEditSentOn,
+  answerEditOn,
+  dropPendingEditOn,
+  type PendingEdit,
+  type TaskEdit,
   deleteActionItemByBackendIdOn,
   markSyncedActionItemOn,
   syncTaskActionItemsOn,
-  hardDeleteAbsentTasksOn,
-  hardDeleteAbsentCompletedTasksOn,
   getUnsyncedActionItemsOn,
   getSyncedActionItemIdsOn,
   getAllActionItemEmbeddingsOn,
@@ -110,6 +115,11 @@ import {
   deleteConversationFolderOn,
   type ConversationFoldersDb
 } from './conversationFolders'
+import {
+  recoverInterruptedPostOn,
+  updateConversationSyncOn,
+  type ConversationOutboxDb
+} from './conversationOutbox'
 import { scanTopKBySimilarity } from '../rewind/embedVector'
 // The privacy/backfill/scan SQL lives in one importable module so production and
 // the SQL tests run byte-identical statements — a re-declared test copy drifts
@@ -804,24 +814,13 @@ export function insertLocalConversation(c: LocalConversation): void {
 }
 
 /** Persist an outbox transition (see ConversationSyncState / lib/sync/outbox.ts).
- *  cloudId/syncError only change when present in the patch; incrementAttempts
- *  bumps the counter atomically with the state write. */
+ *  cloudId/syncError/attempts only change when present in the patch. */
 export function updateLocalConversationSync(id: string, patch: ConversationSyncPatch): void {
-  const sets = ['sync_state = ?']
-  const params: unknown[] = [patch.syncState]
-  if (patch.cloudId !== undefined) {
-    sets.push('cloud_id = ?')
-    params.push(patch.cloudId)
-  }
-  if (patch.syncError !== undefined) {
-    sets.push('sync_error = ?')
-    params.push(patch.syncError)
-  }
-  if (patch.incrementAttempts) sets.push('sync_attempts = sync_attempts + 1')
-  params.push(id)
-  get()
-    .prepare(`UPDATE local_conversation SET ${sets.join(', ')} WHERE id = ?`)
-    .run(...params)
+  updateConversationSyncOn(outboxDb(), id, patch)
+}
+
+function outboxDb(): ConversationOutboxDb {
+  return get() as unknown as ConversationOutboxDb
 }
 
 /**
@@ -832,9 +831,8 @@ export function updateLocalConversationSync(id: string, patch: ConversationSyncP
  * running with a row it read before an earlier sync moved it on): the loser sees
  * `changes === 0` and backs off instead of re-POSTing (which prod would
  * duplicate, since it ignores client_session_id). 'posting' is intentionally
- * excluded — a row already posting is owned by a live driver; a genuinely
- * crash-orphaned 'posting' row is first recovered to 'unconfirmed' (which IS
- * claimable) by the caller. Optionally resets sync_attempts (manual re-sync).
+ * excluded — a row already posting is owned by a live driver; reading a row left
+ * 'posting' by a crash turns it into 'unconfirmed' (which IS claimable). Optionally resets sync_attempts (manual re-sync).
  */
 export function claimConversationForPosting(id: string, resetAttempts = false): boolean {
   const attemptsExpr = resetAttempts ? '1' : 'sync_attempts + 1'
@@ -923,7 +921,7 @@ export function getLocalConversation(id: string): LocalConversation | null {
       get(),
       `SELECT ${LOCAL_CONVERSATION_COLUMNS} FROM local_conversation WHERE id = ?`
     ).get(id) as LocalConversationRow | undefined
-    return row ? mapLocalConversation(row) : null
+    return row ? mapLocalConversation(recoverInterruptedPostOn(outboxDb(), row)) : null
   })
 }
 
@@ -933,7 +931,7 @@ export function listLocalConversations(): LocalConversation[] {
       get(),
       `SELECT ${LOCAL_CONVERSATION_COLUMNS} FROM local_conversation ORDER BY created_at DESC`
     ).all() as LocalConversationRow[]
-    return rows.map(mapLocalConversation)
+    return rows.map((row) => mapLocalConversation(recoverInterruptedPostOn(outboxDb(), row)))
   })
 }
 
@@ -2174,6 +2172,30 @@ export function updateActionItemFields(
   updateActionItemFieldsOn(taskStoreDb(), backendId, fields, now)
 }
 
+export function savePendingEdits(uid: string, backendId: string, edits: TaskEdit): void {
+  savePendingEditsOn(taskStoreDb(), uid, backendId, edits)
+}
+
+export function getPendingEdits(uid: string, backendId?: string): PendingEdit[] {
+  return getPendingEditsOn(taskStoreDb(), uid, backendId)
+}
+
+export function markEditSent(
+  edit: PendingEdit,
+  base: string | number | null,
+  serverUpdatedAt: number
+): void {
+  markEditSentOn(taskStoreDb(), edit, base, serverUpdatedAt)
+}
+
+export function answerEdit(edit: PendingEdit, accepted: boolean): void {
+  answerEditOn(taskStoreDb(), edit, accepted)
+}
+
+export function dropPendingEdit(edit: PendingEdit): void {
+  dropPendingEditOn(taskStoreDb(), edit)
+}
+
 export function deleteActionItemByBackendId(
   backendId: string,
   deletedBy?: string | null
@@ -2195,24 +2217,15 @@ export function syncTaskActionItems(
     overrideStagedDeletions?: boolean
     now?: number
     isTombstoned?: (backendId: string) => boolean
+    onlyExisting?: boolean
   }
 ): { skipped: number; adopted: number; inserted: number; updated: number } {
   return syncTaskActionItemsOn(taskStoreDb(), items, {
     overrideStagedDeletions: opts?.overrideStagedDeletions,
     now: opts?.now ?? Date.now(),
-    isTombstoned: opts?.isTombstoned
+    isTombstoned: opts?.isTombstoned,
+    onlyExisting: opts?.onlyExisting
   })
-}
-
-export function hardDeleteAbsentTasks(apiIds: string[]): number[] {
-  return hardDeleteAbsentTasksOn(taskStoreDb(), apiIds)
-}
-
-export function hardDeleteAbsentCompletedTasks(
-  apiIds: string[],
-  now: number = Date.now()
-): number[] {
-  return hardDeleteAbsentCompletedTasksOn(taskStoreDb(), apiIds, now)
 }
 
 export function getUnsyncedActionItems(opts?: {

@@ -26,8 +26,6 @@ vi.mock('../ipc/db', () => ({
   deleteActionItemByBackendId: vi.fn(() => []),
   markSyncedActionItem: vi.fn(() => ({ merged: false, keptId: 0 })),
   syncTaskActionItems: vi.fn(() => ({ skipped: 0, adopted: 0, inserted: 0, updated: 0 })),
-  hardDeleteAbsentTasks: vi.fn(() => []),
-  hardDeleteAbsentCompletedTasks: vi.fn(() => []),
   getAppMeta: vi.fn(() => '1'),
   setAppMeta: vi.fn()
 }))

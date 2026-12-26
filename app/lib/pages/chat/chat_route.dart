@@ -13,12 +13,15 @@ const Duration kChatSheetFallDuration = Duration(milliseconds: 280);
 /// Opens chat the way every entry point does (docs/ux-contract.md D1): the page underneath blurs
 /// and dims while the chat sheet rises from the bottom edge. The sheet carries an OmiCloseButton,
 /// closes on a swipe down on its header, and system back closes it.
+///
+/// With room for two panes the same chat docks beside the page it was opened from: nothing is
+/// blurred or dimmed, and it closes on its X, a swipe from its edge, or system back.
 Future<T?> openChatSheet<T>(BuildContext context, ChatPage page) {
-  return Navigator.of(context).push<T>(ChatSheetRoute<T>(builder: (_) => page));
+  return OmiPanes.push<T>(context, ChatSheetRoute<T>(builder: (_) => page));
 }
 
 /// The chat sheet's route: not opaque, so the page underneath stays painted behind the blur.
-class ChatSheetRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T> {
+class ChatSheetRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T>, OmiPaneRoute<T> {
   ChatSheetRoute({required this.builder, super.settings}) : super(fullscreenDialog: true);
 
   final WidgetBuilder builder;
@@ -28,7 +31,14 @@ class ChatSheetRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T> {
   double _extent = 1;
 
   @override
-  bool get opaque => false;
+  bool get floats => true;
+
+  @override
+  bool get isChat => true;
+
+  /// Chats share one transcript, so two never stand side by side.
+  @override
+  Object get paneGroup => 'chat';
 
   @override
   bool get barrierDismissible => false;
@@ -59,6 +69,14 @@ class ChatSheetRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
+  ) =>
+      buildPaneTransitions(context, animation, secondaryAnimation, child, _rise);
+
+  Widget _rise(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
   ) {
     if ((MediaQuery.maybeDisableAnimationsOf(context) ?? false) && !edgeSwipeInProgress) {
       return child;
@@ -67,6 +85,7 @@ class ChatSheetRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T> {
       animation: animation,
       linearMotion: _gestureNavigator != null || edgeSwipeInProgress,
       horizontalMotion: edgeSwipeInProgress,
+      docked: docked,
       child: child,
     );
   }
@@ -74,6 +93,7 @@ class ChatSheetRoute<T> extends PageRoute<T> with OmiEdgeSwipeRoute<T> {
   bool startDismissDrag({required double extent, required bool reduceMotion}) {
     if (!isCurrent ||
         isFirst ||
+        docked ||
         willHandlePopInternally ||
         popDisposition != RoutePopDisposition.pop ||
         _gestureNavigator != null ||
@@ -143,6 +163,7 @@ class ChatSheetTransition extends StatelessWidget {
     required this.child,
     this.linearMotion = false,
     this.horizontalMotion = false,
+    this.docked = false,
   });
 
   final Animation<double> animation;
@@ -150,6 +171,10 @@ class ChatSheetTransition extends StatelessWidget {
   final bool linearMotion;
 
   final bool horizontalMotion;
+
+  /// Beside a page instead of over it: arrives from the side like any other step, and leaves the
+  /// page beside it sharp.
+  final bool docked;
 
   @override
   Widget build(BuildContext context) {
@@ -160,6 +185,13 @@ class ChatSheetTransition extends StatelessWidget {
     final Animation<double> backdrop = linearMotion
         ? animation
         : CurvedAnimation(parent: animation, curve: Curves.easeOut, reverseCurve: Curves.easeIn);
+    if (docked) {
+      return SlideTransition(
+        textDirection: Directionality.of(context),
+        position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero).animate(rise),
+        child: child,
+      );
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
