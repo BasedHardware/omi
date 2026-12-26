@@ -5541,6 +5541,56 @@
     "date": "2026-12-23",
     "reason": "SCA-6157 (R-20261223-01): waive to 100% sampling for free users until the 10% rollout finishes. Temporary."
    }
+  },
+  "Paused Omi Reminder Enrolled": {
+   "est_events_per_day": 100,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+    "contracts/analytics/consumers/paused-pendant-reminder.hogql"
+   ],
+   "note": "Not started. Pre-launch sizing bound, not a measurement. The default sample supports presence checks only: the readout needs 100%, which needs a keep-list entry and its waiver, before enrolment."
+  },
+  "Paused Omi Reminder Notified": {
+   "est_events_per_day": 50,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+    "contracts/analytics/consumers/paused-pendant-reminder.hogql"
+   ],
+   "note": "Not started. Pre-launch sizing bound, not a measurement. The default sample supports presence checks only: the readout needs 100%, which needs a keep-list entry and its waiver, before enrolment."
+  },
+  "Paused Omi Reminder Tapped": {
+   "est_events_per_day": 25,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+    "contracts/analytics/consumers/paused-pendant-reminder.hogql"
+   ],
+   "note": "Not started. Pre-launch sizing bound, not a measurement. The default sample supports presence checks only: the readout needs 100%, which needs a keep-list entry and its waiver, before enrolment."
+  },
+  "Paused Omi Reminder Resumed": {
+   "est_events_per_day": 100,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+    "contracts/analytics/consumers/paused-pendant-reminder.hogql"
+   ],
+   "note": "Not started. Pre-launch sizing bound, not a measurement. The default sample supports presence checks only: the readout needs 100%, which needs a keep-list entry and its waiver, before enrolment."
+  },
+  "Paused Omi Reminder Recorded": {
+   "est_events_per_day": 100,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paused-pendant-reminder-presence.sql",
+    "contracts/analytics/consumers/paused-pendant-reminder.hogql"
+   ],
+   "note": "Not started. Pre-launch sizing bound, not a measurement. The default sample supports presence checks only: the readout needs 100%, which needs a keep-list entry and its waiver, before enrolment."
   }
  }
 }
