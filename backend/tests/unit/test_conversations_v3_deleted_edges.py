@@ -5,8 +5,8 @@ from datetime import timedelta
 
 import pytest
 
-from database import conversations_v3 as store
 from utils.conversations.v3 import outline
+from tests.unit.fixtures.card_cut import cut_card
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import (
     T0,
@@ -29,7 +29,7 @@ SHAPES = {
 def delete(strict, card):  # noqa: F811
     """What the person's delete leaves: the marker, the released claims and no card."""
     strict.rows[('users', 'synthetic', 'deleted_conversations', card['id'])] = {'conversation_id': card['id']}
-    store.release_claims('synthetic', card, firestore_client=strict)
+    cut_card('synthetic', card, firestore_client=strict)
     del strict.rows[path(card['id'])]
 
 
