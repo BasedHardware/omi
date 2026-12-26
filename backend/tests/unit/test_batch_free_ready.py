@@ -56,9 +56,8 @@ class World:
         client.collection.return_value.document.return_value.get.side_effect = lambda **_: Mock(
             to_dict=lambda: deepcopy(self.user)
         )
-        monkeypatch.setattr(gate, 'get_data_plane_firestore_client', lambda: client)
-        monkeypatch.setattr(free_ready, 'get_data_plane_firestore_client', lambda: client)
-        monkeypatch.setattr(unpaid, 'get_data_plane_firestore_client', lambda: client)
+        for module in (gate, free_ready, unpaid):
+            monkeypatch.setattr(module, 'get_data_plane_firestore_client', lambda: client)
         monkeypatch.setattr(free_ready, 'read_month', self._month)
         monkeypatch.setattr(gate, 'HINT_SECONDS', 0)
         monkeypatch.setattr(
@@ -461,11 +460,10 @@ def test_a_parked_piece_of_another_upload_holds_the_recording_it_belongs_to(
     world.piece('q', DEC + capture * MINUTE, minutes, upload='u2')
     world.store.rows['jobs', 'q'].update(PARKED)
     world.put('allowance_holds', KEY, {'held_count': 1})
-    if released and capture < 0:
-        monkeypatch.setattr(free_ready, 'PAGE_ROWS', 1)
-        assert world.drain() == [], 'as many as are looked at: there may be more'
-        monkeypatch.setattr(free_ready, 'PAGE_ROWS', 2)
-    assert world.drain() == released
+    # As many as are looked at: there may be more, so nothing goes.
+    for looked_at, goes in [(1, []), (2, released)] if released and capture < 0 else [(100, released)]:
+        monkeypatch.setattr(free_ready, 'PAGE_ROWS', looked_at)
+        assert world.drain() == goes
 
 
 def test_a_piece_refused_for_good_is_left_out_of_its_recording(world):
