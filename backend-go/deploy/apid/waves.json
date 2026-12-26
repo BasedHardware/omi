@@ -374,7 +374,8 @@
       ],
       "guards": [
         {"method": "GET", "pattern": "/v1/conversations/count", "queryParameterMatches": [{"name": "status_poll", "presentMatch": true}]},
-        {"method": "GET", "pattern": "/v1/conversations/hidden-noise-counts", "queryParameterMatches": [{"name": "status_poll", "presentMatch": true}]}
+        {"method": "GET", "pattern": "/v1/conversations/hidden-noise-counts", "queryParameterMatches": [{"name": "status_poll", "presentMatch": true}]},
+        {"method": "GET", "pattern": "/v1/conversations/{conversation_id}", "headerMatches": [{"headerName": "X-Omi-Apid-Fallback", "exactMatch": "1"}]}
       ]
     },
     {

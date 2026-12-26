@@ -116,6 +116,30 @@ class CandidateTest(unittest.TestCase):
             [b"app/changelog/unreleased/example.json", b"app/lib/extra.dart", b"app/test/unit/change_test.dart"],
         )
 
+    def test_carries_arb_and_generated_dart_together(self):
+        arb = Path("app/lib/l10n/app_ar.arb")
+        arb.parent.mkdir()
+        arb.write_text('{"hello": "مرحبا"}')
+        git("add", str(arb))
+        dart = "app/lib/l10n/app_localizations_ar.dart"
+        fix = self.commit(dart)
+        tree = prepare(self.base, [fix])["tree"]
+        for path in (arb, dart):
+            self.assertEqual(git("show", f"{tree}:{path}"), git("show", f"{fix}:{path}"))
+
+    def test_arb_requires_its_own_generated_locale_in_the_same_fix(self):
+        generated = self.commit("app/lib/l10n/app_localizations_ar.dart")
+        arb = "app/lib/l10n/app_ar.arb"
+        missing = self.commit(arb)
+        with self.assertRaisesRegex(ValueError, "app_ar.arb"):
+            prepare(self.base, [generated, missing])
+
+        Path(arb).write_text("changed")
+        git("add", arb)
+        wrong_locale = self.commit("app/lib/l10n/app_localizations_en.dart")
+        with self.assertRaisesRegex(ValueError, "app_ar.arb"):
+            prepare(missing, [wrong_locale])
+
     def test_omits_only_the_wal_custody_document(self):
         doc = "app/lib/services/wals/CUSTODY.md"
         base = self.commit(doc, "store documentation")

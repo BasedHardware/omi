@@ -108,6 +108,7 @@ RECORD_SEAL_REFUSED = Counter(
     'omi_pusher_record_seal_refused_total', 'Record audio seals refused by persisted custody state', ['reason']
 )
 _SEAL_REFUSAL_COUNTERS = {
+    'repair_hold': RECORD_SEAL_REFUSED.labels(reason='repair_hold'),
     'producer_pending': RECORD_SEAL_REFUSED.labels(reason='producer_pending'),
     'upload_failed': RECORD_SEAL_REFUSED.labels(reason='upload_failed'),
     'not_batch_owner': RECORD_SEAL_REFUSED.labels(reason='not_batch_owner'),

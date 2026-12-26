@@ -1785,7 +1785,9 @@ runs:
         ${{ inputs.integration_only != 'true' && (inputs.deploy_profile == 'auto-dev' || inputs.deploy_targets == 'all') }}
       shell: bash
       run: |
+        CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
         helm -n ${{ inputs.runtime_env }}-omi-backend upgrade --install ${{ inputs.runtime_env }}-omi-backend-listen ./backend/charts/backend-listen \
+          --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
           -f ./backend/charts/backend-listen/${{ inputs.runtime_env }}_omi_backend_listen_values.yaml \
           --set image.repository=${{ steps.service-images.outputs.backend_listen_repository }} \
           ${{ steps.service-images.outputs.backend_listen_digest_args }} \

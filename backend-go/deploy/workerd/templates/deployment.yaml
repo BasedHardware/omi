@@ -3,6 +3,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: {{ .Release.Name }}
 spec:
   replicas: {{ .Values.replicaCount }}
@@ -16,6 +20,10 @@ spec:
       {{- include "workerd.labels" . | nindent 6 }}
   template:
     metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
       labels:
         {{- include "workerd.labels" . | nindent 8 }}
         service_name: workerd
@@ -162,6 +170,10 @@ spec:
             {{- if not (has . (list "on" "off" "pull")) }}{{ fail "intake.saveSessionAudio must be on, off, pull or empty" }}{{ end }}
             {{- if and (eq . "pull") (not $.Values.intake.audioSaverSecret) }}{{ fail "pull requires intake.audioSaverSecret" }}{{ end }}
             - {name: GO_BATCH_SAVE_SESSION_AUDIO, value: {{ . | quote }}}
+            {{- end }}
+            {{- with .Values.intake.repeatCheck }}
+            {{- if not (has . (list "on" "off")) }}{{ fail "intake.repeatCheck must be on, off or empty" }}{{ end }}
+            - {name: GO_BATCH_REPEAT_CHECK_ENABLED, value: {{ . | quote }}}
             {{- end }}
             {{- range $key := list "MODULATE_API_KEY" "SONIOX_API_KEY" }}
             - name: {{ $key }}

@@ -13,6 +13,7 @@ from utils.messaging.contracts import Principal
 from dataclasses import replace
 from utils.retrieval.chat_mount import chat_mount, load_legacy_prompt_for_surface, EDIT_GUARDRAIL
 from utils.retrieval.chat_mount import chat_request_messages, chat_scope_system_blocks, chat_turn_configurable
+from utils.retrieval.chat_mount import shaped_prompt_version
 from utils.messaging.projection import project_runtime_tools, surface_runtime
 from utils.messaging.undo import prepare_channel_write, APP_RECEIPT_SCOPE
 
@@ -1807,6 +1808,11 @@ user chose not to send; acknowledge that rather than retrying.
         agent_runner = _run_routed_chat_stream
     if runtime is not None:
         agent_runner = _run_shaped_chat_stream
+    # Shaped runners ignore system_prompt, so ratings must carry the version of what they do send.
+    if callback_data is not None and agent_runner is not _run_openai_agent_stream:
+        callback_data['prompt_name'], callback_data['prompt_commit'] = shaped_prompt_version(
+            runtime.skill if runtime is not None else ''
+        )
     task = asyncio.create_task(
         agent_runner(
             system_prompt,
