@@ -192,7 +192,16 @@ def comes(owner: dict, row: dict) -> bool:
     asks = asks or _waited_before(owner, row)
     if asks and not row.get('source_alias_fallback'):
         return False
-    return bool(row.get('merge_pending')) or (row['state'] in HELD_STATES and not refused_for_good(row))
+    return not gone(row) and (bool(row.get('merge_pending')) or row['state'] in HELD_STATES)
+
+
+def gone(row: dict) -> bool:
+    """Whether nothing brings this piece again, except an operator.
+
+    A deleted conversation takes the row itself away. All rows of an upload are written at once, so one that is not there
+    is not still to come. An expired hold puts a piece back in the queue, also one that is refused for good.
+    """
+    return not row or row['state'] in ENDED or (row['state'] in HELD_STATES and refused_for_good(row))
 
 
 def _waited_before(owner: dict, row: dict) -> bool:

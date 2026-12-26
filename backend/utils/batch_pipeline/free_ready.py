@@ -34,7 +34,7 @@ from models.users import Subscription
 from utils.batch_pipeline import free_ready_unpaid as unpaid
 from utils.batch_pipeline.backlog_release_checks import TEMPORARY
 from utils.batch_pipeline.free_ready_unpaid import FIELD, measured, place
-from utils.batch_pipeline.held_terminal import held_without_recovery, refused_for_good
+from utils.batch_pipeline.held_terminal import held_without_recovery
 
 logger = logging.getLogger(__name__)
 FREE_PLAN = 'basic'
@@ -57,6 +57,8 @@ def judge(
     ``reason`` is what the checks of the piece said, ``early`` asks the first of them about another piece. The grant is
     left on ``owner`` for the caller to write. Without a place the account waits: nothing of it can be judged now.
     """
+    if unpaid.gone(job):
+        reason = 'gone'
     grant = owner.get(FIELD)
     if grant and job['segment_id'] in grant['pieces']:
         if reason not in TEMPORARY:  # It goes now, or never.
@@ -90,6 +92,8 @@ def _no_room(tx, owner: dict, job: dict, rows: list[dict], unpaid_uploads: dict,
 
     def counts(row: dict) -> bool:
         # A pending piece in front of this one was refused for good: it takes no minutes.
+        if unpaid.gone(row):
+            return False
         return row['segment_id'] in together or not row.get('merge_pending') or unpaid.comes(owner, row)
 
     pieces = {segment for segments in uploads.values() for segment in segments}
@@ -148,6 +152,8 @@ def _recording(
     end, page, gap = 0.0, [job], boundary_seconds(cohesion=True)[0]
     while True:
         for row in page:
+            if unpaid.gone(row):
+                continue
             through = row['segment_id'] in unpaid.granted(owner)
             if through or (rows and row['capture_at'] - end > gap):
                 more, back = _siblings(tx, wanted, rows)
@@ -167,7 +173,7 @@ def _recording(
                 whole = False
                 wanted.clear()
             end = max(end, row['capture_at'] + row['duration_seconds'])
-        page = tx.pending_page(job['owner_key'], PAGE_ROWS, after=place(rows[-1]))
+        page = tx.pending_page(job['owner_key'], PAGE_ROWS, after=place(page[-1]))
         if not page:
             return rows, whole and not _siblings(tx, wanted, rows)[1]
 
@@ -184,11 +190,11 @@ def _siblings(tx, wanted: set[str], rows: list[dict]) -> tuple[bool, bool]:
     more = back = False
     for segment in sorted(wanted):
         row = tx.get('jobs', segment)
-        if row.get('merge_pending'):
-            more = more or place(row) > place(rows[-1])  # One in front of the recording was refused for good.
-            continue
-        ended = row['state'] in unpaid.ENDED or refused_for_good(row)
-        back = back or not (ended or (held_without_recovery(row) and measured(row)) or tx.get('results', segment))
+        if not unpaid.gone(row):
+            if row.get('merge_pending'):
+                more = more or place(row) > place(rows[-1])  # One in front of the recording was refused for good.
+                continue
+            back = back or not ((held_without_recovery(row) and measured(row)) or tx.get('results', segment))
         wanted.discard(segment)
     return more, back
 

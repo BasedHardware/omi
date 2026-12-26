@@ -39,6 +39,12 @@ EXPIRED = {
     'dead_letter_reason': 'held_expired',
 }
 DELETED_AUDIO = {**SETTLED, 'recovery': {'refusal': {'reason': 'audio_deleted'}}}
+# A year and more later: the hold ended, so it is in the queue again, and nothing takes it out of it.
+QUEUED_AGAIN = [
+    {**EXPIRED, 'recovery': DELETED_AUDIO['recovery']},
+    {**EXPIRED, 'recovery': {'refusal': {'reason': 'retained_digest_changed'}}},
+    {'state': 'privacy_blocked', 'merge_pending': True},
+]
 ROUTES = ['provider', 'parakeet']  # Only a piece of our own recogniser can be parked, and it is not a held one.
 
 
@@ -477,6 +483,45 @@ def test_a_piece_that_ended_for_good_does_not_hold_the_rest_of_its_upload(world,
     world.store.rows['jobs', 'q'].update({'merge_pending': False, 'duration_seconds': None, **ended})
     world.used['2026-12'] = 100
     assert world.drain() == ['a', 'b'] and world.grant() == []
+
+
+@pytest.mark.parametrize('result', [None, {'projection_state': 'erased'}])
+def test_a_deleted_piece_of_the_upload_holds_nothing(world, result):
+    """Its conversation was deleted, and its row with it. The other pieces still name it."""
+    world.piece('a', DEC, 100, siblings=['a', 'q'])
+    world.piece('next', DEC + 5 * 3600, 10, upload='u2')
+    if result:
+        world.put('results', 'q', result)
+    world.used['2026-12'] = 190
+    assert world.drain() == ['a', 'next'] and world.grant() == []
+
+
+@pytest.mark.parametrize('route', ROUTES)
+@pytest.mark.parametrize('state', QUEUED_AGAIN)
+@pytest.mark.parametrize('capture', [-9 * 3600, -11 * MINUTE, 11 * MINUTE, 9 * 3600])
+@pytest.mark.parametrize('upload', ['u1', 'u9'])
+def test_a_piece_that_is_queued_again_but_never_comes_holds_nothing(world, monkeypatch, route, state, capture, upload):
+    """Not its recording, not its upload, not the ones after it, and no minutes, wherever it lies."""
+    monkeypatch.setattr(free_ready, 'PAGE_ROWS', 1)
+    names = ['a', 'q', 'b'] if upload == 'u1' else ['a', 'b']
+    world.piece('a', DEC, 10, siblings=names)
+    world.piece('b', DEC + 22 * MINUTE, 10, siblings=names)
+    world.piece('q', DEC + capture, 60, siblings=names if upload == 'u1' else None, upload=upload, route=route)
+    world.store.rows['jobs', 'q'].update(state)
+    world.piece('next', DEC + 5 * 3600, 10, upload='u2')
+    world.used['2026-12'] = 270
+    assert world.drain() == ['a', 'b', 'next'] and world.passed() == ['gone'] and world.grant() == []
+
+
+@pytest.mark.parametrize('state', QUEUED_AGAIN)
+def test_a_piece_that_was_let_through_and_is_gone_gives_its_minutes_back(world, state):
+    world.begin('a', 'q')
+    assert world.grant() == ['q']
+    world.store.rows['jobs', 'q'].update(state)
+    world.piece('next', DEC + 5 * 3600, 60, upload='u2')
+    ten_minutes_later()
+    world.charge('u1', 240)
+    assert world.drain() == ['next'] and world.passed() == ['gone'] and world.grant() == []
 
 
 def test_a_piece_whose_repair_can_start_again_holds_its_upload(world):

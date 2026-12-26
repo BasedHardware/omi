@@ -8,7 +8,7 @@ from utils.batch_pipeline import go_session
 
 USAGE_CURSOR = 'go_usage_cursor'  # Kept by ``go_usage``.
 CAP_HOLDS = 'stt_cap_hold_reservations'  # Kept by ``utils.sync.cap_hold_reservations``.
-PERIOD = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
+PERIOD = re.compile(r'20[0-9]{2}-(0[1-9]|1[0-2])')
 
 
 class UsageUnknown(Exception):

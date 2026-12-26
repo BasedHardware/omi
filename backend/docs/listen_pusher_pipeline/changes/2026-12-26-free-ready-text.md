@@ -12,6 +12,9 @@ The cohort is empty. The list, its pace, the exclusion list and every check of a
   allowance, in recovery or refused for a reason that can end, all of it is passed over and judged again a day later.
   So is a recording that does not fit. What was recorded after it gets its turn meanwhile.
 - A piece the checks refuse for good is left out, as for a paid owner. The rest is judged without it.
+- A piece that is gone holds nothing and takes no minutes, also when an expired hold has put it back in the queue: its
+  conversation was deleted (its row is gone too), another piece has its audio, or its audio was deleted or no longer
+  matches its digest.
 - At most 100 pieces a recording and 300 in its uploads: they are read while the gate and the owner row are locked. A
   longer recording is passed over like one that does not fit.
 - Each piece counts in the month `prepare_accounting` charges: the month chosen at upload, else the month of the

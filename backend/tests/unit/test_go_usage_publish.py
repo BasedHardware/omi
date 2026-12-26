@@ -380,7 +380,7 @@ def test_an_owner_go_does_not_answer_for_is_not_nothing(ledger, monkeypatch, sil
     'months',
     [
         *({'2026-12': bad} for bad in (-3600, -0.1, float('nan'), float('inf'), True, '90', None, {})),
-        *({bad: 90} for bad in ('2026-13', '2026-1', '2026-12-01', '')),
+        *({bad: 90} for bad in ('2026-13', '2026-1', '2026-12-01', '', '٢٠٢٦-12', '0026-12')),
         {'2026-11': 90, '2026-12': -1},
     ],
     ids=str,
