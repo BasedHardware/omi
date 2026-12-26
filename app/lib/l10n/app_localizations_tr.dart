@@ -18414,4 +18414,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Test gönderilemedi. Tekrar deneyin.';
+
+  @override
+  String get updatePaymentMethod => 'Ödeme yöntemini güncelle';
 }

@@ -114,6 +114,10 @@ func (c *Client) Transcript(ctx context.Context, uid, clientKind string, item pu
 	if requestID == "" {
 		return errors.New("pushd app integrations: stable request ID is required")
 	}
+	// RealtimeIntegrationsRequest limits only the app delivery, not the socket or webhook.
+	if len(item.Segments) > 256 {
+		return errors.New("pushd app integrations: too many transcript segments")
+	}
 	segments := item.Segments
 	if segments == nil {
 		segments = []json.RawMessage{}

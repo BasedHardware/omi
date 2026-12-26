@@ -18122,4 +18122,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => '테스트를 보낼 수 없습니다. 다시 시도하세요.';
+
+  @override
+  String get updatePaymentMethod => '결제 방법 업데이트';
 }
