@@ -5,11 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-
-	"github.com/jackc/pgx/v5"
-
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/rules"
 )
 
 // ExternalLeaseOptions limits claims by an external worker.
@@ -25,9 +20,6 @@ type ExternalLeaseOptions struct {
 // serves when those classes are represented by separate kinds.
 func (s *Store) LeaseExternalWithOptions(ctx context.Context, kinds []string, n int, opts ExternalLeaseOptions) ([]Leased, error) {
 	ceiling := opts.MaxAudioSeconds
-	if ceiling == 0 {
-		return s.LeaseExternal(ctx, kinds, n)
-	}
 	if ceiling < 0 || math.IsNaN(ceiling) || math.IsInf(ceiling, 0) {
 		return nil, fmt.Errorf("%w: invalid external audio ceiling", ErrState)
 	}
@@ -39,10 +31,10 @@ func (s *Store) LeaseExternalWithOptions(ctx context.Context, kinds []string, n 
 	if len(kinds) == 0 || n <= 0 {
 		return nil, nil
 	}
-	req := claimRequest{can: s.kinds.pairs(kinds)}
+	req := claimRequest{can: s.kinds.pairs(kinds), ceiling: ceiling}
 	var leased []Leased
 	for len(leased) < n {
-		job, err := s.claimWithinAudioCeiling(ctx, req, ceiling)
+		r, err := s.claim(ctx, req)
 		switch {
 		case errors.Is(err, ErrAbsent):
 			return leased, nil
@@ -51,7 +43,7 @@ func (s *Store) LeaseExternalWithOptions(ctx context.Context, kinds []string, n 
 		case err != nil:
 			return leased, err
 		}
-		leased = append(leased, Leased{Job: job, ReconcileCause: job.intent})
+		leased = append(leased, Leased{Job: r.job, ReconcileCause: r.job.intent})
 	}
 	return leased, nil
 }
@@ -90,48 +82,3 @@ const externalCandidate = `
    SELECT 1 FROM queue_jobs d WHERE d.uid=t.uid AND d.ready_at<=statement_timestamp() AND d.kind=ANY($1)
  )
  ORDER BY t.last_claim,t.uid LIMIT 1 FOR UPDATE OF t SKIP LOCKED`
-
-func (s *Store) claimWithinAudioCeiling(ctx context.Context, req claimRequest, ceiling float64) (Job, error) {
-	var (
-		job   Job
-		after verdict
-	)
-	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		candidate, err := scan(tx.QueryRow(ctx, externalCandidate, req.can.kinds, req.can.formats, ceiling))
-		if err != nil {
-			return err
-		}
-		job, after, err = s.leaseExternalCandidate(ctx, tx, req, candidate)
-		return err
-	})
-	if err != nil {
-		return Job{}, err
-	}
-	return job, after.err()
-}
-
-// Finish an ordinary scheduled claim using the same locks, decisions and writes
-// as claimTx. A filtered external worker has no direct-resume key or secret.
-func (s *Store) leaseExternalCandidate(ctx context.Context, tx pgx.Tx, req claimRequest, job Job) (Job, verdict, error) {
-	after, err := lockCandidate(ctx, tx, req, job)
-	if after != proceed || err != nil {
-		return Job{}, after, err
-	}
-	if job.State == StateParked {
-		return Job{}, rescheduled, requeueParked(ctx, tx, job.Key)
-	}
-	action := rules.OnClaim(rules.Claimed{
-		Leased:       job.State == StateLeased,
-		Blocked:      job.State == StateBlocked,
-		Gated:        job.Gated,
-		Initializing: job.Initializing,
-		HasIntent:    job.intent != nil,
-		Attempts:     job.Attempts,
-		MaxAttempts:  s.cfg.MaxAttempts,
-	})
-	if action == rules.ClaimReblock {
-		return Job{}, rescheduled, s.reblock(ctx, tx, job.Key)
-	}
-	leased, err := s.lease(ctx, tx, req, job, action)
-	return leased, proceed, err
-}
