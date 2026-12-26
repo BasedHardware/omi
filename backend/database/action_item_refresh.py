@@ -28,12 +28,12 @@ from database.action_item_refresh_policy import (
     RECEIPT,
     carry,
     current_receipt,
+    dropped,
     enroll,
     key,
     new_id,
     plan,
     reader,
-    retired,
     rewordings,
 )
 from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
@@ -69,12 +69,16 @@ class RefreshConversationUnavailable(ValueError):
         super().__init__('refresh conversation unavailable')
 
 
+class RefreshBudgetExceeded(ValueError):
+    """The conversation has more tasks than a refresh reads."""
+
+
 def task_refs(user: Any, conversation_id: str, transaction: Any) -> list[Any]:
     """Bounded complete conversation membership, including deleted rows; overflow fails closed."""
     query = user.collection('action_items').where(filter=FieldFilter('conversation_id', '==', conversation_id))
     snapshots = list(query.select([]).limit(LIMIT + 1).stream(transaction=transaction))
     if len(snapshots) > LIMIT:
-        raise ValueError('refresh task budget exceeded')
+        raise RefreshBudgetExceeded('refresh task budget exceeded')
     return [snapshot.reference for snapshot in snapshots]
 
 
@@ -236,31 +240,48 @@ def reconcile(
     return result
 
 
-def replaceable(uid: str, conversation_id: str) -> set[str]:
-    """The recorded tasks a reprocess is about to delete. A task its owner removed is not one: it stays recorded."""
+def replaceable(uid: str, conversation_id: str) -> dict[str, list[str]] | None:
+    """The tasks a reprocess is about to delete, each with its recorded wordings. None without a record to update.
+
+    A task its owner removed is not one of them: it stays recorded.
+    """
     try:
         conversation, rows = _membership(uid, conversation_id, rows=True)
-    except ValueError:
-        return set()  # Over the budget: no refresh reads its receipt.
-    return {i for i, row in rows.items() if not retired(row)} if conversation.get(RECEIPT) else set()
+    except RefreshBudgetExceeded:
+        return None  # No refresh reads this record.
+    if not conversation.get(RECEIPT):
+        return None
+    wordings: dict[str, list[str]] = {task_id: [] for task_id, row in rows.items() if not dropped(row)}
+    for identity, task_ids in (conversation[RECEIPT].get('keys') or {}).items():
+        for task_id in wordings.keys() & set(task_ids):
+            wordings[task_id].append(identity)
+    return wordings
 
 
-def record_replaced(uid: str, conversation_id: str, replaced: set[str], written: dict[str, dict]) -> None:
-    """Enter the tasks a reprocess wrote in place of the ``replaced`` ones.
+def record_replaced(
+    uid: str, conversation_id: str, replaced: dict[str, list[str]], written: dict[str, dict] | None = None
+) -> None:
+    """Forget the ``replaced`` tasks of a reprocess and enter those it wrote. One it kept has its wordings back.
 
     A recorded task without a row means that its owner removed it, and the notes must not write it again.
     """
     client = get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+    new = written or {}
 
     @firestore.transactional
     def write(transaction: Any) -> None:
         receipt = typed_doc(ref.get(transaction=transaction)).get(RECEIPT)
         if not receipt:
             return
-        gone = replaced - written.keys()
-        keys = {identity: [i for i in ids if i not in gone] for identity, ids in (receipt.get('keys') or {}).items()}
-        enroll(keys, written)
+        keys = {
+            identity: [task_id for task_id in task_ids if task_id not in replaced]
+            for identity, task_ids in (receipt.get('keys') or {}).items()
+        }
+        for task_id in new.keys() & replaced.keys():
+            for identity in replaced[task_id]:
+                keys[identity] = [task_id, *keys.get(identity, [])]
+        enroll(keys, new)
         transaction.update(ref, {RECEIPT: {**receipt, 'keys': {k: ids for k, ids in keys.items() if ids}}})
 
     run_transactional(client, write)
@@ -454,7 +475,7 @@ def carry_touched(
                 {task_id: row for task_id, (_, row) in new.items()},
                 {task_id: row for task_id, (untouched, row) in new.items() if untouched},
                 receipt.get('keys') or {},
-                lambda identity: new_id(target_id, written_in, identity),
+                lambda identity, number: new_id(target_id, written_in, identity, number),
             )
             for task_id, row in moved.items():
                 patch = {'conversation_id': target_ref.id, 'account_generation': generation}

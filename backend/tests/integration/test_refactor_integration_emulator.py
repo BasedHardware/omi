@@ -904,6 +904,8 @@ def test_a_task_whose_first_move_failed_replaces_the_copy(world, monkeypatch):
 def _act(owner, task, act):
     if act == 'done':
         action_items.mark_action_item_completed(owner, task)
+    elif act == 'removed in the chat':  # As its tool does.
+        action_items.update_action_item(owner, task, {'deleted': True, 'deleted_at': datetime.now(timezone.utc)})
     else:
         action_items.delete_action_item(owner, task)
 
@@ -913,7 +915,7 @@ def _clean_up(owner, target):
         worker._delete_conversation_tasks(owner, cid, target.id)
 
 
-@pytest.mark.parametrize('act', ['done', 'removed'])
+@pytest.mark.parametrize('act', ['done', 'removed', 'removed in the chat'])
 @pytest.mark.parametrize('old', ['Send the sales report to Ann', 'Send the final sales report to Ann'])
 def test_what_its_owner_does_with_a_new_task_counts_for_the_old_one_it_repeats(world, monkeypatch, old, act):
     client, owner, user, target = _merged_world(world, monkeypatch, listed=[old])
@@ -924,7 +926,8 @@ def test_what_its_owner_does_with_a_new_task_counts_for_the_old_one_it_repeats(w
     (new,) = user.collection('action_items').where('conversation_id', '==', target.id).stream()
     _act(owner, new.id, act)
     _clean_up(owner, target)
-    assert [row['completed'] for row in _tasks(user, target.id).values()] == ([True] if act == 'done' else [])
+    left = [row['completed'] for row in _tasks(user, target.id).values() if not row.get('deleted')]
+    assert left == ([True] if act == 'done' else [])
 
 
 @pytest.mark.parametrize('act', ['done', 'removed'])
@@ -1005,6 +1008,72 @@ def test_later_words_bring_a_task_back_that_a_reprocess_left_out(world, monkeypa
     assert _living(user, target.id) == ['Call the plumber', 'Water the plants']
 
 
+@pytest.mark.parametrize('then', ['later words', 'merge'])
+@pytest.mark.parametrize('act', ['removed', 'removed in the chat'])
+def test_a_removed_task_stays_removed_after_a_reprocess_left_it_out(world, monkeypatch, act, then):
+    said = ('Call the plumber', 'Water the plants')
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=said)
+    for trigger in (ProcessingTrigger.MERGE, ProcessingTrigger.SYNC_UPDATE):
+        _notes_write(owner, 'a', *said, trigger=trigger)
+    _act(owner, _task_id(user, 'Water the plants'), act)
+    _notes_write(owner, 'a', 'Call the plumber', trigger=ProcessingTrigger.USER_REPROCESS)
+    if then == 'merge':
+        _merge(owner, target, *said)
+    else:
+        _notes_write(owner, 'a', *said, trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert _living(user, target.id if then == 'merge' else 'a') == ['Call the plumber']
+
+
+@pytest.mark.parametrize('act', ['removed', 'reworded'])
+def test_a_reprocess_records_its_tasks_when_the_owner_had_removed_all(world, monkeypatch, act):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    _notes_write(owner, target.id, 'Call the plumber')
+    action_items.delete_action_item(owner, _task_id(user, 'Call the plumber'))
+    _notes_write(owner, target.id, 'Water the plants', 'Pay the rent', trigger=ProcessingTrigger.USER_REPROCESS)
+    task = _task_id(user, 'Water the plants')
+    if act == 'removed':
+        action_items.delete_action_item(owner, task)
+    else:
+        action_items.update_action_item(owner, task, {'description': 'Paint the garden fence'})
+    later = ('Call the plumber', 'Water the plants', 'Pay the rent')
+    _notes_write(owner, target.id, *later, trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert _living(user, target.id) == (['Paint the garden fence'] if act == 'reworded' else []) + ['Pay the rent']
+
+
+def test_the_record_of_a_reprocess(world, monkeypatch):
+    """A task it keeps has all its wordings, one it left out has none, and what its owner removed stays."""
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    _notes_write(owner, target.id, 'Call the plumber', 'Water the plants', 'Pay the rent', 'Order 3 lamps')
+    receipt = user.collection('conversations').document(target.id)
+    ids = {text: _task_id(user, text) for text in ('Call the plumber', 'Water the plants', 'Pay the rent')}
+    recorded = receipt.get().to_dict()['action_item_refresh']
+    keys = {**recorded['keys'], 'older wording': [ids['Call the plumber']], 'other wording': [ids['Water the plants']]}
+    receipt.update({'action_item_refresh': {**recorded, 'keys': keys}})
+    _act(owner, ids['Pay the rent'], 'removed in the chat')
+    action_items.update_action_item(owner, _task_id(user, 'Order 3 lamps'), {'status': 'cancelled'})
+    found = action_item_refresh.replaceable(owner, target.id)
+    assert found.keys() == {ids['Call the plumber'], ids['Water the plants']}
+    assert 'older wording' in found[ids['Call the plumber']] and len(found[ids['Call the plumber']]) == 2
+    _notes_write(owner, target.id, 'Call the plumber', 'Book the room', trigger=ProcessingTrigger.USER_REPROCESS)
+    left = receipt.get().to_dict()['action_item_refresh']['keys']
+    assert left['older wording'] == [ids['Call the plumber']] == [_task_id(user, 'Call the plumber')]
+    assert 'other wording' not in left and ids['Water the plants'] not in sum(left.values(), [])
+    assert [ids['Pay the rent']] in left.values() and [_task_id(user, 'Book the room')] in left.values()
+
+
+def test_a_crowded_store_stops_a_reprocess_before_anything_goes(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    _notes_write(owner, target.id, 'Call the plumber')
+    crowded = Mock(side_effect=ValueError('Failed to commit transaction in 5 attempts.'))
+    with monkeypatch.context() as broken:
+        broken.setattr(action_item_refresh, '_membership', crowded)
+        with pytest.raises(ValueError):
+            _notes_write(owner, target.id, 'Water the plants', trigger=ProcessingTrigger.USER_REPROCESS)
+        crowded.side_effect = action_item_refresh.RefreshBudgetExceeded
+        assert action_item_refresh.replaceable(owner, target.id) is None
+    assert _living(user, target.id) == ['Call the plumber']
+
+
 def test_later_words_do_not_repeat_a_task_reworded_after_a_reprocess(world, monkeypatch):
     client, owner, user, target = _merged_world(world, monkeypatch)
     _notes_write(owner, target.id, 'Call the plumber', 'Water the plants')
@@ -1034,6 +1103,45 @@ def test_what_its_owner_does_after_a_reprocess_stays_done(world, monkeypatch, be
         )
     _notes_write(owner, 'a', *said, trigger=ProcessingTrigger.SYNC_UPDATE)
     assert _living(user, 'a') == (['Paint the garden fence'] if after == 'reworded' else []) + ['Water the plants']
+
+
+@pytest.mark.parametrize('then', ['later words', 'merge'])
+def test_the_tasks_of_a_reprocess_that_wrote_none_come_back(world, monkeypatch, then):
+    said = ('Call the plumber', 'Water the plants', 'Pay the rent')
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=said)
+    for trigger in (ProcessingTrigger.MERGE, ProcessingTrigger.SYNC_UPDATE):
+        _notes_write(owner, 'a', *said, trigger=trigger)
+    action_items.delete_action_item(owner, _task_id(user, 'Pay the rent'))
+    with monkeypatch.context() as broken:
+        create = Mock(side_effect=RuntimeError('synthetic'))
+        broken.setattr(process_conversation.action_items_db, 'create_action_items_batch', create)
+        with pytest.raises(RuntimeError):
+            _notes_write(owner, 'a', *said, trigger=ProcessingTrigger.USER_REPROCESS)
+    if then == 'merge':
+        _merge(owner, target, *said)
+    else:
+        _notes_write(owner, 'a', *said, trigger=ProcessingTrigger.SYNC_UPDATE)
+    assert _living(user, target.id if then == 'merge' else 'a') == ['Call the plumber', 'Water the plants']
+
+
+def test_a_merge_that_looks_while_a_reprocess_writes_loses_none_of_its_tasks(world, monkeypatch):
+    said = ('Call the plumber', 'Water the plants')
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=said)
+    for trigger in (ProcessingTrigger.MERGE, ProcessingTrigger.SYNC_UPDATE):
+        _notes_write(owner, 'a', *said, trigger=trigger)
+    create = process_conversation.action_items_db.create_action_items_batch
+
+    def late(*args, **kwargs):
+        for cid in ('a', 'b') * 2:
+            worker._keep_touched_tasks(owner, cid, target.id)
+        return create(*args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(process_conversation.action_items_db, 'create_action_items_batch', late)
+        _notes_write(owner, 'a', 'Call the plumber', 'Mow the lawn', trigger=ProcessingTrigger.USER_REPROCESS)
+    _notes_write(owner, target.id, *said, 'Mow the lawn')
+    _clean_up(owner, target)
+    assert _living(user, target.id) == ['Call the plumber', 'Mow the lawn', 'Water the plants']
 
 
 @pytest.mark.parametrize('failing', ['delete_action_items_for_conversation', 'record_replaced'])
@@ -1088,6 +1196,32 @@ def test_of_two_equal_tasks_due_on_two_days_a_merge_keeps_both(world, monkeypatc
     assert sorted(left) == [day(3), day(9)]
 
 
+@pytest.mark.parametrize(
+    'act, day, left',
+    [
+        ('done', 9, [(3, False), (9, True)]),
+        ('done', 2, [(2, True), (3, False), (9, False)]),
+        ('removed', 2, [(3, False), (9, False)]),
+        # Which of the two it was, nothing says. Rather back than lost.
+        ('removed', 9, [(3, False), (9, False)]),
+    ],
+)
+def test_of_two_equal_new_tasks_what_happened_to_one_counts_once(world, monkeypatch, act, day, left):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call mom', 'Call mom'])
+    due = lambda number: datetime(2027, 1, number, tzinfo=timezone.utc)
+    on = lambda cid, number: [i for i, row in _tasks_with_ids(user, cid).items() if row['due_at'] == due(number)][0]
+    said = [ActionItem(description='Call mom', due_at=due(number)) for number in (2, 9)]
+    _write_tasks(owner, 'a', *said)
+    for cid in ('a', 'b') * 2:
+        worker._keep_touched_tasks(owner, cid, target.id)
+    _write_tasks(owner, target.id, *said)
+    action_items.update_action_item(owner, on('a', 2), {'due_at': due(3)})
+    _act(owner, on(target.id, day), act)
+    _clean_up(owner, target)
+    rows = [row for row in _tasks_with_ids(user, target.id).values() if not row.get('deleted')]
+    assert sorted((row['due_at'].day, bool(row.get('completed'))) for row in rows) == left
+
+
 def test_a_new_task_done_after_the_account_generation_moved_on_stays_done(world, monkeypatch):
     client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
     _notes_write(owner, 'a', 'Call the plumber')
@@ -1113,7 +1247,7 @@ def test_a_new_task_retired_during_the_merge_does_not_come_back(world, monkeypat
 def test_a_record_from_before_a_reprocess_silences_no_task_at_any_look(world, monkeypatch):
     """The reprocess ran before replaced tasks were recorded. Only the task it wrote anew shows that, and it moves."""
     client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber', 'Pay the rent'])
-    monkeypatch.setattr(process_conversation, 'replaceable', lambda *args: set())
+    monkeypatch.setattr(process_conversation, 'replaceable', lambda *args: None)
     for trigger in (ProcessingTrigger.MERGE, ProcessingTrigger.SYNC_UPDATE):
         _notes_write(owner, 'a', 'Call the plumber', 'Water the plants', trigger=trigger)
     _notes_write(owner, 'a', 'Call the plumber', 'Pay the rent', trigger=ProcessingTrigger.USER_REPROCESS)

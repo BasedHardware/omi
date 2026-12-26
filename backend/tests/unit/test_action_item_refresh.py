@@ -309,6 +309,9 @@ def test_a_merge_knows_a_kept_task_in_longer_or_shorter_words(kept, said, repeat
     assert found == {key(said[index]): ['k0'] for index in repeated}
     assert rewordings(rows, [heard(text, 'other') for text in said], {}) == {}
     assert rewordings({i: {**row, 'deleted': True} for i, row in rows.items()}, [heard(said[0], 'line')], {}) == {}
+    # Another kept task was heard there, not this one.
+    apart = {'k0': heard(kept[0], 'other'), 'k1': heard('Book the room', 'line')}
+    assert rewordings(apart, [heard(text, 'line') for text in said], {}) == {}
 
 
 @pytest.mark.parametrize(
@@ -343,8 +346,19 @@ def test_which_tasks_of_a_source_go_on(source, kept, receipt, own, moving, copie
     rows = {i.rstrip('!'): said(text, deleted=i.endswith('!')) for i, text in source.items()}
     new = {'new': said(own)} if own else {}
     listed = [row['description'] for row in rows.values()]
-    found = carry(rows, {i: rows[i] for i in kept}, listed, {'keys': receipt}, new, new, {}, lambda identity: '')
+    found = carry(rows, {i: rows[i] for i in kept}, listed, {'keys': receipt}, new, new, {}, lambda *_: '')
     assert (sorted(found[1]), sorted(found[2])) == (moving, copies)
+
+
+@pytest.mark.parametrize('mine, its, moving', [(None, 3, 2), (3, None, 2), (2, 3, 2), (3, 3, 1), (None, None, 1)])
+def test_an_equal_task_on_another_day_goes_on_too(mine, its, moving):
+    due = lambda day: day and datetime(2027, 1, day, tzinfo=timezone.utc)
+    rows = {
+        i: {'description': 'Call mom', 'source': 'conversation', 'due_at': due(day)}
+        for i, day in (('touched', its), ('other', mine))
+    }
+    moved = carry(rows, {'touched': rows['touched']}, ['Call mom'], {}, {}, {}, {}, lambda *_: '')[1]
+    assert len(moved) == moving
 
 
 def test_edits_and_hard_deletion_after_enrollment_are_not_recreated(world):

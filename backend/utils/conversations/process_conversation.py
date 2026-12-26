@@ -2343,14 +2343,17 @@ def _write_action_items(
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     old_ids = [item['id'] for item in old_items]
-    replaced: set[str] = set()
+    # An unreadable marker raises here, before the old tasks go: the write below could not replace them.
+    if old_ids and deleted_after_wait(uid, conversation.id):
+        return
+    # So does an unreadable record. It counts without old tasks too: their owner may have removed them all.
+    again = trigger is not None and PROCESSING_MODES[trigger].reprocess
+    replaced = replaceable(uid, conversation.id) if old_ids or again else None
     if old_ids:
-        # An unreadable marker raises here, before the old tasks go: the write below could not replace them.
-        if deleted_after_wait(uid, conversation.id):
-            return
         delete_action_item_vectors_batch(uid, old_ids)
-        replaced = replaceable(uid, conversation.id)
     action_items_db.delete_action_items_for_conversation(uid, conversation.id)
+    if replaced:  # At once: until then they look removed by their owner, and nothing may write them again.
+        _record_replaced(uid, conversation.id, replaced)
     try:
         for item in old_items:
             # Replaced rows may own client reminders, cancelled only by the deletion data
@@ -2374,13 +2377,19 @@ def _write_action_items(
         )
     except ConversationEffectFenced:
         return
-    try:
-        if replaced:
-            record_replaced(uid, conversation.id, replaced, dict(zip(action_item_ids, identity.items)))
-    except Exception as e:
-        # The tasks are written. Without the record later words only cannot bring a replaced one back.
-        logger.error(f"Error recording replaced tasks for {conversation.id}: {type(e).__name__}")
+    if replaced is not None:
+        _record_replaced(uid, conversation.id, replaced, dict(zip(action_item_ids, identity.items)))
     _deliver_written_action_items(uid, conversation, identity, action_item_ids)
+
+
+def _record_replaced(
+    uid: str, conversation_id: str, replaced: dict[str, list[str]], written: Optional[dict[str, dict]] = None
+) -> None:
+    try:
+        record_replaced(uid, conversation_id, replaced, written)
+    except Exception as e:
+        # The tasks themselves are right. The record of what their owner removed is off by these until it is rebuilt.
+        logger.error(f"Error recording replaced tasks for {conversation_id}: {type(e).__name__}")
 
 
 def _deliver_written_action_items(

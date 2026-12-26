@@ -59,6 +59,11 @@ def retired(row: dict) -> bool:
     return row.get('status') in ('cancelled', 'superseded')
 
 
+def dropped(row: dict) -> bool:
+    """Whether its owner has no such task any more. The chat only marks a removed one; a hidden copy has no time."""
+    return retired(row) or bool(row.get('deleted_at'))
+
+
 def _lives(row: dict) -> bool:
     return not row.get('deleted') and not retired(row)
 
@@ -176,17 +181,19 @@ def carry(
     there: dict[str, dict],
     own: dict[str, dict],
     ledger: dict[str, list[str]],
-    named: Callable[[str], str],
+    named: Callable[[str, int], str],
 ) -> tuple[dict[str, list[str]], dict[str, dict], dict[str, dict]]:
     """Which tasks of a merge source go on, and which the merged notes wrote again.
 
     ``rows`` are the source's tasks, ``kept`` those its owner touched. ``there`` are the merged conversation's, ``own``
-    those its notes wrote, ``ledger`` the wordings it knows, ``named`` the id its notes give a task. Returns the new
+    those its notes wrote, ``ledger`` the wordings it knows, ``named`` the ids its notes give a task. Returns the new
     ledger, the tasks to move and those of ``own`` to hide. A task nobody touched moves too if the merged notes will
     not repeat it and no living task stands for it: its owner did or removed an equal one, not this one. Nor does an
     equal one of the same source that its owner has on another day.
     """
     read = reader()
+    there = {task_id: row for task_id, row in there.items() if not dropped(row)}
+    own = {task_id: row for task_id, row in own.items() if task_id in there}
     keys = kept_wordings(rows, kept, listed, receipt)
     keys.update(rewordings(kept, list(own.values()), keys, read))
     copies = {task_id: row for task_id, row in own.items() if repeats(row, keys, kept, read)}
@@ -195,8 +202,12 @@ def carry(
         for identity in {**ledger, **keys}
     }
     # The merged notes wrote these for all sources, so what their owner did with one counts for each source's.
-    written = {named(identity) for identity, task_ids in ledger.items() if named(identity) in task_ids}
-    removed = written - {task_id for task_id, row in there.items() if not retired(row)}
+    again = {
+        identity: {named(identity, number) for number in range(len(task_ids))}.intersection(task_ids)
+        for identity, task_ids in ledger.items()
+    }
+    written = set[str]().union(*again.values())
+    removed = written - there.keys()
     moving = dict(kept)
     known = {**there, **{task_id: {**row, 'deleted': True} for task_id, row in copies.items()}, **kept}
     for task_id, row in sorted(rows.items()):
@@ -207,14 +218,14 @@ def carry(
         # What its owner has done does not stand for the same task still open.
         open_too = lambda i: _lives(known[i]) and (_done(row) or not _done(known[i]) or i in written)
         alike = {i for i, other in known.items() if _same(row, other, read)}
-        days = {i: (row.get('due_at'), kept[i].get('due_at')) for i in alike & kept.keys()}
-        other_day = {i for i, (mine, its) in days.items() if mine and its and mine != its}
+        same_day = {i for i in alike if row.get('due_at') == known[i].get('due_at')}
+        other_day = (alike - same_day) & (kept.keys() | (written if same_day & written else set()))
         standing = {i for i in alike - other_day if open_too(i)}
         if standing:
             if standing - own.keys() - written:  # Its owner's. Remember it: it may be done or gone at the next look.
                 enroll(ledger, {task_id: row})
             continue
-        if named(identity) in removed:
+        if again.get(identity) and again[identity] <= removed:
             continue  # The merged notes wrote it again, and its owner removed that.
         if (
             alike
