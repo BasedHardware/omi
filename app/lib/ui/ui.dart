@@ -11,6 +11,7 @@
 /// | A row's long-press menu | `showOmiRowMenu(context, title:, actions:)` |
 /// | A text action | `OmiButton` (`.secondary`, `.destructive`, `.tertiary`; `size: OmiButtonSize.compact`) |
 /// | An icon-only action | `OmiIconButton(icon:, label:, onPressed:)` / `OmiIconButton.filled` |
+/// | Text with an action beside it | `OmiActionRow(child:, action:)` — the action goes below at large text sizes |
 /// | A spinner | `OmiSpinner` |
 /// | Live / background-work state on a glyph | `OmiLiveDot` (the accent while live, grey otherwise), `OmiActivityRing` (activity ring, no text; never around a device image) |
 /// | Words naming work still running ("Writing summary…") | `OmiLightSweepText`; `OmiLoop` for a placeholder that breathes |
@@ -32,6 +33,7 @@
 /// (white in dark mode, black in light mode).
 library;
 
+export 'components/omi_action_row.dart';
 export 'components/omi_button.dart';
 export 'components/omi_date_filter_chip.dart';
 export 'components/omi_edit_sheet.dart';

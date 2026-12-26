@@ -22,10 +22,12 @@ from utils.executors import (
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
+from google.api_core.exceptions import DeadlineExceeded
 from pydantic import BaseModel, Field, ValidationError
 
 import database.users as users_db
 from database._client import db
+from database.conversation_markers import ConversationMarkersUnavailable
 import database.phone_calls as phone_calls_db
 from firebase_admin import auth as firebase_auth
 
@@ -626,8 +628,8 @@ class ListedConversationWithTranscript(FullConversation):
     tags=["mcp"],
     description=(
         "Newest-first conversation cards. A page cut by the request read budget returns 200 with "
-        "X-Omi-List-Truncated: true and X-Next-Cursor for the next position; an empty truncated page "
-        "means the caller should retry the same position."
+        "X-Omi-List-Truncated: true and X-Next-Cursor. Retry the same position on an empty truncated page. "
+        "A failed visibility check returns 503 with Retry-After and a JSON detail message."
     ),
 )
 async def get_conversations(
@@ -657,10 +659,7 @@ async def get_conversations(
             "page this endpoint with the opaque X-Next-Cursor cursor (created_at DESC, id keyset); "
             "deletions are served by GET /v1/mcp/conversations/deleted?deleted_since=",
         )
-    # Clamp pagination so a negative value cannot reach Firestore .limit()/.offset() (which
-    # raises -> HTTP 500) and an oversized value cannot stream/skip the whole collection.
-    # Mirrors the sibling MCP tool (routers/mcp_sse.py get_conversations) and every other
-    # paginated list endpoint in this file (get_action_items, get_chat_messages, etc.).
+    # Keep negative and unbounded limits and offsets out of Firestore.
     limit = max(1, min(limit, MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_LIMIT if include_transcript else 1000))
     offset = max(0, min(offset, 100000))
     try:
@@ -710,17 +709,16 @@ async def get_conversations(
         payload, next_cursor = await _read_within_budget(read_page, budget)
     except ToolExecutionError as e:
         raise _http_error_from_tool_error(e)
+    except (ConversationMarkersUnavailable, DeadlineExceeded):
+        raise _http_error_from_tool_error(
+            ToolExecutionError("Conversation list temporarily unavailable. Retry shortly.", code=-32009)
+        ) from None
     except ListReadBudgetExhausted:
-        # The budget was already spent (or the bulkhead could not start the
-        # page) before a single card was admitted. The contract for that case
-        # is the same as an empty truncated page, never the middleware's
-        # bodyless 504: 200, the truncation header, and the caller's position.
-        finish_list_budget(response, budget)
-        retry_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
+        # No cards were admitted. Return a truncated 200 at the caller's position.
+        payload = []
+        next_cursor = cursor or mcp_conversation_handlers.rest_conversation_retry_cursor(
             uid, offset, start_dt, end_dt, category_list
         )
-        _next_cursor_header(response, retry_cursor)
-        return []
     if isinstance(payload, JSONResponse):
         return payload
     _next_cursor_header(response, next_cursor)
@@ -804,18 +802,23 @@ def _conversations_with_transcripts(
             populate_speaker_names(uid, readable, budget=budget)
 
     transcripts = mcp_conversation_handlers.CardTranscripts(
-        uid, page, chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK, on_batch=name_speakers, budget=budget
+        uid,
+        page,
+        chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK,
+        on_batch=name_speakers,
+        budget=budget,
+        extra_field_paths=_REST_CONVERSATION_EXTRA_FIELD_PATHS,
     )
     items: List[dict] = []
     used_chars = 0
     last_returned = None
     for index, conv in enumerate(page):
-        card = conversation_card(transcribing_hold.project(conv))
-        card["apps_results"] = conv.get("apps_results") or []
         # The card page may already have spent the shared budget. Its cards were
         # admitted, so return them with an explicit transcript error and keep the
         # page's post-card cursor instead of discarding them at the request cursor.
         if budget.truncated:
+            card = conversation_card(transcribing_hold.project(conv))
+            card["apps_results"] = conv.get("apps_results") or []
             card["transcript_error"] = "read_budget_exhausted"
         else:
             try:
@@ -840,7 +843,10 @@ def _conversations_with_transcripts(
                 break
             if full is None:
                 continue
-            elif full.get("is_locked", False):
+            # The second read can revoke metadata along with transcript lines.
+            card = conversation_card(full)
+            card["apps_results"] = full.get("apps_results") or []
+            if full.get("is_locked", False):
                 card["transcript_error"] = "paid_plan_required"
             else:
                 segments, truncated = bounded_transcript_segments(

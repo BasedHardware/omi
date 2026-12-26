@@ -18,6 +18,7 @@ from config.proactivity_v2 import ProactivityDenied, Producer, active_plan, dail
 from database._client import get_customer_firestore_client
 from database import proactivity_redis
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,8 @@ def source_ref(client: Any, uid: str, kind: str, source_id: str) -> Any:
 
 def source_visible(client: Any, uid: str, item: dict[str, Any], tx: Any = None) -> bool:
     source = data_at(source_ref(client, uid, item['source_kind'], item['source_id']), tx)
-    return bool(source) and not source.get('deleted') and not source.get('is_deleted')
+    gone = not source or source.get('deleted') or source.get('is_deleted')
+    return not gone and not is_pre_pairing_quarantined(source)
 
 
 def admission_records(client: Any, uid: str, producer: Producer, tx: Any, now: datetime) -> tuple[str, int]:
@@ -484,8 +486,8 @@ def list_feed(
     if cursor:
         try:
             token = json.loads(base64.urlsafe_b64decode(cursor.encode()))
-            if token['v'] != 1 or token['owner'] != hashlib.sha256(uid.encode()).hexdigest():
-                raise ValueError('cursor owner')
+            if token['v'] != 1:
+                raise ValueError('cursor version')
             stamp = datetime.fromisoformat(token['at'])
             if stamp.tzinfo is None:
                 raise ValueError('cursor time')
@@ -509,9 +511,8 @@ def list_feed(
     next_cursor = ''
     if docs and more:
         last = docs[-1].to_dict()
-        token = dict(
-            v=1, owner=hashlib.sha256(uid.encode()).hexdigest(), at=last['created_at'].isoformat(), id=last['item_id']
-        )
+        # A position only: item_ref keeps every read under this owner, and the cursor travels in a URL.
+        token = dict(v=1, at=last['created_at'].isoformat(), id=last['item_id'])
         next_cursor = base64.urlsafe_b64encode(json.dumps(token).encode()).decode()
     return result, next_cursor, more
 

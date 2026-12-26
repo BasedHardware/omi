@@ -36,7 +36,6 @@ from database import (
     users as users_db,
 )
 import database.device_pairing_state as device_pairing_state_db
-from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from omi_logging import trace_context
 from database._client import get_customer_firestore_client
@@ -655,7 +654,8 @@ def store_recording_permission(value: bool, uid: str = Depends(auth.get_current_
 
 @router.delete('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
 def delete_permission_and_recordings(uid: str = Depends(auth.get_current_user_uid)):
-    revoke_journal_recordings(uid, delete_recordings=delete_all_conversation_recordings)
+    set_user_store_recording_permission(uid, False)
+    delete_all_conversation_recordings(uid)
     return {'status': 'ok'}
 
 
@@ -923,8 +923,9 @@ def get_memory_summary_rating(memory_id: str, uid: str = Depends(auth.get_curren
     rating = get_conversation_summary_rating_score(memory_id)
     if not rating or rating.get('uid') != uid:
         return {'has_rating': False}
-    owner_record = conversations_db.get_conversation_raw_snapshot(uid, memory_id, field_paths=['deleted'])
-    if owner_record is None or owner_record.get('deleted'):
+    fields = ['deleted', 'pre_pairing_quarantined', 'home_hidden_reason']
+    owner_record = conversations_db.get_conversation_raw_snapshot(uid, memory_id, field_paths=fields)
+    if owner_record is None or owner_record.get('deleted') or is_pre_pairing_quarantined(owner_record):
         return {'has_rating': False}
     return {'has_rating': rating.get('value', -1) != -1, 'rating': rating.get('value', -1)}
 

@@ -154,7 +154,7 @@ async def test_loop_only_requeues_write_failures(monkeypatch, committed):
 
     p, _, clock = _processor(monkeypatch, segments=_raw_segments(1), update=update, rollover=AsyncMock())
     await _run_until(p, clock, lambda: len(attempts) >= (1 if committed else 2))
-    assert len(p.segment_buffer) == (0 if committed else 1)
+    assert len([*p.unsaved_segments, *p.segment_buffer]) == (0 if committed else 1)
     assert len(attempts) == (1 if committed else 2)
 
 

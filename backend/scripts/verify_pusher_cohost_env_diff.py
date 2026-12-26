@@ -221,8 +221,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "SYNC_FINALIZE_TARGET_RECOVERY_ENABLED",
             "SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED",
             "ACCOUNT_CUTOVER_ENFORCEMENT",
-            "DESKTOP_UPDATE_POINTERS_MODE",
-            "DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE",
             # Legacy mobile HTTP TTS rollback; pusher mounts no TTS router.
             "ELEVENLABS_API_KEY",
             "FAIR_USE_3DAY_SPEECH_MS",
@@ -284,6 +282,8 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # Only Listen offers the separate display socket to mobile clients.
+            "DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED",
             # Only Listen holds live socket audio while the deletion gate refuses writes.
             "LIVE_AUDIO_HOLD_ENABLED",
             # Listen admits listend peers on its WebSocket receiver.
@@ -383,8 +383,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS",
             "CONVERSATION_ERASURE_TASKS_QUEUE",
             "BETA_PROMOTION_TOKEN",
-            "DESKTOP_UPDATE_POINTERS_MODE",
-            "DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE",
             # Legacy mobile HTTP TTS rollback; pusher mounts no TTS router.
             "ELEVENLABS_API_KEY",
             "FAIR_USE_3DAY_SPEECH_MS",

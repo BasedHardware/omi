@@ -233,6 +233,12 @@ The repair CronJob declares it independently through `recordSealRepair.projectio
 enabled, unsuspended and runtime-enabled. Rollback sets the consumer option `false` first, then the Pusher runtime ConfigMap flag off.
 Re-enabling resumes retained markers.
 
+Python Listen remembers a positive, matching storage receipt until a marker write that started
+after that receipt succeeds. If the writer drains first, its settlement transaction can refresh
+the same marker while removing its own token. This requires explicit cloud sync on both records,
+current privacy and deletion checks, and a live writer token. A consumer can retire only the
+marker version it observed. The retry grants no phone receipt and cannot survive a process exit.
+
 Exhausted close retries, empty close discovery, socket cleanup, and terminal transient/InvalidArgument batch failures hand off one
 `record_projection_rebuild_due` marker per user/conversation into `record_projection_rebuild_jobs/{sha256(JSON([uid,cid]))}`. Fields are
 `kind`, `owner_id`, `conversation_id`, and UTC `requested_at`; no content or conversation status is stored. Handoffs coalesce and run in one

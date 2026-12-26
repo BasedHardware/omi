@@ -54,6 +54,7 @@ SCHEMA = 1
 # Metadata progress does not remove source text or change feed ownership.
 SAFE_FIELDS = frozenset(
     {
+        'action_item_refresh',
         'updated_at',
         'last_speech_at',
         'last_activity_at',

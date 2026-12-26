@@ -1270,7 +1270,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
                               },
                             )
                           else ...[
-                            GestureDetector(
+                            Flexible(
+                                child: GestureDetector(
                               // The avatar carries the "Identify speaker" semantics; the name is a
                               // larger visual target for the same action.
                               excludeFromSemantics: true,
@@ -1289,7 +1290,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
-                            ),
+                            )),
                             if (startsTurn && person != null && !isTagging) ...[
                               const SizedBox(width: 4),
                               SpeakerLabelBadge(source: data.speakerLabelSource),
@@ -1357,7 +1358,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
                                             fontStyle: FontStyle.italic,
                                             height: 1.3,
                                           ),
-                                          textAlign: TextAlign.left,
+                                          textAlign: TextAlign.start,
                                         ),
                                       ),
                                     ),
@@ -1535,7 +1536,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
               child: Text(
                 _getDecodedText(translation.text),
                 style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, fontStyle: FontStyle.italic),
-                textAlign: TextAlign.left,
+                textAlign: TextAlign.start,
               ),
             ),
           const SizedBox(height: 4),
@@ -1597,7 +1598,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.only(top: 8, right: OmiSpacing.sm),
+                padding: const EdgeInsetsDirectional.only(top: 8, end: OmiSpacing.sm),
                 child: Icon(
                   isSelected ? Icons.check_circle : Icons.radio_button_unchecked,
                   size: 22,
@@ -1655,7 +1656,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
 
   Widget _buildSegmentText(TranscriptSegment data, int segmentIdx, bool isUser, {TextStyle? style}) {
     final richText = RichText(
-      textAlign: TextAlign.left,
+      textAlign: TextAlign.start,
       text: TextSpan(
         style: style ?? OmiType.subhead.copyWith(letterSpacing: 0.0, height: 1.4),
         children: widget.searchQuery.isNotEmpty

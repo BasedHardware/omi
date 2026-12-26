@@ -53,6 +53,9 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   DeviceOnboardingProvider? deviceOnboardingProvider;
 
   @override
+  bool get isPaused => false;
+
+  @override
   Future<void> suspendBatchModeForOnboarding() async {}
 
   @override

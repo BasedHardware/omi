@@ -111,16 +111,36 @@ abstract final class OmiFeedback {
     return await controller.closed == SnackBarClosedReason.action;
   }
 
-  /// Reports a failure. Stays 8 s with a close button, or until [onAction] ("Try Again").
-  static void error(BuildContext context, String message, {String? actionLabel, VoidCallback? onAction}) => _show(
-        context,
-        message,
-        kind: OmiFeedbackKind.error,
-        duration: OmiFeedbackTiming.error,
-        actionLabel: actionLabel,
-        onAction: onAction,
-        showClose: true,
-      );
+  /// Reports a failure. Stays 8 s with a close button, or until [onAction] ("Try Again"). The result
+  /// takes this message down early, and does nothing once it is gone or another one replaced it.
+  /// [icon] replaces the red mark with a neutral glyph when nothing was lost (a refresh that failed).
+  static VoidCallback error(
+    BuildContext context,
+    String message, {
+    String? actionLabel,
+    VoidCallback? onAction,
+    IconData? icon,
+  }) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final shown = _show(
+      context,
+      message,
+      kind: OmiFeedbackKind.error,
+      duration: OmiFeedbackTiming.error,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      showClose: true,
+      icon: icon,
+    );
+    var gone = shown == null;
+    shown?.closed.then((_) => gone = true);
+    return () {
+      if (gone || !identical(_latest, shown) || !messenger!.mounted) return;
+      gone = true;
+      // Clears rather than hides: the message can still be queued behind one that is animating out.
+      messenger.clearSnackBars();
+    };
+  }
 
   /// Shows ongoing work until the next feedback replaces it (at most a minute).
   static void progress(BuildContext context, String message) =>
@@ -142,12 +162,27 @@ abstract final class OmiFeedback {
       icon: icon,
     );
     if (controller == null) return false;
+    final messenger = ScaffoldMessenger.of(context);
+    void commit() {
+      if (messenger.mounted) messenger.removeCurrentSnackBar();
+    }
+
+    _commitUndo = commit;
     final reason = await controller.closed;
+    if (_commitUndo == commit) _commitUndo = null;
     return reason == SnackBarClosedReason.action;
   }
 
+  static VoidCallback? _commitUndo;
+
+  /// Ends an [undo] offer at once as "not undone", so its caller commits. For the app leaving the
+  /// screen: the held delete lives in memory and would be lost.
+  static void commitUndo() => _commitUndo?.call();
+
   /// Hides whatever feedback is showing.
   static void hide(BuildContext context) => ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+
+  static ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _latest;
 
   static ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _show(
     BuildContext context,
@@ -162,7 +197,7 @@ abstract final class OmiFeedback {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return null;
     messenger.hideCurrentSnackBar();
-    return messenger.showSnackBar(
+    return _latest = messenger.showSnackBar(
       buildSnackBar(
         context,
         message,
@@ -188,6 +223,10 @@ abstract final class OmiFeedback {
     bool showClose = false,
     IconData? icon,
   }) {
+    final action = actionLabel != null && onAction != null
+        ? SnackBarAction(label: actionLabel, textColor: OmiColors.accent, onPressed: onAction)
+        : null;
+    final large = isLargeText(context);
     final side = _sideMargin(context);
     return SnackBar(
       behavior: SnackBarBehavior.floating,
@@ -204,13 +243,11 @@ abstract final class OmiFeedback {
           children: [
             _icon(kind, icon),
             const SizedBox(width: 12),
-            Expanded(child: Text(message)),
+            Expanded(child: large ? _largeMessage(context, message, action) : Text(message)),
           ],
         ),
       ),
-      action: actionLabel != null && onAction != null
-          ? SnackBarAction(label: actionLabel, textColor: OmiColors.accent, onPressed: onAction)
-          : null,
+      action: large ? null : action,
     );
   }
 
@@ -233,6 +270,26 @@ abstract final class OmiFeedback {
     final onRoot = (ModalRoute.isFirstOf(context) ?? false) && OmiPanes.isVisible(context);
     if (navigator.canPop() && !onRoot) return 0;
     return clearance(navigator.context);
+  }
+
+  /// At the accessibility text sizes the action beside the message left it a few letters wide, and a
+  /// long message ran off the top of a small phone. The action goes under the message, the words grow
+  /// to twice their size, and the message scrolls when it still needs most of the screen.
+  static Widget _largeMessage(BuildContext context, String message, SnackBarAction? action) {
+    final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: math.max(120, MediaQuery.sizeOf(context).height * 0.6 - _extraBottom(context)),
+          ),
+          child: SingleChildScrollView(primary: false, child: Text(message, textScaler: scaler)),
+        ),
+        if (action != null) MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: scaler), child: action),
+      ],
+    );
   }
 
   static Widget _icon(OmiFeedbackKind kind, IconData? icon) {

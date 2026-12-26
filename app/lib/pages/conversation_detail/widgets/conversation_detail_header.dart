@@ -18,6 +18,7 @@ import 'package:omi/pages/conversation_detail/widgets/capture_recordings.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_entity_chips.dart';
 import 'package:omi/pages/conversations/conversation_action_analytics.dart';
+import 'package:omi/pages/conversations/home/home_model.dart' show isUnnamedUnfinishedRecording;
 import 'package:omi/pages/conversations/widgets/move_to_folder_sheet.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
@@ -134,7 +135,8 @@ class ConversationDetailHeader extends StatelessWidget {
         // (always, with the reliability experiment title_at_end, until it ends).
         String display(String stored) {
           final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
-                  awaitsLiveTitle(conversation, title: stored)
+                  awaitsLiveTitle(conversation, title: stored) ||
+                  isUnnamedUnfinishedRecording(conversation, title: stored)
               ? ''
               : presentableConversationTitle(conversation, title: stored);
           return v3?.endTitleFor(conversation.id, canonicalTitle: canonical) ?? canonical;
@@ -162,8 +164,10 @@ class ConversationDetailHeader extends StatelessWidget {
               ? (paused ? context.l10n.conversationTab : context.l10n.listening)
               : naming
                   ? early ?? context.l10n.summaryGeneratingTitle
-                  : transcriptTitle ??
-                      recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
+                  : conversation.structured.title.isNotEmpty && isUnnamedUnfinishedRecording(conversation)
+                      ? unfinishedRecordingTitle(conversation, context.l10n, OmiDateFormat.of(context))
+                      : transcriptTitle ??
+                          recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
         );
       },
     );
@@ -303,8 +307,8 @@ class _PeopleAvatars extends StatelessWidget {
     if (glyphs.isEmpty) return const Icon(Icons.people_outline);
     Widget circle(int index) {
       final first = index == 0;
-      return Positioned(
-        left: index * _step,
+      return PositionedDirectional(
+        start: index * _step,
         child: Container(
           width: _diameter,
           height: _diameter,
@@ -318,6 +322,8 @@ class _PeopleAvatars extends StatelessWidget {
           ),
           child: Text(
             glyphs[index],
+            // The circle is a fixed 22pt.
+            textScaler: TextScaler.noScaling,
             style: OmiType.caption.copyWith(
               color: first ? OmiColors.onAccent : OmiColors.textPrimary,
               fontWeight: FontWeight.w700,
@@ -384,12 +390,7 @@ Future<void> showConversationFolderSheet(
     await folderProvider.loadFolders();
   }
   if (!context.mounted) return;
-  final newFolderId = await showMoveToFolderSheet(
-    context,
-    conversationId: conversation.id,
-    currentFolderId: currentFolderId,
-    move: false,
-  );
+  final newFolderId = await showMoveToFolderSheet(context, currentFolderId: currentFolderId);
   if (newFolderId == null || !context.mounted) return;
   // Update locally at once for instant feedback; a failed move puts the old folder back and says so.
   final detailProvider = context.read<ConversationDetailProvider>();

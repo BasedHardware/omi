@@ -49,12 +49,13 @@ from utils.mcp_server.cursors import (
 )
 from utils.mcp_server.errors import ToolExecutionError, raise_screen_activity_index_error
 from utils.mcp_server.helpers import list_fields
-from utils.mcp_server.payloads import admitted_row_count
+from utils.mcp_server.payloads import admitted_row_count, tool_response_serialized_chars
 from utils.retrieval.token_overlap import rank_by_overlap
 
 logger = logging.getLogger(__name__)
 
 _LEXICAL_X_POST_SCAN = 200
+_SHORTENED_MESSAGE_SUFFIX = '... [message shortened]'
 
 
 # Stored recaps can span up to seven days back.
@@ -162,6 +163,8 @@ def get_chat_messages(
     uid: str,
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
+    *,
+    max_response_chars: Optional[int] = None,
 ) -> Dict[str, Any]:
     try:
         limit = parse_mcp_int(arguments.get("limit"), "limit", default=50, minimum=1, maximum=200)
@@ -185,14 +188,28 @@ def get_chat_messages(
     # ``consumed`` also counts an answer left out, so the next page starts at the right row.
     page, consumed, has_more = offset_page(fetched, limit)
     shown = {id(m) for m in kept}
-    result: Dict[str, Any] = {"messages": [clean_chat_message(m) for m in page if id(m) in shown]}
-    if has_more:
-        result["next_cursor"] = encode_cursor(
-            kind="get_chat_messages",
-            uid=uid,
-            position={"offset": offset + consumed},
-            filters=filters,
-        )
+    messages = [clean_chat_message(m) if id(m) in shown else None for m in page]
+
+    def build(count: int) -> Dict[str, Any]:
+        result: Dict[str, Any] = {"messages": [m for m in messages[:count] if m is not None]}
+        if has_more or count < consumed:
+            result["next_cursor"] = encode_cursor(
+                kind="get_chat_messages",
+                uid=uid,
+                position={"offset": offset + count},
+                filters=filters,
+            )
+        return result
+
+    if max_response_chars is None:
+        return build(consumed)
+    result = build(admitted_row_count(consumed, build, max_response_chars))
+    # Only a first message too large on its own is still over the budget here: shorten it so paging moves on.
+    first = result["messages"][0] if result["messages"] else {"text": ""}
+    text = first["text"]
+    while text and (size := tool_response_serialized_chars(result)) > max_response_chars:
+        text = text[: int(len(text) * 0.95 * max_response_chars / size)]
+        first["text"] = text + _SHORTENED_MESSAGE_SUFFIX
     return result
 
 

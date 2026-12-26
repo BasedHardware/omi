@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -362,7 +363,15 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
   Widget _periodSegment(String label) => SizedBox(
         height: 44,
         child: Center(
-          child: Text(label, maxLines: 1, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600)),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600),
+              textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.4),
+            ),
+          ),
         ),
       );
 
@@ -426,8 +435,15 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
             // reachable whenever subscription data did load (see #20621).
             return Column(
               children: [
-                if (provider.subscription != null) _buildSubscriptionInfo(context, provider),
-                _buildFairUseBanner(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.md, OmiSpacing.md, 0),
+                  child: Column(
+                    children: [
+                      if (provider.subscription != null) _buildSubscriptionInfo(context, provider),
+                      _buildFairUseBanner(),
+                    ],
+                  ),
+                ),
                 Expanded(
                   child: OmiErrorState(
                     message: provider.error!,
@@ -694,7 +710,9 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
               _buildSubscriptionInfo(context, provider),
               const BudgetUpsellBanner(),
               _buildFairUseBanner(),
-              if (stats == null)
+              if (stats == null && !provider.isLoading && provider.error != null)
+                OmiErrorState(message: provider.error!, onRetry: () => provider.fetchUsageStats(period: period))
+              else if (stats == null)
                 const OmiLoadingState()
               else if (zero)
                 _buildEmptyState()
@@ -705,7 +723,12 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   crossAxisCount: 2,
-                  childAspectRatio: 1.7,
+                  // A share of the width, but never less than the label, the number and their padding need: that
+                  // cut them on a small phone and at large text sizes.
+                  mainAxisExtent: math.max(
+                    (MediaQuery.sizeOf(context).width - 2 * OmiSpacing.md - OmiSpacing.sm) / 2 / 1.7,
+                    44 + MediaQuery.textScalerOf(context).scale(54),
+                  ),
                   mainAxisSpacing: OmiSpacing.sm,
                   crossAxisSpacing: OmiSpacing.sm,
                   children: [

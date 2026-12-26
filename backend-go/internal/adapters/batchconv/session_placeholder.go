@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -22,6 +23,11 @@ func completeFirstText(fields map[string]any, row session.Session, stored map[st
 		return
 	}
 	fields["status"] = "completed"
+	if historicalUpload(row, now) {
+		// Python parks a summary this old, so a debt here would never be paid.
+		rules.SettleHistoricalSession(fields, stored)
+		return
+	}
 	if summaryWaived(stored) || truthy(stored["user_title"]) || truthy(stored["user_overview"]) {
 		return
 	}
@@ -30,6 +36,10 @@ func completeFirstText(fields map[string]any, row session.Session, stored map[st
 	// repair sweep's 72-hour window: a second summary cannot start mid-upload.
 	pending := float64(now.UnixMicro()) / 1e6
 	fields["summary_first_pending_at"], fields["summary_due_at"] = pending, pending+summaryRepairWindow.Seconds()
+}
+
+func historicalUpload(row session.Session, now time.Time) bool {
+	return !row.Metadata.UntrustedCapture && rules.HistoricalCapture(partTime(row.CaptureStart), now)
 }
 
 // openPlaceholder recognizes a generated row still waiting for its first text,

@@ -2,10 +2,8 @@
 """Live Stripe read-only: subscriptions -> paying subs, trialing subs, MRR and ARPU by plan,
 plus daily processing fees from balance transactions.
 
-This is a SNAPSHOT of the subscription book at the moment it runs. Stripe is not replayable
-per historical day from this endpoint, so `plan_revenue_daily` carries `snapshot_date`
-alongside `date`: the same snapshot is written against each loaded usage day and the two
-columns say plainly that revenue is as-of the snapshot, not as-of the usage day.
+Cash is a UTC snapshot. A later pull fills trial/prepaid fields for settled days
+without replacing their cash book.
 
 Rules baked in:
   * price_id -> plan_id comes from backend/config/plan_catalog.json (prod prices only).
@@ -78,6 +76,8 @@ TRIAL_COHORT_LOOKBACK_DAYS = 60
 TRIAL_FOLLOW_UP_DAYS = 7
 TRIAL_CREATION_LOOKBACK_DAYS = 120
 TRIAL_DAYS_PER_MONTH = 30.44
+# Generated from the private prepaid_basis.PREPAID_PRICE_FACTOR (2026-12-26).
+PREPAID_PRICE_FACTOR = 0.8694053071048792
 # Profit basis 2026-12-18.1 (David Zhang 2026-12-18; omi-workspace infra/finops/margin/prepaid_basis.py
 # is the reference): prepaid terms are revenue and trial conversion is organic.
 # Stripe coupon ids of the Shopify prepaid year (config/prepaid_year.py COUPON_IDS).
@@ -181,14 +181,18 @@ def monthly_amount(price: dict, qty: int) -> float:
     return 0.0
 
 
-def apply_coupon(monthly: float, sub: dict) -> float:
+def apply_coupon(monthly: float, sub: dict, price: dict | None = None) -> float:
     disc = sub.get("discount") or {}
     c = disc.get("coupon") or {}
     if c.get("percent_off"):
         return monthly * (1 - c["percent_off"] / 100)
     if c.get("amount_off"):
         # amount_off is minor units of the coupon's currency (same scale rule).
-        return max(0.0, monthly - major_units(c["amount_off"], c.get("currency")))
+        discount = major_units(c["amount_off"], c.get("currency"))
+        recurring = (price or {}).get("recurring") or {}
+        if recurring.get("interval") == "year":
+            discount /= 12 * (recurring.get("interval_count") or 1)
+        return max(0.0, monthly - discount)
     return monthly
 
 
@@ -639,7 +643,7 @@ def summarize_book(subscriptions, price_plan: dict) -> dict:
             p = it["price"]
             plan = price_plan.get(p["id"], "unmapped:" + p["id"])
             currency = (p.get("currency") or "usd").lower()
-            m = apply_coupon(monthly_amount(p, it.get("quantity") or 1), s)
+            m = apply_coupon(monthly_amount(p, it.get("quantity") or 1), s, p)
             g = by_plan[plan]
             if trialing:
                 g["trialing"].add(customer)
@@ -706,7 +710,7 @@ def subscription_usd_monthly(sub: dict) -> float:
         price = it.get("price") or {}
         if (price.get("currency") or "usd").lower() != "usd":
             continue
-        total += apply_coupon(monthly_amount(price, it.get("quantity") or 1), sub)
+        total += apply_coupon(monthly_amount(price, it.get("quantity") or 1), sub, price)
     return total
 
 
@@ -750,7 +754,7 @@ def subscription_class(sub: dict) -> str:
 
 
 def prepaid_term(sub: dict, book_paying: bool = False) -> dict | None:
-    """The prepaid term recognized as revenue at list price over its days, or None.
+    """The prepaid term recognized as revenue at a retention-weighted price over its days, or None.
 
     A `prepaid_days` trial is the term (its last `prepaid_days` days); another marked trial is its
     trial window; a marked term with no trial (a prepaid code: 100%-off discount and `cancel_at`)
@@ -804,7 +808,7 @@ def prepaid_term(sub: dict, book_paying: bool = False) -> dict | None:
         "customer": str(sub.get("customer") or sub.get("id")),
         "start": start,
         "end": end,
-        "usd_day": usd_list / TRIAL_DAYS_PER_MONTH,
+        "usd_day": usd_list * PREPAID_PRICE_FACTOR / TRIAL_DAYS_PER_MONTH,
         "trial": None if book_paying else trial,
         # The cash book carries it at $0 outside a trial only when its coupon makes it $0 there.
         "book_zero": subscription_usd_monthly(sub) <= 0,
@@ -831,6 +835,7 @@ def compute_trial_conversion_daily(
     start: str,
     end: str,
     exclude_paying_book: bool = True,
+    pulled_at: int | None = None,
 ) -> list[dict]:
     """Reconstruct daily <=31d standard trial counts, rolling 60d cohort conversion rates,
     and daily expected MRR credit (Option A, David 2026-12-06).
@@ -839,17 +844,8 @@ def compute_trial_conversion_daily(
     snapshot); dates before that stay absent/NULL rather than mixing a backfilled book.
     Only aggregate counts and dollar totals are emitted (no customer or subscription IDs).
 
-    One point in time for both revenue legs (Astra FinOps audit, 2026-12-17): plan_revenue_daily
-    writes the live book `summarize_book` reads from these same `subscriptions` against every
-    usage day, so day D's `mrr_usd` is as-of the pull (about D+2), while this credit is rebuilt
-    as-of the end of day D. A trial that converts between the two would be in both. A subscription
-    the book already counts as paying (`counted` and not `trialing`) is therefore never an active
-    trial on any day: its dollars are in `mrr_usd`, never also in `trial_credit_usd_day`.
-
-    That exclusion holds only when the same run writes `mrr_usd` from this snapshot. A
-    `--spend-only` backfill rewrites none of `mrr_usd` and only fills trial columns still NULL
-    (`update_plan_revenue_trials`), so it passes `exclude_paying_book=False`: a trial that
-    converted after day D is credited on D as it was then, not dropped from both legs.
+    Eligibility closes at UTC day end. Later cancellations are already
+    represented in the conversion cohort.
     """
     start_day = max(dt.date.fromisoformat(start), dt.date.fromisoformat(TRIAL_SERIES_START))
     end_day = dt.date.fromisoformat(end)
@@ -935,7 +931,9 @@ def compute_trial_conversion_daily(
 
             # 1. Active trial at end of UTC day D (not yet canceled/ended), and not already
             # paying in the book whose MRR is written against day D.
-            if ts <= day_end < te and not in_book_mrr:
+            # A later conversion cannot be in day D's cash snapshot.
+            paired_book = in_book_mrr and (pulled_at is None or pulled_at <= day_end)
+            if ts <= day_end < te and not paired_book:
                 if (canceled_at is None or canceled_at > day_end) and (ended_at is None or ended_at > day_end):
                     if is_standard:
                         std_counts[interval] += 1
@@ -1093,7 +1091,12 @@ def pull_trial_conversion(
         return
 
     rows = compute_trial_conversion_daily(
-        subscriptions, paid_invoices, start_day.isoformat(), end_day.isoformat(), exclude_paying_book
+        subscriptions,
+        paid_invoices,
+        start_day.isoformat(),
+        end_day.isoformat(),
+        exclude_paying_book,
+        int(dt.datetime.now(dt.timezone.utc).timestamp()) if exclude_paying_book else None,
     )
     path.write_text(
         json.dumps(
@@ -1182,8 +1185,12 @@ def main() -> None:
                 break
             starting = r["data"][-1]["id"]
 
+    captured = dt.datetime.now(dt.timezone.utc)
     subs = list(subscriptions())
+    if dt.datetime.now(dt.timezone.utc).date() != captured.date():
+        raise SystemExit("Stripe book crossed UTC midnight; retry")
     book = summarize_book(subs, price_plan)
+    book["snapshot_date"] = captured.date().isoformat()
     raw = pathlib.Path(a.raw)
     raw.mkdir(parents=True, exist_ok=True)
     (raw / "stripe_plan_mrr.json").write_text(json.dumps(book, indent=1))

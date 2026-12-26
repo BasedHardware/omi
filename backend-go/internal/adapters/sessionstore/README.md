@@ -4,6 +4,7 @@
 | --- | --- |
 | Concurrent retries share one chunk. Tenant scopes cannot read or write each other's chunks. | `TestAdmitIdempotentAndOwnerScoped` |
 | VAD silence records a receipt without a session or work for compute. | `TestSilentIntakeRecordsWithoutCreatingSession` |
+| A silent GPU handover returns unused seconds to held recordings in the charged month. | `TestSilentGPUHandoverReleasesHeldAudio` |
 | One SQL grant authorizes paid compute. Settlement accounts for a chunk once. | `TestPackedClaimAndOnePaidGrantAfterLostResponse` |
 | With backfill slots, a foreground or fresh native claim can pull earlier eligible parts of its own recording. Unrelated late work waits for an aged turn. | `TestNativeClaimOnlyPullsEligiblePredecessors` and `TestSplitNativeRecording` in workerd |
 | With backfill slots, one claim in four per route (`agedTurnEvery`) seeds from a class below fresh foreground work: foreground non-fresh, then late fresh, then late non-fresh, in rotation. A steady stream in one class cannot starve the others on GPU or vendor routes. An empty aged turn falls back to the fresh-first order. Each aged seed fixes both priority keys and walks the same index. | `TestAgedTurnClaimsEveryLowerClassUnderFreshArrivals`, `TestSessionPollPlans/aged*`, `TestClaimPlan` |
@@ -20,12 +21,12 @@
 | A later Finish revision or reseal replaces the Finish and reopens its promotion; an older offer is kept out; a same-revision conflict is refused. A promotion is recorded once. | `TestNativeFinishIsOrderedAndPromotionIsRecordedOnce` |
 | A finished, drained recording publishes without the debounce and summarizes once its promotion is recorded. | `TestFinishedRecordingPublishesAndSummarizesWithoutIdle` |
 | Seconds left in a month go to the oldest held chunks, after an upload that brought a decision and after a settlement, in the month that either was charged to. A chunk whose audio a conversation already has is set aside and never charged. | `TestAnUploadDoesNotChargeHeldAudioThatAConversationHas`, `TestASettlementDoesNotChargeHeldAudioThatAConversationHas`, `TestHeldAudioStaysHeldWhileItsRecordingsCannotBeRead`, `TestALongRepeatDoesNotKeepOtherHeldAudioWaiting`, `TestAnExpiredHoldDoesNotKeepOtherHeldAudioWaiting`, `TestHeldAudioIsReleasedInTheMonthOfTheDecision` |
+| Every five minutes workerd checks up to ten owners whose phone files have awaited a `speech_due` decision for at least two hours, even if they stop recording. | `TestOverdueSpeech`, `TestOverdueSpeechPassesBlockedOwners`, `TestOverdueSpeechConcurrent`, `TestOverdueSpeechContinuesAfterOwnerError` |
 | `ReleasePaid` reads the plan itself and releases only a paid owner's held chunks, through `ProcessHeld`'s statement, oldest first at `PaidReleaseRate` seconds of audio per second. An unpaid owner gets `unpaid` with no receipt. A repeated key releases nothing; a new key finds `none`. `ProcessHeld` (rate 0) still releases everything at once. A dry run runs the same statement and rolls it back, writing no row or receipt. | `TestReleasePaidPacesOnlyAPaidOwnerOnce`, `TestLifecycleOnDemandAudio` |
 | A BYOK-funded chunk (metadata `funding: byok`) is not held by platform entitlement and is not metered in `owner_usage`; a platform chunk in the same session keeps both. | `TestBYOKChunksBypassEntitlementHoldAndMetering` |
+| Releasing a backlog counts its speech toward usage without adding it to fresh speech. | `TestProcessedSecondsComeOffOnce` |
 | BYOK vendor settlements and expired BYOK grants keep their paid mark but add no owner usage. | `TestBYOKVendorAndExpiredGrantsAreNotMetered` |
 | Only a committed backfill manifest has a receipt. A sealed epoch preserves it and a second owner cannot read it. | `TestBackfillReceiptSurvivesReplayAndSeal` |
-| Journal leases expire independently of account policy. Generation zero is fenced and adjacent ordinary speech remains in its own session. | `TestJournalClaimAndGrantRecheckGenerationZero` |
-| Only the original journal work owns projected speech. Pending results withhold usage and failed or reused chunks contribute zero. | `TestJournalUsageOnlyChargesInsertingWorkAfterProjection` |
 | A Soniox staging path waits out the vendor lease, then goes to one sweeper per 15 minutes until its DELETE is confirmed. Rows hold no owner, so erasure keeps the duty. | `TestSonioxStagingWaitsForItsPassThenRetriesUntilForgotten`, `TestSonioxStagingOutlivesTheVendorPass` in workerd |
 | `PromoteFinished` promotes only a finished recording whose latest revision is published with every chunk settled, and only under its current Finish. | `TestNativeRecordPublishesWithoutDebounceAndPromotesOnce`, `TestNativeFinishOrderingReopensPromotionOnlyForNewerFinish` in workerd |
 | A chunk whose allowance hold ran out starts again when its audio is uploaded again. It takes the new copy, route and metadata, keeps its session and recording binding, and gets one new allowance decision with the rest of that upload. A stored copy under a hold is reused, and the new wait runs from this upload. A chunk whose stored copy is gone when a vendor worker reads it ends like an expired hold, gives its reserved minutes back, and may be sent again. A failure for any other reason keeps its state. | `TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes`, `TestExpiredHoldIsHeldOnceWhenSentAgainWithoutMinutes`, `TestResendKeepsOtherFailuresOfHeldAudioClosed`, `TestAHeldCopySentAgainIsTranscribed`, `TestAHeldCopySentAgainWithoutMinutesGetsItsFullTime`, `TestAHeldCopyThatIsGoneMayBeSentAgain`, `TestAReplacedCopyIsNotTakenForGone` in workerd |
@@ -61,3 +62,39 @@ workerd).
 ```sql
 SELECT audio_state, count(*) FROM session_chunks WHERE audio_state NOT IN ('saved', 'no_words') GROUP BY 1;
 ```
+
+## Summary readback
+
+1. Release verifies manual migrations 015 and 020 and the serving Python receiver
+   before installing enabled workerd. Intake enables [measurement](../../../../backend/docs/listen_pusher_pipeline/observability.md#go-batch-first-summary-cohorts)
+   by default. Set `intake.summaryCohort=false` to disable it.
+2. Follow the [Release-only readback](../../../cmd/workerd/README.md#release-only--one-go-batch-summary-cohort-sca-7612).
+   Pin the ramp, workerd, sync and integration revisions from UTC start S
+   through cutoff. Release runs the job once at or after S + 18 minutes.
+   The job checks deletions in the same snapshot. A standalone query cannot
+   establish coverage. Save the aggregates at cutoff.
+3. For external_upload, check the original revision against the monitored image.
+   Each row for [S, S + 15 minutes) must satisfy
+   `on_time + late + pending + terminal + unobserved = eligible`. Exactly 180s is
+   on time. A live SQL obligation awaiting dispatch or a committed retry is pending.
+   Parked or deleted without delivery is terminal. Accepted without a delivery
+   receipt stays unobserved. A null revision reports unstamped candidates separately.
+   Hold on any missing coverage, empty result, unmatched observation, mixed revision,
+   erasure gap, cohort leakage or failed reconciliation. Retain all groups.
+4. Compare committed attempts, committed retry markers and delivery p50/p90 separately.
+   Each first dispatch commits either a retry or a final disposition. The report
+   adds one to the retry count for a finalized request. A late rebuild never
+   changes this total. The separate `summary_attempts` column limits late rebuilds.
+   Also report GMP increases over matched windows for `omi_go_batch_session_steps_total`
+   (summarize), `omi_batch_rollout_session_settlements_total` (Go) and
+   `omi_go_summary_callback_total`. A rolled-back dispatch may still appear in GMP.
+   None of these event-time totals supplies the cohort denominator.
+
+Only measured workerd admissions preserve a close when a chunk beats the poll.
+The apid upload login cannot write cohort columns. Hold any window where an
+unmeasured writer could have moved an eligible close before its first stamp.
+
+Keep Python's outbox consumer until replacement execution is durable and idempotent,
+custody and cost checks pass, pending retries drain and matched settlements and
+latency qualify. See `TestSummaryCohortReadback`, `TestSummaryCohortFinishReplacement`
+and `TestSummaryCohortSurvivesReopenAndRestart`.
