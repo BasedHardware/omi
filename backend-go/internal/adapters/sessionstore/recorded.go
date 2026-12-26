@@ -75,6 +75,7 @@ type coveredChunk struct {
 	// dated is false for a chunk whose capture time is a guess or whose device ID does not name one
 	// phone, which cannot show a repeat, for one that is no phone upload and for one an operator cleared.
 	dated bool
+	due   bool // A truncated lookup must not make a pending charge final.
 	// givenBack is a repeat that an operator wants after all.
 	givenBack bool
 	// older is an expired chunk that only a call that asks for older audio opens.
@@ -89,8 +90,19 @@ func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
 
 // recordedSeconds looks up how many seconds of each chunk a release may return are
 // already in the owner's conversations: zero when too few to matter, absent when not
-// looked up, inUnsealed when stored without its words. expired are the expired chunks to look at. It runs before the release takes a lock.
+// looked up, inUnsealed when stored without its words. expired are the expired chunks to look at.
+// It runs before the release takes a lock.
 func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, expired []string) (map[session.IdempotencyKey]float64, error) {
+	return s.recordedOf(ctx, a, expired, false)
+}
+
+// recordedHeld is recordedSeconds for the held chunks and the files whose charge is due, when no call
+// asked for a release. It takes the owner's one lookup of the minute (takeRecordingRead).
+func (s *Store) recordedHeld(ctx context.Context, a queue.Admitting, due ...dueFile) (map[session.IdempotencyKey]float64, error) {
+	return s.recordedOf(ctx, a, nil, true, due...)
+}
+
+func (s *Store) recordedOf(ctx context.Context, a queue.Admitting, expired []string, automatic bool, due ...dueFile) (map[session.IdempotencyKey]float64, error) {
 	rows, err := s.pool.Query(ctx, coveredSQL, a.Tenant(), expired, true)
 	if err != nil {
 		return nil, err
@@ -99,6 +111,15 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, expired 
 	if err != nil {
 		return nil, err
 	}
+	// A repeat can free enough seconds for held audio. Include both sets
+	// in one read so the release need not wait another minute.
+	for _, d := range due {
+		chunks = append(chunks, d.coveredChunk)
+	}
+	return s.compareRecordings(ctx, a, chunks, automatic)
+}
+
+func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks []coveredChunk, automatic bool) (map[session.IdempotencyKey]float64, error) {
 	// Recordings can be months apart, so read only around the chunks, oldest first.
 	var around []span
 	for _, c := range chunks {
@@ -106,7 +127,7 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, expired 
 			around = append(around, span{c.at.start - longestRecording, c.at.end})
 		}
 	}
-	audio, through, err := s.Plans.recordedAudio(ctx, a, disjoint(around))
+	audio, through, err := s.readRecordings(ctx, a, around, automatic)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +138,7 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, expired 
 		case !c.dated:
 			out[c.key] = 0
 		// The oldest goes by what was read, or one crowded half day would block the rest.
-		case c.at.end <= through || !compared:
+		case c.at.end <= through || (!compared && !c.due):
 			out[c.key], compared = repeated(c.at, audio[c.by]), true
 			if stored := (capture{c.by.source, c.by.device, true}); c.older && out[c.key] == 0 && repeated(c.at, audio[stored]) > 0 {
 				out[c.key] = inUnsealed
@@ -125,6 +146,19 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, expired 
 		}
 	}
 	return out, nil
+}
+
+// Only automatic releases and usage share the limit, not a release that a call asked for.
+func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []span, automatic bool) (map[capture][]span, float64, error) {
+	if len(around) == 0 {
+		return map[capture][]span{}, 0, nil
+	}
+	if automatic {
+		if err := s.takeRecordingRead(ctx, a.Tenant()); err != nil {
+			return nil, 0, err
+		}
+	}
+	return s.Plans.recordedAudio(ctx, a, disjoint(around))
 }
 
 // recordedAudio reads the audio in the owner's conversations over the windows, by
