@@ -40,3 +40,14 @@ def within_paid_time(subscription: Mapping) -> bool:
     if cancel_at <= (prepaid_year.year_end(subscription) or 0):
         return True
     return cancel_at <= period_end and cancel_at != own_period_end(subscription)
+
+
+def ends_without_renewal(subscription: Mapping) -> Optional[int]:
+    """The fixed end of a running plan that stops by the end of the current period, or None. A cancel at the period
+    end and a prepaid year cancelled at its end are not fixed ends here: the reader made those and can undo them."""
+    cancel_at, period_end = subscription.get('cancel_at'), subscription.get('current_period_end')
+    if not isinstance(cancel_at, int) or not isinstance(period_end, int) or cancel_at > period_end:
+        return None
+    if subscription.get('status') not in ('active', 'trialing') or subscription.get('cancel_at_period_end') is True:
+        return None
+    return None if prepaid_year.kept_end(subscription) is not None else cancel_at

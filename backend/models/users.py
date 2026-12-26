@@ -152,7 +152,8 @@ class Subscription(BaseModel):
     deprecation_message: Optional[str] = None
     # Billing provider when it is not Stripe ('play'); omitted for Stripe and every legacy row.
     provider: Optional[Literal['play']] = None
-    # True for a prepaid no-card plan that ends on its own (nothing to renew or resubscribe); omitted otherwise.
+    # True for a plan that ends on its own (nothing to renew or resubscribe): a prepaid no-card plan, and in the
+    # subscription response also one with a fixed end date. Omitted otherwise.
     prepaid: Optional[bool] = None
 
     @model_serializer(mode='wrap')

@@ -129,7 +129,7 @@ from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summa
 from utils.apps import get_available_app_by_id
 from database import cloud_admission_grace
 from database.fsr_read_cache import fresh_cache_reads, observe_funding_snapshot
-from utils.served_cancel_flag import with_served_cancel_flag
+from utils.served_cancel_flag import with_fixed_end, with_served_cancel_flag
 from utils.subscription import (
     DESKTOP_CHAT_BYOK_PROVIDER,
     resolve_transcription_allowance,
@@ -1645,7 +1645,7 @@ async def _user_subscription_response(
 
     # Explicit subscription refresh bypasses the bounded frame cache. Reuse its
     # real identity for capability and allowance before either client plan remap.
-    billed_snapshot = {} if is_mobile else None
+    billed_snapshot = {}
     try:
         refreshed = already_read['subscription']
         if screen_vector_entitlements.needs_billed_identity(refreshed, force_refresh=True):
@@ -1664,8 +1664,8 @@ async def _user_subscription_response(
         # Keep the existing subscription/allowance response, but not a guessed capability.
         already_read['screen_vector_authority_unavailable'] = True
 
-    if billed_snapshot:
-        subscription = _with_stripe_trial_dates(subscription, billed_snapshot)
+    dated = _with_stripe_trial_dates(subscription, billed_snapshot) if is_mobile else subscription
+    subscription = with_fixed_end(dated, billed_snapshot)
 
     # Populate dynamic fields for the response
     subscription.limits = get_plan_limits(subscription.plan)
