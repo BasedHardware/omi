@@ -991,7 +991,7 @@ def trigger_conversation_apps(
         )
 
     # User's installed apps (only used for preferred app lookup and reprocessing)
-    apps: List[App] = get_available_apps(uid)
+    apps: List[App] = get_available_apps(uid, enabled_only=True)
     conversation_apps = [app for app in apps if app.works_with_memories() and app.enabled]
 
     # Dict for looking up preferred apps or specific app_id requests
