@@ -114,7 +114,7 @@
     }
   ],
   "budget": {
-    "reads": 494,
+    "reads": 549,
     "writes": 133,
     "deletes": 3,
     "noop_writes": 13,
@@ -122,6 +122,6 @@
       "stt": 0,
       "llm": 18
     },
-    "note": "Measured 2026-12-01 with F2 appended to F1's recording (449 reads, 121 writes, 3 deletes, 11 no-op, 0 STT, 16 LLM; caps about +10%)."
+    "note": "Two replays on 2026-12-26 measured 499 reads with F2 appended to the same recording as F1. Refilling the memory allowance on the scenario clock lets the search at +604 seconds finish, adding seven reads over the host-clock control. Keep about 10% read headroom."
   }
 }
