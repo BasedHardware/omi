@@ -203,7 +203,10 @@ def visible_records(
     ids = set().union(*refs)
     if not ids:
         return rows
-    removed = deleted_ids(uid, ids, client=client, budget=budget, **({"reads": reads} if reads is not None else {}))
+    if reads is None:
+        removed = deleted_ids(uid, ids, client=client, budget=budget)
+    else:
+        removed = deleted_ids(uid, ids, client=client, budget=budget, reads=reads)
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
