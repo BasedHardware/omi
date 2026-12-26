@@ -37,6 +37,7 @@ call site or pod.
 | `utils/dream_agent.py` / `utils/dream_harness_transport.py` → `utils/dream_capacity.py::available_model` / `_probe` | Optional capacity evidence, using the same synthetic probe. Model inference still goes through reserved-only gateway lanes. Let this direct attempt fail closed too. Missing evidence admits to gateway policy with existing degraded telemetry; it never authorizes a direct/shared model call. |
 | `routers/desktop_proxy.py::_upstream` | The company-paid direct Vertex branch is unreachable: Omi-paid requests raise `routing_gateway_required`, and BYOK returns an AI Studio route before the Vertex block. No direct Vertex fallback is available after a gateway fault. |
 | `utils/llm/providers.py::get_or_create_gemini_llm` | Legacy factory can construct a Vertex SDK client when `USE_VERTEX_AI=true` and `GOOGLE_CLOUD_PROJECT` is set. Managed `get_llm()` routes always use the gateway; Gemini BYOK has its own keyed AI Studio client. Do not turn the factory into a runtime IAM requirement. |
+| `scripts/probe_gemini_thinking_contract.py` | Manual synthetic Vertex probe; not a listen/pusher entrypoint. Do not run it under either runtime SA or use it as a keyless acceptance gate. |
 
 `VertexAccessTokenSupplier` explicitly requests cloud-platform-scoped ADC and
 refreshes it off-loop. It does not parse `SERVICE_ACCOUNT_JSON`; ADC can select

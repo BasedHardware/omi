@@ -431,6 +431,7 @@ AREA_TESTS = (
         (
             'tests/unit/test_incluster_guards.py',
             'tests/unit/test_gpu_fleet_retirement.py',
+            'tests/unit/test_streaming_gpu_teardown.py',
         ),
     ),
     (

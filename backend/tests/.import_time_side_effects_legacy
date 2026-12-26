@@ -25,6 +25,7 @@ backend/pusher/main.py
 backend/scripts/rag/_shared.py
 backend/scripts/rag/memories.py
 backend/scripts/stt/h_brainstorming.py
+backend/scripts/stt/j_apply_vad_to_speech_profiles.py
 backend/scripts/users/retrieval.py
 backend/utils/conversations/search.py
 backend/utils/other/storage.py

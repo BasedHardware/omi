@@ -413,7 +413,8 @@ Operator and emulator scripts that call `firestore.Client(` without importing
 `database._client` are not covered. They are not the always-on fleet. Scripts
 that import a module which imports `_client` are covered by the class
 patch. Scripts that do not, including
-`backend/scripts/support/find_stripe_entitlement_mismatches.py`, are not.
+`backend/scripts/support/find_stripe_entitlement_mismatches.py` and
+`backend/scripts/scan_wake_word_variants.py`, are not.
 
 ## Readers this Python probe cannot see
 

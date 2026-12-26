@@ -164,6 +164,169 @@ author. The bounded Redis correction is in #21546, commit `12456bd18a34`:
 `create_bounded_redis_client(0.5)`, a real nonresponding TCP peer test, and
 `acquire(blocking=False)`. The harness is a separate preparation PR.
 
+### Public corpus and method
+
+`scripts/bench_diarizer_batch.py --prepare DIR` fetches only the official
+[OpenSLR LibriSpeech test-clean archive](https://www.openslr.org/12/), licensed
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), checking its
+[published MD5](https://openslr.trmal.net/resources/12/md5sum.txt).
+Attribution: Vassil Panayotov, Daniel Povey, Guoguo Chen, Sanjeev Khudanpur.
+It decodes FLAC only, never corpus transcripts; four stable speaker IDs alternate
+in clip order. Clips repeat to fill precisely 120 minutes. The manifest includes
+source/archive checksum, attribution, modifications, per-clip speaker/time
+references, and PCM SHA256. Each shorter input is a prefix of the same PCM.
+This is a reproducible multi-speaker concatenation, with **no overlap or natural
+conversation acoustics**; also qualify AMI overlap/room audio before asserting
+conversation quality. Do not infer DER from the speaker-count diagnostic.
+
+One 230,400,000-byte mono PCM16/16kHz object plus its manifest is sufficient.
+The author prepares local artifacts; **lead** uploads them once into an existing
+bucket whose existing probe identity can read the synthetic prefix. No IAM or
+account-data changes are implied. The probe downloads those two exact objects
+without listing buckets or accessing the internet and verifies provenance/hash.
+
+The matrix uses the same `HttpDiarizer('pyannote')` as the final pass, including
+raw PCM, endpoint suffix, backend validation, 5s connect cap, and deadline.
+Defaults: three repeats, 600s shipping read deadline. Each wave has one or two
+simultaneous requests to **one pod IP**, bypassing Gateway load balancing only
+for per-replica capacity measurement. It refuses a nonempty initial queue and
+aborts on error/429/timeout: cancellation does not cancel the server GPU job.
+Abort is not evidence of server idleness; lead waits for queue zero before rerun.
+Do not restart/delete the target to clear a probe. Repeat through the Gateway
+separately to qualify its 900s limit; a larger diagnostic client timeout does not
+change either deployed limit. No timeout increase or production tuning is part
+of this preparation.
+
+Receipts include client wall/RTF, server audio/inference seconds/RTF, wave
+audio-hours/hour, status/error class, counts and model provenance; never turns,
+vectors or text. Optional model fields preserve the server's existing timing
+metadata without changing the client transport. Client-minus-inference includes
+upload, queue, decoding and response overhead; it is **not isolated queue time**.
+DCGM samples `DCGM_FI_DEV_GPU_UTIL` once/second, filtered by exact `Hostname`;
+missing/blocked/mismatched exporter is `unavailable`, not zero utilization.
+These are utilization samples, not measured CUDA kernel seconds. Other traffic
+on the node can contaminate them; compare exact target/node and queue counters.
+
+| Audio minutes | C=1 wall / infer RTF / p95 | C=2 wave h/h / p95 | GPU mean / samples | Outcome |
+| ---: | --- | --- | --- | --- |
+| 5 | to be measured | to be measured | to be measured | NOT RUN |
+| 15 | to be measured | to be measured | to be measured | NOT RUN |
+| 30 | to be measured | to be measured | to be measured | NOT RUN |
+| 60 | to be measured | to be measured | to be measured | NOT RUN |
+| 120 | to be measured | to be measured | to be measured | NOT RUN |
+
+Three repeats are an initial smoke sample, not a credible tail-latency estimate.
+Use `--repeats 10` for follow-up and report sample count with empirical p95. Fit
+server seconds `a + b * audio_seconds` on successful C=1 inputs; report intercept,
+long-input slope and per-duration residuals, not the mean of tiny-input RTFs.
+Use aggregate wave completed audio/wall time for throughput. C=2 has one running
+and one queued request; it cannot double inference concurrency in this revision.
+For fleet sizing use measured sustained audio-hours/replica-hour times 70%,
+request mix/timeout failures, and cohort audio skew. Recompute at 1%, 5%, 100%
+and compare max18; do not promote past5% from this unfilled table.
+
+### Exact lead-owned probe commands
+
+Run from the reviewed benchmark checkout. These commands create a temporary
+probe/ConfigMap and synthetic objects; **lead executes them**, using the lead's
+existing authorized identity. Author production reads remain ro-prod only.
+`BENCH_BUCKET` and `BENCH_SA` must name an existing approved artifact bucket and
+Kubernetes identity already permitted to read it; no secrets/env are copied.
+
+```bash
+PYTHONPATH=backend backend/.venv/bin/python backend/scripts/bench_diarizer_batch.py \
+  --prepare /Volumes/Ephemeral/scratch/diarizer-bench-public-corpus
+BENCH_SHA=$(git rev-parse HEAD)
+: "${BENCH_BUCKET:?existing approved synthetic artifact bucket}"
+: "${BENCH_SA:?existing approved probe KSA with artifact-read access}"
+BENCH_PREFIX="gs://$BENCH_BUCKET/synthetic/diarizer-bench/$BENCH_SHA"
+gcloud storage cp /Volumes/Ephemeral/scratch/diarizer-bench-public-corpus/corpus.pcm \
+  /Volumes/Ephemeral/scratch/diarizer-bench-public-corpus/manifest.json "$BENCH_PREFIX/"
+BENCH_CONTEXT=gke_based-hardware_us-central1_prod-omi-gke
+BENCH_NS=prod-omi-backend
+BENCH_ID="diarizer-bench-${BENCH_SHA:0:12}-$(date -u +%H%M%S)"
+BENCH_DIR=$(mktemp -d)
+# Select a ready batch replica from this deployment; save metadata, never env.
+kubectl --context="$BENCH_CONTEXT" -n "$BENCH_NS" get pods -o json | python3 -c '
+import json,sys
+pods=json.load(sys.stdin)["items"]
+print(json.dumps({"items":[{"metadata":{k:p["metadata"][k] for k in
+    ("name","uid","ownerReferences","deletionTimestamp") if k in p["metadata"]},
+    "spec":{"nodeName":p["spec"].get("nodeName")},
+    "status":{k:p["status"][k] for k in ("podIP","containerStatuses") if k in p["status"]}}
+    for p in pods]}))' > "$BENCH_DIR/pods.json"
+python3 - "$BENCH_DIR/pods.json" > "$BENCH_DIR/target.json" <<'PY'
+import json, sys
+pods = json.load(open(sys.argv[1]))['items']
+pods = [p for p in pods if any(o['name'].startswith('prod-omi-diarizer-batch-')
+        for o in p['metadata'].get('ownerReferences', []))
+        and all(s['ready'] for s in p['status'].get('containerStatuses', []))
+        and p['status'].get('podIP') and not p['metadata'].get('deletionTimestamp')]
+assert pods, 'No ready batch replica'
+p = sorted(pods, key=lambda p: p['metadata']['name'])[0]
+image = p['status']['containerStatuses'][0]['imageID'].removeprefix('docker-pullable://')
+assert '@sha256:' in image, 'Require served target digest'
+print(json.dumps(dict(pod=p['metadata']['name'], uid=p['metadata']['uid'],
+    ip=p['status']['podIP'], node=p['spec']['nodeName'], image=image)))
+PY
+# Served backend-listen image includes HttpDiarizer + backend runtime dependencies.
+BENCH_IMAGE=$(kubectl --context="$BENCH_CONTEXT" -n "$BENCH_NS" get pods \
+  -l app.kubernetes.io/name=backend-listen --field-selector=status.phase=Running \
+  -o 'jsonpath={.items[0].status.containerStatuses[0].imageID}')
+BENCH_IMAGE=${BENCH_IMAGE#docker-pullable://}
+case "$BENCH_IMAGE" in *@sha256:*) ;; *) echo 'Require served client digest'; exit 1;; esac
+kubectl --context="$BENCH_CONTEXT" -n "$BENCH_NS" create configmap "$BENCH_ID" \
+  --from-file=bench_diarizer_batch.py=backend/scripts/bench_diarizer_batch.py \
+  --from-file=diarization.py=backend/models/diarization.py
+# Optional: set BENCH_DCGM_URL to http://<exporter-on-target-node-pod-IP>:9400/metrics.
+# Metadata-only discovery: get monitoring pods, select exporter on target.node.
+# Leave empty if exporter/route absent; the receipt explicitly says unavailable.
+BENCH_DCGM_URL=${BENCH_DCGM_URL:-}
+python3 - "$BENCH_ID" "$BENCH_IMAGE" "$BENCH_SA" "$BENCH_PREFIX" \
+  "$BENCH_DIR/target.json" "$BENCH_DCGM_URL" > "$BENCH_DIR/pod.json" <<'PY'
+import json, sys
+name, image, sa, prefix, target_file, dcgm = sys.argv[1:]
+t = json.load(open(target_file))
+args = ['-c', "import runpy;runpy.run_path('/probe/bench_diarizer_batch.py',run_name='__main__')",
+    '--gcs-prefix', prefix, '--corpus', '/data', '--base', 'http://' + t['ip'] + ':8080',
+    '--target-image', t['image'], '--client-image', image, '--dcgm-node', t['node'],
+    '--timeout', '600', '--repeats', '3']
+if dcgm: args += ['--dcgm-url', dcgm]
+print(json.dumps({'apiVersion': 'v1', 'spec': {
+    'restartPolicy': 'Never', 'activeDeadlineSeconds': 21600, 'serviceAccountName': sa,
+    'securityContext': {'fsGroup': 10001},
+    'containers': [{'name': name, 'image': image, 'workingDir': '/app',
+        'command': ['python'], 'args': args, 'env': [{'name': 'PYTHONPATH', 'value': '/app'}],
+        'resources': {'requests': {'cpu': '250m', 'memory': '1Gi'},
+                      'limits': {'cpu': '2', 'memory': '3Gi'}},
+        'volumeMounts': [{'name': 'probe', 'mountPath': '/probe', 'readOnly': True},
+            {'name': 'probe', 'mountPath': '/app/models/diarization.py',
+             'subPath': 'diarization.py', 'readOnly': True},
+            {'name': 'data', 'mountPath': '/data'}]}],
+    'volumes': [{'name': 'probe', 'configMap': {'name': name}},
+                {'name': 'data', 'emptyDir': {'sizeLimit': '1Gi'}}]}}))
+PY
+# Keep target metadata and JSONL with the run receipt; no workload changes.
+kubectl --context="$BENCH_CONTEXT" -n "$BENCH_NS" run "$BENCH_ID" \
+  --image="$BENCH_IMAGE" --restart=Never --attach=true --rm --quiet \
+  --pod-running-timeout=2m --overrides="$(cat "$BENCH_DIR/pod.json")" \
+  > "$BENCH_DIR/results.jsonl"
+BENCH_STATUS=$?
+kubectl --context="$BENCH_CONTEXT" -n "$BENCH_NS" delete configmap "$BENCH_ID"
+cat "$BENCH_DIR/results.jsonl"
+test "$BENCH_STATUS" -eq 0
+```
+
+Confirm the chart's container port (`8080` above) and target UID/image before and
+after the run; a rollout/competing traffic invalidates isolation. The reviewed
+optional-timing model is mounted into the **probe only** because the served
+image predates this harness. The serving service/model/image is unchanged.
+The probe KSA needs synthetic-object read access only. No `envFrom`, production
+runtime secrets, Hugging Face keys, Firestore access or extra GPU are needed.
+To test the Gateway, regenerate only probe args `--base` as
+`http://172.16.160.20/diarizer-batch`; record replica count, because that run no
+longer establishes one-replica concurrency. Check aborting queues before rerun.
+
 ### Where time goes: source, not measured component shares
 
 `diarizer/batch_main.py:lifespan` initializes WeSpeaker v2 and Community-1 before
