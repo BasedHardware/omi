@@ -137,6 +137,17 @@ def test_template_stream(stream, monkeypatch, prefix):
     assert stream.finished == ['succeeded']
 
 
+@pytest.mark.parametrize('path', [URL, URL.removesuffix('/stream')])
+def test_retry_never_generates_on_fallback_transcript(stream, path):
+    stream.row.update(has_transcript_corrections=True, transcript_segments=[{'text': 'Original'}])
+    stream.on_process = lambda *a, **kw: pytest.fail('generated notes without the edit')
+    response = stream.client.post(path)
+    assert response.status_code == 503
+    assert response.json()['detail'] == RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
+    assert stream.released == [(('u', 'conversations:reprocess'), {'expires_at_ms': 42})]
+    assert not stream.finished
+
+
 def test_retryable_failure_refunds_slot(stream):
     def timeout(*args, **kwargs):
         raise RequestDeadlineExceeded('budget')

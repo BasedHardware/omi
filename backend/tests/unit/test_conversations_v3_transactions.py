@@ -10,7 +10,9 @@ from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
+import base64
 import importlib
+import json
 from types import SimpleNamespace
 import zlib
 from unittest.mock import AsyncMock, Mock
@@ -1644,7 +1646,8 @@ async def test_open_requires_current_corrections_before_generation_and_at_save(
         if when in ('new', 'during', 'missing_during'):
             apply(row, None if when == 'missing_during' else 'stale anchor')
         if not inline and when in ('during', 'missing_during'):
-            assert row == initial  # The edit document alone changed.
+            # Only admission has touched the card. The input change is on the separate document.
+            assert {k: row[k] for k in initial} == initial
 
     generate = Mock(side_effect=change)
     count = Mock()
@@ -1722,7 +1725,11 @@ async def test_open_edit_read_outage_never_arms_automatic_work(opened, strict, m
     generate.assert_called_once()
     unavailable.assert_called_once()
     assert frame.startswith('error: ')
-    assert after == initial
+    assert after['structured'] == initial['structured']
+    assert after['v3_process_attempts'] == 1
+    assert after['tile_state'] == ('done' if prior else 'failed')
+    assert after.get('summary_retryable', False) is not prior
+    assert not after['v3_process_pending']
     arm.assert_not_called()
 
 
@@ -1753,9 +1760,8 @@ async def test_pending_worker_after_refused_open_never_uses_original_words(opene
     assert frame.startswith('error: ')
     assert after['v3_process_pending']
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
-    for expected in (service.NOT_BEGUN, None):
-        current = service._load_processing_row('synthetic', 'c')
-        assert service._process('synthetic', current, token) == expected
+    current = service._load_processing_row('synthetic', 'c')
+    assert service._process('synthetic', current, token) is None
     assert not strict.rows[path]['v3_process_pending']
     assert strict.rows[path]['structured']['overview'] == 'Earlier notes.'
     assert strict.rows[path]['tile_state'] == 'done'
@@ -1765,9 +1771,9 @@ async def test_pending_worker_after_refused_open_never_uses_original_words(opene
     arm.assert_not_called()
     leases.release('synthetic', 'summary-c', token, firestore_client=strict)
     strict.rows[path]['transcript_correction_overlay']['source'][0]['before'] = 'private words'
-    retried, saved = await opened(lambda current: None)
-    assert retried.startswith('done: ')
-    assert saved['structured']['overview'] == 'Full notes.'
+    retried, saved = await opened(lambda current: pytest.fail('already exhausted'))
+    assert retried.startswith('error: ')
+    assert saved['structured']['overview'] == 'Earlier notes.'
 
 
 @pytest.mark.asyncio
@@ -1960,7 +1966,8 @@ def test_exhausted_retry_budget_is_failed_and_retryable(strict):
     assert failed['summary_retryable'] and failed['v3_process_failed']
     assert writers.begin_processing('synthetic', row, token, force=True, firestore_client=strict)
     assert strict.rows[path]['tile_state'] == 'writing'
-    assert strict.rows[path]['v3_process_attempts'] == 1
+    # A manual retry is allowed without buying two more background attempts.
+    assert strict.rows[path]['v3_process_attempts'] == 2
 
 
 def test_attempts_exhausted_metric_failure_keeps_committed_terminal_state(strict, monkeypatch):
@@ -2174,7 +2181,9 @@ def test_full_builder_prunes_stale_provisional_lease_ids(strict):
 def test_summary_refresh_preserves_owner_lists(strict, monkeypatch, field, revision, kept):
     card = R[:-1] + ('card',)
     before = {'id': 'card', 'status': 'processing', 'v3_derived': True, 'transcript_segments': [{'text': 'same'}]}
-    strict.rows[card] = {**before, 'structured': {field: kept}}
+    # No change while writing: an existing created event must stand on its own.
+    before['structured'] = {field: deepcopy(kept)}
+    strict.rows[card] = deepcopy(before)
     if revision:
         strict.rows[card][revision] = 'edited'
     monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
@@ -2226,7 +2235,8 @@ def test_owner_ticks_a_task_and_renames_the_conversation_during_summary(strict, 
     assert saved['overview'] == 'New notes'
 
 
-def test_summary_refresh_keeps_a_task_accepted_during_generation(strict, monkeypatch):
+@pytest.mark.parametrize('already_linked', [True, False])
+def test_summary_refresh_keeps_a_task_accepted_during_generation(strict, monkeypatch, already_linked):
     from database.summary_task_links import read_summary_task_row
     from models.candidate import SummaryTaskReference
 
@@ -2245,12 +2255,14 @@ def test_summary_refresh_keeps_a_task_accepted_during_generation(strict, monkeyp
     tx = strict.transaction()
     accepted = read_summary_task_row('synthetic', selected, transaction=tx, firestore_client=strict)
     tx.update(accepted.reference, accepted.linked_patch('task-1'))
+    if already_linked:
+        before = deepcopy(strict.rows[card])
     writers.store_summary(
         'synthetic',
         'card',
         token,
         'earlier',
-        {**before['structured'], 'title': 'New title'},
+        {'title': 'New title', 'action_items': []},
         AT,
         summary_input=before,
         firestore_client=strict,
@@ -2966,3 +2978,115 @@ def test_same_card_projection_preserves_original_playback(strict, change):
         assert _row('other') not in strict.rows
     assert published_ids(strict.rows[_row('c')]) == [job]
     assert strict.rows[R]['claims'] == [claim]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('replacement', [None, 'Latest'])
+async def test_open_rebuilds_from_draft_and_streams_only_the_committed_projection(
+    opened, strict, monkeypatch, replacement
+):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
+
+    path = ('users', 'synthetic', 'conversations', 'c')
+    update = StrictFirestoreTransaction.update
+    retried = False
+
+    def contend(tx, ref, patch):
+        nonlocal retried
+        if ref.path == path and 'summary_covers_through' in patch and not retried:
+            retried = True
+            assert patch['structured']['overview'] == 'Withdrawn'
+            strict.rows[path].update(user_title=replacement, user_overview=replacement)
+            strict.rows[path]['structured'].update(title=replacement or '', overview=replacement or '')
+            raise Aborted('owner changed both fields')
+        return update(tx, ref, patch)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'update', contend)
+    frame, saved = await opened(lambda row: row.update(user_title='Withdrawn', user_overview='Withdrawn'))
+    assert retried and frame.startswith('done: ')
+    committed = json.loads(base64.b64decode(frame[6:]))['structured']
+    assert committed == saved['structured']
+    assert committed['title'] == (replacement or 'Stable')
+    assert committed['overview'] == (replacement or 'Full notes.')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('committed', [False, True])
+async def test_open_lost_save_or_ack_preserves_a_ready_note(opened, strict, monkeypatch, committed):
+    from google.api_core.exceptions import ServiceUnavailable
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
+
+    path = ('users', 'synthetic', 'conversations', 'c')
+    row = strict.rows[path]
+    row.update(status='completed', tile_state='done', v3_process_pending=False, v3_notes_written=True)
+    row['structured']['overview'] = 'Earlier'
+    update = StrictFirestoreTransaction.update
+
+    def lose_reply(tx, ref, patch):
+        if ref.path == path and 'summary_covers_through' in patch:
+            if committed:
+                update(tx, ref, patch)
+            raise ServiceUnavailable('no acknowledgement')
+        return update(tx, ref, patch)
+
+    arm = Mock()
+    monkeypatch.setattr(StrictFirestoreTransaction, 'update', lose_reply)
+    monkeypatch.setattr(summary_auto_retry_arm, 'arm_after_commit', arm)
+    _, saved = await opened(lambda row: None)
+    assert saved['structured']['overview'] == ('Full notes.' if committed else 'Earlier')
+    assert saved['tile_state'] == 'done' and not saved.get('summary_retryable')
+    arm.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('legacy_charge', [0, 1])
+async def test_open_worker_and_automatic_retry_share_one_durable_budget(opened, strict, monkeypatch, legacy_charge):
+    path = ('users', 'synthetic', 'conversations', 'c')
+    row = strict.rows[path]
+    row.update(v3_process_fingerprint=writers.processing_hash(row), v3_process_attempts=legacy_charge)
+    arm = Mock()
+    monkeypatch.setattr(summary_auto_retry_arm, 'arm_after_commit', arm)
+    paid = Mock(side_effect=store.Conflict('summary_edit_unavailable'))
+    for attempt in range(10):
+        row = strict.rows[path]
+        row['transcript_segments'][0].update(start=0 if attempt % 2 else 0.0, speaker=str(attempt))
+        frame, saved = await opened(paid)
+        assert frame.startswith('error: ')
+        assert saved['v3_process_attempts'] <= 2
+    assert paid.call_count == 2 - legacy_charge
+    assert saved['tile_state'] == 'failed' and saved['summary_retryable']
+    assert not saved['v3_process_pending']
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    for kwargs in ({}, {'force': True, 'automatic': True}):
+        assert (
+            writers.begin_processing('synthetic', saved, token, firestore_client=strict, **kwargs) is writers.TERMINAL
+        )
+    arm.assert_not_called()
+    assert writers.begin_processing('synthetic', saved, token, firestore_client=strict, force=True)
+    assert strict.rows[path]['v3_process_attempts'] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('replaced', [False, True])
+async def test_abandoned_open_without_a_due_worker_exposes_manual_retry_only_on_its_snapshot(
+    opened, strict, monkeypatch, replaced
+):
+    path = ('users', 'synthetic', 'conversations', 'c')
+    row = strict.rows[path]
+    row.update(has_transcript_corrections=True, v3_process_pending=False)
+    arm = Mock()
+    monkeypatch.setattr(summary_auto_retry_arm, 'arm_after_commit', arm)
+
+    def load(uid, cid):
+        snapshot = deepcopy(row)
+        snapshot['_v3_revision'] = repr(row)
+        if replaced:
+            row.update(v3_process_pending=True)
+        return snapshot
+
+    monkeypatch.setattr(service, '_load_processing_row', load)
+    assert await service.summarise('synthetic', 'c') == 'done'
+    arm.assert_not_called()
+    assert row['v3_process_pending'] is replaced
+    assert row['tile_state'] == ('writing' if replaced else 'failed')
+    assert bool(row.get('summary_retryable')) is not replaced

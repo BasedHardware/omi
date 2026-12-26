@@ -1399,6 +1399,13 @@ def _prepare_reprocess(
         return cut
     from database import processing_attention as attention_db
 
+    from database.conversations_v3_processing import summary_projection_ready
+    from utils.llm.gateway_error_contract import retryable_processing_response
+
+    if not summary_projection_ready(conversation):
+        _release_reprocess_slot(uid, rate_limit_expiry)
+        raise retryable_processing_response('transcript_edits_unavailable')
+    summary_input = conversation
     explicit_app = _validate_reprocess_app_selection(uid, app_id) if app_id else None
     historical_slots = historical_projection.admit_reprocess(uid, conversation_id, conversation)
     input_generation = attention_db.generation(conversation)
@@ -1441,7 +1448,10 @@ def _prepare_reprocess(
         started = time.monotonic()
         deadline_token = set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
         try:
+            from database.conversations_v3_fence import summary_source
+
             with ExitStack() as stack:
+                stack.enter_context(summary_source(uid, conversation_id, summary_input))
                 if emit:
                     if app_id:
                         stack.enter_context(stream_app_result(lambda text: emit('chunk', text)))
@@ -1481,6 +1491,10 @@ def _prepare_reprocess(
                 retry_response = reprocess_not_completed_http_exception(error)
             elif isinstance(error, V3Conflict) and str(error) == 'account_deletion':
                 retry_response = HTTPException(status_code=403, detail='account_deletion_in_progress')
+            elif isinstance(error, V3Conflict) and str(error) == 'summary_edit_changed':
+                retry_response = HTTPException(status_code=409, detail={'code': 'reprocess_input_changed'})
+            elif isinstance(error, V3Conflict) and str(error) == 'summary_edit_unavailable':
+                retry_response = retryable_processing_response('transcript_edits_unavailable')
             elif isinstance(error, RequestDeadlineExceeded):
                 retry_response = reprocess_request_budget_http_exception(elapsed_seconds=time.monotonic() - started)
             if isinstance(rate_limit_expiry, int):

@@ -23,7 +23,7 @@ from database import processing_attention as attention
 from database import summary_auto_retry as queue
 from database import summary_auto_retry_arm as arm
 from database.account_deletion_marker import account_deletion_blocks_user_work
-from database.conversations_v3_processing import attempt_hash
+from database import summary_attempts
 from database.guarded_scan import GuardedScan, Outcome, ScanPass
 from models.finalization_owner import python_owns_finalization
 from utils.async_tasks import gather_safe
@@ -90,7 +90,7 @@ def product_skip_reason(product: dict[str, Any] | None) -> str | None:
 
 def attempt_key(product: dict[str, Any]) -> str:
     """One automatic attempt per input: finalization generation plus transcript content."""
-    return attention.generation(product) + '|' + attempt_hash(product)
+    return attention.generation(product) + '|' + summary_attempts.fingerprint(product)
 
 
 def _scan_key(snapshot: Any) -> tuple[Any, str]:

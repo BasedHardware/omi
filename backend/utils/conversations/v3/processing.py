@@ -85,7 +85,14 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
     try:
         retry = policy.explicit_retry(row, kwargs.get('trigger'))
         with leases.keepalive(uid, 'summary-' + conversation.id, token), fence.writer(uid, conversation.id, token):
-            outcome = writers.begin_processing(uid, row, token, force=retry, backfill_prior=backfill_prior)
+            outcome = writers.begin_processing(
+                uid,
+                row,
+                token,
+                force=retry,
+                backfill_prior=backfill_prior,
+                **({'automatic': True} if kwargs.get('automatic_retry') else {}),
+            )
             if outcome is not True:
                 # A locked row is owned elsewhere and an exhausted row is already terminal: both are
                 # settled no-ops, so the outbox acknowledges them instead of looping on a 500.

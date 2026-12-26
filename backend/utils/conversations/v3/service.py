@@ -2684,6 +2684,40 @@ async def summarise(uid, cid, lane=handoff.BACKGROUND):
         # this lease. Use its latest input and coverage to reuse the notes
         # while still running the remaining processing and derived effects.
         current = await run_blocking(db_executor, _load_processing_row, uid, cid)
+        # An interrupted Open can leave a corrected card on Writing without any work due.
+        # Under its lease, expose manual retry only if that exact snapshot still stands.
+        if (
+            current
+            and current.get('v3_derived')
+            and current.get('has_transcript_corrections')
+            and current.get('status') == 'processing'
+            and current.get('tile_state') == 'writing'
+            and not current.get('v3_process_pending')
+            and current.get('_v3_revision') is not None
+            and not any(
+                current.get(k)
+                for k in (
+                    'deleted',
+                    'is_locked',
+                    'discarded',
+                    'v3_unlocked',
+                    'summary_due_at',
+                    'v3_backfill_process_pending',
+                )
+            )
+            and not policy.awaiting_end_transcript(current)
+            and not present(current.get('structured'))
+        ):
+            await run_blocking(
+                db_executor,
+                writers.fail_processing,
+                uid,
+                cid,
+                token,
+                current.get('sync_content_revision'),
+                edit_refused=True,
+                orphan_revision=current['_v3_revision'],
+            )
         if current and current.get('v3_process_pending') and not policy.awaiting_end_transcript(current):
             pass_budget.admit_expensive_work(models.SUMMARY_REQUEST_TIMEOUT_SECONDS)
             lane_args = {'lane': lane} if lane != handoff.BACKGROUND else {}

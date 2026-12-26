@@ -22,7 +22,7 @@ from database import conversations_v3 as store
 from models.conversation import Conversation
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.admission import excluded_by_r20261026_02
-from utils.conversations import quality_levers
+from utils.conversations import quality_levers, summary_delivery
 from utils.conversations.llm_input_dedupe import observe_foreground_completion
 from utils.conversations.v3 import Conflict, metrics, models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
@@ -32,6 +32,8 @@ from utils.subscription import should_skip_omi_paid_postprocessing
 
 
 def fresh(row):
+    if row.get('v3_notes_written') and 'structured' in row and not summary_delivery.present(row.get('structured')):
+        return False
     covers, end = row.get('summary_covers_through'), row.get('finished_at')
     return bool(covers and end and end - covers < timedelta(minutes=5))
 
@@ -298,12 +300,19 @@ async def stream(
             return
         if not live and row.get('has_transcript_corrections'):
             if not await run_blocking(db_executor, writers.summary_projection_ready, row):
-                raise Conflict('summary_source_changed')
+                raise Conflict('summary_edit_unreadable')
         if row.get(policy.NATIVE_MANUAL_BINDING) is not None and not await run_blocking(
             db_executor, writers.admit_native_summary, uid, cid, token, snapshot.update_time
         ):
             yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
             return
+        if not live and row.get('transcript_segments'):
+            began = await run_blocking(
+                db_executor, writers.begin_processing, uid, row, token, opening=snapshot.update_time
+            )
+            if began is not True:
+                yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
+                return
         # run_blocking is awaited by a tracked task and never holds a DB worker
         # while waiting on a model. Request cancellation cannot authorize a write.
         from utils.executors import start_background_task
@@ -333,6 +342,7 @@ async def stream(
             return
         if not live:
             yield 'stage: finalizing\n\n'
+        committed = {}
         armed = await run_blocking(
             db_executor,
             writers.store_summary,
@@ -342,12 +352,14 @@ async def stream(
             snapshot.update_time,
             structured,
             row.get('finished_at'),
-            **({'live_input': row} if live else {'summary_input': row}),
+            **({'live_input': row} if live else {'summary_input': row, 'committed': committed}),
         )
         if live and not live_recap_enabled(uid):
             _record(observation, 'cohort_revoked')
             yield _LIVE_UNAVAILABLE
             return
+        if not live:
+            structured = committed
         _record(observation, 'notes_committed')
         if armed or fallback_open:
             await _wake_created(uid)
@@ -379,7 +391,8 @@ async def stream(
             metrics.safe_metric(metrics.OPEN_EDIT_REFUSALS.inc)
             reason = 'summary_edit_changed' if cause == ('summary_edit_changed',) else 'summary_edit_unavailable'
             logging.getLogger(__name__).warning('event=v3_summary_open_edit_refused reason=%s', reason)
-        raced = edit_refused or cause in (('summary_source_changed',), ('lease_lost',), ('account_deletion',))
+        projection_failed = edit_refused or cause == ('summary_edit_unreadable',)
+        raced = projection_failed or cause in (('summary_source_changed',), ('lease_lost',), ('account_deletion',))
         logging.getLogger(__name__).warning(
             'event=%s outcome=%s exception_type=%s',
             'v3_live_recap' if live else 'v3_summary_open',
@@ -387,7 +400,12 @@ async def stream(
             type(error).__name__,
         )
         # A competing write owns the current state, including any pending background work.
-        if not raced and not live and row.get('v3_derived') and not policy.needs_open_reconcile(row):
+        if (
+            (not raced or projection_failed)
+            and not live
+            and row.get('v3_derived')
+            and not policy.needs_open_reconcile(row)
+        ):
             try:
                 await run_blocking(
                     db_executor,
@@ -397,6 +415,7 @@ async def stream(
                     token,
                     row.get('sync_content_revision'),
                     content_hash=await run_blocking(db_executor, writers.processing_hash, row),
+                    edit_refused=projection_failed,
                 )
             except store.Conflict:
                 pass  # A newer owner/content revision keeps its own presentation.
