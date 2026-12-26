@@ -152,6 +152,7 @@ class MainActivity: FlutterActivity() {
             .edit()
             .putBoolean("flutter.nativeBleForegroundReady", false)
             .apply()
+        OmiBleForegroundService.instance?.onFlutterEngineEnded()
         if (isFinishing) {
             // Background Mode and Transcribe Later both need the foreground service to keep
             // the device connected/capturing after a task close. With both off (default),

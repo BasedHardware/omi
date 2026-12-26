@@ -183,6 +183,12 @@ KNOWN_RAW = {
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
     ),
     (
+        'scripts/provider_merge_emulator_test.py',
+        'test_speech_of_a_deleted_conversation_stays_held',
+        'users',
+        'set',
+    ): (1, 'Loopback-only setup and cleanup for synthetic authority fixtures.'),
+    (
         'scripts/listen_lifecycle_emulator_test.py',
         '_assert_restore_fences_fanout_until_record_registration',
         'users',

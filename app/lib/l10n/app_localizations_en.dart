@@ -17802,6 +17802,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Restore didn’t finish';
 
   @override
+  String get summaryReadingTranscript => 'Reading transcript…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generating title…';
+
+  @override
+  String get summarySafeToLeave => 'Runs in background · safe to leave';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcript ready';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Title & action items';
+
+  @override
   String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
 
   @override

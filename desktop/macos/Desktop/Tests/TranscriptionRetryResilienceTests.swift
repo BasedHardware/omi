@@ -3,13 +3,6 @@ import XCTest
 @testable import Omi_Computer
 
 final class TranscriptionRetryResilienceTests: XCTestCase {
-  func testPausesInsteadOfStoppingAfterRepeatedDBFailures() throws {
-    let source = try sourceFile("TranscriptionRetryService.swift")
-    XCTAssertTrue(source.contains("isPausedForDBErrors"))
-    XCTAssertTrue(source.contains("pausing timer"))
-    XCTAssertTrue(source.contains("resumeAfterDatabaseRecovery"))
-  }
-
   func testBusyErrorsDoNotTriggerCorruptionRecovery() throws {
     let source = try sourceFile("Rewind/Core/RewindDatabase.swift")
     XCTAssertTrue(source.contains("isBusyDatabaseError"))

@@ -174,7 +174,7 @@ final class ActionItemLocalIdentityMutationTests: XCTestCase {
     // insertLocalActionItem always forces backendSynced = false; mark it synced
     // explicitly to match a task that arrived from the backend.
     try await ActionItemStorage.shared.markSynced(
-      id: insertedId, backendId: "old-backend-id", authorization: .unrestricted)
+      id: insertedId, created: created("old-backend-id", completed: true), authorization: .unrestricted)
     guard let taskToRestore = try await ActionItemStorage.shared.getLocalActionItem(byBackendId: "old-backend-id")
     else { return XCTFail("expected the synced task") }
     XCTAssertTrue(taskToRestore.completed)
@@ -195,7 +195,7 @@ final class ActionItemLocalIdentityMutationTests: XCTestCase {
 
     // Simulate the backend recreate binding a brand-new id to the SAME row.
     try await ActionItemStorage.shared.markSynced(
-      id: stagedId, backendId: "new-backend-id", authorization: .unrestricted)
+      id: stagedId, created: created("new-backend-id", completed: true), authorization: .unrestricted)
 
     let matchesOldId = try await ActionItemStorage.shared.getLocalActionItem(byBackendId: "old-backend-id")
     XCTAssertNil(matchesOldId, "the old backend id must not resolve to a resurrected row")
@@ -204,5 +204,122 @@ final class ActionItemLocalIdentityMutationTests: XCTestCase {
     let matches = restored.filter { $0.description == "synced task to restore" }
     XCTAssertEqual(matches.count, 1, "restore must produce exactly one row, never a duplicate")
     XCTAssertEqual(matches[0].id, "new-backend-id")
+  }
+
+  // MARK: - Changes the server has not seen
+
+  func testEditMadeWhileTheCreateIsInFlightStaysPendingWithItsLocalValue() async throws {
+    let storage = ActionItemStorage.shared
+    let inserted = try await storage.insertLocalActionItem(
+      ActionItemRecord(description: "first text", source: "manual"), authorization: .unrestricted)
+    let localId = inserted.toTaskActionItem().id
+    try await storage.updateActionItemFields(
+      backendId: localId, description: "second text", keepsPendingUntilSent: true, authorization: .unrestricted)
+    try await storage.updateCompletionStatus(backendId: localId, completed: true, authorization: .unrestricted)
+
+    let bound = try await storage.markSynced(
+      id: XCTUnwrap(inserted.id), created: created("new-task", description: "first text"),
+      authorization: .unrestricted)
+
+    XCTAssertEqual(bound?.description, "second text")
+    XCTAssertEqual(bound?.completed, true)
+    XCTAssertEqual(bound?.pendingEdits, [.description, .completed])
+  }
+
+  func testTaskDeletedWhileTheCreateIsInFlightIsDeletedOnTheServerToo() async throws {
+    let storage = ActionItemStorage.shared
+    let inserted = try await storage.insertLocalActionItem(
+      ActionItemRecord(description: "gone before it was saved", source: "manual"), authorization: .unrestricted)
+    let stillToDelete = try await storage.deleteLocalOnlyActionItem(
+      inserted.toTaskActionItem().id, authorization: .unrestricted)
+    XCTAssertNil(stillToDelete)
+
+    let bound = try await storage.markSynced(
+      id: XCTUnwrap(inserted.id), created: created("orphan-on-server"), authorization: .unrestricted)
+
+    XCTAssertNil(bound)
+    let pending = try await storage.getPendingBackendDeletionIds()
+    XCTAssertEqual(pending, ["orphan-on-server"])
+  }
+
+  func testDeleteUnderAStaleLocalIdStillReachesTheServer() async throws {
+    let storage = ActionItemStorage.shared
+    let inserted = try await storage.insertLocalActionItem(
+      ActionItemRecord(description: "saved meanwhile", source: "manual"), authorization: .unrestricted)
+    _ = try await storage.markSynced(
+      id: XCTUnwrap(inserted.id), created: created("saved-task", description: "saved meanwhile"),
+      authorization: .unrestricted)
+
+    let stillToDelete = try await storage.deleteLocalOnlyActionItem(
+      inserted.toTaskActionItem().id, authorization: .unrestricted)
+    XCTAssertEqual(stillToDelete, "saved-task")
+    let pending = try await storage.getPendingBackendDeletionIds()
+    XCTAssertEqual(pending, ["saved-task"])
+  }
+
+  func testOfflineEditSurvivesALaterServerCopyUntilItIsSent() async throws {
+    let storage = ActionItemStorage.shared
+    let start = Date(timeIntervalSinceNow: -3600)
+    func serverCopy(_ description: String, priority: String, minutesFromNow: Double) -> TaskActionItem {
+      TaskActionItem(
+        id: "edited-offline", description: description, completed: false, createdAt: start,
+        updatedAt: Date(timeIntervalSinceNow: minutesFromNow * 60), priority: priority)
+    }
+    try await storage.syncTaskActionItems(
+      [serverCopy("old text", priority: "low", minutesFromNow: -60)], authorization: .unrestricted)
+    try await storage.updateActionItemFields(
+      backendId: "edited-offline", description: "new text", keepsPendingUntilSent: true,
+      authorization: .unrestricted)
+
+    // Another device changed another field; the Mac's own edit has not been sent yet.
+    try await storage.syncTaskActionItems(
+      [serverCopy("old text", priority: "high", minutesFromNow: 5)], authorization: .unrestricted)
+
+    let pending = try await storage.getPendingEdits()
+    XCTAssertEqual(pending.map(\.description), ["new text"])
+    XCTAssertEqual(pending.map(\.priority), ["high"])
+    XCTAssertEqual(pending.first?.pendingEdits, [.description])
+
+    try await storage.settle(
+      XCTUnwrap(pending.first), fields: [.description],
+      answer: serverCopy("new text", priority: "high", minutesFromNow: 6), authorization: .unrestricted)
+    let settled = try await storage.getPendingEdits()
+    XCTAssertTrue(settled.isEmpty)
+  }
+
+  func testACompletionThatCouldNotBeSentStaysDoneAndPending() async throws {
+    let storage = ActionItemStorage.shared
+    try await storage.syncTaskActionItems([created("reminder-task")], authorization: .unrestricted)
+    try await storage.updateCompletionStatus(
+      backendId: "reminder-task", completed: true, keepsPendingUntilSent: true, authorization: .unrestricted)
+
+    // Listed before the finish reached the server.
+    let stale = TaskActionItem(
+      id: "reminder-task", description: "synced task to restore", completed: false,
+      createdAt: Date(timeIntervalSinceNow: -7200), updatedAt: Date(timeIntervalSinceNow: -3600))
+    try await storage.syncTaskActionItems([stale], authorization: .unrestricted)
+
+    let pending = try await storage.getPendingEdits()
+    XCTAssertEqual(pending.map(\.completed), [true])
+    XCTAssertEqual(pending.first?.pendingEdits, [.completed])
+  }
+
+  func testEveryAttemptToCreateATaskSendsTheSameKey() async throws {
+    let storage = ActionItemStorage.shared
+    let inserted = try await storage.insertLocalActionItem(
+      ActionItemRecord(description: "same task", source: "manual"), authorization: .unrestricted)
+    let id = try XCTUnwrap(inserted.id)
+    let first = try await storage.getActionItem(id: id)
+    try await storage.updateActionItemFields(
+      backendId: inserted.toTaskActionItem().id, description: "edited before the retry", authorization: .unrestricted)
+    let retried = try await storage.getActionItem(id: id)
+    XCTAssertNotNil(first?.creationKey)
+    XCTAssertEqual(first?.creationKey, retried?.creationKey)
+  }
+
+  private func created(
+    _ id: String, description: String = "synced task to restore", completed: Bool = false
+  ) -> TaskActionItem {
+    TaskActionItem(id: id, description: description, completed: completed, createdAt: Date())
   }
 }

@@ -250,6 +250,7 @@ actor GmailReaderService {
     }
 
     // Retry the synthesis on transient failure instead of silently dropping the import.
+    let history = await ConnectorImportHistory.load(tag: "gmail")
     let maxAttempts = 2
     for attempt in 1...maxAttempts {
       do {
@@ -261,7 +262,8 @@ actor GmailReaderService {
         }
         let synthesis = try await APIClient.shared.synthesizeConnectorItems(
           source: "gmail",
-          items: emailLines
+          items: emailLines,
+          existingMemories: history.knownFacts
         )
 
         let memoryStrings = synthesis.memories
@@ -297,7 +299,7 @@ actor GmailReaderService {
         var tasksSaved = 0
         for taskDict in taskDicts {
           let description = taskDict.description
-          guard !description.isEmpty else { continue }
+          guard !description.isEmpty, !history.hasTask(description) else { continue }
           let priority = taskDict.priority.isEmpty ? "medium" : taskDict.priority
           let task = await TasksStore.shared.createTask(
             description: description,
@@ -756,8 +758,6 @@ actor GmailReaderService {
       "atom/sent",
       "atom/starred",
       "atom/important",
-      "atom/trash",
-      "atom/spam",
       "atom/unread",
       "atom/social",
       "atom/promotions",

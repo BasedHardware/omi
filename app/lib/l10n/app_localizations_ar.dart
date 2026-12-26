@@ -17721,6 +17721,21 @@ class AppLocalizationsAr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'لم تكتمل عملية الاستعادة';
 
   @override
+  String get summaryReadingTranscript => 'جاري قراءة النص المكتوب…';
+
+  @override
+  String get summaryGeneratingTitle => 'إنشاء العنوان…';
+
+  @override
+  String get summarySafeToLeave => 'يعمل في الخلفية · من الآمن المغادرة';
+
+  @override
+  String get summaryStageTranscriptReady => 'النص المكتوب جاهز';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'العنوان ونقاط العمل';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'خطتك المجانية تُجري التفريغ النصي على هاتفك. قم بالترقية للتفريغ النصي في السحابة.';
 
