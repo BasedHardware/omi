@@ -645,7 +645,7 @@ def test_canonical_capture_rejection_feedback_fetch_is_bounded_to_the_orchestrat
     monkeypatch.setattr(
         pc,
         "get_recent_rejected_memory_examples",
-        lambda uid, *, db_client: (f"rejected-for-{uid}",),
+        lambda uid, *, db_client, impact: (f"rejected-for-{uid}",),
     )
 
     assert pc._rejected_memory_examples_for_l1("uid-feedback", db_client=object()) == ("rejected-for-uid-feedback",)

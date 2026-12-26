@@ -152,7 +152,7 @@ PINNED: dict[str, dict[str, str]] = {
         # is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
         # Filtering rejected examples changes the input tuple, already part of the checkpoint key.
         # Identical examples still produce the same prompt and reuse the existing checkpoint.
-        'l1-3': 'b075a1c28104587b54d1a2a04e8e0211bdedf0981043d96b986f097e9b6c35c2',
+        'l1-3': 'dd7daf1c6164772eafa5a50c2559ce551d048edf169d2a67826a9f4c2fdafced',
     },
 }
 

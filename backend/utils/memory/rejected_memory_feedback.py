@@ -22,6 +22,7 @@ from models.product_memory import (
     MemoryItem,
     MemoryItemStatus,
 )
+from utils.observability.rejection_reuse import RejectionImpact
 
 REJECTED_MEMORY_FEEDBACK_QUERY_LIMIT = 8
 REJECTED_MEMORY_FEEDBACK_SCAN_LIMIT = 24
@@ -40,7 +41,7 @@ class RejectedMemoryFeedback:
     conversation_ids: frozenset[str] = field(default_factory=frozenset, repr=False)
 
 
-_feedback_cache: TTLCache[str, Tuple[RejectedMemoryFeedback, ...]] = TTLCache(
+_feedback_cache: TTLCache[str, tuple[Tuple[RejectedMemoryFeedback, ...], bool]] = TTLCache(
     maxsize=REJECTED_MEMORY_FEEDBACK_CACHE_MAX_USERS,
     ttl=REJECTED_MEMORY_FEEDBACK_CACHE_TTL_SECONDS,
 )
@@ -106,6 +107,7 @@ def get_recent_rejected_memory_examples(
     *,
     db_client: Any,
     now: datetime | None = None,
+    impact: RejectionImpact | None = None,
 ) -> Tuple[str, ...]:
     """Return only the bounded prompt text for L1 extraction."""
     return tuple(
@@ -114,6 +116,7 @@ def get_recent_rejected_memory_examples(
             uid,
             db_client=db_client,
             now=now,
+            impact=impact,
         )
     )
 
@@ -123,6 +126,7 @@ def get_recent_rejected_memory_feedback(
     *,
     db_client: Any,
     now: datetime | None = None,
+    impact: RejectionImpact | None = None,
 ) -> Tuple[RejectedMemoryFeedback, ...]:
     """Return newest prompt-eligible owner rejections through one bounded indexed query.
 
@@ -133,11 +137,15 @@ def get_recent_rejected_memory_feedback(
         cached = _feedback_cache.get(uid)
     if cached is not None:
         # A conversation can be marked during the cache TTL, including on another worker.
-        linked = {cid for entry in cached for cid in entry.conversation_ids}
-        if not linked:
-            return cached
-        removed = deleted_ids(uid, linked, client=db_client)
-        return tuple(entry for entry in cached if entry.conversation_ids.isdisjoint(removed))
+        entries, already_filtered = cached
+        linked = {cid for entry in entries for cid in entry.conversation_ids}
+        removed = deleted_ids(uid, linked, client=db_client) if linked else set()
+        visible = tuple(entry for entry in entries if entry.conversation_ids.isdisjoint(removed))
+        if impact is not None:
+            impact.cache_already_filtered = already_filtered
+            if len(visible) != len(entries):
+                impact.previous = tuple(entry.content for entry in entries)
+        return visible
 
     current_time = now or datetime.now(timezone.utc)
     if current_time.tzinfo is None or current_time.utcoffset() is None:
@@ -174,7 +182,8 @@ def get_recent_rejected_memory_feedback(
         items_by_id[item.memory_id] = item
 
     feedback_items: list[RejectedMemoryFeedback] = []
-    for row in visible_records(uid, candidates, client=db_client):
+    visible_rows = visible_records(uid, candidates, client=db_client)
+    for row in visible_rows:
         item = items_by_id[row["memory_id"]]
         normalized_content = bound_rejected_memory_examples([item.content or ""])
         if not normalized_content:
@@ -193,6 +202,12 @@ def get_recent_rejected_memory_feedback(
     for feedback in feedback_items:
         feedback_by_content.setdefault(feedback.content, feedback)
     bounded = tuple(feedback_by_content[content] for content in bounded_contents)
+    filtered = False
+    if len(visible_rows) != len(candidates):
+        previous = bound_rejected_memory_examples([item.content or "" for item in items_by_id.values()])
+        filtered = previous != bounded_contents
+        if filtered and impact is not None:
+            impact.previous = previous
     with _feedback_cache_lock:
-        _feedback_cache[uid] = bounded
+        _feedback_cache[uid] = bounded, filtered
     return bounded
