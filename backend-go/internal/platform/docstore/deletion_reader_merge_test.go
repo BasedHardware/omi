@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"path"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,6 +27,8 @@ type mergeChains struct {
 	// deletedAt is the end of the time the owner deleted, if any. reads counts how often it was asked for.
 	deletedAt time.Time
 	reads     atomic.Int64
+	// wide counts reads that asked for the fields of the deleted time.
+	wide atomic.Int64
 }
 
 func (s *mergeChains) deletionTime(name string) *firestorepb.Document {
@@ -38,6 +41,9 @@ func (s *mergeChains) deletionTime(name string) *firestorepb.Document {
 }
 
 func (s *mergeChains) BatchGetDocuments(req *firestorepb.BatchGetDocumentsRequest, stream firestorepb.Firestore_BatchGetDocumentsServer) error {
+	if slices.Contains(req.GetMask().GetFieldPaths(), "spans") {
+		s.wide.Add(1)
+	}
 	for _, name := range req.GetDocuments() {
 		id, kind := path.Base(name), path.Base(path.Dir(name))
 		if id == s.fail {
@@ -96,8 +102,8 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 		start := float64(deletedAt.Add(-age).Unix())
 		return []docstore.DeletionBinding{{IDs: []string{"from"}, Start: start, End: start + 30, Send: true}}
 	}
-	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || reader.TimeSet(t.Context(), owner) || chains.reads.Load() != 0 {
-		t.Fatalf("off: %v %v, %d reads", gone, err, chains.reads.Load())
+	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || reader.TimeSet(t.Context(), owner) || chains.reads.Load() != 0 || chains.wide.Load() != 0 {
+		t.Fatalf("off: %v %v, %d reads, %d wider", gone, err, chains.reads.Load(), chains.wide.Load())
 	}
 	reader.Time, reader.Clock = docstore.DeletedTimeOn, clock.System{}
 	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || !errors.Is(err, docstore.ErrSpanOverlap) {

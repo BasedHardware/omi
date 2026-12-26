@@ -95,29 +95,25 @@ func TestOutsideDeletedTime(t *testing.T) {
 		span["end"] = &pb.Value{ValueType: &pb.Value_StringValue{StringValue: "2026-12-26T11:59:00Z"}}
 	})
 	for name, test := range map[string]struct {
-		mode   DeletedTimeMode
 		doc    *pb.Document
 		chunks []DeletionBinding
 		err    error
 		judged DeletedTimeVerdict
 	}{
-		"no document":       {DeletedTimeOn, nil, []DeletionBinding{old}, nil, ""},
-		"taken back":        {DeletedTimeOn, deletedTimeDoc(1), []DeletionBinding{old}, nil, ""},
-		"old sound waits":   {DeletedTimeOn, everything, []DeletionBinding{old}, ErrSpanOverlap, DeletedTimeHold},
-		"new sound goes":    {DeletedTimeOn, everything, []DeletionBinding{fresh}, nil, DeletedTimeKeep},
-		"one old chunk":     {DeletedTimeOn, everything, []DeletionBinding{fresh, old}, ErrSpanOverlap, DeletedTimeHold},
-		"unknown shape":     {DeletedTimeOn, deletedTimeDoc(2), []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
-		"after it was set":  {DeletedTimeOn, future, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
-		"set in the future": {DeletedTimeOn, deletedTimeDoc(1, deletedTimeSpan{End: now, SetAt: now + 301}), []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
-		"no start stored":   {DeletedTimeOn, noStart, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
-		"a date in words":   {DeletedTimeOn, words, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"no document":       {nil, []DeletionBinding{old}, nil, ""},
+		"taken back":        {deletedTimeDoc(1), []DeletionBinding{old}, nil, ""},
+		"old sound waits":   {everything, []DeletionBinding{old}, ErrSpanOverlap, DeletedTimeHold},
+		"new sound goes":    {everything, []DeletionBinding{fresh}, nil, DeletedTimeKeep},
+		"one old chunk":     {everything, []DeletionBinding{fresh, old}, ErrSpanOverlap, DeletedTimeHold},
+		"unknown shape":     {deletedTimeDoc(2), []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"after it was set":  {future, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"set in the future": {deletedTimeDoc(1, deletedTimeSpan{End: now, SetAt: now + 301}), []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"no start stored":   {noStart, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"a date in words":   {words, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var judged DeletedTimeVerdict
-			reader := &DeletionReader{Time: test.mode, Clock: clock.Fixed{T: at}, Judged: func(verdict DeletedTimeVerdict) {
-				if mode != test.mode {
-					t.Errorf("mode %s", mode)
-				}
+			reader := &DeletionReader{Time: DeletedTimeOn, Clock: clock.Fixed{T: at}, Judged: func(verdict DeletedTimeVerdict) {
 				judged = verdict
 			}}
 			if err := reader.outsideDeletedTime(test.doc, test.chunks); !errors.Is(err, test.err) || (err == nil) != (test.err == nil) {
