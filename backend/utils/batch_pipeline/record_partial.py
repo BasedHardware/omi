@@ -108,20 +108,32 @@ def unit_coverage(units):
     ]
 
 
+def list_sound(pending):
+    return list_audio_chunks(
+        pending['owner_id'],
+        pending['conversation_id'],
+        max_count=config.MAX_SOURCES,
+        require_archive=True,
+        source_metadata=True,
+        strict_raw=True,
+    )
+
+
+async def page_received_at(pending, plan, run, units):
+    if 'page_received_at' in plan:
+        return plan['page_received_at'][run['page']]
+    # Staged before the plan kept the arrival times. The page may have waited for days, so look them up now.
+    try:
+        chunks = await run_blocking(storage_executor, list_sound, pending)
+    except Exception as error:  # A proof that cannot be read must not hold the page back.
+        logger.warning('event=batch_late_part_arrival outcome=unavailable exception_type=%s', type(error).__name__)
+        return None
+    return late_part.newest_received(units, late_part.received_times(chunks))
+
+
 async def prepare_run(store, pending, current, barrier, client, artifacts, units_reader, now):
     previous = pending.get('partial_run')
-
-    def list_partial_chunks():
-        return list_audio_chunks(
-            pending['owner_id'],
-            pending['conversation_id'],
-            max_count=config.MAX_SOURCES,
-            require_archive=True,
-            source_metadata=True,
-            strict_raw=True,
-        )
-
-    chunks = await run_blocking(storage_executor, list_partial_chunks)
+    chunks = await run_blocking(storage_executor, list_sound, pending)
     fingerprint = inventory_digest(chunks)
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)
     if refusal:
@@ -429,8 +441,7 @@ async def admit_page(
         **({'language_receipts': language_receipts} if language_receipts else {}),
         **({'server_batch_only': True} if row.get('server_batch_only') is True else {}),
     }
-    # A plan staged before this field existed has no arrival times, so its pages are charged.
-    received_at = plan['page_received_at'][run['page']] if 'page_received_at' in plan else None
+    received_at = await page_received_at(pending, plan, run, units)
     intake['record_partial_wait'] = late_part.page_wait(run.get('minutes'), received_at)
     live_receipt_proof = None
     if live_receipt_overlap.enabled() and live_receipt_overlap.live_candidate(row, binding):

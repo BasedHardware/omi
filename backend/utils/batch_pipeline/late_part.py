@@ -3,11 +3,13 @@
 Two facts must hold for more than 72 h up to the moment of the charge: this very sound was stored here, and the owner
 had minutes left. Nothing else records the second one, so the coordinator keeps a mark of when it was first seen.
 ``generation`` names the plan, the support credit and the usage month. Usage only grows within a month, so the same
-generation with minutes left now means there were minutes left all the time since the mark. A plan change, a new month
-or a missing fact starts the proof again, and an unproven page is charged as ever. ``verdict`` says why, so that what the
-missing proof costs people can be counted.
+generation with minutes left now means there were minutes left all the time since the mark. A plan that lapsed and came
+back looks the same, so the coordinator's own mark must have lasted too, and no unit may have been held for minutes. A plan
+change, a new month or a missing fact starts the proof again, and an unproven page is charged as ever. ``verdict`` says why,
+so that what the missing proof costs people can be counted.
 """
 
+from collections.abc import Callable
 import logging
 
 from config.record_partial import INVENTORY_POLL_SECONDS
@@ -84,13 +86,22 @@ def page_wait(mark: dict | None, received_at: float | None) -> dict:
     return {'received_at': received_at, 'minutes_since': mark.get('since'), 'generation': mark.get('generation')}
 
 
-def verdict(client, uid: str, wait: dict | None, now: float) -> str | None:
-    """``free``, why late sound is charged all the same, or None for sound that is not late."""
-    wait = wait or {}
+def verdict(client, uid: str, intake: dict, jobs: list[dict], parent: Callable[[], dict], now: float) -> str | None:
+    """``free``, why late sound is charged all the same, or None for sound that is not late.
+
+    ``jobs`` are the units of the page, ``parent`` reads the coordinator of its recording.
+    """
+    wait = intake.get('record_partial_wait') or {}
     if not wait.get('received_at'):
-        return 'unknown_arrival'
+        # Sound arrives after it was captured, so what was captured in the last 72 h is new without any record of it.
+        captured = max((span['end'] for span in intake.get('record_ranges') or []), default=0)
+        if now - captured <= LATE_SECONDS:
+            return None
+        return 'unknown_arrival' if wait else 'admitted_before'
     if now - wait['received_at'] <= LATE_SECONDS:
         return None
+    if any(job.get('allowance_held_at') for job in jobs):
+        return 'held_for_minutes'
     if not wait.get('generation'):
         return 'no_minutes'
     if now - wait['minutes_since'] <= LATE_SECONDS:
@@ -98,4 +109,7 @@ def verdict(client, uid: str, wait: dict | None, now: float) -> str | None:
     current = minutes_left(client, uid, now)
     if current is None:
         return 'used_up'
-    return 'free' if current == wait['generation'] else 'unproven'
+    # A plan can lapse and come back as the very same generation. The coordinator saw that and began a new mark.
+    mark = (parent().get('partial_run') or {}).get('minutes') or {}
+    proven = mark.get('generation') == wait['generation'] == current and now - mark['since'] > LATE_SECONDS
+    return 'free' if proven else 'unproven'

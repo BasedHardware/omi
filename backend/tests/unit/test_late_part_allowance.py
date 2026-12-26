@@ -51,18 +51,17 @@ def page(monkeypatch, minutes):
     """Two units of 30 s speech each, admitted an hour ago. Sound and minutes were there for ten days."""
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     owner = {'subscription': {'plan': 'plus', 'status': 'active'}}
+    mark = {'generation': late_part.generation(owner, NOW), 'since': NOW - 240 * HOUR, 'checked_at': NOW}
     rows = {
         ('users', 'owner'): owner,
         (INTAKES, 'bp_content'): {
             'owner_id': 'owner',
             'server_batch_only': True,
             'record_partial_parent': 'recording',
-            'record_partial_wait': {
-                'received_at': NOW - 240 * HOUR,
-                'minutes_since': NOW - 240 * HOUR,
-                'generation': late_part.generation(owner, NOW),
-            },
+            'record_partial_wait': late_part.page_wait(mark, NOW - 240 * HOUR),
+            'record_ranges': [{'start': NOW - 241 * HOUR, 'end': NOW - 241 * HOUR + 30}],
         },
+        (JOBS, 'recording'): {'partial_run': {'minutes': mark}},
         LEDGER: {'status': 'processing', 'job_id': 'bp_content'},
     }
     for unit in ('a', 'b'):
@@ -109,18 +108,19 @@ def test_the_limit_is_72_hours_for_the_sound_and_for_the_minutes(page, hours, ch
 @pytest.mark.parametrize(
     'case,why',
     [
-        ('no proof', 'unknown_arrival'),
+        ('admitted before this rule', 'admitted_before'),
         ('unknown sound', 'unknown_arrival'),
         ('no generation', 'no_minutes'),
-        ('intake gone', 'unknown_arrival'),
+        ('intake gone', 'admitted_before'),
+        ('coordinator gone', 'unproven'),
         ('not a partial recording', None),
     ],
 )
 def test_everything_unproven_is_charged_as_before(page, case, why):
     binding = page.binding
-    if case == 'no proof':  # An old recording alone is no reason: its parent's age is not looked at.
+    if case == 'admitted before this rule':  # An old recording alone is no reason: its age is not looked at.
         del page.wait['record_partial_wait']
-        page.rows[JOBS, 'recording'] = {'enqueued_at': NOW - 240 * HOUR}
+        page.rows[JOBS, 'recording']['enqueued_at'] = NOW - 240 * HOUR
     elif case == 'unknown sound':
         page.wait['record_partial_wait']['received_at'] = None
     elif case == 'no generation':
@@ -128,11 +128,48 @@ def test_everything_unproven_is_charged_as_before(page, case, why):
     elif case == 'intake gone':
         del page.rows[INTAKES, 'bp_content']
         binding = replace(binding, native_record=False)
+    elif case == 'coordinator gone':
+        del page.rows[JOBS, 'recording']
     else:
         binding = replace(binding, partial_record=False)
     accounting = page.store.prepare_accounting(binding, NOW)
     assert accounting['billing_delta'] == 60 and accounting['late_part_seconds'] == 0
     assert accounting['late_part_charged'] == (why and (why, 'plan'))
+
+
+@pytest.mark.parametrize('known', ['admitted before this rule', 'unknown sound'])
+@pytest.mark.parametrize('hours,counted', [(72, False), (72.01, True)])
+def test_sound_captured_in_the_last_72_hours_is_not_counted_as_late(page, known, hours, counted):
+    """Without an arrival time the capture time still tells new sound from sound that may have waited."""
+    if known == 'unknown sound':
+        page.wait['record_partial_wait']['received_at'] = None
+    else:
+        del page.wait['record_partial_wait']
+    page.wait['record_ranges'].append({'start': NOW - hours * HOUR - 30, 'end': NOW - hours * HOUR})
+    accounting = page.store.prepare_accounting(page.binding, NOW)
+    assert accounting['billing_delta'] == 60 and bool(accounting['late_part_charged']) == counted
+
+
+@pytest.mark.parametrize('unit', ['a', 'b'])
+def test_a_page_with_a_unit_that_was_held_for_minutes_is_charged(page, minutes, unit):
+    """The hold is over and everything else looks the same as before it."""
+    page.rows[JOBS, unit]['allowance_held_at'] = NOW - 90 * HOUR
+    accounting = page.store.prepare_accounting(page.binding, NOW)
+    assert accounting['billing_delta'] == 60 and accounting['late_part_charged'] == ('held_for_minutes', 'plan')
+    assert minutes.reads == 0
+
+
+@pytest.mark.parametrize('hours,why', [(1, 'unproven'), (72, 'unproven'), (72.01, None)])
+def test_a_mark_that_began_again_after_the_admission_counts_from_there(page, hours, why):
+    page.rows[JOBS, 'recording']['partial_run']['minutes']['since'] = NOW - hours * HOUR
+    accounting = page.store.prepare_accounting(page.binding, NOW)
+    assert accounting['late_part_charged'] == (why and (why, 'plan'))
+    assert accounting['billing_delta'] == (60 if why else 0)
+
+
+def test_a_coordinator_that_sees_no_minutes_now_proves_nothing(page):
+    page.rows[JOBS, 'recording']['partial_run']['minutes'] = {'checked_at': NOW}
+    assert page.store.prepare_accounting(page.binding, NOW)['late_part_charged'] == ('unproven', 'plan')
 
 
 @pytest.mark.parametrize('case', ['used up', 'bought more', 'new month', 'support credit', 'check off', 'pairing'])
@@ -185,6 +222,8 @@ def test_only_the_rest_of_a_free_page_is_charged_when_its_owner_ran_out(page, mi
     rest = page.store.prepare_accounting(page.binding, NOW + 60)
     assert rest['late_part_seconds'] == 0 and commit(page, rest, 'completed', NOW + 60) == 30
     assert page.rows[LEDGER]['allowance_billed_seconds'] == 30
+    # The free part was not counted for fair use, and the charged one is counted unless it is late itself.
+    assert page.rows[LEDGER]['usage_steps'] == ([0.0, 30] if unit_age == 1 else [0.0])
 
 
 def test_a_late_page_charged_while_a_unit_is_held_counts_its_free_seconds(page):
@@ -394,24 +433,100 @@ async def test_a_page_behind_one_that_waited_for_minutes_is_charged(recording, m
     assert charge(recording, now + 60) == (30, 30)
 
 
-async def test_a_run_planned_before_this_rule_is_charged_and_gets_its_mark(recording, monkeypatch):
-    for capture in (100, 200):
-        upload(recording, capture, START - HOUR)
-    begin(recording)
+@pytest.fixture
+def planned_before(recording, monkeypatch):
+    """Two pages planned by the code before this rule: no arrival times in the plan, no mark on the run."""
     original = recording.audio.artifacts.stage_record_plan
 
     def before(seed, plan, **kwargs):
         plan.pop('page_received_at')
         return original(seed, plan, **kwargs)
 
-    monkeypatch.setattr(recording.audio.artifacts, 'stage_record_plan', before)
-    await recording.audio.drain(now=START)
-    job = pending(recording.source)
-    job['partial_run'].pop('minutes')
-    recording.source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
-    await recording.audio.drain(now=START)
+    async def plan(received_at):
+        for capture in (100, 200):
+            upload(recording, capture, received_at)
+        begin(recording)
+        with monkeypatch.context() as patch:
+            patch.setattr(recording.audio.artifacts, 'stage_record_plan', before)
+            await recording.audio.drain(now=START)
+        job = pending(recording.source)
+        job['partial_run'].pop('minutes')
+        recording.source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
+        listed = Mock(side_effect=lambda *args, **kwargs: list(recording.audio.chunks))
+        monkeypatch.setattr(record_partial, 'list_audio_chunks', listed)
+        await recording.audio.drain(now=START)
+        return listed
+
+    return plan
+
+
+async def test_a_recording_that_waited_when_the_rule_went_live_is_free_once_its_minutes_are_proven(
+    recording, planned_before
+):
+    listed = await planned_before(START - 240 * HOUR)
     assert pending(recording.source)['partial_run']['minutes']['since'] == START
-    assert charge(recording, START + 100 * HOUR) == (30, 30)
+    assert charge(recording, START + 60) == (30, 30)  # The sound is old, the mark is not.
+    assert listed.call_count == 1
+    await wait_hourly(recording, START, 80)
+    now = START + 80 * HOUR
+    await settle(recording, now)
+    assert listed.call_count == 1  # Once per page, when it is admitted.
+    await recording.audio.drain(now=now)
+    assert listed.call_count == 2
+    assert charge(recording, now + 60) == (0, 0)
+
+
+async def test_a_new_plan_lists_the_sound_only_for_itself(recording, monkeypatch):
+    upload(recording, 100, START)
+    begin(recording)
+    listed = Mock(side_effect=lambda *args, **kwargs: list(recording.audio.chunks))
+    monkeypatch.setattr(record_partial, 'list_audio_chunks', listed)
+    await recording.audio.drain(now=START)
+    await recording.audio.drain(now=START)
+    assert recording.rows[INTAKES, 'bp_' + content(recording)]['record_partial_wait']['received_at'] == START
+    assert listed.call_count == 1
+
+
+async def test_new_sound_in_a_plan_from_before_the_rule_is_charged(recording, planned_before):
+    await planned_before(START)
+    assert charge(recording, START + 60) == (30, 30)
+    wait = recording.rows[INTAKES, 'bp_' + content(recording)]['record_partial_wait']
+    assert wait['received_at'] == START
+
+
+async def test_a_failed_listing_does_not_hold_the_page_back(recording, planned_before):
+    listed = await planned_before(START - 240 * HOUR)
+    await wait_hourly(recording, START, 80)
+    now = START + 80 * HOUR
+    await settle(recording, now)
+    listed.side_effect = RuntimeError('synthetic')
+    await recording.audio.drain(now=now)
+    assert recording.rows[INTAKES, 'bp_' + content(recording)]['record_partial_wait']['received_at'] is None
+    assert charge(recording, now + 60) == (30, 30)
+
+
+@pytest.mark.parametrize('parked', [True, False])
+async def test_a_plan_that_lapsed_and_came_back_the_same_is_charged(recording, minutes, parked):
+    """Past due for 80 hours, then paid: the owner's row is the same as before, but there were no minutes meanwhile."""
+    owner = recording.rows['users', 'synthetic']
+    paid = {'plan': 'plus', 'status': 'active', 'current_period_end': START + 720 * HOUR}
+    owner['subscription'] = dict(paid)
+    upload(recording, 100, START - HOUR)
+    begin(recording)
+    await recording.audio.drain(now=START)
+    await recording.audio.drain(now=START)
+    owner['subscription'] = {'plan': 'basic', 'status': 'active'}
+    minutes.answer = allowance('plan_allowance_exhausted')
+    await wait_hourly(recording, START, 80)
+    owner['subscription'] = dict(paid)
+    minutes.answer = allowance()
+    if parked:  # Units of an outside provider are never held, so the coordinator's mark has to tell.
+        for (table, *_), row in recording.rows.items():
+            if table == JOBS and row.get('projection_binding'):
+                row['allowance_held_at'] = START + 2 * HOUR
+    now = START + 81 * HOUR
+    await recording.audio.drain(now=now)
+    assert charge(recording, now + 60) == (30, 30)
 
 
 def charged_late(reason):

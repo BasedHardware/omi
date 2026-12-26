@@ -71,6 +71,12 @@ def extend_chain(steps, times, seconds: float, now: float) -> tuple[list[float],
     return list(steps), list(times)
 
 
+def unbilled_seconds(ledger: dict, charged: float) -> int:
+    """What the earlier steps of a partial ledger accounted without charging it."""
+    billed = ledger.get('allowance_billed_seconds') if charged else None
+    return max(0, int(charged) - billed) if type(billed) is int else 0
+
+
 def billing_parts(stamp, intake_period, idle, nonidle, previous_idle, previous_nonidle, seconds, charged):
     """Apportion only the new whole seconds, coalescing equivalent billing hours before rounding."""
     from database.batch_pipeline_legacy_period import split_charge

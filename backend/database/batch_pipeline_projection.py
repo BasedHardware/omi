@@ -80,6 +80,7 @@ from database.batch_pipeline_projection_usage import (
     commit_usage,
     extend_chain,
     paid_on_time,
+    unbilled_seconds,
     usage_stamp,
     billing_parts,
 )
@@ -756,7 +757,7 @@ class ProjectionStore:
                 break
         return entries
 
-    def late_part(self, binding: ProjectionBinding, intake: dict, now: float) -> str | None:
+    def late_part(self, binding: ProjectionBinding, intake: dict, jobs: list[dict], now: float) -> str | None:
         """Whether this page charges nothing: for over 72 h its sound was here and its owner had minutes left.
 
         A partial recording admits its pages one after another, so a page's own units look new however long it waited.
@@ -765,7 +766,10 @@ class ProjectionStore:
             return None
         from utils.batch_pipeline.late_part import verdict
 
-        return verdict(self.client, binding.owner_id, intake.get('record_partial_wait'), now)
+        def parent() -> dict:
+            return self.ref('jobs', intake['record_partial_parent']).get().to_dict() or {}
+
+        return verdict(self.client, binding.owner_id, intake, jobs, parent, now)
 
     def prepare_accounting(
         self, binding: ProjectionBinding, now: float, *, held: bool = False, result_entries: dict | None = None
@@ -891,10 +895,12 @@ class ProjectionStore:
             ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
         )
         previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
-        verdict = self.late_part(binding, intake, now)
+        verdict = self.late_part(binding, intake, [job for _, job, _, _ in units], now)
         late_part = verdict == 'free'
         if late_part:
             idle_execution_seconds = seconds
+        elif verdict:  # What an earlier step left free stays out of fair use.
+            idle_execution_seconds = max(idle_execution_seconds, unbilled_seconds(ledger, charged))
         if intake.get('usage_period'):  # The owner chose the month that pays; a late close keeps it.
             late_seconds = {'intake': sum(late_seconds.values())} if late_seconds else {}
         for period, value in bill_late(late_seconds, (previous_nonidle or {}).get('intake', 0.0)).items():
