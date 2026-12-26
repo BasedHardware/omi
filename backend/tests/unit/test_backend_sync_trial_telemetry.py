@@ -121,6 +121,12 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
         .replace(
             'conversations_v3_fast_finish_(scrape_ready|provider_audio_seconds_total|provider_requests_total)|', '', 1
         )
+        # The audio resend paths run only on backend-sync.
+        .replace(
+            'omi_(batch_orphaned_receipts_total|',
+            'omi_(batch_orphaned_receipts_total|audio_resend_(pieces|windows)_total|',
+            1,
+        )
         + ')'
     )
 

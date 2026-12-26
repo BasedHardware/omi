@@ -16,16 +16,12 @@ class TestLocallyDefinedModelsImportable:
         from models.conversation import (
             AppResult,
             Conversation,
-            ConversationPostProcessing,
             CreateConversation,
             CreateConversationResponse,
-            CreateMemoryResponse,
             ExternalIntegrationCreateConversation,
             PluginResult,
-            UpdateConversation,
         )
 
-        assert UpdateConversation().title is None
         assert PluginResult(plugin_id="p1", content="c").content == "c"
         assert AppResult(app_id="a1", content="c").app_id == "a1"
 
@@ -68,7 +64,6 @@ class TestReExportsRemoved:
             'MeetingParticipant',
             'Message',
             'Person',
-            'PostProcessingModel',
             'PostProcessingStatus',
             'Structured',
             'TranscriptSegment',
@@ -610,13 +605,11 @@ class TestPhase4ConsumerMigration:
                 'from models.conversation import' not in source
             ), f'{file_path} still imports from models.conversation'
 
-    def test_type_checking_only_imports(self):
-        """Files using TYPE_CHECKING should not have runtime Conversation import."""
+    def test_graph_does_not_import_the_conversation_model(self):
         import pathlib
 
         source = pathlib.Path('utils/retrieval/graph.py').read_text(encoding='utf-8')
-        assert 'TYPE_CHECKING' in source, 'graph.py should use TYPE_CHECKING'
-        assert 'from __future__ import annotations' in source
+        assert 'from models.conversation import' not in source
 
 
 class TestPhase4RuntimeBehavior:

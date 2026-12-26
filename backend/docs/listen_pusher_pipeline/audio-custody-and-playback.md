@@ -81,6 +81,13 @@ See [custody, recovery and acceptance](../runbooks/audio-durable-outbox.md) and 
 See [how merges verify duplicate phone audio](changes/2026-12-23-merge-phone-capture-copies.md). Raw audio covered
 only by time [moves into the merged recording](changes/2026-12-26-merge-carries-hidden-raw.md).
 
+**Merging existing framed receipts at 0.** The framed percentage controls new capture windows.
+Even at 0, `backend-sync` [recommits framed audio](changes/2026-12-26-merged-framed-audio.md)
+under the merged ID before deleting the sources. [New merge copies use private storage](changes/2026-12-26-private-framed-merge-copies.md)
+without reserving or publishing `raw_live_routes`. With regional routing enabled, retries verify
+and reuse an existing regional receipt. A pending regional reservation stops the merge.
+Only the exact source generations successfully recommitted are exempt from `set-aside/`.
+
 ## 5. Private Cloud Sync (Audio Upload)
 
 When `private_cloud_sync_enabled` is set for the user.
