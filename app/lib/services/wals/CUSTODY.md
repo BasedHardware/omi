@@ -501,6 +501,13 @@ The switch `mobile-wal-temporary-503-retry-off=true` restores the earlier rule,
 where a 503 after 72 hours parked the file unless it was `record_capture_pending`
 with `X-Omi-Record-Retry: missing-jobs-v1`. `Recording Upload Held` counts files by
 `hold` (`parked` or `daily_retry`) and `reason`.
+The waits row also holds `counts`: why each file stopped, which files were already
+counted as refused (up to 2,048 file hashes, 60 days, never sent), and refusals not
+reported yet. With the rows' statuses they feed the daily `upload_files` part of the
+fleet summary (states: `backend/telemetry/README.md`) as numbers only, and no upload
+decision reads them. Refusals leave the row when the server confirms the report.
+Sign-out drops them. While analytics is off nothing is added, and turning it off erases
+them, so nothing from before is reported after it is turned on again.
 On either upload route, only a 409 with a top-level `record_capture_privacy_blocked`
 or `sync_batch_privacy_blocked` and `X-Omi-Sync-Disabled: account` can mark an account
 opt-out. The phone retains the park plus a separate fingerprint of the owner, file

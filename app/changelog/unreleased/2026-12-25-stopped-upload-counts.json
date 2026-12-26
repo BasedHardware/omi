@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Measurement only: adds counts of recording files that are stopped, given up on or refused to the existing fleet summary. Nothing a person sees changes, and no file is sent, stopped or reopened differently."
+}

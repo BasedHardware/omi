@@ -16,6 +16,7 @@ import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/services/wals/checked_wal_file.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
+import 'package:omi/services/wals/recording_upload_counts.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
@@ -204,6 +205,19 @@ class SyncUploadGate {
   bool blocksFileRecovery(String? filePath) =>
       _recordingWaits.blocksRecovery(RecordingWaitDeferrals.key(filePath: filePath));
 
+  /// Counts for one fleet report over the files still waiting on this phone; [exhausted] are those among them
+  /// with no automatic try left. Changes no upload decision.
+  ({Map<String, int> counts, Future<void> Function() delivered}) uploadCounts(
+      Iterable<String?> filePaths, Iterable<String?> exhausted) {
+    Set<String> keys(Iterable<String?> paths) => {
+          for (final path in paths)
+            if (RecordingWaitDeferrals.key(filePath: path) case final key?) key,
+        };
+    return _recordingWaits.uploadCounts(keys(filePaths), keys(exhausted));
+  }
+
+  void eraseUploadCounts() => _recordingWaits.eraseUploadCounts();
+
   bool isDailyProbe(String? filePath) => _recordingWaits.isDailyProbe(RecordingWaitDeferrals.key(filePath: filePath));
 
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) {
@@ -272,6 +286,7 @@ class SyncUploadGate {
           }
           if (!valid()) return;
           if (answer == SyncPrivacyAnswer.none) {
+            _recordingWaits.noteUnansweredParkCheck(keys);
             failed = true;
             return;
           }
@@ -469,6 +484,12 @@ class SyncUploadGate {
       }
       final attemptId = _attemptIdFactory();
       final startedAt = _clock();
+      void countRefusal(Object error) {
+        final status = RecordingUploadTelemetry.countedRefusal(error, files.length);
+        // Another account's ledger may be loaded by now.
+        if (status != null && sameSession()) _recordingWaits.countRefusal(fileKeys, status);
+      }
+
       final totalBytes = await RecordingUploadTelemetry.totalBytes(files);
       // A park can begin during the awaits above (fair-use check, sizing): nothing is sent yet.
       if (_dispatchHeld?.call() == true) throw SyncParkedUplinkHeldException();
@@ -594,6 +615,7 @@ class SyncUploadGate {
         // stays pending and retries on Retry-After; it is not a user-visible
         // upload failure. Fair-use and unscoped 429s still are.
         if (!isPacedSyncAdmissionReasonCode(error.reasonCode) && error.reasonCode != 'sync_content_in_progress') {
+          countRefusal(error);
           _recordUploadFailure(
             error,
             attemptId: attemptId,
@@ -647,7 +669,10 @@ class SyncUploadGate {
               }
               // Store the park before hashing. A hash that fails costs the later retry, never the park.
               final parked = await _recordingWaits.parkRefusal(owner, fileKeys,
-                  fingerprints: error.accountSyncDisabled ? checked ?? const {} : null);
+                  fingerprints: error.accountSyncDisabled ? checked ?? const {} : null,
+                  stop: error.accountSyncDisabled
+                      ? UploadStop.syncOff
+                      : RecordingUploadTelemetry.uploadStop(error.serverCode));
               if (error.accountSyncDisabled && checked == null && parked.isNotEmpty) {
                 final proofs = await _fingerprints(outgoing, owner, conversationId, recordingSessionId);
                 await _recordingWaits.attachProof(owner, parked, proofs);
@@ -675,6 +700,7 @@ class SyncUploadGate {
             httpStatus: error.statusCode,
           );
         } else {
+          countRefusal(error);
           _recordUploadFailure(
             error,
             attemptId: attemptId,
@@ -814,6 +840,27 @@ class RecordingUploadTelemetry {
         'record_capture_byok_conflict' => 'own_key',
         _ => 'other',
       };
+
+  static UploadStop? uploadStop(String? serverCode) => switch (parkReason(serverCode)) {
+        'privacy' => UploadStop.privacyOrDeleted,
+        'own_key' => UploadStop.ownKey,
+        _ => null,
+      };
+
+  /// The HTTP status to count for a request of [fileCount] files. Null when the server gave no answer, and for
+  /// 401: that is about the sign-in, and the app raises it by itself when the account changes during an upload.
+  /// 400, 413 and 422 can be about one file of the request, so a batch is not counted: its files are sent again.
+  static int? countedRefusal(Object error, int fileCount) {
+    final status = switch (error) {
+      SyncUploadHttpException(:final statusCode) => statusCode,
+      SyncRateLimitedException(:final statusCode) => statusCode,
+      SyncInvalidCaptureTimeException() => 400,
+      SyncRecoveryWindowExceededException() => 422,
+      _ => null,
+    };
+    if (status == 401 || fileCount > 1 && const {400, 413, 422}.contains(status)) return null;
+    return status;
+  }
 
   static Future<int> totalBytes(List<File> files) async {
     var bytes = 0;

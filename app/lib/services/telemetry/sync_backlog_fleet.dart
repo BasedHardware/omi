@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
@@ -17,6 +18,7 @@ import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
 import 'package:omi/services/telemetry/foreground_poll.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/telemetry/ring_fleet_observations.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_syncs.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -45,11 +47,13 @@ class SyncBacklogFleet with WidgetsBindingObserver {
   FleetInstallationHour? _installationHour;
   FleetInstallationHour? _resourcePeriod;
   FleetInstallationHour? _storageObservation;
+  FleetInstallationHour? _uploadFilesDay;
 
   void start() {
     if (_poll.active || !(Platform.isIOS || Platform.isAndroid)) return;
     WidgetsBinding.instance.addObserver(this);
     AnalyticsManager.trackingConsent.addListener(_consentChanged);
+    _consentChanged();
     _poll.start();
   }
 
@@ -66,6 +70,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
     if (!AnalyticsManager.trackingEnabled) {
       _run++;
       _clearRing();
+      SyncUploadGate.instance.eraseUploadCounts();
     }
   }
 
@@ -241,6 +246,19 @@ class SyncBacklogFleet with WidgetsBindingObserver {
       } catch (_) {
         // Keep the eligible backlog and any resource families already reserved.
       }
+      Future<void> Function()? filesDelivered;
+      try {
+        // Once a day per installation, so the server's totals count phones and not open hours.
+        final day =
+            _uploadFilesDay ??= FleetInstallationHour(await getApplicationSupportDirectory(), name: 'upload_files_day');
+        if (current() && await day.reserve(hour ~/ 24) && current()) {
+          final files = uploadFileCounts(rows, capturedAt, SyncUploadGate.instance.uploadCounts);
+          values['upload_files'] = files.counts;
+          filesDelivered = files.delivered;
+        }
+      } catch (_) {
+        // Keep the eligible backlog.
+      }
       if (!current() || !SyncBacklogFleetGate.cached) return;
       request.body = jsonEncode({
         'schema_version': 1,
@@ -255,7 +273,9 @@ class SyncBacklogFleet with WidgetsBindingObserver {
       });
       final client = http.Client();
       try {
-        await client.send(request).timeout(const Duration(seconds: 10));
+        final response = await client.send(request).timeout(const Duration(seconds: 10));
+        // Any other answer, or none, keeps the refusals for the next day's report.
+        if (response.statusCode ~/ 100 == 2) await filesDelivered?.call();
       } finally {
         client.close();
       }
@@ -332,6 +352,56 @@ Map<String, Object> phoneBacklogSnapshot(List<Wal> rows, DateTime now) {
     if (oldestServer != null) 'oldest_awaiting_server_age_seconds': oldestServer,
   };
 }
+
+/// Files on this phone that are stopped, given up on or refused, by registered state; `{}` when there are none.
+/// The ledger keeps every row the server never confirmed in memory, so [rows] has all of them.
+@visibleForTesting
+({Map<String, int> counts, Future<void> Function() delivered}) uploadFileCounts(
+  List<Wal> rows,
+  DateTime now,
+  ({Map<String, int> counts, Future<void> Function() delivered}) Function(
+    Iterable<String?> filePaths,
+    Iterable<String?> exhausted,
+  ) read,
+) {
+  final files = [
+    for (final wal in rows)
+      if (!wal.onDeviceOnly && !walIsOnDevice(wal)) wal,
+  ];
+  final waiting = files.where((wal) => wal.status == WalStatus.miss);
+  final report = read(
+    waiting.map((wal) => wal.filePath),
+    waiting.where((wal) => wal.retryCount >= walMaxAutoRetries).map((wal) => wal.filePath),
+  );
+  final counts = Map.of(report.counts);
+  for (final wal in files) {
+    final state = switch (wal.status) {
+      WalStatus.outsideRecoveryWindow => 'too_old',
+      WalStatus.unsupportedAudio => 'unsupported_audio',
+      WalStatus.corrupted => 'unreadable',
+      WalStatus.uploadRejected =>
+        _refusalWillRetry(wal, now.millisecondsSinceEpoch ~/ 1000) ? 'rejected_retrying' : 'rejected_final',
+      _ => null,
+    };
+    if (state != null) counts[state] = (counts[state] ?? 0) + 1;
+  }
+  return (
+    counts: counts.map((state, files) => MapEntry(state, min(files, maxReportedUploadFiles))),
+    delivered: report.delivered,
+  );
+}
+
+/// Whether [Wal.refusalRetryDue] is true now or at the row's next daily or weekly turn.
+bool _refusalWillRetry(Wal wal, int now) =>
+    wal.refusalRetryDue(now) ||
+    const [86400, 7 * 86400].any((interval) {
+      final at = wal.uploadRefusalLastAttemptAt + interval;
+      return at > now && wal.refusalRetryDue(at);
+    });
+
+/// The server refuses a summary with a larger count.
+@visibleForTesting
+const maxReportedUploadFiles = 100000;
 
 int? _oldestAge(int? oldest, int timestamp, int now) {
   if (oldest == null || !walTimerStartPlausible(timestamp) || timestamp > now) return null;
