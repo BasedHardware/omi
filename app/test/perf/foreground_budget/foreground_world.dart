@@ -63,6 +63,7 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/storage_clear.dart' show StorageAmounts;
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
@@ -222,7 +223,7 @@ class _StubPhoneCallProvider extends ChangeNotifier implements PhoneCallProvider
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _StubSyncProvider extends ChangeNotifier implements SyncProvider {
+class _StubSyncProvider extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   @override
   SyncState get syncState => const SyncState();
   @override
