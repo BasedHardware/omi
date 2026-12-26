@@ -6267,6 +6267,12 @@ abstract class AppLocalizations {
   /// **'Public'**
   String get public;
 
+  /// Error shown when an edit of a transcript is refused because the transcript already has the maximum number of edits. Saving again does not help.
+  ///
+  /// In en, this message translates to:
+  /// **'This transcript has reached its edit limit. Your change was not saved.'**
+  String get transcriptEditLimitReached;
+
   /// Error message when saving memory fails
   ///
   /// In en, this message translates to:

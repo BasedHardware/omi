@@ -89,9 +89,10 @@ def test_lexical_action_item_search_reads_newest_first_with_legacy_rows(monkeypa
     ids = action_item_lexical_search.lexical_search_action_item_ids('u', 'budget review', limit=10)
 
     assert ids == ['a1', 'legacy', 'a4', 'a5']
-    (_, open_kwargs), (_, done_kwargs) = calls
+    (_, done_kwargs), (_, open_kwargs) = calls
     # start_date selects the indexed created_at-descending read; the probe keeps legacy open rows.
-    assert open_kwargs['limit'] == 100 and open_kwargs['probe_filtered_legacy'] is True
+    assert open_kwargs['limit'] == 1000 and open_kwargs['probe_filtered_legacy'] is True
+    assert open_kwargs['fill_with_completed'] is False and open_kwargs['budget'] is done_kwargs['budget']
     assert 'completed' not in open_kwargs
     assert done_kwargs['completed'] is True and done_kwargs['limit'] == 50
     for kwargs in (open_kwargs, done_kwargs):

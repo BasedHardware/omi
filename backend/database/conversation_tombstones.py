@@ -1,5 +1,6 @@
 """Content-free user deletion intent, independent of hard-delete/processing rollback."""
 
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
@@ -7,21 +8,42 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from typing import Any, Iterator, List, Optional, Tuple
 from uuid import uuid4
 
-from google.api_core.exceptions import AlreadyExists, NotFound
+from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition, InvalidArgument, NotFound
 
 from config.parked_conversations import parked_terminal_status_enabled
 from database._client import db
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
+from database.firestore_transaction_retry import (
+    FirestoreContentionExhausted,
+    run_with_transaction_contention_retry,
+    transaction_with_safe_rollback,
+)
 from database.fsr_read_cache import cache_writer
 from database import privacy_check_metrics as metrics
 from database import live_privacy_lease
+from database import recording_cuts
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
+# What a card's row says about the recordings it was cut from.
+CARD_FIELDS = (
+    'finished_at',
+    'v3_derived',
+    'v3_recording_ids',
+    'recording_pieces',
+    'v3_claims_transferred_to',
+)
+# Released apps stop reading after 30 s, and a delete can first wait 20 s for the account gate.
+DELETE_ATTEMPTS = 12
+DELETE_RETRY_SECONDS = 5.0
 
 
 class ConversationDeleteTargetChanged(RuntimeError):
     """The conversation disappeared after the delete request observed it."""
+
+
+class RecordingCutOwed(RuntimeError):
+    """The card is hidden, but one of its recordings is too full to take the cut. Nothing is erased yet."""
 
 
 _DEFERRED_BATCH_PURGES: ContextVar[Optional[Tuple[str, List[str]]]] = ContextVar(
@@ -111,9 +133,10 @@ def accept_deletion(
     """Accept a delete without the account gate: hide it now, owe its erasure durably.
 
     One transaction writes the tombstone (kept if a retry already wrote it), marks
-    the row ``deleted`` so every product read drops it at once, and arms the
-    erasure obligation; its runner performs the request's cascade under the gate,
-    which also arms the batch purge. Nothing is erased here. An active legal hold
+    the row ``deleted`` so every product read drops it at once, blocks its interval
+    of the recordings from vendors, and arms the erasure obligation; its runner performs
+    the request's cascade under the gate, which also cuts the interval and arms the batch
+    purge. Nothing is erased here. An active legal hold
     rejects the request as before; a hold placed after this commit stops the
     erasure and the conversation stays hidden but retained.
 
@@ -139,7 +162,7 @@ def accept_deletion(
     tombstone_ref = user.collection(COLLECTION).document(conversation_id)
     obligation_ref = erasure_job_ref(client, uid, conversation_id)
 
-    def body(transaction):
+    def body(transaction, write_recordings):
         row_snapshot = conversation_ref.get(
             field_paths=[
                 'external_data',
@@ -150,6 +173,7 @@ def accept_deletion(
                 'sync_merged_into',
                 'status',
                 GO_SESSION_BINDING,
+                *CARD_FIELDS,
             ],
             transaction=transaction,
         )
@@ -157,13 +181,13 @@ def accept_deletion(
         # observed, refuse to tombstone or erase a redirect donor.
         if expected_exists and (not row_snapshot.exists or (row_snapshot.to_dict() or {}).get('sync_merged_into')):
             raise ConversationDeleteTargetChanged(conversation_id)
-        tombstone = tombstone_ref.get(transaction=transaction)
+        records = [tombstone_ref] + ([obligation_ref] if arm_erasure or legal_hold_deferred else [])
+        stored = {snapshot.id: snapshot for snapshot in client.get_all(records, transaction=transaction)}
+        tombstone = stored[tombstone_ref.id]
         tombstone_exists = tombstone.exists
-        owed = obligation_ref.get(transaction=transaction) if arm_erasure else None
+        owed = stored[obligation_ref.id] if arm_erasure else None
         # A held non-cascade delete arms nothing, but an obligation an earlier accept armed still erases it.
-        prior_owed = (
-            obligation_ref.get(transaction=transaction).exists if legal_hold_deferred and not arm_erasure else False
-        )
+        prior_owed = legal_hold_deferred and not arm_erasure and stored[obligation_ref.id].exists
         row = (row_snapshot.to_dict() or {}) if row_snapshot.exists else {}
         # Merge donors are read now, while the row exists: their canonical audio is erased with it.
         # A retry after the row is gone keeps the donors an earlier acceptance recorded.
@@ -171,6 +195,8 @@ def accept_deletion(
         for source in row.get('sync_merged_from') or []:
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
+        # A hold can still land after this commit, so the cut waits for the erasure's own gate.
+        blocked = _plan_recordings(client, uid, conversation_id, row, cut=False) if write_recordings else []
         if not tombstone_exists:
             payload = _tombstone_payload(conversation_id, row)
             if legal_hold_deferred:
@@ -190,6 +216,7 @@ def accept_deletion(
                 updates['status'] = 'completed'
             if updates:
                 transaction.update(conversation_ref, updates)
+        _write_recordings(transaction, client, blocked)
         if owed is None:
             return
         arm(transaction, client, uid, conversation_id, row)
@@ -203,7 +230,7 @@ def accept_deletion(
             stage_queue_rows(transaction, 'conversation_erasure', 'in')
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
-        _in_transaction(client, body)
+        _commit_delete(client, body, path='accept')
 
 
 def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_client: Any = None) -> None:
@@ -316,7 +343,106 @@ def _in_transaction(client: Any, body: Any) -> Any:
     def run(transaction):
         return body(transaction)
 
-    return run(client.transaction())
+    return run(transaction_with_safe_rollback(client.transaction()))
+
+
+def _is_card(row: dict) -> bool:
+    return bool(row.get('v3_derived') or row.get('recording_pieces'))
+
+
+def _plan_recordings(client: Any, uid: str, conversation_id: str, row: dict, *, cut: bool) -> list:
+    """What a delete writes to the card's recordings: their cut, or only a block on vendor sends."""
+    if not _is_card(row):
+        return []
+    return (recording_cuts.plan_cut if cut else recording_cuts.plan_send_block)(client, uid, conversation_id, row)
+
+
+def _write_recordings(transaction: Any, client: Any, writes: list) -> None:
+    for reference, patch, version in writes:
+        if version is None:
+            transaction.update(reference, patch)
+        else:
+            transaction.update(reference, patch, option=client.write_option(last_update_time=version))
+
+
+def _held(transaction: Any, client: Any, uid: str) -> bool:
+    """Read in the delete's own transaction, so a hold placed meanwhile conflicts with it."""
+    from database.legal_holds import LEGAL_HOLDS_COLLECTION, validate_legal_hold_snapshot
+
+    hold = validate_legal_hold_snapshot(
+        client.collection(LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=transaction)
+    )
+    return hold is not None and hold['active'] is True
+
+
+def _is_full(error: Exception) -> bool:
+    from database._client import is_document_size_limit_error
+
+    return is_document_size_limit_error(error)
+
+
+def _commit_delete(client: Any, body: Any, *, path: str) -> Optional[Exception]:
+    """Commit ``body(transaction, write_recordings)``. Returns why the recordings could not be written, if so.
+
+    A recording at the document size limit has no room for its part. The card must still
+    disappear for the person, so the rest commits without it.
+    """
+    try:
+        _commit_bounded(client, lambda transaction: body(transaction, True), path=path)
+    except InvalidArgument as error:
+        if not _is_full(error):
+            raise
+        _commit_bounded(client, lambda transaction: body(transaction, False), path=path)
+        return error
+    return None
+
+
+def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
+    """Commit a delete whole or not at all, within a bounded share of its request.
+
+    The recordings it cuts can be live. Their writer never waits for the delete: when
+    speech lands first, the delete starts over. A refused delete wrote nothing, so the
+    caller's retry is the whole delete again.
+    """
+    deadline = time.monotonic() + DELETE_RETRY_SECONDS
+    runs = 0
+
+    def counted(transaction):
+        nonlocal runs
+        if runs and time.monotonic() >= deadline:
+            # The SDK repeats a lost commit on its own and knows no deadline.
+            raise FirestoreContentionExhausted('conversation delete', reason='deadline_exhausted')
+        runs += 1
+        return body(transaction)
+
+    def attempt(_):
+        try:
+            return _in_transaction(client, counted)
+        except (FailedPrecondition, NotFound) as error:
+            # The recording changed, or was erased, after this delete read it.
+            raise Aborted('recording_changed') from error
+
+    outcome = 'failed'
+    try:
+        run_with_transaction_contention_retry(
+            lambda: None,
+            attempt,
+            operation_name='conversation_delete',
+            max_attempts=DELETE_ATTEMPTS,
+            deadline=deadline,
+            reserve_retry_time=False,
+        )
+        outcome = 'committed'
+    except FirestoreContentionExhausted:
+        outcome = 'refused'
+        raise
+    except InvalidArgument as error:
+        if _is_full(error):
+            outcome = 'recording_full'
+        raise
+    finally:
+        metrics.DELETE_COMMITS.labels(path, outcome).inc()
+        metrics.DELETE_CONFLICTS.labels(path).inc(max(runs - 1, 0))
 
 
 @cache_writer('tombstone_negative_cache')
@@ -340,9 +466,11 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             post_window_job(db, uid, conversation_id),
         )
 
-    if expected_exists or deferred is not None:
+    uncut = None
+    row = {} if expected_exists or deferred is not None else conversation_ref.get().to_dict() or {}
+    if expected_exists or deferred is not None or _is_card(row):
 
-        def body(transaction):
+        def body(transaction, write_recordings):
             row_snapshot = conversation_ref.get(transaction=transaction)
             row = row_snapshot.to_dict() or {}
             if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
@@ -355,6 +483,9 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 snapshot = reference.get(transaction=transaction)
                 if not snapshot.exists and not fields.get('post_window'):
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
+            # The caller's gate keeps a hold out. A caller without one must not cut a held account.
+            held = _is_card(row) and _held(transaction, db, uid)
+            recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
             if not tombstone.exists:
                 transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
             # A retried delete preserves the original tombstone and re-arms both passes.
@@ -363,11 +494,10 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 transaction.set(reference, fields, merge=True)
             if owes_audio:
                 schedule(transaction, db, uid, row.get('sync_merged_from') or [], conversation_id, covered)
-            return row
+            _write_recordings(transaction, db, recordings)
 
-        row = _in_transaction(db, body)
+        uncut = _commit_delete(db, body, path='delete')
     else:
-        row = conversation_ref.get().to_dict() or {}
         tombstone_payload = _tombstone_payload(conversation_id, row)
         if row.get(GO_SESSION_BINDING):
             try:
@@ -393,10 +523,8 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
     from database.from_segments_chunks import purge_chunks
 
     purge_chunks(uid, conversation_id, firestore_client=db)
-    if row.get('v3_derived') or row.get('recording_pieces'):
-        from database.conversations_v3 import release_claims
-
-        release_claims(uid, {**row, 'id': conversation_id}, firestore_client=db)
+    if uncut is not None:
+        raise RecordingCutOwed(conversation_id) from uncut
     if deferred is not None:
         return
     # Intent remains durable if storage cleanup fails, and retry runs the purge
