@@ -42,6 +42,9 @@ TAIL_CATCHUP_CEILINGS = {'soniox': 2.0, 'modulate': 2.0, 'deepgram': 2.0, 'parak
 # this; below it the pump returns to the sustained rate, so the residual lag
 # after a drain is at most this plus one packet.
 TAIL_CATCHUP_FLOOR_SECONDS = 1.0
+# Soniox can refuse a connection about one second after it opens. Written audio is
+# held this long for the next provider; the margin covers a slow answer.
+LATE_REFUSAL_SECONDS = 3.0
 clock = time.monotonic
 sleep = asyncio.sleep
 logger = logging.getLogger(__name__)
@@ -343,7 +346,7 @@ class ReplayPacer:
             return False
         send = getattr(socket, 'replay_send', None) if replay else None
         token = None
-        if not replay and packet_deadline is not None:
+        if deadline is not None:
             token = audio_send_deadline.set(packet_deadline)
         try:
             if admitted:
@@ -607,6 +610,7 @@ class TailPacket:
     data: bytes
     received: float
     admitted: bool = False
+    resent: bool = False  # Already counted once in the session's audio and speech seconds.
 
 
 class ReplayTailSocket:
@@ -646,6 +650,9 @@ class ReplayTailSocket:
         self._draining = False
         self._pending_write: tuple[Any, int, bytes, Any, int | None] | None = None
         self._tail_bytes = sum(len(packet.data) for packet in tail)
+        # Audio written to a connection that can still refuse it, and that connection's identity.
+        self._refusable: deque[TailPacket] = deque()
+        self._refusable_opened: tuple[Any, float] | None = None
         self.source = source if source in REPLAY_RATES else 'unknown'
 
     def __getattr__(self, name: str) -> Any:
@@ -787,7 +794,7 @@ class ReplayTailSocket:
                         packet,
                         position,
                         self.active,
-                        replay=False,
+                        replay=entry.resent,
                         admitted=entry.admitted,
                         deadline=packet_deadline,
                         catchup=catchup,
@@ -826,9 +833,7 @@ class ReplayTailSocket:
                             self._local_reason = LOCAL_DELIVERY_EXPIRED
                         return
                     self._pending_write = None
-                    entry.start = position + len(packet) // 2
-                    entry.data = entry.data[len(packet) :]
-                    self._tail_bytes -= len(packet)
+                    self._settle_write(entry, position, packet)
                     if catchup and self.pacer.catchup_rate > self.pacer.rate:
                         TAIL_CATCHUP.labels(successor=family(self.connection)).inc(
                             len(packet) / (2 * self.pacer.sample_rate)
@@ -876,12 +881,26 @@ class ReplayTailSocket:
             return False
         entry, position, packet, queue, target = pending
         if isinstance(target, int) and getattr(queue, 'written_audio', 0) >= target:
-            entry.start = position + len(packet) // 2
-            entry.data = entry.data[len(packet) :]
-            self._tail_bytes -= len(packet)
+            self._settle_write(entry, position, packet)
             self._pending_write = None
             return True
         return False
+
+    def _settle_write(self, entry: TailPacket, position: int, packet: bytes) -> None:
+        entry.start = position + len(packet) // 2
+        entry.data = entry.data[len(packet) :]
+        self._tail_bytes -= len(packet)
+        raw = raw_transport(self.connection)
+        if not isinstance(getattr(raw, 'refused_unheard', None), bool):
+            return
+        opened = getattr(raw, '_opened_at', None)  # Changes when an idle connection reopens.
+        if self._refusable_opened is None or self._refusable_opened[0] != opened:
+            self._refusable.clear()
+            self._refusable_opened = (opened, clock())
+        if clock() - self._refusable_opened[1] > LATE_REFUSAL_SECONDS:
+            self._refusable.clear()
+        else:
+            self._refusable.append(TailPacket(position, packet, entry.received, entry.admitted, resent=True))
 
     def finish(self) -> None:
         self._closing = True
@@ -900,6 +919,7 @@ class ReplayTailSocket:
                 self._tail_bytes / (2 * self.pacer.sample_rate)
             )
         self.tail.clear()
+        self._refusable.clear()
         self._tail_bytes = 0
 
     def _retain_idle_onset(self) -> None:
@@ -929,12 +949,15 @@ class ReplayTailSocket:
         self.tail.extendleft(reversed(retained))
         self._tail_bytes = sum(len(entry.data) for entry in self.tail)
 
-    def take_tail(self) -> deque[TailPacket]:
+    def take_tail(self, successor: Any = None) -> deque[TailPacket]:
         """Transfer unwritten capture before aborting a leg without a replay ring.
 
         Freeze the pump synchronously so cancellation cannot mutate the handed
         off packets. Confirmed writes are debited; an ambiguous write remains
-        owed to the successor. The original capture timestamps stay intact.
+        owed to the successor, and so is audio written to a connection that was
+        then refused before any of it became text. The original capture
+        timestamps stay intact: ``successor`` is the next leg's epoch, told
+        where resent audio starts.
         """
         if getattr(self.connection, 'idle_cost_reselect_requested', False) is True:
             self._retain_idle_onset()
@@ -947,6 +970,11 @@ class ReplayTailSocket:
             self.tail.popleft()
         tail, self.tail = self.tail, deque()
         self._tail_bytes = 0
+        if self._refusable and getattr(raw_transport(self.connection), 'refused_unheard', False) is True:
+            tail.extendleft(reversed(self._refusable))
+            if successor is not None:
+                successor.replay_origin_sample = tail[0].start
+        self._refusable.clear()
         return tail
 
     async def drain_and_close(self) -> None:

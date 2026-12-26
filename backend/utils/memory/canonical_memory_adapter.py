@@ -32,6 +32,7 @@ from database.firestore_index_registry import (
     UNIVERSAL_CANONICAL_RELEASED_PENDING_QUERY,
 )
 from database.review_queue import purge_stale_review_conflicts_for_memories
+from database.person_memories import detach_person_memory, person_wrote, require_detach_admitted
 from utils.client_device import DeviceScopeRequest
 from utils.memory.device_scope_filter import filter_items_by_device_scope
 from utils.memory.canonical_lineage import (
@@ -101,6 +102,7 @@ from models.memory_apply import (
     MemoryWriterClass,
     apply_long_term_patch_transaction,
     build_patch_mutation_identity,
+    WriterAdmissionError,
     require_writer_admitted,
 )
 from models.memory_contracts import DurablePatchDecision, LifecycleState, deterministic_contract_id
@@ -2425,6 +2427,15 @@ def _read_replacement_control(uid: str, *, db_client: Any) -> MemoryControlState
     return ensure_canonical_apply_control_state(uid, db_client=db_client)
 
 
+def _replacement_memory_id(uid: str, conversation_id: str, data: Dict[str, Any]) -> str:
+    return data.get("id") or extraction_memory_id(
+        uid=uid,
+        source_id=conversation_id,
+        content=str(data.get("content") or "").strip(),
+        subject_entity_id=str(data.get("subject_entity_id") or "").strip() or None,
+    )
+
+
 def _conversation_replacement_payload(
     uid: str,
     conversation_id: str,
@@ -2436,12 +2447,7 @@ def _conversation_replacement_payload(
     content = str(payload.get("content") or "").strip()
     if not content:
         raise ValueError("canonical conversation replacement requires non-empty content")
-    memory_id = payload.get("id") or extraction_memory_id(
-        uid=uid,
-        source_id=conversation_id,
-        content=content,
-        subject_entity_id=str(payload.get("subject_entity_id") or "").strip() or None,
-    )
+    memory_id = _replacement_memory_id(uid, conversation_id, payload)
     payload["id"] = memory_id
     payload["conversation_id"] = conversation_id
     source_version = f"source_generation:{source_generation}"
@@ -2552,6 +2558,55 @@ def _backoff_before_replacement_retry(attempt: int, schedule: Sequence[float]) -
         time.sleep(delay)
 
 
+def _content_key(content: Any) -> str:
+    return " ".join(str(content or "").split()).casefold()
+
+
+def _user_kept_source_items(source_items: List[MemoryItem]) -> List[MemoryItem]:
+    """Rows the user wrote, corrected, approved or rejected, with the rows already merged into them."""
+    kept = {
+        item.memory_id: item
+        for item in source_items
+        if item.user_asserted or (item.promotion or {}).get("user_review") is not None
+    }
+    found = bool(kept)
+    while found:
+        merged = {
+            item.memory_id: item
+            for item in source_items
+            if item.memory_id not in kept and (item.canonical_memory_id or item.superseded_by or "").strip() in kept
+        }
+        kept.update(merged)
+        found = bool(merged)
+    return list(kept.values())
+
+
+def _skipped_candidate_ids(
+    uid: str,
+    conversation_id: str,
+    items: List[Dict[str, Any]],
+    *,
+    source_items: List[MemoryItem],
+    kept_items: List[MemoryItem],
+    db_client: Any,
+) -> set[str]:
+    """Extracted ids that repeat a row the user decided on, or a memory the user deleted."""
+    source_ids = {item.memory_id for item in source_items}
+    kept_ids = {item.memory_id for item in kept_items}
+    kept_content = {_content_key(item.content) for item in kept_items if item.content}
+    receipts = MemoryCollections(uid=uid).memory_deletion_receipts
+    skipped: set[str] = set()
+    for item in items:
+        memory_id = _replacement_memory_id(uid, conversation_id, item)
+        if memory_id in kept_ids or _content_key(item.get("content")) in kept_content:
+            skipped.add(memory_id)
+        elif memory_id not in source_ids:
+            receipt = db_client.document(f"{receipts}/{privacy_deletion_receipt_id(uid, memory_id)}").get()
+            if getattr(receipt, "exists", False):
+                skipped.add(memory_id)
+    return skipped
+
+
 def replace_conversation_sourced_memories(
     uid: str,
     conversation_id: str,
@@ -2587,8 +2642,7 @@ def replace_conversation_sourced_memories(
     if empty_set_intent not in {"retraction", "extraction"}:
         raise ValueError(f"unknown empty_set_intent: {empty_set_intent!r}")
     client = db_client if db_client is not None else default_db_client
-    replacement_digest = _conversation_replacement_digest(uid, conversation_id, items)
-    replacement_id = f"replace_{replacement_digest[:32]}"
+    extracted_items = items
     last_conflict: Optional[ConversationSourceReplacementConflict] = None
     for _attempt in range(len(conflict_backoff_seconds) + 1):
         observed_control = _read_replacement_control(uid, db_client=client)
@@ -2601,6 +2655,38 @@ def replace_conversation_sourced_memories(
             )
             if item.status != MemoryItemStatus.tombstoned and _item_sourced_from_conversation(item, conversation_id)
         ]
+        skipped_ids: set[str] = set()
+        if extracted_items:
+            # New extraction never outranks the user. A deliberate retraction (no items) removes every row.
+            kept_items = _user_kept_source_items(expected_source_items)
+            skipped_ids = _skipped_candidate_ids(
+                uid,
+                conversation_id,
+                extracted_items,
+                source_items=expected_source_items,
+                kept_items=kept_items,
+                db_client=client,
+            )
+            kept_ids = {item.memory_id for item in kept_items}
+            expected_source_items = [item for item in expected_source_items if item.memory_id not in kept_ids]
+            items = [
+                item
+                for item in extracted_items
+                if _replacement_memory_id(uid, conversation_id, item) not in skipped_ids
+            ]
+            if not items:
+                # Same outcome as an extraction that found nothing: existing rows stay.
+                return {
+                    "retracted_memory_ids": [],
+                    "committed_memory_ids": [],
+                    "reactivated_memory_ids": [],
+                    "vector_delete_ids": [],
+                    "tombstoned_evidence_ids": [],
+                    "source_generation": observed_control.source_generation,
+                    "skipped_memory_ids": sorted(skipped_ids),
+                }
+        replacement_digest = _conversation_replacement_digest(uid, conversation_id, items)
+        replacement_id = f"replace_{replacement_digest[:32]}"
         terminal_source_ids = [
             item.memory_id
             for item in expected_source_items
@@ -2802,6 +2888,7 @@ def replace_conversation_sourced_memories(
         "vector_delete_ids": result.retracted_memory_ids,
         "tombstoned_evidence_ids": result.tombstoned_evidence_ids,
         "source_generation": result.control_state.source_generation,
+        "skipped_memory_ids": sorted(skipped_ids),
     }
 
 
@@ -3178,6 +3265,7 @@ def refine_canonical_memory(
                 "user_review": True,
                 "processing_history": processing_history[-10:],
                 "review_correction": copy.deepcopy(arg_changes),
+                "person_edited": replacement_content != (item.content or "") or person_wrote(item),
             }
         )
         return (
@@ -3417,6 +3505,7 @@ def resolve_canonical_memory_review(
                 "review_resolution_id": review_id,
                 "review_decision": decision,
                 "review_correction": correction_audit if decision == "correct" else None,
+                "person_edited": replacement_content != (current.content or "").strip() or person_wrote(current),
             }
         )
         logical: Payload = {
@@ -3933,6 +4022,50 @@ def _already_retracted_result(
     }
 
 
+def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, claim_destructive_gate: bool) -> None:
+    """Detach what the person wrote or edited, so the retraction below cannot reach it."""
+    if claim_destructive_gate:
+        assert_destructive_gate_still_ours(uid, "explicit_memory_deletion", firestore_client=db_client)
+    cohort = [
+        item
+        for item in fetch_authoritative_product_memory_items_for_source(uid, conversation_id, db_client=db_client)
+        if item.status != MemoryItemStatus.tombstoned and _item_sourced_from_conversation(item, conversation_id)
+    ]
+    kept = [item for item in cohort if person_wrote(item)]
+    if not kept:
+        return
+    gate_token = (
+        current_destructive_operation_token(uid, kind="explicit_memory_deletion") if claim_destructive_gate else None
+    )
+    remaining = {item.memory_id: item for item in cohort}
+    try:
+        require_detach_admitted(uid, kept, db_client=db_client)
+        # Before the detach commits: these records hold the text the person replaced, and the
+        # detach writes the search update that must survive.
+        purge_stale_review_conflicts_for_memories(
+            uid,
+            [item.memory_id for item in kept],
+            revalidate_gate=claim_destructive_gate,
+            reason="person_memory_kept",
+            db_client=db_client,
+            include_legacy_commits=True,
+        )
+        for item in kept:
+            remaining.pop(item.memory_id)
+            detach_person_memory(
+                uid,
+                item.memory_id,
+                conversation_id,
+                still_cited={evidence.evidence_id for other in remaining.values() for evidence in other.evidence},
+                gate_token=gate_token,
+                db_client=db_client,
+            )
+    except WriterAdmissionError as exc:
+        raise ConversationReplacementConflictError("memory writer is changing during deletion") from exc
+    except DestructiveOperationInProgress as exc:
+        raise account_gate_busy_http_exception() from exc
+
+
 def _retract_conversation_sourced_memories_under_gate(
     uid: str,
     conversation_id: str,
@@ -3955,6 +4088,7 @@ def _retract_conversation_sourced_memories_under_gate(
     closed with the conversation and its memories intact.
     """
     client = db_client if db_client is not None else default_db_client
+    _keep_person_memories(uid, conversation_id, db_client=client, claim_destructive_gate=claim_destructive_gate)
     last_conflict: Optional[ConversationReplacementConflictError] = None
     for attempt in range(_RETRACT_CONFLICT_ATTEMPTS):
         if claim_destructive_gate:

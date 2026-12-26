@@ -65,6 +65,7 @@ from database.redis_db import (
     set_user_preferred_app,
     clear_user_preferred_app,
     set_user_data_protection_level,
+    delete_generic_cache,
     get_generic_cache,
     set_generic_cache,
     get_daily_summary_uid,
@@ -84,6 +85,7 @@ from utils import auto_monthly
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
+from utils.other.account_gate_http import account_gate_busy_http_exception
 from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 from config import shopify_prepaid_grant as shopify_grant_config
@@ -486,6 +488,8 @@ async def run_conversation_batch_purge(
         )
         return JSONResponse(status_code=500, content={'status': 'retry'})
     logger.info('conversation_batch_purge handler: job=%s generation=%d outcome=%s', job_id, generation, outcome)
+    if kind == 'erasure' and outcome == 'expired_transaction':
+        raise account_gate_busy_http_exception()
     return JSONResponse(status_code=200, content={'status': 'done', 'outcome': outcome})
 
 
@@ -831,6 +835,10 @@ def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_u
 def delete_person_speech_sample_endpoint(
     person_id: str,
     sample_index: int,
+    sample_id: Optional[str] = Query(
+        None,
+        description='File name of the sample in its signed URL. Refused with 409 when another sample holds the index.',
+    ),
     uid: str = Depends(auth.get_current_user_uid),
 ):
     """Delete a specific speech sample for a person by index."""
@@ -846,6 +854,8 @@ def delete_person_speech_sample_endpoint(
 
     # Extract filename from path for GCS deletion
     filename = path_to_delete.split('/')[-1]
+    if sample_id is not None and sample_id != filename:
+        raise HTTPException(status_code=409, detail="Sample list changed")
 
     # Delete from GCS
     delete_user_person_speech_sample(uid, person_id, filename)
@@ -2045,7 +2055,7 @@ def test_daily_summary(
 
     # Get conversations for the date, excluding locked conversations
     conversations_data = conversations_db.get_conversations(
-        uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+        uid, limit=recap_window.MAX_ROWS, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
     if conversations_data:
         conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
@@ -2239,7 +2249,6 @@ def create_user_daily_summary(
     screen. A record already stored for that date is returned without spending
     LLM tokens.
     """
-    enforce_chat_quota(uid, platform=x_app_platform)
     try:
         target_date = datetime.strptime(request.date, '%Y-%m-%d').date()
     except ValueError:
@@ -2268,6 +2277,7 @@ def create_user_daily_summary(
         except DailySummaryUnavailable:
             raise HTTPException(status_code=503, detail='Stored daily recap data is temporarily unavailable') from None
 
+    enforce_chat_quota(uid, platform=x_app_platform)
     require_generated_compute(uid, 'daily_summary')
     cooldown_key = f'daily_summary_create:{uid}:{date_str}'
     if get_generic_cache(cooldown_key):
@@ -2439,13 +2449,19 @@ def regenerate_daily_summary(
     conversations_data = recap_window.recorded_rows(uid, summary)
     if conversations_data is None:
         conversations_data = conversations_db.get_conversations(
-            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at', complete=True
+            uid,
+            limit=recap_window.MAX_ROWS,
+            start_date=start_date_utc,
+            end_date=end_date_utc,
+            date_field='started_at',
+            complete=True,
         )
     else:
         start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
     if conversations_data:
         conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
     if not conversations_data:
+        delete_generic_cache(cooldown_key)  # nothing was generated, so a retry need not wait
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
 
     conversations = deserialize_conversations(conversations_data)

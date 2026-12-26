@@ -188,7 +188,7 @@ def test_atomic_projection_and_claim(strict, monkeypatch, mode, wipe_status):
 
     store.commit_projection('synthetic', token, {'r': source}, {}, [row], [], firestore_client=strict)
     if mode == 'default':
-        assert batch_get.call_count == 3  # inputs, tombstone, and new target
+        assert batch_get.call_count == 4  # inputs, tombstone, new target, and its recordings' tombstones
         assert all(call.kwargs['transaction'] is strict.transactions[-1] for call in batch_get.call_args_list)
     else:
         batch_get.assert_not_called()

@@ -2519,7 +2519,8 @@ def _get_signed_url(blob: Any, minutes: int) -> str:
     cache_key = (
         f'{bucket_name}/{blob.name}' if bucket_name and bucket_name == os.getenv('BUCKET_AUDIO_DERIVED') else blob.name
     )
-    if cached := get_cached_signed_url(cache_key):
+    # A link with little life left would stop in the middle of playback, so sign a new one.
+    if (cached := get_cached_signed_url(cache_key)) and get_cached_signed_url_ttl(cache_key) >= minutes * 60 // 4:
         return cached
 
     signer = iam_signing_kwargs(getattr(blob, "client", None))

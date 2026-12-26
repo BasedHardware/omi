@@ -310,7 +310,10 @@ async def web_listen_handler(
         await websocket.close(code=1008, reason='Invalid token')
         return
     except WebSocketException as error:
-        await websocket.send_json({'type': 'auth_response', 'success': False})
+        # Clients read a failed auth_response as a final sign-in refusal and drop held audio.
+        # A retryable outage (1013) is only closed, so they reconnect and send it.
+        if error.code != 1013:
+            await websocket.send_json({'type': 'auth_response', 'success': False})
         await websocket.close(code=error.code, reason=error.reason)
         return
     except Exception as error:

@@ -343,6 +343,20 @@ def test_n_reprocesses_with_llm_casing_and_punctuation_noise_still_deliver_once(
     assert sorted(world.ids().values()) == first_ids
 
 
+@pytest.mark.parametrize('app', ['todoist', 'google_tasks', 'asana', 'clickup'])
+def test_a_reprocess_keeps_the_link_to_the_task_in_the_app(world, app):
+    """The export marker alone keeps the task from being sent again, so a lost link would never come back."""
+    world.default_app = app
+    world.process('conv-1', [_item(BUDGET)])
+    [task_id] = world.store.tasks()
+    # What a newer server keeps with the link, this one has to leave as it is.
+    world.store.docs[f'users/{UID}/action_items/{task_id}']['external_seen'] = {'title': BUDGET, 'done': False}
+    world.process('conv-1', [_item(BUDGET), _item(NOTES)])
+    row = world.store.tasks()[task_id]
+    assert (row['exported'], row['export_platform'], row['external_task_id']) == (True, app, 'ext-1')
+    assert row['external_seen'] == {'title': BUDGET, 'done': False}
+
+
 def test_already_exported_tasks_are_left_out_of_delivery_on_reprocess(world, monkeypatch):
     """The per-id guard would skip them too, but only after one read and one provider lookup each."""
     world.process('conv-1', [_item(BUDGET), _item(VENUE)])

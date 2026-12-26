@@ -84,6 +84,8 @@ def _make_client():
     vad.VADProcessingError = type('VADProcessingError', (Exception,), {})
     vad.linear16_pcm_is_silent = MagicMock(return_value=False)
     vad.vad_is_empty_strict = MagicMock(return_value=False)
+    vad.linear16_speech_seconds = MagicMock(return_value=1.0)
+    vad.strict_speech_seconds = MagicMock(return_value=1.0)
 
     pre_recorded = _install('utils.stt.pre_recorded')
     pre_recorded.get_deepgram_model_for_language = MagicMock(return_value=('en', 'nova-2'))

@@ -549,6 +549,8 @@ env:
         name: prod-omi-backend-secrets
         key: PUSHER_SHARED_SECRET
         optional: true
+  - name: PUSHER_SHARED_SECRET_REQUIRED
+    value: "true"
   - name: GOOGLE_MAPS_API_KEY
     valueFrom:
       secretKeyRef:
