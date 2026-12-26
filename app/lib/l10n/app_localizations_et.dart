@@ -38,7 +38,8 @@ class AppLocalizationsEt extends AppLocalizations {
       'Pilvekoopiad kustutatakse sinu kontolt ja kõigist sünkroonitud seadmetest. Kui tagasivõtmise aeg lõpeb, on kustutamine lõplik.';
 
   @override
-  String get deleteConversationMessage => 'See kustutab ka seotud mälestused, ülesanded ja helifailid.';
+  String get deleteConversationMessage =>
+      'Seotud mälestused kustutatakse samuti, välja arvatud need, mille kirjutasid või mida muutsid.';
 
   @override
   String get confirm => 'Kinnita';
@@ -10023,7 +10024,8 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'See kustutab ka nende mälestused, ülesanded ja helifailid.';
+  String get deleteConversationsMessage =>
+      'Seotud mälestused kustutatakse samuti, välja arvatud need, mille kirjutasid või mida muutsid.';
 
   @override
   String conversationsDeletedCount(int count) {

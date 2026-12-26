@@ -38,7 +38,8 @@ class AppLocalizationsRu extends AppLocalizations {
       'Облачные копии удаляются из вашего аккаунта и со всех синхронизированных устройств. Когда истечёт время на отмену, восстановить их будет нельзя.';
 
   @override
-  String get deleteConversationMessage => 'Это также удалит связанные воспоминания, задачи и аудиофайлы.';
+  String get deleteConversationMessage =>
+      'Связанные воспоминания тоже удалятся, кроме тех, что вы написали или отредактировали.';
 
   @override
   String get confirm => 'Подтвердить';
@@ -10067,7 +10068,8 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Также будут удалены их воспоминания, задачи и аудиофайлы.';
+  String get deleteConversationsMessage =>
+      'Связанные воспоминания тоже удалятся, кроме тех, что вы написали или отредактировали.';
 
   @override
   String conversationsDeletedCount(int count) {

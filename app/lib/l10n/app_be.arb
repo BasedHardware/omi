@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "Воблачныя копіі выдаляюцца з вашага ўліковага запісу і ўсіх сінхранізаваных прылад. Пасля заканчэння часу на адмену выдаленне незваротнае.",
-    "deleteConversationMessage": "Гэта таксама выдаліць звязаныя ўспаміны, задачы і аўдыёфайлы.",
+    "deleteConversationMessage": "Звязаныя ўспаміны таксама выдаляюцца, акрамя тых, якія вы напісалі ці змянілі.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "Вашы незахаваныя змены будуць страчаны.",
     "pause": "Паўза",
     "deleteConversationsTitle": "{count, plural, =1{Выдаліць 1 размову?} other{Выдаліць размовы ({count})?}}",
-    "deleteConversationsMessage": "Гэта таксама выдаліць іх успаміны, задачы і аўдыёфайлы.",
+    "deleteConversationsMessage": "Звязаныя ўспаміны таксама выдаляюцца, акрамя тых, якія вы напісалі ці змянілі.",
     "conversationsDeletedCount": "{count, plural, =1{1 размова выдалена} other{Выдалена размоў: {count}}}",
     "conversationsMovedCount": "{count, plural, =1{Перамешчана 1 размова} other{Перамешчана размоў: {count}}}",
     "failedToMoveConversations": "Не ўдалося перамясціць размовы",

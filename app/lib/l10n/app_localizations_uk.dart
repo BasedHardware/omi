@@ -38,7 +38,8 @@ class AppLocalizationsUk extends AppLocalizations {
       'Хмарні копії буде видалено з вашого облікового запису й усіх синхронізованих пристроїв. Після завершення часу на скасування відновити їх буде неможливо.';
 
   @override
-  String get deleteConversationMessage => 'Це також видалить пов\'язані спогади, завдання та аудіофайли.';
+  String get deleteConversationMessage =>
+      'Пов’язані спогади також буде видалено, крім тих, які ви написали або відредагували.';
 
   @override
   String get confirm => 'Підтвердити';
@@ -10051,7 +10052,8 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Також буде видалено їхні спогади, завдання та аудіофайли.';
+  String get deleteConversationsMessage =>
+      'Пов’язані спогади також буде видалено, крім тих, які ви написали або відредагували.';
 
   @override
   String conversationsDeletedCount(int count) {

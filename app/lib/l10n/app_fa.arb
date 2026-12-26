@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "نسخه‌های ابری از حساب شما و همه دستگاه‌های همگام‌سازی‌شده حذف می‌شوند. پس از پایان مهلت بازگشت، حذف دائمی است.",
-    "deleteConversationMessage": "این عمل باعث حذف یادداشت‌های، وظایف و فایل‌های صوتی مرتبط نیز می‌شود.",
+    "deleteConversationMessage": "یادداشت‌های مرتبط هم حذف می‌شوند، به‌جز آن‌هایی که نوشته یا ویرایش کرده‌اید.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "تغییرات ذخیره‌نشده شما از بین خواهد رفت.",
     "pause": "توقف",
     "deleteConversationsTitle": "{count, plural, =1{۱ گفتگو حذف شود؟} other{{count} گفتگو حذف شود؟}}",
-    "deleteConversationsMessage": "این کار یادها، وظایف و فایل‌های صوتی آن‌ها را هم حذف می‌کند.",
+    "deleteConversationsMessage": "یادداشت‌های مرتبط هم حذف می‌شوند، به‌جز آن‌هایی که نوشته یا ویرایش کرده‌اید.",
     "conversationsDeletedCount": "{count, plural, =1{۱ گفتگو حذف شد} other{{count} گفتگو حذف شد}}",
     "conversationsMovedCount": "{count, plural, =1{۱ گفتگو منتقل شد} other{{count} گفتگو منتقل شد}}",
     "failedToMoveConversations": "انتقال گفتگوها ممکن نشد",

@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "Kopije v oblaku se izbrišejo iz vašega računa in vseh sinhroniziranih naprav. Po izteku časa za razveljavitev je izbris dokončen.",
-    "deleteConversationMessage": "To bo tudi izbrisalo povezane spomine, naloge in zvočne datoteke.",
+    "deleteConversationMessage": "Izbrišejo se tudi povezani spomini, razen tistih, ki ste jih napisali ali uredili.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "Neshranjene spremembe bodo izgubljene.",
     "pause": "Premor",
     "deleteConversationsTitle": "{count, plural, =1{Izbrišem 1 pogovor?} other{Izbrišem pogovore ({count})?}}",
-    "deleteConversationsMessage": "S tem se izbrišejo tudi njihovi spomini, naloge in zvočne datoteke.",
+    "deleteConversationsMessage": "Izbrišejo se tudi povezani spomini, razen tistih, ki ste jih napisali ali uredili.",
     "conversationsDeletedCount": "{count, plural, =1{1 pogovor izbrisan} other{Izbrisani pogovori: {count}}}",
     "conversationsMovedCount": "{count, plural, =1{1 pogovor premaknjen} other{Premaknjeni pogovori: {count}}}",
     "failedToMoveConversations": "Pogovorov ni bilo mogoče premakniti",

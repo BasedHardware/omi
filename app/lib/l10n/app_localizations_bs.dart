@@ -38,7 +38,7 @@ class AppLocalizationsBs extends AppLocalizations {
       'Kopije u oblaku brišu se s vašeg računa i svih sinhronizovanih uređaja. Brisanje je trajno nakon isteka vremena za poništavanje.';
 
   @override
-  String get deleteConversationMessage => 'Ovo će takođe izbrisati povezane uspomene, zadatke i audio fajlove.';
+  String get deleteConversationMessage => 'Brišu se i povezane uspomene, osim onih koje ste napisali ili uredili.';
 
   @override
   String get confirm => 'Potvrdi';
@@ -10054,7 +10054,7 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Ovo će izbrisati i njihove uspomene, zadatke i audio fajlove.';
+  String get deleteConversationsMessage => 'Brišu se i povezane uspomene, osim onih koje ste napisali ili uredili.';
 
   @override
   String conversationsDeletedCount(int count) {

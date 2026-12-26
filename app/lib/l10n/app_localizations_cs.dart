@@ -38,7 +38,8 @@ class AppLocalizationsCs extends AppLocalizations {
       'Cloudové kopie se smažou z vašeho účtu a všech synchronizovaných zařízení. Jakmile vyprší čas na vrácení akce, smazání je trvalé.';
 
   @override
-  String get deleteConversationMessage => 'Tím se také smažou související vzpomínky, úkoly a zvukové soubory.';
+  String get deleteConversationMessage =>
+      'Smažou se i související vzpomínky kromě těch, které jste napsali nebo upravili.';
 
   @override
   String get confirm => 'Potvrdit';
@@ -10033,7 +10034,8 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Smažou se také jejich vzpomínky, úkoly a zvukové soubory.';
+  String get deleteConversationsMessage =>
+      'Smažou se i související vzpomínky kromě těch, které jste napsali nebo upravili.';
 
   @override
   String conversationsDeletedCount(int count) {

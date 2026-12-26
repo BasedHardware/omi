@@ -38,7 +38,8 @@ class AppLocalizationsSk extends AppLocalizations {
       'Cloudové kópie sa odstránia z vášho účtu a všetkých synchronizovaných zariadení. Po uplynutí času na vrátenie akcie je odstránenie trvalé.';
 
   @override
-  String get deleteConversationMessage => 'Tým sa tiež vymažú súvisiace spomienky, úlohy a zvukové súbory.';
+  String get deleteConversationMessage =>
+      'Vymažú sa aj súvisiace spomienky okrem tých, ktoré ste napísali alebo upravili.';
 
   @override
   String get confirm => 'Potvrdiť';
@@ -10022,7 +10023,8 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Vymažú sa aj ich spomienky, úlohy a zvukové súbory.';
+  String get deleteConversationsMessage =>
+      'Vymažú sa aj súvisiace spomienky okrem tých, ktoré ste napísali alebo upravili.';
 
   @override
   String conversationsDeletedCount(int count) {

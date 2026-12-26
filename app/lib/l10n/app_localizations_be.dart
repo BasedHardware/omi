@@ -38,7 +38,8 @@ class AppLocalizationsBe extends AppLocalizations {
       'Воблачныя копіі выдаляюцца з вашага ўліковага запісу і ўсіх сінхранізаваных прылад. Пасля заканчэння часу на адмену выдаленне незваротнае.';
 
   @override
-  String get deleteConversationMessage => 'Гэта таксама выдаліць звязаныя ўспаміны, задачы і аўдыёфайлы.';
+  String get deleteConversationMessage =>
+      'Звязаныя ўспаміны таксама выдаляюцца, акрамя тых, якія вы напісалі ці змянілі.';
 
   @override
   String get confirm => 'Пацвердзіць';
@@ -10060,7 +10061,8 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Гэта таксама выдаліць іх успаміны, задачы і аўдыёфайлы.';
+  String get deleteConversationsMessage =>
+      'Звязаныя ўспаміны таксама выдаляюцца, акрамя тых, якія вы напісалі ці змянілі.';
 
   @override
   String conversationsDeletedCount(int count) {

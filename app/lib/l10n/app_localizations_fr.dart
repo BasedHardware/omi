@@ -38,7 +38,8 @@ class AppLocalizationsFr extends AppLocalizations {
       'Les copies dans le cloud sont supprimées de votre compte et de tous les appareils synchronisés. La suppression est définitive une fois le délai d’annulation écoulé.';
 
   @override
-  String get deleteConversationMessage => 'Cela supprimera également les souvenirs, tâches et fichiers audio associés.';
+  String get deleteConversationMessage =>
+      'Les souvenirs associés sont aussi supprimés, sauf ceux que vous avez écrits ou modifiés.';
 
   @override
   String get confirm => 'Confirmer';
@@ -10120,7 +10121,8 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Cela supprime aussi leurs souvenirs, tâches et fichiers audio.';
+  String get deleteConversationsMessage =>
+      'Les souvenirs associés sont aussi supprimés, sauf ceux que vous avez écrits ou modifiés.';
 
   @override
   String conversationsDeletedCount(int count) {

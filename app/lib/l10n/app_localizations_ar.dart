@@ -38,7 +38,7 @@ class AppLocalizationsAr extends AppLocalizations {
       'تُحذف النسخ السحابية من حسابك وجميع أجهزتك المتزامنة. يصبح الحذف نهائيًا عند انتهاء مهلة التراجع.';
 
   @override
-  String get deleteConversationMessage => 'سيؤدي هذا أيضًا إلى حذف الذكريات والمهام وملفات الصوت المرتبطة.';
+  String get deleteConversationMessage => 'تُحذف أيضًا الذكريات المرتبطة، باستثناء ما كتبته أو عدّلته.';
 
   @override
   String get confirm => 'تأكيد';
@@ -9967,7 +9967,7 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'سيؤدي هذا أيضًا إلى حذف الذكريات والمهام وملفات الصوت الخاصة بها.';
+  String get deleteConversationsMessage => 'تُحذف أيضًا الذكريات المرتبطة، باستثناء ما كتبته أو عدّلته.';
 
   @override
   String conversationsDeletedCount(int count) {

@@ -38,7 +38,8 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಕ್ಲೌಡ್ ಪ್ರತಿಗಳನ್ನು ನಿಮ್ಮ ಖಾತೆ ಮತ್ತು ಸಿಂಕ್ ಮಾಡಿದ ಎಲ್ಲಾ ಸಾಧನಗಳಿಂದ ಅಳಿಸಲಾಗುತ್ತದೆ. ರದ್ದುಮಾಡುವ ಅವಧಿ ಮುಗಿದ ನಂತರ ಅವುಗಳನ್ನು ಮರಳಿ ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ.';
 
   @override
-  String get deleteConversationMessage => 'ಇದು ಸಂಬಂಧಿತ ಸ್ಮೃತಿಗಳು, ಕಾರ್ಯಗಳು ಮತ್ತು ಆಡಿಯೋ ಫೈಲ್‌ಗಳನ್ನೂ ಅಳಿಸುತ್ತದೆ.';
+  String get deleteConversationMessage =>
+      'ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳನ್ನು ಹೊರತುಪಡಿಸಿ, ಸಂಬಂಧಿತ ಸ್ಮೃತಿಗಳೂ ಅಳಿಸಲ್ಪಡುತ್ತವೆ.';
 
   @override
   String get confirm => 'ಖಚಿತಪಡಿಸಿ';
@@ -10060,7 +10061,8 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'ಇದು ಅವುಗಳ ಸ್ಮೃತಿಗಳು, ಕಾರ್ಯಗಳು ಮತ್ತು ಆಡಿಯೋ ಫೈಲ್‌ಗಳನ್ನೂ ಅಳಿಸುತ್ತದೆ.';
+  String get deleteConversationsMessage =>
+      'ನೀವು ಬರೆದ ಅಥವಾ ಸಂಪಾದಿಸಿದ ಸ್ಮೃತಿಗಳನ್ನು ಹೊರತುಪಡಿಸಿ, ಸಂಬಂಧಿತ ಸ್ಮೃತಿಗಳೂ ಅಳಿಸಲ್ಪಡುತ್ತವೆ.';
 
   @override
   String conversationsDeletedCount(int count) {

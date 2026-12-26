@@ -38,7 +38,8 @@ class AppLocalizationsBg extends AppLocalizations {
       'Облачните копия се изтриват от акаунта ви и всички синхронизирани устройства. След като изтече времето за отмяна, изтриването е окончателно.';
 
   @override
-  String get deleteConversationMessage => 'Това ще изтрие и свързаните спомени, задачи и аудио файлове.';
+  String get deleteConversationMessage =>
+      'Изтриват се и свързаните спомени, освен тези, които сте написали или редактирали.';
 
   @override
   String get confirm => 'Потвърди';
@@ -10067,7 +10068,8 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Това ще изтрие и техните спомени, задачи и аудио файлове.';
+  String get deleteConversationsMessage =>
+      'Изтриват се и свързаните спомени, освен тези, които сте написали или редактирали.';
 
   @override
   String conversationsDeletedCount(int count) {

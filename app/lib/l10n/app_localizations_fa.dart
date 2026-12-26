@@ -38,7 +38,8 @@ class AppLocalizationsFa extends AppLocalizations {
       'نسخه‌های ابری از حساب شما و همه دستگاه‌های همگام‌سازی‌شده حذف می‌شوند. پس از پایان مهلت بازگشت، حذف دائمی است.';
 
   @override
-  String get deleteConversationMessage => 'این عمل باعث حذف یادداشت‌های، وظایف و فایل‌های صوتی مرتبط نیز می‌شود.';
+  String get deleteConversationMessage =>
+      'یادداشت‌های مرتبط هم حذف می‌شوند، به‌جز آن‌هایی که نوشته یا ویرایش کرده‌اید.';
 
   @override
   String get confirm => 'تایید';
@@ -10027,7 +10028,8 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'این کار یادها، وظایف و فایل‌های صوتی آن‌ها را هم حذف می‌کند.';
+  String get deleteConversationsMessage =>
+      'یادداشت‌های مرتبط هم حذف می‌شوند، به‌جز آن‌هایی که نوشته یا ویرایش کرده‌اید.';
 
   @override
   String conversationsDeletedCount(int count) {

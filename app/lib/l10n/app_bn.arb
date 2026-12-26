@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "আপনার অ্যাকাউন্ট ও সিঙ্ক করা সব ডিভাইস থেকে ক্লাউড কপি মুছে যাবে। পূর্বাবস্থায় ফেরার সময় শেষ হলে আর ফিরিয়ে আনা যাবে না।",
-    "deleteConversationMessage": "এটি সম্পর্কিত স্মৃতি, কাজ এবং অডিও ফাইলগুলিও মুছে ফেলবে।",
+    "deleteConversationMessage": "আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো ছাড়া সংশ্লিষ্ট স্মৃতিগুলোও মুছে যাবে।",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "আপনার অসংরক্ষিত পরিবর্তনগুলি হারিয়ে যাবে।",
     "pause": "বিরতি",
     "deleteConversationsTitle": "{count, plural, =1{১টি কথোপকথন মুছবেন?} other{{count}টি কথোপকথন মুছবেন?}}",
-    "deleteConversationsMessage": "এটি সেগুলোর স্মৃতি, কাজ এবং অডিও ফাইলও মুছে ফেলবে।",
+    "deleteConversationsMessage": "আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো ছাড়া সংশ্লিষ্ট স্মৃতিগুলোও মুছে যাবে।",
     "conversationsDeletedCount": "{count, plural, =1{১টি কথোপকথন মুছে ফেলা হয়েছে} other{{count}টি কথোপকথন মুছে ফেলা হয়েছে}}",
     "conversationsMovedCount": "{count, plural, =1{১টি কথোপকথন সরানো হয়েছে} other{{count}টি কথোপকথন সরানো হয়েছে}}",
     "failedToMoveConversations": "কথোপকথনগুলো সরানো যায়নি",

@@ -38,7 +38,8 @@ class AppLocalizationsMr extends AppLocalizations {
       'क्लाउडमधील प्रती तुमच्या खात्यातून आणि सिंक केलेल्या सर्व डिव्हाइसवरून हटवल्या जातील. पूर्ववत करण्याची वेळ संपल्यावर त्या कायमच्या हटवल्या जातील.';
 
   @override
-  String get deleteConversationMessage => 'यामुळे संबंधित स्मृती, कार्य आणि ऑडिओ फाइल देखील हटवल्या जातील.';
+  String get deleteConversationMessage =>
+      'तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती वगळता संबंधित स्मृतीही हटवल्या जातील.';
 
   @override
   String get confirm => 'पुष्टी करा';
@@ -10038,7 +10039,8 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'यामुळे त्यांच्या स्मृती, कार्ये आणि ऑडिओ फाइल्सही हटवल्या जातील.';
+  String get deleteConversationsMessage =>
+      'तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती वगळता संबंधित स्मृतीही हटवल्या जातील.';
 
   @override
   String conversationsDeletedCount(int count) {

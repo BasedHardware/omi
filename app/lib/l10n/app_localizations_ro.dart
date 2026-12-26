@@ -38,7 +38,8 @@ class AppLocalizationsRo extends AppLocalizations {
       'Copiile din cloud se șterg din contul tău și de pe toate dispozitivele sincronizate. Ștergerea este definitivă după expirarea perioadei de anulare.';
 
   @override
-  String get deleteConversationMessage => 'Aceasta va șterge și amintirile, sarcinile și fișierele audio asociate.';
+  String get deleteConversationMessage =>
+      'Se șterg și amintirile asociate, cu excepția celor pe care le-ai scris sau editat.';
 
   @override
   String get confirm => 'Confirmă';
@@ -10080,7 +10081,8 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Se vor șterge și amintirile, sarcinile și fișierele audio ale acestora.';
+  String get deleteConversationsMessage =>
+      'Se șterg și amintirile asociate, cu excepția celor pe care le-ai scris sau editat.';
 
   @override
   String conversationsDeletedCount(int count) {

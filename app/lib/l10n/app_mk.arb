@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "Копиите во облакот се бришат од вашата сметка и од сите синхронизирани уреди. По истекот на времето за враќање, бришењето е трајно.",
-    "deleteConversationMessage": "Ова ќе избрише и поврзаните спомени, задачи и аудио датотеки.",
+    "deleteConversationMessage": "Се бришат и поврзаните спомени, освен оние што ги напишавте или уредивте.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "Вашите незачувани промени ќе бидат изгубени.",
     "pause": "Пауза",
     "deleteConversationsTitle": "{count, plural, =1{Да се избрише 1 разговор?} other{Да се избришат {count} разговори?}}",
-    "deleteConversationsMessage": "Ова ќе ги избрише и нивните спомени, задачи и аудио датотеки.",
+    "deleteConversationsMessage": "Се бришат и поврзаните спомени, освен оние што ги напишавте или уредивте.",
     "conversationsDeletedCount": "{count, plural, =1{Избришан е 1 разговор} other{Избришани се {count} разговори}}",
     "conversationsMovedCount": "{count, plural, =1{Преместен е 1 разговор} other{Преместени се {count} разговори}}",
     "failedToMoveConversations": "Разговорите не можеа да се преместат",

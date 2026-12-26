@@ -38,7 +38,8 @@ class AppLocalizationsHi extends AppLocalizations {
       'क्लाउड में रखी कॉपियाँ आपके खाते और सिंक किए गए सभी डिवाइस से हट जाएँगी। पूर्ववत करने का समय खत्म होने के बाद इन्हें वापस नहीं लाया जा सकेगा।';
 
   @override
-  String get deleteConversationMessage => 'इससे संबंधित यादें, कार्य और ऑडियो फ़ाइलें भी हटा दी जाएंगी।';
+  String get deleteConversationMessage =>
+      'आपने जो यादें लिखी या बदली हैं, उन्हें छोड़कर इस बातचीत से जुड़ी यादें भी हट जाएँगी।';
 
   @override
   String get confirm => 'पुष्टि करें';
@@ -10010,7 +10011,8 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'इससे उनकी यादें, कार्य और ऑडियो फ़ाइलें भी हट जाएंगी।';
+  String get deleteConversationsMessage =>
+      'आपने जो यादें लिखी या बदली हैं, उन्हें छोड़कर इन बातचीतों से जुड़ी यादें भी हट जाएँगी।';
 
   @override
   String conversationsDeletedCount(int count) {

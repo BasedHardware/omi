@@ -38,7 +38,7 @@ class AppLocalizationsTh extends AppLocalizations {
       'สำเนาบนคลาวด์จะถูกลบออกจากบัญชีและอุปกรณ์ทุกเครื่องที่ซิงค์ไว้ เมื่อหมดเวลาเลิกทำแล้วจะเป็นการลบถาวร';
 
   @override
-  String get deleteConversationMessage => 'การดำเนินการนี้จะลบความทรงจำ งาน และไฟล์เสียงที่เกี่ยวข้องด้วย';
+  String get deleteConversationMessage => 'ความทรงจำที่เกี่ยวข้องจะถูกลบด้วย ยกเว้นรายการที่คุณเขียนหรือแก้ไข';
 
   @override
   String get confirm => 'ยืนยัน';
@@ -9975,7 +9975,7 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'การดำเนินการนี้จะลบความทรงจำ งาน และไฟล์เสียงของรายการเหล่านั้นด้วย';
+  String get deleteConversationsMessage => 'ความทรงจำที่เกี่ยวข้องจะถูกลบด้วย ยกเว้นรายการที่คุณเขียนหรือแก้ไข';
 
   @override
   String conversationsDeletedCount(int count) {

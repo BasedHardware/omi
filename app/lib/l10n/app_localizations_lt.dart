@@ -38,7 +38,8 @@ class AppLocalizationsLt extends AppLocalizations {
       'Debesijos kopijos ištrinamos iš jūsų paskyros ir visų sinchronizuotų įrenginių. Pasibaigus atšaukimo laikui, jų atkurti nebegalėsite.';
 
   @override
-  String get deleteConversationMessage => 'Tai taip pat ištrins susijusius prisiminimus, užduotis ir garso failus.';
+  String get deleteConversationMessage =>
+      'Susiję prisiminimai taip pat bus ištrinti, išskyrus tuos, kuriuos parašėte ar redagavote.';
 
   @override
   String get confirm => 'Patvirtinti';
@@ -10048,7 +10049,8 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Taip pat bus ištrinti jų prisiminimai, užduotys ir garso failai.';
+  String get deleteConversationsMessage =>
+      'Susiję prisiminimai taip pat bus ištrinti, išskyrus tuos, kuriuos parašėte ar redagavote.';
 
   @override
   String conversationsDeletedCount(int count) {

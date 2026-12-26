@@ -38,7 +38,8 @@ class AppLocalizationsFi extends AppLocalizations {
       'Pilvikopiot poistetaan tililtäsi ja kaikilta synkronoiduilta laitteilta. Poisto on pysyvä, kun kumoamisaika päättyy.';
 
   @override
-  String get deleteConversationMessage => 'Tämä poistaa myös liittyvät muistot, tehtävät ja äänitiedostot.';
+  String get deleteConversationMessage =>
+      'Myös keskustelun muistot poistetaan, paitsi itse kirjoittamasi tai muokkaamasi.';
 
   @override
   String get confirm => 'Vahvista';
@@ -10032,7 +10033,8 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Tämä poistaa myös niiden muistot, tehtävät ja äänitiedostot.';
+  String get deleteConversationsMessage =>
+      'Myös keskustelujen muistot poistetaan, paitsi itse kirjoittamasi tai muokkaamasi.';
 
   @override
   String conversationsDeletedCount(int count) {

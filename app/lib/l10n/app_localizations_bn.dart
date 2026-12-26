@@ -38,7 +38,8 @@ class AppLocalizationsBn extends AppLocalizations {
       'আপনার অ্যাকাউন্ট ও সিঙ্ক করা সব ডিভাইস থেকে ক্লাউড কপি মুছে যাবে। পূর্বাবস্থায় ফেরার সময় শেষ হলে আর ফিরিয়ে আনা যাবে না।';
 
   @override
-  String get deleteConversationMessage => 'এটি সম্পর্কিত স্মৃতি, কাজ এবং অডিও ফাইলগুলিও মুছে ফেলবে।';
+  String get deleteConversationMessage =>
+      'আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো ছাড়া সংশ্লিষ্ট স্মৃতিগুলোও মুছে যাবে।';
 
   @override
   String get confirm => 'নিশ্চিত করুন';
@@ -10033,7 +10034,8 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'এটি সেগুলোর স্মৃতি, কাজ এবং অডিও ফাইলও মুছে ফেলবে।';
+  String get deleteConversationsMessage =>
+      'আপনি যেসব স্মৃতি লিখেছেন বা সম্পাদনা করেছেন, সেগুলো ছাড়া সংশ্লিষ্ট স্মৃতিগুলোও মুছে যাবে।';
 
   @override
   String conversationsDeletedCount(int count) {

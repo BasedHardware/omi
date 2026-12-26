@@ -38,7 +38,8 @@ class AppLocalizationsSl extends AppLocalizations {
       'Kopije v oblaku se izbrišejo iz vašega računa in vseh sinhroniziranih naprav. Po izteku časa za razveljavitev je izbris dokončen.';
 
   @override
-  String get deleteConversationMessage => 'To bo tudi izbrisalo povezane spomine, naloge in zvočne datoteke.';
+  String get deleteConversationMessage =>
+      'Izbrišejo se tudi povezani spomini, razen tistih, ki ste jih napisali ali uredili.';
 
   @override
   String get confirm => 'Potrdi';
@@ -10057,7 +10058,8 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'S tem se izbrišejo tudi njihovi spomini, naloge in zvočne datoteke.';
+  String get deleteConversationsMessage =>
+      'Izbrišejo se tudi povezani spomini, razen tistih, ki ste jih napisali ali uredili.';
 
   @override
   String conversationsDeletedCount(int count) {

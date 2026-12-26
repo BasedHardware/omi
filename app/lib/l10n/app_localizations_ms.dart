@@ -38,7 +38,7 @@ class AppLocalizationsMs extends AppLocalizations {
       'Salinan dalam awan dipadamkan daripada akaun anda dan semua peranti yang disegerakkan. Pemadaman menjadi kekal apabila masa untuk membuat asal tamat.';
 
   @override
-  String get deleteConversationMessage => 'Ini juga akan memadam kenangan, tugasan dan fail audio yang berkaitan.';
+  String get deleteConversationMessage => 'Kenangan berkaitan turut dipadam, kecuali yang anda tulis atau sunting.';
 
   @override
   String get confirm => 'Sahkan';
@@ -10050,7 +10050,7 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Ini juga memadam kenangan, tugasan dan fail audionya.';
+  String get deleteConversationsMessage => 'Kenangan berkaitan turut dipadam, kecuali yang anda tulis atau sunting.';
 
   @override
   String conversationsDeletedCount(int count) {

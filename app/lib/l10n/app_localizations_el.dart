@@ -38,7 +38,8 @@ class AppLocalizationsEl extends AppLocalizations {
       'Τα αντίγραφα στο cloud διαγράφονται από τον λογαριασμό σου και όλες τις συγχρονισμένες συσκευές. Η διαγραφή είναι οριστική όταν λήξει ο χρόνος αναίρεσης.';
 
   @override
-  String get deleteConversationMessage => 'Αυτό θα διαγράψει επίσης τις σχετικές αναμνήσεις, εργασίες και αρχεία ήχου.';
+  String get deleteConversationMessage =>
+      'Διαγράφονται και οι σχετικές αναμνήσεις, εκτός από όσες έγραψες ή επεξεργάστηκες.';
 
   @override
   String get confirm => 'Επιβεβαίωση';
@@ -10101,7 +10102,8 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Θα διαγραφούν επίσης οι αναμνήσεις, οι εργασίες και τα αρχεία ήχου τους.';
+  String get deleteConversationsMessage =>
+      'Διαγράφονται και οι σχετικές αναμνήσεις, εκτός από όσες έγραψες ή επεξεργάστηκες.';
 
   @override
   String conversationsDeletedCount(int count) {
