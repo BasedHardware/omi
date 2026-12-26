@@ -153,6 +153,12 @@ def test_alert_metrics_have_startup_children_or_declared_sparse_debt(startup):
     assert all(reason.strip() for reason in DECLARED_SPARSE.values())
 
 
+def test_spoken_task_dates_start_at_zero_for_both_pricing_states(startup):
+    name = 'llm_gateway_spoken_task_dates_attempts_total'
+    counts = {labels['pricing']: value for sample, labels, value in startup[name]['samples'] if sample == name}
+    assert counts == {'priced': 0, 'unpriced': 0}
+
+
 def test_close_initializer_is_wired_for_streaming_and_direct_vendor_users():
     initializer = 'initialize_stt_stream_close_children'
     assert initializer in _module_calls(BACKEND / 'utils/stt/streaming.py')

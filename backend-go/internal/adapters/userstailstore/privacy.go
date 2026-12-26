@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Revoke begins both journal erasures before the recording purge.
@@ -151,7 +152,7 @@ func (s Store) migrateText(ctx context.Context, c apix.Call, r docstore.Ref, key
 	return s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
 		var d doc
 		exists, err := tx.Get(r, &d)
-		if err != nil || !exists {
+		if err != nil || !exists || playback.Quarantined(d) {
 			return err
 		}
 		enhanced := d["data_protection_level"] == "enhanced"
@@ -195,7 +196,7 @@ func (s Store) sealEvidence(uid string, d, patch doc) error {
 }
 
 func inventoryKind(tx *docstore.Tx, r docstore.Ref, kind string, out *[]doc) error {
-	scan := docstore.GroupScan{Collection: collection(kind), Limit: 200, Fields: []string{"data_protection_level", "visibility"}}
+	scan := docstore.GroupScan{Collection: collection(kind), Limit: 200, Fields: append([]string{"data_protection_level", "visibility", "deleted"}, playback.PairingReadFields()...)}
 	for {
 		rows, e := tx.ScanChildren(r, scan)
 		if e != nil {
@@ -203,7 +204,7 @@ func inventoryKind(tx *docstore.Tx, r docstore.Ref, kind string, out *[]doc) err
 		}
 		for _, row := range rows {
 			v := row.Fields["visibility"]
-			if row.Fields["data_protection_level"] == "enhanced" || kind == "conversation" && (v == "shared" || v == "public") {
+			if row.Fields["data_protection_level"] == "enhanced" || playback.Quarantined(row.Fields) || kind == "conversation" && (v == "shared" || v == "public" || row.Fields["deleted"] == true) {
 				continue
 			}
 			*out = append(*out, doc{"type": kind, "id": row.Path[strings.LastIndexByte(row.Path, '/')+1:]})

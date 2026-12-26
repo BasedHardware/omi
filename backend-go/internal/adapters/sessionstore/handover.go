@@ -33,6 +33,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		moved = new(string(raw))
 	}
 	var handles []string
+	var charged string
 	var seconds float64
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
@@ -48,8 +49,8 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s`,
-		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds)
+		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,COALESCE(c.metadata->>'free_period','')`,
+		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -59,6 +60,9 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	if moved != nil {
 		s.observeHandoverTo("modulate")
 		return true, nil
+	}
+	if charged != "" {
+		s.releaseSettled(ctx, a, charged)
 	}
 	s.observeHandoverTo("no_speech")
 	s.observeAudio(AudioEvent{Kind: "completed", Outcome: "silence", Seconds: seconds})

@@ -38,9 +38,6 @@ const (
 	FrameDecodeFailed
 )
 
-// FrameKinds lists every FrameKind.
-func FrameKinds() []FrameKind { return []FrameKind{FrameAudio, FrameTiny, FrameDecodeFailed} }
-
 // KindOf classifies a binary message by its length and the decoder's verdict.
 func KindOf(rawLen int, decodeFailed bool) FrameKind {
 	switch {
@@ -76,13 +73,6 @@ const (
 	// FlushClose means the client closed or the edge is draining.
 	FlushClose
 )
-
-// Flushes lists every Flush.
-func Flushes() []Flush {
-	return []Flush{
-		FlushNone, FlushDuration, FlushGap, FlushAge, FlushSize, FlushBarrier, FlushTiny, FlushDecodeFailed, FlushClose,
-	}
-}
 
 // Frame is what the flush policy needs to know of one binary message.
 type Frame struct {

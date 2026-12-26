@@ -614,7 +614,7 @@ def test_a_failed_pairing_read_stops_the_export_instead_of_dropping_audio(export
 
 
 @pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
-def test_export_does_not_name_a_conversation_whose_erasure_waits(export_env, monkeypatch, path):
+def test_export_names_no_conversation_whose_erasure_waits_and_no_deleted_task(export_env, monkeypatch, path):
     # A card may list a recording it holds no claim on, so the recording is still exported whole.
     start = datetime(2026, 12, 18, tzinfo=timezone.utc)
     row = _doc('source', started_at=start, quarantined=False, recording=True)
@@ -622,6 +622,7 @@ def test_export_does_not_name_a_conversation_whose_erasure_waits(export_env, mon
         capture_time_trust='trusted',
         claims=[dict(conversation_id='survivor', start=start, end=row['finished_at'])],
         send_blocked_spans=[dict(conversation_id='gone', start=start, end=start + timedelta(seconds=15))],
+        action_item_refresh={'keys': {'hash': ['task']}, 'removed': {'task': {'lines': [], 'sketch': b'sketch'}}},
     )
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: cid == 'gone')
     export_env(start - timedelta(days=1), {}, [row])
@@ -633,3 +634,26 @@ def test_export_does_not_name_a_conversation_whose_erasure_waits(export_env, mon
     body = ''.join(read('owner-synth'))
     assert [exported['id'] for exported in json.loads(body)['conversations']] == ['source']
     assert 'send_blocked_spans' not in body and '"gone"' not in body
+    assert 'action_item_refresh' not in body and 'sketch' not in body
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
+def test_what_points_to_a_recording_whose_erasure_is_owed_stays_out(export_env, monkeypatch, path):
+    # A failed row is never listed, so only the look at every stored row can say what is owed.
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    owed = _doc('owed-recording', started_at=start, quarantined=False, recording=True)
+    owed.update(status='failed', claims=[], v3_audio_purge_pending=True)
+    export_env(start - timedelta(days=1), {'owed-recording': owed}, [owed])
+    task = {'id': 'task', 'conversation_id': 'owed-recording', 'description': 'made from it'}
+    monkeypatch.setattr(data_export, 'iter_all_action_items', lambda uid: iter([task]))
+    photo = {'id': 'photo-of-it', 'description': 'seen with it'}
+    monkeypatch.setattr(conversations_db, 'iter_all_conversation_photos', lambda uid: iter([('owed-recording', photo)]))
+    read = dict(
+        app=data_export.iter_user_data_export,
+        stream=data_export.iter_user_data_export_streaming,
+        dsar=dsar_export._export_chunks,
+    )[path]
+
+    body = ''.join(read('owner-synth'))
+
+    assert not [text for text in ('owed-recording', 'made from it', 'photo-of-it') if text in body]

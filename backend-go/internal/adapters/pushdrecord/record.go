@@ -10,6 +10,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const (
@@ -180,26 +181,7 @@ func nextRevision(fields row) int64 {
 	return int64(number(fields[revisionField])) + 1
 }
 
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case map[string]any:
-		return len(v) != 0
-	case []any:
-		return len(v) != 0
-	default:
-		return true
-	}
-}
+func truthy(value any) bool { return pyvalue.Truthy(value) }
 
 // Begin persists custody before any linked frame can be buffered.
 func (s Store) Begin(ctx context.Context, uid, cid, token string) (registered, late bool, err error) {

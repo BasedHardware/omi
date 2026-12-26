@@ -3,7 +3,7 @@
 from typing import Any, cast
 
 from database._client import get_firestore_client
-from database.action_item_refresh import Rewrite, stage_rewrite
+from database.action_item_refresh import Rewrite, run_with_receipt, stage_rewrite
 from database.ports.base import SpaceTx
 from database.space_store import FirestoreSpaceStore, FirestoreSpaceTx
 
@@ -23,7 +23,7 @@ def commit_capture(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
 
-    def write(tx: SpaceTx) -> Rewrite:
+    def write(tx: SpaceTx, *, extend_receipt: bool = True) -> Rewrite:
         transaction = cast(FirestoreSpaceTx, tx).transaction
         snapshot = ref.get(transaction=transaction)
         row: dict[str, Any] = snapshot.to_dict() or {}
@@ -34,6 +34,6 @@ def commit_capture(
             or row.get('discarded')
         ):
             return Rewrite()
-        return stage_rewrite(tx, client, uid, snapshot, items, {PENDING_JOB: None})
+        return stage_rewrite(tx, client, uid, snapshot, items, {PENDING_JOB: None}, extend_receipt=extend_receipt)
 
-    return FirestoreSpaceStore(uid, firestore_client=client).run(write)
+    return run_with_receipt(FirestoreSpaceStore(uid, firestore_client=client).run, write)

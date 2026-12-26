@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -31,7 +32,7 @@ String _describe(String? token) {
 final class _Accounts implements AuthTokenGateway {
   String uid = 'first';
   Object? refreshError;
-  void Function()? duringRefresh;
+  void Function()? duringRefresh, duringSignOut;
   Duration freshLife = const Duration(hours: 1);
   int signOuts = 0;
 
@@ -50,7 +51,10 @@ final class _Accounts implements AuthTokenGateway {
   }
 
   @override
-  Future<void> signOut() async => signOuts++;
+  Future<void> signOut() async {
+    signOuts++;
+    duringSignOut?.call();
+  }
 }
 
 void main() {
@@ -177,6 +181,21 @@ void main() {
         expect(_describe(SharedPreferencesUtil().authToken), 'second/saved');
       });
     }
+  }
+
+  for (final MapEntry(key: kind, value: send) in kinds.entries) {
+    test('$kind whose account cannot renew its token leaves an account that signs in during the sign-out alone',
+        () async {
+      SharedPreferencesUtil().authToken = '';
+      accounts
+        ..refreshError = FirebaseAuthException(code: 'user-disabled')
+        ..duringSignOut = switchAccount;
+      await quietly(send());
+      expect(signers, isEmpty);
+      expect(accounts.signOuts, 1);
+      expect(_describe(SharedPreferencesUtil().authToken), 'second/saved');
+      expect(AuthService.instance.captureSessionSnapshot(expectedUid: 'second'), isNotNull);
+    });
   }
 
   // Firebase has the next account and its token is saved, but its sign-in event has not run yet, and the
