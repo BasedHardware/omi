@@ -258,10 +258,13 @@ actor ConversationFinalizationService {
     let status: LocalConversationStatus
     do {
       let conversation = try await backendCopy(id: recordingId, session: session)
+      let hasWords = !conversation.transcriptSegments.isEmpty
+      // An Omi device or phone uploads audio, so its unfinished conversation still gets its words.
+      let awaitsWords = conversation.status == .inProgress && session.source != ConversationSource.desktop.rawValue
+      guard hasWords || awaitsWords else { return false }
       guard conversation.status != .inProgress else {
         throw TranscriptionStorageError.invalidState("Backend conversation is not completed")
       }
-      guard !conversation.transcriptSegments.isEmpty else { return false }
       backendId = conversation.id
       status = LocalConversationStatus(rawValue: conversation.status.rawValue) ?? .processing
     } catch APIError.httpError(statusCode: 402, detail: _) {

@@ -669,7 +669,8 @@ final class TranscriptionFinalizationStateMachineTests: XCTestCase {
     XCTAssertEqual(postRequests.first?.url.path, "/v1/conversations/from-segments")
     XCTAssertEqual(
       getRequests.filter { !$0.url.path.hasSuffix("/finalization") }.map(\.url.path),
-      ["/v1/conversations/local-fallback-conversation"]
+      ["/v1/conversations/client-fallback-id", "/v1/conversations/local-fallback-conversation"],
+      "the backend is asked for its own copy before the saved text is uploaded"
     )
     XCTAssertEqual(
       getRequests.filter { $0.url.path.hasSuffix("/finalization") }.map(\.url.path),
