@@ -3252,6 +3252,18 @@ _add(DriverEntry('database.memories.unlock_all_memories', base={'uid': UID}, dom
 
 _add(
     DriverEntry(
+        'database.merged_memory_retraction.withdrawal_journals',
+        base={
+            'transaction': ref_transaction(),
+            'owner': ref_document(f'users/{UID}'),
+            'uid': UID,
+            'memory_id': 'mem-1',
+            'accounted_for': {'mem-2'},
+        },
+    )
+)
+_add(
+    DriverEntry(
         'database.memory_apply_store.cleanup_expired_memory_deletion_receipts',
         base={'uid': UID},
         domains={'now': [None, T0]},
@@ -3287,6 +3299,7 @@ _add(
         base={'uid': UID, 'memory_ids': ['mem-1', 'mem-2']},
         domains={'preserve_source_replacement_receipts': [False, True]},
         neutrals={
+            'pending_merges': (None, 'controls deletion after the query'),
             'revalidate_gate': (False, 'authority check only; no query shape change'),
             'gate_kind': ('explicit_memory_deletion', 'authority identity; no query filter'),
         },
@@ -3303,6 +3316,7 @@ _add(
         'database.memory_ledger.purge_source_replacement_receipts_for_memories',
         base={'uid': UID, 'memory_ids': ['mem-1', 'mem-2']},
         neutrals={
+            'completed_conversation_id': (None, 'controls deletion after the query'),
             'revalidate_gate': (False, 'authority check only; no query shape change'),
             'gate_kind': ('explicit_memory_deletion', 'authority identity; no query filter'),
         },
@@ -3545,6 +3559,7 @@ _add(
         'database.review_queue.purge_stale_review_conflicts_for_memories',
         base={'uid': UID, 'memory_ids': ['mem-1', 'mem-2']},
         neutrals={
+            'pending_merges': (None, 'controls deletion after the query'),
             'revalidate_gate': (False, 'authority check only; no query shape change'),
             'gate_kind': ('explicit_memory_deletion', 'authority identity; no query filter'),
             'reason': ('source_memory_deleted', 'purge payload value; not a query filter'),

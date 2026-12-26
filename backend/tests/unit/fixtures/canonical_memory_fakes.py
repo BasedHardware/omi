@@ -47,8 +47,21 @@ class _FakeTransaction:
         self._max_attempts = 1
         self._id = None
 
-    def set(self, ref, data):
+    def set(self, ref, data, merge=False):
+        if merge:
+            data = self._db.docs.get(ref.path, {}) | data
         self.sets.append((ref.path, data))
+
+    def update(self, ref, changes):
+        from google.cloud import firestore
+
+        data = self._db.docs[ref.path].copy()
+        for key, value in changes.items():
+            if value is firestore.DELETE_FIELD:
+                data.pop(key, None)
+            else:
+                data[key] = value
+        self.set(ref, data)
 
     def delete(self, ref):
         self.deletes.append(ref.path)
@@ -158,7 +171,7 @@ class _CollectionRef:
             cursor=self._cursor,
         )
 
-    def stream(self):
+    def stream(self, transaction=None):
         prefix = f"{self.path}/"
         rows = []
         for path, data in sorted(self._db.docs.items()):

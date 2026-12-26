@@ -1176,6 +1176,26 @@ def _item_has_conversation_source(item: MemoryItem, conversation_id: str) -> boo
     )
 
 
+def is_combined_ledger_fact(item: MemoryItem) -> bool:
+    from database.merged_memory_retraction import review_fact
+
+    return review_fact(item) and len(item.evidence) > 1
+
+
+def replacement_lineage_targets(items: Iterable[MemoryItem], *, deleting: bool) -> set[str]:
+    # In (A+B)+C both merged rows inherit A. B points to the intermediate
+    # row, not the active tail. Likewise an explicit correction closes the tail.
+    return {
+        item.memory_id
+        for item in items
+        if (
+            item.status == MemoryItemStatus.active
+            and not (item.canonical_memory_id or item.superseded_by or "").strip()
+        )
+        or (deleting and is_combined_ledger_fact(item))
+    }
+
+
 def _replacement_delete_events(
     *,
     uid: str,
@@ -1289,8 +1309,35 @@ def _reactivate_replacement_lineage_item(
     item_snapshot: Any,
     replacement_control: MemoryControlState,
     now: datetime,
-) -> tuple[MemoryItem, MemoryGraphAssertion]:
+    restore_ledger_fact: bool,
+) -> tuple[MemoryItem, Optional[MemoryGraphAssertion]]:
+    if not item.content_hash:
+        raise ConversationSourceReplacementConflict(
+            f"superseded lineage item has no restorable content hash: {item.memory_id}"
+        )
+
+    item_revision = item.item_revision + 1
+    payload = item.model_dump(mode="python")
+    payload.update(
+        {
+            "canonical_memory_id": None,
+            "status": MemoryItemStatus.active,
+            "superseded_by": None,
+            "updated_at": max(now, item.updated_at),
+            "ledger_commit_id": replacement_control.head_commit_id,
+            "ledger_sequence": replacement_control.commit_sequence,
+            "version": item.version + 1,
+            "item_revision": item_revision,
+            "account_generation": replacement_control.account_generation,
+        }
+    )
+    if restore_ledger_fact:
+        payload["valid_to"] = None
     raw_graph_plan = (item.promotion or {}).get("graph_plan")
+    if restore_ledger_fact and raw_graph_plan is None and not item.graph_ready:
+        # Review can close ledger facts with no graph. Restore the existing
+        # tier without inventing an assertion or bypassing promotion checks.
+        return parse_snapshot_strict(MemoryItem, item_snapshot, payload_from_snapshot=lambda _: payload), None
     if not isinstance(raw_graph_plan, dict):
         raise ConversationSourceReplacementConflict(
             f"superseded lineage item has no restorable graph plan: {item.memory_id}"
@@ -1305,12 +1352,6 @@ def _reactivate_replacement_lineage_item(
         raise ConversationSourceReplacementConflict(
             f"superseded lineage item has an invalid graph plan: {item.memory_id}"
         ) from exc
-    if not item.content_hash:
-        raise ConversationSourceReplacementConflict(
-            f"superseded lineage item has no restorable content hash: {item.memory_id}"
-        )
-
-    item_revision = item.item_revision + 1
     assertion = build_memory_graph_assertion(
         uid=item.uid,
         memory_id=item.memory_id,
@@ -1322,18 +1363,8 @@ def _reactivate_replacement_lineage_item(
         commit_sequence=replacement_control.commit_sequence,
         created_at=now,
     )
-    payload = item.model_dump(mode="python")
     payload.update(
         {
-            "canonical_memory_id": None,
-            "status": MemoryItemStatus.active,
-            "superseded_by": None,
-            "updated_at": max(now, item.updated_at),
-            "ledger_commit_id": replacement_control.head_commit_id,
-            "ledger_sequence": replacement_control.commit_sequence,
-            "version": item.version + 1,
-            "item_revision": item_revision,
-            "account_generation": replacement_control.account_generation,
             "subject_entity_id": graph_plan.subject_entity_id,
             "predicate": graph_plan.predicate,
             "arguments": graph_plan.arguments,
@@ -1520,6 +1551,7 @@ def _replace_conversation_source_firestore_transaction(
     if writes or not require_deletion_gate:
         assert_no_destructive_operation_transaction(transaction, db_client, uid=uid)
     else:
+        require_active_account(transaction, db_client, uid)
         if deletion_gate_token is None:
             raise ConversationSourceReplacementConflict(
                 f"empty replacement requires privacy gate authority uid={uid} conversation_id={conversation_id}"
@@ -1557,6 +1589,23 @@ def _replace_conversation_source_firestore_transaction(
             or receipt.replacement_digest != replacement_digest
         ):
             raise ConversationSourceReplacementConflict("replacement receipt identity mismatch")
+        # Another source may have been deleted after our commit. Its newer
+        # generation and the state of our former survivors do not cancel cleanup.
+        if (
+            require_deletion_gate
+            and not writes
+            and not expected_source_items
+            and not receipt.committed_memory_ids
+            and receipt.retracted_memory_ids
+            and receipt.control_state.account_generation == control.account_generation
+        ):
+            return ConversationSourceReplacementResult(
+                control_state=control,
+                retracted_memory_ids=receipt.retracted_memory_ids,
+                committed_memory_ids=[],
+                reactivated_memory_ids=[],
+                tombstoned_evidence_ids=receipt.tombstoned_evidence_ids,
+            )
         receipt_is_current = (
             receipt.control_state.account_generation == control.account_generation
             and receipt.control_state.source_generation == control.source_generation
@@ -1654,9 +1703,12 @@ def _replace_conversation_source_firestore_transaction(
     if len(expected_by_id) != len(expected_source_items):
         raise ConversationSourceReplacementConflict("duplicate expected source memory id")
 
+    deleting = not writes and require_deletion_gate
     authoritative_by_id: Dict[str, MemoryItem] = {}
     evidence_by_old_item: Dict[str, List[MemoryEvidence]] = {}
     old_evidence_ids: set[str] = set()
+    merge_citations: Dict[str, tuple[str, MemoryEvidence]] = {}
+    mixed_source_ids: set[str] = set()
     for memory_id in sorted(expected_by_id):
         item_ref = db_client.document(f"{collections.memory_items}/{memory_id}")
         item_snapshot = item_ref.get(transaction=transaction)
@@ -1677,6 +1729,7 @@ def _replace_conversation_source_firestore_transaction(
             raise ConversationSourceReplacementConflict(f"source memory changed: {memory_id}")
         authoritative_by_id[memory_id] = item
         item_evidence: List[MemoryEvidence] = []
+        combined = deleting and is_combined_ledger_fact(item)
         for embedded in item.evidence:
             evidence_ref = db_client.document(f"{collections.memory_evidence}/{embedded.evidence_id}")
             evidence_snapshot = evidence_ref.get(transaction=transaction)
@@ -1687,24 +1740,32 @@ def _replace_conversation_source_firestore_transaction(
                 evidence_snapshot,
                 payload_from_snapshot=_typed_doc,
             )
-            if evidence.source_id != conversation_id and evidence.conversation_id != conversation_id:
+            if combined and (
+                _evidence_identity_payload(evidence) != _evidence_identity_payload(embedded)
+                or evidence.source_state != SourceState.active
+            ):
                 raise ConversationSourceReplacementConflict(f"source evidence changed: {embedded.evidence_id}")
+            if evidence.source_id != conversation_id and evidence.conversation_id != conversation_id:
+                if not combined:
+                    raise ConversationSourceReplacementConflict(f"source evidence changed: {embedded.evidence_id}")
+                mixed_source_ids.add(memory_id)
+                # The merged wording is indivisible. Its other original's evidence
+                # belongs to the survivor. Review also creates its own citations.
+                if evidence.source_type == "agent_conclusion":
+                    merge_citations[evidence.evidence_id] = (memory_id, evidence)
+                continue
             item_evidence.append(evidence)
             old_evidence_ids.add(evidence.evidence_id)
         evidence_by_old_item[memory_id] = item_evidence
 
-    terminal_source_ids = {
-        item.memory_id
-        for item in authoritative_by_id.values()
-        if item.status == MemoryItemStatus.active and not (item.canonical_memory_id or item.superseded_by or "").strip()
-    }
+    lineage_targets = replacement_lineage_targets(authoritative_by_id.values(), deleting=deleting)
     expected_reactivation_by_id = {item.memory_id: item for item in expected_reactivation_items}
     if len(expected_reactivation_by_id) != len(expected_reactivation_items):
         raise ConversationSourceReplacementConflict("duplicate expected lineage reactivation id")
     if set(expected_reactivation_by_id).intersection(authoritative_by_id):
         raise ConversationSourceReplacementConflict("source item cannot also be a lineage reactivation")
 
-    authoritative_reactivation_by_id: Dict[str, tuple[MemoryItem, Any]] = {}
+    authoritative_reactivation_by_id: Dict[str, tuple[MemoryItem, Any, bool]] = {}
     for memory_id in sorted(expected_reactivation_by_id):
         item_ref = db_client.document(f"{collections.memory_items}/{memory_id}")
         item_snapshot = item_ref.get(transaction=transaction)
@@ -1712,7 +1773,22 @@ def _replace_conversation_source_firestore_transaction(
             raise ConversationSourceReplacementConflict(f"superseded lineage item disappeared: {memory_id}")
         item = parse_snapshot_strict(MemoryItem, item_snapshot, payload_from_snapshot=_typed_doc)
         expected = expected_reactivation_by_id[memory_id]
+        receipt_ref = db_client.document(
+            f"{collections.memory_deletion_receipts}/{privacy_deletion_receipt_id(uid, memory_id)}"
+        )
+        if receipt_ref.get(transaction=transaction).exists:
+            raise ConversationSourceReplacementConflict("superseded lineage has a deletion receipt")
         canonical_target = (item.canonical_memory_id or item.superseded_by or "").strip()
+        restore_ledger_fact = (
+            deleting
+            and canonical_target in lineage_targets
+            and (
+                is_combined_ledger_fact(authoritative_by_id[canonical_target])
+                or (item.user_asserted and not item.evidence)
+            )
+            and item.ledger_schema_version == "knowledge_ledger.v1"
+            and item.kind == MemoryKind.fact
+        )
         if (
             item.uid != uid
             or item.status != MemoryItemStatus.superseded
@@ -1723,9 +1799,9 @@ def _replace_conversation_source_firestore_transaction(
             or item.content_hash != expected.content_hash
             or item.canonical_memory_id != expected.canonical_memory_id
             or item.superseded_by != expected.superseded_by
-            or canonical_target not in terminal_source_ids
+            or canonical_target not in lineage_targets
             or _item_has_conversation_source(item, conversation_id)
-            or not item.evidence
+            or (not item.evidence and not (restore_ledger_fact and item.user_asserted))
         ):
             raise ConversationSourceReplacementConflict(f"superseded lineage item changed: {memory_id}")
         for embedded in item.evidence:
@@ -1740,11 +1816,23 @@ def _replace_conversation_source_firestore_transaction(
                 evidence_snapshot,
                 payload_from_snapshot=_typed_doc,
             )
-            if evidence != embedded or evidence.source_state != SourceState.active:
+            matches = (
+                _evidence_identity_payload(evidence) == _evidence_identity_payload(embedded)
+                if restore_ledger_fact
+                else evidence == embedded
+            )
+            if not matches or evidence.source_state != SourceState.active:
                 raise ConversationSourceReplacementConflict(
                     f"superseded lineage evidence changed: {embedded.evidence_id}"
                 )
-        authoritative_reactivation_by_id[memory_id] = (item, item_snapshot)
+            merge_citations.pop(embedded.evidence_id, None)
+        authoritative_reactivation_by_id[memory_id] = (item, item_snapshot, restore_ledger_fact)
+
+    # A nested merge inherits the inner branch's citations. Retire only
+    # citations of withdrawn merges, after protecting every restored branch.
+    for memory_id, citation in merge_citations.values():
+        evidence_by_old_item[memory_id].append(citation)
+        old_evidence_ids.add(citation.evidence_id)
 
     new_memory_ids: List[str] = []
     prior_new_items: Dict[str, MemoryItem] = {}
@@ -1897,7 +1985,7 @@ def _replace_conversation_source_firestore_transaction(
     reactivated_assertions: List[MemoryGraphAssertion] = []
     reactivation_events: List[MemoryOutboxEvent] = []
     new_memory_id_set = set(new_memory_ids)
-    for item, item_snapshot in authoritative_reactivation_by_id.values():
+    for item, item_snapshot, restore_ledger_fact in authoritative_reactivation_by_id.values():
         canonical_target = (item.canonical_memory_id or item.superseded_by or "").strip()
         if canonical_target in new_memory_id_set:
             continue
@@ -1906,9 +1994,11 @@ def _replace_conversation_source_firestore_transaction(
             item_snapshot=item_snapshot,
             replacement_control=replacement_control,
             now=now,
+            restore_ledger_fact=restore_ledger_fact,
         )
         reactivated_items.append(reactivated)
-        reactivated_assertions.append(assertion)
+        if assertion is not None:
+            reactivated_assertions.append(assertion)
         reactivation_events.extend(
             _replacement_reactivation_events(
                 uid=uid,
@@ -1953,6 +2043,24 @@ def _replace_conversation_source_firestore_transaction(
         results=[replacement_apply_result, *results],
     )
     mutation_count += 1  # committed replacement receipt
+    journals: list[Any] = []
+    context_update: dict[str, Any] = {}
+    if deleting and tombstoned_items:
+        from database.merged_memory_retraction import review_fact, withdrawal_journals
+
+        owner = db_client.document(collections.user_root)
+        accounted_for = set(authoritative_by_id).union(authoritative_reactivation_by_id)
+        for item in authoritative_by_id.values():
+            if review_fact(item):
+                backups = withdrawal_journals(transaction, owner, uid, item.memory_id, accounted_for)
+                if item.memory_id in mixed_source_ids and not backups:
+                    raise ConversationSourceReplacementConflict("combined fact has no verifiable Review journal")
+                journals.extend(backups)
+        if journals:
+            from database.users import retracted_memory_context_update
+
+            context_update = retracted_memory_context_update(transaction, owner, set(tombstoned_items))
+        mutation_count += len(journals) + int(bool(context_update))
     if not writes:
         mutation_count += len(tombstoned_items)  # opaque anti-resurrection receipts
     if mutation_count > _MAX_FIRESTORE_TRANSACTION_MUTATIONS:
@@ -1962,6 +2070,10 @@ def _replace_conversation_source_firestore_transaction(
 
     # No writes occur before the complete source/control/operation validation
     # and mutation preflight above.
+    for journal in journals:
+        transaction.delete(journal)
+    if context_update:
+        transaction.update(db_client.document(collections.user_root), context_update)
     for evidence in tombstoned_evidence.values():
         evidence_ref = db_client.document(f"{collections.memory_evidence}/{evidence.evidence_id}")
         transaction.set(evidence_ref, firestore_data(evidence))

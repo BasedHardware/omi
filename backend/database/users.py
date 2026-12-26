@@ -3629,6 +3629,25 @@ def write_ai_user_profile_if_unchanged(
     return written
 
 
+def retracted_memory_context_update(transaction: Any, user_ref: Any, removed_ids: set[str]) -> dict[str, Any]:
+    """Invalidate summaries and only generated profile text that used a withdrawn fact."""
+    snapshot = user_ref.get(transaction=transaction)
+    if not snapshot.exists:
+        return {}
+    account = snapshot.to_dict() or {}
+    update = {'chat_context_generation': account.get('chat_context_generation', 0) + 1}
+    profile = account.get('ai_user_profile') or {}
+    if profile.get('source') in {'auto', 'backend'} and removed_ids.intersection(
+        profile.get('source_memory_ids') or []
+    ):
+        update['ai_user_profile'] = firestore.DELETE_FIELD
+    return update
+
+
+def invalidate_ai_profile_cache(uid: str) -> None:
+    invalidate(_USER_AI_PROFILE_CACHE, uid)
+
+
 def delete_ai_user_profile(uid: str) -> None:
     db.collection('users').document(uid).update({'ai_user_profile': firestore.DELETE_FIELD})
     invalidate(_USER_AI_PROFILE_CACHE, uid)

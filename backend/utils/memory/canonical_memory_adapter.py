@@ -56,6 +56,8 @@ from database.memory_apply_store import (
     apply_direct_user_long_term_patch_firestore,
     apply_long_term_patch_firestore,
     replace_conversation_source_firestore,
+    replacement_lineage_targets,
+    is_combined_ledger_fact,
     tombstone_memory_items_firestore,
     privacy_deletion_receipt_id,
 )
@@ -2696,17 +2698,14 @@ def replace_conversation_sourced_memories(
                 }
         replacement_digest = _conversation_replacement_digest(uid, conversation_id, items)
         replacement_id = f"replace_{replacement_digest[:32]}"
-        terminal_source_ids = [
-            item.memory_id
-            for item in expected_source_items
-            if item.status == MemoryItemStatus.active
-            and not (item.canonical_memory_id or item.superseded_by or "").strip()
-        ]
+        lineage_targets = replacement_lineage_targets(
+            expected_source_items, deleting=not items and claim_destructive_gate
+        )
         expected_reactivation_items = [
             item
             for item in fetch_authoritative_superseded_memory_items_for_targets(
                 uid,
-                terminal_source_ids,
+                lineage_targets,
                 db_client=client,
             )
             if item.source_state == SourceState.active and not _item_sourced_from_conversation(item, conversation_id)
@@ -2735,7 +2734,7 @@ def replace_conversation_sourced_memories(
             # genuinely retract rows has a non-empty ``expected_source_items``,
             # never reaches here, and is still refused without authority.
             # ``expected_reactivation_items`` derives from
-            # ``terminal_source_ids``, itself derived from
+            # ``lineage_targets``, itself derived from
             # ``expected_source_items``, so it is necessarily empty here too.
             if not claim_destructive_gate:
                 return {
@@ -2880,6 +2879,10 @@ def replace_conversation_sourced_memories(
             "canonical conversation replacement conflicted repeatedly"
         ) from last_conflict
 
+    if not items and claim_destructive_gate and result.retracted_memory_ids:
+        from database.users import invalidate_ai_profile_cache
+
+        invalidate_ai_profile_cache(uid)
     committed_ids = set(result.committed_memory_ids)
     cleanup_ids = [memory_id for memory_id in result.retracted_memory_ids if memory_id not in committed_ids]
     purge_canonical_memory_projections(
@@ -4040,7 +4043,8 @@ def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, cla
         for item in fetch_authoritative_product_memory_items_for_source(uid, conversation_id, db_client=db_client)
         if item.status != MemoryItemStatus.tombstoned and _item_sourced_from_conversation(item, conversation_id)
     ]
-    kept = [item for item in cohort if person_wrote(item)]
+    merged_ids = {item.memory_id for item in cohort if claim_destructive_gate and is_combined_ledger_fact(item)}
+    kept = [item for item in cohort if person_wrote(item, merged_ids=merged_ids)]
     if not kept:
         return
     gate_token = (
@@ -4056,6 +4060,7 @@ def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, cla
             [item.memory_id for item in kept],
             revalidate_gate=claim_destructive_gate,
             reason="person_memory_kept",
+            pending_merges=merged_ids,
             db_client=db_client,
             include_legacy_commits=True,
         )
@@ -4066,6 +4071,7 @@ def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, cla
                 item.memory_id,
                 conversation_id,
                 still_cited={evidence.evidence_id for other in remaining.values() for evidence in other.evidence},
+                merged_ids=merged_ids,
                 gate_token=gate_token,
                 db_client=db_client,
             )
@@ -4097,6 +4103,9 @@ def _retract_conversation_sourced_memories_under_gate(
     closed with the conversation and its memories intact.
     """
     client = db_client if db_client is not None else default_db_client
+    from database.conversation_effect_fence import require_active_account
+
+    require_active_account(None, client, uid)
     _keep_person_memories(uid, conversation_id, db_client=client, claim_destructive_gate=claim_destructive_gate)
     last_conflict: Optional[ConversationReplacementConflictError] = None
     for attempt in range(_RETRACT_CONFLICT_ATTEMPTS):
