@@ -1032,6 +1032,29 @@ def test_finish_deadline_keeps_unprojected_rows_retryable(monkeypatch, routes):
     assert exited.wait(2)
 
 
+@pytest.mark.parametrize('platform', ['macos', 'windows', 'web', None, 'ios', 'android'])
+def test_interrupted_read_with_no_rows_is_only_empty_to_the_phone(monkeypatch, routes, platform):
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    data, _ = owner(before=3, hidden=0, after=0)
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+
+    def exhausted(*_args, **_kwargs):
+        raise ListReadBudgetExhausted('deadline')
+
+    monkeypatch.setattr(routes.conversations_db, 'get_conversations_without_photos', exhausted)
+    headers = [(b'x-app-platform', platform.encode())] if platform else []
+    request = Request({'type': 'http', 'method': 'GET', 'path': '/v1/conversations', 'headers': headers})
+    if platform in {'ios', 'android'}:
+        body, response = call_route(routes, request=request)
+        assert body == [] and response.headers['X-Omi-List-Truncated'] == 'true'
+    else:
+        with pytest.raises(HTTPException) as failed:
+            call_route(routes, request=request)
+        assert failed.value.status_code == 503
+        assert failed.value.headers == {'Retry-After': '10'}
+
+
 @pytest.mark.parametrize('use_cursor', [False, True])
 @pytest.mark.parametrize('failed_index', [0, 1])
 def test_overlay_budget_exhaustion_resumes_at_the_failed_row(monkeypatch, routes, use_cursor, failed_index):

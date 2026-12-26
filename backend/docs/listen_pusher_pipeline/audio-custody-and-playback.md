@@ -83,11 +83,10 @@ only by time [moves into the merged recording](changes/2026-12-26-merge-carries-
 
 **Merging existing framed receipts at 0.** The framed percentage controls new capture windows.
 Even at 0, `backend-sync` [recommits framed audio](changes/2026-12-26-merged-framed-audio.md)
-under the merged ID before deleting the sources. With regional raw-live enabled and its bucket bound,
-it reserves a Firestore `users/{uid}/raw_live_routes` document for the destination media path.
-For regional assignments it writes `raw-live/` and `audio-outbox/` objects to the canonical regional
-bucket and publishes the receipt in that document. Private assignments also reserve a route but do
-not publish. Only the exact source generations successfully recommitted are exempt from `set-aside/`.
+under the merged ID before deleting the sources. [New merge copies use private storage](changes/2026-12-26-private-framed-merge-copies.md)
+without reserving or publishing `raw_live_routes`. With regional routing enabled, retries verify
+and reuse an existing regional receipt. A pending regional reservation stops the merge.
+Only the exact source generations successfully recommitted are exempt from `set-aside/`.
 
 ## 5. Private Cloud Sync (Audio Upload)
 
@@ -233,6 +232,12 @@ repair consumption. Pusher receives the flag through its `runtimeConfigMapName` 
 The repair CronJob declares it independently through `recordSealRepair.projectionDebtDurableEnabled` (default `true`) and must itself be
 enabled, unsuspended and runtime-enabled. Rollback sets the consumer option `false` first, then the Pusher runtime ConfigMap flag off.
 Re-enabling resumes retained markers.
+
+Python Listen remembers a positive, matching storage receipt until a marker write that started
+after that receipt succeeds. If the writer drains first, its settlement transaction can refresh
+the same marker while removing its own token. This requires explicit cloud sync on both records,
+current privacy and deletion checks, and a live writer token. A consumer can retire only the
+marker version it observed. The retry grants no phone receipt and cannot survive a process exit.
 
 Exhausted close retries, empty close discovery, socket cleanup, and terminal transient/InvalidArgument batch failures hand off one
 `record_projection_rebuild_due` marker per user/conversation into `record_projection_rebuild_jobs/{sha256(JSON([uid,cid]))}`. Fields are

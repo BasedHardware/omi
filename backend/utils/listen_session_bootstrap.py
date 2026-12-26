@@ -21,7 +21,7 @@ from utils.fair_use import (
 )
 from config.policy.kill_switches import cloud_admission_upload_scope
 from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal
-from utils.subscription import has_transcription_credits
+from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS, resolve_transcription_allowance
 from utils.transcribe_decisions import (
     normalize_language,
     select_translation_language,
@@ -40,6 +40,9 @@ class ListenConnectBase:
     fair_use_init_stage: Optional[str]
     fair_use_track_dg_usage: bool
     fair_use_dg_budget_exhausted: bool
+    # The balance could not be read: no managed minutes yet, but nobody knows that they are used up.
+    # Released macOS apps stop recording when told so, so this must not send freemium_threshold_reached.
+    credits_unread: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,12 +94,15 @@ async def load_listen_connect_base(
     """Load connect-time Firestore state off the event loop."""
     user_exists = await run_blocking(db_executor, user_db.is_exists_user, uid)
 
+    credits_unread = False
     if use_custom_stt:
         # Custom-STT skips managed-STT credits only. Conversation post-processing
         # still hits has_conversation_processing_credits (#7690).
         user_has_credits = True
     else:
-        user_has_credits = await run_blocking(db_executor, has_transcription_credits, uid, source=source)
+        allowance = await run_blocking(db_executor, resolve_transcription_allowance, uid, source=source)
+        user_has_credits = allowance.managed
+        credits_unread = allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
         if not user_has_credits:
             scope = await run_blocking(db_executor, cloud_admission_upload_scope, uid, False)
             if scope is not None:
@@ -120,6 +126,7 @@ async def load_listen_connect_base(
         fair_use_init_stage=fair_use_init_stage,
         fair_use_track_dg_usage=fair_use_track_dg_usage,
         fair_use_dg_budget_exhausted=fair_use_dg_budget_exhausted,
+        credits_unread=credits_unread,
     )
 
 

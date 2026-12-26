@@ -3900,7 +3900,7 @@
   ],
   "note": "a zero read budget: the deadline refuses the first read",
   "python": {
-    "commit": "79afbb481ffd9e47def3c25903b5786c6a10c05d",
+    "commit": "d667ceab652af0eaa107da4ae68338b34f06820b",
     "recorder": "port-goldens/1"
   },
   "rules": [
@@ -3908,7 +3908,9 @@
   ],
   "schema": "parity-case/v1",
   "then": {
-    "body": [],
+    "body": {
+      "detail": "Conversation list temporarily unavailable"
+    },
     "cost": {
       "firestore_deletes": 0,
       "firestore_reads": 3,
@@ -3920,10 +3922,7 @@
     "firestore_after": {},
     "headers": {
       "content-type": "application/json",
-      "x-omi-conversation-page-size": "0",
-      "x-omi-has-more": "true",
-      "x-omi-home-page-mode": "legacy",
-      "x-omi-list-truncated": "true"
+      "retry-after": "10"
     },
     "redis_changed": {
       "fsr:s4:v2:[\"deletion_marker_cache\",\"uid-test-conv-budget\"]:data:absent:[\"<project>\",\"(default)\"]": {
@@ -3937,10 +3936,10 @@
         "value": "09d098cec8834f169e67f184f729f7c9"
       }
     },
-    "status": 200,
+    "status": 503,
     "taps": {
-      "count": 6,
-      "data": "H4sIAAAAAAACE+VWwW7bMAz9F2PHJs0G7JLjzjvtsEtRCIxMx2plySCpNlngfx/luA2S2kl26AZ0N8akSL73KCp3u8LGpo0BgxRLtcMTSyQsbgoX2qTfdkUD7U/wCbNdOfQlZ6uMNjV6qv8BRLB9DXrKhn6/2xUs5MJ68BRgbUxBTIkexcXAt8mVM0GWWa48W6VyjVJ09113o2X5MWcLyfshQTa7LjsjgfU5ZeUI+46XKxBbm3xe3UnONv96yhDC/pMLgmukl1Y/F1ql0m7LM/j2fTpmxfg+NPRo/6pGFL1X+oyNdSThW0PQtB9ekmnU/16B//KOXE3CiD4trLFy3l+WR5FxDNk6rl4qYu8CZoCMvprO8Em2Lb5N8N2x/NAk34ZGbwqDmxoS5/s+ppgGNLAxR/NyQveXr4vFok9F2IALWu66eA1iwxZCwHIkro8hJXsER2YbiaFfUz0b6rZyXHcVo0cIw5kKPGM3CHMYwiTO8zxKjTT3yo7Za7g8ZmreAD2+UKXdXh7TJgnIHtd4wPvoNz0vH1NHQkkUJnbN6QWsY4MtxQe0csUdjM98aX/o7X+LaXwljE3dEfq5EAS25FaZ+Dr6cpkXnIGy31KZn8tTd6Bj1N9NvhvP7ppnY7U14B2MqCKUMI9CalrzMOyu0QjcWJ9KHN81g1P/gVSQ/LT6h8igIC5HpcAo02EunOlJXxtlilFXvs51kPMzcfLCAQu0bp6nX1VdMpJTAn/lt2uf9Y80PVu2u/8NAAV6SzULAAA=",
+      "count": 5,
+      "data": "H4sIAAAAAAACA+1WPW8bMQz9L4eOtuMW6OKxc6cOXYJAoCXap0YnXUjKjWH4v5c6n504OX8saYA2G32i+PXeE327qWxq2hQxSjVTO65YEmE1qnxss37bVA20PyFkLPbCY3BcLJdsbvRW9wOIYH1wWhVDv99uKhbycdmfVGBtylGMw4DiU+Sb7N1YkGVcMo/n2S1Rqu3ddjvStHxfosUcQh+gmNttOUwENpSQC0/YVTybg9jalPt6nOVs8YdbhhB2n3wUXCLtS/1caZaFVuvO9Ler0zNrj28zhq7bv4oRpRB0fMamOpHwjSFo2n8ektNdvz8C/6VGrh7CAD4tLHHhQ7gMj3bGKRbrOLvTjoOPWBpkDIvTET7JusXXAb57lh8a5Ftf6Kgy+FhD5qL3IcTUoYFHc8SXF+P+8nU6nXahCBvwUdNd6c8WorHQnki8Py5A2xo7NOcpBYTYey4gMB5clRdIKxxI+Swdpd983kMoRwtyLp+2x51z3HkNBQtASzSFFkgMZb6mEOB0UMKHrNw288JcdOYhI3nkMxeUiAMYP0/JHVMEogNy1xSjzWN3hbyVYxiHi8ispe55ebnmlWc/98HL2rQYXS++Id9eQk/PRRYfeJKkRpoE5bHZqW12zOlJA3S/J7Wic/lBabLs0R52eBulnVb2h+I+FPeeiiOUTPHE/n651OrUYEvpF1q5Yq/1VDi3k3Wjvp7w8Jodeh+OsJgIQWRLOgCVSJ2Cm5U/DQZct/kLWpffh6dxDJ73Y7v7A/S6mmOzDAAA",
       "encoding": "gzip+base64"
     }
   },
