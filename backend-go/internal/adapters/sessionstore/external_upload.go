@@ -118,7 +118,7 @@ func validateManifestFences(ctx context.Context, tx pgx.Tx, uid string, all []se
 }
 
 func refuseBlocked(ctx context.Context, tx pgx.Tx, uid string, spans []pg.SessionCapture) error {
-	blocked, err := pg.SessionCaptureBlocked(ctx, tx, uid, spans, session.CaptureGap.Seconds())
+	blocked, err := pg.SessionUploadBlocked(ctx, tx, uid, spans, session.CaptureGap.Seconds())
 	if err != nil || !blocked {
 		return err
 	}

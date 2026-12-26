@@ -232,6 +232,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   String? _conversationPagingKey;
   bool _conversationPagedDeeper = false;
 
+  /// Goes up when paging starts over, so that Home may ask for an offset it has already asked for.
+  int _conversationPagingRestarts = 0;
+  int get conversationPagingRestarts => _conversationPagingRestarts;
+
   /// The older-page request in flight, if any. A newest-page read under the same filters waits for
   /// it to settle instead of superseding it, so a refresh never throws a loaded page away. The wait
   /// outlasts the server's 30 s request cutoff, so it only ends early on a request that never returns.
@@ -438,13 +442,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _cancelProcessingPlaceholderTimers();
     _syncProcessingReconcileTimer();
     _processingStateRevisionById.clear();
-    _conversationServerOffset = 0;
-    _conversationServerHasMore = false;
-    _conversationServerCursor = null;
-    _conversationServerMode = null;
-    _conversationServerLoadedIds.clear();
-    _conversationPagingKey = null;
-    _conversationPagedDeeper = false;
+    _forgetServerPosition();
     mergingConversationIds = {};
     selectedConversationIds = {};
     isSelectionModeActive = false;
@@ -1086,6 +1084,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final fetchRevision = ++_conversationFetchRevision;
     _conversationLoadingRevision = fetchRevision;
     final pagingKey = _homePagingKey();
+    // The place reached under other filters would skip the first rows of these.
+    if (_conversationPagingKey != pagingKey) _forgetServerPosition();
     final conversationsAtStart = <String, ServerConversation>{
       for (final conversation in conversations) conversation.id: conversation,
     };

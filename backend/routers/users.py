@@ -46,7 +46,6 @@ from services.users.go_queue_erase import go_queue_erase_required
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.users.data_export import iter_user_data_export, iter_user_data_export_streaming
 from services.users.data_export_response import DataExportStreamingResponse
-from database.account_deletion_policy import ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 from services.users.account_deletion import run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
@@ -173,6 +172,7 @@ from database import (
     session_audio_purge_jobs,
     speaker_evidence_verification as evidence_verification,
 )
+from database.speaker_auto_enroll import NewerPrivacyChoiceSaved
 from database.speaker_evidence_verification import observe_sweep
 from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
 from utils.hidden_paywall_signups import start_hidden_signup_check
@@ -426,14 +426,10 @@ async def run_account_deletion_wipe(
             outcome = await run_deletion_wipe_with_lease(
                 uid, task_authentication.retry_count, terminal, lock_token, *erase_args
             )
-        if outcome == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
-            if receipt is not None:
-                await run_blocking(db_executor, evidence_verification.complete_task, receipt)
-            return JSONResponse(status_code=200, content={'status': outcome})
         if outcome:
             if receipt is not None:
                 await run_blocking(db_executor, evidence_verification.complete_task, receipt)
-            return JSONResponse(status_code=200, content={'status': 'done'})
+            return JSONResponse(status_code=200, content={'status': 'done' if outcome is True else outcome})
 
         if terminal:
             logger.error(
@@ -718,6 +714,9 @@ def set_private_cloud_sync(request: Request, value: bool, uid: str = Depends(aut
     trace = trace_context(dict(request.scope.get('headers', ())))
     try:
         set_user_private_cloud_sync_enabled(uid, value, request_deadline=deadline, trace_id=trace[0] if trace else '-')
+    except NewerPrivacyChoiceSaved:
+        # Not a 503: a client repeats that, and the repeat would undo the later choice.
+        raise HTTPException(status_code=409, detail={'code': 'privacy_choice_superseded'}) from None
     except Exception as error:
         retryable = (rpc_deadline.RpcDeadlineExceeded, DeadlineExceeded, ServiceUnavailable)
         # The SDK's rollback can mask a begin or commit deadline with its own error.
@@ -2471,7 +2470,7 @@ def regenerate_daily_summary(
     conversations_data = recap_window.recorded_rows(uid, summary)
     if conversations_data is None:
         conversations_data = conversations_db.get_conversations(
-            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at', complete=True
         )
     else:
         start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
