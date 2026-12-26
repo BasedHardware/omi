@@ -95,6 +95,7 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
             "google.auth.transport": google_auth_transport,
             "google.auth.transport.requests": google_auth_transport_requests,
             "google.oauth2": google_oauth2,
+            "google.oauth2.id_token": google_oauth2.id_token,
             "google.protobuf": MagicMock(),
             "google.protobuf.duration_pb2": MagicMock(),
         }

@@ -15,6 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Store is the owner-fenced Firestore adapter for screen activity and frame metadata.
@@ -48,7 +49,7 @@ func tenantConversation(tx docstore.TenantReadTx, id string) (map[string]any, er
 }
 
 func missingConversation(row map[string]any) bool {
-	return row == nil || (row["deleted"] != nil && row["deleted"] != false)
+	return row == nil || playback.Quarantined(row) || (row["deleted"] != nil && row["deleted"] != false)
 }
 
 func (s Store) write(ctx context.Context, call apix.Call, fn func(*docstore.Tx, string) error) error {

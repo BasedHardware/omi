@@ -409,7 +409,8 @@ def _accepted_task_is_active(task: Optional[dict[str, Any]], *, account_generati
     status = task.get('status')
     if status is None:
         status = TaskStatus.completed.value if task.get('completed') else TaskStatus.active.value
-    return status == TaskStatus.active.value and not task.get('completed', False) and not task.get('deleted', False)
+    hidden = action_items_db._is_hidden_action_item(task)  # pyright: ignore[reportPrivateUsage]
+    return status == TaskStatus.active.value and not task.get('completed', False) and not hidden
 
 
 def _accepted_task_matches_semantic_claim(task: dict[str, Any], candidate: CandidateRecord) -> bool:
@@ -1077,7 +1078,7 @@ def resolve_task_candidate(
             current_task_generation = int(current_task.get('account_generation', 0))
             if current_task_generation not in {0, account_generation}:
                 raise CandidateGenerationMismatchError('task account generation mismatch')
-            if current_task.get('deleted', False):
+            if action_items_db._is_hidden_action_item(current_task):  # pyright: ignore[reportPrivateUsage]
                 raise CandidateNotFoundError(f'task:{task_id}')
             if current_task.get('is_locked', False):
                 raise CandidateConflictError('Action item is locked')
