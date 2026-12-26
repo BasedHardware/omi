@@ -4492,6 +4492,12 @@ class AppLocalizationsMs extends AppLocalizations {
   String get cancelSubscription => 'Batalkan Langganan';
 
   @override
+  String get appSubscriptions => 'Langganan aplikasi';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Langganan aplikasi tidak dapat dimuatkan.';
+
+  @override
   String endsOnDate(String date) {
     return 'Tamat pada $date';
   }

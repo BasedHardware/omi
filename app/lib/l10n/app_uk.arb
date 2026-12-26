@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Не вдалося відкрити налаштування оплати. Будь ласка, спробуйте ще раз.",
     "managePaymentMethod": "Керування способом оплати",
     "cancelSubscription": "Скасувати підписку",
+    "appSubscriptions": "Підписки на застосунки",
+    "couldNotLoadAppSubscriptions": "Не вдалося завантажити підписки на застосунки.",
     "endsOnDate": "Закінчується {date}",
     "active": "Активний",
     "freePlan": "Безкоштовний план",

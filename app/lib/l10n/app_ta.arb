@@ -5120,6 +5120,8 @@
     "@cancelSubscription": {
         "description": "Button text to cancel a subscription"
     },
+    "appSubscriptions": "ஆப்ஸ் சந்தாக்கள்",
+    "couldNotLoadAppSubscriptions": "ஆப்ஸ் சந்தாக்களை ஏற்ற முடியவில்லை.",
     "endsOnDate": "{date} இல் முடிகிறது",
     "@endsOnDate": {
         "description": "Shows end date",

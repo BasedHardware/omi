@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Kon betalingsinstellingen niet openen. Probeer het opnieuw.",
     "managePaymentMethod": "Betalingsmethode beheren",
     "cancelSubscription": "Abonnement opzeggen",
+    "appSubscriptions": "App-abonnementen",
+    "couldNotLoadAppSubscriptions": "Je app-abonnementen konden niet worden geladen.",
     "endsOnDate": "Eindigt op {date}",
     "active": "Actief",
     "freePlan": "Gratis abonnement",

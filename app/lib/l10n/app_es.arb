@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "No se pudieron abrir los ajustes de pago. Por favor, inténtalo de nuevo.",
     "managePaymentMethod": "Gestionar método de pago",
     "cancelSubscription": "Cancelar suscripción",
+    "appSubscriptions": "Suscripciones de apps",
+    "couldNotLoadAppSubscriptions": "No se pudieron cargar tus suscripciones de apps.",
     "endsOnDate": "Termina el {date}",
     "active": "Activo",
     "freePlan": "Plan gratuito",
