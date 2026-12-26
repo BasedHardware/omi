@@ -24,7 +24,7 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     // A view model that still loads would change the next test's memories.
     let deadline = Date().addingTimeInterval(10)
     while viewModels.contains(where: { $0() != nil }), Date() < deadline {
-      try await Task.sleep(for: .milliseconds(10))
+      await Task.yield()
     }
     XCTAssertFalse(viewModels.contains { $0() != nil }, "a view model is still at work")
     if let authSnapshot {
@@ -95,6 +95,8 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     await viewModel.handleConversationDeleted("deleted", refreshing: false)
 
     XCTAssertEqual(viewModel.filteredMemories.map(\.id), ["edited"])
+    // The database doesn't store that a memory was reworded; the server's next copy says so.
+    try await MemoryStorage.shared.syncServerMemories([edited, memory("only", conversation: "deleted")])
     let shown = try await MemoryStorage.shared.getLocalMemories()
     XCTAssertEqual(shown.map(\.id), ["edited"])
   }
