@@ -30,7 +30,7 @@ func TestGoUploadKeepsTheCommittedSessionHandle(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	store := sessionstore.New(pool, h.Store)
-	if err := store.Migrate(t.Context()); err != nil {
+	if err := store.Migrate(t.Context(), sessionstore.HiddenSpeechFile); err != nil {
 		t.Fatal(err)
 	}
 	privacy := sessionprivacy.New(pool)

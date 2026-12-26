@@ -846,11 +846,11 @@ a legal hold keeps it. None is made or renewed while that lasts, nor renewed whi
 With only cloud sync off the words can still be brought back, without sound. A copy that a crash left without its row
 goes by the bucket's age rule.
 
-**Before the tables are there** nothing is hidden. Release applies `023_hidden_speech.sql` by hand, and apid and workerd
-start and are installed without it (`sessionstore.ByHand`). Until then late words are shown and charged as before,
-`late-sound show` finds none, and a person's deletion command (below) is repeated. workerd warns of it when it starts.
-Hiding begins without a restart. The tables come last, when every backend that deletes conversations has this code: an
-earlier one does not give that command.
+**Before the tables are there** nothing is hidden. Release applies `023_hidden_speech.sql` by hand once it is off
+`held_migrations.txt`, and apid and workerd start and are installed without it (`sessionstore.ByHand`). Until then late
+words are shown and charged as before, `late-sound show` finds none, and a person's deletion command (below) is
+repeated. workerd warns of it at start. Hiding begins without a restart. The tables come last, when every backend that
+deletes conversations has this code: an earlier one does not give that command.
 
 **The person's own deletion is a command.** Only the routes where a person deletes a conversation give it (`by_owner` in
 `conversation_tombstones`). They owe it in the commit of the deletion mark (`database/hidden_speech_deletions.py`), and it

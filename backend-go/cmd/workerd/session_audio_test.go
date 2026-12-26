@@ -48,7 +48,7 @@ func newSessionAudioFixture(t *testing.T) sessionAudioFixture {
 	}
 	t.Cleanup(pool.Close)
 	f := sessionAudioFixture{t: t, pool: pool, q: h.Store, s: sessionstore.New(pool, h.Store), mux: http.NewServeMux(), now: time.Now().Truncate(time.Microsecond)}
-	if err := f.s.Migrate(t.Context()); err != nil {
+	if err := f.s.Migrate(t.Context(), sessionstore.HiddenSpeechFile); err != nil {
 		t.Fatal(err)
 	}
 	if err := sessionprivacy.New(pool).Migrate(t.Context()); err != nil {

@@ -291,7 +291,7 @@ func audioDatabase(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if err := sessionstore.New(pool, h.Store).Migrate(t.Context()); err != nil {
+	if err := sessionstore.New(pool, h.Store).Migrate(t.Context(), sessionstore.HiddenSpeechFile); err != nil {
 		t.Fatal(err)
 	}
 	if err := sessionprivacy.New(pool).Migrate(t.Context()); err != nil {

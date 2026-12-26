@@ -28,7 +28,7 @@ func (f *handoverFixture) dropHiddenTables() {
 
 func (f *handoverFixture) makeHiddenTables() {
 	f.t.Helper()
-	if err := f.gpu.store.Migrate(f.t.Context()); err != nil {
+	if err := f.gpu.store.Migrate(f.t.Context(), sessionstore.HiddenSpeechFile); err != nil {
 		f.t.Fatal(err)
 	}
 }

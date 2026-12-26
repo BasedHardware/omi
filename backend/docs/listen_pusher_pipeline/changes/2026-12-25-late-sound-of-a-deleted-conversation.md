@@ -30,6 +30,7 @@ in [Late sound of a deleted conversation](../sync-and-recovery.md#late-sound-of-
   ones.
 - The two tables come from a migration that Release applies by hand, and servers are installed from main many times a day.
   So they run without the tables, as before, and begin to hide when the tables are there. The tables come last: an
-  earlier backend does not send the person's deletion on.
+  earlier backend does not send the person's deletion on. The full migration applies every file that is missing, so it
+  passes over this one until a change of its own takes it off `held_migrations.txt`.
 
 No flag. No data is rewritten: conversations that already came back stay as they are.

@@ -7,6 +7,8 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +23,15 @@ import (
 
 //go:embed migrations/*.sql
 var migrations embed.FS
+
+// heldMigrations names the files that Migrate passes over. The deploy workflow's ledger check reads the same list. A
+// change that takes a name off it is the decision to apply that file with the next approved migration.
+//
+//go:embed held_migrations.txt
+var heldMigrations string
+
+// HiddenSpeechFile creates the tables of hidden words.
+const HiddenSpeechFile = "023_hidden_speech.sql"
 
 // MigrationFiles returns the same immutable SQL used by Ready and Migrate.
 func MigrationFiles() embed.FS { return migrations }
@@ -93,8 +104,8 @@ func New(pool *pgxpool.Pool, q *queue.Store) *Store { return &Store{pool: pool, 
 // MigrationLock serializes manual and install-time migrations.
 const MigrationLock = 6617271580795099304
 
-// Migrate applies the session log migrations.
-func (s *Store) Migrate(ctx context.Context) error {
+// Migrate applies the session log migrations. It passes over the held ones, except those that the caller names.
+func (s *Store) Migrate(ctx context.Context, named ...string) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(MigrationLock)); err != nil {
 			return err
@@ -102,7 +113,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_sessionstore (name text PRIMARY KEY, checksum text NOT NULL)"); err != nil {
 			return err
 		}
-		return s.checkSchema(ctx, tx, tx)
+		return s.checkSchema(ctx, tx, tx, named...)
 	})
 }
 
@@ -112,7 +123,9 @@ type database interface {
 
 // ByHand names a migration that Release applies on its own time. Servers run without it, and an install does not wait
 // for it. It is still applied only by hand.
-func ByHand(name string) bool { return name == "023_hidden_speech.sql" }
+func ByHand(name string) bool { return name == HiddenSpeechFile }
+
+func heldBack(name string) bool { return slices.Contains(strings.Fields(heldMigrations), name) }
 
 // Hides reports whether the words of deleted time can be hidden yet.
 func (s *Store) Hides(ctx context.Context) (bool, error) { return pg.HiddenSpeech(ctx, s.pool) }
@@ -128,7 +141,7 @@ func (s *Store) Ready(ctx context.Context) error {
 	return nil
 }
 
-func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) error {
+func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx, named ...string) error {
 	files, err := migrations.ReadDir("migrations")
 	if err != nil {
 		return err
@@ -142,6 +155,7 @@ func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) erro
 		var got string
 		err = db.QueryRow(ctx, "SELECT checksum FROM schema_sessionstore WHERE name=$1", file.Name()).Scan(&got)
 		switch {
+		case errors.Is(err, pgx.ErrNoRows) && apply != nil && heldBack(file.Name()) && !slices.Contains(named, file.Name()):
 		case errors.Is(err, pgx.ErrNoRows) && apply != nil:
 			if writeErr := pg.ApplyMigration(ctx, apply, string(raw)); writeErr != nil {
 				return fmt.Errorf("session migration %s: %w", file.Name(), writeErr)

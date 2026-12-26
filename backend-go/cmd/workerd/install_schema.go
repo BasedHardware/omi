@@ -171,7 +171,7 @@ func manualOnly(name string) bool {
 		"015_summary_cohort.sql",
 		"018_record_retention.sql",
 		"020_summary_cohort_deletions.sql",
-		"023_hidden_speech.sql":
+		sessionstore.HiddenSpeechFile:
 		return true
 	}
 	return false

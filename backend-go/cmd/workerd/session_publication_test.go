@@ -33,7 +33,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	t.Cleanup(pool.Close)
 	q := h.Store
 	s := sessionstore.New(pool, q)
-	if err := s.Migrate(ctx); err != nil {
+	if err := s.Migrate(ctx, sessionstore.HiddenSpeechFile); err != nil {
 		t.Fatal(err)
 	}
 	privacy := sessionprivacy.New(pool)

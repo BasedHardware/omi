@@ -33,7 +33,7 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	store := sessionstore.New(pool, h.Store)
-	if err := store.Migrate(ctx); err != nil {
+	if err := store.Migrate(ctx, sessionstore.HiddenSpeechFile); err != nil {
 		t.Fatal(err)
 	}
 	if err := sessionprivacy.New(pool).Migrate(ctx); err != nil {

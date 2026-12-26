@@ -42,6 +42,15 @@ def inventory(root):
     return expected
 
 
+def held_back(root, expected):
+    """Files that `workerd migrate` passes over. Releases before the list have none."""
+    names = root / "adapters/sessionstore/held_migrations.txt"
+    held = {("session", name) for name in names.read_text().split()} if names.exists() else set()
+    if held - expected.keys():
+        raise ValueError("held file is not a migration")
+    return held
+
+
 def unapproved(root, expected, missing, approved):
     """SQL a full `workerd migrate` would execute now whose bytes are not approved: the pending files, plus the
     privacy files, which have no ledger and are replayed each time."""
@@ -85,7 +94,7 @@ def observe(phase):
     return json.loads(subprocess.check_output([*kubectl, "logs", f"job/{name}"]))
 
 
-def compare(phase, expected, observation):
+def compare(phase, expected, observation, held=frozenset()):
     utc, rows = observation
     if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", utc) or not isinstance(rows, list):
         raise ValueError("invalid observation")
@@ -96,15 +105,15 @@ def compare(phase, expected, observation):
             raise ValueError("invalid ledger row")
         actual[key] = sha if isinstance(sha, str) and re.fullmatch("[a-f0-9]{64}", sha) else "invalid"
 
-    missing = sorted(expected.keys() - actual.keys())
+    missing = sorted(expected.keys() - actual.keys() - held)
     counts = {"queue": 0, "session": 0}
     lines = [f"{phase} observed {utc}"]
     # Before a migration something must be pending; after it nothing may be. An approved install allows both.
     ok = {"ledger-before": bool(missing), "ledger-after": not missing, "apply-approved": True}[phase]
     for key in sorted(expected.keys() | actual.keys()):
         ledger, name = key
-        if key in missing:
-            result = "missing"
+        if key not in actual:
+            result = "missing" if key in missing else "held"
         elif key not in expected:
             result = "unexpected"
             ok = False
@@ -130,9 +139,12 @@ def main(phase, approved=None):
     try:
         root = Path("backend-go/internal")
         expected = inventory(root)
-        ok, report, missing = compare(phase, expected, observe(phase))
+        held = held_back(root, expected)
+        ok, report, missing = compare(phase, expected, observe(phase), held)
         if phase == "apply-approved":
             refused = unapproved(root, expected, missing, approved.split(","))
+            # An approved file that the migration would pass over is a mistake, not a success.
+            refused += sorted(f"{ledger}/{name} (held)" for ledger, name in held if expected[ledger, name] in approved)
             report += f"\nunapproved SQL: {', '.join(refused) or 'none'}"
             ok = ok and not refused
     except (OSError, ValueError, TypeError, subprocess.CalledProcessError):
