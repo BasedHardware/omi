@@ -441,10 +441,11 @@ class RewindSettings: ObservableObject {
     self.removedDefaults = exclusions.removedDefaults
     self.excludedApps = exclusions.apps
     RewindCaptureExclusionGeneration.setInitialExcludedApps(self.excludedApps)
-    NotificationCenter.default.addObserver(
-      forName: .accountSettingsDidChange, object: nil, queue: nil
-    ) { [weak self] _ in self?.reloadAccountSettings() }
+    accountChange = NotificationCenter.default.publisher(for: .accountSettingsDidChange)
+      .sink { [weak self] _ in self?.reloadAccountSettings() }
   }
+
+  private var accountChange: AnyCancellable?
 
   /// Values that were just read are not stored again.
   private var isReloading = false
