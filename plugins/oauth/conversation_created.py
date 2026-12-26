@@ -53,12 +53,12 @@ LINK_EXPIRED = 'This setup link expired. Open Notion setup from the Omi app agai
 NOT_CONNECTED = "Notion wasn't connected. You can try again."
 
 
-def _setup_link_error(request: Request, message: str):
+def _setup_link_error(request: Request, message: str, *, status_code: int = 401):
     return templates.TemplateResponse(
         request=request,
         name="setup_notion_crm.html",
         context={"error_message": message},
-        status_code=401,
+        status_code=status_code,
         headers=PRIVATE_PAGE,
     )
 
@@ -149,8 +149,10 @@ async def callback_auth_notion_crm(request: Request, state: str = '', code: str 
     try:
         store_notion_crm_connection(uid, access_token, database_id)
     except RedisError:
-        # Preserve the store's refusal page. Never mint a new grant on an uncertain commit.
-        return _setup_page(request, uid, grant, "Something went wrong. Please try again! \n (code: 400006)")
+        # The save attempt spent the link, so only a fresh launch can retry.
+        return _setup_link_error(
+            request, "Something went wrong. Open Notion setup from the Omi app again. (code: 400006)", status_code=200
+        )
     clear_notion_refusals(uid)
     return templates.TemplateResponse(request=request, name="okpage.html", headers=PRIVATE_PAGE)
 

@@ -374,7 +374,8 @@ class ReconnectTests(DeliveryTestCase):
         self.fs.fail_commits = True
         page = self.reconnect()
         self.assertIn("400006", page.text)
-        self.assertIn("Connect with Notion", page.text)
+        self.assertIn("Open Notion setup from the Omi app again", page.text)
+        self.assertNotIn("Connect with Notion", page.text)
         self.assertNotIn("Notion is connected", page.text)
         self.fs.fail_commits = False
         self.check_delivery("key-1", "db-1")
