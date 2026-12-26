@@ -730,7 +730,9 @@ def claim_created(uid, cid, *, firestore_client=None):
     return run_preloaded_transaction_with_contention_retry(client, claim)
 
 
-def finish_created(uid, cid, attempt, *, delivered, dropped=False, deferred=False, firestore_client=None):
+def finish_created(
+    uid, cid, attempt, *, delivered, dropped=False, deferred=False, withheld=False, firestore_client=None
+):
     """Record the delivery, drop an obligation the row no longer qualifies for, or release the claim.
 
     Fenced by the attempt number so a superseded claimant cannot settle a successor's attempt.
@@ -757,6 +759,9 @@ def finish_created(uid, cid, attempt, *, delivered, dropped=False, deferred=Fals
                     'v3_created_delivered_at': datetime.now(timezone.utc),
                 },
             )
+        elif withheld:
+            # Terminal without an acknowledgement. Later notes must not arm the same card again.
+            tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None, 'v3_created_withheld': True})
         elif deferred:
             # Lease numbers stay monotonic even when the source was unavailable.
             if not row.get('v3_created_claim_until'):
