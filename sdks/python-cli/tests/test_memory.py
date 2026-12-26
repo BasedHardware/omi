@@ -157,19 +157,46 @@ def test_memory_pretty_preserves_markup_like_content(authed_profile, respx_mock,
 
 
 def test_memory_export_json_stdout(authed_profile, respx_mock, cli_runner) -> None:
-    respx_mock.get("/v1/dev/user/memories").respond(
-        json=[{"id": "m1", "content": "Export me", "category": "work", "visibility": "private", "tags": ["python"]}]
+    import httpx
+
+    route = respx_mock.get("/v1/dev/user/memories").mock(
+        side_effect=[
+            httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "m1",
+                        "content": "Export me",
+                        "category": "work",
+                        "visibility": "private",
+                        "tags": ["python"],
+                    }
+                ],
+            ),
+            httpx.Response(200, json=[]),
+        ]
     )
     result = cli_runner.invoke(app, ["memory", "export", "--format", "json"])
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     assert len(payload) == 1
     assert payload[0]["id"] == "m1"
+    assert len(route.calls) == 2
 
 
 def test_memory_export_csv_to_file(authed_profile, respx_mock, cli_runner, tmp_path) -> None:
-    respx_mock.get("/v1/dev/user/memories").respond(
-        json=[{"id": "m1", "content": "CSV export", "category": "work", "visibility": "private", "tags": ["tag1"]}]
+    import httpx
+
+    route = respx_mock.get("/v1/dev/user/memories").mock(
+        side_effect=[
+            httpx.Response(
+                200,
+                json=[
+                    {"id": "m1", "content": "CSV export", "category": "work", "visibility": "private", "tags": ["tag1"]}
+                ],
+            ),
+            httpx.Response(200, json=[]),
+        ]
     )
     out_file = tmp_path / "export.csv"
     result = cli_runner.invoke(app, ["memory", "export", "--format", "csv", "--output", str(out_file)])
@@ -180,18 +207,27 @@ def test_memory_export_csv_to_file(authed_profile, respx_mock, cli_runner, tmp_p
     assert content.startswith("\ufeff")
     assert "id,category,visibility,content,tags" in content
     assert "m1,work,private,CSV export,tag1" in content
+    assert len(route.calls) == 2
 
 
 def test_memory_export_csv_formula_injection_guard(authed_profile, respx_mock, cli_runner, tmp_path) -> None:
-    respx_mock.get("/v1/dev/user/memories").respond(
-        json=[
-            {
-                "id": "m1",
-                "content": "=1+1",
-                "category": "+work",
-                "visibility": "-private",
-                "tags": ["@tag"],
-            }
+    import httpx
+
+    route = respx_mock.get("/v1/dev/user/memories").mock(
+        side_effect=[
+            httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "m1",
+                        "content": "=1+1",
+                        "category": "+work",
+                        "visibility": "-private",
+                        "tags": ["@tag"],
+                    }
+                ],
+            ),
+            httpx.Response(200, json=[]),
         ]
     )
     out_file = tmp_path / "export_formula.csv"
@@ -202,6 +238,7 @@ def test_memory_export_csv_formula_injection_guard(authed_profile, respx_mock, c
     assert "'+work" in content
     assert "'-private" in content
     assert "'@tag" in content
+    assert len(route.calls) == 2
 
 
 def test_memory_export_pagination_scans_past_short_page(authed_profile, respx_mock, cli_runner) -> None:
@@ -210,7 +247,7 @@ def test_memory_export_pagination_scans_past_short_page(authed_profile, respx_mo
 
     page1 = [{"id": f"m{i}", "content": "x", "category": "work"} for i in range(50)]
     page2 = [{"id": "target", "content": "later page", "category": "work"}]
-    page3 = []
+    page3: list[dict] = []
 
     route = respx_mock.get("/v1/dev/user/memories").mock(
         side_effect=[httpx.Response(200, json=page1), httpx.Response(200, json=page2), httpx.Response(200, json=page3)]
@@ -222,23 +259,115 @@ def test_memory_export_pagination_scans_past_short_page(authed_profile, respx_mo
     assert len(payload) == 51
     assert payload[-1]["id"] == "target"
     assert len(route.calls) == 3
+    assert route.calls[1].request.url.params["offset"] == "100"
+
+
+def test_memory_export_follows_truncation_headers_and_reports_incomplete(
+    authed_profile, respx_mock, cli_runner, tmp_path
+) -> None:
+    import httpx
+
+    route = respx_mock.get("/v1/dev/user/memories").mock(
+        side_effect=[
+            httpx.Response(
+                200,
+                json=[{"id": "m1", "content": "first"}],
+                headers={"X-Omi-List-Truncated": "true", "X-Omi-Next-Offset": "37"},
+            ),
+            httpx.Response(
+                200,
+                json=[{"id": "m2", "content": "second"}],
+                headers={"X-Omi-List-Truncated": "true"},
+            ),
+        ]
+    )
+    out_file = tmp_path / "partial.json"
+    result = cli_runner.invoke(app, ["memory", "export", "--format", "json", "--output", str(out_file)])
+    assert result.exit_code == 3
+    assert "incomplete" in result.stderr.lower()
+    assert len(route.calls) == 2
+    assert route.calls[1].request.url.params["offset"] == "37"
+    assert [m["id"] for m in json.loads(out_file.read_text(encoding="utf-8"))] == ["m1", "m2"]
+
+
+def test_memory_export_stops_at_5000_offset_limit(authed_profile, respx_mock, cli_runner, tmp_path) -> None:
+    import httpx
+
+    responses = [httpx.Response(200, json=[{"id": f"m{i}", "content": "x"}]) for i in range(49)]
+    responses.append(
+        httpx.Response(
+            200,
+            json=[{"id": "m49", "content": "x"}],
+            headers={"X-Omi-List-Truncated": "true", "X-Omi-Has-More": "true"},
+        )
+    )
+    route = respx_mock.get("/v1/dev/user/memories").mock(side_effect=responses)
+    out_file = tmp_path / "capped.json"
+    result = cli_runner.invoke(app, ["memory", "export", "--format", "json", "--output", str(out_file)])
+    assert result.exit_code == 3
+    assert "incomplete" in result.stderr.lower()
+    assert "5000" in result.stderr
+    assert len(route.calls) == 50
+    for call in route.calls:
+        offset = int(call.request.url.params["offset"])
+        limit = int(call.request.url.params["limit"])
+        assert offset + limit <= 5000
+    assert len(json.loads(out_file.read_text(encoding="utf-8"))) == 50
+
+
+def test_memory_export_empty_truncated_first_page_preserves_existing_file(
+    authed_profile, respx_mock, cli_runner, tmp_path
+) -> None:
+    import httpx
+
+    respx_mock.get("/v1/dev/user/memories").mock(
+        return_value=httpx.Response(200, json=[], headers={"X-Omi-List-Truncated": "true"})
+    )
+    out_file = tmp_path / "backup.json"
+    out_file.write_text('[{"id": "keep"}]', encoding="utf-8")
+    result = cli_runner.invoke(app, ["memory", "export", "--format", "json", "--output", str(out_file)])
+    assert result.exit_code == 3
+    assert out_file.read_text(encoding="utf-8") == '[{"id": "keep"}]'
+
+
+def test_memory_export_rejects_non_json_stdout_in_json_mode(authed_profile, cli_runner) -> None:
+    result = cli_runner.invoke(app, ["--json", "memory", "export", "--format", "csv"])
+    assert result.exit_code == 1
+    assert "--output" in result.stderr
 
 
 def test_memory_export_passes_categories_param(authed_profile, respx_mock, cli_runner) -> None:
-    route = respx_mock.get("/v1/dev/user/memories").respond(
-        json=[{"id": "m1", "content": "filtered", "category": "work"}]
+    import httpx
+
+    route = respx_mock.get("/v1/dev/user/memories").mock(
+        side_effect=[
+            httpx.Response(200, json=[{"id": "m1", "content": "filtered", "category": "work"}]),
+            httpx.Response(200, json=[]),
+        ]
     )
     result = cli_runner.invoke(app, ["memory", "export", "--categories", "work,skills"])
     assert result.exit_code == 0
-    assert route.calls.last.request.url.params["categories"] == "work,skills"
+    assert route.calls[0].request.url.params["categories"] == "work,skills"
+    assert len(route.calls) == 2
 
 
 def test_memory_export_markdown_stdout(authed_profile, respx_mock, cli_runner) -> None:
-    respx_mock.get("/v1/dev/user/memories").respond(
-        json=[{"id": "m1", "content": "Markdown export", "category": "skills", "visibility": "public", "tags": []}]
+    import httpx
+
+    route = respx_mock.get("/v1/dev/user/memories").mock(
+        side_effect=[
+            httpx.Response(
+                200,
+                json=[
+                    {"id": "m1", "content": "Markdown export", "category": "skills", "visibility": "public", "tags": []}
+                ],
+            ),
+            httpx.Response(200, json=[]),
+        ]
     )
     result = cli_runner.invoke(app, ["memory", "export", "-f", "markdown"])
     assert result.exit_code == 0
     assert "type: omi-memories" in result.stdout
     assert "### Memory `m1`" in result.stdout
     assert "Markdown export" in result.stdout
+    assert len(route.calls) == 2

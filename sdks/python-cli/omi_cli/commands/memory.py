@@ -3,7 +3,9 @@
 import csv
 import io
 import json
+import os
 import sys
+import tempfile
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
@@ -80,9 +82,7 @@ def get_memory(
     ctx = _ctx(typer_ctx)
     with ctx.make_client() as client:
         # The developer API rejects offset + limit above 5,000.
-        item = client.find_by_id(
-            "/v1/dev/user/memories", memory_id, "Memory", page_size=100, max_pages=50
-        )
+        item = client.find_by_id("/v1/dev/user/memories", memory_id, "Memory", page_size=100, max_pages=50)
     ctx.renderer.emit(item, title="memory")
 
 
@@ -164,11 +164,15 @@ def spreadsheet_text(value: Any) -> str:
     """
     if value is None:
         return ""
-    if not isinstance(value, str):
-        value = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
-    if value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")):
-        return "'" + value
-    return value
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, (dict, list)):
+        text = json.dumps(value, ensure_ascii=False)
+    else:
+        text = str(value)
+    if text.lstrip().startswith(("=", "+", "-", "@")) or text.startswith(("\t", "\r", "\n")):
+        return "'" + text
+    return text
 
 
 def _memories_to_csv(items: list[dict[str, Any]]) -> str:
@@ -176,9 +180,11 @@ def _memories_to_csv(items: list[dict[str, Any]]) -> str:
     # Prepend UTF-8 BOM so Excel/Sheets decode UTF-8 correctly
     output.write("\ufeff")
     fieldnames = ["id", "category", "visibility", "content", "tags", "created_at", "updated_at"]
-    writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="ignore")
+    writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="ignore", lineterminator="\n")
     writer.writeheader()
     for item in items:
+        if not isinstance(item, dict):
+            continue
         row: dict[str, str] = {}
         for field in fieldnames:
             val = item.get(field)
@@ -189,28 +195,37 @@ def _memories_to_csv(items: list[dict[str, Any]]) -> str:
     return output.getvalue()
 
 
+def _safe_inline_md(value: Any, default: str = "") -> str:
+    if value is None:
+        return default
+    return str(value).replace("\r", " ").replace("\n", " ").replace("`", "'")
+
+
 def _memories_to_markdown(items: list[dict[str, Any]]) -> str:
+    dict_items = [m for m in items if isinstance(m, dict)]
     lines = [
         "---",
         "type: omi-memories",
-        f"total: {len(items)}",
+        f"total: {len(dict_items)}",
         "---",
         "",
         "# Memories Export",
         "",
     ]
-    if not items:
+    if not dict_items:
         lines.append("_No memories found._")
         return "\n".join(lines) + "\n"
 
-    for m in items:
-        m_id = m.get("id", "unknown")
-        cat = m.get("category", "uncategorized")
-        vis = m.get("visibility", "private")
-        content = m.get("content", "")
-        created = m.get("created_at", "")
-        tags = m.get("tags") or []
-        tag_str = ", ".join(f"`#{t}`" for t in tags) if tags else ""
+    for m in dict_items:
+        m_id = _safe_inline_md(m.get("id"), "unknown")
+        cat = _safe_inline_md(m.get("category"), "uncategorized")
+        vis = _safe_inline_md(m.get("visibility"), "private")
+        raw_content = m.get("content", "")
+        content = "" if raw_content is None else str(raw_content)
+        created = _safe_inline_md(m.get("created_at"), "")
+        raw_tags = m.get("tags")
+        tags = [t for t in raw_tags if t is not None] if isinstance(raw_tags, list) else []
+        tag_str = ", ".join(f"`#{_safe_inline_md(t)}`" for t in tags) if tags else ""
 
         lines.append(f"### Memory `{m_id}`")
         lines.append(f"- **Category:** {cat}")
@@ -223,6 +238,37 @@ def _memories_to_markdown(items: list[dict[str, Any]]) -> str:
         lines.append(content)
         lines.append("")
     return "\n".join(lines)
+
+
+def _write_text_atomic(path: Path, content: str) -> None:
+    tmp_path: Optional[Path] = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            errors="replace",
+            newline="",
+            dir=path.parent,
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(content)
+        os.replace(tmp_path, path)
+    except OSError as exc:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise UsageError(message=f"Could not write export to {path}: {exc}") from exc
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
 
 
 @app.command("export", help="Export memories to a file or stdout (JSON, CSV, Markdown).")
@@ -247,21 +293,24 @@ def export_memories(
     ),
 ) -> None:
     ctx = _ctx(typer_ctx)
-    items: list[dict[str, Any]] = []
-    page_size = 100
-    offset = 0
-    with ctx.make_client() as client:
-        while True:
-            params: dict[str, Any] = {"limit": page_size, "offset": offset}
-            if categories:
-                params["categories"] = categories
-            page = client.get("/v1/dev/user/memories", params=params)
-            if not page:
-                break
-            items.extend(page)
-            offset += page_size
-
     fmt = format.value
+    if output is None and ctx.renderer.json_mode and fmt != "json":
+        raise UsageError(message="Use --output with a non-JSON format in --json mode.")
+    if output is not None and output.exists() and output.is_dir():
+        raise UsageError(message=f"Output path is a directory: {output}")
+
+    params: dict[str, Any] = {}
+    if categories:
+        params["categories"] = categories
+    with ctx.make_client() as client:
+        # The developer API rejects offset + limit above 5,000.
+        items, unfinished = client.list_all_rows(
+            "/v1/dev/user/memories",
+            params=params,
+            page_size=100,
+            max_offset_limit=5000,
+        )
+
     if fmt == "json":
         content = json.dumps(items, indent=2)
     elif fmt == "csv":
@@ -270,12 +319,19 @@ def export_memories(
         content = _memories_to_markdown(items)
 
     if output is not None:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(content, encoding="utf-8")
-        ctx.renderer.success(f"Exported {len(items)} memories to [bold]{escape(str(output))}[/bold]")
+        _write_text_atomic(output, content)
+        if unfinished is None:
+            ctx.renderer.success(f"Exported {len(items)} memories to [bold]{escape(str(output))}[/bold]")
+        else:
+            ctx.renderer.warn(f"Exported {len(items)} memories (incomplete) to [bold]{escape(str(output))}[/bold]")
     else:
         if ctx.renderer.json_mode and fmt == "json":
             ctx.renderer.emit(items)
         else:
-            sys.stdout.write(content if content.endswith("\n") else content + "\n")
+            out_text = content if content.endswith("\n") else content + "\n"
+            encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+            sys.stdout.write(out_text.encode(encoding, errors="replace").decode(encoding))
             sys.stdout.flush()
+
+    if unfinished:
+        raise unfinished
