@@ -13337,7 +13337,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Imena govorcev, samodejno zaznana';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Neomejena vprašanja, v vseh pogovorih';
+  String get paywallTrialSlideAskTitle => '1.000 vprašanj na mesec, v vseh pogovorih';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Pripravite nadaljevalno e-pošto s tega sestanka.';
@@ -13382,7 +13382,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get paywallTrialProofLabel => 'Kaj pravijo ljudje';
 
   @override
-  String get paywallTrialFeatureAsk => 'Neomejeno Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 vprašanj za Omi na mesec';
 
   @override
   String get paywallTrialBilledMonthly => 'Mesečno zaračunavanje';
@@ -17951,16 +17951,8 @@ class AppLocalizationsSl extends AppLocalizations {
       'Nadgradite za prepise v oblaku v realnem času in oznake govorcev brez čakanja na polnilnik.';
 
   @override
-  String get leadAgentTitle => 'Glavni agent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Tapnite obesek in govorite. $name prejme, kar povedate, in odgovori v lastnem klepetu.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return 'Glas za $name še ni nastavljen. Kopirajte to navodilo in ga prilepite v klepet z $name. Vse, kar poveste do takrat, bo počakalo.';
+    return '$name še nima nastavljenega glasu. Kopirajte ta poziv in ga prilepite v pogovor z $name, da bo agent lahko odgovarjal na gumb na pendantu.';
   }
 
   @override
@@ -17994,65 +17986,65 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Naj vaša persona uporablja zasebne podatke?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Ali naj bo vaša persona javna?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '„$name“ je javna. Ljudje, ki se z njo pogovarjajo, se lahko naučijo iz vsega, kar uporablja.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Trenutno lahko to vključuje vaše zasebne spomine in nedavne pogovore.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Ko bo „$name“ javna, se bodo ljudje, ki se z njo pogovarjajo, lahko učili iz vsega, kar uporablja. Izberite, kaj bo to.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Uporabi samo javne podatke';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Samo spomini, označeni kot javni, in vaše povezane objave na X. Omi ustrezno prepiše vašo persono in njen opis.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Dovoli zasebne podatke';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Tudi vaše zasebne spomine in nedavne pogovore. Drugi ljudje lahko izvedo, kaj je v njih.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Dokler ne izberete, se nič ne spremeni. Odgovorite ali to spremenite v Nastavitvah, v razdelku Podatki in zasebnost.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'To lahko pozneje spremenite v Nastavitvah, v razdelku Podatki in zasebnost.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Shranjeno. Omi prepisuje vašo persono.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Shranjeno. Vaša persona lahko uporablja zasebne podatke.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Javna persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Česa se ljudje lahko naučijo iz vaše persone';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Uporablja samo javne spomine in objave na X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Lahko uporablja zasebne spomine in pogovore';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Še ni izbrano. Lahko uporablja nedavne pogovore';
 
   @override
   String get freshNoOmiGetOne => 'Še nimate Omija? Naročite ga';
@@ -18259,4 +18251,72 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Opomnili vas bomo, preden se preizkusno obdobje konča.';
+
+  @override
+  String get doubleTapAskOmi => 'Vprašaj Omi (enojni tap izklopljen)';
+
+  @override
+  String get pendantButtonTitle => 'Gumb na pendantu';
+
+  @override
+  String get pendantButtonOmi => 'Omi (privzeto)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Odgovarja na gumb na pendantu';
+
+  @override
+  String get pendantButtonLiveWebhook => 'V živo · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'V živo · Posluša';
+
+  @override
+  String get pendantButtonQueuing => 'Pripravljeno · Vrsta brez povezave';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Zahteva nastavitev glasu';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Nastavite agenta za glas…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Dotaknite se agenta na tem seznamu, da ga povežete, ali kopirajte njegov poziv za nastavitev glasu.';
+
+  @override
+  String get pendantButtonSendTest => 'Pošlji test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Dostavljeno';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Dostavljeno v $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Glasovni predal še ni nastavljen';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent trenutno ne posluša';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Storitev zbujanja ni na voljo — poskusite znova';
+
+  @override
+  String get pendantButtonTestTimeout => 'Potekel čas čakanja na webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Zavrnjen URL webhooka';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook je vrnil $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Preveč testov. Počakajte minuto in poskusite znova.';
+
+  @override
+  String get pendantButtonTestFailed => 'Pošiljanje testa ni uspelo. Poskusite znova.';
 }

@@ -73,6 +73,7 @@ final class NotificationSettingsSyncCoordinator {
   func start() {
     if !started {
       started = true
+      NotificationService.adoptPendingNotificationSettingsSync(defaults: defaults)
       authObserver = NotificationCenter.default.addObserver(
         forName: .sessionDidAuthenticate,
         object: nil,
@@ -112,9 +113,10 @@ final class NotificationSettingsSyncCoordinator {
   /// arm bounded backoff until a later attempt completes the matching revision.
   func enqueue(enabled: Bool?, frequency: Int, revision: Int) {
     let previous = pushTail
+    let owner = RuntimeOwnerIdentity.currentOwnerId()
     pushTail = Task { [weak self] in
       await previous?.value
-      await self?.pushOnce(enabled: enabled, frequency: frequency, revision: revision)
+      await self?.pushOnce(enabled: enabled, frequency: frequency, revision: revision, owner: owner)
     }
   }
 
@@ -139,10 +141,13 @@ final class NotificationSettingsSyncCoordinator {
   /// the stale server pair. Telemetry is therefore recorded only afterwards.
   private func reconcileOnce() async {
     guard isSignedIn() else { return }
+    NotificationService.adoptPendingNotificationSettingsSync(defaults: defaults)
     let revisionAtStart = defaults.integer(forKey: NotificationService.settingsSyncRevisionDefaultsKey)
     let pendingAtStart = NotificationService.hasPendingNotificationSettingsSync(defaults: defaults)
+    let owner = RuntimeOwnerIdentity.currentOwnerId()
     do {
-      let server = try await remote.get()
+      let server = try await RecordingOwnerScope.forCurrentSession { try await remote.get() }
+      guard owner == RuntimeOwnerIdentity.currentOwnerId() else { return }
       let revisionNow = defaults.integer(forKey: NotificationService.settingsSyncRevisionDefaultsKey)
       let pendingNow = NotificationService.hasPendingNotificationSettingsSync(defaults: defaults)
       let localEnabled = NotificationService.areNotificationsEnabled(defaults: defaults)
@@ -175,6 +180,7 @@ final class NotificationSettingsSyncCoordinator {
       } else {
         defaults.set(server.enabled, forKey: NotificationService.masterEnabledDefaultsKey)
         defaults.set(server.frequency, forKey: NotificationService.frequencyDefaultsKey)
+        NotificationService.discardPendingNotificationSettingsSync(defaults: defaults)
         if driftObserved {
           driftObserved = false
           log("NotificationSettingsSync: drift healed — hydrated local mirror from server")
@@ -214,13 +220,19 @@ final class NotificationSettingsSyncCoordinator {
     await retryTask?.value
   }
 
-  private func pushOnce(enabled: Bool?, frequency: Int, revision: Int) async {
+  private func pushOnce(enabled: Bool?, frequency: Int, revision: Int, owner: String?) async {
     guard isSignedIn() else {
       scheduleRetry()
       return
     }
+    // The change may have been queued by an account that has since been replaced.
+    guard owner == nil || owner == RuntimeOwnerIdentity.currentOwnerId(),
+      NotificationService.hasPendingNotificationSettingsSync(defaults: defaults)
+    else { return }
     do {
-      _ = try await remote.update(enabled: enabled, frequency: frequency)
+      _ = try await RecordingOwnerScope.forCurrentSession {
+        try await remote.update(enabled: enabled, frequency: frequency)
+      }
       NotificationService.completeNotificationSettingsSync(revision: revision, defaults: defaults)
       if !NotificationService.hasPendingNotificationSettingsSync(defaults: defaults) {
         retryAttempt = 0

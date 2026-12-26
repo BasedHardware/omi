@@ -69,6 +69,8 @@ def test_integration_list_uses_presentation_collector(monkeypatch, overdue, gate
     monkeypatch.setattr(integration.apps_db, 'get_app_by_id_db', lambda app_id: {'id': app_id, 'name': 'test'})
     monkeypatch.setattr(integration.redis_db, 'get_enabled_apps', lambda uid: ['app'])
     monkeypatch.setattr(integration.apps_utils, 'app_can_read_conversations', lambda app: True)
+    monkeypatch.setattr(integration.media_disclosure, 'get_firestore_client', MagicMock())
+    monkeypatch.setattr(integration.media_disclosure, 'deleted_ids', lambda *a, **kw: set())
     result = integration.get_conversations_via_integration(
         request=MagicMock(),
         app_id='app',

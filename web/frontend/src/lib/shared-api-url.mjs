@@ -15,3 +15,22 @@ export function sharedApiUrl(base, ...segments) {
   const encoded = segments.map((segment) => encodeURIComponent(segment)).join('/');
   return `${trimmed}/${encoded}`;
 }
+
+/**
+ * Read a shared resource. `undefined` means the server said it is gone or never
+ * existed. An outage throws, so the page shows "didn't load, try again" instead of
+ * telling the visitor that the share was removed.
+ *
+ * @param {string} url from sharedApiUrl
+ * @returns {Promise<any>}
+ */
+export async function fetchShared(url) {
+  const response = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+  });
+  if (response.ok) return response.json();
+  if (response.status >= 500 || response.status === 429 || response.status === 408)
+    throw new Error(`Shared link unavailable (${response.status})`);
+  return undefined;
+}

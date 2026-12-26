@@ -1,8 +1,8 @@
 import { helperProcess } from '../ocr/helperProcess'
 import { unindexedRewindFrames } from '../ipc/db'
 import { persistFrameOcr } from './ocrPersist'
-import { rewindRoot } from './paths'
-import { readRewindFrame } from './frameFile'
+import { readAccountFrame } from './frameFile'
+import { getRewindAccount, getRewindAccountEpoch } from './rewindAccount'
 
 const BACKFILL_INTERVAL_MS = 4000
 const BATCH = 5
@@ -25,8 +25,9 @@ export function signalRewindOcrPending(): void {
 }
 
 async function backfill(): Promise<void> {
-  if (running || !pending) return
+  if (running || !pending || getRewindAccount() === null) return
   running = true
+  const epoch = getRewindAccountEpoch()
   // Clear optimistically BEFORE the query: a frame captured mid-sweep re-arms
   // `pending` via signalRewindOcrPending, so work is never lost by clearing early.
   pending = false
@@ -43,12 +44,15 @@ async function backfill(): Promise<void> {
       const context = { app: f.app, windowTitle: f.windowTitle }
       let jpeg: Buffer
       try {
-        jpeg = await readRewindFrame(rewindRoot(), f.imagePath)
+        jpeg = await readAccountFrame(f.imagePath)
       } catch {
+        if (epoch !== getRewindAccountEpoch()) break
         persistFrameOcr(f.id, '', context) // image gone; mark indexed so we stop retrying
         continue
       }
+      if (epoch !== getRewindAccountEpoch()) break
       const result = await helperProcess.ocr(jpeg)
+      if (epoch !== getRewindAccountEpoch()) break
       // Persists the text + per-line boxes AND queues it for semantic indexing —
       // see ocrPersist.ts for why those two are deliberately fused.
       persistFrameOcr(
@@ -59,6 +63,8 @@ async function backfill(): Promise<void> {
       )
     }
   } finally {
+    // Frames left behind by an account change are read again when it is signed in.
+    if (epoch !== getRewindAccountEpoch()) pending = true
     running = false
   }
 }
