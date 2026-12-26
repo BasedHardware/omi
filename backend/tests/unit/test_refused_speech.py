@@ -186,7 +186,7 @@ def test_unknown_clock_skips_before_claim_or_reads(refused, skew):
     assert added(before) == {('unclear',): 1.0}
 
 
-@pytest.mark.parametrize('jobs, expected', [(11, 'measured'), (12, 'too_large')])
+@pytest.mark.parametrize('jobs, expected', [(11, 'measured'), (12, 'many_units')])
 def test_document_budget_includes_privacy_lineage_and_plan(refused, jobs, expected):
     # One generation, five privacy reads, one intake and two reserved plan reads leave eleven jobs.
     segments = [f'segment-{i}' for i in range(jobs)]

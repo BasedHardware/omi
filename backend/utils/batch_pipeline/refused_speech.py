@@ -69,7 +69,7 @@ files = Counter(
     'omi_record_wal_handoff_refused_speech_files_total', 'Sampled refused uploads by measurement outcome', ['outcome']
 )
 cpu = Counter('omi_record_wal_handoff_refused_speech_cpu_seconds_total', 'Thread CPU spent on the measurement')
-for _outcome in ('measured', 'repeat', 'daily_limit', 'busy', 'too_large', 'unclear', 'failed'):
+for _outcome in ('measured', 'repeat', 'daily_limit', 'busy', 'too_large', 'many_units', 'unclear', 'failed'):
     files.labels(_outcome)
 go_seconds = Counter(
     'omi_record_wal_handoff_refused_speech_go_seconds_total',
@@ -310,7 +310,7 @@ def _run(*args) -> None:
     except _Unclear as error:
         outcome = 'unclear' if go is None else f"unclear_{error.args[0] if error.args else 'audio'}"
     except ArtifactReadLimit:
-        outcome = 'too_large'
+        outcome = 'many_units'
     except Exception as error:
         _note('measure', error)
     finally:

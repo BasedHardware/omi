@@ -26,6 +26,13 @@ recording is skipped as `unclear_no_recording`.
 As in the older count, "covered" means that the record has audio at that time, not that it is the same audio, and a sample is
 one group of files. If the phone sends a file again in another group, the file can be sampled again.
 
+The refusal is final one hour after the end of the uploaded audio. The recording may still be open then, and its audio that
+is not in a unit yet counts as missing.
+
+A recording is one unit up to its first pause over 30 seconds, and each pause starts another. With more than about ten units
+the reads run out, and the sample is `many_units`, not `measured`. These are the recordings with the most holes, so read
+`many_units` beside `measured`: the measured seconds leave them out.
+
 The coverage check removes the staged files, so a sampled upload keeps hard links from before the check until its answer.
 The links take the one measuring slot of the process for that time, so other samples there can be skipped as `busy`.
 They are removed on every way out.
