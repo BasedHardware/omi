@@ -440,6 +440,7 @@ def assign_in_transaction(
             if len(result.get('transcript_segments') or []) == len(current.get('transcript_segments') or []):
                 # No text landed or left, so the automatic verdict stands: skip the relevance rerun.
                 result['_sync_lineage_repeat_only'] = True
+                result['_sync_written'] = True
         if target_id not in full_ids and estimated <= SYNC_CONVERSATION_BYTE_BUDGET:
             transaction.update(collection.document(target_id), encoded)
             result['_sync_projected_size_bucket'] = projected_size_bucket(estimated)

@@ -12,6 +12,7 @@ from tests.unit.test_batch_pipeline_hold_recovery import (  # noqa: F401 (real_p
     _projected_segments,
     real_projection,
 )
+from utils.conversations.silent_redrive import is_silent_redrive
 from utils.conversations.v3.policy import awaiting_batch_transcript
 from utils.sync import assignment
 
@@ -204,3 +205,18 @@ def test_silent_unit_of_a_complete_record_still_replaces_provisional_text(silent
     silent.client.rows[(silent.namespace + '_jobs', 'unit')]['projection_binding']['partial_record'] = False
     silent.assign()
     assert not _projected_segments(silent)
+
+
+@pytest.mark.parametrize('decision', AUTOMATIC_DISCARDS)
+def test_silent_repair_of_a_complete_recording_keeps_its_mark_on_an_automatic_discard(
+    real_projection, decision
+):  # noqa: F811
+    """The row gets a new revision here, so the enrichment must still see that the repair was silent."""
+    lane = real_projection
+    lane.client.rows[lane.target_key] = _automatically_discarded(lane, decision)
+    for table in ('jobs', 'results'):
+        lane.client.rows[(lane.namespace + '_' + table, 'unit')]['result'] = {'outcome': 'silence'}
+    lane.client.rows[(lane.namespace + '_jobs', 'unit')]['speech_redrive'] = {'silent': True, 'state': 'completed'}
+    lane.assign()
+    row = lane.client.rows[lane.target_key]
+    assert row['sync_content_revision'] == 1 and is_silent_redrive(row)
