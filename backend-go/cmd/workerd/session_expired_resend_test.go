@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -236,6 +237,7 @@ func TestExpiredHoldIsHeldOnceWhenSentAgainWithoutMinutes(t *testing.T) {
 // A phone does not send held audio again, so an upgrade during the second hold goes through the paid release.
 func TestPaidReleaseCoversAHoldThatWasSentAgain(t *testing.T) {
 	f := newResendFixture(t)
+	f.gpu.store.Plans.Docs = docstoretest.Open(t).Store // no live recording has the clip
 	f.mustSend(0, clipAt(handoverKeyStart))
 	f.expireHolds()
 	f.mustSend(0, clipAt(handoverKeyStart))
