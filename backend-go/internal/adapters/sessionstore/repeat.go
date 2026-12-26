@@ -177,3 +177,16 @@ func withRepeats(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Ch
 	}
 	return chunks, nil
 }
+
+// attachUpload adds the upload to the chunks an earlier one admitted.
+func attachUpload(ctx context.Context, tx pgx.Tx, uid, handle string, keys []string, details session.UploadDetails) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `WITH mine AS (SELECT chunk_key FROM session_chunks
+  WHERE uid=$1 AND chunk_key=ANY($2) AND NOT upload_ids @> ARRAY[$3::text] ORDER BY chunk_key FOR NO KEY UPDATE)
+ UPDATE session_chunks c SET upload_ids=array_append(upload_ids,$3),
+ upload_details=upload_details||jsonb_build_object($3::text,jsonb_build_array($4::int,$5::text))
+ FROM mine WHERE c.uid=$1 AND c.chunk_key=mine.chunk_key`, uid, keys, handle, details.Files, details.Lane)
+	return err
+}

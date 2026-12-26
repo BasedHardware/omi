@@ -199,6 +199,14 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 	return out, err
 }
 
+func copiedKeys(copies map[stagedCopy]bool) []session.IdempotencyKey {
+	keys := make([]session.IdempotencyKey, 0, len(copies))
+	for c := range copies {
+		keys = append(keys, c.key)
+	}
+	return keys
+}
+
 // releaseCoveredOnce answers a key that released something with its first state.
 func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key string, plan AudioPlan, copies map[stagedCopy]bool, recorded map[session.IdempotencyKey]float64) (PaidRelease, error) {
 	var out PaidRelease
@@ -214,6 +222,10 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 	prior := tx.QueryRow(ctx, "SELECT state FROM session_audio_reservations WHERE uid=$1 AND request_key=$2", uid, digest).Scan(&out.State)
 	if !errors.Is(prior, pgx.ErrNoRows) {
 		return out, prior
+	}
+	// Before a finite claim, which settles finished chunks and the month's reservation.
+	if err := lockSessionsOf(ctx, tx, uid, copiedKeys(copies)); err != nil {
+		return out, err
 	}
 	limit, period := CoverReleaseSeconds, ""
 	if plan.metered() {

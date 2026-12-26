@@ -100,6 +100,9 @@ func (s *Store) releaseCompared(ctx context.Context, uid, period string, recorde
 // unknown, or the owner is funded: held audio of a funded owner has its own release.
 func (s *Store) withLeft(ctx context.Context, uid, period string, do func(tx pgx.Tx, left float64) error) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := leaveToCleanup(ctx, tx, uid); err != nil {
+			return err
+		}
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}

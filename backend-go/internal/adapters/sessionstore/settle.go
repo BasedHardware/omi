@@ -32,10 +32,13 @@ func (s *Store) RecordVendorReceipt(ctx context.Context, a queue.Admitting, key 
 	return err
 }
 
-const replayReceiptSQL = `SELECT uid,chunk_key,reservation,result,speech_seconds,paid FROM session_chunks
-			WHERE state='reserved' AND authorized_at IS NOT NULL AND result IS NOT NULL
-			  AND (route=$1 OR ($1='' AND lease_until<=statement_timestamp()))
-			ORDER BY lease_until LIMIT 1 FOR UPDATE SKIP LOCKED`
+// A receipt whose session is busy waits for the next pass, so a chunk is never
+// held here while its session is waited for.
+const replayReceiptSQL = `SELECT c.uid,c.chunk_key,c.reservation,c.result,c.speech_seconds,c.paid
+			FROM session_chunks c JOIN sessions s USING(uid,session_id)
+			WHERE c.state='reserved' AND c.authorized_at IS NOT NULL AND c.result IS NOT NULL
+			  AND (c.route=$1 OR ($1='' AND c.lease_until<=statement_timestamp()))
+			ORDER BY c.lease_until LIMIT 1 FOR NO KEY UPDATE OF s SKIP LOCKED FOR UPDATE OF c SKIP LOCKED`
 
 // ReplayVendorReceipt settles one saved reply without another grant or upload.
 // An empty route limits the expiry sweep to abandoned reservations.
@@ -171,6 +174,18 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
         ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),(c.kind='native_record' OR c.result IS NOT NULL)`
 
+// repeatedSettlement accepts a report that already settled the chunk in the same way.
+func repeatedSettlement(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, state session.State, result session.Result) error {
+	var same bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
+		  AND `+matchingSettlement+`)`, uid, key, token, state, result.Payload != nil).Scan(&same)
+	if err == nil && !same {
+		return session.ErrLease
+	}
+	return err
+}
+
 // settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
 func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
 	state := session.Complete
@@ -181,16 +196,12 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	var byok, ordinary, fresh, counted, dated, publish bool
 	var due bool
 	var period string
+	if err := lockSettling(ctx, tx, uid, key, token, result); err != nil {
+		return false, err
+	}
 	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var same bool
-		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
-			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
-			  AND `+matchingSettlement+`)`, uid, key, token, state, result.Payload != nil).Scan(&same)
-		if readErr == nil && !same {
-			return false, session.ErrLease
-		}
-		return false, readErr
+		return false, repeatedSettlement(ctx, tx, uid, key, token, state, result)
 	}
 	if err != nil {
 		return false, err
