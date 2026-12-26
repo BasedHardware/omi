@@ -149,7 +149,7 @@ func TestAPaymentAfterCloudSyncOffPublishesHeldAudioThenErasesIt(t *testing.T) {
 }
 
 // The route asks the bucket itself. An outage is a 503 that the caller retries, and a missing copy is not.
-// Audio of an epoch that Go continued comes back only when the call asks for older audio.
+// A sealed epoch stays closed even when Go continued it.
 func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 	for name, deleted := range map[string]bool{"stored": false, "deleted": true, "older": false} {
 		k := newKeptAudio(t, true)
@@ -182,11 +182,8 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 			if code, got := release(); code != http.StatusOK || !strings.Contains(got, `"state":"none"`) {
 				t.Fatalf("not asked for = %d %s", code, got)
 			}
-			body = `{"key":"cover-release:a","older":true,"dry_run":true}`
-			if code, got := release(); code != http.StatusOK || !strings.Contains(got, `"reopened":1`) || !strings.Contains(got, `"unproven":0`) || !strings.Contains(got, `"after_deletion":0`) {
-				t.Fatalf("dry run = %d %s", code, got)
-			}
-			body = `{"key":"cover-release:a","older":true}`
+			k.want(session.Failed, session.GPU)
+			continue
 		}
 		k.bucket.down = true
 		if code, body := release(); code != http.StatusServiceUnavailable {
@@ -260,7 +257,7 @@ func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		var reply map[string]any
-		if w.Code == http.StatusOK {
+		if w.Code == http.StatusOK || w.Code == http.StatusUnprocessableEntity {
 			if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
 				t.Fatal(err)
 			}
@@ -294,23 +291,28 @@ func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
 	}
 	owner := base64.RawURLEncoding.EncodeToString([]byte("promo")) + ":" + strconv.FormatInt(now.Unix()+30, 10)
 	claim := "funded:" + now.UTC().Format("2006-01")
-	release := func(route string) map[string]any {
+	release := func(route, body string) (int, map[string]any) {
 		t.Helper()
-		code, reply := send(sessionPaidRelease, `{"key":"cover-release:a"}`, map[string]string{
+		return send(sessionPaidRelease, body, map[string]string{
 			"X-Omi-Session-Owner":  owner + "." + sign("POST\n"+sessionPaidRelease+"\n"+owner),
 			sessionAllowanceHeader: claim + "." + sign("allowance\nPOST\n"+route+"\n"+owner+"\n"+claim),
 		})
-		if code != http.StatusOK {
-			t.Fatalf("release = %d", code)
-		}
-		return reply
 	}
+	const ordinary = `{"key":"cover-release:a"}`
 	// Workerd's own plan read knows no promotion. Only the edge's decision for this route covers the owner.
-	if got := release(sessionAdmissionPath); got["state"] != "unpaid" {
-		t.Fatalf("a decision signed for another route = %v", got)
+	if code, got := release(sessionAdmissionPath, ordinary); code != http.StatusOK || got["state"] != "unpaid" {
+		t.Fatalf("a decision signed for another route = %d %v", code, got)
 	}
-	if got := release(sessionPaidRelease); got["state"] != "processing" || got["chunks"] != 1.0 || got["reopened"] != 0.0 {
-		t.Fatalf("covered = %v", got)
+	for _, body := range []string{`{"key":"cover-release:a","older":true,"dry_run":true}`, `{"key":"cover-release:a","older":true}`} {
+		code, got := release(sessionPaidRelease, body)
+		if code != http.StatusUnprocessableEntity || got["error"] != "older audio releases are disabled" {
+			t.Fatalf("older release = %d %v", code, got)
+		}
+	}
+	// An ordinary payment still releases the chunk. Neither rejection consumed its key.
+	code, got := release(sessionPaidRelease, ordinary)
+	if code != http.StatusOK || got["state"] != "processing" || got["chunks"] != 1.0 || got["seconds"] != 8.0 || got["reopened"] != 0.0 {
+		t.Fatalf("ordinary payment = %d %v", code, got)
 	}
 }
 

@@ -72,8 +72,7 @@ func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 // what covers it. The signed allowance decision says how much; without one workerd
 // reads the plan itself. The key makes a retry return the first call's state
 // without releasing anything again. A dry run answers the same and writes nothing,
-// so an operator can see what a release would do. older also asks for older expired
-// audio, which needs the signed decision; no schedule sends it.
+// so an operator can see what a release would do. Older recovery is disabled.
 func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
 	uid := proof.uid
 	var request struct {
@@ -84,17 +83,19 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&request) != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
-		request.Key == "" || len(request.Key) > 256 || request.Older && proof.allowance == nil {
+		request.Key == "" || len(request.Key) > 256 {
 		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	if request.Older {
+		writeBatchCompute(w, http.StatusUnprocessableEntity, map[string]any{
+			"version": batchComputeVersion, "error": "older audio releases are disabled",
+		})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	releasePaid := s.store.ReleasePaid
-	if request.Older {
-		releasePaid = s.store.ReleaseOlder
-	}
-	release, err := releasePaid(ctx, uid, request.Key, proof.allowance, request.DryRun)
+	release, err := s.store.ReleasePaid(ctx, uid, request.Key, proof.allowance, request.DryRun)
 	switch {
 	// An owner being deleted never gets a release; a retry would only wait out the park window.
 	case errors.Is(err, queue.ErrErased), errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrOwnerDeleting):
@@ -117,9 +118,6 @@ func (s sessionHTTP) paidRelease(w http.ResponseWriter, r *http.Request, proof s
 			"version": 1, "state": release.State, "chunks": release.Chunks, "seconds": release.Seconds,
 			"reopened": release.Reopened, "over_limit": release.OverLimit, "already_recorded": release.Recorded,
 			"unsealed": release.Unsealed, "not_considered": release.NotConsidered,
-		}
-		if request.Older && request.DryRun { // the only call that counts them
-			answer["unproven"], answer["after_deletion"] = release.Unproven, release.AfterDeletion
 		}
 		writeBatchCompute(w, http.StatusOK, answer)
 	}

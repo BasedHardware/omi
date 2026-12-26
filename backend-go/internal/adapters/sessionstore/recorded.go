@@ -154,8 +154,8 @@ func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks
 		switch {
 		case !c.dated:
 			out[c.key] = 0
-		// The first goes by what was read, or one crowded half day would block the rest.
-		case read.start <= c.at.start-longestRecording && c.at.end <= read.end || (!compared && !c.due):
+		// Only ordinary audio can proceed on a partial read of the first window, or one crowded half day would block the rest.
+		case read.start <= c.at.start-longestRecording && c.at.end <= read.end || (!compared && !c.due && !c.older):
 			out[c.key], compared = repeated(c.at, audio[c.by]), true
 			if stored := (capture{c.by.source, c.by.device, true}); c.older && out[c.key] == 0 && repeated(c.at, audio[stored]) > 0 {
 				out[c.key] = inUnsealed
