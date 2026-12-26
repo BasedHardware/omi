@@ -11,6 +11,7 @@ from database.action_item_dedup import probe_recent_dedup_ids, read_dedup_probe_
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from database.pinecone_provider_errors import ActionItemQueryThrottled
 from database.vector_db import find_similar_action_items
+from models.action_item import TASK_SOURCE_FIELDS, source_conversations
 from utils.observability.fallback import record_fallback
 from utils.retrieval.token_overlap import rank_by_overlap
 
@@ -49,9 +50,7 @@ def _of_living(uid: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     Without a readable deletion marker none is used.
     """
-    sources = [
-        {item.get('conversation_id'), *(item.get('source_conversation_ids') or [])} - {None, ''} for item in items
-    ]
+    sources = [source_conversations(item) for item in items]
     try:
         gone = deleted_ids(uid, {cid for named in sources for cid in named})
     except ConversationMarkersUnavailable:
@@ -69,6 +68,14 @@ def _of_living(uid: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def living_tasks(uid: str, ids: list[str]) -> set[str]:
     """Those of ``ids`` that a notes pass may read."""
     return {item['id'] for item in _of_living(uid, action_items_db.get_action_items_by_ids(uid, ids))} if ids else set()
+
+
+def open_tasks_of(uid: str, conversation_id: str, limit: int) -> list[dict[str, Any]]:
+    """Open tasks of a past conversation that a notes pass may read. A deleted one may have reworded any of them."""
+    items = action_items_db.get_action_items(
+        uid, conversation_id=conversation_id, completed=False, limit=limit, extra_fields=TASK_SOURCE_FIELDS
+    )
+    return _of_living(uid, items or [])
 
 
 def _mentioned_tasks(uid: str, ids: list[str], query: str, excluded: set[str]) -> list[dict[str, Any]]:
@@ -98,7 +105,11 @@ def _lexically_related_tasks(uid: str, query: str, excluded: set[str]) -> list[d
     # created_at >= cutoff gives the indexed newest-first order; legacy rows without
     # `completed` are harvested and completed rows are dropped by _eligible.
     items = action_items_db.get_action_items(
-        uid, start_date=cutoff, limit=_LEXICAL_DEDUP_SCAN, probe_filtered_legacy=True
+        uid,
+        start_date=cutoff,
+        limit=_LEXICAL_DEDUP_SCAN,
+        probe_filtered_legacy=True,
+        extra_fields=TASK_SOURCE_FIELDS,
     )
     eligible = [
         item

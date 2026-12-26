@@ -13,7 +13,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo
 
-import database.action_items as action_items_db
 import database.calendar_meetings as calendar_db
 import database.conversations as conversations_db
 import database.goals as goals_db
@@ -23,6 +22,7 @@ from database.auth import get_user_from_uid
 from utils.memory.memory_service import MemoryService
 from utils.conversations.meeting_context import stored_meeting_window
 from utils.conversations.meeting_participants import MeetingRoster
+from utils.conversations.notes_task_context import open_tasks_of
 from utils.conversations.meeting_context_render import (
     MeetingContextPack,
     PersonFact,
@@ -305,7 +305,7 @@ def _gather_prior_meetings(
         record_id = record.get('id')
         if isinstance(record_id, str) and record_id:
             try:
-                items: Any = action_items_db.get_action_items(uid, conversation_id=record_id, completed=False, limit=3)
+                items: Any = open_tasks_of(uid, record_id, 3)
                 open_items = tuple(
                     item['description'].strip()
                     for item in items or []

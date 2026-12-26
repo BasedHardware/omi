@@ -24,10 +24,9 @@ from database import conversations_v3 as store, from_segments_chunks, legal_hold
 from database import conversations_v3_leases as leases
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.conversations_v3_unread_lines import RESERVE
-from database.conversations_v3_unread_lines import RESERVE
 from database import conversations_v3_beside_deletion as beside
 from database import conversations_v3_processing as writers, conversations_v3_source_fence as source_fence
-from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNREAD, UNREAD_LINES, WAITING_NOTES
+from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNMARKED, UNREAD, UNREAD_LINES, WAITING_NOTES
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from tests.unit.test_conversation_batch_purge_resumable import owner  # noqa: F401
 from tests.unit.test_conversation_delete_gate_wait import UID, armed, gate_client, tombstone_db  # noqa: F401
@@ -857,17 +856,6 @@ async def test_a_closed_early_neighbour_that_loses_every_line_stays_closed_as_ea
     assert SECRET not in json.dumps([card['structured'], card['transcript_segments']])
 
 
-async def test_a_closed_early_neighbour_that_loses_every_line_stays_closed_as_early(world):
-    beside_each_other(world, 'before', title=f'The {SECRET}', **CLOSED_EARLY)
-    world.cards['kept'].update(
-        finished_at=at(50), transcript_segments=[{'id': 'x', 'text': SECRET, 'start': 0, 'end': 2}]
-    )
-    world.delete('gone')
-    card = world.cards['kept']
-    assert card['home_hidden'] and card['home_hidden_reason'] == QUARANTINE_REASON and card[QUARANTINE_FIELD]
-    assert SECRET not in json.dumps([card['structured'], card['transcript_segments']])
-
-
 async def test_a_neighbour_without_a_line_of_its_own_left_leaves_home(world):
     beside_each_other(world, 'before', title=f'The {SECRET}')
     world.cards['kept'].update(
@@ -1309,12 +1297,36 @@ async def test_only_the_last_pass_waits_for_the_whole_work(world, last):
     assert waits == [beside._WORK_SECONDS if last else beside._WAKE_SECONDS]
 
 
-@pytest.mark.parametrize('last', [False, True], ids=['the request', 'the delayed purge'])
-async def test_only_the_last_pass_waits_for_the_whole_work(world, last):
-    waits = []
-    world.monkeypatch.setattr(beside, '_go_on', lambda work, wait: waits.append(wait) or True)
-    assert beside.wake_neighbours(UID, ['gone'], last=last)
-    assert waits == [beside._WORK_SECONDS if last else beside._WAKE_SECONDS]
+def look(world, client, cid='gone'):
+    """The delayed purge of ``cid``, its last pass."""
+    marker(client, cid)[UNCHECKED]['until'] = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    beside.finish_neighbours('u', [cid], firestore_client=client)
+    apply_field_deletes(client)
+    beside.wake_neighbours('u', [cid], firestore_client=client, last=True)
+    apply_field_deletes(client)
+    world.reload(client)
+
+
+@pytest.mark.parametrize('left', [None, ['kept'], ['another one']], ids=['nobody yet', 'this one', 'only another'])
+async def test_a_neighbour_waits_only_for_a_check_that_will_reach_it(world, left):
+    three(world)
+    client = world.firestore()
+    with world.monkeypatch.context() as patch:
+        patch.setattr(beside, 'clean_neighbours', lambda *a: None)
+        world.delete('gone', client=client)
+    if left:
+        marker(client)[UNCHECKED]['left'] = left
+    world.delete('last', client=client)
+    world.reload(client)
+    reached = left != ['another one']
+    assert set(world.cards['kept'][CLEAN_OF]) == ({'last'} if reached else {'gone', 'last'})
+    if reached:
+        world.notes()
+        assert world.shown() == ('', '')
+        look(world, client)
+        assert set(world.cards['kept'][CLEAN_OF]) == {'gone', 'last'}
+    world.notes()
+    assert world.shown() != ('', '') and not world.leaks()
 
 
 async def test_a_title_the_reader_would_go_on_showing_comes_first(world):
@@ -1794,7 +1806,28 @@ async def test_a_line_without_room_for_its_mark_still_goes_and_is_counted(world,
     client = world.firestore()
     world.delete('gone', client=client)
     assert not world.leaks() and fallbacks == ['hidden']
-    assert not world.cards['kept'][CLEAN_OF] and marker(client)[UNCHECKED]['left'] == ['kept'], 'looked at again'
+    assert world.cards['kept'][UNMARKED] == [{'conversation_id': 'gone', 'start': at(45), 'end': at(50)}]
+    assert UNCHECKED not in marker(client), 'without the words another look finds nothing'
+
+
+@pytest.mark.parametrize('looks', [0, 1, 5])
+async def test_a_line_without_a_mark_that_comes_back_is_shown_nowhere(world, looks):
+    two_devices(world, (45, 50, f'and the {SECRET} too'), (51, 95, OWN), title=f'The {SECRET}')
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
+    client = world.firestore()
+    world.delete('gone', client=client)
+    beside.wake_neighbours('u', ['gone'], firestore_client=client, last=True)
+    apply_field_deletes(client)
+    world.reload(client)
+    for _ in range(looks):
+        world.notes()
+        world.recordings['mac']['v3_pending'] = True
+        await world.build()
+        world.cards['kept']['v3_process_pending'] = True
+    world.notes()
+    assert {place for _, place in world.leaks()} == ({'stored transcript', 'everything stored'} if looks else set())
+    assert world.shown() == ('', '')
+    assert OWN in [line['text'] for line in world.view('kept')['transcript_segments']]
 
 
 async def test_a_nearly_full_recording_is_marked_by_id_alone(world, fallbacks):

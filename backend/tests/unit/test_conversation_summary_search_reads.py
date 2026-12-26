@@ -14,8 +14,7 @@ from database import _client, vector_db
 from tests.unit import test_action_item_search_reach as tasks
 from tests.unit import test_recent_word_candidates as memories
 from utils.agent_capabilities import search as agent_search
-from utils.conversations import notes_agent_tools
-from utils.conversations import notes_agent_tools
+from utils.conversations import notes_agent_tools, notes_task_context
 from utils.conversations.notes_agent_tools import NotesToolbox
 from utils.memory.memory_service import MemoryService
 from utils.other.list_budget import ListReadBudget
@@ -89,15 +88,19 @@ async def test_the_notes_agent_reads_no_task_of_a_deleted_conversation(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_the_notes_agent_reads_no_task_of_a_deleted_conversation(monkeypatch):
-    hits = [{'ref': f'action_items/{name}', 'snippet': name} for name in ('living', 'of the deleted')]
+async def test_a_past_meeting_lists_no_task_that_a_deleted_conversation_reworded(monkeypatch):
+    deleted = {'provenance': [{'kind': 'conversation', 'id': 'past'}, {'kind': 'conversation', 'id': 'gone'}]}
+    rows = [{'description': 'its own', 'conversation_id': 'past'}, {'description': 'reworded', **deleted}]
 
-    async def found(*_args):
-        return hits
+    def listed(_uid, *, extra_fields=(), **_asked):
+        return [{k: v for k, v in row.items() if k in ('description', 'conversation_id', *extra_fields)} for row in rows]
 
+    async def read(_ref):
+        return {'structured': {'title': 'Past'}}
+
+    monkeypatch.setattr(notes_task_context.action_items_db, 'get_action_items', listed)
+    monkeypatch.setattr(notes_task_context, 'deleted_ids', lambda uid, ids: {'gone'} & set(ids))
     toolbox = _toolbox(tasks.UID)
-    monkeypatch.setattr(toolbox, '_owner_search', found)
-    asked = []
-    monkeypatch.setattr(notes_agent_tools, 'living_tasks', lambda uid, ids: asked.append((uid, ids)) or {'living'})
-    assert await toolbox.search_tasks('canoe') == {'tasks': [{'id': 'living', 'text': 'living'}]}
-    assert asked == [(tasks.UID, ['living', 'of the deleted'])]
+    toolbox.seen_conversations.add('past')
+    monkeypatch.setattr(toolbox, '_search', SimpleNamespace(read=read))
+    assert (await toolbox.get_past_meeting('past'))['open_tasks'] == ['its own']

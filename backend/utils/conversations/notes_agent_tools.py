@@ -19,7 +19,6 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Mapping, Optional, Sequence
 
-import database.action_items as action_items_db
 import database.calendar_meetings as calendar_db
 import database.screen_activity as screen_activity_db
 from database.users import get_ai_user_profile
@@ -27,7 +26,7 @@ from models.agent_tools import Search
 from utils.agent_capabilities.search import OwnerSearch
 from utils.conversations.meeting_context import call_tile_names, call_tile_agent_names
 from utils.conversations.meeting_context_pack import gather_prior_meetings, load_people_documents
-from utils.conversations.notes_task_context import living_tasks
+from utils.conversations.notes_task_context import living_tasks, open_tasks_of
 from utils.conversations.screen_people_leads import LEAD_MINUTES_BEFORE, screen_people_leads
 from utils.conversations.screen_text_digest import MESSAGING_APPS
 from utils.executors import db_executor, run_blocking
@@ -281,11 +280,10 @@ class NotesToolbox:
         structured: Mapping[str, Any] = stored if isinstance(stored, Mapping) else {}
         open_items: Any = await run_blocking(
             db_executor,
-            action_items_db.get_action_items,
+            open_tasks_of,
             self.uid,
-            conversation_id=conversation_id,
-            completed=False,
-            limit=5,
+            conversation_id,
+            5,
         )
         return {
             'conversation_id': conversation_id,

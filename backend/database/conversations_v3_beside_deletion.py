@@ -40,7 +40,7 @@ from config.conversations_v3 import boundary_seconds, stretch_cohesion_enabled
 from database._client import get_firestore_client
 from database import conversations, conversations_v3 as store, conversations_v3_unread_lines as unread_lines
 from database import conversation_headroom, home_visibility_index, rpc_deadline
-from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNREAD, WAITING_NOTES
+from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNMARKED, UNREAD, WAITING_NOTES
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversations_v3_deleted_words import Said, strings, words
 from database.conversations_v3_row_codec import decode_row
@@ -363,8 +363,11 @@ def _overlaps(row, unchecked) -> bool:
 
 
 def _heard_elsewhere(tx, uid, ref, recordings, lines, *, mixed):
-    """The repeated lines and their marks. A mixed transcript stores line ids but no recording per line."""
-    found, ids = [], set()
+    """The repeated lines, their marks, and the lines whose recording has no room for one.
+
+    A mixed transcript stores line ids but no recording per line.
+    """
+    found, ids, homeless = [], set(), []
     for rid in recordings:
         recording = ref.parent.document(rid)
         snapshot = recording.get(transaction=tx)
@@ -376,12 +379,18 @@ def _heard_elsewhere(tx, uid, ref, recordings, lines, *, mixed):
             heard = [line for line in lines if line['id'] in present]
         ids.update(line['id'] for line in heard)
         if stored and heard:
-            found.append((recording, unread_lines.marked(recording, stored, heard)))
-    return ids, found
+            marks = unread_lines.marked(recording, stored, heard)
+            if marks is None:
+                homeless += heard
+            else:
+                found.append((recording, marks))
+    return ids, found, homeless
 
 
-def _unchecked(tx, marker) -> dict[str, Any]:
-    return marker.get(field_paths=[UNCHECKED], transaction=tx).to_dict() or {}
+def _still_checked(tx, marker, cid: str) -> bool:
+    """Whether the check of that deletion has yet to look at ``cid``."""
+    unchecked = (marker.get(field_paths=[UNCHECKED], transaction=tx).to_dict() or {}).get(UNCHECKED)
+    return bool(unchecked) and (unchecked.get('left') is None or cid in unchecked['left'])
 
 
 def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unchecked) -> str:
@@ -410,7 +419,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
     earlier = list(dict.fromkeys(cid for cid, _, _ in touching if cid not in (*known, deleted_id)))
     # A deletion from before this step existed is cleaned up with the new one. One whose own check still waits is not:
     # nothing here compares the conversation with what that one said.
-    done = [cid for cid in earlier if UNCHECKED not in _unchecked(tx, marker.parent.document(cid))]
+    done = [cid for cid in earlier if not _still_checked(tx, marker.parent.document(cid), ref.id)]
     stored = raw.get('transcript_segments')
     # Raw lines, so that what is written back is what was stored. Parts and offloaded text are not edited here.
     inline = not isinstance(stored, dict)
@@ -427,7 +436,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
     kept = [s for s in lines if not any(s['start'] < right and s['end'] > left for left, right in bounds)]
     recordings = set(row.get('v3_recording_ids') or [])
     other = recordings.difference(unchecked['recordings'])
-    marked = []
+    marked, homeless = [], []
     if said and other and origin is not None and _overlaps(row, unchecked):
         echoes = []
         for segment in kept:
@@ -440,7 +449,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
                 text_word_count(s['text']) for s in lines
             ):
                 return 'kept'  # A separate copy the owner can delete in its own right.
-            repeated, marked = _heard_elsewhere(tx, uid, ref, other, echoes, mixed=mixed)
+            repeated, marked, homeless = _heard_elsewhere(tx, uid, ref, other, echoes, mixed=mixed)
             kept = [s for s in kept if s.get('id') not in repeated]
     shorter = len(kept) != len(lines)
     if shorter and not inline:
@@ -480,6 +489,9 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
         whole = {key: firestore.DELETE_FIELD for key in _RETOLD if raw.get(key) is not None}
         retold = whole if shorter or touching else _without(uid, raw, repeats)
         patch = _rewrite(uid, ref.id, raw, row, kept, shorter, retold, deleted_id)
+    if homeless:
+        times = [{'conversation_id': deleted_id, 'start': line['start'], 'end': line['end']} for line in homeless]
+        patch[UNMARKED] = [*(raw.get(UNMARKED) or []), *times]
     waiting = None
     if policy.NOTES_AFTER_ERASURE in patch:
         waiting = (marker.get(field_paths=[WAITING_NOTES], transaction=tx).to_dict() or {}).get(WAITING_NOTES) or []
@@ -493,6 +505,8 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
         tx.update(marker, {WAITING_NOTES: list(dict.fromkeys([*waiting, ref.id]))})
     if unmarked:
         return 'unmarked'
+    if homeless:
+        return 'hidden'
     return 'cleared' if patch else 'kept'
 
 
@@ -577,7 +591,7 @@ def _look(client, uid, deleted_id, unchecked: Mapping[str, Any], said: Said | No
             outcomes.append(outcome)
             if outcome in {'error', 'held', 'unmarked'}:
                 left.append(cid)
-            if outcome in {'cleared', 'unmarked'}:
+            if outcome in {'cleared', 'hidden', 'unmarked'}:
                 submit_with_context(postprocess_executor, conversations.sync_conversation_search_index_public, uid, cid)
         marker.update({UNCHECKED: {**unchecked, 'left': left} if left else firestore.DELETE_FIELD})
     except Exception as error:
@@ -603,7 +617,7 @@ def clean_neighbours(client, uid, deleted_id, gone: Deleted) -> None:
         if said is None and set(outcomes) - {'known'}:
             outcomes.append('error')
         _count(outcomes)
-        if 'cleared' in outcomes:
+        if {'cleared', 'hidden'} & set(outcomes):
             _wake_all(client, uid, [deleted_id])  # for those the end of the deletion came too early for
 
     _go_on(work, gone.seconds)
@@ -634,7 +648,7 @@ def finish_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client)
 
 
 def _count(outcomes: list[str]) -> None:
-    if {'error', 'unmarked'} & set(outcomes):
+    if {'error', 'hidden', 'unmarked'} & set(outcomes):
         record_fallback(component='other', from_mode='rewrite', to_mode='hidden', reason='other', outcome='degraded')
 
 

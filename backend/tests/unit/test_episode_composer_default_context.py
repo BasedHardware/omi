@@ -592,6 +592,20 @@ def test_a_deleted_conversation_gives_no_title_task_or_loop_while_its_row_still_
     assert sources.actions(UID, ['p1'], [], prior, budget(), firestore_client=client) == []
 
 
+def test_a_task_accepted_from_a_suggestion_of_a_deleted_conversation_is_left_out(store):
+    client, rows, _ = store
+    populate(rows)
+    task = next(row for key, row in rows.items() if key[2:3] == ('action_items',) and row.get('person_id') == 'p1')
+    task.pop('conversation_id', None)
+    task['provenance'] = [{'kind': 'memory_item', 'id': 'gone'}, {'kind': 'conversation', 'id': 'other'}]
+    found = sources.actions(UID, ['p1'], [], [], budget(), firestore_client=client)
+    assert task['description'] in [row['description'] for row in found]
+    for cid in ('gone', 'other'):
+        rows[path('deleted_conversations', cid)] = {'conversation_id': cid}
+        left = [row['description'] for row in sources.actions(UID, ['p1'], [], [], budget(), firestore_client=client)]
+        assert (task['description'] in left) is (cid == 'gone')  # a memory is no conversation
+
+
 def test_a_marker_that_cannot_be_read_counts_as_deleted(store):
     client, rows, _ = store
     populate(rows)

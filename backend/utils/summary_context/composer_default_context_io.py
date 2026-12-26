@@ -15,6 +15,7 @@ from typing import Any, Collection, Mapping, Sequence
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client
+from models.action_item import source_conversations
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
 from utils import encryption
 from utils.summary_context.composer_default_context import ReadBudget, bounds, live, person_ids, safe_id, text, utc
@@ -243,11 +244,8 @@ def actions(
     }
     result = []
 
-    def sources(row) -> set[str]:
-        return {cid for cid in [*(row.get('source_conversation_ids') or []), row.get('conversation_id')] if cid}
-
     def related(row):
-        references = sources(row)
+        references = {*(row.get('source_conversation_ids') or []), row.get('conversation_id')}
         bound_people = set(row.get('person_ids') or []) | {row.get('person_id'), row.get('assignee_person_id')}
         description = (text(row.get('description') or row.get('what'), 1500) + ' ' + text(row.get('who'))).casefold()
         return bool(
@@ -294,7 +292,7 @@ def actions(
                 'description': text(row.get('description'), 240),
                 'due': text(row.get('due_at'), 60),
             }
-            result.append((sources(row), found))
+            result.append((source_conversations(row), found))
     for raw in _query(
         root.collection('open_loops')
         .where(filter=FieldFilter('status', 'in', sorted(OPEN_STATUSES)))
@@ -310,7 +308,7 @@ def actions(
                 'who': text(row.get('who'), 100),
                 'due': text(row.get('by_when'), 60),
             }
-            result.append((sources(row), found))
+            result.append((source_conversations(row), found))
     result = [(linked, found) for linked, found in result if linked.isdisjoint(withheld)]
     named = {cid for linked, _ in result for cid in linked}
     gone = _deleted(uid, named, budget, firestore_client)

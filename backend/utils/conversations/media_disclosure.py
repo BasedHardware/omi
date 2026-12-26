@@ -12,6 +12,7 @@ from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import (
     CLEAN_OF,
+    UNMARKED,
     disclose,
     project_intervals,
     recorded_no_speech,
@@ -648,6 +649,7 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
+        deleted.extend(_interval(span) for span in row.get(UNMARKED) or [])
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
