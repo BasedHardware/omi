@@ -237,6 +237,10 @@ def _cards(value, store):
             yield from _cards(item, store)
 
 
+def _without_deletion_rule(monkeypatch):
+    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
+
+
 def _title(card):
     title = card.get('structured', card).get('title')
     return '' if title == 'Untitled' else title
@@ -329,7 +333,7 @@ def test_an_account_without_a_deletion_reads_its_cards_as_stored(store, read, mo
     row.update(structured=dict(WHOLE), finished_at=_at(claims[-1][1]))
     _source(store, 'source', [_claim('card', *claim) for claim in claims])
     ours = read(name)
-    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
+    _without_deletion_rule(monkeypatch)
     timeless = lambda text: re.sub(r'\d\d:\d\d\.\d{6}\+00:00', '', text)
     assert timeless(read(name).text) == timeless(ours.text)
 
@@ -350,7 +354,7 @@ def test_uncut_rows_keep_the_same_response(store, read, monkeypatch, name):
     if name in CARDS:
         # The rule reads these fields; no list hands them out.
         assert 'no-such-recording' not in ours.text and '"v3_derived": true' not in ours.text
-    monkeypatch.setattr(media_disclosure, 'visible_cards', lambda uid, rows, **kwargs: rows)
+    _without_deletion_rule(monkeypatch)
     # An arrivals page also names the moment it was read.
     timeless = lambda text: re.sub(r'\d\d:\d\d\.\d{6}\+00:00', '', text)
     assert timeless(read(name).text) == timeless(ours.text)
@@ -689,12 +693,15 @@ def test_list_uses_the_same_deletion_state_for_the_title_and_lines(store, read, 
     assert _title(result.cards['card']) == '' and _lines(result.cards['card']) == ['retained']
 
 
-def test_word_search_charges_sources_and_resumes_at_first_unchecked_card(store):
+@pytest.mark.parametrize('first_sources', [1, 13])
+def test_word_search_charges_sources_and_resumes_at_first_unchecked_card(store, first_sources):
     store._rows.clear()
     for i in range(25):
         cid = f'card{i:02}'
-        _add(store, cid, sources=[f'source{i}'], minutes=60 - i)
-        _source(store, f'source{i}', [_claim(cid)])
+        sources = [f'source{i}-{j}' for j in range(first_sources if i == 0 else 1)]
+        _add(store, cid, sources=sources, minutes=60 - i)
+        for source in sources:
+            _source(store, source, [_claim(cid)])
     cursor, seen = None, []
     for _ in range(12):
         store.queries.clear()
