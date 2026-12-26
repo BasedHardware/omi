@@ -434,13 +434,19 @@ void main() {
   });
 
   test('a day is a UTC day, like the server\'s', () async {
-    final server = _Server([
-      [window(0, 0)]
-    ]);
-    now = DateTime.utc(2026, 12, 29, 23, 30).toLocal();
-    await phone(server).run(_Ledger([copy(0)]), allowed: ok);
-    final saved = jsonDecode(SharedPreferencesUtil().getString(SharedPreferencesUtil.audioResendDaysKey)) as Map;
-    expect((saved.values.single as Map)['date'], '2026-12-29');
+    // Right before and right after midnight, so a phone's own date is wrong once on either side of Greenwich.
+    for (final (at, date) in [
+      (DateTime.utc(2026, 12, 29, 23, 30), '2026-12-29'),
+      (DateTime.utc(2026, 12, 31, 0, 30), '2026-12-31'),
+    ]) {
+      final server = _Server([
+        [window(0, 0)]
+      ]);
+      now = at.toLocal();
+      await phone(server).run(_Ledger([copy(0)]), allowed: ok);
+      final saved = jsonDecode(SharedPreferencesUtil().getString(SharedPreferencesUtil.audioResendDaysKey)) as Map;
+      expect((saved.values.single as Map)['date'], date);
+    }
   });
 
   test('an upload the server would refuse for its size is not made', () async {

@@ -795,8 +795,43 @@ case(
     overlay=[fix(0, 'Omi', 'OMI'), fix(2, 'alone', 'be', undone=True), fix(-1, 'this', 'that', start=10.0,
                                                                            segment_id='seg-2')],
 )
+NAMELESS = [{key: value for key, value in line.items() if key != 'id'} for line in SPOKEN]
+case(
+    'rowprep-corrections-negative-place-without-an-id',
+    base_row(has_transcript_corrections=True, transcript_segments=NAMELESS),
+    overlay=[fix(-1, 'this', 'that', start=10.0, segment_id='')],
+)
+case(
+    'rowprep-corrections-line-named-by-segment-id',
+    base_row(has_transcript_corrections=True, transcript_segments=[
+        segment(9, 'Said before.', id=None), *(dict(line, segment_id=f'old-{i}') for i, line in enumerate(NAMELESS))
+    ]),
+    overlay=[fix(2, 'this', 'that', segment_id='old-2')],
+)
+case(
+    'rowprep-corrections-found-by-id-without-a-start',
+    base_row(**CORRECTED),
+    overlay=[{key: value for key, value in fix(0, 'Omi', 'OMI').items() if key != 'start'}],
+)
 case('rowprep-corrections-anchor-changed', base_row(**CORRECTED), overlay=[fix(0, 'Omi', 'OMI', segment_id='seg-9')])
 case('rowprep-corrections-start-changed', base_row(**CORRECTED), overlay=[fix(0, 'Omi', 'OMI', start=99.0)])
+MOVED = [segment(9, 'Said before.')] + [dict(line, start=line['start'] + 7.0, end=line['end'] + 7.0) for line in SPOKEN]
+case(
+    'rowprep-corrections-line-moved',
+    base_row(has_transcript_corrections=True, transcript_segments=MOVED),
+    overlay=[fix(0, 'Omi', 'OMI'), fix(1, 'Talk to omi later.', 'Talk to Omi later.', kind='transcript')],
+)
+TWINS = [segment(0, 'Omi one.'), segment(1, 'Omi two.', id='seg-0')]
+case(
+    'rowprep-corrections-two-lines-one-id',
+    base_row(has_transcript_corrections=True, transcript_segments=TWINS),
+    overlay=[fix(1, 'Omi', 'OMI', segment_id='seg-0')],
+)
+case(
+    'rowprep-corrections-two-lines-one-id-start-changed',
+    base_row(has_transcript_corrections=True, transcript_segments=TWINS),
+    overlay=[fix(1, 'Omi', 'OMI', segment_id='seg-0', start=99.0)],
+)
 case('rowprep-corrections-index-beyond', base_row(**CORRECTED), overlay=[fix(7, 'Omi', 'OMI')])
 case(
     'rowprep-corrections-input-changed',

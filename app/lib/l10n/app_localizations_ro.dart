@@ -3249,6 +3249,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Această transcriere a atins limita de editări. Modificarea ta nu a fost salvată.';
+
+  @override
   String get failedToSaveCheckConnection => 'Salvare eșuată. Verifică conexiunea.';
 
   @override

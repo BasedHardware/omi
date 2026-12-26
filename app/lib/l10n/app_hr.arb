@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Ovaj je transkript dosegnuo ograničenje izmjena. Vaša promjena nije spremljena.",
     "failedToSaveCheckConnection": "Greška pri spremanju. Molimo provjerite vašu vezu.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

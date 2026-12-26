@@ -10,6 +10,8 @@ from fastapi.responses import JSONResponse
 
 import pytest
 
+from config import go_batch
+from config.batch_pipeline import python_intake_refused
 from config.policy import BatchUnitPolicy
 from database import processing_backlog as store
 from database.batch_engine_pin import EnginePin
@@ -318,6 +320,175 @@ def worker_reservation(reservation, monkeypatch):
         return h
 
     return build
+
+
+MINUTE, HOUR = 60, 3600
+SWEEP = 5 * MINUTE
+GO_HANDLE = 'bp_go_' + 'a' * 64
+
+
+@pytest.fixture
+def intake_wait_release(worker_reservation, monkeypatch, tmp_path):
+    """An automatic release over two held files, newest first: ``newest`` (3 units) then ``live`` (2)."""
+    recover = worker.cap_hold_recovery.recover_selected
+    h = worker_reservation('audio', 20.0)
+    recovery, hold = worker.cap_hold_recovery, worker.cap_hold
+    clock = {'now': NOW}
+    monkeypatch.setattr(store.time, 'time', lambda: clock['now'])
+    newest = h.client.rows[source_path('audio', 'newest')] = h.client.rows.pop(source_path('audio'))
+    newest.update(metadata='encrypted-live', name='newest')
+    older = h.client.rows[source_path('audio', 'live')]
+    for row in (newest, older):
+        row['audio_path'] = 'synthetic-held.wav'
+    h.choice.update(
+        reserved={}, automatic=True, release_day=day(NOW), release_day_units=1.0, release_priority_units=2.5
+    )
+    monkeypatch.setattr(recovery, 'recover_selected', recover)
+    monkeypatch.setattr(worker, 'release_enabled', lambda: True)
+    fleet, paced, pins, asked, handed = [], [], {'engine': 'python'}, [], []
+
+    def decide(uid, job, units, **kwargs):
+        fleet.append(units)
+        spent = job['release_day_units'] if job.get('release_day') == day(clock['now']) else 0.0
+        left = job['release_priority_units']
+        updates = {'release_day': day(clock['now']), 'release_day_units': spent + units}
+        if left > 0:
+            updates['release_priority_units'] = max(0.0, left - units)
+        return worker.backlog_release.Decision(True, 'granted', left > 0, updates)
+
+    async def pace(uid, snapshot, row):
+        paced.append(snapshot.id)
+        return True
+
+    def page(uid, kind, cursor):
+        # The production order: listed_at, then name, both descending; start after the cursor.
+        after = (cursor['at'], cursor['id']) if cursor else None
+        field = 'listed_at' if kind == 'audio' else 'started_at'
+        rows = [
+            ((row[field], path[-1]), row)
+            for path, row in h.client.rows.items()
+            if path[:-1] == source_path(kind)[:-1]
+            and (kind != 'audio' or row.get('state') in ('held', 'staging', 'sealing'))
+        ]
+        return [
+            (kind, SimpleNamespace(id=key[1], to_dict=lambda row=row: deepcopy(row)))
+            for key, row in sorted(rows, key=lambda pair: pair[0], reverse=True)
+            if after is None or key < after
+        ][: worker.PAGE]
+
+    get_document = StrictFirestoreDocument.get
+
+    def get_with_reference(ref, *args, **kwargs):
+        snapshot = get_document(ref, *args, **kwargs)
+        snapshot.reference = ref
+        return snapshot
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get_with_reference)
+    monkeypatch.setattr(worker.backlog_release, 'decide', decide)
+    monkeypatch.setattr(worker, '_page', page)
+    monkeypatch.setattr(recovery, '_handoff_paced', pace)
+    monkeypatch.setattr(recovery, '_new_dispatch_allowed', lambda uid, lane: True)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'reserve', Mock())
+    erase = Mock(side_effect=AssertionError('held audio erased'))
+    monkeypatch.setattr(recovery, '_erase', erase)
+    monkeypatch.setattr(hold, 'get_firestore_client', lambda: h.client)
+    h.client.rows[hold.summary_ref(UID).path] = {'version': 2, 'count': 2, 'seconds': 5.0}
+    monkeypatch.setattr(
+        hold, 'external_write_fence', lambda uid: store.external_write_fence(uid, firestore_client=h.client)
+    )
+    monkeypatch.setattr(hold, 'forget_request_reads', lambda uid: None)
+    monkeypatch.setattr(hold, 'recovery_directory', lambda uid: TemporaryDirectory(dir=tmp_path))
+    monkeypatch.setattr(hold, 'read_audio', Mock())
+    monkeypatch.setattr(
+        hold,
+        'metadata',
+        lambda uid, row: dict(origin='live', source='omi', timestamp=NOW, target_conversation_id=row['name']),
+    )
+
+    monkeypatch.setenv('BATCH_PIPELINE_PYTHON_INTAKE_REFUSE', 'true')
+    monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
+    simulator = SimStore(CustomerData())
+    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: simulator)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda backend: backend)
+    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake, 'requires_python_byok', lambda user: False)
+
+    def authorize(backend, seed, *, snapshots):
+        target = {'id': seed.conversation_id}
+        snapshots.update(user={'private_cloud_sync_enabled': True}, conversations={seed.conversation_id: target})
+        return SimpleNamespace(generation=0)
+
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+
+    async def admit(uid, *args, **kwargs):
+        handed.append(asked[-1])
+        return JSONResponse(status_code=202, content={'status': 'queued', 'job_id': GO_HANDLE})
+
+    monkeypatch.setattr(intake, 'admit_session_upload', AsyncMock(side_effect=admit))
+    accept_upload = intake.accept_upload
+
+    async def accept(**kwargs):
+        asked.append(kwargs['conversation_id'])
+        if pins['engine'] == 'python' and not python_intake_refused():
+            handed.append(asked[-1])  # Python's own admission is covered by its intake tests.
+            return JSONResponse(status_code=202, content={'job_id': intake.JOB_PREFIX + kwargs['job_id']})
+        return await accept_upload(
+            **kwargs, routing_pin=EnginePin(pins['engine'], 1), policy=BatchUnitPolicy(batch_enabled=True)
+        )
+
+    monkeypatch.setattr(intake, 'accept_upload', accept)
+
+    checked, unsure = [], {'on': False}
+    intake_closed = cap_hold_admission.intake_closed
+
+    async def closed(uid):
+        checked.append(clock['now'])
+        return False if unsure['on'] else await intake_closed(uid)
+
+    monkeypatch.setattr(cap_hold_admission, 'intake_closed', closed)
+    monkeypatch.setattr(go_batch, 'session_log_configured', lambda: True)
+    monkeypatch.setattr(intake.go_backfill.Backfill, 'enabled', lambda self, uid: pins.get('route', False))
+    monkeypatch.setattr(
+        intake.go_session_intake, 'admission_pin', AsyncMock(side_effect=lambda uid: EnginePin(pins['engine'], 1))
+    )
+
+    async def sweep(seconds=0):
+        """One scheduler visit now, then one every five minutes for ``seconds``."""
+        end = clock['now'] + seconds
+        while True:
+            result = await worker.run(UID, continuation=True)
+            if clock['now'] >= end:
+                return result
+            clock['now'] += SWEEP
+
+    def untouched():
+        assert h.choice['reserved'] == {} and h.choice['remaining'] == 20.0
+        assert h.choice['release_priority_units'] == 2.5
+        assert h.choice['release_day_units'] == (1.0 if h.choice['release_day'] == day(NOW) else 0.0)
+        assert {row['state'] for row in (newest, older)} == {'held'}
+        assert newest['lease_until'] == 0
+
+    return SimpleNamespace(
+        h=h,
+        choice=h.choice,
+        newest=newest,
+        older=older,
+        clock=clock,
+        fleet=fleet,
+        paced=paced,
+        pins=pins,
+        asked=asked,
+        checked=checked,
+        unsure=unsure,
+        handed=handed,
+        sweep=sweep,
+        untouched=untouched,
+    )
+
+
+def day(at):
+    return datetime.fromtimestamp(at, timezone.utc).strftime('%Y-%m-%d')
 
 
 @pytest.mark.parametrize('kind', ['audio', 'text'])

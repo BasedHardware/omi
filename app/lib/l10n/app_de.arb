@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Woran möchten Sie sich erinnern?",
     "category": "Kategorie",
     "public": "Öffentlich",
+    "transcriptEditLimitReached": "Dieses Transkript hat das Limit für Bearbeitungen erreicht. Deine Änderung wurde nicht gespeichert.",
     "failedToSaveCheckConnection": "Speichern fehlgeschlagen. Bitte Verbindung überprüfen.",
     "createMemory": "Erinnerung erstellen",
     "deleteMemoryConfirmation": "Diese Erinnerung löschen? Dies kann nicht rückgängig gemacht werden.",
