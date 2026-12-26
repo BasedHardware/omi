@@ -1,3 +1,5 @@
+// Rechecks storage before posting a background recording alert.
+// Owns the shared notification slot and each kind’s device-wide daily limit.
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
@@ -10,7 +12,6 @@ import 'package:omi/ui/format/speaker_names.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 
-/// Background alerts share one tray slot but each has its own device-wide daily limit.
 class FullPhoneNotice {
   FullPhoneNotice({
     DateTime Function()? now,
