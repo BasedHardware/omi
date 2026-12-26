@@ -482,17 +482,30 @@ def test_a_failed_read_asks_the_app_to_retry_and_never_says_not_found(
     assert UID not in str(counted.call_args) and 'visible' not in counted.call_args.kwargs.values()
 
 
-@pytest.mark.parametrize('part', ['account_date', 'conversation_visibility', 'card_sources'])
-def test_a_shared_link_asks_for_a_retry_when_a_read_fails(store, account_date, counted, monkeypatch, part):
+@pytest.mark.parametrize(
+    'failure, part',
+    [
+        ('firebase_auth', 'account_date'),
+        ('first_marker_read', 'conversation_visibility'),
+        ('second_marker_read', 'conversation_visibility'),
+        ('conversation', 'conversation'),
+        ('card_sources', 'card_sources'),
+    ],
+)
+def test_a_shared_link_asks_for_a_retry_when_a_read_fails(store, account_date, counted, monkeypatch, failure, part):
     assert routes.get_shared_conversation_by_id('visible', Response()).id == 'visible'
-    if part == 'account_date':
+    failed = Mock(side_effect=ServiceUnavailable('synthetic'))
+    if failure == 'firebase_auth':
         account_date.side_effect = FirebaseUnavailable('synthetic')
-    elif part == 'conversation_visibility':
+    elif failure == 'first_marker_read':
+        monkeypatch.setattr(conversation_tombstones, 'is_deleted', failed)
+    elif failure == 'second_marker_read':
         monkeypatch.setattr(routes, 'deleted_ids', Mock(side_effect=routes.ConversationMarkersUnavailable))
+    elif failure == 'conversation':
+        monkeypatch.setattr(routes.conversations_db, 'get_conversation', failed)
     else:
         store._rows['visible']['v3_recording_ids'] = ['partial']
-        load = Mock(side_effect=ServiceUnavailable('synthetic'))
-        monkeypatch.setattr(media_disclosure, '_load', load)
+        monkeypatch.setattr(media_disclosure, '_load', failed)
     with pytest.raises(HTTPException) as error:
         routes.get_shared_conversation_by_id('visible', Response())
     assert error.value.status_code == 503 and error.value.headers['Retry-After'] == '2'

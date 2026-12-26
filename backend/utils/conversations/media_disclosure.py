@@ -325,8 +325,10 @@ def _resolve_source(
         if not isinstance(source, dict) or source.get('id', rid) != rid or source.get('owner_uid', uid) != uid:
             raise ValueError
         erased = marker or source.get('v3_audio_erased') or source.get('v3_audio_purge_pending')
-        blocked = erased or source.get('is_locked') or not _paired(uid, source, client, strict_date)
         target = source.get('sync_merged_into')
+        # A withheld recording in a merge chain counts as deleted, so an unread date must never withhold it.
+        strict = strict_date or bool(target or seen)
+        blocked = erased or source.get('is_locked') or not _paired(uid, source, client, strict)
         if target or seen:
             if blocked:
                 raise ValueError

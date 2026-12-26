@@ -3,7 +3,8 @@
 from __future__ import annotations
 from utils.conversations import recording_retry
 from utils.conversations.layer import read_product as read_product_conversation
-from utils.conversations.media_disclosure import refuse_deleted_text
+from utils.conversations.media_disclosure import read_card, refuse_deleted_text
+from utils.conversations.retry_unreadable import retry_if_unreadable
 
 import hashlib
 import logging
@@ -88,7 +89,7 @@ def run_claimed_retry(
 
     Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
     """
-    from routers.conversations import execute_reprocess, read_card
+    from routers.conversations import execute_reprocess
     from database import conversations as conversations_db
     from utils.conversations.factory import deserialize_conversation
 
@@ -103,7 +104,8 @@ def run_claimed_retry(
             operation['state'] = 'succeeded'
             return
         conversation = deserialize_conversation(raw)
-        card = read_card(uid, conversation.id, raw)
+        with retry_if_unreadable('card_sources'):
+            card = read_card(uid, conversation.id, raw, owner=True)
         if card.view is None or card.holds_deleted or not store.owns_live_claim(uid, operation):
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'

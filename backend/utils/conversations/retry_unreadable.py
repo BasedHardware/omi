@@ -18,12 +18,17 @@ from utils.observability.fallback import record_fallback
 logger = logging.getLogger(__name__)
 
 
+UNREADABLE = (*READ_ERRORS, CardUnreadable, ConversationMarkersUnavailable)
+
+
 @contextmanager
-def retry_if_unreadable(part: str) -> Iterator[None]:
-    """Turn a failed read into the retryable 503 and count which ``part`` failed."""
+def retry_if_unreadable(part: str, errors: tuple[type[Exception], ...] = UNREADABLE) -> Iterator[None]:
+    """Turn a failed read into the retryable 503 and count which ``part`` failed. An answer passes through."""
     try:
         yield
-    except (*READ_ERRORS, CardUnreadable, ConversationMarkersUnavailable) as error:
+    except HTTPException:
+        raise
+    except errors as error:
         record_fallback(
             component='firestore_read',
             from_mode='account_date' if isinstance(error, AccountDateUnavailable) else part,

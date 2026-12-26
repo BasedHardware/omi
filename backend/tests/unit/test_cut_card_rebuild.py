@@ -281,6 +281,26 @@ def test_an_account_date_lost_while_the_model_works_does_not_throw_the_summary_a
     assert run.saved == [[line['text'] for line in LINES]]
 
 
+def test_a_retry_still_makes_a_summary_when_only_the_account_date_is_unreadable(card, run, account_date):
+    card['structured'] = dict(title='', overview='')
+    account_date.side_effect = FirebaseUnavailable('synthetic')
+    operation = dict(conversation_id='visible', generation='g')
+    pending_work.run_claimed_retry(UID, 'item', operation, Mock())
+    assert run.saved == [[line['text'] for line in LINES]] and operation['state'] == 'succeeded'
+
+
+def test_an_unread_account_date_never_makes_a_merged_recording_look_deleted(store, card, account_date):
+    merged = _row('merged', recording=True, sync_merged_from=['late'], claims=[_claim('visible', 6, 10)])
+    merged.update(started_at=_seconds(6), capture_time_trust='untrusted', deleted_spans=[])
+    store._rows['merged'] = merged
+    store._rows['late'].update(deleted=True, sync_merged_into='merged')
+    row = dict(card, transcript_segments=LINES)
+    assert media_disclosure.read_card(UID, 'visible', row, owner=True).view is row
+    account_date.side_effect = FirebaseUnavailable('synthetic')
+    with pytest.raises(media_disclosure.CardUnreadable):
+        media_disclosure.read_card(UID, 'visible', row, owner=True)
+
+
 def test_without_the_account_date_an_export_keeps_the_lines_that_do_not_need_it(card, account_date):
     row = dict(card, transcript_segments=LINES)
     assert media_disclosure.project_card(UID, 'visible', row) is row
