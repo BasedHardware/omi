@@ -61,12 +61,15 @@ def _rows(value: Any) -> list[Mapping[str, Any]]:
     return rows
 
 
+def _times(interval: Mapping[str, Any]) -> tuple[datetime, datetime] | None:
+    start, end = interval.get('start'), interval.get('end')
+    return (start, end) if isinstance(start, datetime) and isinstance(end, datetime) and start < end else None
+
+
 def _overlap(one: Mapping[str, Any], other: Mapping[str, Any]) -> bool | None:
     """Whether two intervals share a moment. None when one of them has no usable times."""
-    times = [one.get('start'), one.get('end'), other.get('start'), other.get('end')]
-    if not all(isinstance(at, datetime) for at in times) or times[0] >= times[1] or times[2] >= times[3]:
-        return None
-    return times[0] < times[3] and times[2] < times[1]
+    a, b = _times(one), _times(other)
+    return a[0] < b[1] and b[0] < a[1] if a and b else None
 
 
 def _deleted_by_owner(mark: Mapping[str, Any] | None) -> bool:
