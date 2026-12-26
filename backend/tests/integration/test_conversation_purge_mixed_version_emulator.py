@@ -457,3 +457,30 @@ def test_go_merge_redirect_owes_no_notice_until_its_survivor_is_deleted(world):
         go_conversation_purge.delete_document(world.client, rows.document(donor), world.uid, donor)
     assert notices() == ['source']
     assert not source.get().exists
+
+
+@pytest.mark.parametrize('path', ['accepted', 'deferred', 'direct', 'merge'])
+def test_every_deletion_by_the_owner_owes_a_go_notice(monkeypatch, world, path):
+    """Go names the live recording it holds audio for only in its own ledger, so the row has no binding."""
+    from database import conversation_tombstones
+
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    ref = world.client.document(f'users/{world.uid}/conversations/live')
+    ref.set({'status': 'completed'})
+    for _ in range(2):  # a retried delete owes it once
+        if path == 'accepted':
+            conversation_tombstones.accept_deletion(
+                uid=world.uid, conversation_id='live', firestore_client=world.client
+            )
+        elif path == 'deferred':
+            with conversation_tombstones.defer_batch_purges(world.uid):
+                conversation_tombstones.record_deletion(world.uid, 'live', expected_exists=True)
+        else:
+            conversation_tombstones.record_deletion(world.uid, 'live', kept_by_merge=path == 'merge')
+    owed = [
+        row.get('conversation_id')
+        for row in world.client.collection(jobs.COLLECTION).stream()
+        if 'go_notice_due_at' in row.to_dict()
+    ]
+    assert owed == ([] if path == 'merge' else ['live'])
+    assert world.client.document(f'users/{world.uid}/deleted_conversations/live').get().exists

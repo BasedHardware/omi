@@ -116,7 +116,7 @@ def test_measured_recordings_existing_notes_stay_unchanged(setup, cli, monkeypat
 def process_card(db, key, monkeypatch):
     from database import conversations, conversations_v3 as store, conversations_v3_leases as leases
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
-    from utils.conversations import process_conversation as processor
+    from utils.conversations import media_disclosure, process_conversation as processor
     from utils.conversations.v3 import service
     from models.structured import Structured
 
@@ -124,6 +124,8 @@ def process_card(db, key, monkeypatch):
     client.rows.update({tuple(k.split('/')): deepcopy(v) for k, v in db.rows.items()})
     monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(leases, 'get_firestore_client', lambda: client)
+    # Which words a deletion takes from a card has its own tests. No conversation is deleted here.
+    monkeypatch.setattr(media_disclosure, 'read_card', lambda _uid, _cid, row, **_: media_disclosure.CardRead(row))
     monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', db.times.get(key, START), raising=False)
     monkeypatch.setattr(StrictFirestoreSnapshot, 'id', property(lambda snap: snap.to_dict()['id']))
     monkeypatch.setattr(conversations, 'db', client)

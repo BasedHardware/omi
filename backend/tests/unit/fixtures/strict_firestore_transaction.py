@@ -687,7 +687,8 @@ class StrictFirestoreTransaction:
             if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
                 len(ref.path) == 4
                 and ref.path[0] == 'users'
-                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry', 'stt_cap_live_storage')
+                and ref.path[2]
+                in ('memory_historical_overrides', 'summary_auto_retry', 'processing_backlog', 'stt_cap_live_storage')
             ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal
@@ -695,6 +696,7 @@ class StrictFirestoreTransaction:
                 # release fields, release keeps placement fields). Historical
                 # memory overrides preserve fields owned by other writers. The automatic
                 # summary retry arm merges flat fields and keeps the sweep's attempt marker.
+                # A new backlog choice sets flat fields and empty maps, and Firestore writes an empty map whole.
                 # The held-audio month counter merges two flat numbers.
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)

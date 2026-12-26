@@ -39,6 +39,11 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
+owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
+still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
+workerd).
+
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |
 | `saved` | Stored, or already there with the same start, length and content. Where a stored object is proven to be the first part of the piece, only the rest is added | No |

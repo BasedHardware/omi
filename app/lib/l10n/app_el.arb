@@ -5441,5 +5441,6 @@
     "freshKickerAlmostThere": "Σχεδόν έτοιμοι",
     "freshUseOnMac": "Χρησιμοποιήστε το Omi στο Mac σας",
     "freshWhileYouWait": "Όσο περιμένετε",
-    "freshTrialReminder": "Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος."
+    "freshTrialReminder": "Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος.",
+    "doubleTapAskOmi": "Ρώτησε το Omi (το μονό πάτημα είναι απενεργοποιημένο)"
 }

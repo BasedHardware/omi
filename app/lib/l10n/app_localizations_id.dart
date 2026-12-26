@@ -18259,4 +18259,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Kami akan mengingatkan Anda sebelum uji coba berakhir.';
+
+  @override
+  String get doubleTapAskOmi => 'Tanya Omi (ketukan tunggal nonaktif)';
 }
