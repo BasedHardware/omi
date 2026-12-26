@@ -601,7 +601,7 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/utils/batch_pipeline/backlog_release_checks.py::next_piece': _writer(
         NOT_LIVE,
-        "Keeps the release progress on the batch pipeline's owner row, in memory. FIELD is 'backlog_release' there, not the listen producer map, and no conversation row is written.",
+        "Writes only the batch pipeline's owner row, never a conversation: FIELD is 'backlog_release' in this module, the release's progress, not the listen producer map.",
     ),
     'backend/utils/batch_pipeline/intake.py::durable_status': _writer(
         NOT_LIVE,
