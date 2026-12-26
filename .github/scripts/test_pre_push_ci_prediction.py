@@ -254,6 +254,9 @@ class PrePushCiPredictionTests(unittest.TestCase):
             "app/scripts/android_emulator.py",
             "app/scripts/android_startup_smoke.py",
             "app/scripts/android_fgs_probe.py",
+            "app/scripts/check_arm64_bundle.py",
+            "app/scripts/arm64_dispatch.json",
+            "app/scripts/test_arm64_bundle.py",
             "app/integration_test/android_fgs_probe/build.gradle",
             ".github/workflows/mobile-app-checks.yml",
         ):

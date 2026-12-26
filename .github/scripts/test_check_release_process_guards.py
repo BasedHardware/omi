@@ -404,8 +404,8 @@ def test_android_prod_internal_publisher_holds_changes_for_console_review():
     assert "--build-id \"${PROMOTE_BUILD_ID:?missing Codemagic build ID}\"" in promotion_script
 
 
-@pytest.mark.parametrize("bundles,upload_status", [(0, 0), (2, 0), (1, 1), (1, 0)])
-def test_tagged_play_upload_binds_receipt_to_one_successful_bundle(tmp_path, bundles, upload_status):
+@pytest.mark.parametrize("bundles,gate_status,upload_status", [(0, 0, 0), (2, 0, 0), (1, 1, 0), (1, 0, 1), (1, 0, 0)])
+def test_tagged_play_upload_binds_receipt_to_one_successful_bundle(tmp_path, bundles, gate_status, upload_status):
     workflow = yaml.safe_load((REPO_ROOT / "codemagic.yaml").read_text())["workflows"]["android-prod-internal"]
     script = workflow["scripts"][-1]["script"]
     start = script.index("bundles=(")
@@ -415,6 +415,9 @@ def test_tagged_play_upload_binds_receipt_to_one_successful_bundle(tmp_path, bun
     (tmp_path / folder).mkdir(parents=True)
     for i in range(bundles):
         (tmp_path / folder / f"app-{i}.aab").touch()
+    checker = tmp_path / "python3"
+    checker.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > checked\nexit {gate_status}\n')
+    checker.chmod(0o700)
     stub = tmp_path / "google-play"
     stub.write_text(f"#!/bin/bash\nprintf '%s\\n' \"$@\" >> args\nexit {upload_status}\n")
     stub.chmod(0o700)
@@ -426,12 +429,16 @@ def test_tagged_play_upload_binds_receipt_to_one_successful_bundle(tmp_path, bun
                  BUILD_NAME="1.0.612", BUILD_NUMBER="1791"),
     )
     receipt = tmp_path / ".omi-android-prod-internal-build-identity"
-    success = bundles == 1 and upload_status == 0
+    success = bundles == 1 and gate_status == 0 and upload_status == 0
     assert (result.returncode == 0) == success
     assert receipt.exists() == success
     if success:
         assert receipt.read_text().splitlines() == ["1.0.612", "1791", tag, run]
-    if bundles != 1:
+    if bundles == 1:
+        assert (tmp_path / "checked").read_text().splitlines() == [
+            "scripts/check_arm64_bundle.py", str(folder / "app-0.aab")
+        ]
+    if bundles != 1 or gate_status:
         assert not (tmp_path / "args").exists()
     else:
         assert (tmp_path / "args").read_text().splitlines() == [

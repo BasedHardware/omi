@@ -1033,6 +1033,10 @@ jobs:
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         run: python3 .github/scripts/install_android_ndk.py --ndk-version "$NDK_VERSION"
 
+      - name: Test ARM64 bundle decoder with the release NDK
+        if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
+        run: REQUIRE_ARM64_NDK=1 python3 app/scripts/test_arm64_bundle.py CpuTests
+
       - name: Fetch Gradle wrapper distribution
         if: ${{ github.event_name != 'merge_group' || steps.merge_group_scope.outputs.selected != 'false' }}
         # The wrapper fetches gradle-8.14.2-all.zip from the

@@ -389,6 +389,47 @@ static setting broke publishing as soon as Play disagreed with it:
   code 1608 with no "already used" error: Play does not commit a rejected
   edit, so a failed attempt leaves nothing behind.
 
+### Android CPU compatibility
+
+After signing and before Play, the automatic and tagged Codemagic builds,
+the GitHub builder and the re-sign job run
+`python3 app/scripts/check_arm64_bundle.py path/to/signed.aab`. This also runs
+for verification-only builds. Both internal builders use the checker and
+profiles from the cloned main tip even if the app pin predates the check.
+Use JDK 21 and Android NDK 28.2.13676358 under
+`ANDROID_HOME`. Keep the AAB digest and the per-library results with the release.
+
+The Armv8-A decoder checks executable sections in every packaged ARM64 shared
+object, including ELF assets with other names. The check rejects unmapped
+code between sections and inspects system instructions that the decoder
+can print without knowing whether the CPU supports them. CPU ID reads and
+SME mode changes require review. The 1877 Whisper library fails on an inline LSE atomic, including
+the instruction at 0xbd924. The NDK outlined helpers must branch around LSE
+when the feature byte is zero and fall back to exclusive loads.
+Other optimized kernels can dispatch through tables far from the instruction.
+For these, `app/scripts/arm64_dispatch.json` pins the whole library and the
+ordered (address, word) pairs. Each builder variant needs its own matching
+profile, including stock Flutter and Shorebird engines. A difference in
+build paths can change the Whisper binary. Static decoding alone cannot
+prove runtime dispatch in stripped third-party code.
+
+A new library hash with a complete baseline-only scan produces a warning.
+A failed signature or incomplete scan stops publication. An unguarded LSE
+atomic requires a rebuild for Armv8-A with outlined atomics. For optional
+instructions with unverified dispatch, the Android release team must check
+the feature test and fallback for every site in the matching source and
+binary and replay the affected path on baseline hardware. Submit that
+evidence, the binary SHA-256 and the site map in
+`app/scripts/arm64_dispatch.json` for independent review. Never refresh
+hashes solely to turn a failed check green.
+
+Before each 10% rollout, use the same Play bundle on a physical Galaxy A05s
+without HWCAP_ATOMICS in Test Lab. Require an installed ARM64 Whisper SHA-256
+matching the bundle and the expected words from synthetic audio. Keep test
+accounts isolated. A launch alone or an unavailable device is inconclusive.
+
+### Play upload receipts
+
 Internal publishing self-heals since 2026-11-22. `android-internal-auto` has
 no built-in `google_play` block; its last script step, "Publish to Google
 Play internal (self-healing review mode)", runs

@@ -148,6 +148,10 @@ jobs:
           [[ "$OMI_RELEASE_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           # Checkout loaded the remote main tip and its history. The shared
           # pin script checks ancestry against that tip before detaching HEAD.
+          # Keep the current checker even when pinning an older app commit.
+          check_dir="$(mktemp -d)"
+          cp scripts/check_arm64_bundle.py scripts/arm64_dispatch.json "$check_dir/"
+          echo "ARM64_CHECK_DIR=$check_dir" >> "$GITHUB_ENV"
           bash scripts/checkout_release_source_pin.sh
           [[ "$(git rev-parse HEAD)" == "$OMI_RELEASE_SOURCE_SHA" ]]
 
@@ -313,6 +317,9 @@ jobs:
             echo "::error::The bundle is not signed with the Play upload key. Nothing was uploaded."
             exit 1
           fi
+
+      - name: Check signed ARM64 libraries
+        run: python3 "$ARM64_CHECK_DIR/check_arm64_bundle.py" build/app/outputs/bundle/prodRelease/*.aab
 
       - name: Report Android build diagnostics
         if: always()
