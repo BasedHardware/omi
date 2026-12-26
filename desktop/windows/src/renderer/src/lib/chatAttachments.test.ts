@@ -15,6 +15,8 @@ import {
 // firebase is only reached by the real uploader, which we never call (every test
 // injects an upload). Mock it so the transitive import is inert.
 vi.mock('./firebase', () => ({ auth: { currentUser: null } }))
+// One session throughout. What happens when it ends: chatAttachments.session.test.ts.
+vi.mock('./ownerGuard', () => ({ captureSession: () => () => true, onAccountChange: vi.fn() }))
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 

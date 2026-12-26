@@ -9,6 +9,7 @@
 // `plugin_id == None` default session that mobile/web read via /v2/messages.
 // Windows default typed chat is ALWAYS the default chat, so both are always omitted.
 
+import type { AxiosRequestConfig } from 'axios'
 import { omiApi } from './apiClient'
 import type {
   SaveDesktopMessageRequest,
@@ -22,9 +23,12 @@ import type {
  *
  * The wire body is snake_case with nil optionals OMITTED (not sent as null); an
  * object `metadata` 422s, so callers pass a pre-serialized JSON string.
+ *
+ * `canSend` is asked again after every wait and before every retry.
  */
 export async function saveDesktopMessage(
-  req: SaveDesktopMessageRequest
+  req: SaveDesktopMessageRequest,
+  canSend: () => boolean
 ): Promise<SaveDesktopMessageResponse | null> {
   const body: Record<string, unknown> = {
     text: req.text,
@@ -35,8 +39,9 @@ export async function saveDesktopMessage(
   if (req.sessionId !== undefined) body.session_id = req.sessionId
   if (req.clientMessageId !== undefined) body.client_message_id = req.clientMessageId
   if (req.metadata !== undefined) body.metadata = req.metadata
+  const options: AxiosRequestConfig & { __canSend: () => boolean } = { __canSend: canSend }
   try {
-    const res = await omiApi.post('/v2/desktop/messages', body)
+    const res = await omiApi.post('/v2/desktop/messages', body, options)
     return res.data as SaveDesktopMessageResponse
   } catch {
     return null

@@ -10,8 +10,11 @@ export type UploadableFile = {
   bytes: Uint8Array
 }
 
-/** Injectable seams so the upload can be unit-tested without firebase/network. */
 export type UploadDeps = {
+  /** Asked again right before the file leaves. */
+  canSend: () => boolean
+  signal?: AbortSignal
+  // Injectable seams so the upload can be unit-tested without firebase/network.
   fetchImpl?: typeof fetch
   /** Resolve the bearer token; defaults to the current firebase user's id token. */
   getToken?: () => Promise<string | undefined>
@@ -29,12 +32,10 @@ export type UploadDeps = {
  * `X-App-Platform: windows`). Content-Type is intentionally NOT set — the
  * browser fills in the multipart boundary.
  */
-export async function uploadChatFile(
-  file: UploadableFile,
-  deps: UploadDeps = {}
-): Promise<FileChat> {
+export async function uploadChatFile(file: UploadableFile, deps: UploadDeps): Promise<FileChat> {
   const doFetch = deps.fetchImpl ?? fetch
   const token = deps.getToken ? await deps.getToken() : await auth.currentUser?.getIdToken()
+  if (!deps.canSend()) throw new Error('Session ended')
 
   const form = new FormData()
   // Copy into a fresh ArrayBuffer-backed view: the incoming Uint8Array may be
@@ -50,7 +51,8 @@ export async function uploadChatFile(
       Authorization: `Bearer ${token}`,
       'X-App-Platform': 'windows'
     },
-    body: form
+    body: form,
+    signal: deps.signal
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
 

@@ -1,5 +1,6 @@
 import { createSignal } from './signal'
 import { uploadChatFile } from './chatAttachmentUpload'
+import { captureSession, onAccountChange } from './ownerGuard'
 import type { PickedChatFile } from '../../../shared/types'
 
 // Mac's cap: at most 4 files attached to one chat message.
@@ -38,9 +39,11 @@ export type AddResult = {
 export type AttachmentDeps = { upload?: typeof uploadChatFile }
 
 const signal = createSignal<PendingAttachment[]>([])
-// In-flight upload promises, keyed by local attachment id, so a send can await
-// everything settling before it reads the uploaded ids.
-const inflight = new Map<string, Promise<void>>()
+// In-flight uploads, keyed by local attachment id, so a send can await everything
+// settling before it reads the uploaded ids, and a removed file stops uploading.
+const inflight = new Map<string, { done: Promise<void>; abort: () => void }>()
+// Pending files go with their session, also when no chat is open to clear them.
+let watching = false
 
 /** Subscribe to the pending list (replays the current value immediately). */
 export function onPendingAttachments(cb: (list: PendingAttachment[]) => void): () => void {
@@ -68,9 +71,14 @@ function patch(id: string, next: Partial<PendingAttachment>): void {
 function startUpload(
   att: PendingAttachment,
   bytes: Uint8Array,
-  upload: typeof uploadChatFile
+  upload: typeof uploadChatFile,
+  canSend: () => boolean
 ): void {
-  const p = upload({ name: att.name, mimeType: att.mimeType, bytes })
+  const ac = new AbortController()
+  const done = upload(
+    { name: att.name, mimeType: att.mimeType, bytes },
+    { canSend, signal: ac.signal }
+  )
     .then((fc) => {
       patch(att.id, {
         status: 'uploaded',
@@ -85,16 +93,20 @@ function startUpload(
     .finally(() => {
       inflight.delete(att.id)
     })
-  inflight.set(att.id, p)
+  inflight.set(att.id, { done, abort: () => ac.abort() })
 }
 
 /**
  * Add files to the pending list and kick off their uploads optimistically (so by
  * send time most are already uploaded). Enforces the 4-file cap and the per-file
  * size limit, returning both the accepted attachments and any rejections (with a
- * reason) so the UI can surface them.
+ * reason) so the UI can surface them. Takes nothing while no session is open.
  */
 export function addAttachments(files: PickedChatFile[], deps: AttachmentDeps = {}): AddResult {
+  const sameOwner = captureSession()
+  if (!sameOwner()) return { accepted: [], rejected: [] }
+  if (!watching) onAccountChange(clearAttachments)
+  watching = true
   const upload = deps.upload ?? uploadChatFile
   const accepted: PendingAttachment[] = []
   const rejected: AddResult['rejected'] = []
@@ -129,26 +141,28 @@ export function addAttachments(files: PickedChatFile[], deps: AttachmentDeps = {
 
   if (accepted.length > 0) {
     signal.set([...signal.get(), ...accepted])
-    for (const { att, bytes } of toUpload) startUpload(att, bytes, upload)
+    for (const { att, bytes } of toUpload) startUpload(att, bytes, upload, sameOwner)
   }
   return { accepted, rejected }
 }
 
-/** Remove one pending attachment. Its in-flight upload (if any) is forgotten; if
- *  it later resolves, the patch is a no-op since the entry is gone. */
+/** Remove one pending attachment and stop its upload. If that still resolves, the
+ *  patch is a no-op since the entry is gone. */
 export function removeAttachment(id: string): void {
   signal.set(signal.get().filter((a) => a.id !== id))
+  inflight.get(id)?.abort()
   inflight.delete(id)
 }
 
-/** Drop all pending attachments (called after a successful send). */
+/** Drop all pending attachments and stop their uploads. */
 export function clearAttachments(): void {
   signal.set([])
+  for (const { abort } of inflight.values()) abort()
   inflight.clear()
 }
 
 /** Resolve once every currently in-flight upload has settled (uploaded|failed).
  *  Send awaits this so no message goes out with a half-uploaded file. */
 export async function awaitUploadsSettled(): Promise<void> {
-  await Promise.all([...inflight.values()])
+  await Promise.all([...inflight.values()].map((u) => u.done))
 }

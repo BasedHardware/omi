@@ -26,6 +26,12 @@ export async function resetOnboardingGraph(): Promise<void> {
   emit()
 }
 
+/** Forgets the graph on screen. The stored one is wiped with the other local data. */
+export function clearOnboardingGraph(): void {
+  current = EMPTY
+  emit()
+}
+
 // Adopt the persisted graph as-is (no clear). Used when onboarding RESUMES:
 // the nodes from the steps already completed are on disk and must survive.
 export async function hydrateOnboardingGraph(): Promise<void> {

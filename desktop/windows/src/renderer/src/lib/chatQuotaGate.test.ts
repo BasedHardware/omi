@@ -307,3 +307,51 @@ describe('sync throttle — reveal/reply request volume', () => {
     expect(fetchQuota).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('createChatQuotaGate and the next sign-in', () => {
+  const used = (allowed: boolean): ChatUsageQuota => quota({ allowed })
+  let uid: string | null = 'one'
+  const gateFor = (
+    fetchQuota: () => Promise<ChatUsageQuota>
+  ): ReturnType<typeof createChatQuotaGate> => {
+    uid = 'one'
+    return createChatQuotaGate(fetchQuota, undefined, undefined, () => uid)
+  }
+
+  it('keeps no verdict, and asks again at once', async () => {
+    const fetchQuota = vi.fn(async () => used(uid !== 'one'))
+    const gate = gateFor(fetchQuota)
+    expect((await gate.check()).blocked).toBe(true)
+    uid = 'two'
+    expect(gate.checkSync().blocked).toBe(false)
+    expect(gate.isLimitReached()).toBe(false)
+    expect((await gate.check()).blocked).toBe(false)
+    expect(fetchQuota).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts no earlier questions', async () => {
+    const gate = gateFor(async () => quota({ used: 28 }))
+    await gate.sync()
+    gate.recordQuery()
+    uid = 'two'
+    await gate.sync()
+    gate.recordQuery()
+    expect(gate.isLimitReached()).toBe(false)
+  })
+
+  it('takes no answer to an earlier question', async () => {
+    let answer = (_: ChatUsageQuota): void => {}
+    const gate = gateFor(() => new Promise((r) => (answer = r)))
+    const first = gate.sync()
+    const answerFirst = answer
+    uid = 'two'
+    const second = gate.sync()
+    answerFirst(used(false))
+    await first
+    expect(gate.isLimitReached()).toBe(false)
+    expect(gate.sync()).toBe(second) // still the only one on its way
+    answer(used(false))
+    await second
+    expect(gate.isLimitReached()).toBe(true)
+  })
+})

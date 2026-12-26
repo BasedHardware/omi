@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { useAppState } from '../../state/appState'
 import { interruptCurrentResponse, speakText } from '../../lib/voice/voiceController'
 import { showUsageLimit } from '../../lib/usageLimit'
+import { captureSession } from '../../lib/ownerGuard'
 import type { BarChatState, BarChatStatus } from '../../../../shared/types'
 import { planChatPublish } from './chatPublishSchedule'
 
@@ -67,7 +68,9 @@ export function ChatBridgeHost(): null {
   // mid-task and dropped. The cap bounds only an ordinary stream so a wedged SSE
   // can't block the bar's send queue forever; if it ever fires we log (bounded +
   // observable — never a silent drop).
-  const waitUntilEngineIdle = useCallback((): Promise<void> => {
+  //
+  // `wanted` ends the wait early: its session, or this host, is gone.
+  const waitUntilEngineIdle = useCallback((wanted: () => boolean): Promise<void> => {
     if (!sendingStateRef.current) return Promise.resolve()
     return new Promise<void>((resolve) => {
       const startedAt = Date.now()
@@ -75,9 +78,9 @@ export function ChatBridgeHost(): null {
         const busy = sendingStateRef.current
         const wedged =
           !agentActiveStateRef.current && Date.now() - startedAt > ENGINE_IDLE_WAIT_CAP_MS
-        if (!busy || wedged) {
+        if (!busy || wedged || !wanted()) {
           clearInterval(iv)
-          if (busy && wedged) {
+          if (busy && wedged && wanted()) {
             console.warn(
               '[ChatBridgeHost] engine still busy after cap — delivering the queued bar send anyway'
             )
@@ -89,12 +92,20 @@ export function ChatBridgeHost(): null {
   }, [])
 
   useEffect(() => {
-    return window.omi?.onBarChatSend?.(({ text, fromVoice }) => {
+    let gone = false
+    const off = window.omi?.onBarChatSend?.(({ text, fromVoice }) => {
+      // A message waits, and goes out, only in the session it was said in.
+      const sameOwner = captureSession()
+      const wanted = (): boolean => !gone && sameOwner()
       sendChainRef.current = sendChainRef.current
-        .then(() => waitUntilEngineIdle())
-        .then(() => sendRef.current(text, { fromVoice }))
+        .then(() => waitUntilEngineIdle(wanted))
+        .then(() => (wanted() ? sendRef.current(text, { fromVoice }) : undefined))
         .catch(() => {})
     })
+    return () => {
+      gone = true
+      off?.()
+    }
   }, [waitUntilEngineIdle])
 
   // The bar pulls state on mount / each reveal — answer with the current snapshot.

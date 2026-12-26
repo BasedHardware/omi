@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { auth } from '../lib/firebase'
+import { whenAccountReady } from '../lib/authTeardown'
+import { captureFirstSession, captureSession, onAccountChange } from '../lib/ownerGuard'
 import { invalidateConversationsCache } from '../lib/pageCache'
 import { gatherLocalContext } from '../lib/localAgent'
 import { readCurrentScreen } from '../lib/screenContext'
@@ -301,6 +303,16 @@ export function useChat(): UseChat {
   // path uses these; the agent path has its own cancel via activeAgentTaskRef.
   const genRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
+  // The session this thread belongs to. Once it ends, nothing typed, attached or answered in
+  // it is sent, stored or shown any more.
+  const [firstOwner] = useState(captureFirstSession)
+  const ownerRef = useRef(firstOwner)
+  /** True while the generation open now is not dismissed and its session goes on. */
+  const captureRun = (): (() => boolean) => {
+    const gen = genRef.current
+    const sameOwner = ownerRef.current
+    return () => genRef.current === gen && sameOwner()
+  }
 
   // The single engine-busy latch. `sendingRef` is the SYNCHRONOUS mirror the
   // re-entrancy guard + infinite-load effect read; `sending` is the REACTIVE
@@ -344,14 +356,14 @@ export function useChat(): UseChat {
     // async default-thread read resolves cancels the write — otherwise a slow
     // default load could overwrite a thread the user has since switched to (C5
     // symmetry with the send/agent/kernel paths).
-    const myGen = genRef.current
+    const isCurrent = captureRun()
     void window.omi
       .getLocalConversation(chatIdRef.current)
       .then((c) => {
         // Skip if a send already started before this async load resolved —
         // otherwise we'd overwrite the in-flight bubble (sendingRef is set
         // synchronously at the top of send()).
-        if (cancelled || sendingRef.current || genRef.current !== myGen || !c?.messages) return
+        if (cancelled || sendingRef.current || !isCurrent() || !c?.messages) return
         startedAtRef.current = c.startedAt || Date.now()
         setHistory(
           c.messages.map((m) => {
@@ -372,8 +384,8 @@ export function useChat(): UseChat {
       .finally(() => {
         // Project this thread's shared-thread agent cards AFTER the history load has
         // settled, so the load's setHistory can't clobber the merged cards.
-        if (!cancelled && genRef.current === myGen && !sendingRef.current && chatIdRef.current) {
-          loadAgentCards(chatIdRef.current, () => !cancelled && genRef.current === myGen)
+        if (!cancelled && isCurrent() && !sendingRef.current && chatIdRef.current) {
+          loadAgentCards(chatIdRef.current, () => !cancelled && isCurrent())
         }
       })
     return () => {
@@ -465,7 +477,7 @@ export function useChat(): UseChat {
     const onEvent = window.omi.onAgentCardEvent
     if (typeof onEvent !== 'function') return
     const off = onEvent((card) => {
-      if (card.chatId && card.chatId === chatIdRef.current) {
+      if (card.chatId && card.chatId === chatIdRef.current && ownerRef.current()) {
         setHistory((h) => mergeAgentCards(h, [card]))
       }
     })
@@ -493,11 +505,12 @@ export function useChat(): UseChat {
     if (!window.omi.automationEnabled) return { kind: 'chat' }
     if (!getPreferences().automationConsentedAt) return { kind: 'chat' }
     if (!looksLikeAction(text)) return { kind: 'chat' }
+    const sameOwner = ownerRef.current
     try {
       const handle = await window.omi.automationTargetWindow().catch(() => null)
       const result = await planActions(text, {
         getSnapshot: () => window.omi.automationSnapshot(handle ?? undefined),
-        callLLM: callAgentLLM
+        callLLM: (prompt) => callAgentLLM(prompt, sameOwner)
       })
       if (result.ok) return { kind: 'planned', plan: result.plan }
       return { kind: result.kind }
@@ -524,8 +537,8 @@ export function useChat(): UseChat {
     // goes false and every state write below is dropped — a dismissed agent task
     // must not resurface its thread, steal the busy latch, or clear the orb pose
     // out from under a newer send (same class as the streaming-path C5 guard).
-    const myGen = genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = captureRun()
+    const sameOwner = ownerRef.current
 
     const prefs = getPreferences()
     let agents: Awaited<ReturnType<typeof window.omi.codingAgentList>>
@@ -534,6 +547,7 @@ export function useChat(): UseChat {
     } catch {
       return false // bridge unavailable — let normal chat answer
     }
+    if (!sameOwner()) return true
 
     const finish = (content: string): void => {
       if (!isCurrent()) return
@@ -632,6 +646,7 @@ export function useChat(): UseChat {
         searchFiles: (q) => window.omi.kgSearchFiles(q),
         executeSql: (sql) => window.omi.kgExecuteSql(sql)
       })
+      if (!sameOwner()) return true
       const result = await window.omi.codingAgentRun({
         taskId,
         prompt: detection.prompt,
@@ -673,7 +688,7 @@ export function useChat(): UseChat {
 
   // Default chat routed through the agent kernel → managed-cloud pi-mono adapter
   // (the 'pi_mono' engine). A SIBLING of tryAgentTask with the SAME C5 generation
-  // guards (myGen/isCurrent; every state write, persist, saveMessage, and
+  // guards (isCurrent; every state write, persist, saveMessage, and
   // setBusy(false) gated on isCurrent()); it consumes the mainChat event stream for
   // live deltas and drives the terminal outcome off the awaited mainChatSend result
   // (as tryAgentTask does off codingAgentRun). Because the kernel path — unlike
@@ -688,8 +703,8 @@ export function useChat(): UseChat {
   ): Promise<void> => {
     // send() bumped genRef just before calling us. reset()/dismiss bumps it again +
     // cancels the run, so isCurrent() goes false and every write below is dropped.
-    const myGen = genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = captureRun()
+    const sameOwner = ownerRef.current
 
     const assistantId = crypto.randomUUID()
     let assistantText = ''
@@ -717,18 +732,21 @@ export function useChat(): UseChat {
     // re-runs this write (this renderer-side save is not idempotent — main's own
     // recordSurfaceTurn is requestId-keyed, but a second call here would double-save
     // the human turn), so it stays OUTSIDE the per-attempt helper.
-    void saveDesktopMessage({
-      text: userMsg.content,
-      sender: 'human',
-      clientMessageId: userMsg.id,
-      messageSource: 'desktop_chat',
-      // Scope the write to the selected app (Mac saveMessage app_id) and/or session.
-      // Both omitted on the default main chat → the mobile/web continuity guard.
-      ...(selectedAppIdRef.current ? { appId: selectedAppIdRef.current } : {}),
-      // Include session_id ONLY for a selected session; the default thread omits
-      // the key entirely (mobile/web continuity guard).
-      ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {})
-    })
+    void saveDesktopMessage(
+      {
+        text: userMsg.content,
+        sender: 'human',
+        clientMessageId: userMsg.id,
+        messageSource: 'desktop_chat',
+        // Scope the write to the selected app (Mac saveMessage app_id) and/or session.
+        // Both omitted on the default main chat → the mobile/web continuity guard.
+        ...(selectedAppIdRef.current ? { appId: selectedAppIdRef.current } : {}),
+        // Include session_id ONLY for a selected session; the default thread omits
+        // the key entirely (mobile/web continuity guard).
+        ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {})
+      },
+      sameOwner
+    )
 
     const writeAssistant = (content: string, evidence?: ChatEvidenceReferenceEnvelope): void => {
       if (!isCurrent()) return
@@ -770,8 +788,12 @@ export function useChat(): UseChat {
       const unsubscribe = window.omi.onMainChatEvent((event: MainChatEvent) => {
         if (event.requestId !== reqId) return
         // A dismissed turn (reset bumped the generation) drops all further renders
-        // and persists — events keep arriving until mainChatCancel lands.
-        if (!isCurrent()) return
+        // and persists — events keep arriving until mainChatCancel lands. A turn dismissed
+        // before main had accepted it is cancelled here: nobody knew its run until now.
+        if (!isCurrent()) {
+          if (event.type === 'accepted') void window.omi.mainChatCancel(event.runId).catch(() => {})
+          return
+        }
         if (event.type === 'accepted') {
           attemptRunId = event.runId
           activeKernelRunRef.current = event.runId
@@ -853,21 +875,21 @@ export function useChat(): UseChat {
       if (hostedRequestStarted) setQuotaCheckSeq((seq) => seq + 1)
       void window.omi.mainChatCancel(activeKernelRunRef.current ?? '').catch(() => {})
       // …then invalidate: bump the gen so the abandoned send's late deltas AND its
-      // terminal finally (all gated on the pre-bump `myGen`) are dropped — no double
+      // terminal finally (all gated on the pre-bump `isCurrent`) are dropped — no double
       // terminal, no zombie overwrite, no second setBusy. Capture the POST-bump gen
       // for the local persist so this watchdog's own bump can't cancel its own write
       // (persistChat re-checks stillValid after an async read in 'infinite' — the
       // DEFAULT — mode), while an external reset()/switchThread (which bumps again)
       // still cancels it: the cross-thread guard. INV-CHAT-1: the timeout line is NOT
       // a real reply, so it is persisted LOCALLY only — never saveDesktopMessage'd.
-      const invalidated = ++genRef.current
+      genRef.current++
       void persistChat(
         [
           ...baseHistory,
           userMsg,
           { id: assistantId, role: 'assistant', content: CHAT_STREAM_TIMEOUT_COPY }
         ],
-        () => genRef.current === invalidated
+        captureRun()
       )
     }, CHAT_STREAM_TIMEOUT_MS)
 
@@ -886,6 +908,8 @@ export function useChat(): UseChat {
       const textToSend = contextParts.length
         ? `${contextParts.join('\n\n')}\n\n${userMsg.content}`
         : userMsg.content
+
+      if (!sameOwner()) return
 
       // One requestId for the WHOLE turn (both attempts). Main's recordSurfaceTurn
       // records the kernel human turn keyed by this requestId and dedups on it, so
@@ -1007,15 +1031,18 @@ export function useChat(): UseChat {
         // Skip when there is no real assistant text so an error line never lands in
         // the shared/mobile thread.
         if (hasRealText) {
-          void saveDesktopMessage({
-            text: assistantText,
-            sender: 'ai',
-            clientMessageId: assistantId,
-            messageSource: 'desktop_chat',
-            ...(finalEvidence ? { metadata: JSON.stringify({ evidence: finalEvidence }) } : {}),
-            ...(selectedAppIdRef.current ? { appId: selectedAppIdRef.current } : {}),
-            ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {})
-          })
+          void saveDesktopMessage(
+            {
+              text: assistantText,
+              sender: 'ai',
+              clientMessageId: assistantId,
+              messageSource: 'desktop_chat',
+              ...(finalEvidence ? { metadata: JSON.stringify({ evidence: finalEvidence }) } : {}),
+              ...(selectedAppIdRef.current ? { appId: selectedAppIdRef.current } : {}),
+              ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {})
+            },
+            sameOwner
+          )
         }
         if (!errored && hasRealText) maybeSpeak(assistantText, fromVoice)
         setBusy(false)
@@ -1033,10 +1060,17 @@ export function useChat(): UseChat {
     // attachment-only sends); only a truly empty send is dropped. The file_ids
     // are drained from the pending list below.
     if ((!text.trim() && getPendingAttachments().length === 0) || sendingRef.current) return
+    const sameOwner = ownerRef.current
+    if (!sameOwner()) {
+      toast('Your account is still being set up', { tone: 'warn', body: 'Try again in a moment.' })
+      opts?.onRefused?.()
+      return
+    }
     // Pre-send quota gate (Mac AgentBridge.quotaExceeded parity). A signed-out
     // user has no quota to gate; fail-open so a forced-reauth can't lock the send.
     if (auth.currentUser) {
       const verdict = await mainChatQuotaGate.check()
+      if (!sameOwner()) return
       if (verdict.blocked) {
         showUsageLimit('chat')
         opts?.onRefused?.()
@@ -1055,8 +1089,8 @@ export function useChat(): UseChat {
     // that is what stops a dismissed reply from resurfacing or unlatching a newer
     // send (C5). Only the `/v2/messages` streaming path below checks it; the
     // agent/plan branches finish synchronously enough to keep their own flow.
-    const myGen = ++genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    genRef.current++
+    const isCurrent = captureRun()
     // Chat attachments (Track 1 platform layer): if files are pending, wait for
     // their optimistic uploads to settle, then snapshot the uploaded server ids
     // (file_ids) and their render metadata onto this user message. Uploads kick
@@ -1117,7 +1151,7 @@ export function useChat(): UseChat {
 
     // Delegated coding-agent tasks take precedence over the UI-automation
     // planner and normal chat; tryAgentTask owns the latch when it handles one.
-    if (await tryAgentTask(text, baseHistory, userMsg)) return
+    if ((await tryAgentTask(text, baseHistory, userMsg)) || !sameOwner()) return
 
     // Desktop automation planner runs BEFORE the pi_mono engine branch: with
     // pi_mono the default chat engine, a keyword-action message ("just do X in
@@ -1126,11 +1160,13 @@ export function useChat(): UseChat {
     // enabled/consented or the text doesn't look like an action, so a plain
     // message falls straight through to the pi_mono branch below.
     const verdict = await tryPlan(text)
+    if (!sameOwner()) return
     if (verdict.kind === 'planned') {
       // Consent + execution happen in a NATIVE Windows dialog (main process), so
       // this works the same from the main window and the floating overlay. We
       // don't stream a reply — just post the outcome.
       const r = await window.omi.automationConfirmRun(verdict.plan)
+      if (!sameOwner()) return
       const outMsg: ChatMsg = {
         id: crypto.randomUUID(),
         role: 'assistant',
@@ -1141,7 +1177,7 @@ export function useChat(): UseChat {
             : `I couldn't finish that: ${r.message ?? 'a step failed'}`
       }
       setHistory((h) => [...h, outMsg])
-      void persistChat([...baseHistory, userMsg, outMsg])
+      void persistChat([...baseHistory, userMsg, outMsg], sameOwner)
       maybeSpeak(outMsg.content, fromVoice)
       setBusy(false)
       return
@@ -1154,7 +1190,7 @@ export function useChat(): UseChat {
           "I couldn't turn that into an action I could run safely, so I didn't do anything. Try rephrasing it, or try again in a moment."
       }
       setHistory((h) => [...h, errMsg])
-      void persistChat([...baseHistory, userMsg, errMsg])
+      void persistChat([...baseHistory, userMsg, errMsg], sameOwner)
       maybeSpeak(errMsg.content, fromVoice)
       setBusy(false)
       return
@@ -1258,6 +1294,7 @@ export function useChat(): UseChat {
       const messagesUrl = sendAppId
         ? `${OMI_BASE}/v2/messages?app_id=${encodeURIComponent(sendAppId)}`
         : `${OMI_BASE}/v2/messages`
+      if (!sameOwner()) return
       const doFetch = (): Promise<Response> => {
         const request = fetch(messagesUrl, {
           method: 'POST',
@@ -1502,12 +1539,12 @@ export function useChat(): UseChat {
     // "my message never sent" case where a quiet/short utterance yields no provider
     // input transcription (or a spoken reply carries no text). Matches the kernel
     // handler's own both-empty guard in main/ipc/voiceHub.ts.
-    if (!user && !assistant) return
+    const sameOwner = ownerRef.current
+    if ((!user && !assistant) || !sameOwner()) return
     // Same generation guard the send/agent paths use: if the thread is reset while
     // this record's persist is in flight, drop the write so the turn can't be
     // misattributed to the new conversation (per-launch mode replaces, not merges).
-    const myGen = genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = captureRun()
     // Build only the sides that carry text so a one-sided turn never renders as an
     // empty bubble (ChatMessages shows an empty div for empty content). The kernel
     // record + mobile echo below still receive whatever text exists.
@@ -1541,24 +1578,30 @@ export function useChat(): UseChat {
     //    NOT saveDesktopMessage, so voice turns were invisible on mobile. Echo each
     //    side that carries text (Mac's messageSource:'realtime_voice'). Best-effort.
     if (userMsg) {
-      void saveDesktopMessage({
-        text: user,
-        sender: 'human',
-        clientMessageId: userMsg.id,
-        messageSource: 'realtime_voice',
-        ...(selectedAppIdRef.current ? { appId: selectedAppIdRef.current } : {}),
-        ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {})
-      })
+      void saveDesktopMessage(
+        {
+          text: user,
+          sender: 'human',
+          clientMessageId: userMsg.id,
+          messageSource: 'realtime_voice',
+          ...(selectedAppIdRef.current ? { appId: selectedAppIdRef.current } : {}),
+          ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {})
+        },
+        sameOwner
+      )
     }
     if (assistantMsg) {
-      void saveDesktopMessage({
-        text: assistant,
-        sender: 'ai',
-        clientMessageId: assistantMsg.id,
-        messageSource: 'realtime_voice',
-        ...(selectedAppIdRef.current ? { appId: selectedAppIdRef.current } : {}),
-        ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {})
-      })
+      void saveDesktopMessage(
+        {
+          text: assistant,
+          sender: 'ai',
+          clientMessageId: assistantMsg.id,
+          messageSource: 'realtime_voice',
+          ...(selectedAppIdRef.current ? { appId: selectedAppIdRef.current } : {}),
+          ...(sessionIdRef.current ? { sessionId: sessionIdRef.current } : {})
+        },
+        sameOwner
+      )
     }
   }
 
@@ -1573,6 +1616,7 @@ export function useChat(): UseChat {
   // in-flight generation exactly like reset(), repoints chatIdRef + sessionIdRef at
   // the target, then loads that thread's transcript into `history`.
   const switchThread = (id: string | null): void => {
+    if (!ownerRef.current()) return
     // Same in-flight teardown as reset(): a dismissed reply from the previous thread
     // must not write into the new one or steal the busy latch.
     genRef.current++
@@ -1601,8 +1645,7 @@ export function useChat(): UseChat {
 
     // Load the target's transcript. Capture the generation so a slower load a newer
     // switch/reset supersedes never paints stale history over the current thread.
-    const myGen = genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = captureRun()
     setHistory([])
     if (id !== null) {
       // A session: durable SERVER messages (cross-device, Mac parity) — NOT local
@@ -1684,6 +1727,41 @@ export function useChat(): UseChat {
     }
   }
 
+  // The thread, its session or app, and the files waiting to be sent go with the session.
+  // The next one opens its own thread, once this device is ready for it.
+  useEffect(() => {
+    let cancelled = false
+    const openSession = async (): Promise<void> => {
+      const uid = auth.currentUser?.uid
+      if (!uid) return
+      await whenAccountReady(uid)
+      if (cancelled || ownerRef.current()) return
+      const session = captureSession()
+      if (!session()) return
+      ownerRef.current = session
+      switchThread(null)
+    }
+    if (!ownerRef.current()) void openSession()
+    const off = onAccountChange(() => {
+      if (ownerRef.current()) return // the saved sign-in was restored
+      reset()
+      clearAttachments()
+      chatIdRef.current = null
+      startedAtRef.current = 0
+      sessionIdRef.current = null
+      setCurrentThreadId(null)
+      selectedAppIdRef.current = null
+      setSelectedAppId(null)
+      void openSession()
+    })
+    return () => {
+      cancelled = true
+      off()
+    }
+    // `reset` and `switchThread` only touch refs and state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // Scope the chat to a specific installed app/persona, or null for the default Omi
   // assistant (Mac ChatProvider.selectApp 5173). No-op if already selected. Otherwise:
   // tear down any in-flight generation (like switchThread/reset), set selectedAppId,
@@ -1691,7 +1769,7 @@ export function useChat(): UseChat {
   // currentSession + sets isInDefaultChat), repoint the kernel chatId at the app's
   // namespace, and reload the app's default-chat transcript (server-scoped by app_id).
   const selectApp = (appId: string | null): void => {
-    if (selectedAppIdRef.current === appId) return
+    if (selectedAppIdRef.current === appId || !ownerRef.current()) return
     // Same in-flight teardown as switchThread(): a dismissed reply from the previous
     // app/thread must not write into the new one or steal the busy latch.
     genRef.current++
@@ -1716,8 +1794,7 @@ export function useChat(): UseChat {
     chatIdRef.current = appId ? `app-${appId}` : resolveDefaultChatId()
     startedAtRef.current = 0
 
-    const myGen = genRef.current
-    const isCurrent = (): boolean => genRef.current === myGen
+    const isCurrent = captureRun()
     setHistory([])
     if (appId) {
       // The app's default chat: durable SERVER messages scoped by app_id.

@@ -7,6 +7,7 @@ import {
   MAX_CHAT_ATTACHMENTS,
   type RejectReason
 } from '../../../lib/chatAttachments'
+import { captureSession } from '../../../lib/ownerGuard'
 import { filesToPickedChatFiles } from '../../../lib/chatDropFiles'
 import { usePendingAttachments } from '../../../hooks/usePendingAttachments'
 import { AttachmentChip } from './AttachmentChip'
@@ -71,9 +72,11 @@ export function HubAskBar(props: {
   }
 
   const pickFiles = async (): Promise<void> => {
+    // Files chosen in one session are not attached in the next.
+    const sameOwner = captureSession()
     try {
       const picked = await window.omi.openChatFiles()
-      if (picked.length > 0) stage(picked)
+      if (picked.length > 0 && sameOwner()) stage(picked)
     } catch {
       // The picker IPC threw (rare); nothing to stage — don't leak a rejection.
     }
@@ -84,7 +87,9 @@ export function HubAskBar(props: {
     setDragging(false)
     const files = Array.from(e.dataTransfer.files)
     if (files.length === 0) return
-    stage(await filesToPickedChatFiles(files))
+    const sameOwner = captureSession()
+    const picked = await filesToPickedChatFiles(files)
+    if (sameOwner()) stage(picked)
   }
 
   // The WHOLE pill is a hit target — clicking anywhere in it seats the caret in the

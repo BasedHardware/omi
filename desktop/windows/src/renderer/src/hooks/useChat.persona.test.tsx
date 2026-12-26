@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import type {
   ChatMessage,
@@ -19,7 +19,8 @@ import type {
 //     and the human turn still saved EXACTLY once (INV-CHAT-1).
 
 vi.mock('../lib/firebase', () => ({
-  auth: { currentUser: { getIdToken: async () => 'test-token' } }
+  auth: { currentUser: { uid: 'me', getIdToken: async () => 'test-token' } },
+  onAuthStateChanged: () => () => {}
 }))
 vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('../lib/localAgent', () => ({ gatherLocalContext: async () => '' }))
@@ -56,6 +57,7 @@ const getMessagesSpy = vi.fn(async (_q: unknown): Promise<unknown[]> => [])
 vi.mock('../lib/chatSessionsClient', () => ({ getMessages: (q: unknown) => getMessagesSpy(q) }))
 
 import { useChat } from './useChat'
+import { reconcileAccountForSignIn } from '../lib/authTeardown'
 import { clearAttachments } from '../lib/chatAttachments'
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
@@ -69,6 +71,7 @@ const okResult = (requestId: string, text: string): MainChatResult => ({
   terminalStatus: 'succeeded'
 })
 
+beforeAll(() => reconcileAccountForSignIn('me'))
 beforeEach(() => {
   vi.clearAllMocks()
   clearAttachments()

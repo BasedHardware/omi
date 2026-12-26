@@ -89,6 +89,32 @@ export function captureSession(): () => boolean {
   return holds() ? holds : () => false
 }
 
+/**
+ * The same for a part of the app that can open before the saved sign-in is restored. Until
+ * then it waits for the account this device is set up for, and for no other: anybody else, a
+ * sign-out, or a device without an account ends it for good.
+ */
+export function captureFirstSession(): () => boolean {
+  if (auth.currentUser) return captureSession()
+  watchAccount()
+  const saved = localStorage.getItem(LAST_UID_KEY)
+  const start = accountChanges
+  const restoring = (): boolean => {
+    if (!saved || signingOut || localStorage.getItem(LAST_UID_KEY) !== saved) return false
+    const uid = auth.currentUser?.uid
+    return uid ? uid === saved && accountChanges <= start + 1 : accountChanges === start
+  }
+  let session: (() => boolean) | null = null
+  return () => {
+    if (!session) {
+      if (!restoring()) session = () => false
+      else if (accountChanges === start || !accountReady(saved!)) return true
+      else session = captureSession()
+    }
+    return session()
+  }
+}
+
 /** Calls `fn` when a sign-out starts, and after each sign-out or sign-in of another account. */
 export function onAccountChange(fn: () => void): () => void {
   watchAccount()

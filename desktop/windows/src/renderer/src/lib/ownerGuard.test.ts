@@ -15,6 +15,7 @@ vi.mock('./firebase', () => ({
 
 import { LAST_UID_KEY, reconcileAccountForSignIn } from './authTeardown'
 import {
+  captureFirstSession,
   captureOwner,
   captureSession,
   endSessions,
@@ -157,6 +158,93 @@ describe('captureSession', () => {
     expect(session()).toBe(false)
     expect(captureSession()()).toBe(true)
     off()
+  })
+})
+
+describe('captureFirstSession', () => {
+  const signIn = async (uid: string): Promise<void> => {
+    h.auth.currentUser = { uid }
+    await reconcileAccountForSignIn(uid)
+    h.listener(h.auth.currentUser)
+  }
+
+  it('takes the session of the account of this device, and only that one', async () => {
+    localStorage.setItem(LAST_UID_KEY, 'a')
+    h.listener(null)
+    const first = captureFirstSession()
+    expect(first()).toBe(true)
+    await signIn('a')
+    expect(first()).toBe(true)
+    h.auth.currentUser = null
+    h.listener(null)
+    expect(first()).toBe(false)
+    await signIn('a')
+    expect(first()).toBe(false)
+  })
+
+  it('stays open while that sign-in is announced and set up', async () => {
+    await signIn('other')
+    localStorage.setItem(LAST_UID_KEY, 'a')
+    h.auth.currentUser = null
+    h.listener(null)
+    const first = captureFirstSession()
+    h.auth.currentUser = { uid: 'a' }
+    expect(first()).toBe(true)
+    h.listener(h.auth.currentUser)
+    expect(first()).toBe(true)
+    await reconcileAccountForSignIn('a')
+    expect(first()).toBe(true)
+  })
+
+  it('waits for no other sign-in', async () => {
+    localStorage.setItem(LAST_UID_KEY, 'a')
+    h.listener(null)
+    const asked = captureFirstSession()
+    const notAsked = captureFirstSession()
+    expect(asked()).toBe(true)
+    h.auth.currentUser = { uid: 'b' } // not announced yet
+    expect(asked()).toBe(false)
+    await signIn('b')
+    expect(asked()).toBe(false)
+    h.auth.currentUser = null
+    h.listener(null)
+    localStorage.setItem(LAST_UID_KEY, 'a')
+    await signIn('a')
+    expect(asked()).toBe(false)
+    expect(notAsked()).toBe(false) // asked for the first time only now
+  })
+
+  it('is closed on a device without an account', async () => {
+    h.listener(null)
+    const first = captureFirstSession()
+    expect(first()).toBe(false)
+    await signIn('a')
+    expect(first()).toBe(false)
+  })
+
+  it.each(['it signed in and out again', 'another window names another one'])(
+    'waits no longer for its account when %s',
+    async (how) => {
+      localStorage.setItem(LAST_UID_KEY, 'a')
+      h.listener(null)
+      const first = captureFirstSession()
+      if (how.startsWith('it')) {
+        await signIn('a')
+        h.auth.currentUser = null
+        h.listener(null)
+      } else localStorage.setItem(LAST_UID_KEY, 'b')
+      expect(first()).toBe(false)
+    }
+  )
+
+  it('is closed while a sign-out runs with nobody signed in', () => {
+    localStorage.setItem(LAST_UID_KEY, 'a')
+    h.listener(null)
+    const first = captureFirstSession()
+    const over = endSessions()
+    expect(first()).toBe(false)
+    expect(captureFirstSession()()).toBe(false)
+    over()
   })
 })
 
