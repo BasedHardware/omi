@@ -282,6 +282,8 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     | _BATCH_PIPELINE_LISTEN_ONLY,
     "prod": frozenset(
         {
+            # Only Listen offers the separate display socket to mobile clients.
+            "DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED",
             # Only Listen holds live socket audio while the deletion gate refuses writes.
             "LIVE_AUDIO_HOLD_ENABLED",
             # Listen admits listend peers on its WebSocket receiver.
