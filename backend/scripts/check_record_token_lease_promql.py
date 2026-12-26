@@ -71,6 +71,7 @@ def main():
         'tests/promql/queue_flow.py',
         'tests/promql/wake_coalesce.py',
         'tests/promql/batch_gpu_stage_busy.py',
+        'tests/promql/pusher_http.py',
     ):
         script = backend / filename
         sys.argv = [str(script), '--promtool', str(binary)]

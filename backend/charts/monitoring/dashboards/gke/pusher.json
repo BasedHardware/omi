@@ -22,8 +22,8 @@
   "panels": [
     {
       "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
+        "type": "prometheus",
+        "uid": "prometheus"
       },
       "fieldConfig": {
         "defaults": {
@@ -54,7 +54,7 @@
               "type": "linear"
             },
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
             "stacking": {
               "group": "A",
               "mode": "none"
@@ -91,7 +91,7 @@
       "options": {
         "legend": {
           "calcs": [
-            "lastNotNull"
+            "last"
           ],
           "displayMode": "table",
           "placement": "right",
@@ -106,35 +106,20 @@
       "pluginVersion": "12.1.0",
       "targets": [
         {
-          "aliasBy": "RPS",
           "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
+            "type": "prometheus",
+            "uid": "prometheus"
           },
-          "queryType": "timeSeriesList",
-          "refId": "A",
-          "timeSeriesList": {
-            "alignmentPeriod": "cloud-monitoring-auto",
-            "crossSeriesReducer": "REDUCE_SUM",
-            "filters": [
-              "resource.label.backend_target_name",
-              "=",
-              "k8s1-5245918b-prod-omi-backend-prod-omi-pusher-8080-a5e82c64",
-              "AND",
-              "metric.type",
-              "=",
-              "loadbalancing.googleapis.com/https/internal/backend_request_count"
-            ],
-            "groupBys": [],
-            "perSeriesAligner": "ALIGN_NONE",
-            "preprocessor": "rate",
-            "projectName": "based-hardware",
-            "view": "FULL"
-          }
+          "editorMode": "code",
+          "expr": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+          "legendFormat": "RPS",
+          "range": true,
+          "refId": "A"
         }
       ],
-      "title": "Request count (RPS)",
-      "type": "timeseries"
+      "title": "App responses and upgrades (RPS)",
+      "type": "timeseries",
+      "description": "Pusher app responses on ready production pods across serving revisions, including Listen upgrades (1xx). Excludes probes, isolated canaries and failures before Pusher. Five-minute rates. Gaps indicate incomplete coverage. Check the HTTP telemetry panel."
     },
     {
       "datasource": {
@@ -271,22 +256,7 @@
           "queryType": "promQL",
           "refId": "A",
           "timeSeriesList": {
-            "alignmentPeriod": "cloud-monitoring-auto",
-            "crossSeriesReducer": "REDUCE_SUM",
-            "filters": [
-              "resource.label.backend_target_name",
-              "=",
-              "custom-domains-api-omi-me-backend-listen-49a4-be",
-              "AND",
-              "metric.type",
-              "=",
-              "loadbalancing.googleapis.com/https/backend_latencies"
-            ],
-            "groupBys": [
-              "resource.label.backend_target_name"
-            ],
-            "perSeriesAligner": "ALIGN_SUM",
-            "preprocessor": "none",
+            "filters": [],
             "projectName": "based-hardware",
             "view": "FULL"
           }
@@ -330,13 +300,14 @@
           }
         }
       ],
-      "title": "Request latency",
-      "type": "timeseries"
+      "title": "Ingress only – internal load balancer latency",
+      "type": "timeseries",
+      "description": "Cloud Monitoring backend latency for the internal load balancer only. Listen connects directly over ClusterIP and bypasses this path."
     },
     {
       "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
+        "type": "prometheus",
+        "uid": "prometheus"
       },
       "fieldConfig": {
         "defaults": {
@@ -370,7 +341,7 @@
               "type": "linear"
             },
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
             "stacking": {
               "group": "A",
               "mode": "none"
@@ -425,7 +396,7 @@
       "options": {
         "legend": {
           "calcs": [
-            "lastNotNull"
+            "last"
           ],
           "displayMode": "table",
           "placement": "right",
@@ -440,80 +411,36 @@
       "pluginVersion": "12.1.0",
       "targets": [
         {
-          "aliasBy": "4XX",
           "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
+            "type": "prometheus",
+            "uid": "prometheus"
           },
-          "queryType": "timeSeriesList",
-          "refId": "A",
-          "timeSeriesList": {
-            "alignmentPeriod": "cloud-monitoring-auto",
-            "crossSeriesReducer": "REDUCE_SUM",
-            "filters": [
-              "resource.label.backend_target_name",
-              "=",
-              "k8s1-5245918b-prod-omi-backend-prod-omi-pusher-8080-a5e82c64",
-              "AND",
-              "metric.label.response_code_class",
-              "=",
-              "400",
-              "AND",
-              "metric.type",
-              "=",
-              "loadbalancing.googleapis.com/https/internal/backend_request_count"
-            ],
-            "groupBys": [
-              "metric.label.response_code_class"
-            ],
-            "perSeriesAligner": "ALIGN_NONE",
-            "preprocessor": "rate",
-            "projectName": "based-hardware",
-            "view": "FULL"
-          }
+          "editorMode": "code",
+          "expr": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"4xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"4xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+          "legendFormat": "4xx",
+          "range": true,
+          "refId": "A"
         },
         {
-          "aliasBy": "5XX",
           "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
+            "type": "prometheus",
+            "uid": "prometheus"
           },
-          "hide": false,
-          "queryType": "timeSeriesList",
-          "refId": "B",
-          "timeSeriesList": {
-            "alignmentPeriod": "cloud-monitoring-auto",
-            "crossSeriesReducer": "REDUCE_SUM",
-            "filters": [
-              "resource.label.backend_target_name",
-              "=",
-              "k8s1-5245918b-prod-omi-backend-prod-omi-pusher-8080-a5e82c64",
-              "AND",
-              "metric.label.response_code_class",
-              "=",
-              "500",
-              "AND",
-              "metric.type",
-              "=",
-              "loadbalancing.googleapis.com/https/internal/backend_request_count"
-            ],
-            "groupBys": [
-              "metric.label.response_code_class"
-            ],
-            "perSeriesAligner": "ALIGN_NONE",
-            "preprocessor": "rate",
-            "projectName": "based-hardware",
-            "view": "FULL"
-          }
+          "editorMode": "code",
+          "expr": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"5xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"5xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+          "legendFormat": "5xx",
+          "range": true,
+          "refId": "B"
         }
       ],
-      "title": "Error rate",
-      "type": "timeseries"
+      "title": "App errors (responses/s)",
+      "type": "timeseries",
+      "description": "Pusher app responses on ready production pods across serving revisions, including Listen upgrades (1xx). Excludes probes, isolated canaries and failures before Pusher. Five-minute rates. Gaps indicate incomplete coverage. Check the HTTP telemetry panel."
     },
     {
       "datasource": {
-        "type": "stackdriver",
-        "uid": "beuxmaq8oxhq8e"
+        "type": "prometheus",
+        "uid": "prometheus"
       },
       "fieldConfig": {
         "defaults": {
@@ -547,7 +474,7 @@
               "type": "linear"
             },
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
             "stacking": {
               "group": "A",
               "mode": "none"
@@ -570,7 +497,8 @@
                 "value": 80
               }
             ]
-          }
+          },
+          "unit": "reqps"
         },
         "overrides": []
       },
@@ -584,8 +512,7 @@
       "options": {
         "legend": {
           "calcs": [
-            "mean",
-            "sum"
+            "last"
           ],
           "displayMode": "table",
           "placement": "right",
@@ -600,37 +527,95 @@
       "pluginVersion": "12.1.0",
       "targets": [
         {
-          "aliasBy": "{{metric.label.response_code}}",
           "datasource": {
-            "type": "stackdriver",
-            "uid": "beuxmaq8oxhq8e"
+            "type": "prometheus",
+            "uid": "prometheus"
           },
-          "queryType": "timeSeriesList",
-          "refId": "A",
-          "timeSeriesList": {
-            "alignmentPeriod": "cloud-monitoring-auto",
-            "crossSeriesReducer": "REDUCE_SUM",
-            "filters": [
-              "resource.label.backend_target_name",
-              "=",
-              "k8s1-5245918b-prod-omi-backend-prod-omi-pusher-8080-a5e82c64",
-              "AND",
-              "metric.type",
-              "=",
-              "loadbalancing.googleapis.com/https/internal/backend_request_count"
-            ],
-            "groupBys": [
-              "metric.label.response_code"
-            ],
-            "perSeriesAligner": "ALIGN_NONE",
-            "preprocessor": "rate",
-            "projectName": "based-hardware",
-            "view": "FULL"
-          }
+          "editorMode": "code",
+          "expr": "sum by (status_class) (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+          "legendFormat": "{{status_class}}",
+          "range": true,
+          "refId": "A"
         }
       ],
-      "title": "Response code",
-      "type": "timeseries"
+      "title": "App responses by status class",
+      "type": "timeseries",
+      "description": "Pusher app responses on ready production pods across serving revisions, including Listen upgrades (1xx). Excludes probes, isolated canaries and failures before Pusher. Five-minute rates. Gaps indicate incomplete coverage. Check the HTTP telemetry panel."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "stepAfter"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "min": 0,
+          "max": 1,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "id": 19,
+      "options": {
+        "legend": {
+          "calcs": [
+            "last"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max(\n  ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n   unless on (namespace,pod) (\n     (count by (namespace,pod) (\n       count by (namespace,pod,status_class) (\n         (\n             (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n           or (\n             (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n               >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n             unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n           )\n         )\n         and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n         and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n         and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n       ) == 1\n     ) == 5)\n     and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n     and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n   ))\n  or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n) or vector(1)",
+          "legendFormat": "Incomplete coverage",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "App HTTP telemetry loss (1 = incomplete, 0 = complete)",
+      "type": "timeseries",
+      "description": "Each ready Pusher pod needs all five classes at the latest successful scrape and two samples in 45s. Require 19 samples in 5m per class, or one sample per successful scrape for newly ready pods. Missing ready inventory or readiness older than 120s also fails coverage."
     },
     {
       "datasource": {
@@ -696,7 +681,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 14
+        "y": 18
       },
       "id": 5,
       "options": {
@@ -796,7 +781,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 14
+        "y": 18
       },
       "id": 6,
       "options": {
@@ -944,7 +929,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 21
+        "y": 25
       },
       "id": 11,
       "options": {
@@ -1066,7 +1051,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 21
+        "y": 25
       },
       "id": 12,
       "options": {
@@ -1188,7 +1173,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 28
+        "y": 32
       },
       "id": 13,
       "options": {
@@ -1292,7 +1277,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 28
+        "y": 32
       },
       "id": 14,
       "options": {
@@ -1407,7 +1392,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 35
+        "y": 39
       },
       "id": 9,
       "options": {
@@ -1512,7 +1497,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 35
+        "y": 39
       },
       "id": 10,
       "options": {
@@ -1587,7 +1572,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 43
+        "y": 47
       },
       "id": 15,
       "options": {
@@ -1667,7 +1652,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 43
+        "y": 47
       },
       "id": 16,
       "options": {
@@ -1747,7 +1732,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 51
+        "y": 55
       },
       "id": 17,
       "options": {
@@ -1816,7 +1801,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 51
+        "y": 55
       },
       "id": 18,
       "options": {

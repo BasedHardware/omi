@@ -21,7 +21,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(stackdriver_internal_http_lb_rule_loadbalancing_googleapis_com_https_internal_backend_latencies_count{forwarding_rule_name=\"k8s2-fr-heiog7uv-prod-omi-backend-prod-omi-pusher-2b11u6i0\",response_code_class=\"400\"}[5m])) or vector(0)",
+          "expr": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"4xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"4xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -115,19 +115,19 @@
       }
     ],
     "updated": "2026-06-20T02:27:45Z",
-    "noDataState": "OK",
+    "noDataState": "KeepLast",
     "execErrState": "KeepLast",
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "__dashboardUid__": "6d3d0897-c5a8-4f7b-b034-a3718c52a63b",
-      "__panelId__": "77",
+      "__dashboardUid__": "c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "__panelId__": "3",
       "threshold": "1",
-      "summary": "Omi live transcription alert: Pusher - 4XX error rate is high.",
-      "user_impact": "Users may see this Omi capability fail, slow down, or become unavailable.",
-      "scope": "The Omi live transcription production service path.",
-      "verification": "Verify the condition in the linked Grafana panel and correlate it with production traffic before intervention.",
-      "safe_next_action": "Inspect the linked dashboard and service readiness; use the documented rollback or capacity path only after verification."
+      "summary": "Pusher returns more than one 4xx per second for five minutes.",
+      "user_impact": "Rejected upgrades may prevent live capture sessions from connecting.",
+      "scope": "Pusher app responses on ready production pods across serving revisions, including Listen upgrades (1xx). Excludes probes, isolated canaries and failures before Pusher.",
+      "verification": "Check HTTP telemetry coverage, then compare the five-minute status class rates with total app RPS and the rollout timeline.",
+      "safe_next_action": "Inspect Pusher readiness and recent releases. Verify affected sessions before requesting a rollback through Release."
     },
     "isPaused": false,
     "notification_settings": {
@@ -176,7 +176,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(stackdriver_internal_http_lb_rule_loadbalancing_googleapis_com_https_internal_backend_latencies_count{forwarding_rule_name=\"k8s2-fr-heiog7uv-prod-omi-backend-prod-omi-pusher-2b11u6i0\",response_code_class=\"500\"}[5m])) or vector(0)",
+          "expr": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"5xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"5xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -270,19 +270,19 @@
       }
     ],
     "updated": "2026-06-20T02:27:45Z",
-    "noDataState": "OK",
+    "noDataState": "KeepLast",
     "execErrState": "KeepLast",
     "for": "3m",
     "keep_firing_for": "0s",
     "annotations": {
-      "__dashboardUid__": "6d3d0897-c5a8-4f7b-b034-a3718c52a63b",
-      "__panelId__": "77",
+      "__dashboardUid__": "c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "__panelId__": "3",
       "threshold": "1",
-      "summary": "Omi live transcription alert: Pusher - 5XX error rate is high.",
-      "user_impact": "Users may see this Omi capability fail, slow down, or become unavailable.",
-      "scope": "The Omi live transcription production service path.",
-      "verification": "Verify the condition in the linked Grafana panel and correlate it with production traffic before intervention.",
-      "safe_next_action": "Inspect the linked dashboard and service readiness; use the documented rollback or capacity path only after verification."
+      "summary": "Pusher returns more than one 5xx per second for three minutes.",
+      "user_impact": "Server errors may interrupt capture or prevent new sessions from connecting.",
+      "scope": "Pusher app responses on ready production pods across serving revisions, including Listen upgrades (1xx). Excludes probes, isolated canaries and failures before Pusher.",
+      "verification": "Check HTTP telemetry coverage, then compare the five-minute status class rates with total app RPS and the rollout timeline.",
+      "safe_next_action": "Inspect Pusher readiness and recent releases. Verify affected sessions before requesting a rollback through Release."
     },
     "labels": {
       "instatus_component": "live-transcription",
@@ -331,7 +331,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(stackdriver_internal_http_lb_rule_loadbalancing_googleapis_com_https_internal_backend_latencies_count{forwarding_rule_name=\"k8s2-fr-heiog7uv-prod-omi-backend-prod-omi-pusher-2b11u6i0\"}[5m]))",
+          "expr": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -425,19 +425,19 @@
       }
     ],
     "updated": "2026-06-20T02:27:45Z",
-    "noDataState": "OK",
+    "noDataState": "KeepLast",
     "execErrState": "KeepLast",
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "__dashboardUid__": "6d3d0897-c5a8-4f7b-b034-a3718c52a63b",
-      "__panelId__": "75",
+      "__dashboardUid__": "c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "__panelId__": "1",
       "threshold": "10",
-      "summary": "Omi live transcription alert: Pusher RPS is high.",
-      "user_impact": "No confirmed user impact yet; Omi capacity or reliability headroom is reduced.",
-      "scope": "The Omi live transcription production service path.",
-      "verification": "Verify the condition in the linked Grafana panel and check service readiness before intervention.",
-      "safe_next_action": "Inspect readiness and capacity first; use the documented scaling or rollback path only if the condition persists."
+      "summary": "Pusher serves more than ten responses per second for five minutes.",
+      "user_impact": "Higher request volume may reduce capacity for new live sessions.",
+      "scope": "Pusher app responses on ready production pods across serving revisions, including Listen upgrades (1xx). Excludes probes, isolated canaries and failures before Pusher.",
+      "verification": "Check HTTP telemetry coverage, then compare the five-minute status class rates with total app RPS and the rollout timeline.",
+      "safe_next_action": "Inspect Pusher readiness and recent releases. Verify affected sessions before requesting a rollback through Release."
     },
     "isPaused": false,
     "notification_settings": {
@@ -42508,5 +42508,157 @@
     },
     "record": null,
     "missingSeriesEvalsToResolve": 2
+  },
+  {
+    "uid": "omi-pusher-http-telemetry-missing",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Pusher",
+    "title": "Pusher - App HTTP telemetry incomplete",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "prometheus",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(\n  ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n   unless on (namespace,pod) (\n     (count by (namespace,pod) (\n       count by (namespace,pod,status_class) (\n         (\n             (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n           or (\n             (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n               >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n             unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n           )\n         )\n         and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n         and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n         and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n       ) == 1\n     ) == 5)\n     and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n     and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n   ))\n  or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n) or vector(1)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "Alerting",
+    "execErrState": "KeepLast",
+    "for": "3m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "__dashboardUid__": "c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "__panelId__": "19",
+      "threshold": "Incomplete coverage for 3m.",
+      "summary": "Pusher HTTP rates cannot be verified for every ready pod.",
+      "user_impact": "A gap in monitoring can hide rejected upgrades and server errors. This alert alone does not establish a capture outage.",
+      "scope": "Each ready Pusher pod needs all five classes at the latest successful scrape and two samples in 45s. Require 19 samples in 5m per class, or one sample per successful scrape for newly ready pods. Missing ready inventory or readiness older than 120s also fails coverage.",
+      "verification": "Check ready pod names against up for pusher-metrics and count omi_pusher_http_requests_total by pod and status_class. Check kube-state-metrics freshness.",
+      "safe_next_action": "Restore missing scrapes or instrumentation with the monitoring owner. Treat app rates as unknown until coverage recovers.",
+      "evaluated_good": "Synthetic two-cohort replay with all five classes per pod yields 0.",
+      "evaluated_bad": "Synthetic replay with one missing 5xx series, a stale pod or no targets yields 1."
+    },
+    "labels": {
+      "instatus_component": "live-transcription",
+      "severity": "critical",
+      "alert_identity": "omi-pusher-http-telemetry-missing",
+      "component": "live-transcription",
+      "impact": "infrastructure",
+      "tier": "page",
+      "audience": "human",
+      "owner": "goal-pipeline"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h"
+    },
+    "record": null
   }
 ]

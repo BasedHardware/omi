@@ -2562,6 +2562,58 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"4xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"4xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+      "file": "alerts/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_pusher_http_requests_total"
+      ],
+      "owner_title": "Pusher - 4XX error rate is high",
+      "owner_uid": "cew923rcn3ncwb",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"5xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"5xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+      "file": "alerts/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_pusher_http_requests_total"
+      ],
+      "owner_title": "Pusher - 5XX error rate is high",
+      "owner_uid": "aew926uoh6o00c",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+      "file": "alerts/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_pusher_http_requests_total"
+      ],
+      "owner_title": "Pusher RPS is high",
+      "owner_uid": "dew91uem0dnggb",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(\n  ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n   unless on (namespace,pod) (\n     (count by (namespace,pod) (\n       count by (namespace,pod,status_class) (\n         (\n             (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n           or (\n             (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n               >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n             unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n           )\n         )\n         and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n         and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n         and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n       ) == 1\n     ) == 5)\n     and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n     and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n   ))\n  or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n) or vector(1)",
+      "file": "alerts/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_pusher_http_requests_total"
+      ],
+      "owner_title": "Pusher - App HTTP telemetry incomplete",
+      "owner_uid": "omi-pusher-http-telemetry-missing",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(sum(increase(omi_audio_custody_would_drop_total[5m])) or vector(0)) + (sum(increase(omi_audio_custody_failures_total[5m])) or vector(0)) + (sum(increase(pusher_queue_drops_total{queue=~\"private.*|audio.*\"}[5m])) or vector(0)) + (sum(increase(pusher_private_cloud_upload_drops_total[5m])) or vector(0)) + ((max(omi_audio_custody_last_risk_timestamp_seconds) > time() - 300) or vector(0))",
       "file": "alerts/pusher.json",
       "issues": [],
@@ -7174,6 +7226,86 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+      "file": "dashboards/gke/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_pusher_http_requests_total"
+      ],
+      "owner_title": "Pusher",
+      "owner_uid": "c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "panel": {
+        "id": 1,
+        "title": "App responses and upgrades (RPS)"
+      },
+      "pointer": "/panels/0/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"4xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"4xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+      "file": "dashboards/gke/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_pusher_http_requests_total"
+      ],
+      "owner_title": "Pusher",
+      "owner_uid": "c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "panel": {
+        "id": 3,
+        "title": "App errors (responses/s)"
+      },
+      "pointer": "/panels/2/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"5xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=\"5xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+      "file": "dashboards/gke/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_pusher_http_requests_total"
+      ],
+      "owner_title": "Pusher",
+      "owner_uid": "c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "panel": {
+        "id": 3,
+        "title": "App errors (responses/s)"
+      },
+      "pointer": "/panels/2/targets/1/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (status_class) (\n  rate(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n  and omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}\n  and on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n) and on () ((\n  max(\n    ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n     unless on (namespace,pod) (\n       (count by (namespace,pod) (\n         count by (namespace,pod,status_class) (\n           (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n             or (\n               (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n                 >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n               unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n             )\n           )\n           and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n           and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n           and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n         ) == 1\n       ) == 5)\n       and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n       and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n     ))\n    or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n  ) or vector(1)\n) == 0)",
+      "file": "dashboards/gke/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_pusher_http_requests_total"
+      ],
+      "owner_title": "Pusher",
+      "owner_uid": "c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "panel": {
+        "id": 2,
+        "title": "App responses by status class"
+      },
+      "pointer": "/panels/3/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(\n  ((kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1)\n   unless on (namespace,pod) (\n     (count by (namespace,pod) (\n       count by (namespace,pod,status_class) (\n         (\n             (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m]) >= 19)\n           or (\n             (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[5m])\n               >= ignoring (status_class) group_left() clamp_min(sum_over_time(up{job=\"pusher-metrics\"}[5m]), 2))\n             unless on (namespace,pod) (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} offset 5m == 1)\n           )\n         )\n         and (count_over_time(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}[45s]) >= 2)\n         and (timestamp(omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == ignoring (status_class) group_left() timestamp(up{job=\"pusher-metrics\"}))\n         and ignoring (status_class) (up{job=\"pusher-metrics\"} == 1)\n       ) == 1\n     ) == 5)\n     and on (namespace,pod) (count by (namespace,pod) (omi_pusher_http_requests_total{job=\"pusher-metrics\",status_class=~\"[1-5]xx\"}) == 5)\n     and on (namespace,pod) (time() - timestamp(kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"}) < 120)\n   ))\n  or (0 * (kube_pod_status_ready{namespace=\"prod-omi-backend\",condition=\"true\",pod=~\"prod-omi-pusher(-slot-b)?-[a-z0-9]+-[a-z0-9]+\"} == 1))\n) or vector(1)",
+      "file": "dashboards/gke/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_pusher_http_requests_total"
+      ],
+      "owner_title": "Pusher",
+      "owner_uid": "c758b698-01a0-4b5c-b58c-e81e4ff33ccd",
+      "panel": {
+        "id": 19,
+        "title": "App HTTP telemetry loss (1 = incomplete, 0 = complete)"
+      },
+      "pointer": "/panels/4/targets/0/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum by (outcome, platform, build_channel) (rate(omi_sync_upload_total[5m]))",
       "file": "dashboards/omi-services/fleet-telemetry.json",
       "issues": [],
@@ -7722,7 +7854,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 501
+    "query_consumers": 510
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"
