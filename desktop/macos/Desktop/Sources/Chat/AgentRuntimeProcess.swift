@@ -471,6 +471,7 @@ actor AgentRuntimeProcess {
 
   private var process: Process?
   private var stdinPipe: Pipe?
+  var kernelScreenSharing = true  // what this process last heard; see syncScreenSharing()
   private var stdoutPipe: Pipe?
   private var stderrPipe: Pipe?
   private var stdoutBuffer = AgentRuntimeOrderedStdoutBuffer()
@@ -2654,6 +2655,7 @@ actor AgentRuntimeProcess {
     proc.standardOutput = stdout
     proc.standardError = stderr
     stdinPipe = stdin
+    kernelScreenSharing = true
     stdoutPipe = stdout
     stderrPipe = stderr
     process = proc
@@ -4017,6 +4019,7 @@ actor AgentRuntimeProcess {
   @discardableResult
   func sendJson(_ dict: [String: Any]) -> Bool {
     guard let stdinPipe else { return false }
+    syncScreenSharing()
     do {
       let data = try JSONSerialization.data(withJSONObject: dict)
       guard let line = String(data: data, encoding: .utf8) else { return false }

@@ -15,7 +15,7 @@ struct ScreenEmbeddingPolicy: Sendable, Equatable {
   }
 
   let planClass: PlanClass
-  let shouldEmbedWithGemini: Bool
+  let allowsCloudEmbeddings: Bool
   let shouldIndexLocally: Bool
   let searchRoute: SearchRoute
   let reason: Reason
@@ -35,15 +35,15 @@ struct ScreenEmbeddingPolicy: Sendable, Equatable {
     // Omi Pro (unlimited_v2) unlocks desktop; unknown plans do not grant screen vectors.
     switch plan {
     case .operator?, .pro?, .architect?, .unlimitedV2?:
-      shouldEmbedWithGemini = status == .active
+      allowsCloudEmbeddings = status == .active
     case .unlimited?:
-      shouldEmbedWithGemini = status == .active && (desktopGrandfatherUntil ?? 0) > now.timeIntervalSince1970
+      allowsCloudEmbeddings = status == .active && (desktopGrandfatherUntil ?? 0) > now.timeIntervalSince1970
     default:
-      shouldEmbedWithGemini = false
+      allowsCloudEmbeddings = false
     }
     if killSwitches.isDisabled {
       shouldIndexLocally = false
-      searchRoute = shouldEmbedWithGemini ? .gemini : .ftsOnly
+      searchRoute = allowsCloudEmbeddings ? .gemini : .ftsOnly
       reason = .hardKill
     } else if killSwitches.isEnabled, case .engine = localRoute {
       shouldIndexLocally = true
@@ -51,7 +51,7 @@ struct ScreenEmbeddingPolicy: Sendable, Equatable {
       reason = .localAvailable
     } else {
       shouldIndexLocally = false
-      searchRoute = shouldEmbedWithGemini ? .gemini : .ftsOnly
+      searchRoute = allowsCloudEmbeddings ? .gemini : .ftsOnly
       reason = killSwitches.isEnabled ? .localUnavailable : .localOptOut
     }
   }

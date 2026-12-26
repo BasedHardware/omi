@@ -102,6 +102,7 @@ final class RealtimeHubController: NSObject, RealtimeHubSessionDelegate {
   /// (a) Pure cache of the typed kernel voice-context snapshot. Rebuild via
   /// `refreshVoiceContextSnapshot` / `fetchVoiceContextSnapshot` on relaunch.
   var prefetchedVoiceContext = ""
+  var prefetchedVoiceContextSharedScreen = true  // Screen Sharing in Chat when it was fetched
   var prefetchedVoiceContextSessionID = ""
   var prefetchedVoiceContextFreshnessIdentity = ""
   var prefetchedVoiceContextPlanID = ""
@@ -123,8 +124,6 @@ final class RealtimeHubController: NSObject, RealtimeHubSessionDelegate {
   /// image before the model can ask for it.
   var screenEvidenceSpeechEndedAt: Date?
   var screenEvidence: RealtimeScreenEvidence?
-  /// `evidenceID|session` of the PTT-down frame already attached to the live turn.
-  var attachedTurnScreenFrameKey: String?
   var screenEvidenceReadiness: RealtimeScreenEvidenceReadiness?
   var screenGroundingState: RealtimeScreenGroundingState = .inactive
   /// Latest safe protocol disposition, surfaced only through the non-production automation

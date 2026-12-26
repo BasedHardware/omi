@@ -116,7 +116,7 @@ extension SettingsContentView {
             Text("Screen Sharing in Chat")
               .scaledFont(size: OmiType.subheading, weight: .semibold)
               .foregroundColor(Ink.primary)
-            Text("Let Ask Omi capture your screen when you ask about what's on it.")
+            Text(ScreenPrivacyText.screenSharing)
               .scaledFont(size: OmiType.body)
               .foregroundColor(Ink.secondary)
           }
@@ -124,6 +124,9 @@ extension SettingsContentView {
           Toggle("", isOn: $chatScreenshotSharingEnabled)
             .toggleStyle(OmiToggleStyle())
             .labelsHidden()
+            .onChange(of: chatScreenshotSharingEnabled) { _, enabled in
+              ScreenSharingGate.switchChanged(sharingEnabled: enabled)
+            }
         }
       }
 

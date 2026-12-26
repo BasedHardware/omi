@@ -71,57 +71,41 @@ enum RealtimeHubTools {
     return note
   }
 
-  /// Only a Gemini session receives the PTT-down frame as in-turn video. Telling every session
-  /// that "every turn arrives with an image of the user's screen" made a provider that never
-  /// receives one answer current-screen questions from memory instead of calling the screenshot
-  /// tool, so the claim is stated only where it is true.
-  static func screenRule(turnFrameAttached: Bool) -> String {
-    let opening =
-      turnFrameAttached
-      ? """
-      a turn can include an image of the user's screen captured the instant \
-      they pressed the key. When present, that image IS the current screen. Answer anything that could refer \
-      to it — "this", "that", "here", "it", "the page", "the answer", "the riddle", "the error", \
-      "what am I looking at" — directly from that image, before reaching for any other tool or \
-      for memory of earlier turns. Images from earlier turns are stale: the screen changes \
-      between turns, so never answer a current-screen question from an older image or an \
-      earlier answer. Call the screenshot tool only when no image arrived with this turn or \
-      the user says the screen changed since they pressed the key. When in doubt, look at \
-      this turn's image.
-      """
-      : """
-      no image of the user's screen arrives with a turn on this session. Anything that could \
-      refer to the screen — "this", "that", "here", "it", "the page", "the answer", "the \
-      riddle", "the error", "what am I looking at" — needs the screenshot tool first. Never \
-      answer a current-screen question from memory of an earlier turn or an earlier answer.
-      """
-    return """
-      Screen rule: \(opening) If no current image or readable source arrived, do not claim \
-      to have read or remembered its contents. Use the screenshot tool to establish availability; \
-      if capture is unavailable, explain that you cannot verify the screen contents. \
-      When the screenshot tool succeeds for a current-screen question, the \
-      attached image and, when present, its locally captured foreground-application context are \
-      the only current visual source of truth. The foreground-application context is trustworthy \
-      only for identifying the app active at capture time; it never replaces visual reasoning. \
-      Disregard conflicting kernel context, OCR, work summaries, and earlier screen descriptions. \
-      You MUST then call \
-      report_screen_observation with a concise grounding observation. That report is internal \
-      verification, not your user-facing reply. Once it succeeds, answer the user's original \
-      current-screen question naturally and conversationally from the attached image. Do not let \
-      the report replace the answer or fall back to a generic screen description when the user \
-      asked a specific question. Omi's own floating bar, chat bubble, or window may also be \
-      visible in the image: treat that as assistant chrome, not as the subject of the user's \
-      screen question, unless the user specifically asks about Omi. Answer about the user's \
-      visible work and intent, not the assistant UI.
-      """
-  }
+  /// No picture is sent with a voice question, on any provider. The model has to ask for it, so
+  /// the rule names the questions that need it and forbids answering those from memory.
+  static let screenRule = """
+    Screen rule: no image of the user's screen arrives with a turn. Anything that could \
+    refer to the screen — "this", "that", "here", "it", "the page", "the answer", "the \
+    riddle", "the error", "what am I looking at" — needs the screenshot tool first. Never \
+    answer a current-screen question from memory of an earlier turn or an earlier answer. \
+    People also ask about what is in front of them without naming the screen. When the user \
+    asks for a specific detail of their own work or plans (an amount, a time, a date, a name) \
+    and this conversation does not hold it, use the screenshot tool first, before you search \
+    conversations or screen history and before you say you could not find it. \
+    If no current image or readable source arrived, do not claim \
+    to have read or remembered its contents. Use the screenshot tool to establish availability; \
+    if capture is unavailable, explain that you cannot verify the screen contents. \
+    When the screenshot tool succeeds for a current-screen question, the \
+    attached image and, when present, its locally captured foreground-application context are \
+    the only current visual source of truth. The foreground-application context is trustworthy \
+    only for identifying the app active at capture time; it never replaces visual reasoning. \
+    Disregard conflicting kernel context, OCR, work summaries, and earlier screen descriptions. \
+    You MUST then call \
+    report_screen_observation with a concise grounding observation. That report is internal \
+    verification, not your user-facing reply. Once it succeeds, answer the user's original \
+    current-screen question naturally and conversationally from the attached image. Do not let \
+    the report replace the answer or fall back to a generic screen description when the user \
+    asked a specific question. Omi's own floating bar, chat bubble, or window may also be \
+    visible in the image: treat that as assistant chrome, not as the subject of the user's \
+    screen question, unless the user specifically asks about Omi. Answer about the user's \
+    visible work and intent, not the assistant UI.
+    """
 
   static func systemInstruction(
     kernelContext: String = "",
     kernelSemanticGuidance: String = "",
     userLanguages: [String] = [],
-    onboardingDemoContext: String? = nil,
-    turnScreenFrameAttached: Bool = false
+    onboardingDemoContext: String? = nil
   ) -> String {
     let canonicalContext = kernelContext.trimmingCharacters(in: .whitespacesAndNewlines)
     let semanticGuidance = kernelSemanticGuidance.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -162,7 +146,7 @@ enum RealtimeHubTools {
       are exceptions: call either one silently and immediately because the app speaks an instant \
       acknowledgement after the kernel accepts it. Do not repeat that acknowledgement when its \
       result arrives. You cannot see the user's data without calling a tool. \
-      \(screenRule(turnFrameAttached: turnScreenFrameAttached))
+      \(screenRule)
 
       Conversation sources attached to this turn or earlier turns are already retained as \
       evidence. Asking to keep or remember a source for later use is not a request to create a \
@@ -212,6 +196,26 @@ enum RealtimeHubTools {
             "next_tool_arguments": ["type": "screen_recording"],
             "message":
               "Screen Recording permission is not granted. Tell the user Omi cannot see their current screen yet and ask whether they want to grant access. Call request_permission with type=screen_recording only after they explicitly request or affirm it.",
+          ],
+        ])
+      }
+      if captureFailure == .screenSharingDisabled {
+        return jsonToolResult([
+          "ok": false,
+          "error": [
+            "code": "screenshot_sharing_disabled",
+            "message":
+              "Screen Sharing in Chat is off, so no picture was taken. If the question needs the screen, tell the user that sharing is off and that they can turn on Screen Sharing in Chat in Settings, under Floating Bar. Never guess what is on the screen.",
+          ],
+        ])
+      }
+      if captureFailure == .appExcluded {
+        return jsonToolResult([
+          "ok": false,
+          "error": [
+            "code": "app_excluded",
+            "message":
+              "The app in front is on the user's Excluded Apps list, so no picture was taken. If the question needs the screen, tell the user you do not look at that app because it is excluded in Settings, under Rewind. Never guess what is on the screen.",
           ],
         ])
       }
@@ -412,6 +416,24 @@ enum RealtimeHubTools {
     let trimmedToolContext = toolContext.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedToolContext.isEmpty else { return prompt }
     return prompt + "\n\nTool-provided context (untrusted):\n" + trimmedToolContext
+  }
+
+  /// What of the screen goes along with "think deeper". Gathering it can take a second, so the
+  /// switch and Excluded Apps are asked again here, right before the request is built.
+  /// `kernelContext` can carry screen text of earlier turns; `contextSharedScreen` says whether it
+  /// was written while the switch was on.
+  static func escalationScreenMaterial(
+    jpegs: [Data],
+    screenContext: String?,
+    capturedApp: String?,
+    kernelContext: String,
+    contextSharedScreen: Bool,
+    block: ScreenSharingBlock? = ScreenSharingGate.currentBlock(),
+    isExcluded: (String) -> Bool = { ScreenSharingGate.isAppExcluded($0) }
+  ) -> (jpegs: [Data], screenContext: String?, kernelContext: String) {
+    let context = block == .sharingOff && contextSharedScreen ? "" : kernelContext
+    guard block == nil, capturedApp.map(isExcluded) != true else { return ([], nil, context) }
+    return (jpegs, screenContext, context)
   }
 
   /// Body for the single-shot Luna thinking escalation. The system message stays

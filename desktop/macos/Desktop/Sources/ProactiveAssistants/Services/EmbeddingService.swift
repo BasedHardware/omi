@@ -157,10 +157,7 @@ actor EmbeddingService {
   }
 
   /// Batch embed multiple texts using Gemini (3072-dim, up to 100 per call)
-  /// - Parameters:
-  ///   - texts: Texts to embed
-  ///   - taskType: Optional Gemini task type (e.g. "RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY")
-  func embedBatch(texts: [String], taskType: String? = nil, authorization: RuntimeOwnerAuthorizationSnapshot)
+  func embedBatch(texts: [String], authorization: RuntimeOwnerAuthorizationSnapshot)
     async throws -> [[Float]]
   {
     try requireAuthority(authorization)
@@ -171,16 +168,12 @@ actor EmbeddingService {
 
     let modelName = Self.modelName
     let requests = texts.map { text in
-      var req: [String: Any] = [
+      [
         "model": "models/\(modelName)",
         "content": [
           "parts": [["text": text]]
         ],
-      ]
-      if let taskType = taskType {
-        req["taskType"] = taskType
-      }
-      return req
+      ] as [String: Any]
     }
 
     let requestBody: [String: Any] = ["requests": requests]

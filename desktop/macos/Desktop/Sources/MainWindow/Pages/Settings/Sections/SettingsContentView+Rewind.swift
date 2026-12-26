@@ -107,7 +107,7 @@ extension SettingsContentView {
               .scaledFont(size: OmiType.subheading, weight: .medium)
               .foregroundColor(Ink.primary)
 
-            Text("Add a few screenshots of what was on screen to a meeting's note")
+            Text(ScreenPrivacyText.meetingScreenshots)
               .scaledFont(size: OmiType.body)
               .foregroundColor(Ink.secondary)
           }
@@ -138,7 +138,7 @@ extension SettingsContentView {
                 .scaledFont(size: OmiType.subheading, weight: .medium)
                 .foregroundColor(Ink.primary)
 
-              Text("Screen capture is paused when these apps are active")
+              Text(ScreenPrivacyText.excludedApps)
                 .scaledFont(size: OmiType.body)
                 .foregroundColor(Ink.secondary)
             }

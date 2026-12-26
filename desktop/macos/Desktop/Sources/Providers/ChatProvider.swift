@@ -4627,13 +4627,10 @@ class ChatProvider: ObservableObject {
       }
       var notificationContext: String?
       if systemPromptSuffix == nil {
-        let aiMessages = messages.filter { $0.sender == .ai && !$0.isStreaming }
-        if let lastAI = aiMessages.last, let ctx = lastAI.notificationContext {
-          notificationContext = ctx
-          if effectiveImageData == nil, let screenshotData = lastAI.notificationScreenshot {
-            effectiveImageData = screenshotData
-          }
-        }
+        let card = ChatTurnScreenPolicy.notificationMaterial(
+          of: messages.last { $0.sender == .ai && !$0.isStreaming })
+        notificationContext = card.context
+        effectiveImageData = effectiveImageData ?? card.picture
       }
       var screenPayload: [String: Any]?
       // Files and referenced conversations the user attached are the turn's subject; they
@@ -4647,7 +4644,8 @@ class ChatProvider: ObservableObject {
           turnOwner: turnOwner,
           onboardingActive: !UserDefaults.standard.bool(forKey: DefaultsKey.hasCompletedOnboarding),
           hasAttachments: hasAttachments
-        )
+        ),
+        ChatTurnScreenPolicy.mayAttachScreen(explicitRequest: screenContextReason.isExplicitScreenRequest)
       {
         let screenRecordingGranted = CGPreflightScreenCaptureAccess()
         if !screenRecordingGranted && !screenContextReason.isExplicitScreenRequest {

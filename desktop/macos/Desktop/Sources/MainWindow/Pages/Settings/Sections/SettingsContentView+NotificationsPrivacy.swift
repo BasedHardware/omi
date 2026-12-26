@@ -465,10 +465,8 @@ extension SettingsContentView {
           }
 
           VStack(alignment: .leading, spacing: OmiSpacing.xs) {
-            privacyBullet("Anonymous tracking with randomly generated IDs")
-            privacyBullet("No personal info stored in analytics")
-            privacyBullet("Data is never sold or shared with third parties")
-            privacyBullet("Opt out of tracking at any time")
+            privacyBullet(ScreenPrivacyText.analytics)
+            privacyBullet(ScreenPrivacyText.assistants)
           }
         }
       }

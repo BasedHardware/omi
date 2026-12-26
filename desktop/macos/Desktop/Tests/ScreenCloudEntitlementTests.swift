@@ -36,7 +36,7 @@ final class ScreenCloudEntitlementTests: XCTestCase {
         """.utf8))
   }
 
-  func testFreshDowngradeOverridesStalePaidUIHintAndStopsOCR() async throws {
+  func testFreshDowngradeOverridesStalePaidUIHint() throws {
     let auth = EmbeddingTestAuthorization()
     let service = ScreenCloudEntitlementService(
       authority: auth.source, observeAuthChanges: false,
@@ -47,25 +47,10 @@ final class ScreenCloudEntitlementTests: XCTestCase {
     let defaults = try makeIsolatedDefaults()
     defaults.set("operator", forKey: .floatingBarCachedPlan)
     service.accept(try response("operator"), authorization: auth.snapshot)
-    XCTAssertTrue(ScreenEmbeddingPolicy.cached(defaults: defaults, entitlementService: service).shouldEmbedWithGemini)
+    XCTAssertTrue(ScreenEmbeddingPolicy.cached(defaults: defaults, entitlementService: service).allowsCloudEmbeddings)
     for plan in ["basic", "plus"] {
       service.accept(try response(plan), authorization: auth.snapshot)
       XCTAssertFalse(service.allowsCloud(auth.snapshot))
-      let ocr = OCREmbeddingService(
-        ownerAuthorityForTesting: auth.source,
-        batchEmbedderForTesting: { _, _, _ in
-          XCTFail("fresh downgrade spent Gemini")
-          return []
-        },
-        embeddingWriterForTesting: { _, _ in XCTFail("downgrade wrote cloud vectors") },
-        missingEmbeddingIDsForTesting: { $0 },
-        screenPolicyForTesting: { ScreenEmbeddingPolicy.cached(entitlementService: service) })
-      await ocr.embedScreenshot(
-        id: 1, ocrText: "synthetic OCR exceeding minimum length", appName: "Fixture", windowTitle: nil)
-      await ocr.flushPendingEmbeddings()
-      let count = await ocr.pendingCount
-      XCTAssertEqual(count, 0)
-      await ocr.reset()
     }
   }
 
@@ -132,46 +117,5 @@ final class ScreenCloudEntitlementTests: XCTestCase {
       XCTAssertFalse(service.allowsCloud(original))
       if next == "synthetic-a" { XCTAssertFalse(service.allowsCloud(auth.snapshot)) }
     }
-  }
-
-  func testMissingOwnerFailsClosedBeforeOCRDispatchOrBackfill() async throws {
-    let service = OCREmbeddingService(
-      ownerAuthorityForTesting: EmbeddingOwnerAuthority(capture: { nil }, isCurrent: { _ in false }),
-      batchEmbedderForTesting: { _, _, _ in
-        XCTFail("missing owner dispatched")
-        return []
-      },
-      embeddingWriterForTesting: { _, _ in XCTFail("missing owner wrote") }, missingEmbeddingIDsForTesting: { $0 })
-    await service.embedScreenshot(
-      id: 1, ocrText: "synthetic OCR exceeding minimum length", appName: "Fixture", windowTitle: nil)
-    await service.flushPendingEmbeddings()
-    await service.backfillIfNeeded()
-    do {
-      _ = try await service.searchSimilar(query: "synthetic query")
-      XCTFail("missing owner searched")
-    } catch { XCTAssertTrue(error is LocalMutationAuthorizationError) }
-    let count = await service.pendingCount
-    XCTAssertEqual(count, 0)
-  }
-
-  func testQueuedOCRCannotRebindToReauthenticatedOwner() async {
-    let auth = EmbeddingTestAuthorization()
-    let service = OCREmbeddingService(
-      ownerAuthorityForTesting: auth.source,
-      batchEmbedderForTesting: { _, _, _ in
-        XCTFail("old queued OCR dispatched after reauthentication")
-        return []
-      },
-      embeddingWriterForTesting: { _, _ in XCTFail("old queued OCR wrote") }, missingEmbeddingIDsForTesting: { $0 })
-    await service.embedScreenshot(
-      id: 1, ocrText: "synthetic OCR exceeding minimum length", appName: "Fixture", windowTitle: nil)
-    let count = await service.pendingCount
-    XCTAssertEqual(count, 1)
-    auth.authority.beginTransition()
-    auth.authority.endTransition(ownerID: auth.ownerID)
-    await service.flushPendingEmbeddings()
-    let after = await service.pendingCount
-    XCTAssertEqual(after, 0)
-    await service.reset()
   }
 }

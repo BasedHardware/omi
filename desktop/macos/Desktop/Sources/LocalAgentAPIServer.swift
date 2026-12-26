@@ -329,8 +329,12 @@ final class LocalAgentAPIServer: @unchecked Sendable {
       arguments["read_only"] = true
     }
     let executorToolName = toolName == "search_screen_history" ? "semantic_search" : toolName
+    // An outside agent reaches this API only after the user connected it by hand, and reading
+    // screen history is what it was connected for. "Screen Sharing in Chat" covers Omi's own chat,
+    // voice, and agents.
     let result = await ChatToolExecutor.execute(
-      ToolCall(name: executorToolName, arguments: arguments, thoughtSignature: nil))
+      ToolCall(name: executorToolName, arguments: arguments, thoughtSignature: nil),
+      screenHistoryAllowed: true)
     return toolResponse(name: toolName, result: result)
   }
 
@@ -450,6 +454,9 @@ final class LocalAgentAPIServer: @unchecked Sendable {
         permissionTCCGranted: CGPreflightScreenCaptureAccess()
       )
       return errorResponse("screenshot_not_found: \(screenshotID)", statusCode: 404)
+    }
+    if let refusal = ChatToolExecutor.storedScreenshotRefusal(screenshot) {
+      return errorResponse(refusal, statusCode: 403)
     }
 
     do {

@@ -10,6 +10,7 @@ enum ScreenContextFailureCode: String, CaseIterable {
   case screenshotFileMissing = "screenshot_file_missing"
   case screenshotChunkCorrupted = "screenshot_chunk_corrupted"
   case screenshotSharingDisabled = "screenshot_sharing_disabled"
+  case appExcluded = "app_excluded"
   case imageUnavailable = "image_unavailable"
   case policyApprovalRequired = "policy_approval_required"
   case captureFailed = "capture_failed"
@@ -575,6 +576,31 @@ enum ScreenContextWorkContextBuilder {
     ]
   }
 
+  /// The user's own settings keep Omi from looking. No picture and no stored frame stands in; the
+  /// model gets the reason so it can say it instead of guessing.
+  static func sharingBlockedPayload(_ block: ScreenSharingBlock) -> [String: Any] {
+    let failure: ScreenContextFailureCode
+    let guidance: String
+    switch block {
+    case .sharingOff:
+      failure = .screenshotSharingDisabled
+      guidance =
+        "Screen Sharing in Chat is off, so no picture was taken. If the question needs the screen, tell the user that sharing is off and that they can turn on \"Screen Sharing in Chat\" in Settings → Floating Bar, or attach a screenshot themselves. Do not guess what is on the screen and do not answer from stored history."
+    case .appExcluded:
+      failure = .appExcluded
+      guidance =
+        "The app in front is on the user's Excluded Apps list, so no picture was taken. If the question needs the screen, tell the user you do not look at that app because it is excluded in Settings → Rewind. Do not guess what is on the screen and do not answer from stored history."
+    }
+    return [
+      "ok": false,
+      "name": "get_work_context",
+      "failure_code": failure.rawValue,
+      "screen_now": ["available": false, "failure_code": failure.rawValue],
+      "timeline": [],
+      "guidance": guidance,
+    ]
+  }
+
   /// The explicit current-screen question was asked from Omi's own window and
   /// no honest stand-in exists. The self-referential capture is never shipped
   /// "with a warning" — a payload that names the failure and the way out is
@@ -645,6 +671,7 @@ enum ScreenContextWorkContextBuilder {
     omiBundleIdentifier: String? = Bundle.main.bundleIdentifier,
     loader: RewindFrameLoader = .shared,
     isScreenRecordingGranted: @Sendable () -> Bool = { CGPreflightScreenCaptureAccess() },
+    sharingBlock: @Sendable () -> ScreenSharingBlock? = { ScreenSharingGate.currentBlock() },
     captureNow: @Sendable @escaping () -> Data? = { ScreenCaptureManager.captureScreenData() }
   ) async -> (imageData: Data?, payload: [String: Any]) {
     // Recorded, not gated: frontmost-at-send is near-tautological for typed
@@ -652,6 +679,9 @@ enum ScreenContextWorkContextBuilder {
     // funnel able to distinguish a summon-and-ask from other paths.
     let isOmiFrontmost =
       frontmostBundleIdentifier != nil && frontmostBundleIdentifier == omiBundleIdentifier
+    if let block = sharingBlock() {
+      return (nil, sharingBlockedPayload(block))
+    }
     // Without the permission there is no evidence on any surface — no live
     // capture and no guarantee about what old frames contain — so the
     // enable-Screen-Recording payload answers, exactly as it did before the
@@ -835,7 +865,7 @@ enum ScreenContextWorkContextBuilder {
     var latestCaptureAgeSeconds: Int?
     let activeChunk = await VideoChunkEncoder.shared.currentChunkPath
 
-    if let recent = try? await RewindDatabase.shared.getRecentScreenshots(limit: 25) {
+    if let recent = try? await recentShareableScreenshots() {
       latestCaptureAgeSeconds = recent.first.map { max(0, Int(now.timeIntervalSince($0.timestamp))) }
       var firstUnavailable: ScreenContextFailureCode?
       for shot in recent {
@@ -910,7 +940,7 @@ enum ScreenContextWorkContextBuilder {
       let c = calendar.dateComponents([.hour, .minute], from: date)
       return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
     }
-    if let shots = try? await RewindDatabase.shared.getScreenshotsSampled(from: start, to: now, targetCount: 80) {
+    if let shots = try? await timelineShareableScreenshots(from: start, to: now) {
       var runs: [(app: String, window: String, start: String, end: String, frames: Int)] = []
       for shot in shots {
         let window = normalizeWindow(shot.windowTitle ?? "")
@@ -952,6 +982,17 @@ enum ScreenContextWorkContextBuilder {
     payload["freshness_threshold_seconds"] = staleThresholdSeconds
     payload["generated_at"] = formatter.string(from: now)
     return payload
+  }
+
+  /// Stored frames the work context may use: none from an app on the Excluded Apps list, also when
+  /// the frame is older than the exclusion.
+  static func recentShareableScreenshots() async throws -> [Screenshot] {
+    try await RewindDatabase.shared.getRecentScreenshots(limit: 25, excludedApps: ScreenSharingGate.excludedApps)
+  }
+
+  static func timelineShareableScreenshots(from start: Date, to end: Date) async throws -> [Screenshot] {
+    try await RewindDatabase.shared.getScreenshotsSampled(
+      from: start, to: end, targetCount: 80, excludedApps: ScreenSharingGate.excludedApps)
   }
 
   // MARK: - Work-history index (cheap path)

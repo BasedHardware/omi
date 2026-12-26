@@ -5728,35 +5728,7 @@ class FloatingControlBarManager {
     context: FloatingBarNotificationContext?,
     durableProvenance: String? = nil
   ) -> String {
-    var provenanceLines: [String] = []
-    if let context {
-      provenanceLines.append(
-        "If the user asks why they received the notification or what it was based on, start from this exact notification provenance instead of guessing:"
-      )
-      provenanceLines.append("notification_title: \(context.sourceTitle)")
-      provenanceLines.append("assistant_id: \(context.assistantId)")
-      if let sourceApp = context.sourceApp, !sourceApp.isEmpty {
-        provenanceLines.append("source_app: \(sourceApp)")
-      }
-      if let windowTitle = context.windowTitle, !windowTitle.isEmpty {
-        provenanceLines.append("window_title: \(windowTitle)")
-      }
-      if let contextSummary = context.contextSummary, !contextSummary.isEmpty {
-        provenanceLines.append("context_summary: \(contextSummary)")
-      }
-      if let currentActivity = context.currentActivity, !currentActivity.isEmpty {
-        provenanceLines.append("current_activity: \(currentActivity)")
-      }
-      if let reasoning = context.reasoning, !reasoning.isEmpty {
-        provenanceLines.append("reasoning: \(reasoning)")
-      }
-      if let detail = context.detail, !detail.isEmpty {
-        provenanceLines.append("detail: \(detail)")
-      }
-      if let provenanceRef = context.provenanceRef, !provenanceRef.isEmpty {
-        provenanceLines.append("provenance_ref: \(provenanceRef)")
-      }
-    }
+    var provenanceLines = context?.provenanceLines() ?? []
     if let durableProvenance, !durableProvenance.isEmpty {
       provenanceLines.append("resolved_delivery_provenance: \(durableProvenance)")
     }

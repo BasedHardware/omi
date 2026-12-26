@@ -297,25 +297,30 @@ final class SBPostOnboardingGuidanceWiringTests: XCTestCase {
 
     XCTAssertTrue(message.contains("every few seconds"), "an on-demand reading of this step is the whole bug")
     XCTAssertTrue(message.contains("rewind"), "the archive is unfindable if the step never names it")
-    XCTAssertTrue(message.contains("turn it off"), "a capability this consequential must be presented as reversible")
+    XCTAssertTrue(
+      message.contains("pause rewind anytime"), "a capability this consequential must be presented as reversible")
   }
 
-  /// The local claim is scoped to the images on purpose: `RewindStorage` keeps them under
-  /// Application Support and nothing uploads them, but `ScreenActivitySyncService` does sync their
-  /// OCR text and embeddings to the backend. An unqualified "it stays on this Mac" would be false,
-  /// and a false reassurance here is worse than none.
-  func testTheScreenStepDoesNotClaimEverythingStaysLocal() {
-    let model = makeModel()
-
-    let message = model.message(for: .screen)
+  /// Screen text is synced to the account, and pictures go out for meeting notes, for questions about
+  /// the screen, and for the paid task, memory and suggestion assistants. Any "stays on this Mac" here would be
+  /// false, so the step has to say what is sent and to whom.
+  func testTheScreenStepSaysWhatIsSent() {
+    let message = makeModel().message(for: .screen)
 
     XCTAssertFalse(message.contains("Nothing leaves"))
     XCTAssertFalse(message.contains("stays private"))
-    if message.contains("stay on this Mac") {
-      XCTAssertTrue(
-        message.contains("pictures stay on this Mac"),
-        "only the images are local; the claim has to name what it covers")
-    }
+    XCTAssertFalse(message.contains("stay on this Mac"), "pictures and text are both sent")
+    XCTAssertTrue(message.contains("I send the text, and some pictures, to Omi and its AI providers"))
+  }
+
+  /// The task, memory and suggestion assistants run on their own for paid plans, so the step has to
+  /// disclose them. Tasks and memories have no visible switch, so it must not promise one.
+  func testTheScreenStepDisclosesTheAssistantsPaidPlansRun() {
+    let message = makeModel().message(for: .screen)
+
+    XCTAssertTrue(
+      message.contains("On paid plans I also find tasks, memories and suggestions on your screen by myself"))
+    XCTAssertTrue(message.contains("on by default and sends screen text and pictures"))
   }
 
   // MARK: - Ordering: saved before anything reads it

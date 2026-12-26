@@ -5,6 +5,7 @@ description: Settings Rewind section navigation and retention snapshot
 app: non-prod
 covers:
   - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Sections/SettingsContentView+Rewind.swift
+  - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/ScreenPrivacyText.swift
   - desktop/macos/Desktop/Sources/Rewind/Core/RewindModels.swift
 preconditions:
   - automation_bridge_ready

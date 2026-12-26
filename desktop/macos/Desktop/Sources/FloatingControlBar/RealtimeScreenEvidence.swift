@@ -27,6 +27,17 @@ enum RealtimeScreenEvidenceCaptureFailure: String, CaseIterable, Equatable, Send
   /// A deferred capture would include Omi's own expanded overlay, so this is explicit skip
   /// state rather than a missing image.
   case automationBypass = "automation_bypass"
+  /// "Screen Sharing in Chat" is off, so no picture was taken.
+  case screenSharingDisabled = "screenshot_sharing_disabled"
+  /// An app on the Excluded Apps list is in front, so no picture was taken.
+  case appExcluded = "app_excluded"
+
+  init(_ block: ScreenSharingBlock) {
+    switch block {
+    case .sharingOff: self = .screenSharingDisabled
+    case .appExcluded: self = .appExcluded
+    }
+  }
 }
 
 struct RealtimeScreenEvidenceDescriptor: Equatable, Sendable {
@@ -109,6 +120,16 @@ struct RealtimeScreenEvidence {
 
   var isReadyForProviderDelivery: Bool {
     jpeg != nil && descriptor.canVerifyCurrentScreen
+  }
+
+  /// The picture to hand over now, or nil: it belongs to the turn that is still active, and the
+  /// switch has not been turned off since key-down.
+  func jpegForDelivery(
+    activeTurnID: VoiceTurnID?,
+    sharingEnabled: Bool = ChatToolExecutor.isChatScreenshotSharingEnabled
+  ) -> Data? {
+    guard sharingEnabled, descriptor.turnID == activeTurnID, descriptor.canVerifyCurrentScreen else { return nil }
+    return jpeg
   }
 }
 
@@ -409,7 +430,7 @@ enum RealtimeScreenGroundingPolicy {
   ) -> RealtimeScreenEvidenceFailureDisposition {
     switch evidence?.captureFailure {
     case .screenRecordingPermissionRequired, .screenRecordingNeedsRelaunch, .captureUnavailable,
-      .automationBypass:
+      .automationBypass, .screenSharingDisabled, .appExcluded:
       // Screen Recording can be granted while the compositor is still
       // initializing. That must degrade the visual tool result, never consume
       // the user's PTT turn or replace native voice with a local terminal path.
@@ -466,6 +487,11 @@ enum RealtimeScreenGroundingPolicy {
     case .screenRecordingNeedsRelaunch:
       return
         "Screen Recording was granted after Omi launched, so I still can't see your screen. Quit Omi and open it again and I'll be able to."
+    case .screenSharingDisabled:
+      return
+        "Screen Sharing in Chat is off, so I can't see your screen. You can turn it on in Settings, under Floating Bar."
+    case .appExcluded:
+      return "This app is on your Excluded Apps list, so I don't look at it."
     case .captureUnavailable, .automationBypass, nil:
       return "I couldn't verify the current screen."
     }
@@ -604,7 +630,15 @@ enum RealtimeScreenEvidenceCapture {
 
   /// Performs only the unavoidable pre-overlay compositor capture. JPEG encoding and hashing
   /// run after microphone capture begins so a first PTT is not blocked on image processing.
-  static func capture(for turnID: VoiceTurnID) -> RealtimeScreenEvidence {
+  static func capture(
+    for turnID: VoiceTurnID,
+    block: ScreenSharingBlock? = ScreenSharingGate.currentBlock()
+  ) -> RealtimeScreenEvidence {
+    if let block {
+      let failure = RealtimeScreenEvidenceCaptureFailure(block)
+      log("RealtimeScreenEvidenceCapture: PTT capture skipped reason=\(failure.rawValue)")
+      return unavailable(for: turnID, failure: failure)
+    }
     let capturedAt = Date()
     let frontmostApplication = NSWorkspace.shared.frontmostApplication
     let frontmostWindowID = frontmostApplication.flatMap {

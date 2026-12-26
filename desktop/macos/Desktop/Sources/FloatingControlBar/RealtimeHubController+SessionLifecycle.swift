@@ -575,10 +575,7 @@ extension RealtimeHubController {
       kernelContext: topLevelContext.rendered,
       kernelSemanticGuidance: topLevelContext.semanticGuidance,
       userLanguages: AssistantSettings.shared.voiceBaseLanguages,
-      onboardingDemoContext: RealtimeHubTools.activeOnboardingDemoContext(),
-      // Only Gemini receives the PTT-down frame as in-turn video (see
-      // `attachTurnScreenFrameIfNeeded`); no other session may be told an image always arrives.
-      turnScreenFrameAttached: provider == .gemini)
+      onboardingDemoContext: RealtimeHubTools.activeOnboardingDemoContext())
     let s = RealtimeHubSession(
       provider: provider,
       auth: auth,
@@ -658,6 +655,7 @@ extension RealtimeHubController {
       await self.importLegacyVoiceJournalIfNeeded()
       guard !Task.isCancelled, self.isOwnerScopeCurrent(ownerScope) else { return false }
       let resolvedSnapshot: KernelVoiceContextSnapshot
+      let sharedScreen = ChatToolExecutor.isChatScreenshotSharingEnabled
       do {
         resolvedSnapshot = try await FloatingControlBarManager.shared.kernelVoiceContextSnapshot()
       } catch is CancellationError {
@@ -671,6 +669,7 @@ extension RealtimeHubController {
         resolvedSnapshot.isResolved
       else { return false }
       self.prefetchedVoiceContext = resolvedSnapshot.context
+      self.prefetchedVoiceContextSharedScreen = sharedScreen
       self.prefetchedVoiceContextSessionID = resolvedSnapshot.sessionId
       self.prefetchedVoiceContextFreshnessIdentity = resolvedSnapshot.freshnessIdentity
       self.prefetchedVoiceContextPlanID = resolvedSnapshot.contextPlanID
