@@ -750,3 +750,23 @@ def test_the_originals_of_a_source_go_after_a_manual_merge_that_stopped_half_way
         request_delete(db, cid)
         assert ('late' in originals.kept) == (order[0] == cid == 's')
     assert set(originals.kept) == {'living'} and db.state('d') == (None, True, 0)
+
+
+@pytest.mark.parametrize('block', ['listed', 'held'])
+def test_a_mark_without_a_destination_does_not_decide_the_source(world, block):
+    db = world(s={'sync_merged_from': ['d']})
+    db.rows[mark_of('d')] = {'kept_by_merge': True}
+    if block == 'listed':
+        db.rows[row_of('other')] = {'sync_merged_from': ['d']}
+        assert merged_sources.claim('u', 's', ['d']) == []
+    else:
+        db.rows[(JOBS, 'j')] = {
+            'uid': 'u',
+            'kind': conversation_merge_jobs.KIND,
+            'phase': 'held',
+            'status': 'dead_letter',
+            'conversation_ids': ['d'],
+        }
+        with pytest.raises(conversation_tombstones.SourcesUndecided):
+            merged_sources.claim('u', 's', ['d'])
+    assert db.rows[mark_of('d')] == {'kept_by_merge': True}

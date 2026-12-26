@@ -155,9 +155,6 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
         row, own = read(source), ref.get(transaction=tx)
         with_this = (own.to_dict() or {}).get(ERASED_WITH) == conversation_id
         row = row or moved_by_its_mark(own)
-        if not row and own.exists:
-            # A removal erases the files first and the row last. Its mark says that it was one.
-            return None
         end, reason = follow_merge(source, row, read, stop=conversation_id)
         if end not in (None, conversation_id):
             return 'kept', 'moved'

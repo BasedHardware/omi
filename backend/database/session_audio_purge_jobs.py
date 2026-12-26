@@ -104,8 +104,7 @@ def split_sources(
             source = moved_by_its_mark(mark)
         if follow_merge(cid, source, read, stop=conversation_id)[0] is None:
             mark = mark or user.collection(TOMBSTONES).document(cid).get(transaction=transaction)
-            # A removal erases the files first and the row last. Its mark says that it was one.
-            if not (mark.exists and (not source or (mark.to_dict() or {}).get(ERASED_WITH) == conversation_id)):
+            if (mark.to_dict() or {}).get(ERASED_WITH) != conversation_id:
                 unresolved.append(cid)
                 continue
         known.append(cid)
