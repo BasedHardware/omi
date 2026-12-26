@@ -61,14 +61,6 @@ const (
 	EventPartialServed Event = "partial_served"
 )
 
-// Events lists every Event value.
-func Events() []Event {
-	return []Event{
-		EventCacheReadFailed, EventCacheWriteFailed, EventCacheCorrupt, EventReleaseSkipped, EventLastGoodServed,
-		EventLastGoodAgeUnknown, EventCapped, EventPartialServed,
-	}
-}
-
 // Lister refreshes a release list from GitHub. internal/adapters/githubreleases implements it.
 type Lister interface {
 	List(ctx context.Context, live interface{ Err() error }, keep func(tag string) bool) rules.Refresh

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -97,7 +98,7 @@ func TestServeMemoryBudgetRefusesSessionsThePodCannotHold(t *testing.T) {
 		t.Fatalf("16 custody sockets (320 MiB of 384 MiB): %v", err)
 	}
 	everything := adapterConfig{custody: adapterLive, appIntegrations: adapterLive, devWebhooks: adapterLive}
-	for sessions, ok := range map[int]bool{13: true, 14: false} {
+	for sessions, ok := range map[int]bool{13: true, 14: false, math.MaxInt: false} {
 		if err := checkServeMemory(everything, sessions, limit); (err == nil) != ok {
 			t.Errorf("%d sockets at 28 MiB: %v", sessions, err)
 		}

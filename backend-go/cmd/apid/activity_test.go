@@ -13,6 +13,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -187,5 +188,16 @@ func TestReadOnlyActivityWriteFailureKeepsTheRequest(t *testing.T) {
 	)
 	if got := b.count(route, writeacct.ActivityUser, writeacct.Committed); got != 0 {
 		t.Fatalf("committed %v", got)
+	}
+}
+
+func TestThePythonRecorderUsesTheShellsTestAdminKey(t *testing.T) {
+	t.Parallel()
+	source, err := os.ReadFile("../../parity/port_goldens/app.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(source), "TEST_ADMIN_KEY = '"+apitest.TestAdminKey+"'") {
+		t.Error("Python recorder and API test shell disagree on the test admin key")
 	}
 }
