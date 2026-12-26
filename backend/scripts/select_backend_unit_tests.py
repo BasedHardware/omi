@@ -26,6 +26,7 @@ from tests.support.firestore_serving_query_inventory import is_serving_query_inv
 from tests.support.background_task_ratchet_scope import is_background_task_ratchet_path  # noqa: E402
 from tests.support.sync_legacy_ratchet_scope import is_sync_legacy_ratchet_path  # noqa: E402
 from scripts.backend_import_graph import ImportGraph, cached_import_graph  # noqa: E402
+from scripts.inventory_app_client_schemas import MODEL_REST_DTO_FILES, repo_relative_path  # noqa: E402
 from scripts.people_generation_inventory import INVENTORY, SCANNED  # noqa: E402
 from scripts.repo_files_read_by_tests import named_paths  # noqa: E402
 
@@ -1018,6 +1019,10 @@ def repo_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str
         r"""(?:(?:/|\b(?:Path|open)\(|\bjoin\([^\n]*?,\s*|\bjoin\(|\b_?read_app_file\()\s*f?['"]([^'"\n]+)['"])"""
     )
     readers: set[str] = set()
+    # The inventory helper owns these paths. Deleted files are still inputs to its test.
+    schema_test = 'tests/unit/test_app_client_schema_inventory.py'
+    if schema_test in all_tests and any(repo_relative_path(model) in app_paths for model in MODEL_REST_DTO_FILES):
+        readers.add(schema_test)
     for test in all_tests:
         source = (BACKEND_DIR / test).read_text(encoding='utf-8')
         if not any(marker in source for marker in markers):

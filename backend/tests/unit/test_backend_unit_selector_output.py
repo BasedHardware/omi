@@ -115,6 +115,23 @@ def test_flutter_backend_client_changes_select_inventory_tests(selector, path, e
 
 
 @pytest.mark.parametrize('max_hops', [2, None], ids=['pr', 'merge-group'])
+@pytest.mark.parametrize(
+    ('path', 'reader'),
+    [
+        ('app/lib/models/announcement.dart', 'test_app_client_schema_inventory.py'),
+        ('app/lib/models/subscription.dart', 'test_app_client_schema_inventory.py'),
+        ('app/lib/models/user_usage.dart', 'test_app_client_schema_inventory.py'),
+        ('backend-go/docs/contracts/testdata/listen-edge-v1/audio_batch/added.json', 'test_listen_edge.py'),
+        ('backend-go/docs/contracts/testdata/listen-edge-v1/audio_batch/removed.json', 'test_listen_edge.py'),
+    ],
+)
+def test_inventory_and_fixture_readers_do_not_need_the_changed_file_to_exist(selector, max_hops, path, reader):
+    selected, _ = selector['tests_for_changed_paths']([path], selector['all_tests'], max_hops=max_hops)
+    assert f'tests/unit/{reader}' in selected
+    assert len(selected) < len(selector['all_tests'])
+
+
+@pytest.mark.parametrize('max_hops', [2, None], ids=['pr', 'merge-group'])
 def test_repo_file_readers_are_added_to_app_readers(selector, max_hops):
     paths = ['contracts/note_citation_contract.json', 'app/lib/pages/home/home_deep_links.dart']
     selected, _ = selector['tests_for_changed_paths'](paths, selector['all_tests'], max_hops=max_hops)

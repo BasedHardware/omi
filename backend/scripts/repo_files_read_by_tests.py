@@ -10,7 +10,7 @@ import ast
 
 
 def named_paths(source: str) -> tuple[set[str], set[str]]:
-    """(files, directories) a module joins from literals. A directory is one that is joined with a variable."""
+    """(files, directories) a module joins from literals. Directories include glob roots and parents of variable filenames."""
     names: dict[str, str] = {}
     files: set[str] = set()
     folders: set[str] = set()
@@ -49,6 +49,13 @@ def named_paths(source: str) -> tuple[set[str], set[str]]:
                         names[target.id] = path
                     else:
                         names.pop(target.id, None)
+
+        def visit_Call(self, node: ast.Call) -> None:
+            # Select the reader even for removed fixtures that no longer match on disk.
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'glob':
+                if (folder := joined(node.func.value)) and '/' in folder:
+                    folders.add(folder)
+            self.generic_visit(node)
 
         def visit_BinOp(self, node: ast.BinOp) -> None:
             if isinstance(node.op, ast.Div):

@@ -36,6 +36,11 @@ class Scope(unittest.TestCase):
             for path, expected in (
                 ("app/lib/pages/home/home_deep_links.dart", True),
                 ("app/lib/pages/settings/about_page.dart", False),
+                ("app/lib/models/announcement.dart", True),
+                ("app/lib/models/subscription.dart", True),
+                ("app/lib/models/user_usage.dart", True),
+                ("backend-go/docs/contracts/testdata/listen-edge-v1/audio_batch/added.json", True),
+                ("backend-go/docs/contracts/testdata/listen-edge-v1/sibling/added.json", False),
                 ("contracts/note_citation_contract.json", True),
                 ("contracts/other/note_citation_contract.json", False),
             ):
