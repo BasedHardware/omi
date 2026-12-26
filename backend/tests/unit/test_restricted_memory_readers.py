@@ -46,7 +46,7 @@ def test_an_app_never_receives_them(readers, monkeypatch):
 
     monkeypatch.setattr(integration, 'firestore_db', readers)
     monkeypatch.setattr(integration, 'verify_api_key', lambda *_: True)
-    monkeypatch.setattr(integration.apps_db, 'get_app_by_id_db', lambda _: {'id': 'app'})
+    monkeypatch.setattr(integration.apps_utils, 'get_available_app_by_id', lambda app_id, uid, *, fresh: {'id': app_id})
     monkeypatch.setattr(integration.redis_db, 'get_enabled_apps', lambda _: ['app'])
     monkeypatch.setattr(integration.apps_utils, 'app_can_read_memories', lambda _: True)
     result = integration.get_memories_via_integration(None, 'app', UID, 100, 0, 'Bearer synthetic')
