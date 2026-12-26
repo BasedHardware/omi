@@ -371,6 +371,43 @@ describe('openDatabaseWithRecovery — corruption is detected and handled', () =
     db.close()
   })
 
+  it('counts a repair when rows were saved', () => {
+    buildDb(dbFile)
+    let failures = 2
+    const report = vi.fn()
+    const { db, status } = openDatabaseWithRecovery(
+      dbFile,
+      {
+        ...driver,
+        open: (file) => {
+          if (failures-- > 0) throw Object.assign(new Error('damaged'), { code: 'SQLITE_CORRUPT' })
+          return driver.open(file)
+        }
+      },
+      { backupsDir, hooks: { report } }
+    )
+    db.close()
+    expect(status.reset).toBe(false)
+    expect(report.mock.calls.map(([outcome]) => outcome)).toEqual(['damaged', 'repaired'])
+  })
+
+  it('counts no repair when the recovery itself fails', () => {
+    buildDb(dbFile)
+    clobber(dbFile, 0, 16)
+    const report = vi.fn()
+    const broken = (): never => {
+      throw Object.assign(new Error('damaged'), { code: 'SQLITE_CORRUPT' })
+    }
+    expect(() =>
+      openDatabaseWithRecovery(
+        dbFile,
+        { open: broken, openReadonly: broken },
+        { backupsDir, hooks: { report } }
+      )
+    ).toThrow()
+    expect(report.mock.calls.map(([outcome]) => outcome)).toEqual(['damaged', 'not_repaired'])
+  })
+
   it('detects a total-garbage file, backs it up, and resets', () => {
     writeFileSync(dbFile, randomBytes(5000))
     const { db, status } = openDatabaseWithRecovery(dbFile, driver, { backupsDir })
@@ -714,6 +751,26 @@ describe('runtime corruption trip (option B)', () => {
     // And through it all, not one destructive act.
     expect(backupNames()).toEqual([])
     expect(countRows(dbFile, 'local_conversation')).toBe(300)
+  })
+
+  it('counts no repair when the damaged database cannot be closed', () => {
+    buildDb(dbFile)
+    corruptDataPage(dbFile)
+    const db = openDb(dbFile)
+    markCorruptionSuspected(db)
+    const report = vi.fn()
+    const stuck: typeof db = {
+      prepare: (sql) => db.prepare(sql),
+      exec: (sql) => db.exec(sql),
+      close: () => {
+        throw new Error('in use')
+      }
+    }
+    expect(() =>
+      repairSuspectedCorruption(stuck, dbFile, driver, { backupsDir, hooks: { report } })
+    ).toThrow('in use')
+    db.close()
+    expect(report.mock.calls.map(([outcome]) => outcome)).toEqual(['damaged', 'not_repaired'])
   })
 
   it('keeps the original when the corrupt file cannot be moved aside', () => {

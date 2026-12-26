@@ -765,7 +765,6 @@ export function repairSuspectedCorruption(
   opts.hooks?.onCorruption?.(confirmed, 'sanity')
   report('damaged', confirmed)
   let repaired = false
-  db.close()
 
   const tmp = `${file}${SALVAGE_TMP_INFIX}${now.getTime()}`
   const staging = `${file}.recover-src-${now.getTime()}`
@@ -776,6 +775,7 @@ export function repairSuspectedCorruption(
   }
 
   try {
+    db.close()
     // (4) Salvage reads a STAGING COPY, never the live file: opening the original
     // read-only re-creates its -wal/-shm, and Windows then refuses to unlink those
     // during the swap (EBUSY), failing the whole repair. The copy carries the
