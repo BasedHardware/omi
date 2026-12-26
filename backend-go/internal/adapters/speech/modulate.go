@@ -137,6 +137,9 @@ type Utterance struct {
 	Speaker string
 	// SpeakerFallback identifies turns for which vendor diarization is incomplete.
 	SpeakerFallback bool
+	// Language is what the vendor reported, or "". Transcript.Language falls back
+	// to the requested language and cannot tell the two apart.
+	Language string
 }
 
 // Transcribe runs or reuses the stable operation for step. An unresolved

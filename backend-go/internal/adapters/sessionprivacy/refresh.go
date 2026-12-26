@@ -91,7 +91,7 @@ func readProjection(ctx context.Context, docs *docstore.Store, uid string) (map[
 	rows, err := docs.ScanCollection(ctx, docstore.GroupScan{
 		Collection: privacyCollection, Limit: 1,
 		Filters: []docstore.Filter{{Field: "go_owner_key", Operator: "==", Value: key}},
-		Fields:  []string{"generation", "memo_token", "go_revision", "blocked", "purging", "go_user_refused", "go_deletion_refused", "go_deleting"},
+		Fields:  []string{"generation", "memo_token", "go_revision", "blocked", "purging", "go_user_refused", "go_sync_off", "go_deletion_refused", "go_deleting"},
 	})
 	if err != nil || len(rows) == 0 {
 		return nil, err
@@ -102,7 +102,7 @@ func readProjection(ctx context.Context, docs *docstore.Store, uid string) (map[
 	}
 	// Older projections may omit flags. A malformed flag must never be
 	// interpreted as a restore and cancel a pending owner purge.
-	for _, name := range []string{"blocked", "go_deleting", "purging", "go_user_refused", "go_deletion_refused"} {
+	for _, name := range []string{"blocked", "go_deleting", "purging", "go_user_refused", "go_sync_off", "go_deletion_refused"} {
 		if value, present := fields[name]; present {
 			if _, ok := value.(bool); !ok {
 				return nil, errors.New("invalid session privacy flag")
@@ -126,6 +126,28 @@ func OwnerPending(ctx context.Context, docs *docstore.Store, uid string) (bool, 
 		fields["go_user_refused"] != true && fields["go_deletion_refused"] != true, nil
 }
 
+// owner names the account of one unfenced settings read. The caller's context bounds it.
+type owner string
+
+func (owner) Err() error       { return nil }
+func (o owner) Tenant() string { return string(o) }
+
+// protectionAllows reports whether the account itself still allows Go, whatever reason the
+// projection holds. A Python server without go_sync_off moves an account to E2EE and leaves the
+// old reason behind.
+func protectionAllows(ctx context.Context, docs *docstore.Store, uid string) (bool, error) {
+	// Less than the three seconds a refresh gives one owner, so a refusal can still be stored.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var user map[string]any
+	found, err := docs.ReadTenantRoot(ctx, owner(uid), []string{"data_protection_level", "migration_status"}, &user)
+	if err != nil || !found {
+		return false, err
+	}
+	level, set := user["data_protection_level"]
+	return user["migration_status"] == nil && (!set || level == "standard" || level == "enhanced"), nil
+}
+
 func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid string) error {
 	fields, err := readProjection(ctx, docs, uid)
 	if err != nil || fields == nil {
@@ -136,7 +158,20 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 		return errors.New("invalid session privacy projection")
 	}
 	deleting := fields["blocked"] == true || fields["go_deleting"] == true
-	refused := deleting || fields["purging"] == true || fields["go_user_refused"] == true || fields["go_deletion_refused"] == true
+	restorable := fields["purging"] == true || fields["go_deletion_refused"] == true
+	policy := fields["go_user_refused"] == true
+	// Cloud sync off alone refuses only new uploads. During a deletion grace period it must not
+	// end work that a restore would resume.
+	syncOff := policy && !deleting && fields["go_sync_off"] == true
+	if syncOff {
+		allows, err := protectionAllows(ctx, docs, uid)
+		// A grace period or a cleanup refuses this owner whatever the account says, so it does not
+		// wait for the account. A later refresh can still add the audio cleanup at this revision.
+		if err != nil && !restorable {
+			return err
+		}
+		syncOff = allows || err != nil
+	}
 	var generation int64
 	if stored, ok := fields["generation"].(int64); ok {
 		generation = stored
@@ -146,8 +181,9 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 		token = stored
 	}
 	return s.Apply(ctx, Notice{
-		UID: uid, Revision: revision, Generation: generation, MemoToken: token, Refused: refused, Deleting: deleting,
-		PurgeStaging: !deleting && fields["go_user_refused"] == true,
+		UID: uid, Revision: revision, Generation: generation, MemoToken: token,
+		Refused: deleting || restorable || policy && !syncOff, Deleting: deleting,
+		PurgeStaging: policy && !deleting && (!syncOff || !restorable),
 	})
 }
 

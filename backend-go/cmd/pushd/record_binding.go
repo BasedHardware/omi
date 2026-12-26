@@ -53,6 +53,11 @@ type recordSettings struct {
 // TTL, and OMI_ENV_STAGE for the batch job namespace.
 func readRecordSettings(lookup lookupEnv) (recordSettings, error) {
 	get := func(key string) string { v, _ := lookup(key); return strings.TrimSpace(v) }
+	raw, _ := lookup("RECORD_REPAIR_HOLD_MANIFEST_JSON")
+	held, err := pushdrecord.ParseRepairMembership(get("RECORD_REPAIR_HOLD_REVISION"), raw)
+	if err != nil {
+		return recordSettings{}, err
+	}
 	s := recordSettings{
 		pod: get("HOSTNAME"),
 		leases: pushdrecord.LeaseSettings{
@@ -62,6 +67,7 @@ func readRecordSettings(lookup lookupEnv) (recordSettings, error) {
 			DeployedAt:      get("RECORD_TOKEN_LEASE_DEPLOYED_AT"),
 		},
 		config: pushdrecord.Config{
+			Held:         held,
 			Stage:        strings.ToLower(get("OMI_ENV_STAGE")),
 			RefusedStamp: refusedStamp(lookup),
 			NativeWake:   defaultOn(get("PUSHER_RECORD_SEAL_WAKE_ENABLED")),

@@ -718,6 +718,9 @@ class SharedPreferencesUtil {
   /// Who connected a device here, kept through Sign Out, which clears the history itself. Digests only.
   static const pairedDeviceReceiptsKey = 'paired_device_receipts';
 
+  /// Pause and Resume requests a pendant has not answered. Names accounts only by digest.
+  static const pendantMuteRequestsKey = 'pendantMuteRequests';
+
   Iterable<String> _pairedHistory(String uid) =>
       _storedStrings('$_pairedHistoryPrefix$uid').map((e) => e.toUpperCase());
 
@@ -898,10 +901,13 @@ class SharedPreferencesUtil {
     return wasOn;
   }
 
-  // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation
+  // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation,
+  // 3 = ask Omi / Lead Agent (disables single tap).
   int get doubleTapAction => getInt('doubleTapAction');
   set doubleTapAction(int value) => unawaited(saveDoubleTapAction(value));
   Future<bool> saveDoubleTapAction(int value) => saveInt('doubleTapAction', value);
+
+  bool get doubleTapAsks => doubleTapAction == 3;
 
   // Keep backward compatibility
   bool get doubleTapPausesMuting => doubleTapAction == 1;

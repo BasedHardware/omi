@@ -12,6 +12,7 @@ import {
 import { User } from 'firebase/auth';
 import { setChatDraftOwner } from '@/components/chat/chatDraft';
 import { setCacheOwner } from '@/lib/cache';
+import { closePageNotifications } from '@/lib/pageNotifications';
 import { dropOtherNotifications } from '@/lib/notificationStorage';
 import { releaseOtherPushToken } from '@/lib/pushToken';
 import { resetOmiFlags } from '@/lib/omiFlags';
@@ -61,13 +62,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearRedirectSignInError = useCallback(() => setRedirectSignInError(null), []);
 
   useEffect(() => {
-    // Initialize Mixpanel
-    PostHogManager.init();
-
     // Subscribe to auth state changes
     const unsubscribe = onAuthStateChange((user) => {
       const uid = user?.uid ?? null;
       const previousUid = previousUserRef.current?.uid;
+      if (user) {
+        PostHogManager.identify(user.uid, {
+          name: user.displayName || undefined,
+          email: user.email || undefined,
+        });
+      } else {
+        PostHogManager.reset();
+      }
       // Cached data belongs to one sign-in: end the previous one before anything
       // renders for the next.
       setCacheOwner(uid);
@@ -77,6 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
       if (previousUid && previousUid !== uid) {
         resetOmiFlags();
+        closePageNotifications();
         setEndedSignIns((count) => count + 1);
       }
       setUser(user);
@@ -84,14 +91,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Composer drafts are account-scoped: a switch or sign-out clears the
       // previous account's unsent prompts.
       setChatDraftOwner(uid);
-
-      // Identify user with Mixpanel when authenticated
-      if (user && !previousUserRef.current) {
-        PostHogManager.identify(user.uid, {
-          name: user.displayName || undefined,
-          email: user.email || undefined,
-        });
-      }
 
       previousUserRef.current = user;
     });
@@ -137,7 +136,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const handleSignOut = async () => {
     try {
       PostHogManager.track('Sign Out');
-      PostHogManager.reset();
       await signOutUser();
     } catch (error) {
       console.error('Failed to sign out:', error);

@@ -18,8 +18,11 @@ typedef UploadTraceSnapshot = ({
 /// nothing. Held in memory; a restarted app reports `none` for older waits.
 ///
 /// The value travels as one header on the upload,
-/// `sealed=<epoch>;first=<epoch>;gate=<label>;attempts=<n>`, for the oldest
-/// file in the batch. Labels are a closed set the server also enforces.
+/// `sealed=<epoch>;first=<epoch>;gate=<label>;attempts=<n>;returned=<n>`, for
+/// the oldest file in the batch. Labels are a closed set the server also
+/// enforces. `returned` is how many of the files had been lost from the list
+/// and were found again: the server counts how many of those really arrive.
+/// It is sent as 0 too, which tells the server that this build counts them.
 class UploadTrace {
   UploadTrace({DateTime Function()? now}) : _now = now ?? DateTime.now;
 
@@ -68,6 +71,7 @@ class UploadTrace {
     bool recovered = false,
     WalJournalRecovery? journalRecovery,
     String? provenance,
+    int returned = 0,
   }) {
     if (sealedAtSeconds <= 0) return;
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
@@ -84,7 +88,7 @@ class UploadTrace {
     final gate = overlap ? 'in_flight' : (held ? (_lastGate ?? 'none') : 'none');
     if (_pending.length >= _maxTracked) _pending.remove(_pending.keys.first);
     _pending[firstFilePath] = (
-      trace: 'sealed=$sealedAtSeconds;first=${entry.first};gate=$gate;attempts=${entry.attempts}',
+      trace: 'sealed=$sealedAtSeconds;first=${entry.first};gate=$gate;attempts=${entry.attempts};returned=$returned',
       holdState: holdState,
       holdSealedAtMs: holdSealedAtMs,
       holdDurationMs: holdReleasedAtMs == null || holdReleaseSealedAtMs == null

@@ -18122,4 +18122,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'سنذكّرك قبل انتهاء فترتك التجريبية.';
+
+  @override
+  String get doubleTapAskOmi => 'اسأل Omi (النقرة الواحدة معطلة)';
 }
