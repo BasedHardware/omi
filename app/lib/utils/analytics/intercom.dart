@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:intercom_flutter/intercom_flutter.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 
@@ -32,7 +31,6 @@ class IntercomManager {
   bool _initialized = false;
   Completer<void> _startAllowed = Completer<void>();
   Future<void> _started = Future<void>.value();
-  AppLifecycleListener? _resumeListener;
 
   Future<void> _serializeIdentity(Future<void> Function() operation) {
     final pending = _identityTail.then((_) => operation());
@@ -108,18 +106,12 @@ class IntercomManager {
 
   /// Queues the SDK start ahead of every identity call. Launch must not wait for the result.
   ///
-  /// The native start is one synchronous call on the main thread, and an app iOS relaunched in the
-  /// background runs slowly. So off screen it waits for [allowStart], which the launch calls once it
-  /// has tried the pendant. An app on screen starts it at once.
+  /// The native start is one synchronous call on the main thread. It waits for [allowStart], which
+  /// the launch calls once it has tried the pendant, and opening support calls at once.
   Future<void> initIntercom() {
     if (!_isIntercomEnabled || _initialized) return _started;
     _observeSession();
     _initialized = true;
-    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-      allowStart();
-    } else {
-      _resumeListener ??= AppLifecycleListener(onResume: allowStart);
-    }
     return _started = _serializeIdentity(() async {
       await _startAllowed.future;
       await intercom.initialize(
@@ -133,10 +125,8 @@ class IntercomManager {
     });
   }
 
-  /// Lets the SDK start: the launch has tried the pendant, the app is on screen, or support was opened.
+  /// Lets the SDK start: the launch has tried the pendant, or support was opened.
   void allowStart() {
-    _resumeListener?.dispose();
-    _resumeListener = null;
     if (!_startAllowed.isCompleted) _startAllowed.complete();
   }
 

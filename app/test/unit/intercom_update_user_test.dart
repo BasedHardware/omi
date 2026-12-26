@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
@@ -401,17 +400,8 @@ void main() {
     expect(manager.isIntercomEnabled, isFalse);
   });
 
-  group('an app started in the background', () {
+  group('before the launch has tried the pendant', () {
     List<String> methods() => [for (final call in calls) call.method];
-
-    // Each test may reach `resumed`; the next one starts off screen again.
-    tearDown(() {
-      final binding = TestWidgetsFlutterBinding.instance;
-      if (binding.lifecycleState == null) return;
-      for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
-        binding.handleAppLifecycleStateChanged(state);
-      }
-    });
 
     test('starts Intercom only when allowed, then signs in and hands over the push token', () async {
       statefulNative();
@@ -461,16 +451,6 @@ void main() {
         'uid-2'
       ]);
       expect(nativeUser, 'uid-2');
-    });
-
-    test('coming on screen starts Intercom', () async {
-      final started = manager.initIntercom();
-      await pumpEventQueue();
-      expect(calls, isEmpty);
-      TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await started;
-      expect(methods(), ['initialize']);
     });
 
     test('an SDK that fails to start neither throws nor offers support chat', () async {

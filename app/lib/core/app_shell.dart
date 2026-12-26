@@ -490,7 +490,7 @@ class _AppShellState extends State<AppShell> {
       homeProvider.loadLanguagesThenSetupPrimary();
       context.read<UserProvider>().initialize();
       context.read<PeopleProvider>().initialize();
-      // Not awaited: in a background launch Intercom starts only after the pendant was tried.
+      // Not awaited: Intercom starts only after the pendant was tried.
       unawaited(PlatformManager.instance.intercom.syncCurrentUser().catchError((Object e) {
         Logger.debug('Failed to identify the Intercom user: $e');
       }));
