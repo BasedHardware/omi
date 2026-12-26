@@ -3459,7 +3459,12 @@ _add(
         setup=_seed_notification_recipient_with_tokens,
     )
 )
-_add(DriverEntry('database.notifications.remove_bulk_tokens', base={'tokens': ['token-1', 'token-2']}))
+_add(
+    DriverEntry(
+        'database.notifications.remove_bulk_tokens',
+        base={'refused': {'token-1': 'NOT_FOUND', 'token-2': 'NOT_FOUND'}},
+    )
+)
 _add(DriverEntry('database.notifications.remove_invalid_token', base={'token': 'token-1'}))
 _add(
     DriverEntry(
