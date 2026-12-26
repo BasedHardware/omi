@@ -157,7 +157,14 @@ def test_rest_limit_is_bounded_like_the_tool(tombstones, client):
 
 
 def test_rows_carry_only_the_id_and_the_watermark(tombstones):
-    add(tombstones, 'x', 3, created_at=T0, client_session_id='secret-session')
+    add(
+        tombstones,
+        'x',
+        3,
+        created_at=T0,
+        client_session_id='secret-session',
+        open_at_delete=[{'recording_id': 'private'}],
+    )
     (row,) = sync.get_deleted_conversations(UID, {})['deleted']
     assert row == {'id': 'x', 'deleted_at': T0 + timedelta(minutes=3)}
 

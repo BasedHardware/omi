@@ -111,14 +111,51 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     return marker
 
 
-def _tombstone_payload(conversation_id: str, row: dict, *, kept_by_merge: bool = False) -> dict:
-    # Store identity only, never transcript, structured data, or calendar identity.
+def _recording_at_delete(rid, recording, conversation_id, row):
+    item = {'recording_id': rid, 'end': None, 'reason': 'unreadable'}
+    try:
+        if recording.get('recording') is not True:
+            return item
+        claims = recording.get('claims') or []
+        own = [c.get('end') for c in claims if c['conversation_id'] == conversation_id]
+        own = own or [row.get('finished_at')]
+        if not all(isinstance(end, datetime) for end in own):
+            return item
+        item['end'] = max(own)
+        lane = recording.get('record_lane_owner')
+        evidence = recording.get('capture_evidence') or {}
+        live = lane == 'batch_live_v1' or (
+            not lane and (recording.get('sync_live_target') is True or evidence.get('origin') == 'live')
+        )
+        if any(not isinstance(c.get('start'), datetime) for c in claims):
+            return item
+        if not live:
+            item['reason'] = 'file'
+        else:
+            others = [c.get('end') for c in claims if c['conversation_id'] != conversation_id]
+            if all(isinstance(end, datetime) for end in others):
+                item['reason'] = 'other_conversation' if any(end > item['end'] for end in others) else None
+    except Exception:
+        pass
+    return item
+
+
+def _tombstone_payload(conversation_id: str, row: dict, *, kept_by_merge: bool = False, sources=()) -> dict:
+    # Store only identifiers, timing and deletion metadata.
     external = row.get('external_data') or {}
-    return {
+    payload = {
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         **({'kept_by_merge': True} if kept_by_merge else {}),
         'client_session_id': external.get('from_segments_client_session_id'),
     }
+    try:
+        if sources and row.get('status') == 'in_progress' and not external.get('merge_metadata'):
+            payload['open_at_delete'] = [
+                _recording_at_delete(snap.reference.id, rec, conversation_id, row) for snap, rec in sources
+            ]
+    except Exception:
+        pass  # Optional metadata must never prevent a delete.
+    return payload
 
 
 @cache_writer('tombstone_negative_cache')
@@ -197,9 +234,12 @@ def accept_deletion(
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
         # A hold can still land after this commit, so the cut waits for the erasure's own gate.
-        blocked = _plan_recordings(client, uid, conversation_id, row, cut=False) if write_recordings else []
+        seen = []
+        blocked = (
+            _plan_recordings(client, uid, conversation_id, row, cut=False, sources=seen) if write_recordings else []
+        )
         if not tombstone_exists:
-            payload = _tombstone_payload(conversation_id, row)
+            payload = _tombstone_payload(conversation_id, row, sources=seen)
             if legal_hold_deferred:
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
@@ -357,11 +397,12 @@ def _is_card(row: dict) -> bool:
     return bool(row.get('v3_derived') or row.get('recording_pieces'))
 
 
-def _plan_recordings(client: Any, uid: str, conversation_id: str, row: dict, *, cut: bool) -> list:
+def _plan_recordings(client: Any, uid: str, conversation_id: str, row: dict, *, cut: bool, sources) -> list:
     """What a delete writes to the card's recordings: their cut, or only a block on vendor sends."""
     if not _is_card(row):
         return []
-    return (recording_cuts.plan_cut if cut else recording_cuts.plan_send_block)(client, uid, conversation_id, row)
+    plan = recording_cuts.plan_cut if cut else recording_cuts.plan_send_block
+    return plan(client, uid, conversation_id, row, sources=sources)
 
 
 def _write_recordings(transaction: Any, client: Any, writes: list) -> None:
@@ -514,9 +555,13 @@ def record_deletion(
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             # The caller's gate keeps a hold out. A caller without one must not cut a held account.
             held = _is_card(row) and _held(transaction, db, uid)
-            recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
+            seen = []
+            recordings = (
+                _plan_recordings(db, uid, conversation_id, row, cut=not held, sources=seen) if write_recordings else []
+            )
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge))
+                payload = _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge, sources=seen)
+                transaction.create(tombstone_ref, payload)
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
             for reference, fields in obligations:
