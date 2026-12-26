@@ -2381,14 +2381,14 @@ DELETED_TIME = ('users', OWNER, 'deletion_times', 'current')
 
 
 def owner_deleted_before(client, seconds, **change):
-    span = {'start': None, 'end': at(seconds), 'set_at': at(seconds), 'verified': True, **change}
+    span = {'start': None, 'end': at(seconds), 'set_at': at(seconds), **change}
     client.rows[DELETED_TIME] = {'version': 1, 'revision': 1, 'spans': [span]}
 
 
 @pytest.mark.parametrize(
     'mode,before,expected',
     [
-        ('on', 15, 'span_overlap'),  # the piece is second 10 to 15; it waits and is never erased, verified or not
+        ('on', 15, 'span_overlap'),  # the piece is second 10 to 15; it waits and is never erased
         ('on', 10, None),
         ('on', 12, None),  # it runs on into kept time
         ('count', 15, None),
@@ -2403,6 +2403,18 @@ def test_sound_from_the_time_its_owner_deleted_waits(world, monkeypatch, mode, b
     client = world[0].client
     owner_deleted_before(client, before)
     assert dispatch(client) == expected
+
+
+def test_counting_leaves_the_shared_read_alone(world, monkeypatch):
+    client, later = world[0].client, Mock()
+    owner_deleted_before(client, 15)
+    monkeypatch.setattr(batch_provider_dispatch.deleted_time_counts, 'later', later)
+    asked = Mock(wraps=batch_provider_dispatch.deleted_time_reference)
+    monkeypatch.setattr(batch_provider_dispatch, 'deleted_time_reference', asked)
+    for mode, reads, counts in (('off', 0, 0), ('count', 0, 1), ('on', 1, 1)):
+        monkeypatch.setenv('DELETED_TIME_MODE', mode)
+        dispatch(client)
+        assert (asked.call_count, later.call_count) == (reads, counts)
 
 
 def test_a_deleted_card_still_ends_its_sound_and_a_lost_clock_waits(world, monkeypatch):

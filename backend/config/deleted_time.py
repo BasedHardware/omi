@@ -3,9 +3,9 @@
 ``DELETED_TIME_MODE``: ``off`` (default) reads nothing, ``count`` only counts, ``on`` acts.
 
 A recorder's date proves little. After a power loss the necklace goes on from the last time it saved, so new
-speech can carry a past date that looks right. That is why the usual answer to old sound is ``HOLD``: it is
-neither shown nor erased, and it can be let through later. ``REFUSE`` tells the phone that nothing is left to
-do, and some released apps then erase their file. Only a span an operator verified may refuse.
+speech can carry a past date that looks right. That is why the only answer to old sound is ``HOLD``: it is
+neither shown nor erased, and it can be let through later. No answer here ever tells a phone that nothing is left
+to do, because some released apps then erase their file.
 
 The Go twin is ``backend-go/internal/platform/docstore/deleted_time.go``. Both run
 ``tests/fixtures/deleted_time_cases.json``.
@@ -16,15 +16,18 @@ from datetime import datetime
 from enum import Enum
 import math
 import os
-from typing import Any, Iterable, Sequence
+import time
+from typing import Any, Iterable, Mapping, Sequence
 
+# In memory only, on a loaded recording. Stored as ``deleted_spans`` it would start the erasure of its audio.
+ACCOUNT_DELETED = '_v3_account_deleted'
 COLLECTION = 'deletion_times'
 DOCUMENT = 'current'
 # A piece that runs into kept time is let through with at most this much deleted time, so that somebody who
 # records on while deleting loses nothing.
 MAX_STRADDLE_SECONDS = 120.0
-# More than any one file holds, so a refused file cannot reach into kept time.
-LONGEST_FILE_SECONDS = 86400.0
+# A time set by another machine may be this far ahead of this clock.
+CLOCK_SKEW_SECONDS = 300.0
 # Sound without a usable date may be older than the deletion for as long as phones still send sound.
 UNKNOWN_DATE_DAYS = 60
 
@@ -38,7 +41,6 @@ class Mode(str, Enum):
 class Verdict(str, Enum):
     KEEP = 'keep'
     HOLD = 'hold'
-    REFUSE = 'refuse'
 
 
 class DeletedTimeUnreadable(ValueError):
@@ -52,7 +54,11 @@ class DeletedSpan:
     start: float | None
     end: float
     set_at: float
-    verified: bool = False
+
+
+def cut_spans(recording: Mapping[str, Any]) -> list[Any]:
+    """The stored deleted intervals of a recording and those of its account."""
+    return [*(recording.get('deleted_spans') or []), *(recording.get(ACCOUNT_DELETED) or [])]
 
 
 def mode() -> Mode:
@@ -62,24 +68,26 @@ def mode() -> Mode:
         return Mode.OFF
 
 
-def parse_spans(document: dict[str, Any] | None) -> tuple[DeletedSpan, ...]:
+def parse_spans(document: dict[str, Any] | None, *, now: float | None = None) -> tuple[DeletedSpan, ...]:
     if document is None:
         return ()
     rows = document.get('spans')
     if document.get('version') != 1 or not isinstance(rows, list):
         raise DeletedTimeUnreadable('version')
-    return tuple(_span(row) for row in rows)
+    latest = (time.time() if now is None else now) + CLOCK_SKEW_SECONDS
+    return tuple(_span(row, latest) for row in rows)
 
 
-def _span(row: Any) -> DeletedSpan:
-    if not isinstance(row, dict) or type(row.get('verified', False)) is not bool:
+def _span(row: Any, latest: float) -> DeletedSpan:
+    # "Everything" is a stored null. A row that lost its start must not grow into it.
+    if not isinstance(row, dict) or 'start' not in row:
         raise DeletedTimeUnreadable('span')
     start, end, set_at = (_seconds(row.get(key)) for key in ('start', 'end', 'set_at'))
     if end is None or set_at is None or (start is None and row.get('start') is not None):
         raise DeletedTimeUnreadable('bounds')
-    if end > set_at or (start is not None and start >= end):
+    if set_at > latest or end > set_at or (start is not None and start >= end):
         raise DeletedTimeUnreadable('order')
-    return DeletedSpan(start, end, set_at, row.get('verified', False))
+    return DeletedSpan(start, end, set_at)
 
 
 def _seconds(value: Any) -> float | None:
@@ -106,10 +114,7 @@ def judge(
     inside = _covered(spans, start, end)
     if inside <= 0:
         return Verdict.KEEP
-    if seconds - inside > 1e-6:
-        return Verdict.HOLD if inside > MAX_STRADDLE_SECONDS else Verdict.KEEP
-    verified = _covered([span for span in spans if span.verified], start, end)
-    return Verdict.REFUSE if seconds - verified <= 1e-6 else Verdict.HOLD
+    return Verdict.KEEP if seconds - inside > 1e-6 and inside <= MAX_STRADDLE_SECONDS else Verdict.HOLD
 
 
 def judge_file(spans: Sequence[DeletedSpan], start: float | None, *, trusted: bool, now: float) -> Verdict:
@@ -119,10 +124,7 @@ def judge_file(spans: Sequence[DeletedSpan], start: float | None, *, trusted: bo
     """
     if not spans or not trusted or start is None:
         return judge(spans, start, None, trusted=trusted, now=now)
-    if _run(spans, start) <= MAX_STRADDLE_SECONDS:
-        return Verdict.KEEP
-    verified = _run([span for span in spans if span.verified], start)
-    return Verdict.REFUSE if verified >= LONGEST_FILE_SECONDS else Verdict.HOLD
+    return Verdict.KEEP if _run(spans, start) <= MAX_STRADDLE_SECONDS else Verdict.HOLD
 
 
 def _run(spans: Iterable[DeletedSpan], start: float) -> float:

@@ -22,6 +22,7 @@ from database.deleted_time import read_spans
 from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
 from utils.batch_pipeline.scheduler import owns_lease
+from utils import deleted_time_counts
 from utils.observability.deleted_time import Site, observe as observe_deleted_time
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.executors import db_executor, run_blocking
@@ -42,6 +43,8 @@ INTAKE_MISSING_HOLD_SECONDS = 86400
 INTAKE_MISSING = 'intake_missing'
 # Longer than the merge waits for a unit in front, so the owner's later sound passes one that waits here.
 DELETED_TIME_HOLD_SECONDS = 3600
+# An owner whose deleted time answers slower than this comes back in the next round and costs the others nothing.
+DELETED_TIME_READ_SECONDS = 1.0
 
 
 def _positive_seconds(value: object) -> float:
@@ -155,13 +158,10 @@ def _read_batch(tx, leases, current):
     return groups, blocked
 
 
-def _deleted_time_verdict(spans, job: dict, mode: deleted_time.Mode, now: float) -> deleted_time.Verdict:
+def _deleted_time_verdict(spans, job: dict, now: float) -> deleted_time.Verdict:
     trusted = job.get('capture_time_trust') != 'untrusted' and not job.get('capture_clock_reset')
     start, seconds = _positive_seconds(job.get('capture_at')), _positive_seconds(job.get('duration_seconds'))
-    verdict = deleted_time.judge(spans, start, seconds, trusted=trusted, now=now)
-    if spans:
-        observe_deleted_time(Site.GPU, mode, verdict)
-    return verdict
+    return deleted_time.judge(spans, start, seconds, trusted=trusted, now=now)
 
 
 async def authorize(
@@ -450,24 +450,42 @@ async def authorize(
         if entries:
             await recheck_pending(entries)
 
-    async def outside_deleted_time(mode, owner_id, rows):
-        """The owner's rows that may go on. The others wait, closed, and spend nothing."""
+    async def outside_deleted_time(owner_id, rows):
+        """The owner's rows that may go on. The others wait, closed, and spend nothing. Only this owner waits for it."""
+        mode = deleted_time.mode()
+        if mode is deleted_time.Mode.OFF:
+            return rows
         client = getattr(store, 'customer_client', None) or getattr(store, 'client', None)
+        if mode is deleted_time.Mode.COUNT:
+            jobs = [row[1] for row in rows]
+            deleted_time_counts.later(
+                owner_id,
+                lambda spans, now: [_deleted_time_verdict(spans, j, now) for j in jobs],
+                site=Site.GPU,
+                client=client,
+            )
+            return rows
         try:
-            spans = await stage('deleted_time', read_spans, owner_id, firestore_client=client)
+            spans = await asyncio.wait_for(
+                stage('deleted_time', read_spans, owner_id, firestore_client=client), DELETED_TIME_READ_SECONDS
+            )
         except Exception as error:
             observe_deleted_time(Site.GPU, mode, None)
             logger.warning('event=batch_deleted_time_unread exception_class=%s', bounded_exception_class(error))
-            return rows if mode is deleted_time.Mode.COUNT else []
+            return []
         kept = []
-        for row in rows:
-            verdict = _deleted_time_verdict(spans, row[1], mode, current)
-            if mode is deleted_time.Mode.COUNT or verdict is deleted_time.Verdict.KEEP:
+        for row in rows if spans else ():
+            verdict = _deleted_time_verdict(spans, row[1], current)
+            observe_deleted_time(Site.GPU, mode, verdict)
+            if verdict is deleted_time.Verdict.KEEP:
                 kept.append(row)
             else:
                 segment = row[0]['segment_id']
                 retries[segment], held_reason[segment] = DELETED_TIME_HOLD_SECONDS, 'privacy_blocked'
-        return kept
+        return kept if spans else rows
+
+    async def evaluate_outside_deleted_time(owner_id, rows):
+        await evaluate_owner(await outside_deleted_time(owner_id, rows))
 
     async def evaluate_batch(batch):
         def read(tx):
@@ -482,14 +500,12 @@ async def authorize(
             )
             return
         held_reason.update(blocked)
-        if (mode := deleted_time.mode()) is not deleted_time.Mode.OFF:
-            groups = dict(zip(groups, await asyncio.gather(*(outside_deleted_time(mode, *g) for g in groups.items()))))
         if vocabularies is not None:
             for owner_id, rows in groups.items():
                 for row in rows:
                     owner_of[row[0]['segment_id']] = owner_id
             vocabularies.prefetch(groups)
-        await asyncio.gather(*(evaluate_owner(rows) for rows in groups.values()))
+        await asyncio.gather(*(evaluate_outside_deleted_time(*group) for group in groups.items()))
 
     async def recheck_pending(entries):
         checked = {}

@@ -21,6 +21,7 @@ from config import deleted_time
 from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_pipeline_privacy import _assert_active_account  # pyright: ignore[reportPrivateUsage]
 from database.deleted_time import reference as deleted_time_reference
+from utils import deleted_time_counts
 from utils.observability.deleted_time import Site, observe
 from utils.observability.reasons import DispatchRefusalReason
 
@@ -72,6 +73,10 @@ def check_dispatch(client, item, job, *, seconds: float = 0.0) -> None:
                 outcome = DispatchRefusalReason.SPAN_UNKNOWN
         if outcome is None:
             outcome = _account_outcome(account, bounds)
+            if deleted_time.mode() is deleted_time.Mode.COUNT:
+                deleted_time_counts.later(
+                    item.owner_id, lambda spans, now: [_judge(bounds, spans, now)], site=Site.SEND, client=client
+                )
     except DispatchBlocked:
         raise
     except Exception as error:
@@ -82,26 +87,22 @@ def check_dispatch(client, item, job, *, seconds: float = 0.0) -> None:
 
 def _account_outcome(document: dict | None, bounds: tuple[int, int] | None) -> DispatchRefusalReason | None:
     """Whether the time this owner deleted keeps the piece waiting. It never ends a piece."""
-    mode = deleted_time.mode()
-    if mode is deleted_time.Mode.OFF or document is None:
+    if document is None:
         return None
     verdict = None
     try:
-        spans = deleted_time.parse_spans(document)
-        start, end = bounds or (None, None)
-        verdict = deleted_time.judge(
-            spans,
-            None if start is None else start / 1e6,
-            None if start is None or end is None else (end - start) / 1e6,
-            trusted=bounds is not None,
-            now=time.time(),
-        )
+        verdict = _judge(bounds, deleted_time.parse_spans(document), time.time())
     except deleted_time.DeletedTimeUnreadable:
         pass
-    observe(Site.SEND, mode, verdict)
-    if mode is deleted_time.Mode.COUNT or verdict is deleted_time.Verdict.KEEP:
+    observe(Site.SEND, deleted_time.Mode.ON, verdict)
+    if verdict is deleted_time.Verdict.KEEP:
         return None
     return DispatchRefusalReason.SPAN_UNKNOWN if verdict is None else DispatchRefusalReason.SPAN_OVERLAP
+
+
+def _judge(bounds: tuple[int, int] | None, spans, now: float) -> deleted_time.Verdict:
+    start, seconds = (None, None) if bounds is None else (bounds[0] / 1e6, (bounds[1] - bounds[0]) / 1e6)
+    return deleted_time.judge(spans, start, seconds, trusted=bounds is not None, now=now)
 
 
 def span_outcome(bounds: tuple[int, int] | None, spans: list) -> DispatchRefusalReason | None:
@@ -197,7 +198,7 @@ def _read(client, uid, cards, claimed) -> tuple[dict, set, dict | None]:
             ref = user.collection(collection).document(cid)
             refs[ref.path] = ref
     fields, rows, marked, deleted = FIELDS, {}, set(), None
-    if deleted_time.mode() is not deleted_time.Mode.OFF:
+    if deleted_time.mode() is deleted_time.Mode.ON:
         ref = deleted_time_reference(client, uid)
         refs[ref.path], fields = ref, FIELDS + DELETED_TIME_FIELDS
     for snap in client.get_all(list(refs.values()), field_paths=fields, retry=None, timeout=READ_SECONDS):

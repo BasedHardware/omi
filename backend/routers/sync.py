@@ -1241,7 +1241,7 @@ async def sync_local_files_v2(
 
     byok_enabled = has_byok_keys()
 
-    # Before anything is stored: sound from a time the owner deleted stays on the phone or ends here.
+    # Before anything is stored: sound from a time the owner deleted stays on the phone.
     deleted_answer = await deleted_time_door.answer(uid, filenames)
     if deleted_answer is not None:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)

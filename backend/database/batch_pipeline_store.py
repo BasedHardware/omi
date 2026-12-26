@@ -933,7 +933,6 @@ RECENT_PENDING_FIELDS = (
     'state',
     'compute_decision',
     'recovery_state',
-    'dispatch_cut',
 )
 
 

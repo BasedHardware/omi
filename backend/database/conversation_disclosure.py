@@ -9,6 +9,7 @@ from typing import Any
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
 from database import conversation_tombstones
+from database.deleted_time import DeletedTimeUnreadable, deleted_intervals
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 # The title of the row a Finish without speech leaves (utils/conversations/v3/silent_finish.py).
@@ -106,9 +107,25 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
         # A pending projection without stable ownership cannot certify a surviving interval.
         if pending and not claims:
             return Disclosure(None, True)
+    if row.get('recording') and isinstance(spans, list):
+        try:
+            spans = [*spans, *_reached(row, deleted_intervals(uid))]
+        except (GoogleAPICallError, RetryError, TimeoutError, DeletedTimeUnreadable):
+            if strict:
+                raise
+            return Disclosure(None, True)
     if spans == [] and not pending:
         return Disclosure(row)
     return project_intervals(row, spans, claims=claims if pending else None)
+
+
+def _reached(row, intervals):
+    """The account's deleted intervals that touch this recording. Without a clock it cannot be told, so all do."""
+    try:
+        start, end = _instant(row.get('started_at') or row.get('recorded_start')), _instant(row.get('finished_at'))
+    except ValueError:
+        return intervals
+    return [span for span in intervals if start < span['end'] and end > span['start']]
 
 
 def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None) -> Disclosure:

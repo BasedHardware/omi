@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import threading
 import time
 from typing import Any
 from unittest.mock import Mock
@@ -51,16 +52,9 @@ def test_the_rule_shared_with_go(case):
 def test_the_door_never_says_more_than_the_measured_length_would(case):
     if case['trusted'] and case['seconds'] <= 0:
         return  # a file always has a length
-    order = [Verdict.KEEP, Verdict.HOLD, Verdict.REFUSE]
+    order = [Verdict.KEEP, Verdict.HOLD]
     at_door = rule.judge_file(spans_of(case['spans']), case['start'], trusted=case['trusted'], now=case['now'])
     assert order.index(at_door) <= order.index(Verdict(case['verdict']))
-
-
-def test_a_file_is_refused_only_far_from_kept_time():
-    now = 1_800_000_000.0
-    span = DeletedSpan(None, now, now, verified=True)
-    judged = {back: rule.judge_file([span], now - back, trusted=True, now=now) for back in (60, 121, DAY - 1, DAY)}
-    assert judged == {60: Verdict.KEEP, 121: Verdict.HOLD, DAY - 1: Verdict.HOLD, DAY: Verdict.REFUSE}
 
 
 @pytest.mark.parametrize(
@@ -74,7 +68,7 @@ def test_only_the_exact_words_turn_it_on(monkeypatch, raw, expected):
 
 
 def row(**change: Any) -> dict:
-    return {'start': None, 'end': NOW, 'set_at': NOW, 'verified': False, **change}
+    return {'start': None, 'end': NOW, 'set_at': NOW, **change}
 
 
 @pytest.mark.parametrize(
@@ -89,12 +83,14 @@ def row(**change: Any) -> dict:
         {'version': 1, 'spans': [row(start=NOW)]},
         {'version': 1, 'spans': [row(start='yesterday')]},
         {'version': 1, 'spans': [row(end=NOW.replace(tzinfo=None))]},
-        {'version': 1, 'spans': [row(verified='yes')]},
+        {'version': 1, 'spans': [{'end': NOW, 'set_at': NOW}]},  # no start is not "everything"
+        {'version': 1, 'spans': [row(end='2026-12-26T09:00:00Z')]},
+        {'version': 1, 'spans': [row(set_at=NOW + timedelta(minutes=6))]},  # set by a clock that is wrong
     ],
 )
 def test_an_unclear_time_is_never_read_as_nothing_deleted(document):
     with pytest.raises(DeletedTimeUnreadable):
-        rule.parse_spans(document)
+        rule.parse_spans(document, now=NOW.timestamp())
 
 
 def test_no_document_means_nothing_was_deleted():
@@ -145,9 +141,8 @@ async def test_an_upload_that_is_part_old_goes_on_to_the_exact_check(account):
 
 
 @pytest.mark.parametrize('doubted', ['clock_run', 'before_2024', 'future', 'no_date'])
-async def test_sound_without_a_sure_date_is_held_even_when_verified(account, monkeypatch, doubted):
-    spans, _, now = account
-    spans[:] = [DeletedSpan(None, now - 10 * DAY, now - 10 * DAY, verified=True)]
+async def test_sound_without_a_sure_date_is_held(account, monkeypatch, doubted):
+    _, _, now = account
     names = {
         'clock_run': name(now - 40 * DAY, 'clke7_'),
         'before_2024': name(86400),
@@ -160,22 +155,6 @@ async def test_sound_without_a_sure_date_is_held_even_when_verified(account, mon
         assert await door.answer(UID, [names[doubted]]) is None
 
 
-async def test_only_verified_time_ends_an_upload(account):
-    spans, _, now = account
-    spans[:] = [DeletedSpan(None, now - 10 * DAY, now - 10 * DAY, verified=True)]
-    answer = await door.answer(UID, [name(now - 40 * DAY)])
-    assert answer.status_code == 200
-    assert body(answer) == {
-        'new_memories': [],
-        'updated_memories': [],
-        'failed_segments': 0,
-        'total_segments': 0,
-        'errors': [],
-    }
-    # One file too near to kept time keeps the whole upload on the phone.
-    assert (await door.answer(UID, [name(now - 40 * DAY), name(now - 10 * DAY - 600)])).status_code == 409
-
-
 async def test_a_deleted_period_leaves_older_and_newer_sound_alone(account):
     spans, _, now = account
     spans[:] = [DeletedSpan(now - 30 * DAY, now - 20 * DAY, now - 10 * DAY)]
@@ -183,14 +162,24 @@ async def test_a_deleted_period_leaves_older_and_newer_sound_alone(account):
     assert [answer and answer.status_code for answer in answers] == [None, 409, None]
 
 
-async def test_counting_changes_no_answer(account, monkeypatch):
-    _, read, now = account
+async def test_counting_never_waits_and_changes_no_answer(account, monkeypatch):
+    spans, read, now = account
     monkeypatch.setenv('DELETED_TIME_MODE', 'count')
+    release, done = threading.Event(), threading.Event()
+
+    def slow(uid, firestore_client=None):
+        release.wait(10)
+        return tuple(spans)
+
+    monkeypatch.setattr(deleted_time_counts, 'read_spans', slow)
     before = counted(Site.UPLOAD, 'count', 'hold')
-    assert await door.answer(UID, [name(now - 40 * DAY)]) is None
-    assert counted(Site.UPLOAD, 'count', 'hold') == before + 1
-    read.side_effect = RuntimeError(UID)
-    assert await door.answer(UID, [name(now - 40 * DAY)]) is None
+    for _ in range(3):
+        assert await door.answer(UID, [name(now - 40 * DAY)]) is None
+    assert counted(Site.UPLOAD, 'count', 'hold') == before
+    release.set()
+    deleted_time_counts.deleted_time_count_executor.submit(done.set)
+    assert done.wait(10) and counted(Site.UPLOAD, 'count', 'hold') == before + 3
+    read.assert_not_called()  # the door itself reads nothing
 
 
 async def test_off_reads_nothing(account, monkeypatch):
@@ -213,6 +202,7 @@ def test_the_text_counter_never_raises(monkeypatch, caplog):
     monkeypatch.setenv('DELETED_TIME_MODE', 'on')
     spans = (DeletedSpan(None, NOW.timestamp(), NOW.timestamp()),)
     monkeypatch.setattr(deleted_time_counts, 'read_spans', lambda uid, firestore_client=None: spans)
+    monkeypatch.setattr(deleted_time_counts, 'deleted_time_count_executor', Mock(submit=lambda fn, *args: fn(*args)))
     before = counted(Site.TEXT, 'on', 'hold')
     old = NOW - timedelta(days=2)
     deleted_time_counts.count(UID, old, old + timedelta(minutes=5), site=Site.TEXT)
@@ -255,7 +245,7 @@ def operator(monkeypatch, capsys) -> Operator:
     return Operator(monkeypatch, capsys)
 
 
-def test_set_is_a_dry_run_until_apply_and_starts_unverified(operator):
+def test_set_is_a_dry_run_until_apply(operator):
     assert operator.run('set', *EVERYTHING)['dry_run'] is True and operator.spans == []
     operator.run('set', *EVERYTHING, '--apply')
     assert operator.spans == [
@@ -263,7 +253,6 @@ def test_set_is_a_dry_run_until_apply_and_starts_unverified(operator):
             'start': None,
             'end': datetime(2026, 12, 25, 10, tzinfo=timezone.utc),
             'set_at': NOW,
-            'verified': False,
             'case': '1234',
             'set_by': 'support',
         }
@@ -308,16 +297,6 @@ def test_lift_needs_the_state_somebody_looked_at(operator):
     assert operator.run('lift', *LOOKED, '1')['changed'] is True and len(operator.spans) == 1
     operator.run('lift', *LOOKED, '1', '--apply')
     assert operator.spans == [] and stored.read_spans(UID, firestore_client=operator.store) == ()
-
-
-def test_verify_needs_a_second_person_and_the_clock(operator):
-    operator.run('set', *EVERYTHING, '--apply')
-    with pytest.raises(command.DeletedTimeCommandError, match='second person'):
-        operator.run('verify', *LOOKED, '1', '--clock-was-right', '--apply')
-    with pytest.raises(SystemExit):
-        operator.run('verify', *LOOKED, '1', '--apply', actor='lead')
-    operator.run('verify', *LOOKED, '1', '--clock-was-right', '--apply', actor='lead')
-    assert (operator.spans[0]['verified'], operator.spans[0]['verified_by']) == (True, 'lead')
 
 
 def test_an_unknown_account_and_one_being_deleted_are_refused(operator):

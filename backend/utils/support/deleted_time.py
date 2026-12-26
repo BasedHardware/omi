@@ -39,7 +39,7 @@ def _time(value: str) -> datetime:
 
 
 def _shown(document: dict[str, Any]) -> dict[str, Any]:
-    fields = ('start', 'end', 'set_at', 'case', 'verified')
+    fields = ('start', 'end', 'set_at', 'case')
     spans = [{'index': at, **{key: row.get(key) for key in fields}} for at, row in enumerate(document['spans'])]
     return {'revision': document.get('revision'), 'spans': spans}
 
@@ -82,11 +82,6 @@ def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) ->
     return _change(ctx, record, deleted_time.set_span, uid=args.uid, **given, **who)
 
 
-def verify(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
-    looked = {'index': args.index, 'revision': args.revision, 'verified_by': ctx.actor.strip()}
-    return _change(ctx, record, deleted_time.verify_span, uid=args.uid, **looked)
-
-
 def lift(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     looked = {'index': args.index, 'revision': args.revision}
     return _change(ctx, record, deleted_time.lift_span, uid=args.uid, **looked)
@@ -108,15 +103,8 @@ def register(groups: Any) -> None:
     set_parser.add_argument('--before', dest='end', type=_time, required=True, help='when the deleted time ends')
     set_parser.set_defaults(handler=place)
 
-    for name, handler, text in (
-        ('lift', lift, 'take one back: sound of that time is accepted again'),
-        ('verify', verify, 'a second person: uploads of that time end for good instead of being held'),
-    ):
-        parser = actions.add_parser(name, help=text)
-        parser.add_argument('uid')
-        parser.add_argument('--index', type=int, required=True, help='as show prints it')
-        parser.add_argument('--revision', type=int, required=True, help='as show prints it')
-        parser.set_defaults(handler=handler)
-        if name == 'verify':
-            confirmed = 'confirms that the recorder had the right time throughout'
-            parser.add_argument('--clock-was-right', action='store_true', required=True, help=confirmed)
+    lift_parser = actions.add_parser('lift', help='take one back: sound of that time is accepted again')
+    lift_parser.add_argument('uid')
+    lift_parser.add_argument('--index', type=int, required=True, help='as show prints it')
+    lift_parser.add_argument('--revision', type=int, required=True, help='as show prints it')
+    lift_parser.set_defaults(handler=lift)

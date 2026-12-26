@@ -57,10 +57,13 @@ func TestBusyOrdinaryUploadForwardsBeforeDeadline(t *testing.T) {
 // Python's upload door decides for an owner who deleted a period or everything, before Go reads or stages.
 func TestDeletedTimeForwardsTheUpload(t *testing.T) {
 	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
-	asked := 0
-	p := Ports{DeletedTime: func(context.Context, apix.Call) bool { asked++; return true }}
-	if out := p.submitUpload(t.Context(), c, Batch{}, nil, nil, false, false); !out.ForwardUpload || asked != 1 {
-		t.Fatalf("forward=%v asked=%d", out.ForwardUpload, asked)
+	for _, ordinary := range []bool{true, false} {
+		asked := 0
+		p := Ports{OrdinaryOnly: ordinary, DeletedTime: func(context.Context, apix.Call) bool { asked++; return true }}
+		out, err := p.processUpload(t.Context(), c, apix.Input{}, nil, make(chan struct{}, 1))
+		if err != nil || !out.ForwardUpload || asked != 1 {
+			t.Fatalf("ordinary=%v forward=%v asked=%d err=%v", ordinary, out.ForwardUpload, asked, err)
+		}
 	}
 }
 

@@ -10,12 +10,13 @@ from typing import Any
 
 from google.cloud.firestore_v1 import transactional
 
-from config.deleted_time import COLLECTION, DOCUMENT, DeletedSpan, DeletedTimeUnreadable, parse_spans
+from config.deleted_time import COLLECTION, DOCUMENT, DeletedSpan, DeletedTimeUnreadable, Mode, mode, parse_spans
 from database._client import get_firestore_client, run_transactional
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 
 READ_SECONDS = 3
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MAX_SPANS = 50
 
 
@@ -27,11 +28,24 @@ def reference(client: Any, uid: str) -> Any:
     return client.collection('users').document(uid).collection(COLLECTION).document(DOCUMENT)
 
 
-def read_spans(uid: str, *, firestore_client: Any = None) -> tuple[DeletedSpan, ...]:
+def read_spans(uid: str, *, firestore_client: Any = None, transaction: Any = None) -> tuple[DeletedSpan, ...]:
     """The deleted spans. Raises when they cannot be read: a failed read is not "nothing was deleted"."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    snapshot = reference(client, uid).get(retry=None, timeout=READ_SECONDS)
+    snapshot = reference(client, uid).get(transaction=transaction, retry=None, timeout=READ_SECONDS)
     return parse_spans(snapshot.to_dict() if snapshot.exists else None)
+
+
+def deleted_intervals(uid: str, *, firestore_client: Any = None, transaction: Any = None) -> list[dict[str, datetime]]:
+    """What a reader of recordings must leave out, in the shape of ``deleted_spans``. Reads nothing unless on."""
+    if mode() is not Mode.ON:
+        return []
+    return [
+        {
+            'start': _EPOCH if span.start is None else datetime.fromtimestamp(span.start, timezone.utc),
+            'end': datetime.fromtimestamp(span.end, timezone.utc),
+        }
+        for span in read_spans(uid, firestore_client=firestore_client, transaction=transaction)
+    ]
 
 
 def set_span(
@@ -46,7 +60,7 @@ def set_span(
     apply: bool,
     client: Any = None,
 ) -> dict[str, Any]:
-    """Add one span. A new span never refuses; ``verify_span`` is a separate, later step."""
+    """Add one span."""
     now = now or datetime.now(timezone.utc)
     if end.tzinfo is None or (start is not None and start.tzinfo is None):
         raise DeletedTimeRefused('times need a time zone')
@@ -56,7 +70,7 @@ def set_span(
         raise DeletedTimeRefused('the deleted time may not reach into the future')
     if start is not None and start >= end:
         raise DeletedTimeRefused('the start must be before the end')
-    row = {'start': start, 'end': end, 'set_at': now, 'verified': False, 'case': case, 'set_by': set_by}
+    row = {'start': start, 'end': end, 'set_at': now, 'case': case, 'set_by': set_by}
 
     def change(rows: list[dict]) -> list[dict]:
         if any(old['start'] == start and old['end'] == end for old in rows):
@@ -66,24 +80,6 @@ def set_span(
         return [*rows, row]
 
     return _change(uid, change, now, apply, client)
-
-
-def verify_span(
-    uid: str, index: int, *, revision: int, verified_by: str, now: datetime | None = None, apply: bool, client: Any
-) -> dict[str, Any]:
-    """Let one span refuse, after somebody checked that the recorder's clock was right."""
-    now = now or datetime.now(timezone.utc)
-
-    def change(rows: list[dict]) -> list[dict]:
-        old = _pick(rows, index)
-        if old.get('set_by') == verified_by:
-            raise DeletedTimeRefused('a second person has to verify it')
-        return [
-            {**row, 'verified': True, 'verified_by': verified_by, 'verified_at': now} if at == index else row
-            for at, row in enumerate(rows)
-        ]
-
-    return _change(uid, change, now, apply, client, revision=revision)
 
 
 def lift_span(
@@ -156,10 +152,10 @@ def _change(
 __all__ = [
     'DeletedTimeRefused',
     'DeletedTimeUnreadable',
+    'deleted_intervals',
     'lift_span',
     'read_document',
     'read_spans',
     'reference',
     'set_span',
-    'verify_span',
 ]

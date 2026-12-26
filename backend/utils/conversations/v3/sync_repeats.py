@@ -37,6 +37,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 import regex
 
+from config.deleted_time import cut_spans
 from config.refactor_modes import default_on
 from utils.conversations.v3 import sync_offset
 
@@ -437,7 +438,7 @@ def _deleted_covering(recordings: Mapping[str, Any], paired: Mapping[str, Any]) 
     for rid, rec in recordings.items():
         if rid in paired or not isinstance(rec, Mapping):
             continue
-        raw_spans = rec.get('deleted_spans') or ()
+        raw_spans = cut_spans(rec)
         if not raw_spans:
             continue
         rec_origin = _utc(rec.get('started_at')) or _utc(rec.get('recorded_start'))

@@ -127,9 +127,6 @@ func (b Batch) OrdinaryWAL() bool {
 }
 
 func (p Ports) submitUpload(ctx context.Context, c apix.Call, b Batch, files []clip, intake UploadIntake, repair, trusted bool) output {
-	if p.DeletedTime != nil && p.DeletedTime(ctx, c) {
-		return output{ForwardUpload: true}
-	}
 	ordinary := b.OrdinaryWAL()
 	shape := b
 	shape.Session = ""
@@ -227,6 +224,9 @@ func (p Ports) ordinaryUpload(ctx context.Context, c apix.Call, in apix.Input, i
 }
 
 func (p Ports) processUpload(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake, processing chan struct{}) (output, error) {
+	if p.DeletedTime != nil && p.DeletedTime(ctx, c) {
+		return output{ForwardUpload: true}, nil
+	}
 	if p.OrdinaryOnly {
 		// Leave the request budget for Python if another upload owns the decode slot.
 		select {

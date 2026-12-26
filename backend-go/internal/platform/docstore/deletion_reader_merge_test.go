@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"path"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,12 +25,14 @@ type mergeChains struct {
 	fail  string
 	// deletedAt is the end of the time the owner deleted, if any. reads counts how often it was asked for.
 	deletedAt time.Time
-	reads     int
+	reads     atomic.Int64
+	// slow, when set, holds a read of the deleted time until it is closed.
+	slow chan struct{}
 }
 
 func (s *mergeChains) deletionTime(name string) *firestorepb.Document {
 	when := &firestorepb.Value{ValueType: &firestorepb.Value_TimestampValue{TimestampValue: timestamppb.New(s.deletedAt)}}
-	span := &firestorepb.Value{ValueType: &firestorepb.Value_MapValue{MapValue: &firestorepb.MapValue{Fields: map[string]*firestorepb.Value{"end": when, "set_at": when}}}}
+	span := &firestorepb.Value{ValueType: &firestorepb.Value_MapValue{MapValue: &firestorepb.MapValue{Fields: map[string]*firestorepb.Value{"start": {ValueType: &firestorepb.Value_NullValue{}}, "end": when, "set_at": when}}}}
 	return &firestorepb.Document{Name: name, Fields: map[string]*firestorepb.Value{
 		"version": {ValueType: &firestorepb.Value_IntegerValue{IntegerValue: 1}},
 		"spans":   {ValueType: &firestorepb.Value_ArrayValue{ArrayValue: &firestorepb.ArrayValue{Values: []*firestorepb.Value{span}}}},
@@ -49,7 +52,10 @@ func (s *mergeChains) BatchGetDocuments(req *firestorepb.BatchGetDocumentsReques
 			}}}
 		}
 		if kind == "deletion_times" {
-			s.reads++
+			s.reads.Add(1)
+			if s.slow != nil {
+				<-s.slow
+			}
 			if !s.deletedAt.IsZero() {
 				reply.Result = &firestorepb.BatchGetDocumentsResponse_Found{Found: s.deletionTime(name)}
 			}
@@ -95,24 +101,20 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 		start := float64(deletedAt.Add(-age).Unix())
 		return []docstore.DeletionBinding{{IDs: []string{"from"}, Start: start, End: start + 30, Send: true}}
 	}
-	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || chains.reads != 0 || reader.TimeSet(t.Context(), owner) {
-		t.Fatalf("off: %v %v, %d reads", gone, err, chains.reads)
+	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || reader.TimeSet(t.Context(), owner) || chains.reads.Load() != 0 {
+		t.Fatalf("off: %v %v, %d reads", gone, err, chains.reads.Load())
 	}
-	reader.Time, reader.Clock = docstore.DeletedTimeCount, clock.System{}
-	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err != nil || chains.reads != 1 {
-		t.Fatalf("count: %v %v, %d reads", gone, err, chains.reads)
-	}
-	reader.Time = docstore.DeletedTimeOn
+	reader.Time, reader.Clock = docstore.DeletedTimeOn, clock.System{}
 	if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || !errors.Is(err, docstore.ErrSpanOverlap) {
 		t.Fatalf("old chunk: %v %v", gone, err)
 	}
 	if gone, err := reader.Deleted(t.Context(), owner, chunk(-time.Minute)); gone || err != nil {
 		t.Fatalf("new chunk: %v %v", gone, err)
 	}
-	receipt, before := chunk(time.Hour), chains.reads
+	receipt, before := chunk(time.Hour), chains.reads.Load()
 	receipt[0].Send = false
-	if gone, err := reader.Deleted(t.Context(), owner, receipt); gone || err != nil || chains.reads != before {
-		t.Fatalf("upload receipt: %v %v, %d reads", gone, err, chains.reads-before)
+	if gone, err := reader.Deleted(t.Context(), owner, receipt); gone || err != nil || chains.reads.Load() != before {
+		t.Fatalf("upload receipt: %v %v, %d reads", gone, err, chains.reads.Load()-before)
 	}
 	if !reader.TimeSet(t.Context(), owner) {
 		t.Fatal("the upload door was not told")
@@ -124,6 +126,31 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 	chains.fail = "current"
 	if !reader.TimeSet(t.Context(), owner) {
 		t.Fatal("a failed read must leave the upload to Python")
+	}
+}
+
+// Counting never holds a send up: with its read stuck, every send has its answer, and only one count is open.
+func TestDeletedTimeCountsApartFromTheSend(t *testing.T) {
+	deletedAt := time.Now().Add(-time.Hour)
+	chains := &mergeChains{cards: map[string]string{"card": ""}, deletedAt: deletedAt, slow: make(chan struct{})}
+	reader := openDeletionReader(t, chains)
+	verdicts := make(chan docstore.DeletedTimeVerdict, 4)
+	reader.Time, reader.Clock = docstore.DeletedTimeCount, clock.System{}
+	reader.Judged = func(_ docstore.DeletedTimeMode, verdict docstore.DeletedTimeVerdict) { verdicts <- verdict }
+	owner := &alive{tenant: "owner"}
+	start := float64(deletedAt.Add(-time.Hour).Unix())
+	for range 3 {
+		gone, err := reader.Deleted(t.Context(), owner, []docstore.DeletionBinding{{IDs: []string{"card"}, Start: start, End: start + 30, Send: true}})
+		if gone || err != nil {
+			t.Fatalf("count: %v %v", gone, err)
+		}
+	}
+	if reader.TimeSet(t.Context(), owner) {
+		t.Fatal("counting sent an upload to Python")
+	}
+	close(chains.slow)
+	if verdict := <-verdicts; verdict != docstore.DeletedTimeHold || chains.reads.Load() != 1 || len(verdicts) != 0 {
+		t.Fatalf("counted %s, %d reads, %d more", verdict, chains.reads.Load(), len(verdicts))
 	}
 }
 

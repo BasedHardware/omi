@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+from config.deleted_time import cut_spans
+
 
 def reached(starts, recordings, existing, planned, neighbours=None):
     """Every loaded document ``starts`` reach through claims and time neighbours (recording -> row) and sources (row -> recording)."""
@@ -38,7 +40,7 @@ def indirect_head(page, commit, oversized):
             row.get('status') != 'completed'
             or row.get('deleted')
             or row.get('discarded')
-            or row.get('deleted_spans')
+            or cut_spans(row)
             or row.get('sync_merged_into')
             or row.get('_v3_unreadable')
             or row.get('v3_unlocked')

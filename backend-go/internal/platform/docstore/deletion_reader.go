@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"sync/atomic"
 
 	firestoreapi "cloud.google.com/go/firestore/apiv1"
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
@@ -17,11 +18,12 @@ import (
 type DeletionReader struct {
 	client   *firestoreapi.Client
 	database string
-	// Time is off unless the binary turns it on. A send check then also needs Clock.
+	// Time is off unless the binary turns it on, and then needs Clock.
 	// Judged reports each verdict and may be nil.
-	Time   DeletedTimeMode
-	Clock  clock.Clock
-	Judged func(DeletedTimeMode, DeletedTimeVerdict)
+	Time     DeletedTimeMode
+	Clock    clock.Clock
+	Judged   func(DeletedTimeMode, DeletedTimeVerdict)
+	counting atomic.Bool
 }
 
 // OpenDeletionReader connects to the same named database as the session writer.
@@ -53,14 +55,24 @@ func (r *DeletionReader) Close() error { return r.client.Close() }
 func (r *DeletionReader) Deleted(ctx context.Context, live Live, groups []DeletionBinding) (bool, error) {
 	docs := map[string]*pb.Document{}
 	gone, err := r.deleted(ctx, live, groups, docs)
-	if gone || err != nil || !r.sendsTime(groups) {
+	if gone || err != nil {
 		return gone, err
+	}
+	if r.Time == DeletedTimeCount && sends(groups) {
+		r.countTime(ctx, live.Tenant(), groups)
+	}
+	if !r.holdsTime(groups) {
+		return false, nil
 	}
 	path, err := r.timePath(live.Tenant())
 	if err != nil {
 		return false, err
 	}
-	return false, r.outsideDeletedTime(docs[path], groups)
+	doc, answered := docs[path]
+	if !answered {
+		return false, io.ErrUnexpectedEOF
+	}
+	return false, r.outsideDeletedTime(doc, groups)
 }
 
 func (r *DeletionReader) deleted(ctx context.Context, live Live, groups []DeletionBinding, docs map[string]*pb.Document) (bool, error) {
@@ -158,7 +170,7 @@ func (r *DeletionReader) sendBlocked(ctx context.Context, uid string, b *Deletio
 func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []DeletionBinding, docs map[string]*pb.Document) ([][]string, error) {
 	paths := make([][]string, len(groups))
 	missing := map[string]bool{}
-	if r.sendsTime(groups) && len(docs) == 0 {
+	if r.holdsTime(groups) && len(docs) == 0 {
 		path, err := r.timePath(uid)
 		if err != nil {
 			return nil, err
@@ -186,7 +198,7 @@ func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []
 
 func (r *DeletionReader) read(ctx context.Context, paths []string, docs map[string]*pb.Document) error {
 	fields := []string{"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims"}
-	if r.readsTime() {
+	if r.Time == DeletedTimeCount || r.Time == DeletedTimeOn {
 		fields = append(fields, "version", "spans")
 	}
 	stream, err := r.client.BatchGetDocuments(ctx, &pb.BatchGetDocumentsRequest{

@@ -141,7 +141,7 @@ async def create_conversation_via_integration(
     )  # 5 minutes
     create_conversation.started_at = started_at
     create_conversation.finished_at = finished_at
-    await run_blocking(db_executor, deleted_time_counts.count, uid, started_at, finished_at, site=Site.TEXT)
+    deleted_time_counts.count(uid, started_at, finished_at, site=Site.TEXT)
 
     # Geo: enrich raw coordinates with a Google Places lookup. Previously the enriched result was
     # computed and then unconditionally overwritten with the original value, discarding it on every call.

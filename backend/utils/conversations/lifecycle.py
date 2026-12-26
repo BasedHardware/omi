@@ -1536,6 +1536,7 @@ def commit_v3_projection(
     key='builder',
     bounded_pending_limit=None,
     unlocked_page=None,
+    account_deleted=None,
 ):
     """The lifecycle owner delegates the atomic derived-row/claim transaction."""
     from database import conversations_v3
@@ -1555,4 +1556,5 @@ def commit_v3_projection(
         **({'settle': settle} if settle else {}),
         **({'bounded_pending_limit': bounded_pending_limit} if bounded_pending_limit is not None else {}),
         **({'unlocked_page': unlocked_page} if unlocked_page is not None else {}),
+        **({'account_deleted': account_deleted} if account_deleted is not None else {}),
     )

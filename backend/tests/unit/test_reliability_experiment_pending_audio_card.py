@@ -82,7 +82,6 @@ def test_the_newest_stretch_that_qualifies_is_the_card():
         [unit(600, 90.0, state='committed')],
         [unit(600, 90.0, compute_decision={'outcome': 'held', 'reason': 'exhausted'})],
         [unit(600, 90.0, recovery_state='held')],
-        [unit(600, 90.0, state='provider_pending', dispatch_cut=True)],  # waits on time its owner deleted
         [{'duration_seconds': 90.0, 'state': 'ready'}],  # malformed: no capture time
     ],
 )

@@ -31,6 +31,7 @@ from config.refactor_modes import default_on
 from utils.other.audio_frame_table import admission_frames
 from utils.other.raw_audio import WAL_FORMAT
 from utils.other.gcs_read_reuse import ReadMemo, admission_reuse_enabled, avoided
+from config import deleted_time
 from config.policy import BatchUnitPolicy, resolve_batch_policy
 from config.audio_archive import derived_audio_bucket
 from config.record_wal_duplicate import SOURCE_FIELD
@@ -72,6 +73,9 @@ from config.record_drain import (
     TAIL_REFUSAL_REUSE_MIN_REFUSALS,
 )
 from database.batch_pipeline_policy import load_job_policy
+from database.deleted_time import read_spans
+from utils import deleted_time_counts
+from utils.observability.deleted_time import Site, observe
 from database.batch_ramp import ramp_admission_policy
 from config.batch_pipeline import (
     Priority,
@@ -696,6 +700,25 @@ def _admitted_these_units(admitted, job_id) -> bool:
     return isinstance(admitted, dict) and admitted.get('outcome') == 'batch' and admitted.get('job_id') == job_id
 
 
+def finish_outside_deleted_time(uid, units, *, transaction=None) -> bool:
+    """Whether a Finish may transcribe and store these units at once. Else the queue decides unit by unit."""
+    mode = deleted_time.mode()
+    if mode is deleted_time.Mode.OFF:
+        return True
+
+    def judge(spans, now):
+        return [deleted_time.judge(spans, start, seconds, trusted=True, now=now) for start, seconds, _ in units]
+
+    if mode is deleted_time.Mode.COUNT:
+        if transaction is None:
+            deleted_time_counts.later(uid, judge, site=Site.SEND)
+        return True
+    verdicts = judge(read_spans(uid, transaction=transaction), time.time())
+    for verdict in verdicts:
+        observe(Site.SEND, mode, verdict)
+    return all(verdict is deleted_time.Verdict.KEEP for verdict in verdicts)
+
+
 async def _manual_finish_admitted(
     store, uid, conversation_id, current, units, client, key, privacy_generation=None
 ) -> None:
@@ -773,14 +796,14 @@ async def _manual_finish_admitted(
             # current sync authorization and an unchanged privacy generation. It raises when either
             # no longer holds, and the pass treats any failure as a refusal.
             store.run(lambda tx: tx.check_privacy(uid, (conversation_id,), privacy_generation))
-            return True
+            return finish_outside_deleted_time(uid, copied)
 
         def fence(transaction):
             # The same fence, read inside the transcript write's own transaction: an opt-out or a
             # generation change during the last provider request still refuses publication.
             # Read-only: no privacy-cache token is minted from inside a customer-data write.
             from database._client import get_firestore_client
-            from database.batch_pipeline_privacy import assert_batch_write_allowed
+            from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 
             assert_batch_write_allowed(
                 get_firestore_client(),
@@ -790,6 +813,8 @@ async def _manual_finish_admitted(
                 expected_generation=privacy_generation,
                 allow_token_mint=False,
             )
+            if not finish_outside_deleted_time(uid, copied, transaction=transaction):
+                raise BatchPrivacyBlocked('deleted_time')
 
         def cut():
             # Sets the cut and wakes the builder again; the transcript write's own wake may have

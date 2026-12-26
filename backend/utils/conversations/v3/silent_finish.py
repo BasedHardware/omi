@@ -2,6 +2,7 @@
 
 from uuid import NAMESPACE_URL, uuid5
 
+from config.deleted_time import cut_spans
 from database.conversation_disclosure import NO_SPEECH_TITLE
 from database.go_conversation_purge import stored_cloud_sync
 from utils.conversations.v3 import policy
@@ -24,7 +25,7 @@ def rows_for_sources(uid, recordings, existing, planned):
                 and not source.get('v3_manual_finish_empty')
                 and not policy.native_manual_binding(source)
             )
-            or source.get('deleted_spans')
+            or cut_spans(source)
             or source.get('is_locked')
             or not source.get('finished_at')
         ):

@@ -39,7 +39,7 @@ func deletedTimeDoc(version int64, spans ...deletedTimeSpan) *pb.Document {
 	}}
 }
 
-// The same cases run against Python (backend/tests/unit/test_deleted_time.py). A refusal there waits here.
+// The same cases run against Python (backend/tests/unit/test_deleted_time.py).
 func TestDeletedTimeCases(t *testing.T) {
 	raw, err := os.ReadFile("../../../../backend/tests/fixtures/deleted_time_cases.json")
 	if err != nil {
@@ -59,7 +59,7 @@ func TestDeletedTimeCases(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
-			spans, err := parseDeletedTime(deletedTimeDoc(1, c.Spans...))
+			spans, err := parseDeletedTime(deletedTimeDoc(1, c.Spans...), captureInstant(c.Now))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,6 +85,15 @@ func TestOutsideDeletedTime(t *testing.T) {
 	old := DeletionBinding{Start: now - 7200, End: now - 7140}
 	fresh := DeletionBinding{Start: now - 30, End: now - 10}
 	future := deletedTimeDoc(1, deletedTimeSpan{End: now, SetAt: now - 60})
+	damaged := func(change func(map[string]*pb.Value)) *pb.Document {
+		doc := deletedTimeDoc(1, deletedTimeSpan{End: now - 60, SetAt: now - 60})
+		change(doc.Fields["spans"].GetArrayValue().Values[0].GetMapValue().Fields)
+		return doc
+	}
+	noStart := damaged(func(span map[string]*pb.Value) { delete(span, "start") })
+	words := damaged(func(span map[string]*pb.Value) {
+		span["end"] = &pb.Value{ValueType: &pb.Value_StringValue{StringValue: "2026-12-26T11:59:00Z"}}
+	})
 	for name, test := range map[string]struct {
 		mode   DeletedTimeMode
 		doc    *pb.Document
@@ -92,15 +101,16 @@ func TestOutsideDeletedTime(t *testing.T) {
 		err    error
 		judged DeletedTimeVerdict
 	}{
-		"no document":        {DeletedTimeOn, nil, []DeletionBinding{old}, nil, ""},
-		"taken back":         {DeletedTimeOn, deletedTimeDoc(1), []DeletionBinding{old}, nil, ""},
-		"old sound waits":    {DeletedTimeOn, everything, []DeletionBinding{old}, ErrSpanOverlap, DeletedTimeHold},
-		"new sound goes":     {DeletedTimeOn, everything, []DeletionBinding{fresh}, nil, DeletedTimeKeep},
-		"one old chunk":      {DeletedTimeOn, everything, []DeletionBinding{fresh, old}, ErrSpanOverlap, DeletedTimeHold},
-		"counting stops not": {DeletedTimeCount, everything, []DeletionBinding{old}, nil, DeletedTimeHold},
-		"unknown shape":      {DeletedTimeOn, deletedTimeDoc(2), []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
-		"unknown, counting":  {DeletedTimeCount, deletedTimeDoc(2), []DeletionBinding{fresh}, nil, DeletedTimeUnreadable},
-		"after it was set":   {DeletedTimeOn, future, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"no document":       {DeletedTimeOn, nil, []DeletionBinding{old}, nil, ""},
+		"taken back":        {DeletedTimeOn, deletedTimeDoc(1), []DeletionBinding{old}, nil, ""},
+		"old sound waits":   {DeletedTimeOn, everything, []DeletionBinding{old}, ErrSpanOverlap, DeletedTimeHold},
+		"new sound goes":    {DeletedTimeOn, everything, []DeletionBinding{fresh}, nil, DeletedTimeKeep},
+		"one old chunk":     {DeletedTimeOn, everything, []DeletionBinding{fresh, old}, ErrSpanOverlap, DeletedTimeHold},
+		"unknown shape":     {DeletedTimeOn, deletedTimeDoc(2), []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"after it was set":  {DeletedTimeOn, future, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"set in the future": {DeletedTimeOn, deletedTimeDoc(1, deletedTimeSpan{End: now, SetAt: now + 301}), []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"no start stored":   {DeletedTimeOn, noStart, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
+		"a date in words":   {DeletedTimeOn, words, []DeletionBinding{fresh}, ErrSpanUnknown, DeletedTimeUnreadable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var judged DeletedTimeVerdict
@@ -129,7 +139,7 @@ func TestDeletedTimeMode(t *testing.T) {
 	if got, err := ParseDeletedTimeMode("true"); got != DeletedTimeOff || err == nil {
 		t.Errorf("unknown setting: %s, %v", got, err)
 	}
-	if (&DeletionReader{}).readsTime() {
+	if (&DeletionReader{}).holdsTime([]DeletionBinding{{Send: true}}) {
 		t.Error("an unset reader reads the time")
 	}
 }

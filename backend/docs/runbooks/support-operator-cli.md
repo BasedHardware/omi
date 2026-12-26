@@ -127,15 +127,14 @@ for a request to delete the whole account.
 
 | Command | Effect |
 | --- | --- |
-| `deleted-time show <uid>` | Lists the deleted times with their `index`, and the `revision` that the next two commands need |
+| `deleted-time show <uid>` | Lists the deleted times with their `index`, and the `revision` that `lift` needs |
 | `deleted-time set <uid> --everything --before <time> --apply` | Everything recorded before that time |
 | `deleted-time set <uid> --from <time> --before <time> --apply` | Only that period. Times need a zone and may not be in the future |
-| `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on the phone within a day |
-| `deleted-time verify <uid> --index N --revision R --clock-was-right --apply` | Lets uploads of that time end for good instead of being held. A second person has to run it |
+| `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on most phones within a day. Some app versions wait until their owner tries again |
 
 Look twice: run `show`, compare the times with the owner's own words, then run the change with the `revision` you saw.
-It is refused if anything changed in between. Leave a time unverified unless somebody checked that the owner's recorder
-had the right time throughout: after a refusal some released apps erase their copy, and that cannot be undone.
+It is refused if anything changed in between. Check the account id against the ticket: a wrong one holds a stranger's
+sound until somebody lifts it.
 
 The command erases nothing that is stored. `DELETED_TIME_MODE` decides whether it has any effect: `off`, `count` or `on`
 (`docs/listen_pusher_pipeline/sync-and-recovery.md`).
