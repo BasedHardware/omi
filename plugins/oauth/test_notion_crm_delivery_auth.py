@@ -67,14 +67,13 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
         redis_patch.start()
         self.addCleanup(redis_patch.stop)
 
-        self.api_key = patch.object(conversation_created, 'get_notion_crm_api_key', return_value='notion-key')
-        self.database_id = patch.object(conversation_created, 'get_notion_database_id', return_value='database-id')
+        self.connection = patch.object(
+            conversation_created, 'get_notion_crm_connection', return_value=('notion-key', 'database-id', '')
+        )
         self.row = patch.object(conversation_created, 'create_notion_row', return_value=conversation_created.SAVED)
-        self.api_key_mock = self.api_key.start()
-        self.database_id_mock = self.database_id.start()
+        self.connection_mock = self.connection.start()
         self.row_mock = self.row.start()
-        self.addCleanup(self.api_key.stop)
-        self.addCleanup(self.database_id.stop)
+        self.addCleanup(self.connection.stop)
         self.addCleanup(self.row.stop)
 
         app = FastAPI()
@@ -107,8 +106,7 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
         with patch.dict(os.environ, OMI_NOTION_CRM_AUTH_MODE='enforce'):
             response = self.post(uid=self.uid)
         self.assertEqual(response.status_code, 401)
-        self.api_key_mock.assert_not_called()
-        self.database_id_mock.assert_not_called()
+        self.connection_mock.assert_not_called()
         self.row_mock.assert_not_called()
 
     def test_signed_delivery_uses_verified_subject_and_consumes_nonce(self):
@@ -120,8 +118,7 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
 
             response = self.post(uid=self.uid, headers=headers)
             self.assertEqual(response.status_code, 200)
-        self.api_key_mock.assert_called_once_with(self.uid)
-        self.database_id_mock.assert_called_once_with(self.uid)
+        self.connection_mock.assert_called_once_with(self.uid)
         self.row_mock.assert_called_once()
         self.assertEqual(self.row_mock.call_args.args[0], 'notion-key')
         self.assertEqual(self.row_mock.call_args.args[1], 'database-id')
@@ -161,7 +158,7 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
         with self.assertLogs('oauth.notion_crm_auth', level='WARNING') as logs:
             response = self.post(uid=self.uid)
         self.assertEqual(response.status_code, 200)
-        self.api_key_mock.assert_called_once_with(self.uid)
+        self.connection_mock.assert_called_once_with(self.uid)
         self.row_mock.assert_called_once()
         self.assertEqual(
             [record.getMessage() for record in logs.records],
@@ -171,7 +168,7 @@ class NotionCrmDeliveryAuthTests(unittest.TestCase):
     def test_transition_never_accepts_malformed_or_mismatched_credentials(self):
         valid = self.signed_headers()
         wrong_subject = self.signed_headers(uid=self.other)
-        with patch.object(conversation_created, 'get_notion_crm_api_key') as lookup:
+        with patch.object(conversation_created, 'get_notion_crm_connection') as lookup:
             for label, uid, headers in (
                 ('malformed', self.uid, {DELIVERY_HEADER: 'not-a-token'}),
                 ('wrong subject', self.uid, wrong_subject),

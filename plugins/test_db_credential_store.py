@@ -190,6 +190,7 @@ class FakeRedis:
 class FakePipeline:
     def __init__(self, fake):
         self.fake = fake
+        self.deletes = ()
 
     def __enter__(self):
         return self
@@ -209,8 +210,13 @@ class FakePipeline:
     def mset(self, mapping):
         self.pending = mapping
 
+    def delete(self, *keys):
+        self.deletes = keys
+
     def execute(self):
         self.fake.mset(self.pending)
+        if self.deletes:
+            self.fake.delete(*self.deletes)
 
 
 class FakeSnapshot:
@@ -354,7 +360,8 @@ class RedisModeTests(StoreTestCase):
 
     def test_kill_switch_is_the_legacy_redis_path(self):
         self.seed_redis()
-        self.assertEqual(db.get_notion_crm_api_key(UID), 'notion-key')
+        self.assertEqual(db.get_notion_crm_connection(UID)[:2], ('notion-key', 'notion-db'))
+        self.assertEqual(self.redis.calls, ['mget'])
         self.assertEqual(db.get_zapier_connection(UID), (b'enabled', b'slot-1'))
         self.assertEqual(db.get_zapier_subscribes(UID), {HOOK_A.encode(), HOOK_B.encode()})
         db.store_multion_user_id(UID, 'multion-2')
@@ -372,7 +379,7 @@ class RedisModeTests(StoreTestCase):
 class DualMigrationTests(StoreTestCase):
     def test_first_read_adopts_every_redis_credential_and_stamps_the_mirror(self):
         self.seed_redis()
-        self.assertEqual(db.get_notion_crm_api_key(UID), 'notion-key')
+        self.assertEqual(db.get_notion_crm_connection(UID)[:2], ('notion-key', 'notion-db'))
         doc = self.fs.data(UID)
         self.assertEqual(doc['notion_database_id'], 'notion-db')
         self.assertEqual(doc['zapier_user_status'], 'enabled')
@@ -400,7 +407,7 @@ class DualMigrationTests(StoreTestCase):
         self.seed_redis()
         db.get_zapier_user_status(UID)
         self.redis.store.clear()
-        self.assertEqual(db.get_notion_crm_api_key(UID), 'notion-key')
+        self.assertEqual(db.get_notion_crm_connection(UID)[:2], ('notion-key', 'notion-db'))
         self.assertEqual(db.get_zapier_subscribes(UID), {HOOK_A, HOOK_B})
         self.assertEqual(self.redis.store[f'zapier_connection_id:{UID}'], b'slot-1')
         self.assertEqual(self.stamp_rev(), self.fs_rev())
@@ -408,11 +415,12 @@ class DualMigrationTests(StoreTestCase):
     def test_firestore_read_error_falls_back_to_redis(self):
         self.seed_redis()
         self.fs.fail_reads = True
-        self.assertEqual(db.get_notion_crm_api_key(UID), 'notion-key')
         self.assertEqual(db.get_multion_user_id(UID), 'multion-1')
         self.assertEqual(len(db.get_zapier_subscribes(UID)), 2)
         self.assertIn('event=fallback_read', self.events()[0])
         self.assertNotIn(UID, ' '.join(self.events()))
+        with self.assertRaises(db.CredentialStoreUnavailable):
+            db.get_notion_crm_connection(UID)
 
     def test_zapier_authorization_reads_fail_closed_on_firestore_error(self):
         self.seed_redis()
@@ -493,7 +501,7 @@ class RedisOnlyWriterTests(StoreTestCase):
         self.assertTrue(db.store_zapier_connection(UID, 'disabled', 'revoked', (b'enabled', b'slot-1')))
         self.use_mode('dual')
         self.assertEqual(db.get_zapier_connection(UID), (b'disabled', b'revoked'))
-        self.assertEqual(db.get_notion_crm_api_key(UID), 'k-redis')
+        self.assertEqual(db.get_notion_crm_connection(UID)[0], 'k-redis')
         self.assertEqual(db.get_multion_user_id(UID), 'multion-1')
 
     def test_last_unsubscribe_in_redis_mode_clears_hooks(self):
@@ -533,7 +541,7 @@ class RedisOnlyWriterTests(StoreTestCase):
                 self.fail('A reconciliation error must not report a committed reconnect as failed')
         self.assertTrue(any('event=notion_mirror_deferred' in event for event in self.events()))
         self.redis.fail = False
-        self.assertEqual(db.get_notion_crm_api_key(UID), 'new-key')
+        self.assertEqual(db.get_notion_crm_connection(UID)[0], 'new-key')
         self.assertEqual(self.redis.store[f'notion_database_id:{UID}'], b'new-database')
 
 
@@ -720,7 +728,7 @@ class AccountDeletionTests(StoreTestCase):
                 self.assertIsNone(self.fs.data(UID))
                 self.assertEqual(self.redis.store, {})
             db.store_notion_crm_connection('user-2', 'other', 'db')
-            self.assertEqual(db.get_notion_crm_api_key('user-2'), 'other', 'another account is unaffected')
+            self.assertEqual(db.get_notion_crm_connection('user-2')[0], 'other', 'another account is unaffected')
             self.fs.docs.clear()
             self.redis.store.clear()
 
@@ -729,17 +737,17 @@ class AccountDeletionTests(StoreTestCase):
         db.get_zapier_user_status(UID)
         self.mark('pending_deletion')
         db.remove_zapier_subscribes(UID, HOOK_A)
-        self.assertEqual(db.get_notion_crm_api_key(UID), 'notion-key')
+        self.assertEqual(db.get_notion_crm_connection(UID)[:2], ('notion-key', 'notion-db'))
         self.mark('cancelled')
         self.assertEqual(db.get_zapier_connection(UID), (b'enabled', b'slot-1'))
         self.assertEqual(db.get_zapier_subscribes(UID), {HOOK_B})
         db.store_notion_crm_connection(UID, 'again', 'db')
-        self.assertEqual(db.get_notion_crm_api_key(UID), 'again')
+        self.assertEqual(db.get_notion_crm_connection(UID)[0], 'again')
 
     def test_a_read_after_the_erasure_adopts_nothing_back(self):
         self.mark('completed')
         self.seed_redis()  # an old revision wrote Redis late
-        self.assertIsNone(db.get_notion_crm_api_key(UID))
+        self.assertIsNone(db.get_notion_crm_connection(UID)[0])
         self.assertIsNone(self.fs.data(UID))
 
     def test_a_wipe_between_the_commit_and_the_mirror_leaves_no_copy(self):
@@ -771,13 +779,13 @@ class FirestoreModeTests(StoreTestCase):
         self.redis.fail = True  # any Redis use would raise
 
     def test_firestore_only(self):
-        self.assertIsNone(db.get_notion_crm_api_key(UID))
+        self.assertIsNone(db.get_notion_crm_connection(UID)[0])
         self.assertEqual(db.get_zapier_connection(UID), (None, None))
         self.assertTrue(db.store_zapier_connection(UID, 'enabled', 'slot-1', (None, None)))
         db.store_zapier_subscribes(UID, HOOK_A)
         db.store_notion_crm_connection(UID, 'k', 'notion-db')
         self.assertEqual(db.get_zapier_subscribes(UID), {HOOK_A})
-        self.assertEqual(db.get_notion_crm_api_key(UID), 'k')
+        self.assertEqual(db.get_notion_crm_connection(UID)[0], 'k')
         self.assertEqual(self.redis.calls, [])
 
     def test_read_error_raises_unavailable(self):
@@ -807,6 +815,19 @@ class ClientConfigurationTests(unittest.TestCase):
             self.assertEqual(db.get_multion_user_id(UID), 'm')
             db.store_multion_user_id(UID, 'm2')
             self.assertEqual(self.redis.store[f'multion_user_id:{UID}'], b'm2')
+
+    def test_notion_never_uses_a_mirror_as_a_substitute_for_missing_firestore(self):
+        self.redis.store[f'notion_crm_api_key:{UID}'] = b'old-key'
+        self.redis.store[f'notion_database_id:{UID}'] = b'old-database'
+        for mode in ('dual', 'fence', 'firestore', 'bogus'):
+            with self.subTest(mode=mode), mock.patch.object(db, '_get_firestore', return_value=None), mock.patch.dict(
+                os.environ, PLUGIN_CREDENTIAL_STORE=mode
+            ):
+                with self.assertRaises(db.CredentialStoreUnavailable):
+                    db.get_notion_crm_connection(UID)
+                with self.assertRaises(db.CredentialStoreUnavailable):
+                    db.store_notion_crm_connection(UID, 'new-key', 'new-database')
+                self.assertEqual(self.redis.calls, [])
 
     def test_missing_credentials_fail_firestore_mode(self):
         with mock.patch.object(db, '_get_firestore', return_value=None), mock.patch.dict(
@@ -984,7 +1005,7 @@ class DesignRoundThreeTests(StoreTestCase):
         with mock.patch.object(backfill, '_firestore', lambda: self.fs):
             self.assertEqual(backfill.main(['--check-mirror']), 1)
         self.assertIn('stale=1', ' '.join(self.events()))
-        self.assertEqual(db.get_notion_crm_api_key(UID), 'notion-key')
+        self.assertEqual(db.get_notion_crm_connection(UID)[:2], ('notion-key', 'notion-db'))
         self.assertEqual(self.fs.data(UID)['notion_crm_api_key'], 'notion-key')
         self.assertEqual(self.redis.store[f'notion_crm_api_key:{UID}'], b'notion-key')
         with mock.patch.object(backfill, '_firestore', lambda: self.fs):

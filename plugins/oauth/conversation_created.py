@@ -169,8 +169,7 @@ def is_setup_completed(request: Request, uid: str = '', omi_token: str = ''):
     """
     if launch_claims(request, uid, omi_token, 'status') is None:
         return {'is_setup_completed': True}
-    notion_api_key = get_notion_crm_api_key(uid)
-    notion_database_id = get_notion_database_id(uid)
+    notion_api_key, notion_database_id, _ = _notion_connection(uid)
     return {'is_setup_completed': notion_api_key is not None and notion_database_id is not None}
 
 
@@ -183,15 +182,22 @@ async def notion_crm(request: Request, conversation: Conversation, uid: str = ''
     return await asyncio.to_thread(_save_for_account, account, request, conversation)
 
 
+def _notion_connection(uid: str):
+    try:
+        return get_notion_crm_connection(uid)
+    except RedisError:
+        raise HTTPException(status_code=503, detail='Notion connection is unavailable') from None
+
+
 def _save_for_account(uid: str, request: Request, conversation: Conversation) -> dict:
-    notion_api_key = get_notion_crm_api_key(uid)
+    notion_api_key, database_id, connection_id = _notion_connection(uid)
     if not notion_api_key:
         return {'message': 'Your Notion CRM plugin is not setup properly. Check your plugin settings.'}
 
     # Older payloads can lack the id; the delivery key names the conversation too.
     delivery_key = request.headers.get('X-Omi-Idempotency-Key')
     conversation_id = conversation.id or delivery_key or str(conversation.created_at)
-    if notion_saves_stopped(uid):
+    if notion_saves_stopped(uid, connection_id):
         print('notion_crm outcome: skipped, in total', record_notion_skip(uid, conversation_id))
         return {}
 
@@ -199,7 +205,7 @@ def _save_for_account(uid: str, request: Request, conversation: Conversation) ->
         uid,
         delivery_key,
         notion_api_key,
-        get_notion_database_id(uid),
+        database_id,
         conversation,
     )
     print('notion_crm outcome:', outcome)
@@ -209,7 +215,7 @@ def _save_for_account(uid: str, request: Request, conversation: Conversation) ->
         raise HTTPException(status_code=422, detail='Notion refused the request')
     if outcome == SAVED:
         clear_notion_refusals(uid)
-    elif count_notion_refusal(uid, conversation_id) == NOTION_REFUSALS_BEFORE_STOP:
+    elif count_notion_refusal(uid, conversation_id, connection_id) == NOTION_REFUSALS_BEFORE_STOP:
         print('notion_crm outcome: stopped')
     # One person's lost database answers 200: any other status counts against the app for
     # everybody who uses it, and trying again cannot help.

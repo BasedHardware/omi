@@ -164,8 +164,7 @@ def _stub_redis():
 def _stub_db_and_models():
     if "db" not in sys.modules:
         db_mod = types.ModuleType("db")
-        db_mod.get_notion_crm_api_key = MagicMock(return_value="test_api_key")
-        db_mod.get_notion_database_id = MagicMock(return_value="test_db_id")
+        db_mod.get_notion_crm_connection = MagicMock(return_value=("test_api_key", "test_db_id", ""))
         db_mod.store_notion_crm_connection = MagicMock()
         sys.modules["db"] = db_mod
 

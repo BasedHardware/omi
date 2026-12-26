@@ -20,7 +20,7 @@ import requests
 _plugins_dir = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(_plugins_dir), str(_plugins_dir.parent)]
 
-from test_db_credential_store import FakeFirestore
+from test_db_credential_store import FakeDocRef, FakeFirestore
 import db
 from backend.testing.plugin_transport_test_keys import config_for
 from backend.utils.plugin_transport import PluginTransport
@@ -88,7 +88,8 @@ class FakeNotion:
 class DeliveryTestCase(unittest.TestCase):
     def setUp(self):
         self.notion = FakeNotion()
-        self.redis = fakeredis.FakeRedis()
+        self.server = fakeredis.FakeServer()
+        self.redis = fakeredis.FakeRedis(server=self.server)
         for patcher in (
             mock.patch.dict(os.environ, {"PLUGIN_CREDENTIAL_STORE": "redis", **config_for()}),
             mock.patch.object(db, "r", self.redis),
@@ -189,8 +190,8 @@ class SavedOnceTests(DeliveryTestCase):
         broken = mock.Mock(side_effect=db.redis.exceptions.ConnectionError())
         with mock.patch.object(self.redis, "execute_command", broken), mock.patch.object(
             self.redis, "pipeline", broken
-        ), mock.patch.object(conversation_created, "get_notion_crm_api_key", return_value="key-1"), mock.patch.object(
-            conversation_created, "get_notion_database_id", return_value="db-1"
+        ), mock.patch.object(
+            conversation_created, "get_notion_crm_connection", return_value=("key-1", "db-1", "")
         ):
             self.assertEqual(self.deliver().status_code, 200)
             self.notion.fail = {"database": [404]}
@@ -247,12 +248,16 @@ class ReconnectTests(DeliveryTestCase):
         db.sync_user_credentials(UID)
         self.notion.schema["id"] = "new-database"
 
-    def check_delivery(self, key, database, conversation="c1"):
+    def signed_delivery(self, conversation="c1"):
         payload = {"id": conversation, "created_at": "2026-01-01T00:00:00Z", "structured": {"title": "Test"}}
         url = TRANSPORT.base_url + "/notion-crm?uid=" + UID
         headers = TRANSPORT.delivery_headers(UID, url, payload)
+        return self.http.post(url, headers=headers, json=payload)
+
+    def check_delivery(self, key, database, conversation="c1"):
         with mock.patch.object(requests, "post", wraps=self.notion.post) as post:
-            self.assertEqual(self.http.post(url, headers=headers, json=payload).status_code, 200)
+            self.assertEqual(self.signed_delivery(conversation).status_code, 200)
+        self.assertIsNotNone(post.call_args, "delivery was acknowledged without saving")
         self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer " + key)
         self.assertEqual(self.notion.pages[-1]["parent"]["database_id"], database)
 
@@ -270,6 +275,100 @@ class ReconnectTests(DeliveryTestCase):
         with mock.patch.object(db, "_mirror", side_effect=db.redis.exceptions.ConnectionError()):
             self.assertIn("Notion is connected", self.reconnect().text)
             self.check_delivery("new-key", "new-database")
+
+    def stop_saves(self):
+        for i in range(db.NOTION_REFUSALS_BEFORE_STOP):
+            db.count_notion_refusal(UID, str(i))
+        self.assertTrue(db.notion_saves_stopped(UID))
+
+    def test_redis_goes_down_immediately_after_commit(self):
+        self.stop_saves()
+
+        def commit_then_disconnect(client, fn):
+            result = self.fs.run(client, fn)
+            self.server.connected = False
+            return result
+
+        with mock.patch.object(db, "_run_transaction", commit_then_disconnect):
+            self.assertIn("Notion is connected", self.reconnect().text)
+            self.assertFalse(self.server.connected)
+        self.server.connected = True
+        self.check_delivery("new-key", "new-database")
+
+    def test_reconnect_starts_a_new_count_even_when_the_pair_is_unchanged(self):
+        self.reconnect()
+        for attempt in range(2):
+            self.notion.fail = {"database": [404] * db.NOTION_REFUSALS_BEFORE_STOP}
+            for i in range(db.NOTION_REFUSALS_BEFORE_STOP):
+                self.assertEqual(self.signed_delivery(f"{attempt}-{i}").status_code, 200)
+            self.assertEqual(self.notion.fail["database"], [])
+            self.notion.calls.clear()
+            self.assertEqual(self.signed_delivery("skipped").status_code, 200)
+            self.assertEqual(self.notion.calls, [])
+            with mock.patch.object(self.redis, "delete", side_effect=db.redis.exceptions.ConnectionError()):
+                self.assertIn("Notion is connected", self.reconnect().text)
+        self.check_delivery("new-key", "new-database")
+
+    def test_refused_reconnect_does_not_restart_saves_to_the_old_database(self):
+        self.stop_saves()
+        self.fs.fail_commits = True
+        self.assertIn("400006", self.reconnect().text)
+        self.fs.fail_commits = False
+        self.notion.calls.clear()
+        self.assertEqual(self.signed_delivery().status_code, 200)
+        self.assertEqual(self.notion.calls, [])
+        self.assertTrue(db.notion_saves_stopped(UID))
+
+    def reconnect_without_mirror(self):
+        with mock.patch.object(db, "_mirror", side_effect=db.redis.exceptions.ConnectionError()):
+            self.assertIn("Notion is connected", self.reconnect().text)
+        self.assertEqual(db.mirror_status(UID, self.fs.data(UID)), "stale")
+        self.notion.calls.clear()
+
+    def check_retry_without_sending(self):
+        response = self.signed_delivery()
+        self.assertEqual((response.status_code, self.notion.calls), (503, []))
+
+    def test_lost_copy_and_unreadable_firestore(self):
+        self.reconnect_without_mirror()
+        self.fs.fail_reads = True
+        self.check_retry_without_sending()
+        self.fs.fail_reads = False
+        self.check_delivery("new-key", "new-database")
+
+    def test_lost_copy_and_refused_repair_commit(self):
+        self.reconnect_without_mirror()
+        self.fs.fail_commits = True
+        self.check_retry_without_sending()
+        self.fs.fail_commits = False
+        self.check_delivery("new-key", "new-database")
+
+    def test_lost_copy_and_only_first_read_fails(self):
+        self.reconnect_without_mirror()
+        read = FakeDocRef.get
+        failures = [True]
+
+        def fail_once(ref, transaction=None):
+            if failures:
+                failures.pop()
+                raise RuntimeError("unavailable")
+            return read(ref, transaction)
+
+        with mock.patch.object(FakeDocRef, "get", fail_once):
+            self.check_retry_without_sending()
+            self.check_delivery("new-key", "new-database")
+
+    def test_reconnect_between_credential_lookup_and_send(self):
+        def reconnect_after_lookup(uid, *args):
+            db.store_notion_crm_connection(uid, "new-key", "new-database")
+            return False
+
+        with mock.patch.object(conversation_created, "notion_saves_stopped", reconnect_after_lookup), mock.patch.object(
+            db, "_load_state", wraps=db._load_state
+        ) as read:
+            self.check_delivery("key-1", "db-1")
+            read.assert_called_once()
+        self.check_delivery("new-key", "new-database", "next")
 
     def test_refused_commit_shows_error_and_preserves_previous_destination(self):
         self.fs.fail_commits = True
@@ -309,16 +408,22 @@ class StopTests(DeliveryTestCase):
         self.deliver("after")
         self.assertEqual(len(self.notion.pages), 2)
 
-    def test_a_stop_that_a_reconnect_could_not_clear_ends_by_itself(self):
+    def test_redis_only_reconnect_resets_the_stop_in_the_write_transaction(self):
         self.lose_database("abcde")
-        self.redis.expire(f"notion_crm_refused:{UID}", 60)
         self.notion.fail = {}
         with mock.patch.object(self.redis, "delete", side_effect=db.redis.exceptions.ConnectionError()):
             self.reconnect()
+        self.assertFalse(db.notion_saves_stopped(UID))
+        self.deliver("after")
+        self.assertEqual(len(self.notion.pages), 1)
+
+    def test_skips_do_not_extend_a_stop(self):
+        self.lose_database("abcde")
+        self.redis.expire(f"notion_crm_refused:{UID}", 60)
+        self.notion.fail = {}
         self.deliver("skipped")
         self.assertEqual(self.notion.pages, [])
         self.assertLessEqual(self.redis.ttl(f"notion_crm_refused:{UID}"), 60)
-
         self.redis.delete(f"notion_crm_refused:{UID}")  # its time is over
         self.deliver("after")
         self.assertEqual(len(self.notion.pages), 1)

@@ -20,7 +20,7 @@ import types
 import unittest
 from contextlib import chdir
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI
@@ -66,8 +66,19 @@ class FakeRedis:
     def get(self, key):
         return self.store[key][0] if self._live(key) else None
 
-    def mset(self, values):
-        self._save(values)
+    def mget(self, *keys):
+        return [self.get(key) for key in keys]
+
+    def pipeline(self):
+        pipe = MagicMock()
+        pipe.__enter__.return_value = pipe
+
+        def execute():
+            self._save(*pipe.mset.call_args.args)
+            self.delete(*pipe.delete.call_args.args)
+
+        pipe.execute.side_effect = execute
+        return pipe
 
     def set(self, key, value, *, nx=False, ex=None):
         if ex is None:
@@ -182,11 +193,12 @@ class NotionSetupAuthTests(unittest.TestCase):
     @property
     def saved(self):
         """The connections the service holds, read back through its own store."""
-        found = {
-            uid: {'key': plugin_db.get_notion_crm_api_key(uid), 'db': plugin_db.get_notion_database_id(uid)}
-            for uid in (UID, OTHER)
-        }
-        return {uid: connection for uid, connection in found.items() if any(connection.values())}
+        found = {}
+        for uid in (UID, OTHER):
+            key, database, _ = plugin_db.get_notion_crm_connection(uid)
+            if key or database:
+                found[uid] = {'key': key, 'db': database}
+        return found
 
     def connect(self, key='key', database='database'):
         self.redis.store.update(
@@ -453,7 +465,7 @@ class NotionSetupAuthTests(unittest.TestCase):
 
     def test_unproven_status_never_reads_storage(self):
         wrong_account = with_uid(self.link(STATUS, uid=OTHER, scope='status'))
-        with patch.object(conversation_created, 'get_notion_crm_api_key') as read:
+        with patch.object(conversation_created, 'get_notion_crm_connection') as read:
             for url in (wrong_account, f'{STATUS}?uid={UID}', self.link(STATUS, scope='setup')):
                 self.assertEqual(self.browser().get(url).json(), {'is_setup_completed': True})
             read.assert_not_called()
@@ -469,6 +481,17 @@ class NotionSetupAuthTests(unittest.TestCase):
                 for harmless in (expired, probe + f'?uid={UID}'):
                     answer = self.browser().get(harmless)
                     self.assertEqual((answer.status_code, answer.json()), (200, {'is_setup_completed': True}))
+
+    def test_signed_status_reads_one_pair_and_returns_503_when_unknown(self):
+        self.connect()
+        url = self.link(STATUS, scope='status')
+        with patch.object(self.redis, 'mget', wraps=self.redis.mget) as read:
+            self.assertEqual(self.browser().get(url).json(), {'is_setup_completed': True})
+            read.assert_called_once_with(f'notion_crm_api_key:{UID}', f'notion_database_id:{UID}')
+        with patch.object(self.redis, 'mget', side_effect=RedisError('down')):
+            self.assertEqual(self.browser().get(url).status_code, 503)
+        del self.redis.store[f'notion_database_id:{UID}']
+        self.assertEqual(self.browser().get(url).status_code, 503)
 
     def test_signed_status_tells_the_truth(self):
         self.connect()

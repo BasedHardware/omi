@@ -126,8 +126,7 @@ class _FakeStateStore(types.ModuleType):
         self.records = {}
         # Credential helpers the router imports via `from db import *`.
         self.store_notion_crm_connection = MagicMock()
-        self.get_notion_crm_api_key = MagicMock(return_value=None)
-        self.get_notion_database_id = MagicMock(return_value=None)
+        self.get_notion_crm_connection = MagicMock(return_value=(None, None, ""))
 
     def store_notion_state_token(self, token, signed_record, ttl):
         self.records[token] = {"value": signed_record, "ttl": ttl}

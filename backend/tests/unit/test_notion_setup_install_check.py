@@ -40,8 +40,8 @@ def enable(monkeypatch, notion, service_keys, connected):
     for name, value in config_for('k2', K2).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({APP: {'base_url': BASE}}))
-    monkeypatch.setattr(notion, 'get_notion_crm_api_key', lambda uid: 'key' if connected else None)
-    monkeypatch.setattr(notion, 'get_notion_database_id', lambda uid: 'database' if connected else None)
+    connection = ('key', 'database', 'id') if connected else (None, None, '')
+    monkeypatch.setattr(notion, 'get_notion_crm_connection', lambda uid: connection)
     service = FastAPI()
     service.include_router(notion.router)
 
