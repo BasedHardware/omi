@@ -42,8 +42,19 @@ class _Collection(StrictFirestoreCollection):
             snapshot.reference, snapshot.id = _Document(self._database, path), path[-1]
             yield snapshot
 
+    def list_documents(self, page_size):
+        size = len(self._path) + 1
+        names = {path[size - 1] for path in self._database.rows if len(path) >= size and path[: size - 1] == self._path}
+        return [self.document(name) for name in sorted(names)][:page_size]
+
     def where(self, field=None, operator=None, values=None, filter=None):
         if filter is not None:
+            if self._path[-1] == 'proactivity_items':
+                assert (filter.field_path, filter.op_string) == ('source_id', '==')
+                rows = self.stream()
+                return SimpleNamespace(
+                    stream=lambda: [doc for doc in rows if doc.to_dict()['source_id'] == filter.value]
+                )
             assert (self._path, filter.field_path) == (('conversation_finalization_jobs',), 'conversation_ids')
             query = MagicMock()
             query.limit.return_value.stream = lambda **_: [
@@ -67,6 +78,11 @@ class _Document(StrictFirestoreDocument):
 
     def collection(self, name):
         return _Collection(self._database, (*self.path, name))
+
+    def collections(self):
+        size = len(self.path) + 1
+        names = {path[size - 1] for path in self._database.rows if len(path) > size and path[: size - 1] == self.path}
+        return [self.collection(name) for name in sorted(names)]
 
     def delete(self, *args, **kwargs):
         self._database.rows.pop(self.path, None)
@@ -301,7 +317,6 @@ def world(monkeypatch):
     ):
         monkeypatch.setattr(module, name, MagicMock())
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', world.record_deletion)
-    monkeypatch.setattr(merge.conversations_db, 'delete_conversation', lambda _uid, cid, **_: world.drop(cid))
     world.row('donor')
     world.row('merged')
     yield world
