@@ -2,6 +2,7 @@ package speakerstailstore
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"path"
 	"strconv"
@@ -267,7 +268,7 @@ func markerKey(r api.Speaker) string {
 	key := fmt.Sprintf("%s:%d", r.ConversationID, r.SpeakerID)
 	escaped := strings.NewReplacer("\\", "\\\\", "`", "\\`").Replace(key)
 	if len("ignored_voices.`"+escaped+"`.assignment_generation") > 1500 {
-		return "sha256:" + hash([]byte(key)) + ":"
+		return fmt.Sprintf("sha256:%x:", sha256.Sum256([]byte(key)))
 	}
 	return key
 }
