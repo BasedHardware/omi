@@ -225,7 +225,7 @@ type admittedUpload struct {
 
 func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
-	if err := s.lockAdmission(ctx, tx, uid); err != nil {
+	if err := s.lockUpload(ctx, tx, uid); err != nil {
 		return out, err
 	}
 	var sealed bool

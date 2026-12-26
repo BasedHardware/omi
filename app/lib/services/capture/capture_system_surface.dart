@@ -109,7 +109,8 @@ class CaptureSystemSurface {
     final status = !active
         ? 'ended'
         : userPaused
-            ? 'paused'
+            // The pendant may still record until it confirms the pause: no Paused claim.
+            ? (capture.pausePending ? 'reconnecting' : 'paused')
             : interrupted
                 ? 'interrupted'
                 : noAudio

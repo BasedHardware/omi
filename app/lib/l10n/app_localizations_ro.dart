@@ -18329,4 +18329,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Îți vom aminti înainte să se încheie perioada de probă.';
+
+  @override
+  String get doubleTapAskOmi => 'Întreabă Omi (tap unic dezactivat)';
 }

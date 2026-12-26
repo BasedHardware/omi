@@ -18418,4 +18418,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Nous vous préviendrons avant la fin de votre essai.';
+
+  @override
+  String get doubleTapAskOmi => 'Demander à Omi (appui unique désactivé)';
 }

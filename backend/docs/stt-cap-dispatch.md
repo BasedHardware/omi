@@ -525,6 +525,20 @@ on its intake record and every batch job row, so hard-3 and the 2h alarm can cou
 released backfill apart from fresh audio. Metric:
 `omi_held_content_backlog_release_total{decision}`.
 
+A release, manual or automatic, waits while intake refuses all of the owner's held files
+(`python_intake_refused`). The worker asks `cap_hold_admission.intake_closed` before it reserves a hold, so a wait
+spends no pacing, owner or fleet budget, and asks again after 10 minutes, doubling to 6 hours
+(`intake_wait` on the summary). If admission still refuses, the worker gives back the hours it had
+reserved and keeps that hold as its next one. Deferred summaries still run. The first accepted hold or a
+tap clears the pause. An upgrade accepted during a wait takes effect at once and keeps the pause.
+
+A waiting release reads `waiting_choice` in `processing_backlog.snapshot`, so apps list the recordings and offer
+Process. A tap starts a new manual choice and asks intake again at the next sweep. On a trial grant, or with
+a reservation open, it only clears the pause. A finite plan's release still ends with its month, waiting or not.
+
+`go_missing_target`, `go_unsupported_target` and `python_prior_content` concern one hold, so the release
+passes it over: waiting for it would block every other hold.
+
 A paid owner's tap expires at the monthly rollover only when recovery spends a
 finite allowance (Plus keeps the monthly tap, so prior consent never spends a new
 month). When the owner's current capacity is unlimited, the worker rolls an

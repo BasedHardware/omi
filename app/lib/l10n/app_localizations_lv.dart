@@ -18286,4 +18286,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Mēs atgādināsim, pirms beigsies izmēģinājuma periods.';
+
+  @override
+  String get doubleTapAskOmi => 'Jautāt Omi (viens pieskāriens izslēgts)';
 }
