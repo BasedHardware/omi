@@ -271,6 +271,24 @@ def test_delete_claims_zero_one_two(strict, claims, left):
     assert len(strict.rows[R]['deleted_spans']) == 1
 
 
+@pytest.mark.parametrize('new_speech', [False, True])
+def test_a_deletion_does_not_wait_for_the_date_the_sound_was_kept_until(strict, new_speech):
+    """With new speech the builder arms the erasure later: the date must be gone by then too."""
+    whole = {'start': AT, 'end': AT + timedelta(minutes=1)}
+    row = {'id': 'c', 'v3_derived': True, 'v3_recording_ids': ['r'], 'started_at': AT, 'finished_at': whole['end']}
+    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'v3_pending': new_speech,
+        'claims': [{'conversation_id': 'c', **whole}],
+        'v3_audio_purge_retry_after': AT + timedelta(days=3650),
+    }
+    cut_card('synthetic', row, firestore_client=strict)
+    assert strict.rows[R]['v3_audio_purge_pending'] is not new_speech
+    assert strict.rows[R]['v3_audio_purge_retry_after'] is None
+
+
 def test_pending_recording_audio_is_retained(strict):
     strict.rows[R] = {
         'recording': True,

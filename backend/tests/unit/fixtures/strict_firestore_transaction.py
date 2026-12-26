@@ -103,6 +103,7 @@ _CUT_FIELDS = [
     'v3_backfill_run',
     'v3_backfill_deleted_copies',
     'v3_audio_purge_pending',
+    'v3_audio_purge_retry_after',
     'v3_audio_erased',
 ]
 

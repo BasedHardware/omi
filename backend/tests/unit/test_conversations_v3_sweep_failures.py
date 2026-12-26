@@ -147,8 +147,9 @@ async def test_sound_with_a_later_erasure_date_is_kept_until_that_date(sweep):
     now = datetime.now(timezone.utc)
     sweep.scans.add('v3_audio_purge_pending', 'u', 'kept', v3_audio_purge_retry_after=now + timedelta(days=15))
     sweep.scans.add('v3_audio_purge_pending', 'u', 'due', v3_audio_purge_retry_after=now - timedelta(seconds=1))
+    sweep.scans.add('v3_audio_purge_pending', 'u', 'deleted since', v3_audio_purge_retry_after=None)
     assert (await post_sweep()).status_code == 200
-    assert sweep.purged == [('u', 'due')]
+    assert sweep.purged == [('u', 'due'), ('u', 'deleted since')]
 
 
 @pytest.mark.asyncio
