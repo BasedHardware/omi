@@ -128,6 +128,12 @@ Foreground demand starts a fresh live provider connection and capture epoch.
 See the [Stage 1 rollout](changes/2026-12-08-background-vendor-stt.md) and
 [exposure and custody checks](changes/2026-12-17-listen-stt-idle-and-custody.md).
 
+## Display-only stream for an open live page
+
+A batch-only phone session opens a display-only stream while its live page is on screen (`instant_live_text`). Losing
+or closing it never ends the recording, also while the receive loop waits for it to reopen. An account whose deletion
+is being enforced gets no such stream. See [the note](changes/2026-12-26-display-stream-close.md).
+
 ## Demand-driven live provider lane
 
 The `/v4/listen` runtime owns the dark-by-default live-demand policy. Existing
