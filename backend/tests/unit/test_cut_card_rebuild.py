@@ -374,6 +374,9 @@ def test_a_cut_card_has_the_latest_revision_behind_it(store, card):
     store.tombstones.add('next')
     store.written['next'] = _seconds(80)
     assert read(updated_at=_seconds(50))['updated_at'] == _seconds(80)
+    # The read of a page does not learn when a marker was written, so it says nothing about the revision.
+    page = media_disclosure.visible_cards(UID, [{**row, 'updated_at': _seconds(50)}], owner=True)
+    assert page[0]['transcript_segments'] == read()['transcript_segments'] and 'updated_at' not in page[0]
 
 
 def test_a_cut_card_keeps_what_its_owner_set(card):
@@ -403,6 +406,8 @@ def test_a_merged_recording_gives_the_revision_of_the_one_that_absorbed_it(store
     store.written.update(source=_seconds(90), target=_seconds(60))
     row = dict(card, transcript_segments=LINES, updated_at=_seconds(50))
     assert media_disclosure.project_card(UID, 'visible', row, owner=True)['updated_at'] == _seconds(60)
+    store.tombstones.add('source')  # deleted by itself: nothing says any more what the target took from it
+    assert media_disclosure.project_card(UID, 'visible', row, owner=True) is None
 
 
 def test_an_untouched_card_keeps_its_own_revision(store, card):

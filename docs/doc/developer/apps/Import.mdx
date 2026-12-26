@@ -317,6 +317,8 @@ GET https://api.omi.me/v2/integrations/{app_id}/conversations?uid={user_id}
 }
 ```
 
+Conversations the user deleted are not returned. `title` and `overview` can be empty, and `transcript_segments` can hold only part of the conversation. If the API answers `503`, wait for the seconds in `Retry-After` and ask again.
+
 <Accordion title="Example: paginated retrieval" icon="list">
 ```python
 response = requests.get(
