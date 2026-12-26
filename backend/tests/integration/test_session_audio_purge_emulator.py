@@ -7,12 +7,13 @@ Real transactions, dispatch query, account gate and legal hold. The bucket is lo
 import asyncio
 import itertools
 import threading
+import time
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import InvalidArgument
+from google.api_core.exceptions import GoogleAPICallError, InvalidArgument
 from google.cloud import firestore
 import pytest
 
@@ -414,7 +415,15 @@ def test_a_source_is_decided_once_no_merge_can_move_it(plane, lost_source):
 
 def test_a_list_written_while_the_source_is_decided_comes_wholly_before_or_after(plane, lost_source, monkeypatch):
     listed, row = merged_sources.listed_by_a_living, {'id': OTHER, 'sync_merged_from': ['lost']}
-    writer = threading.Thread(target=_row(plane, OTHER).set, args=(row,))
+
+    def write():
+        while not _row(plane, OTHER).get().exists:
+            try:
+                _row(plane, OTHER).set(row)
+            except GoogleAPICallError:
+                time.sleep(0.1)  # The emulator refuses a write that a transaction's read has locked.
+
+    writer = threading.Thread(target=write, daemon=True)
 
     def while_another_conversation_starts_to_list_it(*args):
         answer = listed(*args)
@@ -425,7 +434,7 @@ def test_a_list_written_while_the_source_is_decided_comes_wholly_before_or_after
 
     monkeypatch.setattr(merged_sources, 'listed_by_a_living', while_another_conversation_starts_to_list_it)
     claimed = lost_source()
-    writer.join()
+    writer.join(60)
     mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/lost').get()
     if mark.exists:  # No merge moves a source that has the mark.
         assert claimed == ['lost'] and _row(plane, OTHER).get().create_time > mark.create_time

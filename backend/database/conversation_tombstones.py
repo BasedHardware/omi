@@ -126,9 +126,11 @@ def _tombstone_payload(conversation_id: str, row: dict, *, kept_by_merge: bool =
     }
 
 
-def hide_row(transaction: Any, conversation_ref: Any, row: dict, *, drop_content: bool = False) -> None:
+def hide_row(
+    transaction: Any, conversation_ref: Any, row: dict, *, drop_content: bool = False, also: Optional[dict] = None
+) -> None:
     """Every deletion commits this with its tombstone, so a read of the row alone is enough to hide it."""
-    updates: dict[str, Any] = {} if row.get('deleted') else {'deleted': True}
+    updates: dict[str, Any] = {**(also or {}), **({} if row.get('deleted') else {'deleted': True})}
     if row.get('status') == 'processing' and parked_terminal_status_enabled():
         updates['status'] = 'completed'
     if drop_content:
@@ -546,10 +548,10 @@ def record_deletion(
         if not tombstone.exists:
             transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge))
         if row_snapshot.exists:
-            hide_row(transaction, conversation_ref, row, drop_content=drop_content)
-            if set(unresolved) - set(row.get(UNRESOLVED_SOURCES) or []):
-                # The erasure that follows reads them here, with the sources that the row lists.
-                transaction.update(conversation_ref, {UNRESOLVED_SOURCES: unresolved})
+            # The erasure that follows reads them there, with the sources that the row lists.
+            new = set(unresolved) - set(row.get(UNRESOLVED_SOURCES) or [])
+            also = {UNRESOLVED_SOURCES: unresolved} if new else {}
+            hide_row(transaction, conversation_ref, row, drop_content=drop_content, also=also)
         # A retried delete preserves the original tombstone and re-arms both passes.
         arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
         for reference, fields in obligations:
