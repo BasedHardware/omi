@@ -16,6 +16,7 @@ def prepare_hourly_usage_updates(
     cost_status: str = 'missing',
     cost_exclusion: str | None = None,
     usage_metadata: Mapping[str, Any] | None = None,
+    shadow_transcription_seconds: int | None = None,
 ) -> Dict[str, Any]:
     doc_id = f'{date.year}-{date.month:02d}-{date.day:02d}-{date.hour:02d}'
     update_doc: Dict[str, Any] = {
@@ -59,5 +60,12 @@ def prepare_hourly_usage_updates(
     if effective_exclusion:
         safe_exclusion = effective_exclusion.replace('.', '_').replace('/', '_')
         update_doc[f'{plan_prefix}._metadata.cost_exclusions.{safe_exclusion}'] = firestore.Increment(1)
-    update_doc.update(hourly_shadow(updates, usage_metadata))
+    # Price the gross increment independently of the owner's plan debit.
+    # This remains a counter estimate, not measured accepted speech.
+    shadow = (
+        updates
+        if shadow_transcription_seconds is None
+        else {**updates, 'transcription_seconds': shadow_transcription_seconds}
+    )
+    update_doc.update(hourly_shadow(shadow, usage_metadata))
     return nest_usage_fields(update_doc)

@@ -55,6 +55,7 @@
      "seq": 1
     },
     "requires_compute_admission": true,
+    "service_recovery": true,
     "state": "quarantined",
     "unit_kind": "capture_span",
     "worker_empty_evidence": {
@@ -382,6 +383,7 @@
     "result": {
      "outcome": "success"
     },
+    "service_recovery": true,
     "state": "committed",
     "unit_kind": "capture_span",
     "worker_empty_evidence": {
@@ -417,7 +419,8 @@
     "recovery_version": 1,
     "result": {
      "outcome": "success"
-    }
+    },
+    "service_recovery": true
    },
    "job_transitions": [
     "<1s ready",

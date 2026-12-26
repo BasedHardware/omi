@@ -55,6 +55,7 @@
      "seq": 1
     },
     "requires_compute_admission": true,
+    "service_recovery": true,
     "state": "quarantined",
     "unit_kind": "capture_span",
     "worker_empty_evidence": {
@@ -142,6 +143,7 @@
      "seq": 1
     },
     "requires_compute_admission": true,
+    "service_recovery": true,
     "state": "quarantined",
     "unit_kind": "capture_span",
     "worker_empty_evidence": {
@@ -229,6 +231,7 @@
      "seq": 1
     },
     "requires_compute_admission": true,
+    "service_recovery": true,
     "state": "quarantined",
     "unit_kind": "capture_span",
     "worker_empty_evidence": {
@@ -316,6 +319,7 @@
      "seq": 1
     },
     "requires_compute_admission": true,
+    "service_recovery": true,
     "state": "quarantined",
     "unit_kind": "capture_span",
     "worker_empty_evidence": {
@@ -403,6 +407,7 @@
      "seq": 1
     },
     "requires_compute_admission": true,
+    "service_recovery": true,
     "state": "quarantined",
     "unit_kind": "capture_span",
     "worker_empty_evidence": {

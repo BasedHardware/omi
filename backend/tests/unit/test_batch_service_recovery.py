@@ -110,6 +110,10 @@ def test_free_fraction_does_not_consume_next_paid_second_or_repeat(batch):
     ledger.update(status='processing', job_id=binding.job_id)
     a = store.prepare_accounting(binding, NOW, held=True)
     assert a['billing_delta'] == 0 and a['seconds'] == 1.5
+    # A later plan increment may cross a whole second without new gross
+    # seconds. Attribute that cost only once, in the first partial.
+    (shadow,) = [v for k, v in a['updates'].items() if k.startswith('shadow_')]
+    assert shadow['features']['transcription']['funding']['omi']['quantity_attributed_seconds'].value == 1
     tx = Mock()
     commit_usage(store.client, tx, Mock(), ledger, binding, a, 1.5, NOW, Mock())
     ledger.update(tx.update.call_args.args[1], status=BATCH_PARTIAL_STATUS)
@@ -121,6 +125,7 @@ def test_free_fraction_does_not_consume_next_paid_second_or_repeat(batch):
     binding = replace(binding, segment_ids=(*binding.segment_ids, 'last'))
     b = store.prepare_accounting(binding, NOW + 1)
     assert b['billing_delta'] == 1 and 'speech_seconds' not in b['updates']
+    assert not any(k.startswith('shadow_') for k in b['updates'])
     assert b['basis']['exempt'] == ['seg']
     commit_usage(store.client, tx, Mock(), ledger, binding, b, 1.9, NOW + 1, Mock())
     assert tx.update.call_args.args[1]['allowance_billed_seconds'] == 1
@@ -159,6 +164,8 @@ def test_no_wire_field_or_client_time_can_mark_service_recovery():
             typ.__dataclass_fields__
         )
     assert not service_recovery({'service_recovery': 'true'}, {'recovered_release': True})
+    assert not service_recovery({'last_policy_hold': {'reason': 'allowance_exhausted'}}, {'service_recovery': True})
+    assert not service_recovery({'allowance_waited': True}, {'service_recovery': True})
     assert not service_recovery({'release': 'owner'}, {'backlog_release': True})
     assert service_recovery({}, {'projection_redriven_at': NOW})
 

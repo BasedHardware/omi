@@ -122,7 +122,14 @@ def service_recovery(job: dict, entry: dict) -> bool:
     """Only durable server decisions count. Age and ordinary backfill alone never qualify."""
     if any(
         job.get(k) is not None
-        for k in ('allowance_held_at', 'idle_backlog', 'release', 'held_accepted_at', 'journal_generation')
+        for k in (
+            'allowance_waited',
+            'allowance_held_at',
+            'idle_backlog',
+            'release',
+            'held_accepted_at',
+            'journal_generation',
+        )
     ):
         return False
     hold = job.get('last_policy_hold')
@@ -247,6 +254,7 @@ def hourly_charges(client, owner_id, ledger, deltas, billable):
                 hour,
                 {'transcription_seconds': delta, 'speech_seconds': gross},
                 plan,
+                shadow_transcription_seconds=gross,
                 usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
             )
             if updates:

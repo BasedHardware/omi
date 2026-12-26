@@ -10,6 +10,7 @@ from utils.batch_pipeline.errors import validate_worker_failure
 from utils.capture.retry_cap import RetryCap, observe, retry_cap
 
 logger = logging.getLogger(__name__)
+RETRY_BACKOFF_CAP_SECONDS = 600
 
 
 def quarantine_job(
@@ -61,7 +62,22 @@ def quarantine_job(
     tx.put('owners', job['owner_key'], owner)
 
 
-def expire_lease(tx, job, now, *, stage_policy, candidates, observations, defer):
+def defer_worker(job: dict, now: float, reason: str) -> None:
+    # Only the fenced worker failure, lost lease and explicit worker handback
+    # use this transition. Policy deferrals go through Scheduler.defer.
+    job.update(
+        service_recovery=True,
+        state='retry',
+        available_at=now + min(RETRY_BACKOFF_CAP_SECONDS, 5 * 2 ** min(7, max(0, job['attempt'] - 1))),
+        retry_started_at=job.get('retry_started_at', now),
+        token='',
+        lease_until=0.0,
+        # Only bounded machine reason codes belong here, never provider errors/text.
+        failure=reason,
+    )
+
+
+def expire_lease(tx, job, now, *, stage_policy, candidates, observations):
     # Pin the enforcement decision once for this lease, including an explicit rollback.
     decision = retry_cap(job['owner_id'], 0, 1, enforce=True)
     if decision is not None:
@@ -77,7 +93,7 @@ def expire_lease(tx, job, now, *, stage_policy, candidates, observations, defer)
         event = 'quarantined'
     else:
         # refactor: superseded by retry_policy when CAPTURE_COVERAGE_MODE=serve
-        defer(job, now, 'lease_expired')
+        defer_worker(job, now, 'lease_expired')
         event = 'lease_expired'
     return event, job['duration_seconds'], decision
 

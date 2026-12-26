@@ -562,7 +562,9 @@ class ProviderSttStore:
 
         return self.store.run(commit)
 
-    def invalidate_eligibility(self, segment_id: str, *, eligible_at: float | None = None) -> bool:
+    def invalidate_eligibility(
+        self, segment_id: str, *, eligible_at: float | None = None, reason: str | None = None
+    ) -> bool:
         """Clear a parked period, or persist the next period's scheduled eligibility boundary."""
 
         def commit(tx):
@@ -577,6 +579,8 @@ class ProviderSttStore:
             else:
                 job[ELIGIBLE_AT_FIELD] = eligible_at
                 job[ELIGIBILITY_SOURCE_FIELD] = ELIGIBILITY_SOURCE_DEFERRED
+                if reason == DispatchReason.ALLOWANCE_EXHAUSTED.value:
+                    job['allowance_waited'] = True
             tx.put('jobs', segment_id, job)
             return True
 
@@ -1298,6 +1302,18 @@ class ProviderSttStage:
             for service, lease in slots.items():
                 self._release_slot(segment_id, service, lease)
 
+    def _funding_hold(self, segment_id: str, job: dict, item: WorkItem, route: SttRoute) -> UnitOutcome | None:
+        now = self.clock()
+        decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
+        wait = funding_retry_seconds(decision, job=job, now=now)
+        if wait is None:
+            return None
+        reason = decision[1] if isinstance(decision, tuple) else None
+        retry_at = now + wait
+        self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at, reason=reason)
+        cause = 'funding_hold' if reason in _DURABLE_DENIALS else None
+        return UnitOutcome('deferred', 'not_due', retry_at, defer_cause=cause)
+
     def _prepare_call(self, segment_id: str, slots: dict[str, float]) -> UnitOutcome | _Call:
         streak = self.slot_streak
         if streak is not None and slot_precheck.may_skip_fence(streak):
@@ -1329,16 +1345,8 @@ class ProviderSttStage:
         elif legacy is not None and not stopped:
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.LEGACY_PERIOD)
         else:
-            funding_now = self.clock()
-            decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
-            wait = funding_retry_seconds(decision, job=job, now=funding_now)
-            if wait is not None:
-                retry_at = funding_now + wait
-                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
-                durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
-                return UnitOutcome(
-                    'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
-                )
+            if deferred := self._funding_hold(segment_id, job, item, route):
+                return deferred
         attempts = attempts_of(job)
         candidates = self._candidates(route)
         open_services = [service for service in candidates if _can_attempt(attempts, service)]
@@ -1394,16 +1402,8 @@ class ProviderSttStage:
         # Download/inspection can queue behind other work. Recheck before the
         # one durable provider intent; denial must leave it unspent.
         if (route.provider_reason != 'byok' and legacy is None) or server_text.refused(item.owner_id):
-            funding_now = self.clock()
-            decision = self.allowed(item.owner_id, item.duration_seconds, route.provider_service)
-            wait = funding_retry_seconds(decision, job=job, now=funding_now)
-            if wait is not None:
-                retry_at = funding_now + wait
-                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
-                durable_hold = isinstance(decision, tuple) and decision[1] in _DURABLE_DENIALS
-                return UnitOutcome(
-                    'deferred', 'not_due', retry_at, defer_cause='funding_hold' if durable_hold else None
-                )
+            if deferred := self._funding_hold(segment_id, job, item, route):
+                return deferred
         if not open_services:
             # Only after a failover back to pending: every permitted vendor is spent or forbidden.
             reason = (job.get('provider_intent') or {}).get('failure') or {

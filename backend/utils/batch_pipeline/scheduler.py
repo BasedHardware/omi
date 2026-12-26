@@ -55,7 +55,7 @@ from utils.batch_pipeline.control import activate, consume_frontier_hint, field,
 from utils.batch_pipeline.errors import error_site_field, validate_worker_failure
 from utils.batch_pipeline.held_terminal import refused_for_good
 from utils.batch_pipeline.input_retention import sync_input_age_deleted
-from utils.batch_pipeline.retry_policy import quarantine_job, expire_lease, observe_recovery
+from utils.batch_pipeline.retry_policy import defer_worker, quarantine_job, expire_lease, observe_recovery
 from config.backlog_state_machine import MAX_HELD_REDRIVES, held_redrive_budget_enabled, held_redrive_counter_enabled
 from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_pipeline_legacy_period import legacy_period, stamped_period
@@ -64,7 +64,6 @@ from database.guarded_scan import GuardedScan
 
 QUANTUM_SECONDS = 30.0
 LEASE_SECONDS = 120.0
-RETRY_BACKOFF_CAP_SECONDS = 600
 MAX_ACTIVE_OWNERS = 1024
 MAX_VISITS = 128
 # Offer one unreserved turn after a maximum-size batch of FRESH leases.
@@ -227,6 +226,13 @@ def _prefer_merge_head(
     return head
 
 
+def clear_policy_hold(job: dict) -> None:
+    """End the current hold without forgetting why an older job waited."""
+    prior = job.pop('last_policy_hold', None)
+    if isinstance(prior, dict) and prior.get('reason') == 'allowance_exhausted':
+        job['allowance_waited'] = True
+
+
 def stage_ready_lease(tx: Transaction, queue_key: str, queue: dict, job: dict, now: float) -> str:
     """Buffer the ready-to-leased transition after the caller selects and checks the job."""
     token = uuid.uuid4().hex
@@ -245,7 +251,7 @@ def stage_ready_lease(tx: Transaction, queue_key: str, queue: dict, job: dict, n
     if not job.get('requires_compute_admission') and not cap_dispatch_enabled(job['owner_id'], 'batch'):
         # The pump dispatches this lease without admission, so it
         # is a real commitment: a parked hold must not hide it.
-        job.pop('last_policy_hold', None)
+        clear_policy_hold(job)
     tx.put('queues', queue_key, queue)
     tx.put('jobs', job['segment_id'], job)
     return token
@@ -295,18 +301,6 @@ def _prefer_protected(tx, queue, job, budget, now, max_seconds):
         tx.put('jobs', candidate['segment_id'], candidate)
         return candidate
     return None
-
-
-def _defer(job: dict, now: float, reason: str) -> None:
-    job.update(
-        state='retry',
-        available_at=now + min(RETRY_BACKOFF_CAP_SECONDS, 5 * 2 ** min(7, max(0, job['attempt'] - 1))),
-        retry_started_at=job.get('retry_started_at', now),
-        token='',
-        lease_until=0.0,
-        # Only bounded machine reason codes belong here, never provider errors/text.
-        failure=reason,
-    )
 
 
 def stored_identity(job: dict) -> dict:
@@ -1117,7 +1111,7 @@ class Scheduler:
                 if quarantine and padded_retry in {'empty', 'skipped_oversize', 'skipped_long_speech'}:
                     job['worker_empty_evidence'] = {'padded_retry': padded_retry, 'version': 1}
             else:
-                _defer(job, now, 'worker_failed')
+                defer_worker(job, now, 'worker_failed')
             tx.put('jobs', segment_id, job)
             return job['state'], job['attempt'], job['duration_seconds']
 
@@ -1202,6 +1196,9 @@ class Scheduler:
             )
             if held_reason:
                 job['compute_decision'] = {'reason': held_reason, 'outcome': 'held', 'at': now}
+                clear_policy_hold(job)
+                if held_reason == 'allowance_exhausted':
+                    job['allowance_waited'] = True
                 job['last_policy_hold'] = {'reason': held_reason, 'at': now}
             if allowance_hold.enabled() and held_reason == 'allowance_exhausted' and allowance_hold.park(tx, job, now):
                 return True
@@ -1231,7 +1228,7 @@ class Scheduler:
             job = tx.get('jobs', segment_id)
             if not owns_lease(job, token, now):
                 return False
-            _defer(job, now, 'lease_released')
+            defer_worker(job, now, 'lease_released')
             tx.put('jobs', segment_id, job)
             return True
 
@@ -1264,7 +1261,6 @@ class Scheduler:
                         stage_policy=stage_in_transaction,
                         candidates=candidates,
                         observations=observations,
-                        defer=_defer,
                     )
                 elif state == 'retry' and job.get('state') == 'retry' and job['available_at'] <= now:
                     if segment_id in protected_ids and not protected_share.eligible(job, now):

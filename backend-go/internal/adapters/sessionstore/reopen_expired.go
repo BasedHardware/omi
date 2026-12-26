@@ -76,10 +76,10 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 			return err
 		}
 		if period == "" {
-			if s.WaiveServiceRecovery {
-				return releaseIntro(ctx, tx, uid, held.Chunk.Key)
-			}
-			return nil
+			// No authorization was issued. Cancel this pending reservation
+			// even in shadow mode, just like the monthly grant below. The
+			// replacement goes through admission and may still be charged.
+			return releaseIntro(ctx, tx, uid, held.Chunk.Key)
 		}
 		_, err = tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period)
 		return err

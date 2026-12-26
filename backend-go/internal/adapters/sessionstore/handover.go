@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -35,7 +36,8 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	var handles []string
 	var charged string
 	var seconds float64
-	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
+	advance := func(db database) error {
+		return db.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
 		route=CASE WHEN $6::jsonb IS NULL THEN c.route ELSE 'modulate' END,
         service_recovery=`+recoveryDecision+`,
@@ -51,7 +53,24 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
 		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,COALESCE(c.metadata->>'free_period','')`,
-		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged)
+			a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged)
+	}
+	var err error
+	if moved == nil && s.WaiveServiceRecovery {
+		// Silence completes here without Settle. Return the introductory grant
+		// under the same reservation fence, or leave both changes uncommitted.
+		err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := advance(tx); err != nil {
+				return err
+			}
+			if charged != "" {
+				return nil
+			}
+			return releaseIntro(ctx, tx, a.Tenant(), key)
+		})
+	} else {
+		err = advance(s.pool)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

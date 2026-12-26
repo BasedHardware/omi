@@ -20,7 +20,7 @@ from utils.stt_cap_dispatch import sync_admission
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
-from utils.batch_pipeline.scheduler import owns_lease
+from utils.batch_pipeline.scheduler import clear_policy_hold, owns_lease
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.executors import db_executor, run_blocking
 from utils.sync.backfill import reserve_backfill_speech, retry_after_next_utc_day
@@ -370,7 +370,7 @@ async def authorize(
                 if not idle and legacy is not None and stamped_period(latest) is None:
                     # Never cleared once recorded: audio admitted as legacy stays on its capture month.
                     latest[LEGACY_PERIOD_FIELD] = legacy
-                latest.pop('last_policy_hold', None)  # an allow ends the parked hold
+                clear_policy_hold(latest)
                 if time.monotonic() >= deadline:
                     return False
                 tx.put('jobs', segment, latest)

@@ -55,6 +55,7 @@
     "result": {
      "outcome": "success"
     },
+    "service_recovery": true,
     "state": "committed",
     "unit_kind": "capture_span",
     "worker_failure": {
@@ -86,7 +87,8 @@
     "recovery_version": 1,
     "result": {
      "outcome": "success"
-    }
+    },
+    "service_recovery": true
    },
    "job_transitions": [
     "<1s ready",
@@ -168,6 +170,7 @@
     "result": {
      "outcome": "success"
     },
+    "service_recovery": true,
     "state": "committed",
     "unit_kind": "capture_span",
     "worker_failure": {
@@ -199,7 +202,8 @@
     "recovery_version": 1,
     "result": {
      "outcome": "success"
-    }
+    },
+    "service_recovery": true
    },
    "job_transitions": [
     "<1s ready",
@@ -281,6 +285,7 @@
     "result": {
      "outcome": "success"
     },
+    "service_recovery": true,
     "state": "committed",
     "unit_kind": "capture_span",
     "worker_failure": {
@@ -312,7 +317,8 @@
     "recovery_version": 1,
     "result": {
      "outcome": "success"
-    }
+    },
+    "service_recovery": true
    },
    "job_transitions": [
     "<1s ready",
@@ -394,6 +400,7 @@
     "result": {
      "outcome": "success"
     },
+    "service_recovery": true,
     "state": "committed",
     "unit_kind": "capture_span",
     "worker_failure": {
@@ -425,7 +432,8 @@
     "recovery_version": 1,
     "result": {
      "outcome": "success"
-    }
+    },
+    "service_recovery": true
    },
    "job_transitions": [
     "<1s ready",
@@ -507,6 +515,7 @@
     "result": {
      "outcome": "success"
     },
+    "service_recovery": true,
     "state": "committed",
     "unit_kind": "capture_span",
     "worker_failure": {
@@ -538,7 +547,8 @@
     "recovery_version": 1,
     "result": {
      "outcome": "success"
-    }
+    },
+    "service_recovery": true
    },
    "job_transitions": [
     "<1s ready",
@@ -620,6 +630,7 @@
     "result": {
      "outcome": "success"
     },
+    "service_recovery": true,
     "state": "committed",
     "unit_kind": "capture_span",
     "worker_failure": {
@@ -651,7 +662,8 @@
     "recovery_version": 1,
     "result": {
      "outcome": "success"
-    }
+    },
+    "service_recovery": true
    },
    "job_transitions": [
     "<1s ready",
@@ -733,6 +745,7 @@
     "result": {
      "outcome": "success"
     },
+    "service_recovery": true,
     "state": "committed",
     "unit_kind": "capture_span",
     "worker_failure": {
@@ -764,7 +777,8 @@
     "recovery_version": 1,
     "result": {
      "outcome": "success"
-    }
+    },
+    "service_recovery": true
    },
    "job_transitions": [
     "<1s ready",

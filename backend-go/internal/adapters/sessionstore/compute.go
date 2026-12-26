@@ -161,6 +161,7 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
                    THEN $5::int ELSE $2::int END
     ), claimed AS (
 		UPDATE session_chunks c SET retention_generation=(SELECT generation FROM seed),state='reserved',allowance_deadline=NULL,attempts=c.attempts+1,reservation=nextval('session_claim_token')::text,
+		  service_recovery=CASE WHEN c.state='reserved' THEN ` + recoveryDecision + ` ELSE c.service_recovery END,
 		  reserved_at=statement_timestamp(),lease_until=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM packed p WHERE c.uid=p.uid AND c.chunk_key=p.chunk_key
 		RETURNING c.*
