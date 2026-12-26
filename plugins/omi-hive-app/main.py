@@ -96,7 +96,6 @@ def hive_graphql_request(
 
     print(f"🐝 Hive GraphQL Request:")
     print(f"   URL: {HIVE_GRAPHQL_URL}")
-    print(f"   Query: {query[:100]}...")
 
     try:
         response = requests.post(

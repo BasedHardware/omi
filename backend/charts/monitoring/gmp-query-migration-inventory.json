@@ -7735,7 +7735,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 503
+    "query_consumers": 502
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

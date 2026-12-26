@@ -16,6 +16,10 @@ Now the rolled-back job stays owed (`leftovers_owed`, no `expires_at`), and the 
    under it. Anything else is asked again the next day.
 4. It deletes only the listed versions, and never one stored before the job was admitted.
 
+A merge that recommits framed audio in the regional bucket reserves a route under the merged ID itself. If it then
+stops, that route keeps its copies too, and `kept_referenced` counts them daily. `AUDIO_CUSTODY_FRAMED_PERCENT` is 0, so
+no new audio has that form. This has to be solved before the percent is raised.
+
 A legal hold or a busy account is a wait. A failure repeats after 10 minutes, and daily after the fifth.
 `omi_conversation_merge_leftover_objects_total` counts `removed`, `kept_older`, `kept_referenced`, `kept_changed` and
 `failed`. `MERGE_LEFTOVER_CLEANUP_ENABLED=false` stops all deletes and keeps the jobs owed. Merges

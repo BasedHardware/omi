@@ -317,6 +317,8 @@ def _cleanup_with_hold(monkeypatch, hold) -> tuple[list, list]:
         chat_file.chat_db, 'get_chat_files', lambda *_args: [_stored_row('note.txt', 'text/plain', 'text')]
     )
     monkeypatch.setattr(chat_file.chat_db, 'delete_multi_files', lambda _uid, files: rows.extend(files))
+    monkeypatch.setattr(chat_file.chat_db, 'remove_file_text', lambda *_args: None)
+    monkeypatch.setattr(chat_file.chat_db, 'remove_files_from_chat_session', lambda *_args: None)
     monkeypatch.setattr(
         chat_file.openai, 'files', SimpleNamespace(delete=lambda file_id, **_kwargs: provider.append(file_id))
     )
