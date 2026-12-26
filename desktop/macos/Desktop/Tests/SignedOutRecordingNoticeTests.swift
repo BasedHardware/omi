@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class SignedOutRecordingNoticeTests: XCTestCase {
-  private var defaults: UserDefaults!
+  private var defaults = UserDefaults.standard
   private var suite = ""
   private var delivered = 0
   private var withdrawn = 0
@@ -12,7 +12,7 @@ final class SignedOutRecordingNoticeTests: XCTestCase {
 
   override func setUp() async throws {
     suite = "SignedOutRecordingNoticeTests-\(UUID().uuidString)"
-    defaults = UserDefaults(suiteName: suite)
+    defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
   }
 
   override func tearDown() async throws {
