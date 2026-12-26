@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,37 +118,67 @@ func TestAudioErasedByCloudSyncOffIsTranscribedWhenSentAgain(t *testing.T) {
 }
 
 // An upload that partly repeats transcribed audio sends only its own piece, also when that piece was erased.
-func TestErasedPieceOfAPartlyRepeatedUploadStartsAgain(t *testing.T) {
-	f := newResendFixture(t)
+// sendPage sends one clip of an upload that also has the other clip. The server may know that one already.
+func (f *resendFixture) sendPage(clip, other session.Audio, known bool) session.UploadReceipt {
+	f.t.Helper()
 	key := func(clip session.Audio) session.IdempotencyKey {
 		return session.Key("owner", clip.CaptureStart, sha256.Sum256(clip.Bytes))
 	}
-	known, own := clipAt(5000), clipAt(handoverKeyStart)
-	send := func() session.UploadReceipt {
-		t.Helper()
-		now := time.Now().UTC()
-		intake := session.Intake{Queue: f.gpu.queue, Store: f.gpu.store, Objects: f.objects}
-		receipt, err := intake.AdmitUpload(t.Context(), "owner", []session.Audio{own}, session.UploadDetails{
-			Files: 1, Lane: "backfill", EngineEpoch: 1, ContentID: string(session.Key("owner", 0, sha256.Sum256([]byte("both")))),
-			Keys: []session.IdempotencyKey{key(known), key(own)}, Covered: []session.IdempotencyKey{key(known)},
-			Plan:      &session.PlanObservation{Plan: "basic", Now: now},
-			Allowance: &session.AllowanceClaim{Seconds: 600, Period: now.Format("2006-01")}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return receipt
+	now := time.Now().UTC()
+	details := session.UploadDetails{
+		Files: 1, Lane: "backfill", EngineEpoch: 1, ContentID: string(session.Key("owner", 0, sha256.Sum256([]byte("both")))),
+		Keys: []session.IdempotencyKey{key(clip), key(other)}, Plan: &session.PlanObservation{Plan: "basic", Now: now},
+		Allowance: &session.AllowanceClaim{Seconds: 600, Period: now.Format("2006-01")}}
+	if known {
+		details.Covered = []session.IdempotencyKey{key(other)}
 	}
+	receipt, err := session.Intake{Queue: f.gpu.queue, Store: f.gpu.store, Objects: f.objects}.AdmitUpload(
+		f.t.Context(), "owner", []session.Audio{clip}, details)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return receipt
+}
+
+func TestErasedPieceOfAPartlyRepeatedUploadStartsAgain(t *testing.T) {
+	f := newResendFixture(t)
+	known, own := clipAt(5000), clipAt(handoverKeyStart)
 	f.mustSend(600, known)
 	f.transcribe()
-	handle := send().Handle
+	handle := f.sendPage(own, known, true).Handle
 	f.notice(sessionprivacy.Notice{Refused: true, PurgeStaging: true})
 	f.cleanUp()
 	f.cloudSyncOn()
 	if status, again := f.status(handle); status.Status != "partial_failure" || !again {
 		t.Fatalf("erased: %+v again %t", status, again)
 	}
-	if receipt := send(); !receipt.Inserted || receipt.Handle != handle || f.transcribe() != 1 {
+	if receipt := f.sendPage(own, known, true); !receipt.Inserted || receipt.Handle != handle || f.transcribe() != 1 {
 		t.Fatalf("resend: %+v", receipt)
+	}
+	if status, again := f.status(handle); status.Failed != 0 || again {
+		t.Fatalf("transcribed: %+v again %t", status, again)
+	}
+}
+
+// The first page of an upload names a copy that is erased before the last page arrives.
+func TestErasedAudioDoesNotStartAgainWithTheCopyOfAnEarlierPage(t *testing.T) {
+	f := newResendFixture(t)
+	first, last := clipAt(handoverKeyStart), clipAt(5000)
+	f.mustSend(600, first)
+	f.sendPage(first, last, false)
+	f.notice(sessionprivacy.Notice{Refused: true, PurgeStaging: true})
+	f.exec("UPDATE session_external_parts SET retry_at=now()+interval '1 hour'") // the cleanup has not come to the page yet
+	f.cleanUp()
+	f.cloudSyncOn()
+	handle := f.sendPage(last, first, false).Handle
+	if n := f.one("SELECT count(*) FROM session_chunks WHERE state='failed' AND object_uri IS NULL"); n != 1 || f.transcribe() != 1 {
+		t.Fatalf("%v erased pieces stayed closed", n)
+	}
+	if status, again := f.status(handle); status.Failed != 1 || !again {
+		t.Fatalf("last page: %+v again %t", status, again)
+	}
+	if receipt := f.sendPage(first, last, false); !receipt.Inserted || f.reserved() != 14 || f.transcribe() != 1 || f.reserved() != 8 {
+		t.Fatalf("resend: %+v reserved %v", receipt, f.reserved())
 	}
 	if status, again := f.status(handle); status.Failed != 0 || again {
 		t.Fatalf("transcribed: %+v again %t", status, again)
@@ -483,7 +516,7 @@ func (f *resendFixture) tombstoneSession() {
 // While the marks cannot be read, the phone is asked to send again later.
 func TestErasedAudioWaitsUntilDeletionsCanBeRead(t *testing.T) {
 	f := newResendFixture(t)
-	f.mustSend(0, clipAt(handoverKeyStart))
+	handle := f.mustSend(0, clipAt(handoverKeyStart)).Handle
 	f.eraseWaiting()
 	f.cloudSyncOn()
 	read := f.gpu.store.ReadDeletion
@@ -499,6 +532,14 @@ func TestErasedAudioWaitsUntilDeletionsCanBeRead(t *testing.T) {
 		}
 		if f.want(session.Failed, session.GPU); len(f.objects.staged) != 0 || f.reserved() != 0 {
 			t.Fatalf("%s: %d copies, reserved %v", name, len(f.objects.staged), f.reserved())
+		}
+		// A phone that only asks for its result still gets it.
+		poll := httptest.NewRequestWithContext(t.Context(), http.MethodGet, sessionStatusPath+handle, http.NoBody)
+		poll.SetPathValue("handle", handle)
+		answer := httptest.NewRecorder()
+		sessionHTTP{store: f.gpu.store, queue: f.gpu.queue}.status(answer, poll, "owner")
+		if answer.Code != http.StatusOK || !strings.Contains(answer.Body.String(), `"status":"failed"`) {
+			t.Fatalf("%s: poll %d", name, answer.Code)
 		}
 	}
 	f.gpu.store.ReadDeletion = read

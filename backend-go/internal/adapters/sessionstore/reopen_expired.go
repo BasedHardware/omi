@@ -142,6 +142,7 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 // received_at stays, because deletions are compared with when the audio first came.
 // $7 says the stored copy is under a hold: it does not end with its age, so the new
 // attempt gets its full time.
+// An erased chunk needs a copy made since. A page stored before the erase still names the old one.
 const reopenExpiredSQL = `WITH reopened AS (
 	UPDATE session_chunks c SET state='pending',route=$3,object_uri=$4,object_generation=$5,attempts=0,
 		settled_at=NULL,allowance_deadline=NULL,ready_at=statement_timestamp(),
@@ -151,6 +152,7 @@ const reopenExpiredSQL = `WITH reopened AS (
 			||CASE WHEN c.metadata ?| ` + sentMarks + ` THEN '{"vendor_sent":true}'::jsonb ELSE '{}'::jsonb END
 	FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND ` + startsAgain + ` AND ` + reopenScope + `
 		AND NOT COALESCE($6::jsonb ?| ` + serverHeldKeys + `,false)
+		AND (c.object_uri IS NOT NULL OR to_timestamp($5::bigint/1000000.0)>c.settled_at)
 	RETURNING c.uid,c.session_id
 ) UPDATE sessions SET last_chunk_at=clock_timestamp(),` + reopenEmptySQL + `
 	FROM reopened r WHERE sessions.uid=r.uid AND sessions.session_id=r.session_id

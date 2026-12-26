@@ -16,6 +16,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -305,12 +306,14 @@ func TestEarlySealReportsAFinishedDeletion(t *testing.T) {
 func TestAFailedFileIsRetriedAfterItsEpochIsSealed(t *testing.T) {
 	p := newParkedOwner(t)
 	p.store.SecondTranscriber = true
+	p.store.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) { return false, nil }
 	p.mustAdmit(parkedEpoch, "failed", 100, true)
 	key := parkedKey(100)
 	status := func() (state string, reopenable bool) {
 		t.Helper()
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, sessionStatusPath+key.UploadID(), http.NoBody)
 		request.SetPathValue("handle", key.UploadID())
+		request.Header.Set("X-Omi-Session-Replay", "1")
 		response := httptest.NewRecorder()
 		sessionHTTP{store: p.store, queue: p.queue}.status(response, request, "owner")
 		var body struct {
