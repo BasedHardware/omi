@@ -59,10 +59,14 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 }
 
 // lostSession explains why a session's conversation no longer names it. Before the
-// first flush, a missing row or a cleared link is also what discardEmpty leaves.
+// first flush, discardEmpty also leaves a cleared link, or no row where the session had
+// its own. It never removes a recording the session matched: the owner did.
 func lostSession(row session.Session, found bool, fields map[string]any) error {
-	kind, _ := row.Kind.Normalize()
-	if kind == session.ExternalUpload && row.Flushed == 0 && (!found || (!truthy(fields["deleted"]) && fields[sessionBinding] == nil)) {
+	unlinked := !truthy(fields["deleted"]) && fields[sessionBinding] == nil
+	if !found {
+		unlinked = row.ConversationID == row.ID
+	}
+	if kind, _ := row.Kind.Normalize(); kind == session.ExternalUpload && row.Flushed == 0 && unlinked {
 		return session.ErrUnlinked
 	}
 	return session.ErrDeleted

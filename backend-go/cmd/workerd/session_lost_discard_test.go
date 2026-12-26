@@ -118,20 +118,45 @@ func TestLostEmptyCleanupKeepsTheMatchedRecording(t *testing.T) {
 			t.Fatal("the speech did not reach its recording")
 		}
 	})
+	// The purge names the recording, so a session that lost it must keep that name.
 	for _, speech := range []bool{false, true} {
-		t.Run(fmt.Sprintf("deleted/speech=%t", speech), func(t *testing.T) {
+		t.Run(fmt.Sprintf("deleted before the retry/speech=%t", speech), func(t *testing.T) {
 			f, wire := loseDiscard(t, true)
 			if speech {
 				f.resend(wire)
 			}
 			f.leaveDeletion("recording", "tombstone")
-			f.expireInitialize()
 			if err := f.publishExternal(f.runtime.writer); err != nil {
 				t.Fatal(err)
 			}
-			f.checkNeverRestored(false)
+			if f.count("SELECT count(*) FROM sessions WHERE conversation_id='recording' AND deleted_at IS NOT NULL") != 1 {
+				t.Fatal("the purge can no longer find the session")
+			}
+			f.leaveDeletion("recording", "delivered notice")
+			for range 4 {
+				if err := f.purgePass(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if f.count("SELECT count(*) FROM sessions") != 0 || f.count("SELECT count(*) FROM session_chunks") != 0 {
+				t.Fatal("the deletion left speech behind")
+			}
 		})
 	}
+	t.Run("deleted after the retry", func(t *testing.T) {
+		f, wire := loseDiscard(t, true)
+		f.resend(wire)
+		if err := f.publishExternal(f.runtime.writer); err != nil {
+			t.Fatal(err)
+		}
+		f.checkNotDeleted()
+		f.leaveDeletion("recording", "tombstone")
+		f.expireInitialize()
+		if err := f.publishExternal(f.runtime.writer); err != nil {
+			t.Fatal(err)
+		}
+		f.checkNeverRestored(false)
+	})
 }
 
 // A pass that cannot read a deletion's records waits. It neither ends the session nor creates for it.
