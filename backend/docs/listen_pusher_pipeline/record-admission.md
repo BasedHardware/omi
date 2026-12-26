@@ -149,6 +149,13 @@ first auth message; the backend fixes its platform to `web` before creating
 the conversation. Missing provenance remains unknown rather than being
 assigned to a different device.
 
+Workerd checks ordinary metered files from one named iPhone with trusted timestamps
+against landed live audio from the same source and device. At usage publication a
+proven repeat costs no extra minutes. Otherwise speech counts in its original month
+after two hours, or after 24 hours if checks remain unavailable. Automatic checks
+share one lookup per owner per minute. `GO_BATCH_REPEAT_CHECK_ENABLED=off` counts
+new files immediately. [Rollout and fair use](changes/2026-12-25-repeat-charge.md).
+
 ### Mobile Standard batch admission
 
 Flutter requests renewal every 60 seconds with `mobile_batch_capability_v1: true`
@@ -508,6 +515,10 @@ no discovery scan. Default dry-run accepts `ro-prod` or `prod-operator` (use the
 outputs only counts, closed dispositions and `plan_sha256`. Apply requires a separately authorized operator using `prod-operator` with
 `--apply --approve-plan-sha256 DIGEST`; the fresh plan must match the approved digest, including source generation/digest proofs and
 conversation/job state. Firestore emulator use is refused for both.
+
+Dry-run-only `--diagnostics` adds aggregate proof reasons, read failures and decode outcomes outside the digest.
+With `--cohort-file` it also splits distinct recordings in the exact list by private membership and omits the digest from output.
+See the [three-job operator procedure](changes/2026-12-25-seal-proof-diagnostics.md) for private inputs and read limits.
 
 The tool requires `record_pending`, a completed batch-owned retained conversation, no failed upload marker, no live/unknown producer, and
 generation-pinned retained units whose last durable end covers both current and frozen `finished_at` (the same 100 ms tolerance as record

@@ -184,6 +184,20 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "(sum(max_over_time(omi_sync_second_audio_disagreements_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])) or vector(0)) + (sum(max_over_time(omi_sync_second_audio_stop_failed_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])) or vector(0))",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_second_audio_disagreements_total",
+        "omi_sync_second_audio_stop_failed_total"
+      ],
+      "owner_title": "Backend-sync - unsafe audio agreement or failed stop",
+      "owner_uid": "omi-second-audio-disagreement",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_capture_retry_cap_total{outcome=\"quarantine\"}[30m])) or vector(0)",
       "file": "alerts/backlog-state-machine.json",
       "issues": [],
@@ -1217,6 +1231,19 @@
       ],
       "owner_title": "omi-device-wedge-other-prom",
       "owner_uid": "omi-device-wedge-other-prom",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_soniox_connected_seconds_total{fallback_reason=\"display_only\"}[1h]))",
+      "file": "alerts/display-only-live-words.json",
+      "issues": [],
+      "metrics": [
+        "omi_soniox_connected_seconds_total"
+      ],
+      "owner_title": "Display-only live words exceeded hourly provider budget",
+      "owner_uid": "omi-display-only-live-words",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -7699,7 +7726,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 499
+    "query_consumers": 501
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

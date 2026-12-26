@@ -93,45 +93,26 @@ census.
 ### Exact-membership repair hold
 
 The guard is disabled when both the expected revision and manifest are absent.
-When enabled, repair writers
-require an exact path list from the dedicated Secret named by
+When enabled, repair writers read an exact path list from the dedicated Secret
 `recordRepairHold.secretName`; `recordRepairHold.revision` must match the
-manifest's revision. Missing, malformed or mismatched input refuses the
-affected write. The hold checks exact `users/{uid}/conversations/{cid}` paths
-at the seal, no-job backfill, partial-finish, partial continuation and atomic
-continuation-admission boundaries. It adds no recording marker and emits no
-membership paths. Deleted and privacy-blocked rows retain their existing
-handling. Phone late-upload acceptance remains on its separate path.
+manifest revision. Missing, malformed or mismatched input refuses the write.
+The hold checks exact `users/{uid}/conversations/{cid}` paths at seal, no-job
+backfill, partial-finish, partial continuation, atomic continuation admission,
+producer seals, lease recovery, WAL wakes, orphan registration and native
+admission. It adds no recording marker and emits no membership paths; deleted
+and privacy-blocked rows, phone late-upload acceptance, session custody, upload
+revisions and receipts keep their existing paths.
 
 There is no time-based expiry. Release only individually cleared recordings
-with a new reviewed revision. For the Dec 23 incident, first fix the refusal
-and verify decoding and interior coverage, including raw-live files and
-confirmed pauses. Keep unexplained gaps pending and gaps of at least 30 seconds
-open for phone uploads. Release five clean recordings first. Check for one
-transcript per recording, no additional conversation or notification, and
-the remaining budget before expanding. The guard also covers producer seals, lease recovery, WAL wakes,
-orphan registration and native admission. Session custody, upload revisions
-and receipts continue. Recheck newly arrived bytes before each release.
-
-Only after independent approval, use a private Secret Manager version N of
-`record-repair-hold` with manifest revision string N. Mirror identical bytes
-to immutable Kubernetes Secret `record-repair-hold-N` under key
-`RECORD_REPAIR_HOLD_MANIFEST_JSON`. Set all four production Cloud Run
-`RECORD_REPAIR_HOLD_REVISION` values to N in the overlay. Compose binds
-the pinned secret, including on backend-integration. Set
-`recordRepairHold` enabled with revision N and that Kubernetes secret name
-in production values for batch-pipeline-worker, backend-listen, pusher
-and pushd serve. Run `python3 backend/deploy/compose_runtime_env.py` and
-repeat with `--check`. Overrides outside versioned values evade this check.
-Verify actual rendered bindings for the repair CronJob, sweeper, seal
-worker and all producers. Supply the same pair to any manual apply process.
-Never mount the manifest on the general batch worker.
-
-Validate the manifest privately before rollout. A broken pin can block
-unrelated transitions or prevent pushd startup. Verify matching revisions
-and no old replicas, in-flight jobs or unguarded manual writers before
-relying on any change. A matching stale pair passes local validation.
-Restore prior membership and repeat these checks to undo a release.
+with a new reviewed revision. For the Dec 23 incident, fix the refusal and
+verify decoding and interior coverage, including raw-live files and confirmed
+pauses. Keep unexplained gaps pending, leave gaps of at least 30 seconds open
+for phone uploads, and release five clean recordings first. Check one transcript
+per recording, no extra conversation or notification, and remaining budget
+before expanding; recheck newly arrived bytes before each release. Activation
+uses private revision-pinned Secrets wired to the serving charts and the four
+production Cloud Run `RECORD_REPAIR_HOLD_REVISION` values; rollout, validation
+and undo steps are in the [change note](changes/2026-12-25-exact-record-repair-hold.md).
 
 Release order: keep `recordSealRules.partialEnabled=false` until every old pusher has drained. Roll pusher first; require rollout completion
 **and** an authoritative PodList with zero old-image pusher instances, including terminating ones. Roll all CPU admission/projection hosts

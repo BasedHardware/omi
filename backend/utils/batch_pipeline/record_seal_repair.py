@@ -1,6 +1,7 @@
 """Exact-job record seal repair. Plans stay private; public reports are aggregates."""
 
 from collections import Counter
+from contextlib import nullcontext
 from datetime import datetime
 import hashlib
 import json
@@ -252,6 +253,7 @@ def plan_seals(
     repair_upload_failed=False,
     repair_closed=False,
     wake_admission=False,
+    proof_counts=None,
 ):
     entries = []
     for job_id in sorted(job_ids):
@@ -291,14 +293,15 @@ def plan_seals(
                     lease_metrics.EXPIRED_WOULD.inc()
                 observe_orphan_parked(job, row, refusal, seal_path='repair')
             else:
-                proof = retained_tail_proof(
-                    {**job, 'segment_id': job_id},
-                    row,
-                    storage_client,
-                    artifacts,
-                    check_budget=check_budget,
-                    diagnostics=diagnostics,
-                )
+                with proof_counts.observe(len(entries)) if proof_counts is not None else nullcontext():
+                    proof = retained_tail_proof(
+                        {**job, 'segment_id': job_id},
+                        row,
+                        storage_client,
+                        artifacts,
+                        check_budget=check_budget,
+                        diagnostics=diagnostics,
+                    )
                 entry.update(disposition='eligible', proof_sha256=proof, **diagnostics)
         except BatchPrivacyBlocked:
             entry['disposition'] = 'privacy_refused'

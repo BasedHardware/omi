@@ -3,7 +3,7 @@
 import './share-note.css';
 
 /** A shared note that failed to render (network or server error, not a missing note). */
-export default function Error({ reset }: { error: Error; reset: () => void }) {
+export default function Error() {
   return (
     <div className="share-note">
       <section className="sn-page sn-notfound">
@@ -15,7 +15,12 @@ export default function Error({ reset }: { error: Error; reset: () => void }) {
         <div
           style={{ marginTop: 28, display: 'flex', justifyContent: 'center', gap: 12 }}
         >
-          <button type="button" className="sn-pill" onClick={() => reset()}>
+          {/* Next's `reset` only renders the failed answer again. */}
+          <button
+            type="button"
+            className="sn-pill"
+            onClick={() => window.location.reload()}
+          >
             Try again
           </button>
           <a href="https://omi.me" className="sn-pill sn-pill-ghost">

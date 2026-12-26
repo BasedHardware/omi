@@ -26,6 +26,7 @@ SETTINGS = {
     "GO_BATCH_CHUNK_RECOVERY": "chunkRecovery",
     "GO_BATCH_GPU_SECOND_TRANSCRIBER": "gpuSecondTranscriber",
     "GO_BATCH_KEEP_STAGED_AUDIO": "keepStagedAudio",
+    "GO_BATCH_REPEAT_CHECK_ENABLED": "repeatCheck",
     "GO_BATCH_ROUTE_METRICS_ENABLED": "routeMetrics",
     "GO_BATCH_SAVE_SESSION_AUDIO": "saveSessionAudio",
     "GO_BATCH_SESSION_NATIVE_RECORD": "nativeRecord",
