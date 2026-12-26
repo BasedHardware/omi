@@ -233,10 +233,15 @@ func (s *sessionRuntime) promoteAudio(ctx context.Context) error {
 	if !s.ages.leader.Acquire(ctx) {
 		return nil
 	}
+	now := s.ages.now()
+	// Without a valid list no claim is answered either. The claims count and alert on it.
+	list, _, reason := s.audioList.read(now)
+	if s.audioList == nil || reason != "" {
+		return nil
+	}
 	pass, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	now := s.ages.now()
-	n, err := s.store.PromoteExpiringAudio(pass, now, now.Add(-audioPromotionAge))
+	n, err := s.store.PromoteExpiringAudio(pass, now, now.Add(-audioPromotionAge), list)
 	if err != nil {
 		s.audio.promotionFailures.Inc()
 		return err

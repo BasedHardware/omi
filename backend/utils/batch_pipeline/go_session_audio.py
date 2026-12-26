@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
-from prometheus_client import Counter
+from prometheus_client import Counter, Gauge
 
 from config.batch_conversation_speakers import batch_unit_scope
 from config.go_audio_saver import saver_chunks_only
@@ -61,6 +61,10 @@ SESSIONS = Counter(
 )
 LISTINGS = Counter(
     'omi_go_session_audio_listings_total', 'Bucket listings made by Go Batch playable audio saves (class A operations)'
+)
+NEWEST_MISSING = Gauge(
+    'omi_go_session_audio_missing_newest_upload_seconds',
+    'Upload time of the newest staged copy this process found missing, 0 for none',
 )
 # What workerd records for a piece. ``conflict``: no free name within 5 ms; stored audio is left alone.
 # ``no_retained_text``: the conversation holds none of its words now. Both stay owed and are looked at again
@@ -296,6 +300,19 @@ def _parts(retained, segments: int) -> list[tuple[float, float]] | None:
     return [(s['start'], s['end']) for s in retained if s['end'] > s['start']]
 
 
+_newest_missing = 0.0
+
+
+def _missing(audio_uri: str) -> str:
+    """The copy is gone. When it was uploaded tells an expired or already known loss from a new one."""
+    global _newest_missing
+    # An object's generation is its upload time in microseconds.
+    generation = audio_uri.rpartition('#')[2]
+    _newest_missing = max(_newest_missing, int(generation) / 1e6 if generation.isdigit() else 0.0)
+    NEWEST_MISSING.set(_newest_missing)
+    return 'staged_missing'
+
+
 def _save_piece(save: 'Save', piece: dict) -> str:
     """What happened to one piece: a member of ``SETTLED``, ``failed`` or a refusal by the owner."""
     start, end, key = piece['capture_start'], piece['capture_end'], piece['key']
@@ -321,7 +338,7 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         try:
             wav = save.fetch(item)
         except NotFound:
-            return 'staged_missing'
+            return _missing(piece['audio_uri'])
         cuts = piece_audio.slices(wav, start, parts)
         # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
         refusal, level = save.check_owner()

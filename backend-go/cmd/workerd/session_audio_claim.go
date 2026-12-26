@@ -22,7 +22,12 @@ func signedSessionRequest(r *http.Request, encoded string, proof, key []byte) bo
 	return hmac.Equal(proof, expected.Sum(nil))
 }
 
+// audioOwner accepts the saver's key, and only while the leave-out list is checked: switched off or on, workerd has no
+// list, so a saver still at work is refused and its sessions stay owed.
 func (s sessionHTTP) audioOwner(r *http.Request, encoded string, proof []byte) bool {
+	if s.audioList == nil {
+		return false
+	}
 	switch r.URL.Path {
 	case sessionAudioPath, sessionAudioSavedPath, sessionAudioOwnedPath:
 		return r.Method == http.MethodPost && signedSessionRequest(r, encoded, proof, s.saverKey)

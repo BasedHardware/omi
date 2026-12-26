@@ -52,6 +52,7 @@ type sessionRuntime struct {
 	sonioxConcurrency int
 	seeder            retentionSeeder
 	audio             *audioTasks
+	audioList         *audioList
 	close             func()
 }
 
@@ -159,7 +160,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), audioList: edge.audioList, close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
 func configureSummaryMeasurement(store *sessionstore.Store, outbox *batchfollow.SessionOutbox, registry *prometheus.Registry, logger *slog.Logger) {

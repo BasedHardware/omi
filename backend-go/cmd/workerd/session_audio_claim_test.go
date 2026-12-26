@@ -49,7 +49,8 @@ func audioRequest(m http.Handler, key []byte, method, path, subject, body string
 }
 
 func TestAudioSaverRoutes(t *testing.T) {
-	s := sessionHTTP{secret: []byte(strings.Repeat("e", 32)), saverKey: []byte(strings.Repeat("s", 32)), clock: clock.Fixed{T: time.Unix(100, 0)}}
+	now := time.Unix(100, 0)
+	s := sessionHTTP{secret: []byte(strings.Repeat("e", 32)), saverKey: []byte(strings.Repeat("s", 32)), clock: clock.Fixed{T: now}, audioList: testAudioList(t, now)}
 	routes := &audioRoutes{ServeMux: http.NewServeMux()}
 	s.mount(routes)
 	auth := batchComputeEndpoint{}
@@ -94,9 +95,41 @@ func TestAudioSaverRoutes(t *testing.T) {
 			t.Fatal(limit, got)
 		}
 	}
-	w := audioRequest(routes, s.saverKey, "POST", sessionAudioClaimPath, ":130", `{"limit":64}`)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"sessions":[]`) {
-		t.Fatal("disabled", w.Code, w.Body.String())
+}
+
+// Off and on, workerd reads no leave-out list. A saver still at work may ask, gets nothing, and changes nothing.
+func TestAudioSaverWithoutAList(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.seed("owner", "bss_a", "conv-a", 2)
+	f.exec("UPDATE sessions SET audio_retry_at=$1", f.now)
+	f.s.Audio = audioOffer(func(queue.Admitting, sessionstore.AudioTarget) { t.Error("asked Python for a save") })
+	edge, saver := []byte(strings.Repeat("e", 32)), []byte(strings.Repeat("s", 32))
+	mux := http.NewServeMux()
+	sessionHTTP{store: f.s, queue: f.q, secret: edge, saverKey: saver, clock: clock.Fixed{T: f.now}}.mount(mux)
+	expires := ":" + strconv.FormatInt(f.now.Unix()+30, 10)
+	owner := base64.RawURLEncoding.EncodeToString([]byte("owner")) + expires
+	keys, err := json.Marshal(f.unsaved())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []struct{ path, body string }{
+		{sessionAudioPath, `{"session":"bss_a"}`},
+		{sessionAudioOwnedPath, `{"session":"bss_a","keys":` + string(keys) + `}`},
+		{sessionAudioSavedPath, `{"session":"bss_a","pieces":{"saved":` + string(keys) + `},"finished":true}`},
+		{sessionAudioSavedPath, `{"session":"bss_a","pieces":{},"finished":false,"hand_back":true}`},
+	} {
+		if w := audioRequest(mux, saver, "POST", call.path, owner, call.body); w.Code != http.StatusUnauthorized {
+			t.Errorf("saver on %s = %d %s", call.path, w.Code, w.Body)
+		}
+	}
+	if got := f.slot(); len(f.unsaved()) != 2 || got == nil || !got.Equal(f.now) {
+		t.Fatalf("unsaved = %d, slot = %v", len(f.unsaved()), got)
+	}
+	if w := audioRequest(mux, saver, "POST", sessionAudioClaimPath, expires, `{"limit":64}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"sessions":[]`) {
+		t.Fatal("claim", w.Code, w.Body)
+	}
+	if w := audioRequest(mux, edge, "POST", sessionAudioPath, owner, `{"session":"bss_a"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"conversation_id":"conv-a"`) {
+		t.Fatal("Python", w.Code, w.Body)
 	}
 }
 
@@ -266,7 +299,7 @@ func TestAudioPromotion(t *testing.T) {
 	f.exec("UPDATE session_chunks SET metadata='{\"held_copy\":true}' WHERE session_id='held'")
 	f.exec("UPDATE session_chunks SET audio_state='saved' WHERE session_id='saved'")
 	for _, want := range []int64{2, 0} {
-		if n, err := f.s.PromoteExpiringAudio(ctx, f.now, before); err != nil || n != want {
+		if n, err := f.s.PromoteExpiringAudio(ctx, f.now, before, testAudioExclusions()); err != nil || n != want {
 			t.Fatalf("promoted %d want %d: %v", n, want, err)
 		}
 	}
@@ -276,8 +309,35 @@ func TestAudioPromotion(t *testing.T) {
 			t.Fatal(want, claims, err)
 		}
 	}
-	if n, err := f.s.PromoteExpiringAudio(ctx, f.now.Add(sessionstore.AudioRetry), before); err != nil || n != 4 {
+	if n, err := f.s.PromoteExpiringAudio(ctx, f.now.Add(sessionstore.AudioRetry), before, testAudioExclusions()); err != nil || n != 4 {
 		t.Fatalf("promoted after lease expiry = %d: %v", n, err)
+	}
+	if n, err := f.s.PromoteExpiringAudio(ctx, f.now, before, sessionstore.AudioLeaveOut{}); err == nil || n != 0 {
+		t.Fatalf("promoted %d without a list: %v", n, err)
+	}
+}
+
+// What the saver may not claim is not moved to the front, where every claim would check it first.
+func TestAudioPromotionLeavesOutWhatNoClaimTakes(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	for id, uid := range map[string]string{"listed-owner": "excluded", "listed-session": "owner", "listed-card": "owner", "refused": "refused", "allowed": "owner"} {
+		f.seed(uid, id, "conv-"+id, 1)
+	}
+	f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$1", f.now)
+	f.exec("UPDATE sessions SET conversation_id=NULL WHERE session_id='listed-session'")
+	f.exec("UPDATE session_chunks SET object_generation=$1", f.now.Add(-10*24*time.Hour).UnixMicro())
+	f.exec("INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('refused',now(),1,'token',true,false)")
+	digest := func(key string) []byte { sum := sha256.Sum256([]byte(key)); return sum[:] }
+	list := sessionstore.AudioLeaveOut{Owners: [][]byte{digest("excluded")}, Recordings: [][]byte{digest("owner/listed-session"), digest("owner/conv-listed-card")}}
+	if n, err := f.s.PromoteExpiringAudio(t.Context(), f.now, f.now.Add(-audioPromotionAge), list); err != nil || n != 1 {
+		t.Fatalf("promoted %d: %v", n, err)
+	}
+	rows, err := f.pool.Query(t.Context(), "SELECT session_id FROM sessions WHERE audio_retry_at<$1", f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || len(moved) != 1 || moved[0] != "allowed" {
+		t.Fatal(moved, err)
 	}
 }
 
@@ -302,7 +362,7 @@ func TestAudioPromotionRechecksLease(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, passErr := f.s.PromoteExpiringAudio(ctx, f.now, f.now.Add(-audioPromotionAge))
+		_, passErr := f.s.PromoteExpiringAudio(ctx, f.now, f.now.Add(-audioPromotionAge), testAudioExclusions())
 		done <- passErr
 	}()
 	for {
@@ -339,6 +399,7 @@ func TestAudioPromotionLeaderAndCounters(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	s := sessionRuntime{store: f.s, ages: newAgeCollector(f.s, b, 3), audio: newAudioTasks(reg, nil)}
 	s.ages.now = func() time.Time { return f.now }
+	s.audioList = testAudioList(t, f.now)
 	if !a.Acquire(ctx) || s.promoteAudio(ctx) != nil {
 		t.Fatal("leader setup")
 	}
@@ -346,6 +407,12 @@ func TestAudioPromotionLeaderAndCounters(t *testing.T) {
 		t.Fatal("follower promoted")
 	}
 	a.Close(ctx)
+	fresh := audioFile(f.now, audioEntry("u", "other-owner"))
+	replaceAudioFile(t, s.audioList.path, audioFile(f.now.Add(-37*time.Hour), audioEntry("u", "other-owner")))
+	if err := s.promoteAudio(ctx); err != nil || strings.Contains(scrape(t, metricsHandler(reg)), "omi_go_batch_session_audio_promoted_total 1") {
+		t.Fatal("promoted with a stale list", err)
+	}
+	replaceAudioFile(t, s.audioList.path, fresh)
 	if err := s.promoteAudio(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +439,7 @@ func TestAudioPromotionPreservesFreshShare(t *testing.T) {
 	old := f.now.Add(-10 * 24 * time.Hour)
 	f.exec("UPDATE sessions SET last_result_at=$1 WHERE session_id::int<64", old)
 	f.exec("UPDATE session_chunks SET object_generation=$1 WHERE session_id::int<64", old.UnixMicro())
-	if n, err := f.s.PromoteExpiringAudio(t.Context(), f.now, f.now.Add(-audioPromotionAge)); err != nil || n != 64 {
+	if n, err := f.s.PromoteExpiringAudio(t.Context(), f.now, f.now.Add(-audioPromotionAge), testAudioExclusions()); err != nil || n != 64 {
 		t.Fatal(n, err)
 	}
 	claims, err := f.s.ClaimAudio(t.Context(), f.now, 64, testAudioExclusions())

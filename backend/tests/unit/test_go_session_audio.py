@@ -444,6 +444,20 @@ def test_audio_that_expired_from_staging_is_recorded_and_not_asked_for_again(wor
     assert save() == {'saved': 1}
 
 
+def test_a_missing_copy_reports_when_the_newest_was_uploaded(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio, '_newest_missing', 0.0)
+    shown = lambda: go_session_audio.NEWEST_MISSING.collect()[0].samples[0].value
+    go_session_audio.NEWEST_MISSING.set(0)
+    world.chunks[1]['audio_uri'] = ''
+    save()
+    assert shown() == 0  # Never uploaded, or already erased: there is no copy to date.
+    for generation in (1_790_000_500_250_000, 1_790_000_100_000_000):
+        world.chunks[0]['audio_uri'] = f'gs://staging/gone#{generation}'
+        world.states.clear()
+        assert save() == {'staged_missing': 2, 'saved': 1}
+        assert shown() == 1_790_000_500.25
+
+
 def test_sync_turned_off_before_the_write_stores_nothing(world):
     world.user['private_cloud_sync_enabled'] = False
     assert save() == {'sync_off': 1}

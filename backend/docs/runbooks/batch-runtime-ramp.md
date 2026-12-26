@@ -185,6 +185,8 @@ Compare `omi_go_batch_audio_leave_out_lines` and `omi_go_batch_audio_leave_out_a
 Each claim, page, hand-back and settlement reopens the file. A missing path, empty or invalid file, time over
 five minutes ahead or age over 36 hours means HTTP 503 and no new lease. Alerts warn above 30 hours and after
 10 minutes of continuing refusals. Pause the saver and replace the file if validation fails.
+Workerd accepts the saver's key only while it checks the list, so after a switch to `off` the calls of a running saver
+fail with 401 and count in its error metrics. Its sessions stay owed. Scale the saver to 0 first to avoid that.
 
 **Access of its service account, and nothing wider:**
 
@@ -260,6 +262,7 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 
 - `sum(rate(omi_go_audio_saver_saves_total[5m]))`, `max(omi_go_audio_saver_last_success_seconds)`, and increases in
   `omi_go_audio_saver_claim_errors_total` and `omi_go_audio_saver_save_errors_total`.
+- `max(omi_go_session_audio_missing_newest_upload_seconds)`: stop if a copy uploaded after the last known loss is missing.
 - `omi_go_session_audio_chunks_total{outcome="erased"}`, the unsaved share, node count and vendor spend, against the
   preceding comparable window.
 - `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in

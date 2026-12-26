@@ -82,6 +82,10 @@ type AudioLeaveOut struct {
 	Owners, Recordings [][]byte
 }
 
+var errNoLeaveOut = errors.New("audio leave-out list required")
+
+func (l AudioLeaveOut) empty() bool { return len(l.Owners)+len(l.Recordings) == 0 }
+
 func (l AudioLeaveOut) excludes(uid, id, conversation string) bool {
 	has := func(items [][]byte, key string) bool {
 		sum := sha256.Sum256([]byte(key))
@@ -91,7 +95,7 @@ func (l AudioLeaveOut) excludes(uid, id, conversation string) bool {
 		(conversation != "" && has(l.Recordings, uid+"/"+conversation))
 }
 
-// The two selections use the same snapshot of the file. OverdueAudio has no list.
+// Every selection of one claim uses the same snapshot of the file. OverdueAudio has no list.
 const audioAllowed = `($4 OR (
 	NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=s.uid AND p.refused)
 	AND sha256(convert_to(s.uid,'UTF8')) NOT IN (SELECT unnest($5::bytea[]))
@@ -105,19 +109,27 @@ func (s *Store) OverdueAudio(ctx context.Context, now time.Time) ([]AudioTarget,
 	return s.claimAudio(ctx, now, time.Time{}, audioRetryPage, nil)
 }
 
-// PromoteExpiringAudio moves due saves forward by the age of their oldest unheld copy.
+// microsecondGeneration is the first object generation that is an upload time in microseconds (2001-09-09).
+const microsecondGeneration = 1_000_000_000_000_000
+
+// PromoteExpiringAudio moves due saves forward by the age of their oldest unheld copy. What the saver may not claim
+// stays where it is: moved to the front, every later claim would check it again before reaching any work.
 // Recheck the lease on the update in case a saver claimed the session during the scan.
-func (s *Store) PromoteExpiringAudio(ctx context.Context, now, before time.Time) (int64, error) {
+func (s *Store) PromoteExpiringAudio(ctx context.Context, now, before time.Time, list AudioLeaveOut) (int64, error) {
+	if list.empty() {
+		return 0, errNoLeaveOut
+	}
 	tag, err := s.pool.Exec(ctx, `WITH copies AS (
-		SELECT s.uid,s.session_id,min(CASE WHEN c.object_generation>1000000000000000
+		SELECT s.uid,s.session_id,min(CASE WHEN c.object_generation>$3::bigint
 			THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END) AS oldest
 		FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
 		WHERE s.audio_retry_at<=$1 AND s.deleted_at IS NULL AND NOT COALESCE(c.metadata ? 'held_copy',false)
+			AND `+audioAllowed+`
 		GROUP BY s.uid,s.session_id
 	)
 	UPDATE sessions s SET audio_retry_at=c.oldest FROM copies c
 	WHERE s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
-		AND s.audio_retry_at<=$1 AND c.oldest<$2 AND c.oldest<s.audio_retry_at`, now, before)
+		AND s.audio_retry_at<=$1 AND c.oldest<$2 AND c.oldest<s.audio_retry_at`, now, before, microsecondGeneration, false, list.Owners, list.Recordings)
 	return tag.RowsAffected(), err
 }
 
@@ -126,8 +138,8 @@ func (s *Store) PromoteExpiringAudio(ctx context.Context, now, before time.Time)
 // The saver has a daily budget, so days that went unsaved are caught up beside new recordings, not before them. Three
 // of four places go to what was published in the last day, longest owed first, and the rest to the longest owed of all.
 func (s *Store) ClaimAudio(ctx context.Context, now time.Time, limit int, list AudioLeaveOut) ([]AudioTarget, error) {
-	if len(list.Owners)+len(list.Recordings) == 0 {
-		return nil, errors.New("audio leave-out list required")
+	if list.empty() {
+		return nil, errNoLeaveOut
 	}
 	recent, err := s.claimAudio(ctx, now, now.Add(-24*time.Hour), limit-limit/4, &list)
 	if err != nil {
