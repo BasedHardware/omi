@@ -65,6 +65,7 @@ from prometheus_client import Counter
 
 from config.batch_pipeline import Priority
 from config.capture_retention import RETAINED_AT
+from database import record_repair_hold as repair_hold
 from config.go_batch import (
     declared_server_batch_native_record_enabled,
     external_native_record_enabled,
@@ -648,6 +649,7 @@ def _claim(
             or row.get('deleted')
             or row.get('discarded')
             or row.get('uses_custom_stt')
+            or repair_hold.is_held(uid, cid)
         ):
             return 'stale'
         if enroll or EXTERNAL_PIN in owner:
