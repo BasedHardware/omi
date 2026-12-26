@@ -3573,6 +3573,165 @@ def test_dead_letter_counters_zero_initialize_the_closed_cause_set():
     # The normalizer is load-bearing for the reconciler's wider live codes.
     assert finalization_service._normalize_dead_letter_cause('record_owner_contention') == 'unknown'
     assert finalization_service._normalize_dead_letter_cause('refresh_lease_busy') == 'refresh_lease_busy'
+    assert finalization_service._normalize_dead_letter_cause('document_size_limit') == 'document_size_limit'
+
+
+def _size_limit_error(doc_path: str):
+    from google.api_core.exceptions import InvalidArgument
+
+    return InvalidArgument(
+        f"Document 'projects/p/databases/(default)/documents/{doc_path}' cannot be "
+        'written because its size (1,069,442 bytes) exceeds the maximum allowed size of 1,048,576 bytes.'
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('wrapped', [True, False])
+async def test_oversized_conversation_finalization_terminalizes_on_first_failure(monkeypatch, wrapped):
+    monkeypatch.setattr(finalization_router, 'run_blocking', _inline_run_blocking)
+    monkeypatch.setattr(finalization_router, 'try_acquire_job_run_lock', lambda key: 'lock-token')
+    monkeypatch.setattr(finalization_router, 'release_job_run_lock', lambda key, token: None)
+    monkeypatch.setattr(finalization_router, 'should_skip_background_account_mutation', lambda uid: False)
+    monkeypatch.setattr(
+        jobs_db,
+        'claim_finalization_job',
+        lambda *args, **kwargs: {'status': 'claimed', 'lease_epoch': 3, 'attempt_count': 0},
+    )
+    monkeypatch.setattr(
+        jobs_db,
+        'get_finalization_job',
+        lambda job_id: {
+            'uid': 'uid-1',
+            'conversation_id': 'conversation-1',
+            'processing_trigger': 'capture_end',
+            'fanout_status': 'pending',
+        },
+    )
+    root = _size_limit_error('users/uid-1/conversations/conversation-1')
+    if wrapped:
+        raised: BaseException = ConversationFinalizationError('processing_failed')
+        raised.__cause__ = root
+    else:
+        raised = root
+    monkeypatch.setattr(finalization_router, 'finalize_persisted_conversation', AsyncMock(side_effect=raised))
+    close_calls: list[tuple] = []
+    monkeypatch.setattr(
+        finalization_router.lifecycle_service,
+        'close_oversized_in_progress_conversation',
+        lambda uid, cid, *, quiet_for: close_calls.append((uid, cid, quiet_for)) or 'closed',
+    )
+    terminal = MagicMock(return_value='dead_letter')
+    retryable = MagicMock(return_value=True)
+    monkeypatch.setattr(finalization_router, 'final_attempt_failed', terminal)
+    monkeypatch.setattr(jobs_db, 'mark_finalization_retryable', retryable)
+    monkeypatch.setattr(finalization_router, 'get_listen_finalization_tasks_max_attempts_for_worker', lambda: 5)
+
+    response = await finalization_router.run_listen_finalization_job(
+        _Request({'job_id': 'job-1', 'dispatch_generation': 2}), task_retry_count=0
+    )
+
+    assert response.status_code == 200
+    assert json.loads(response.body) == {'status': 'dead_letter'}
+    assert close_calls == [('uid-1', 'conversation-1', timedelta(0))]
+    terminal.assert_called_once_with('job-1', 2, 3, 1, failure_code='document_size_limit')
+    retryable.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_oversized_error_for_other_document_does_not_terminalize_conversation_job(monkeypatch):
+    monkeypatch.setattr(finalization_router, 'run_blocking', _inline_run_blocking)
+    monkeypatch.setattr(finalization_router, 'try_acquire_job_run_lock', lambda key: 'lock-token')
+    monkeypatch.setattr(finalization_router, 'release_job_run_lock', lambda key, token: None)
+    monkeypatch.setattr(finalization_router, 'should_skip_background_account_mutation', lambda uid: False)
+    monkeypatch.setattr(
+        jobs_db,
+        'claim_finalization_job',
+        lambda *args, **kwargs: {'status': 'claimed', 'lease_epoch': 3, 'attempt_count': 0},
+    )
+    monkeypatch.setattr(
+        jobs_db,
+        'get_finalization_job',
+        lambda job_id: {
+            'uid': 'uid-1',
+            'conversation_id': 'conversation-1',
+            'processing_trigger': 'capture_end',
+            'fanout_status': 'pending',
+        },
+    )
+    error = ConversationFinalizationError('processing_failed')
+    error.__cause__ = _size_limit_error('users/uid-1/conversations/other-conversation')
+    monkeypatch.setattr(finalization_router, 'finalize_persisted_conversation', AsyncMock(side_effect=error))
+    close_mock = MagicMock()
+    monkeypatch.setattr(finalization_router.lifecycle_service, 'close_oversized_in_progress_conversation', close_mock)
+    terminal = MagicMock(return_value='dead_letter')
+    retryable = MagicMock(return_value=True)
+    monkeypatch.setattr(finalization_router, 'final_attempt_failed', terminal)
+    monkeypatch.setattr(jobs_db, 'mark_finalization_retryable', retryable)
+    monkeypatch.setattr(finalization_router, 'get_listen_finalization_tasks_max_attempts_for_worker', lambda: 5)
+
+    response = await finalization_router.run_listen_finalization_job(
+        _Request({'job_id': 'job-1', 'dispatch_generation': 2}), task_retry_count=0
+    )
+
+    assert response.status_code == 500
+    close_mock.assert_not_called()
+    terminal.assert_not_called()
+    retryable.assert_called_once()
+
+
+@pytest.mark.anyio
+async def test_oversized_finalization_dead_letters_even_when_close_raises_and_honors_completed_fanout(
+    monkeypatch, caplog
+):
+    monkeypatch.setattr(finalization_router, 'run_blocking', _inline_run_blocking)
+
+    def raise_on_close(uid, conversation_id, *, quiet_for):
+        raise RuntimeError('transient firestore error during oversized close')
+
+    monkeypatch.setattr(
+        finalization_router.lifecycle_service,
+        'close_oversized_in_progress_conversation',
+        raise_on_close,
+    )
+    terminal = MagicMock(return_value='dead_letter')
+    monkeypatch.setattr(finalization_router, 'final_attempt_failed', terminal)
+
+    response = await finalization_router._terminalize_oversized_finalization_job(
+        {'uid': 'uid-1', 'conversation_id': 'conv-1', 'fanout_status': 'pending'},
+        'job-oversized-1',
+        2,
+        5,
+        1,
+    )
+    assert response.status_code == 200
+    assert json.loads(response.body) == {'status': 'dead_letter'}
+    terminal.assert_called_once_with('job-oversized-1', 2, 5, 1, failure_code='document_size_limit')
+    assert 'listen finalization oversized in_progress close skipped' in caplog.text
+
+    completed = MagicMock(return_value=True)
+    monkeypatch.setattr(jobs_db, 'mark_finalization_completed', completed)
+    done_response = await finalization_router._terminalize_oversized_finalization_job(
+        {'uid': 'uid-1', 'conversation_id': 'conv-1', 'fanout_status': 'completed'},
+        'job-oversized-2',
+        3,
+        6,
+        1,
+    )
+    assert done_response.status_code == 200
+    assert json.loads(done_response.body) == {'status': 'done'}
+    completed.assert_called_once_with('job-oversized-2', 3, 6)
+
+    conflict = MagicMock(return_value='conflict')
+    monkeypatch.setattr(finalization_router, 'final_attempt_failed', conflict)
+    conflict_response = await finalization_router._terminalize_oversized_finalization_job(
+        {'uid': 'uid-1', 'conversation_id': 'conv-1', 'fanout_status': 'pending'},
+        'job-oversized-3',
+        4,
+        7,
+        1,
+    )
+    assert conflict_response.status_code == 409
+    assert json.loads(conflict_response.body) == {'status': 'completion_conflict'}
 
 
 @pytest.mark.asyncio
