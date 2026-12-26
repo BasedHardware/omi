@@ -2201,6 +2201,7 @@ def _dead_letter_finalization_job(
                 now,
                 missing_ref=attention,
             )
+    attempts = max(int(job.get('attempt_count') or 0), retry_count or 0)
     transaction.update(
         job_ref,
         {
@@ -2212,14 +2213,7 @@ def _dead_letter_finalization_job(
             'lease_expires_at': now,
             'reconcile_after_at': firestore.DELETE_FIELD,
             # A sweep retiring a queued job did not make another attempt.
-            **(
-                {
-                    'task_retry_count': retry_count,
-                    'attempt_count': max(int(job.get('attempt_count') or 0), retry_count),
-                }
-                if retry_count is not None
-                else {}
-            ),
+            **({'task_retry_count': retry_count, 'attempt_count': attempts} if retry_count is not None else {}),
             'last_failure_code': failure_code,
         },
     )
