@@ -147,15 +147,16 @@ class SharedPreferencesUtil {
   }
 
   static Future<void> init({FlutterSecureStorage? secureStorage, bool? mirrorNativeAuthToken}) async {
+    final previousStore = _preferences;
     _conversationCacheReadSession++;
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
     _preferences = await SharedPreferences.getInstance();
-    _instance._rejectedAutoRemove = null;
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
     await AnalyticsChoice.load(_preferences!);
+    if (!identical(_preferences, previousStore)) _instance._rejectedAutoRemove = null;
     await _migrateAppearanceDefault();
     await _migratePendantReconnectNudgeCap(_preferences!);
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
