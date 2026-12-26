@@ -2545,8 +2545,8 @@ def commit_projection(
         taken: set[str] = set()
         for row in batch_rows:
             if not row.get('deleted'):
-                taken |= set(row.get('v3_recording_ids') or ()) - had(row['id']) - carried
-        return sorted(taken & recordings.keys())
+                taken.update(rid for rid in row.get('v3_recording_ids') or () if rid not in had(row['id']))
+        return sorted((taken - carried) & recordings.keys())
 
     failure_transitions = {
         r['id']: r.get('v3_process_failed') and not (existing.get(r['id']) or {}).get('v3_process_failed') for r in rows
