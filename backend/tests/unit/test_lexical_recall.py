@@ -14,6 +14,7 @@ from testing.evals.typesense_sim import SimulatedTypesense
 from utils.conversations import search
 from utils.conversations.mcp_transcript_search import build_transcript_match_snippets
 from utils.memory import atom_keyword_index
+from utils.memory_search_coverage import track_search_coverage
 from utils.retrieval import lexical_recall
 from utils.retrieval.lexical_recall import (
     Document,
@@ -307,6 +308,7 @@ def test_a_search_the_index_cut_short_is_an_outage_not_an_answer(monkeypatch):
 
 @pytest.mark.parametrize('read', ['switch_off', 'no_searchable_word', 'ledger'])
 def test_a_plain_memory_search_the_index_cut_short_is_an_outage(monkeypatch, caplog, read):
+    monkeypatch.setenv('TYPESENSE_HOST', 'index.invalid')
     client = MagicMock()
     documents = client.collections.__getitem__.return_value.documents
     documents.search.return_value = {'search_cutoff': True, 'hits': [{'document': {'memory_id': 'partial'}}]}
@@ -318,7 +320,9 @@ def test_a_plain_memory_search_the_index_cut_short_is_an_outage(monkeypatch, cap
         assert atom_keyword_index.keyword_search_ledger_memory_ids('owner', 'Acme') == []
     else:
         query = 'Acme' if read == 'switch_off' else 'what did we do about it'
-        assert atom_keyword_index.keyword_search_memory_ids('owner', query) == []
+        with track_search_coverage() as coverage:
+            assert atom_keyword_index.keyword_search_memory_ids('owner', query) == []
+        assert not coverage.complete
     [call] = documents.search.call_args_list
     assert call.args[0]['search_cutoff_ms'] == lexical_recall.PLAIN_SEARCH_CUTOFF_MS
     assert 'failed' in caplog.text
