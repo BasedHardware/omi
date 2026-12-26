@@ -1,22 +1,9 @@
 """Hermetic unit tests for trends database client injection, topic update, and resilience."""
 
-import os
-import sys
-from pathlib import Path
 from unittest.mock import MagicMock
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
-os.environ.setdefault(
-    "ENCRYPTION_SECRET",
-    "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
-)
-sys.path.insert(0, str(BACKEND_DIR))
-from tests.unit.memory_import_isolation import install_database_client_stub
-
-install_database_client_stub()
-
-from models.trend import Trend, TrendEnum, TrendType, valid_items
 import database.trends as trends_db
+from models.trend import Trend, TrendEnum, TrendType, valid_items
 
 
 def test_get_trends_data_with_injected_client():
