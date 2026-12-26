@@ -7,6 +7,7 @@ so no migration is needed. Summaries are a derived dream cache only.
 
 from utils.conversations.layer import read_product as read_product_conversation
 import logging
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -162,7 +163,10 @@ def project_refs(uid: str) -> list[EntityRef]:
 
 
 def _facts(
-    uid: str, entity_ids: list[str], conversation_cache: dict[str, dict], withheld: set[str]
+    uid: str,
+    entity_ids: list[str],
+    conversation_cache: dict[str, dict],
+    withheld: AbstractSet[str] = frozenset(),
 ) -> tuple[list[Fact], list[Fact], set[str]]:
     ids = set()
     remaining = MAX_FACT_LOOKUP_IDS

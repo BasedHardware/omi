@@ -31,6 +31,7 @@ class CounterDB:
         self.queries = Counter()
         self.batches = Counter()
         self.markers_down = False
+        self.deadlines = True
         self.docs = 0
 
     def snapshot(self, key):
@@ -65,7 +66,7 @@ def harness(monkeypatch):
         return db.snapshot(key)
 
     def stream(query, *, timeout=None, retry=None):
-        assert timeout > 0
+        assert timeout > 0 if db.deadlines else timeout is None or timeout > 0
         name = query._parent.id
         db.queries[name] += 1
         keys = sorted(key for key in db.rows if key[0] == name)[: query._limit]
@@ -73,7 +74,7 @@ def harness(monkeypatch):
         return iter(db.snapshot(key) for key in keys)
 
     def get_all(client, references, field_paths=None, transaction=None, retry=None, timeout=None):
-        assert timeout > 0
+        assert timeout > 0 if db.deadlines else timeout is None or timeout > 0
         for ref in references:
             if db.markers_down and ref.parent.id == 'deleted_conversations':
                 raise ServiceUnavailable('down')
@@ -451,3 +452,18 @@ def test_page_when_the_marker_read_ends(harness, monkeypatch, error, status, row
         assert result.headers[HEADER] == 'true'
         body = result.json()
         assert not any(body[key] for key in ('people', 'projects', 'facts', 'open_tasks', 'recent_conversations'))
+
+
+def test_the_agent_reader_of_an_entity_checks_every_source(harness):
+    from utils.agent_capabilities.reads import read_entity_record
+
+    _, db = harness
+    db.deadlines = False  # agent tools read outside a request budget
+    db.rows['conversations', 'c'] = _conversation('c', 'Kept')
+    db.rows['conversations', 'd'] = _conversation('d', 'Deleted')
+    _fact(db, 'one', 'One source', 'c', canonical=True)
+    _fact(db, 'two', 'Two sources', 'd', 'c', canonical=True)
+    read = lambda: {fact['text'] for fact in read_entity_record('owner', 'root')['facts']}
+    assert read() == {'One source', 'Two sources'}
+    db.rows['deleted_conversations', 'd'] = dict(id='d')
+    assert read() == {'One source'}
