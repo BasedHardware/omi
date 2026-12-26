@@ -60,7 +60,7 @@ from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
-from utils.batch_pipeline import missing_target_placement, owner_cloud_sync
+from utils.batch_pipeline import missing_target_placement, owner_cloud_sync, paid_upload_lock
 from utils.batch_pipeline.projection_park import park_head, park_reason, project_racer_alias
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
@@ -277,7 +277,15 @@ def projection_phase(
 
 
 def build_incoming(
-    item: WorkItem, binding, payload: dict, *, geolocation=None, batch_segment_id=None, policy=None, receipt_source=None
+    item: WorkItem,
+    binding,
+    payload: dict,
+    *,
+    geolocation=None,
+    batch_segment_id=None,
+    policy=None,
+    receipt_source=None,
+    opens_paid_lock=False,
 ) -> dict:
     """Use legacy word alignment, segment grouping and minimum conversation shape."""
     from models.conversation import Conversation, CreateConversation
@@ -304,7 +312,7 @@ def build_incoming(
         transcript_segments=segments,
         source=ConversationSource(binding.source),
         language=binding.language or payload.get('language'),
-        is_locked=False if cap_dispatch_enabled(item.owner_id, 'batch') else binding.is_locked,
+        is_locked=binding.is_locked and not (opens_paid_lock or cap_dispatch_enabled(item.owner_id, 'batch')),
         private_cloud_sync_enabled=binding.private_cloud_sync_enabled,
         client_device_id=binding.client_device_id,
         client_platform=binding.client_platform,
@@ -316,6 +324,8 @@ def build_incoming(
         structured=build_deterministic_minimum_structured(create, uid=item.owner_id),
         **create.model_dump(),
     ).model_dump()
+    if opens_paid_lock:
+        incoming['_batch_opens_paid_lock'] = True
     incoming['data_protection_level'] = binding.data_protection_level
     if item.capture_time_trust is not None:
         from utils.sync.receipt_provenance import stamp
@@ -1172,6 +1182,7 @@ class Projector:
                             batch_segment_id=item.segment_id,
                             policy=policy,
                             receipt_source=None if context.target_id else item,
+                            opens_paid_lock=paid_upload_lock.opens(binding, entry, self.clock()),
                         )
                         # The row claims cloud sync only while the owner has it now (SCA-9622).
                         incoming['private_cloud_sync_enabled'] = owner_cloud_sync.owner_cloud_sync(

@@ -287,10 +287,17 @@ def assign_in_transaction(
     require_live_target = incoming.pop('_batch_require_live_target', False)
     redrive_target = incoming.pop('_batch_redrive_target', False)
     record_span = incoming.pop('_batch_replace_live', None)
+    opens_paid_lock = incoming.pop('_batch_opens_paid_lock', False) is True
     # Reliability experiment end_open_conversation: the Ends around this unit's first speech (None when off).
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
     read: dict[str, dict | None] = {}
+
+    def without_paid_lock(row: dict | None) -> dict | None:
+        # The owner pays now, so a row still locked by an older upload is one recording with this speech.
+        if opens_paid_lock and row and row.get('is_locked') and not row.get('processing_deferred'):
+            return {**row, 'is_locked': False}
+        return row
 
     def load(cid: str) -> dict | None:
         if cid not in read:
@@ -304,7 +311,7 @@ def assign_in_transaction(
                     decode(row)
                 except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
                     row = {**row, 'deleted': True, 'transcript_segments': [], 'transcript_segments_compressed': False}
-            read[cid] = row
+            read[cid] = without_paid_lock(row)
         return read[cid]
 
     tombstones: dict[str, bool] = {}
@@ -663,7 +670,7 @@ def assign_in_transaction(
                 # ancestry. The stable key makes a lost reply replayable.
                 ids = {isolated_id}
             else:
-                ids = {row['id'] for row in index.read(extent) if interval_matches(row, extent)}
+                ids = {row['id'] for row in index.read(extent) if interval_matches(without_paid_lock(row), extent)}
                 ids.update(cid for cid in (candidate_id, incoming['id'], own_id, target_hint) if cid)
             ids -= excluded
             before = len(matched)
