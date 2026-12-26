@@ -142,6 +142,44 @@ enum NotchHoverSurfacePolicy {
   }
 }
 
+/// Open-on-click notch (Settings > Floating Bar > Open Notch on Click). Hovering a
+/// closed notch only peeks it; a click expands it. Once open, the pointer keeps it
+/// open and leaving closes it, the same as the hover-opened notch.
+enum NotchClickToOpenPolicy {
+  /// Whether the pointer over a closed notch shows the small peek.
+  static func peeks(opensOnClick: Bool, menuVisible: Bool, pointerInside: Bool) -> Bool {
+    opensOnClick && !menuVisible && pointerInside
+  }
+
+  /// Whether hovering may open the full menu. With click-to-open on, only a
+  /// menu that is already open follows the pointer (to close it on exit).
+  static func hoverDrivesMenu(opensOnClick: Bool, menuVisible: Bool) -> Bool {
+    !opensOnClick || menuVisible
+  }
+
+  /// Where a request to open the menu came from.
+  enum OpenRequest: Equatable, Sendable {
+    /// The pointer arrived at the closed notch or its logo.
+    case pointer
+    /// The user asked for it: a tap on the logo, Back to agent rows, a click on the notch.
+    case explicit
+  }
+
+  /// Whether a request opens the full menu. Explicit opens always do; with
+  /// click-to-open on, a pointer arriving at a closed notch only peeks it.
+  static func opensMenu(for request: OpenRequest, opensOnClick: Bool, menuVisible: Bool) -> Bool {
+    request == .explicit || hoverDrivesMenu(opensOnClick: opensOnClick, menuVisible: menuVisible)
+  }
+
+  /// Whether a click on the closed notch should expand it instead of running
+  /// the lobe's own action. The logo keeps opening agent chats. `menuAllowed` is
+  /// `canShowNotchHoverMenu`: during voice, a conversation or a notification the
+  /// menu cannot open, so the lobe keeps its own action rather than doing nothing.
+  static func clickExpands(opensOnClick: Bool, menuVisible: Bool, menuAllowed: Bool) -> Bool {
+    opensOnClick && !menuVisible && menuAllowed
+  }
+}
+
 /// The compact idle notch has an explicit route to the main chat. Its expanded hover
 /// surface shows actionable subagents when there are any, and always shows the shortcut
 /// legend and capture controls — so hovering the notch is never a no-op.
@@ -506,6 +544,8 @@ class FloatingControlBarState: NSObject, ObservableObject {
   @Published var agentSwitcherHovering: Bool = false
   var isAgentSwitcherExpanded: Bool { agentSwitcherPinned || agentSwitcherHovering }
   @Published private(set) var notchHoverMenuOpen: Bool = false
+  /// Open-on-click mode: the pointer is over the closed notch, so it shows a small peek.
+  @Published var notchPeeking: Bool = false
   var canShowNotchHoverMenu: Bool {
     NotchHoverSurfacePolicy.allowsMenu(
       showingAIConversation: showingAIConversation,
@@ -519,6 +559,8 @@ class FloatingControlBarState: NSObject, ObservableObject {
 
   func setNotchHoverMenuOpen(_ open: Bool) {
     notchHoverMenuOpen = open
+    // Opening replaces the peek; a forced close (agents gone, view gone) must not leave one.
+    notchPeeking = false
     isHoveringBar = open
     agentSwitcherHovering = open
     if !open {

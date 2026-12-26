@@ -1,0 +1,111 @@
+version: 2
+name: notch-compact-panel
+tier: manual
+description: Open Notch on Click and the Compact notch panel on a display with a notch. Turns both settings on, checks that hover only peeks, that a click opens the compact panel, and that the logo tap still opens the agent rows, then turns both off again
+app: non-prod
+covers:
+  - desktop/macos/Desktop/Sources/DesktopAutomationBridge+NotchPanel.swift
+  - desktop/macos/Desktop/Sources/FloatingControlBar/FloatingControlBarView+NotchCompactPanel.swift
+  - desktop/macos/Desktop/Sources/FloatingControlBar/FloatingControlBarWindow+NotchCompactPanel.swift
+  - desktop/macos/Desktop/Sources/FloatingControlBar/NotchCompactPanelActions.swift
+  - desktop/macos/Desktop/Sources/FloatingControlBar/NotchCompactPanelLayout.swift
+  - desktop/macos/Desktop/Sources/FloatingControlBar/NotchCompactPanelView.swift
+  - desktop/macos/Desktop/Sources/FloatingControlBar/NotchPeekHandoff.swift
+preconditions:
+  - automation_bridge_ready
+
+steps:
+  - id: S1
+    name: The bar is using the notch island
+    bridge.action:
+      name: notch_panel
+      params:
+        action: "state"
+    expect:
+      result.detail.usesNotchIsland: "true"
+
+  - id: S2
+    name: Turn on Open Notch on Click and Compact notch panel
+    bridge.action:
+      name: notch_panel_settings
+      params:
+        opensOnClick: "true"
+        compactPanel: "true"
+    expect:
+      result.detail.opensOnClick: "true"
+      result.detail.compactPanel: "true"
+
+  - id: S3
+    name: Pointer over the closed notch only peeks it
+    bridge.action:
+      name: notch_panel
+      params:
+        action: "enter"
+    expect:
+      result.detail.notchPeeking: "true"
+      result.detail.hoverMenuOpen: "false"
+
+  - id: S4
+    name: A click opens the compact panel
+    bridge.action:
+      name: notch_panel
+      params:
+        action: "click"
+    expect:
+      result.detail.hoverMenuVisible: "true"
+      result.detail.compactPanelShowing: "true"
+      result.detail.notchPeeking: "false"
+
+  - id: S5
+    name: Pointer leaving closes the panel
+    bridge.action:
+      name: notch_panel
+      params:
+        action: "exit"
+    expect:
+      result.detail.hoverMenuOpen: "false"
+      result.detail.notchPeeking: "false"
+
+  - id: S6
+    name: Seed subagents so the notch has agent rows
+    bridge.action:
+      name: seed_subagents
+      params:
+        count: "2"
+    expect:
+      result.detail.count: "2"
+
+  - id: S7
+    name: Close the chat the seeding opened
+    bridge.action:
+      name: close_ask_omi
+      params:
+        wait: "true"
+
+  - id: S8
+    name: Tap the Omi logo on the closed notch
+    do: "Move the pointer onto the Omi logo at the left of the closed notch and click it once. The notch should open and show the two seeded agent rows, not just the small peek."
+    expect:
+      interactive_count: { min: 1 }
+
+  - id: S9
+    name: The logo tap opened the agent rows
+    bridge.action:
+      name: notch_panel
+      params:
+        action: "state"
+    expect:
+      result.detail.hoverMenuVisible: "true"
+      result.detail.agentSwitcherPinned: "true"
+      result.detail.agentPillCount: "2"
+
+  - id: S10
+    name: Turn both settings back off
+    bridge.action:
+      name: notch_panel_settings
+      params:
+        opensOnClick: "false"
+        compactPanel: "false"
+    expect:
+      result.detail.opensOnClick: "false"
+      result.detail.compactPanel: "false"
