@@ -25,6 +25,7 @@ from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: 
     plane,
     route,
 )
+from tests.support.purge_dispatch import purge_tasks  # noqa: F401  (pytest fixture)
 from utils import notification_dispatch
 from utils.conversations import deletion_batch_purge, merge_conversations
 from utils.conversations import merge_conversations_job as merge_job
@@ -667,7 +668,7 @@ def test_a_card_of_many_recordings_still_commits_whole(plane, monkeypatch, path)
 
 
 @pytest.fixture
-def merged_card(cards):
+def merged_card(cards, purge_tasks):  # noqa: F811  (pytest fixture)
     """The deleted card was cut from two recordings, one of them only its own, and has two merged sources."""
     _rows(cards).document('own').set({'recording': True, 'status': 'completed', 'claims': [_claim('gone', 0, 60)]})
     _rows(cards).document('source').set({'deleted': True, 'sync_merged_into': 'gone'})
@@ -778,7 +779,7 @@ def test_a_full_card_of_a_full_recording_is_hidden_and_its_cut_stays_owed(monkey
     assert _recording(merged_card, 'own').get('v3_audio_purge_pending') is True
 
 
-def test_the_largest_delete_reads_first_and_commits_whole(plane, monkeypatch):
+def test_the_largest_delete_reads_first_and_commits_whole(plane, monkeypatch, purge_tasks):  # noqa: F811
     monkeypatch.setattr(tombstones, 'DELETE_RETRY_SECONDS', 300.0)
     rids = [f'r{number:04d}' for number in range(600)]
     sources = [f's{number:04d}' for number in range(200)]
@@ -935,3 +936,28 @@ def test_a_cleanup_refused_for_a_hold_stays_owed_and_waits_an_hour(monkeypatch, 
     _hold(full_source, active=False)
     assert 'erased' in _drain_erasures(monkeypatch, route)
     assert _mark(full_source, 'source').exists and not owed.get().exists
+
+
+def test_a_delete_without_a_runner_answers_an_error_under_a_hold_and_a_repeat_finishes(monkeypatch, full_source, route):
+    """The hold lands when the account gate is gone, just before the merged source goes."""
+    before = _rows(full_source).document('source').get()
+    register_account_gate_handlers(route.app)
+    erase, landing = route.routes.delete_conversation_and_frame_evidence, [True]
+
+    def with_its_sources(uid, cid):
+        if landing:
+            landing.clear()
+            _hold(full_source)
+        tombstones.record_deletion(uid, 'source')
+        return erase(uid, cid)
+
+    monkeypatch.setattr(route.routes, 'delete_conversation_and_frame_evidence', with_its_sources)
+    answer = _delete(route, cascade=False)
+    assert answer.status_code == 409 and answer.json() == {'detail': 'account_gate_busy'}
+    assert 'X-Omi-Delete-Outcome' not in answer.headers
+    _assert_source_untouched(full_source, before)
+    assert _rows(full_source).document('gone').get().exists
+
+    _hold(full_source, active=False)
+    assert _delete(route, cascade=False).status_code == 204
+    assert _mark(full_source, 'source').exists and not _rows(full_source).document('gone').get().exists

@@ -4,10 +4,11 @@ A vendor send looks at the recording to learn that part of it was deleted. The d
 first and cut the recording in a later transaction. An accepted delete, which waits for the account gate or for
 the end of a legal hold, cut nothing until its erasure ran. In between, the recording did not show the delete.
 
-- **Delete under the account gate** (`record_deletion`): the mark, `deleted_spans`, the released claim and the
-  purge obligation are one transaction. It also reads the legal hold. The gate already keeps a hold from landing,
-  so this covers a caller that has no gate. Recordings are read without a lock, and each write holds only if its
-  recording has not changed since. Speech that lands first makes the delete start over, and it never waits.
+- **Delete under the account gate** (`record_deletion`): the mark, the row's hidden flag, `deleted_spans`, the
+  released claim and the purge obligation are one transaction. It also reads the legal hold. The gate already keeps a
+  hold from landing, so this covers a caller that has no gate. Recordings are read without a lock, and each write
+  holds only if its recording has not changed since. Speech that lands first makes the delete start over, and it never
+  waits.
 - **Accepted delete** (`accept_deletion`): the mark commits with `send_blocked_spans` on each recording, a list of
   `conversation_id`, `start` and `end`. It is appended, so it needs no repeat when speech lands first. Claims and
   `deleted_spans` do not change, because the builder may trim a neighbour around a cut and a hold can be placed
@@ -20,6 +21,9 @@ the end of a legal hold, cut nothing until its erasure ran. In between, the reco
   and the cut stays owed. The app's cascade delete then answers 204 as an accepted delete, and so does every repeat.
   Its runner fails and returns every ten minutes until the cut fits, and the card's row stays until then. A delete
   that has no runner (without cascade, or from the developer API) still answers 500 with the mark kept.
+- **A card or source at the document size limit** has no room for the hidden flag. Its commit drops the title and the
+  words, which are erased next anyway. While a legal hold is active, or cannot be read, it changes nothing instead
+  and counts `held`. The runner asks again an hour later.
 
 Only the vendor send check may read `send_blocked_spans`, and sync custody refuses to move claims or redirect a
 recording that has one, as it does for `deleted_spans`. Python sends already refuse a claim whose conversation
