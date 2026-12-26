@@ -1114,7 +1114,7 @@ async def test_a_failed_write_is_counted(world, fallbacks):
 
 async def test_a_recording_without_room_for_the_marks_is_still_released(world, fallbacks):
     talk_at_once(world)
-    world.monkeypatch.setattr(beside.unread_lines, 'needs_space', lambda row, path: UNREAD_LINES in row)
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, path: UNREAD_LINES in row)
     world.delete('gone')
     live = world.recordings['live']
     assert UNREAD_LINES not in live and {c['conversation_id'] for c in live['claims']} == {'kept'}

@@ -11,7 +11,6 @@ import hmac
 from typing import Any
 
 from database.conversation_disclosure import UNREAD_LINES
-from database.conversation_headroom import needs_space
 from utils.conversations.quality_text import tokens
 
 # Beyond this many a mark is the id alone, so that they never crowd out the recording itself.
@@ -19,7 +18,7 @@ _FULL_MARKS = 1000
 
 
 def _said(rid: str, text: Any) -> str:
-    from utils import encryption  # its import needs the secret, which reading an outline does not
+    from utils import encryption  # needs the secret on import, which reading an outline does not
 
     words = ' '.join(tokens(text))
     return hmac.new(encryption.ENCRYPTION_SECRET, f'{rid}\n{words}'.encode(), hashlib.sha256).hexdigest()
@@ -43,6 +42,8 @@ def uncovered(gone: Mapping[str, Any], spans: Iterable[Mapping[str, Any]]) -> li
 
 def marked(ref: Any, recording: Mapping[str, Any], lines: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The patch that adds ``lines`` to a recording; None when it has no room left for them."""
+    from database.conversation_headroom import needs_space  # imports utils.encryption, see _said
+
     known = list(recording.get(UNREAD_LINES) or [])
     ids = {mark['id'] for mark in known}
     new = [line for line in lines if line['id'] not in ids]
