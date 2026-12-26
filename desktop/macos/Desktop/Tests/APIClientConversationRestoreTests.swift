@@ -60,6 +60,9 @@ final class APIClientConversationRestoreTests: XCTestCase {
   }
 
   func testRestoreUsesPhoneReprocessEndpointAndInvalidatesCounts() async throws {
+    let account = await RuntimeOwnerAuthorityTestFixture()
+    addTeardownBlock { await account.restore() }
+    await account.establish(authOwnerID: "restore-cache-owner")
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [RestoreConversationURLStub.self]
     let client = APIClient(session: URLSession(configuration: configuration))

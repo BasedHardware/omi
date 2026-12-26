@@ -683,6 +683,7 @@ def end_record_repair(uid: str, row: Mapping[str, Any]) -> dict | None:
         TranscriptSegmentsDecodeError,
         transcript_pointer.TranscriptBlobAbsent,
         transcript_pointer.TranscriptShredded,
+        transcript_pointer.MultipartTranscriptUnreadable,
         transcript_multipart.InvalidMultipartTranscript,
     ):
         return None
@@ -943,6 +944,25 @@ def prepare_conversation_for_read(
         read_budget=read_budget,
         defer_home_title=defer_home_title,
     )
+
+
+def prepare_listed_conversation(data, uid, **options) -> Optional[Dict[str, Any]]:
+    """Leave a card with an unreadable part out of the page, as one whose transcript object is gone.
+
+    It must not fail the other cards, nor look like a conversation without speech.
+    """
+    try:
+        return prepare_conversation_for_read(data, uid, **options)
+    except transcript_pointer.MultipartTranscriptUnreadable:
+        record_fallback(
+            component='firestore_read',
+            from_mode='multipart_transcript',
+            to_mode='row_omitted',
+            reason='malformed',
+            outcome='degraded',
+            log=logger,
+        )
+        return None
 
 
 def document_data_with_revision(document) -> Optional[Dict[str, Any]]:
@@ -1369,7 +1389,8 @@ class _PageFill:
 
     Hidden rows count against the cap (:data:`_HIDDEN_ROW_PAGE_SKIP_CAP` under a
     request budget); visible rows
-    do not. ``consumed`` is the number of storage rows this page read past its
+    do not. A row for which ``consume`` returns False was left out and counts as hidden.
+    ``consumed`` is the number of storage rows this page read past its
     start (the raw-offset advance), and ``has_more`` says whether the scan
     stopped before the end of the query. A budget cut keeps the honest prefix.
 
@@ -1456,7 +1477,7 @@ class _PageFill:
                     try:
                         self.budget.check()
                         if visible:
-                            self.consume(conversation, doc, self.consumed + 1, self.skipped)
+                            visible = self.consume(conversation, doc, self.consumed + 1, self.skipped) is not False
                     except ListReadBudgetExhausted:
                         self._unconsumed_row_pending = True
                         raise
@@ -1581,7 +1602,7 @@ class _PageFill:
                 if self.consume is not None:
                     self.budget.check()
                     if visible:
-                        self.consume(conversation, doc, preceding_count + 1, self.skipped)
+                        visible = self.consume(conversation, doc, preceding_count + 1, self.skipped) is not False
             except ListReadBudgetExhausted:
                 self.consumed, self.last_doc = preceding_count, preceding_doc
                 raise
@@ -1770,9 +1791,7 @@ def _collect_visible_conversation_page(
         budget.check()
         try:
             # The projected reader checks compact evidence before preparation.
-            prepared = (
-                row if hydrate_fields is not None else prepare_conversation_for_read(row, uid, read_budget=budget)
-            )
+            prepared = row if hydrate_fields is not None else prepare_listed_conversation(row, uid, read_budget=budget)
         except ListReadBudgetExhausted as error:
             budget.mark_exhausted(error.reason)
             raise
@@ -1784,6 +1803,7 @@ def _collect_visible_conversation_page(
             except (ValueError, TypeError, AttributeError):
                 pass
         on_prepared(prepared, checkpoint)
+        return prepared is not None  # The page is filled past a card that was left out.
 
     consume_row = consume if on_prepared is not None else None
 
@@ -1829,6 +1849,7 @@ def _collect_visible_conversation_page(
 
     if include_discarded:
         skipped_visible = 0
+        left_out = 0
         conversations: List[Dict[str, Any]] = []
         last_doc = None
         has_more = False
@@ -1848,8 +1869,11 @@ def _collect_visible_conversation_page(
                         skipped_visible += 1
                         last_doc = doc
                         continue
-                    if consume_row is not None:
-                        consume_row(conversation, doc, len(conversations) + 1, 0)
+                    storage_rows = len(conversations) + left_out + 1
+                    if consume_row is not None and not consume_row(conversation, doc, storage_rows, 0):
+                        left_out += 1
+                        last_doc = doc
+                        continue
                     last_doc = doc
                     conversations.append(conversation)
                     if len(conversations) >= limit:
@@ -1865,9 +1889,9 @@ def _collect_visible_conversation_page(
             # If a row was fetched but not prepared, the same offset is retryable.
             # The client marks an empty truncated page as failed so load-more
             # waits for an explicit retry instead of requesting this offset in a loop.
-            has_more = bool(conversations) or unconsumed_row_pending
-        # This scan's offset counts visible rows, so the advance is the page size.
-        return finish(conversations, last_doc, storage_rows=len(conversations), has_more=has_more)
+            has_more = bool(conversations or left_out) or unconsumed_row_pending
+        # This scan's offset counts visible rows, so the advance is the page size and the cards left out of it.
+        return finish(conversations, last_doc, storage_rows=len(conversations) + left_out, has_more=has_more)
 
     def page_fill():
         scan = list_bookmarks.scan_row(sort_field) if bookmarks is not None else None
@@ -1968,8 +1992,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
         existing_snapshot = conversation_ref.get(transaction=transaction)
-        if conversation_headroom.enabled():
-            conversation_headroom.check_owner(transaction, db, uid)
+        conversation_headroom.guard_owner(transaction, db, uid)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
@@ -2274,14 +2297,11 @@ def persist_processing_result_with_lifecycle(
                 marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
             ):
                 return declined('deleted')
+        # A delete writes this marker first and can stop before it flags the row.
+        tombstone = user_ref.collection('deleted_conversations').document(conversation_data['id'])
+        if tombstone.get(transaction=transaction).exists:
+            return declined('deleted')
         if handback is not None:
-            if (
-                user_ref.collection('deleted_conversations')
-                .document(conversation_data['id'])
-                .get(transaction=transaction)
-                .exists
-            ):
-                return declined('deleted')
             try:
                 current = HandedBackNotes.from_row(uid, conversation_data['id'], existing)
             except NotesHandbackUnavailable:
@@ -3022,7 +3042,7 @@ def get_conversation_audio_stamp(uid: str, conversation_id: str) -> Optional[dic
 
 @transcript_multipart.bounded_read_attempt
 @_with_conversation_cursor_envelope
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+@prepare_for_read(decrypt_func=prepare_listed_conversation, complete_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_conversations(
     uid: str,
@@ -3042,7 +3062,9 @@ def get_conversations(
     cursor: Optional[str] = None,
     page_envelope: bool = False,
     cursor_page: Optional[Dict[str, Any]] = None,
+    complete: bool = False,
 ):
+    """``complete`` fails on an unreadable conversation, for a caller whose result replaces a stored one."""
     conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
     if not include_discarded:
         conversations_ref = conversations_ref.where(filter=FieldFilter('discarded', '==', False))
@@ -3188,7 +3210,7 @@ def count_conversations_with_geolocation(uid: str, *, firestore_client: Any = No
 
 @transcript_multipart.bounded_read_attempt
 @_with_conversation_cursor_envelope
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+@prepare_for_read(decrypt_func=prepare_listed_conversation)
 def get_conversations_without_photos(
     uid: str,
     limit: int = 100,
@@ -3400,12 +3422,13 @@ def get_conversations_without_photos(
     def publish(row, checkpoint):
         budget.check()
         try:
-            prepared = prepare_conversation_for_read(row, uid, read_budget=budget)
+            prepared = prepare_listed_conversation(row, uid, read_budget=budget)
         except ListReadBudgetExhausted as error:
             budget.mark_exhausted(error.reason)
             raise
         budget.check()
         on_prepared(prepared, checkpoint)
+        return prepared is not None
 
     def hydrate(missing) -> Optional[str]:
         # A certified account can still have stale or ineligible rows. Hydrate
@@ -3485,7 +3508,11 @@ def get_conversations_without_photos(
             return full_page_fallback(replay_reason)
     if on_prepared is not None:
         for row in pending:
-            publish(row, checkpoints[id(row)])
+            shown = publish(row, checkpoints[id(row)])
+            published += 1
+            if not shown and budget.large_conversation_page and rewind_prepared is not None:
+                # A released client takes a short page of this size for the end of the list.
+                return full_page_fallback('malformed')
     return rows
 
 
@@ -3568,6 +3595,9 @@ def get_home_hybrid_conversations(
     consumed = recent_report.get('storage_rows') or 0
     tail_report: Dict[str, Any] = {}
     tail_rows = read('tail', limit - len(recent_rows), None, tail_report, consumed_before=consumed)
+    if consumed and not tail_report.get('storage_rows') and getattr(options.get('budget'), 'truncated', False):
+        # The budget ran out before the tail gave a row. That is not the end: go on after the recent rows.
+        tail_report.update(has_more=True, next_cursor=recent_report.get('next_cursor'))
     cursor_page.update(
         storage_rows=consumed + (tail_report.get('storage_rows') or 0),
         has_more=bool(tail_report.get('has_more')),
@@ -3851,12 +3881,15 @@ def iter_all_conversations(
         deleted = export_deleted_ids(uid, [doc.id for doc in snapshots]) if on_read is not None else set()
         for doc in snapshots:
             check_portability_read()
+            row = doc.to_dict() or {}
             if on_read is not None:
-                metadata = {**(doc.to_dict() or {}), 'id': doc.id}
+                metadata = {**row, 'id': doc.id}
                 if doc.id in deleted:
                     on_read({**metadata, 'deleted': True})
                     continue
                 on_read(metadata)
+            if is_soft_deleted(row):
+                continue  # Never exported, and a merged source may already have lost its parts.
             conv = _read_export_conversation(doc, uid, deadline)
             if conv is None:
                 continue
@@ -4367,6 +4400,8 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
     for sub in conversation_ref.collections():
+        if merge_claim is not None and sub.id == transcript_multipart.COLLECTION:
+            continue  # The parent delete can still be refused. It takes the parts with it.
         delete_collection_recursive(sub, client=db)
     from database.go_conversation_purge import delete_document
 

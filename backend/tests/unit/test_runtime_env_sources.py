@@ -225,3 +225,26 @@ def test_every_prod_service_that_exports_tasks_can_renew_task_app_sign_ins():
     needed = {'GOOGLE_TASKS_CLIENT_ID', 'GOOGLE_TASKS_CLIENT_SECRET', 'ASANA_CLIENT_ID', 'ASANA_CLIENT_SECRET'}
     missing = {name: sorted(needed - set(service.get('secrets') or {})) for name, service in services.items()}
     assert {name: keys for name, keys in missing.items() if keys} == {}
+
+
+def test_record_repair_hold_requires_matching_serving_and_producer_pins(monkeypatch):
+    services = COMPOSER['compose_manifest']()['environments']['prod']['cloud_run']['services']
+    manifest = 'RECORD_REPAIR_HOLD_MANIFEST_JSON'
+    assert all(manifest not in service['secrets'] for service in services.values())
+    for service in services.values():
+        service['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = '7'
+    services['backend-integration']['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = ''
+    with pytest.raises(ValueError, match='revisions differ'):
+        COMPOSER['_bind_repair_hold'](services)
+    services['backend-integration']['env']['RECORD_REPAIR_HOLD_REVISION']['value'] = '7'
+    assert COMPOSER['_bind_repair_hold'](services) == '7'
+    for service in services.values():
+        assert service['secrets'][manifest] == {'secret': 'record-repair-hold', 'version': '7'}
+    check = COMPOSER['_check_repair_charts']
+    values = {'recordRepairHold': {'enabled': True, 'revision': '7', 'secretName': 'record-repair-hold-7'}}
+    monkeypatch.setitem(check.__globals__, '_load_yaml', lambda path: values)
+    check('7')
+    with pytest.raises(ValueError, match='Cloud Run'):
+        check('')
+    with pytest.raises(ValueError, match='Cloud Run'):
+        check('8')

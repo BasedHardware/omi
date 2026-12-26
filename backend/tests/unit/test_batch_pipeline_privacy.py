@@ -103,6 +103,7 @@ def test_tombstone_precedes_batch_cleanup_and_failure_is_retryable(monkeypatch, 
 def test_account_purge_stops_before_recursive_wipe_if_batch_erasure_fails(monkeypatch):
     client, recursive = MagicMock(), MagicMock()
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr('database.user_data_deletion._creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr('database.user_data_deletion.read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', MagicMock(side_effect=RuntimeError('retry')))
     with pytest.raises(RuntimeError, match='retry'):
@@ -232,6 +233,9 @@ def test_account_purge_erases_cohort_membership_and_retries_failures(monkeypatch
     data_plane = MagicMock(name='data_plane_client')
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr('database.user_data_deletion.read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
+    monkeypatch.setattr(
+        'database.user_data_deletion.read_global_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset()
+    )
     monkeypatch.setattr('database.user_data_deletion.purge_plugin_user_state', lambda *_a: None)
     client.collection.return_value.document.return_value.get.return_value.exists = False
     audit = MagicMock(name='go_finalization_audit')
@@ -275,6 +279,9 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     )
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr('database.user_data_deletion.read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
+    monkeypatch.setattr(
+        'database.user_data_deletion.read_global_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset()
+    )
     monkeypatch.setattr('database.user_data_deletion.purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr('database.user_data_deletion.delete_generic_cache', delete_generic_cache)
     monkeypatch.setattr('database.user_data_deletion.delete_app_cache_by_id', delete_app_cache)
