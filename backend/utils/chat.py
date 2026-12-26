@@ -1,4 +1,3 @@
-import base64
 import uuid
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Awaitable, Callable, List, Optional, Tuple
@@ -43,7 +42,7 @@ from utils.stt.outcomes import (
 )
 from utils.stt.vad import VADAudioDecodeError, VADProcessingError, linear16_pcm_is_silent, vad_is_empty_strict
 from utils.voice_inbox import LeadAgent, hand_off_voice_prompt
-from utils.voice_questions import DELETED_FRAME, IN_PROGRESS_FRAME, message_frame, routed_frame
+from utils.voice_questions import DELETED_FRAME, IN_PROGRESS_FRAME, answer_frame, message_frame, routed_frame
 from utils.llm.usage_tracker import track_usage, set_usage_context, reset_usage_context, Features
 import logging
 
@@ -508,12 +507,19 @@ async def emit_stream_error_fallback(
         reason='other',
         outcome=outcome,
     )
-    encoded_response = base64.b64encode(bytes(fallback.model_dump_json(), 'utf-8')).decode('utf-8')
-    return f"done: {encoded_response}\n\n"
+    return answer_frame(fallback, question, failed=True)
 
 
 async def _current_chat_session(uid: str) -> Optional[ChatSession]:
     chat_session = await run_blocking(db_executor, chat_db.get_chat_session, uid)
+    return ChatSession(**chat_session) if chat_session else None
+
+
+async def _chat_session_of(uid: str, message: Message) -> Optional[ChatSession]:
+    """The chat the question was asked in, also when the user has started a new one since."""
+    if not message.chat_session_id:
+        return None
+    chat_session = await run_blocking(db_executor, chat_db.get_chat_session_by_id, uid, message.chat_session_id)
     return ChatSession(**chat_session) if chat_session else None
 
 
@@ -597,7 +603,7 @@ async def process_voice_message_segment_stream(
     """``question`` is set when the app named it; ``stored_question`` when an earlier upload already saved it."""
     if stored_question:
         message = stored_question
-        chat_session = await _current_chat_session(uid)
+        chat_session = await _chat_session_of(uid, message)
     else:
         asked = await _save_voice_question(path, uid, language, lead_agent, question)
         if asked is None:
@@ -636,9 +642,7 @@ async def process_voice_message_segment_stream(
             prompt_commit=prompt_commit,  # LangSmith prompt commit for traceability
         )
 
-        chat_session = await run_blocking(db_executor, chat_db.get_chat_session, uid)
-        chat_session = ChatSession(**chat_session) if chat_session else None
-
+        chat_session = await (_chat_session_of(uid, message) if question else _current_chat_session(uid))
         if chat_session:
             ai_message.chat_session_id = chat_session.id
 
@@ -722,7 +726,6 @@ async def process_voice_message_segment_stream(
             ask_for_nps = False
         response_message = ResponseMessage(**ai_message.model_dump())
         response_message.ask_for_nps = ask_for_nps
-        data = base64.b64encode(bytes(response_message.model_dump_json(), 'utf-8')).decode('utf-8')
         if callback_data.get('error'):
             record_fallback(
                 component='other',
@@ -743,8 +746,11 @@ async def process_voice_message_segment_stream(
         async def notify_answer():
             return await send_chat_message_notification_async(uid, "omi", "omi", ai_message.text, ai_message.id)
 
-        register_answer(ai_message.id, notify_answer)
-        return f"done: {data}\n\n"
+        failed = bool(callback_data.get('error'))
+        # A kept question is sent again on every connection: only its first failure is worth a push.
+        if not (failed and stored_question):
+            register_answer(ai_message.id, notify_answer)
+        return answer_frame(response_message, question, failed=failed)
 
     try:
         async for chunk in execute_graph_chat_stream(

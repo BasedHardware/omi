@@ -360,6 +360,36 @@ void main() {
       });
     }
 
+    ServerMessage saved(String id, String text, {bool? answerFailed}) => ServerMessage.fromResponseJson({
+          'id': id,
+          'created_at': '2026-12-26T12:00:00Z',
+          'text': text,
+          'sender': 'ai',
+          'type': 'text',
+          if (answerFailed != null) 'answer_failed': answerFailed,
+        });
+    Stream<ServerMessageChunk> Function() done(ServerMessage message) => () =>
+        Stream.fromIterable([asked(), ServerMessageChunk(message.id, '', MessageChunkType.done, message: message)]);
+
+    // `other-row`: the server could not save its failure reply, so the answer comes under another id.
+    for (final failedId in ['answer', 'other-row']) {
+      test('is not answered by a reply that only reports a failure ($failedId)', () async {
+        replies = [
+          done(saved(failedId, 'Something went wrong', answerFailed: true)),
+          done(saved('answer', 'Call him on Friday.')),
+        ];
+        expect((await send()).failure, VoiceQuestionFailure.unanswered);
+        expect(provider.messages.map((row) => row.text), ['What did I promise Sam?', 'Something went wrong']);
+        expect((await send()).answer, 'Call him on Friday.');
+        expect(provider.messages.map((row) => row.text), ['What did I promise Sam?', 'Call him on Friday.']);
+      });
+    }
+
+    test('nobody keeps ends with the failure reply, as before', () async {
+      replies = [done(saved('answer', 'Something went wrong', answerFailed: true))];
+      expect((await send(null)).answer, 'Something went wrong');
+    });
+
     test('adds no second row when the chat already loaded the exchange', () async {
       provider.messages = [
         _voiceRow('question', MessageSender.human, 'What did I promise Sam?'),

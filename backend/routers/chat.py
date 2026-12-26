@@ -60,7 +60,6 @@ import database.notifications as notification_db
 from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
 import database.llm_usage as llm_usage_db
-from database import voice_questions
 from database.apps import record_app_usage
 from models.app import App, UsageHistoryType
 from models.chat import (
@@ -91,7 +90,7 @@ from utils.chat import (
     transcribe_pcm_bytes,
 )
 from utils.voice_inbox import resolve_lead_agent
-from utils.voice_questions import QUESTION_ID_DESCRIPTION, no_speech_frame, open_question
+from utils.voice_questions import QUESTION_ID_DESCRIPTION, no_speech_frame, open_question, release_question
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
@@ -417,12 +416,11 @@ def create_voice_message_stream(
 ):
     opened = open_question(uid, question_id, files)
     if opened.replay:
-        return StreamingResponse(iter(opened.replay), media_type='text/event-stream')
+        return StreamingResponse(opened.replay_stream(uid), media_type='text/event-stream')
     try:
         return _answer_voice_message(files, language, source, uid, x_app_platform, opened.question, opened.stored)
     except BaseException:
-        if opened.question:
-            voice_questions.release(opened.question)
+        release_question(opened.question)
         raise
 
 
@@ -528,6 +526,7 @@ def _answer_voice_message(
                 audio_seconds=duration_ms / 1000 if duration_ms is not None else None,
             )
         quota_recorded = False
+        hung_up = True
         try:
             async with aclosing(
                 process_voice_message_segment_stream(
@@ -552,7 +551,9 @@ def _answer_voice_message(
             if attempt and not attempt.finished:
                 attempt.finish(TranscriptionOutcome.EXPECTED_SILENCE)
                 yield no_speech_frame(stt_provider)
+            hung_up = False
         except Exception as error:
+            hung_up = False
             failure = failure_from_exception(error, provider=stt_provider)
             # After a successful transcription the answer stage failed: keep that outcome, still end with error.
             if attempt and not attempt.finished:
@@ -563,8 +564,7 @@ def _answer_voice_message(
                 attempt.finish(TranscriptionOutcome.UPSTREAM_ERROR)
             with anyio.CancelScope(shield=True):
                 await run_blocking(storage_executor, _cleanup_temp_voice_wavs, temp_paths, uid)
-                if question:
-                    await run_blocking(db_executor, voice_questions.release, question)
+                await run_blocking(db_executor, release_question, question, hung_up=hung_up)
             temp_paths.clear()
 
     return VoiceAnswerStreamingResponse(generate_stream(), delivery)

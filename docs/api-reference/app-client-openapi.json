@@ -5472,7 +5472,7 @@
                 "type": "null"
               }
             ],
-            "description": "The app's own id for this question, fixed before its first send and kept for every resend. The same id with the same recording is the same question: once answered it gets that answer again, while it is being answered the error `question_in_progress`, once the user has deleted it `question_deleted`, and after too many broken attempts `question_failed`.",
+            "description": "The app's own id for this question, fixed before its first send and kept for every resend. The same id with the same recording is the same question: once answered it gets that answer again, while it is being answered the error `question_in_progress`, once the user has deleted it `question_deleted`, and after too many broken attempts `question_failed`. A `done` message with `answer_failed: true` only says that answering failed: keep the recording and send it again.",
             "title": "Question Id"
           },
           "source": {

@@ -868,7 +868,9 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         if (chunk.type == MessageChunkType.done) {
           chunk.message!.memoryAction = message.memoryAction;
           message = chunk.message!;
+          final unanswered = questionId != null && message.answerFailed;
           _unansweredVoice.remove(questionId);
+          if (unanswered) _unansweredVoice[questionId] = message;
           // The chat may already have loaded this answer from the server.
           final shown = voiceMessages.indexWhere((row) => row.id == message.id);
           if (shown < 0) {
@@ -891,6 +893,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
             unawaited(_readAloud.readFinalReply(message.text, generation: readAloudGeneration));
           }
           notifyListeners();
+          if (unanswered) return const VoiceQuestionResult.failed(VoiceQuestionFailure.unanswered);
           return message.text.trim().isEmpty
               ? const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable)
               : VoiceQuestionResult.answered(message.text, question: question);

@@ -273,6 +273,9 @@ class ServerMessage {
   String? deliveryStatus;
   DateTime? deliveredAt;
 
+  /// The text only says that answering failed. Sent for a question that carries an id.
+  bool answerFailed = false;
+
   /// Receipt for a successful memory write in this streamed reply.
   String? memoryAction;
 
@@ -344,7 +347,9 @@ class ServerMessage {
       fromIntegration: fromIntegration,
       contentBlocks: _decodeContentBlocks(json['content_blocks'], generated.metadata),
       evidenceEnvelope: _decodeEvidenceEnvelope(json, generated.metadata),
-    ).._readAgentRouting(json);
+    )
+      .._readAgentRouting(json)
+      ..answerFailed = json['answer_failed'] == true;
   }
 
   /// Status chrome: a missing or malformed value reads as absent and never costs the message.

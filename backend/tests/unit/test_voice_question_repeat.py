@@ -25,7 +25,7 @@ import database.llm_usage as real_llm_usage
 import database.user_usage as real_user_usage
 import database.voice_questions as record
 from database.chat import decrypt_message_payload
-from models.chat import Message
+from models.chat import ChatSession, Message
 from models.voice_question import VoiceQuestionDeleted, VoiceQuestionLost, VoiceQuestionState
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_chat_stream_error_fallback import _cleanup, _make_client
@@ -170,23 +170,11 @@ def test_a_server_that_died_gives_the_question_up_after_the_lease(phone):
 
 
 def test_an_answer_that_broke_off_is_finished_by_the_repeat_past_the_limit(phone):
-    class HungUp(BaseException):
-        pass
-
-    good = phone.chat_utils.execute_graph_chat_stream
-
-    async def cut(*_args, **_kwargs):
-        yield 'data: half an ans'
-        raise HungUp()
-
-    phone.chat_utils.execute_graph_chat_stream = cut
-    with pytest.raises(BaseException):
-        phone.send()
+    _hang_up(phone)
     assert phone.messages() == [('human', 'what is next')]
     assert phone.counted() == 1
 
     # That question was the last one of the month: a new one is refused, its own repeat is not.
-    phone.chat_utils.execute_graph_chat_stream = good
     phone.router.enforce_chat_quota.side_effect = HTTPException(status_code=402, detail='limit')
     assert phone.send('question-0002') == 402
     assert _names(phone.send()) == ['message', 'done']
@@ -214,12 +202,170 @@ def test_a_failure_reply_is_replaced_by_the_answer_to_the_repeat(phone):
     assert phone.counted() == 1
 
 
+class HungUp(BaseException):
+    """The request is cancelled because the phone left."""
+
+
+def _hang_up(phone):
+    """The phone leaves in the middle of the answer."""
+    good = phone.chat_utils.execute_graph_chat_stream
+
+    async def cut(uid, messages, *_args, **_kwargs):
+        phone.asked.append([m.text for m in messages])
+        yield 'data: half an ans'
+        raise HungUp()
+
+    phone.chat_utils.execute_graph_chat_stream = cut
+    try:
+        with pytest.raises(BaseException):
+            phone.send()
+    finally:
+        phone.chat_utils.execute_graph_chat_stream = good
+
+
 def test_a_client_that_never_waits_cannot_ask_forever(phone):
-    phone.error = True
     for _ in range(record.MAX_ATTEMPTS):
-        phone.send()
+        _hang_up(phone)
     assert _error(phone.send()) == 'question_failed'
     assert len(phone.asked) == record.MAX_ATTEMPTS
+
+
+@pytest.mark.parametrize('error', [RuntimeError('provider down'), HungUp()])
+def test_nothing_before_the_question_is_saved_uses_it_up(phone, error):
+    good = phone.chat_utils.transcribe_voice_message_segment
+    phone.chat_utils.transcribe_voice_message_segment = MagicMock(side_effect=error)
+    for _ in range(record.MAX_ATTEMPTS + 1):
+        if isinstance(error, HungUp):
+            with pytest.raises(BaseException):
+                phone.send()
+        else:
+            assert _names(phone.send()) == ['error']
+    [row] = phone.rows('voice_questions').values()
+    assert (row['status'], row['attempts']) == ('failed', 0)
+    phone.chat_utils.transcribe_voice_message_segment = good
+    _hang_up(phone)
+    assert _payload(phone.send()[1])['text'] == 'the answer'
+    assert phone.counted() == 1
+
+
+def test_failures_of_the_server_never_give_a_question_up(phone):
+    phone.error, phone.answer = True, 'Something went wrong'
+    for _ in range(record.MAX_ATTEMPTS + 1):
+        frames = phone.send()
+        assert _names(frames) == ['message', 'done'] and _payload(frames[1])['answer_failed'] is True
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError('database down')
+        yield
+
+    good, phone.chat_utils.execute_graph_chat_stream = phone.chat_utils.execute_graph_chat_stream, broken
+    for _ in range(record.MAX_ATTEMPTS + 1):
+        assert phone.send()
+    phone.chat_utils.execute_graph_chat_stream = good
+    phone.error, phone.answer = None, 'the answer'
+    done = _payload(phone.send()[1])
+    assert done['text'] == 'the answer' and 'answer_failed' not in done
+    assert phone.counted() == 1
+
+
+@pytest.mark.parametrize('stored', [True, False])
+def test_an_empty_answer_is_a_failure_the_repeat_replaces(phone, stored):
+    phone.answer = None
+    if not stored:
+        real = sys.modules['database.voice_questions'].store_answer
+        sys.modules['database.voice_questions'].store_answer = MagicMock(side_effect=RuntimeError('database down'))
+    failed = _payload(phone.send()[1])
+    assert failed['answer_failed'] is True
+    [row] = phone.rows('voice_questions').values()
+    assert (row['status'], row['question_stored']) == ('failed', True)
+    if stored:
+        assert ('ai', failed['text']) in phone.messages()
+    else:
+        sys.modules['database.voice_questions'].store_answer = real
+    phone.answer = 'the answer'
+    answer = _payload(phone.send()[1])
+    assert answer['text'] == 'the answer'
+    assert (answer['id'] == failed['id']) is stored, 'the app replaces the failure reply by its id'
+    assert phone.messages() == [('ai', 'the answer'), ('human', 'what is next')]
+
+
+def test_an_app_that_sends_no_id_is_told_nothing_new_about_a_failure(phone):
+    phone.chat_db.add_message = MagicMock()
+    phone.error, phone.answer = True, 'Something went wrong'
+    assert 'answer_failed' not in _payload(phone.send(None)[1])
+    phone.error, phone.answer = None, None
+    assert 'answer_failed' not in _payload(phone.send(None)[1])
+
+
+def test_only_the_first_failure_of_a_question_is_pushed(phone):
+    push = phone.chat_utils.send_chat_message_notification_async = AsyncMock(return_value=1)
+    phone.error, phone.answer = True, 'Something went wrong'
+    phone.send(), phone.send()
+    assert push.await_count == 1
+    phone.error, phone.answer = None, 'the answer'
+    phone.send()
+    assert [call.args[3] for call in push.await_args_list] == ['Something went wrong', 'the answer']
+
+
+def test_a_failing_database_does_not_hide_the_refusal(phone):
+    phone.router.enforce_chat_quota.side_effect = HTTPException(status_code=402, detail='limit')
+    sys.modules['database.voice_questions'].release = MagicMock(side_effect=RuntimeError('database down'))
+    assert phone.send() == 402
+
+
+def _open_chat(phone, chats):
+    """``chats``: the ids of the user's chats, the current one last."""
+
+    def session(chat_id):
+        return ChatSession(id=chat_id, created_at=NOW).model_dump() if chat_id in chats else None
+
+    phone.chat_db.get_chat_session = lambda *_args, **_kwargs: session(chats[-1])
+    phone.chat_db.get_chat_session_by_id = lambda _uid, chat_id: session(chat_id)
+    phone.chat_db.get_messages = MagicMock(return_value=[])
+
+
+@pytest.mark.parametrize('answer, model_error', [('the answer', None), ('Something went wrong', True), (None, None)])
+def test_the_answer_goes_to_the_chat_the_question_was_asked_in(phone, answer, model_error):
+    _open_chat(phone, ['first'])
+    _hang_up(phone)
+    _open_chat(phone, ['first', 'second'])
+    phone.answer, phone.error = answer, model_error
+    assert _payload(phone.send()[1])['chat_session_id'] == 'first'
+    assert {message.chat_session_id for message in phone.read()} == {'first'}
+    assert phone.chat_db.get_messages.call_args.kwargs['chat_session_id'] == 'first'
+    linked = {call.args[1] for call in phone.chat_db.add_message_to_chat_session.call_args_list}
+    assert linked == {'first'}
+
+
+def test_a_new_chat_opened_while_answering_does_not_get_the_answer(phone):
+    _open_chat(phone, ['first'])
+    good = phone.chat_utils.execute_graph_chat_stream
+
+    async def meanwhile(*args, **kwargs):
+        _open_chat(phone, ['first', 'second'])
+        async for chunk in good(*args, **kwargs):
+            yield chunk
+
+    phone.chat_utils.execute_graph_chat_stream = meanwhile
+    assert _payload(phone.send()[1])['chat_session_id'] == 'first'
+
+
+def test_a_repeated_answer_still_shows_its_conversations(phone):
+    good = phone.chat_utils.execute_graph_chat_stream
+    card = {'id': 'c1', 'structured': {'title': 'Lunch', 'emoji': 'x'}, 'created_at': NOW}
+
+    async def cited(*args, **kwargs):
+        kwargs['callback_data']['memories_found'] = [card]
+        async for chunk in good(*args, **kwargs):
+            yield chunk
+
+    phone.chat_utils.execute_graph_chat_stream = cited
+    phone.chat_utils.extract_memory_ids = MagicMock(return_value=['c1'])
+    phone.send()
+    read = sys.modules['database.conversations'].get_conversations_by_id_without_photos
+    read.return_value = [card]
+    assert [memory['id'] for memory in _payload(phone.send()[1])['memories']] == ['c1']
+    read.assert_called_once_with(UID, ['c1'])
 
 
 def test_a_cleared_chat_stays_cleared(phone):
@@ -276,15 +422,62 @@ def test_an_app_that_sends_no_usable_id_is_served_as_before(phone, question_id):
     assert phone.rows('voice_questions') == {}
 
 
-def test_a_question_for_the_lead_agent_is_handed_over_once(phone):
+def _route_to_agent(phone):
     inbox = sys.modules['utils.voice_inbox']
-    phone.router.resolve_lead_agent.return_value = inbox.LeadAgent('key-1', 'Hermes', None, None)
-    sys.modules['database.voice_chat_wake'].publish_voice_inbox_message = AsyncMock(return_value=True)
+    agent = inbox.LeadAgent('key-1', 'Hermes', None, None)
+    phone.router.resolve_lead_agent.return_value = agent
+    wake = sys.modules['database.voice_chat_wake'].publish_voice_inbox_message = AsyncMock(return_value=True)
+    sys.modules['utils.voice_questions'].resolve_agent = MagicMock(return_value=agent)
+    return wake
+
+
+def test_a_repeat_of_a_question_for_the_lead_agent_gets_the_same_confirmation(phone):
+    _route_to_agent(phone)
     first, again = phone.send(source='pendant'), phone.send(source='pendant')
     assert _names(first) == _names(again) == ['message', 'routed']
     assert _payload(first[1]) == _payload(again[1])
-    sys.modules['database.voice_chat_wake'].publish_voice_inbox_message.assert_awaited_once()
     assert phone.asked == [] and phone.counted() == 0
+
+
+def test_a_repeat_wakes_the_lead_agent_again_only_while_it_has_not_received_the_question(phone):
+    wake = _route_to_agent(phone)
+    asked = _payload(phone.send(source='pendant')[0])
+    phone.send(source='pendant')
+    assert [call.args for call in wake.await_args_list] == [(UID, 'key-1', asked['id'])] * 2
+    sys.modules['utils.voice_questions'].resolve_agent.assert_called_once_with(UID, 'key-1')
+
+    phone.store.rows[('users', UID, 'messages', asked['id'])]['delivery_status'] = 'delivered'
+    assert _payload(phone.send(source='pendant')[1])['delivery_status'] == 'delivered'
+    assert wake.await_count == 2
+
+
+def test_a_repeat_for_an_agent_that_was_disconnected_since_still_ends_as_routed(phone):
+    wake = _route_to_agent(phone)
+    phone.send(source='pendant')
+    sys.modules['utils.voice_questions'].resolve_agent.return_value = None
+    assert _names(phone.send(source='pendant')) == ['message', 'routed']
+    wake.assert_awaited_once()
+
+
+def test_a_question_omi_started_to_answer_does_not_go_to_a_later_lead_agent(phone):
+    _hang_up(phone)
+    wake = _route_to_agent(phone)
+    assert _names(phone.send(source='pendant')) == ['message', 'done']
+    wake.assert_not_awaited()
+
+
+def test_an_answer_that_lost_its_question_to_a_later_send_is_not_shown(phone):
+    async def overtaken(*_args, **kwargs):
+        [row] = phone.rows('voice_questions').values()
+        row['lease'] = 'a later send'
+        kwargs['callback_data']['answer'] = 'too late'
+        yield None
+
+    phone.chat_utils.execute_graph_chat_stream = overtaken
+    assert _error(phone.send()[1:]) == 'question_in_progress'
+    assert phone.messages() == [('human', 'what is next')]
+    [row] = phone.rows('voice_questions').values()
+    assert row['status'] == 'working', 'the later send keeps its claim'
 
 
 def test_silence_keeps_nothing_and_frees_the_question(phone):
@@ -303,6 +496,23 @@ def test_an_answer_needs_its_question_and_its_lease():
     record.release(asked, firestore_client=store)
     with pytest.raises(VoiceQuestionLost):
         record.store_answer(asked, _saved(asked.answer_id, sender='ai'), firestore_client=store)
+
+
+def test_a_claim_whose_commit_is_retried_does_not_block_itself(monkeypatch):
+    store = StrictFirestore()
+    monkeypatch.setattr(record.uuid, 'uuid4', MagicMock(return_value=MagicMock(hex='same-lease')))
+    for _ in range(2):
+        asked = record.claim(UID, QUESTION, 'digest', firestore_client=store)
+        assert asked.state is VoiceQuestionState.CLAIMED
+
+
+def test_a_saved_question_is_marked_as_spoken_and_its_record_expires():
+    store = StrictFirestore()
+    asked = record.claim(UID, QUESTION, 'digest', now=NOW, firestore_client=store)
+    record.store_question(asked, _saved(asked.message_id), firestore_client=store)
+    assert store.rows[('users', UID, 'messages', asked.message_id)]['server_input_source'] == 'voice_upload'
+    row = store.rows[('users', UID, 'voice_questions', asked.key)]
+    assert row['expires_at'] == NOW + timedelta(days=30)
 
 
 def test_a_repeat_in_the_next_month_is_not_counted_again(monkeypatch):

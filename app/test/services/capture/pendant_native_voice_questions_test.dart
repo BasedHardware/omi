@@ -271,10 +271,20 @@ void main() {
     expect([for (final sent in asked.sent) sent.questionId], ['1000-a', '1000-a', '2000-b']);
   });
 
-  test('a question the server will never answer is removed', () async {
-    final question = save('1000-a');
-    asked.reply = const VoiceQuestionResult.failed(VoiceQuestionFailure.closed);
-    await connect();
-    expect(question.existsSync(), isFalse);
-  });
+  // Exhaustive on purpose: a new outcome has to say here what becomes of the recording.
+  for (final failure in VoiceQuestionFailure.values) {
+    final (stays, nextIsSent) = switch (failure) {
+      VoiceQuestionFailure.noSpeech || VoiceQuestionFailure.quota || VoiceQuestionFailure.closed => (false, true),
+      VoiceQuestionFailure.busy || VoiceQuestionFailure.unavailable => (true, false),
+      VoiceQuestionFailure.unanswered => (true, true),
+    };
+    test('after "${failure.name}" the recording ${stays ? 'stays' : 'is removed'}', () async {
+      final question = save('1000-a');
+      save('2000-b');
+      asked.reply = VoiceQuestionResult.failed(failure);
+      await connect();
+      expect(question.existsSync(), stays);
+      expect(asked.sent, hasLength(nextIsSent ? 2 : 1));
+    });
+  }
 }

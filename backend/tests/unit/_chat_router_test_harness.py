@@ -169,7 +169,8 @@ def wire_common_stubs(install) -> SimpleNamespace:
     voice_questions = install('database.voice_questions')
     for name in ('claim', 'release', 'store_question', 'store_answer'):
         setattr(voice_questions, name, MagicMock())
-    install('database.conversations')
+    conversations_db = install('database.conversations')
+    conversations_db.get_conversations_by_id_without_photos = MagicMock(return_value=[])
     apps_db = install('database.apps')
     apps_db.record_app_usage = MagicMock()
     llm_usage_db = install('database.llm_usage')

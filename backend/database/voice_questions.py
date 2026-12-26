@@ -10,6 +10,11 @@ The phone names each question before its first send and keeps that id for every 
 ``question_stored`` tells a question that was never saved from one the user has deleted since. The
 record holds no text. The key belongs to one account and one recording: an old id sent from another
 account or with other audio is another question, asked and counted like any new one.
+
+A record is of no use once no phone still holds the recording. ``expires_at`` marks it for the
+database's own expiry, which is switched on once per project:
+``gcloud firestore fields ttls update expires_at --collection-group=voice_questions
+--database=<database> --project=<project> --enable-ttl``.
 """
 
 import hashlib
@@ -29,7 +34,9 @@ COLLECTION = 'voice_questions'
 # gives its lease back; only a killed server leaves it to run out.
 LEASE = timedelta(minutes=10)
 # Resuming is free of quota, so a client that keeps hanging up may not have the model answer forever.
+# Only that counts: a failure on this side must never use up a question whose recording is still kept.
 MAX_ATTEMPTS = 5
+RETENTION = timedelta(days=30)
 
 
 def _user(client: Any, uid: str) -> Any:
@@ -58,9 +65,10 @@ def _claim(transaction: Any, ref: Any, lease: str, now: datetime) -> tuple[Voice
             'lease': lease,
             'lease_expires_at': now + LEASE,
             'question_stored': stored,
-            'attempts': attempts + 1,
+            'attempts': attempts,
             'created_at': row.get('created_at') or now,
             'updated_at': now,
+            'expires_at': now + RETENTION,
         },
     )
     return VoiceQuestionState.CLAIMED, stored
@@ -86,16 +94,23 @@ def claim(
 
 
 @transactional
-def _release(transaction: Any, ref: Any, lease: str) -> None:
+def _release(transaction: Any, ref: Any, lease: str, hung_up: bool) -> None:
     row = ref.get(transaction=transaction).to_dict() or {}
-    if row.get('status') == 'working' and row.get('lease') == lease:
-        transaction.update(ref, {'status': 'failed', 'updated_at': datetime.now(timezone.utc)})
+    if row.get('status') != 'working' or row.get('lease') != lease:
+        return
+    update: Dict[str, Any] = {'status': 'failed', 'updated_at': datetime.now(timezone.utc)}
+    if hung_up and row.get('question_stored'):
+        update['attempts'] = int(row.get('attempts') or 0) + 1
+    transaction.update(ref, update)
 
 
-def release(question: VoiceQuestion, *, firestore_client: Any | None = None) -> None:
-    """Let the next upload finish what this request did not. No effect once it is answered."""
+def release(question: VoiceQuestion, *, hung_up: bool = False, firestore_client: Any | None = None) -> None:
+    """Let the next upload finish what this request did not. No effect once it is answered.
+
+    ``hung_up``: the client left before the stream ended, which uses up one attempt.
+    """
     client = firestore_client or get_firestore_client()
-    run_transactional(client, _release, _record(client, question.uid, question.key), question.lease)
+    run_transactional(client, _release, _record(client, question.uid, question.key), question.lease, hung_up)
 
 
 @transactional
