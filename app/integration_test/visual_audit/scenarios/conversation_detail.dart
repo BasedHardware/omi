@@ -2,7 +2,7 @@
 // recordings sheet of a grouped capture, and the people chip.
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nested/nested.dart';
 import 'package:provider/provider.dart';
@@ -13,10 +13,16 @@ import 'package:omi/backend/schema/conversation_speakers.dart';
 import 'package:omi/backend/schema/folder.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/services/on_device/on_device_provenance.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
+import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
+import 'package:omi/services/playback/local_conversation_audio.dart';
+import 'package:omi/services/playback/local_playback.dart';
+import 'package:omi/services/wals/wal.dart';
 
 import '../fakes.dart';
 import '../harness.dart';
@@ -182,8 +188,12 @@ final conversationDetailScenarios = <AuditScenario>[
         startedAt: startedAt,
         finishedAt: startedAt.add(const Duration(minutes: 5, seconds: 49)),
         status: ConversationStatus.completed,
-        structured: Structured('Call about the venue deposit', 'Confirmed the deposit and the Friday walkthrough.',
-            emoji: '\u{1F4DE}', category: 'personal'),
+        structured: Structured(
+          'Call about the venue deposit',
+          'Confirmed the deposit and the Friday walkthrough.',
+          emoji: '\u{1F4DE}',
+          category: 'personal',
+        ),
         transcriptSegments: [
           line('0', 0, 12, 'Hi, calling about the deposit for the twelfth.'),
           line('1', 12, 40, 'Yes, it is confirmed. Do you still want the walkthrough on Friday?', mine: true),
@@ -205,8 +215,96 @@ final conversationDetailScenarios = <AuditScenario>[
       );
       await _pumpDetail(a, conversation, tab: _transcriptTab);
       expect(find.byKey(const ValueKey('detail_audio_player')), findsOneWidget);
-      await a.shot('Open the transcript: the player explains the short recording instead of showing -0:03',
-          step: 'transcript');
+      await a.shot(
+        'Open the transcript: the player explains the short recording instead of showing -0:03',
+        step: 'transcript',
+      );
+    },
+  ),
+  AuditScenario(
+    id: 'conversation-detail-local-audio',
+    title: 'Transcript player for a conversation only this phone has audio for',
+    page: 'lib/widgets/conversation_bottom_bar.dart (ConversationBottomBar)',
+    state: 'A 2 min conversation transcribed on the phone (no server audio); its two 60 s recordings are on '
+        'this phone, so the player shows and would play locally',
+    run: (a) async {
+      final startedAt = DateTime(2026, 11, 28, 9);
+      TranscriptSegment line(String id, double start, double end, String text) => TranscriptSegment(
+            id: id,
+            text: text,
+            speaker: 'SPEAKER_1',
+            isUser: false,
+            personId: null,
+            start: start,
+            end: end,
+            translations: [],
+          );
+      final conversation = ServerConversation(
+        id: 'audit-local-audio',
+        createdAt: startedAt,
+        startedAt: startedAt,
+        finishedAt: startedAt.add(const Duration(minutes: 2)),
+        status: ConversationStatus.completed,
+        structured: Structured('Standup notes', 'Shipping the player first.', emoji: '\u{1F4DD}', category: 'work'),
+        transcriptSegments: [
+          line('0', 1, 50, 'Let us ship the local player first.'),
+          line('1', 62, 118, 'Then the retention setting.'),
+        ],
+      );
+      Wal wal(int offset) => Wal(
+            timerStart: startedAt.millisecondsSinceEpoch ~/ 1000 + offset,
+            codec: BleAudioCodec.opus,
+            seconds: 60,
+            status: WalStatus.synced,
+            storage: WalStorage.disk,
+            device: 'omi',
+            filePath: 'audio_omi_$offset.bin',
+            conversationId: 'audit-local-audio',
+            ownerUid: 'audit',
+          );
+      final local = LocalConversationAudio.match(conversation, [wal(0), wal(60)], ownerUid: 'audit');
+      final previous = LocalPlayback.find;
+      LocalPlayback.find = (_) async => local;
+      addTearDown(() => LocalPlayback.find = previous);
+      await _pumpDetail(a, conversation, tab: _transcriptTab);
+      expect(local.coverage, LocalAudioCoverage.full);
+      expect(find.byKey(const ValueKey('detail_audio_player')), findsOneWidget);
+      await a.shot('Open the transcript: the player shows for audio only this phone holds', step: 'transcript');
+    },
+  ),
+  AuditScenario(
+    id: 'conversation-detail-local-audio-missing',
+    title: 'Transcript player when audio only this phone had is partly gone',
+    page: 'lib/widgets/conversation_bottom_bar.dart (ConversationBottomBar)',
+    state: 'A conversation transcribed on the phone (no server audio) whose recording file was deleted',
+    run: (a) async {
+      final startedAt = DateTime(2026, 11, 28, 9);
+      final conversation = ServerConversation(
+        id: 'audit-local-missing',
+        createdAt: startedAt,
+        startedAt: startedAt,
+        finishedAt: startedAt.add(const Duration(minutes: 2)),
+        status: ConversationStatus.completed,
+        structured: Structured('Standup notes', 'Shipping the player first.', emoji: '\u{1F4DD}', category: 'work'),
+        transcriptSegments: [
+          TranscriptSegment(
+            id: '0',
+            text: 'Let us ship the local player first.',
+            speaker: 'SPEAKER_1',
+            isUser: false,
+            personId: null,
+            start: 1,
+            end: 50,
+            translations: [],
+          ),
+        ],
+      );
+      final previous = LocalPlayback.find;
+      LocalPlayback.find = (_) async => LocalConversationAudio.partialMissingFile;
+      addTearDown(() => LocalPlayback.find = previous);
+      await _pumpDetail(a, conversation, tab: _transcriptTab);
+      expect(find.text('Audio Unavailable'), findsOneWidget);
+      await a.shot('Open the transcript: the player says the audio is unavailable', step: 'transcript');
     },
   ),
   AuditScenario(
@@ -420,6 +518,35 @@ final conversationDetailScenarios = <AuditScenario>[
       );
       await _pumpDetail(a, conversation);
       await a.shot('No people chip is shown');
+    },
+  ),
+  AuditScenario(
+    id: 'conversation-iphone-summary',
+    title: 'Summary line: transcribed and summarized on this iPhone',
+    page: _page,
+    state: 'The design conversation, summarized on this iPhone to save live hours. The line sits above the summary '
+        'and stays collapsed; a tap opens the why.',
+    run: (a) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final previous = OnDeviceTranscriptionController.instance;
+      final controller = OnDeviceTranscriptionController(manageNativeCustody: false, canSummarizeOnPhone: true)
+        ..debugActivate();
+      controller.recordProvenance(
+        'audit-design',
+        const OnDeviceProvenance(summary: OnDeviceSummaryOrigin.phone, reason: OnDeviceReason.savingLiveHours),
+      );
+      OnDeviceTranscriptionController.instance = controller;
+      try {
+        await _pumpDesignConversation(a);
+        expect(find.text('Transcribed and summarized on this iPhone'), findsOneWidget);
+        expect(find.text('Ship the widgets without waiting for chat'), findsWidgets);
+        expect(find.textContaining('Ship them on their own'), findsOneWidget);
+        expect(find.text('Why this was done on your phone'), findsNothing);
+        await a.shot('The conversation summary, with the iPhone line above it');
+      } finally {
+        OnDeviceTranscriptionController.instance = previous;
+        debugDefaultTargetPlatformOverride = null;
+      }
     },
   ),
 ];

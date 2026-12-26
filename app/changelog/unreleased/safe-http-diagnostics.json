@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal diagnostics only. Omit sensitive HTTP details and intentional cancellations from nonfatal reports."
+}

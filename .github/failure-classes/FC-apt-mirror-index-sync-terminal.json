@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "FC-apt-mirror-index-sync-terminal",
+  "family": "retry-classification",
+  "violated_contract": "A CI step whose package install must refresh apt indexes from the public Ubuntu archives must not report a mirror that is mid-rsync as a check failure. apt reconciles every index against the size and hash its release file published, so a mirror serving the previous Packages.xz for the seconds an rsync needs answers `File has unexpected size (626692 != 626724). Mirror sync in progress?` or a 404 and `apt-get update` exits 100; `Acquire::Retries` cannot recover it because it refetches the same pre-sync file. Backend Hermetic E2E run 49860701902 attempt 1 failed `Sync Cloud Tasks Stack Gauntlet / Install Redis server` (job 153648205038) 33 s into the refresh and attempt 2 of the same commit passed, so neither the workflow, the source list nor redis-server was the defect. The install never runs, so a job that only needed the package fails before any test and its red required check cannot distinguish a mirror's sync window from a real breakage.",
+  "canonical_prevention": "Treat the index refresh as the retryable unit: re-run `apt-get update` under a wall-clock deadline that stays inside the step's `timeout-minutes` ceiling, and keep the acquire bounds (`Acquire::Retries`, HTTP/HTTPS timeouts) on every call so one attempt still fails fast. Only a refresh that never sees a consistent index for the whole bound fails the step, so a genuine source-list or key error still fails on its first attempt's own output and the install that follows is the contract that matters. Every workflow that generates a signed Ubuntu source list does this - both Backend Hermetic E2E gauntlet jobs and the Backend Emulator Proofs lifecycle refresh - and a wiring test asserts both gauntlet jobs keep the refresh inside the retry loop rather than an unguarded single call.",
+  "canonical_prevention_artifact": [
+    ".github/workflows/backend-hermetic-e2e.yml",
+    ".github/workflows/backend-emulator-proofs.yml",
+    "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/workflows/backend-hermetic-e2e.yml",
+    ".github/workflows/backend-emulator-proofs.yml",
+    "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py",
+    "backend/tests/unit/test_sync_cloud_tasks_stack_ci_wiring.py"
+  ],
+  "status": "open"
+}

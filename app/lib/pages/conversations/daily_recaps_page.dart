@@ -7,6 +7,7 @@ import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
 
 /// Every daily recap, as its own pushed page (nav audit #5): a back button leads out, and
 /// pull-to-refresh reloads the recaps (hub audit #24). Home's "View All" opens it; the
@@ -30,9 +31,7 @@ class _DailyRecapsPageState extends State<DailyRecapsPage> {
     // first page and making its length skip a row on the next page.
     await _listKey.currentState?.refresh();
     if (!mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => DailySummaryDetailPage(summaryId: summary.id, summary: summary),
-    ));
+    await routeToPage(context, DailySummaryDetailPage(summaryId: summary.id, summary: summary));
     if (mounted) await _listKey.currentState?.refresh();
   }
 

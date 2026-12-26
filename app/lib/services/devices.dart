@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'package:collection/collection.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/saved_pendant_reconnect.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
+import 'package:omi/services/devices/transports/watch_transport.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/discovery/apple_watch_discoverer.dart';
@@ -34,6 +37,7 @@ class OmiFeatures {
   static const int offlineStorage = 1 << 6;
   static const int ledDimming = 1 << 7;
   static const int micGain = 1 << 8;
+  static const int captureMute = 1 << 10;
 }
 
 abstract class IDeviceServiceSubsciption {
@@ -51,22 +55,19 @@ class DeviceService {
   DeviceService(
       {DeviceConnectionBuilder? connectionBuilder,
       bool Function()? reconnectKilled,
-      Future<bool> Function()? refreshReconnectKilled})
-      : _connectionBuilder = connectionBuilder ?? DeviceConnectionFactory.create {
+      Future<bool> Function()? refreshReconnectKilled,
+      Future<bool> Function(String deviceId)? removeAccessory})
+      : _connectionBuilder = connectionBuilder ?? DeviceConnectionFactory.create,
+        _removeAccessory = removeAccessory ?? ((id) => AccessorySetup.instance.remove(id)) {
     savedReconnect = SavedPendantReconnect(
       target: () {
+        if (_savedDeviceReleased) return null;
         final device = SharedPreferencesUtil().btDevice;
         return device.id.isNotEmpty && device.locator?.kind == TransportKind.bluetooth ? device.id : null;
       },
-      blocked: (id) =>
-          _staleBondRecoveryRequired || (!savedReconnect.killed && reconnectPaused) || _manuallyDisconnected(id),
+      blocked: (id) => _staleBondRecoveryRequired || reconnectPaused || _manuallyDisconnected(id),
       connected: (id) => _connections[id]?.status == DeviceConnectionState.connected,
-      configure: (id, enabled) async {
-        enabled ? _savedReconnectDevices.add(id) : _savedReconnectDevices.remove(id);
-        final transport = _connections[id]?.transport;
-        if (transport is NativeBleTransport) transport.savedReconnectEnabled = enabled;
-        await BleHostApi().configureSavedReconnect(id, enabled);
-      },
+      configure: _configureSavedReconnect,
       connect: (id, legacy) async {
         await ensureConnection(id, force: true, automatic: !legacy);
       },
@@ -81,8 +82,34 @@ class DeviceService {
   }
 
   late final SavedPendantReconnect savedReconnect;
+
+  /// Lets the saved device go while another is tried in its place; it stays saved. False looks for it again.
+  /// Only in memory: after a restart the app looks for the saved device as always.
+  bool _savedDeviceReleased = false;
+  set savedDeviceReleased(bool value) {
+    if (_savedDeviceReleased == value) return;
+    _savedDeviceReleased = value;
+    unawaited(savedReconnect.ensure('launch'));
+  }
+
   final Set<String> _savedReconnectDevices = {};
-  bool reconnectPaused = false;
+  Future<void> _configureSavedReconnect(String id, bool enabled) async {
+    // Track in-flight owners too, so stop/retirement can disarm a pending enable.
+    enabled ? _savedReconnectDevices.add(id) : _savedReconnectDevices.remove(id);
+    final transport = _connections[id]?.transport;
+    if (transport is NativeBleTransport) transport.savedReconnectEnabled = enabled;
+    try {
+      await BleHostApi().configureSavedReconnect(id, enabled);
+    } catch (_) {
+      if (!enabled) _savedReconnectDevices.add(id); // Keep failed disarms retryable.
+      rethrow;
+    }
+  }
+
+  Object? _reconnectPause;
+  bool get reconnectPaused => _reconnectPause != null;
+  set reconnectPaused(bool value) => _reconnectPause = value ? Object() : null;
+
   bool _manuallyDisconnected(String id) =>
       !savedReconnect.killed && SharedPreferencesUtil().getStringList('manualBleDisconnects').contains(id);
 
@@ -95,15 +122,34 @@ class DeviceService {
     SharedPreferencesUtil().saveStringList('manualBleDisconnects', ids.toList());
   }
 
-  Future<void> reconnectSavedDevice(String trigger) async {
+  /// Clears a persisted manual-disconnect suppression even while the kill switch
+  /// is active so a user-initiated reconnect during a kill window does not leave
+  /// the device suppressed once the flag turns off.
+  void _clearManualDisconnect(String id) {
+    final ids = SharedPreferencesUtil().getStringList('manualBleDisconnects').toSet();
+    if (ids.remove(id)) {
+      SharedPreferencesUtil().saveStringList('manualBleDisconnects', ids.toList());
+    }
+  }
+
+  Future<void> reconnectSavedDevice(String trigger, {bool userInitiated = false}) async {
+    if (userInitiated) {
+      final id = savedReconnect.target();
+      if (id != null && !_staleBondRecoveryRequired && !reconnectPaused) {
+        _clearManualDisconnect(id);
+      }
+    }
     savedReconnect.start();
-    await savedReconnect.ensure(trigger);
+    await savedReconnect.ensure(trigger, userInitiated: userInitiated);
   }
 
   final DeviceConnectionBuilder _connectionBuilder;
+  final Future<bool> Function(String deviceId) _removeAccessory;
 
   DeviceServiceStatus _status = DeviceServiceStatus.init;
   List<BtDevice> _devices = [];
+  // Ids the last scan saw. _devices also holds stored devices added for reconnect, which pickers must not list.
+  final Set<String> _scannedIds = {};
   Future<void>? _activeDiscovery;
   Future<void>? _queuedDiscovery;
 
@@ -194,6 +240,9 @@ class DeviceService {
       }
 
       _devices = discoveredDevices;
+      _scannedIds
+        ..clear()
+        ..addAll(discoveredDevices.map((d) => d.id));
       onDevices(devices);
 
       if (desirableDeviceId != null && desirableDeviceId.isNotEmpty) {
@@ -206,7 +255,13 @@ class DeviceService {
     }
   }
 
+  /// The app ends this link by itself: what an Apple Watch records goes on.
+  static void _leaveRecording(DeviceConnection? connection) {
+    if (connection?.transport case final WatchTransport watch) watch.leaveRecording = true;
+  }
+
   Future<void> _connectToDevice(String id) async {
+    _leaveRecording(_connections[id]);
     await _teardownConnection(id);
 
     var device = _devices.firstWhereOrNull((f) => f.id == id);
@@ -246,6 +301,9 @@ class DeviceService {
           onConnectionStateChanged: onDeviceConnectionStateChanged,
         );
       } catch (e) {
+        // A disconnect/retirement already owns cleanup once it removes this
+        // connection. Its in-flight connect must not unmanage or dispose again.
+        if (!identical(_connections[id], connection)) rethrow;
         final isTimeout = e is TimeoutException || (e is DeviceConnectionException && e.isTimeout);
         final transport = connection.transport;
         if (isTimeout ||
@@ -264,6 +322,7 @@ class DeviceService {
         // initialization (for example, a protected Limitless write) fails.
         // Tear that partial connection down so the UI cannot retain a ghost
         // "connected" device and the next user attempt starts cleanly.
+        _leaveRecording(connection);
         try {
           await connection.disconnect();
         } catch (e) {
@@ -290,8 +349,8 @@ class DeviceService {
     _subscriptions.remove(context.hashCode);
     _subscriptions.putIfAbsent(context.hashCode, () => subscription);
 
-    // Retains
-    subscription.onDevices(_devices);
+    // Retains: only what the last scan saw, not stored devices added for reconnect.
+    subscription.onDevices(_devices.where((d) => _scannedIds.contains(d.id)).toList());
     subscription.onStatusChanged(_status);
   }
 
@@ -307,6 +366,10 @@ class DeviceService {
 
   Future<void> stop() async {
     savedReconnect.stop();
+    for (final id in _savedReconnectDevices.toList()) {
+      await _configureSavedReconnect(id, false);
+      if (!_connections.containsKey(id)) await BleHostApi().unmanageDevice(id);
+    }
     _status = DeviceServiceStatus.stop;
     onStatusChanged(_status);
 
@@ -319,6 +382,7 @@ class DeviceService {
 
     _subscriptions.clear();
     _devices.clear();
+    _scannedIds.clear();
   }
 
   Future<void> stopDiscoverers() async {
@@ -360,15 +424,24 @@ class DeviceService {
     }
   }
 
-  final Mutex _mutex = Mutex();
+  /// One lock per device: a connect that hangs on one pendant (the current device reconnecting, an
+  /// old one out of range) must not hold up a tap on another.
+  final Map<String, Mutex> _mutexes = {};
 
+  Mutex _mutexFor(String deviceId) => _mutexes.putIfAbsent(deviceId.toUpperCase(), Mutex.new);
+
+  /// [cancelled] is checked once the device's lock is held: a tap the pairing screen has given up on
+  /// must not go on to connect the device after waiting its turn.
   Future<DeviceConnection?> ensureConnection(
     String deviceId, {
     bool force = false,
     bool automatic = false,
+    bool Function()? cancelled,
   }) async {
-    await _mutex.acquire();
+    final mutex = _mutexFor(deviceId);
+    await mutex.acquire();
     try {
+      if (cancelled?.call() == true) return null;
       if (automatic && (_manuallyDisconnected(deviceId) || SharedPreferencesUtil().btDevice.id != deviceId)) {
         return null;
       }
@@ -423,7 +496,7 @@ class DeviceService {
       _firstConnectedAt ??= DateTime.now();
       return _connections[deviceId];
     } finally {
-      _mutex.release();
+      mutex.release();
     }
   }
 
@@ -449,23 +522,54 @@ class DeviceService {
   /// transport stays registered for native events and would swallow the next
   /// device-ready, leaving the UI disconnected over a live link.
   Future<void> recoverConnection(String deviceId, {required bool Function() shouldRetry}) async {
+    _leaveRecording(_connections[deviceId]);
     await disconnectDevice(deviceId);
     if (!shouldRetry() || SharedPreferencesUtil().btDevice.id != deviceId) return;
     await ensureConnection(deviceId, force: true);
   }
 
-  Future<void> disconnectDevice(String deviceId, {bool userInitiated = false}) async {
+  Future<void> disconnectDevice(String deviceId,
+      {bool userInitiated = false, bool requireNativeRelease = false}) async {
     if (userInitiated) _setManualDisconnect(deviceId, true);
+    final pause = _reconnectPause;
+    var reconnectDisarmed = false;
+    if (requireNativeRelease ||
+        userInitiated ||
+        reconnectPaused ||
+        _staleBondRecoveryRequired ||
+        _manuallyDisconnected(deviceId)) {
+      // Explicit retirement precedes transport release. Capture recovery leaves
+      // native saved intent armed even if its Dart continuation is cancelled.
+      try {
+        await _configureSavedReconnect(deviceId, false);
+        reconnectDisarmed = true;
+      } catch (e) {
+        // Keep the failed disarm retryable, but never strand explicit teardown.
+        Logger.debug("DeviceService: saved reconnect disarm for $deviceId failed: $e");
+      }
+    }
+    // A timed-out DFU can finish disarming after reconnect or a new attempt.
+    if (requireNativeRelease && !identical(pause, _reconnectPause)) {
+      throw StateError('DFU handoff expired');
+    }
     final connection = _connections.remove(deviceId);
     if (connection == null) {
       await BleHostApi().unmanageDevice(deviceId);
-      return;
+    } else {
+      Logger.debug("DeviceService: Disconnecting device $deviceId...");
+      final transport = connection.transport;
+      try {
+        await connection.disconnect();
+        if (requireNativeRelease && transport is NativeBleTransport && !transport.unmanageAcknowledged) {
+          throw StateError('Native BLE release was not acknowledged');
+        }
+      } finally {
+        await transport.dispose();
+      }
     }
-    Logger.debug("DeviceService: Disconnecting device $deviceId...");
-    try {
-      await connection.disconnect();
-    } finally {
-      await connection.transport.dispose();
+    // iOS can acknowledge unmanage while retaining saved reconnect intent.
+    if (requireNativeRelease && !reconnectDisarmed) {
+      throw StateError('Native BLE reconnect disarm was not acknowledged');
     }
   }
 
@@ -487,16 +591,65 @@ class DeviceService {
     }
   }
 
-  Future<void> forgetDevice(String deviceId) async {
+  /// A device the system authorized without a scan (Apple's accessory picker, iOS 18+): connect
+  /// paths find it as they find a scanned one. It is not listed to scan subscribers.
+  void addAuthorizedDevice(BtDevice device) {
+    _devices.removeWhere((d) => d.id == device.id);
+    _devices.add(device);
+  }
+
+  Future<void> forgetDevice(
+    String deviceId, {
+    bool removeAccessory = true,
+    bool Function()? isCancelled,
+  }) async {
+    bool cancelled() => isCancelled?.call() ?? false;
+    if (cancelled()) return;
     Logger.debug("DeviceService: Forgetting device $deviceId");
     _setManualDisconnect(deviceId, true);
+    // Forget is the user's final "remove this band" action, so no single step's
+    // error may abort the rest or leave the band armed for reconnect: a target
+    // left in the saved-reconnect set has the native layer keep retrying a band
+    // the user just removed, and that retry churn is what can wedge the screen.
+    // Disarm first; if the platform call throws, log it and still drop the id so
+    // nothing re-arms it (_configureSavedReconnect re-adds a failed disarm to
+    // keep it retryable, which we do not want for a forget), then carry on.
+    try {
+      await _configureSavedReconnect(deviceId, false);
+    } catch (e) {
+      Logger.debug("DeviceService: saved-reconnect disarm for $deviceId failed: $e");
+    }
+    _savedReconnectDevices.remove(deviceId);
+    if (cancelled()) return;
     clearStaleBondRecoveryRequirement();
     if (_connections.containsKey(deviceId)) {
       await _teardownConnection(deviceId);
     } else {
-      await BleHostApi().unmanageDevice(deviceId);
+      try {
+        await BleHostApi().unmanageDevice(deviceId);
+      } catch (e) {
+        Logger.debug("DeviceService: unmanage for $deviceId failed: $e");
+      }
     }
+    if (cancelled()) return;
 
+    // A Bee bracelet's audio key and setup status belong to this pairing. Only a
+    // Bee has them, so a non-Bee device skips the Bee key store. Read the type
+    // before _devices is cleared, with the stored record as a fallback, so a Bee
+    // forgotten before it has connected this launch is still cleared.
+    final forgotten = _devices.firstWhereOrNull((d) => d.id == deviceId) ?? _getStoredDevice(deviceId);
     _devices.removeWhere((d) => d.id == deviceId);
+    _scannedIds.remove(deviceId);
+    if (forgotten == null || forgotten.type == DeviceType.bee) {
+      await BeeDeviceConnection.forget(deviceId);
+    }
+    if (!removeAccessory) return;
+    // iOS 18+: also give the device back to the system (Settings → the app → Accessories), so it can
+    // be set up again through the picker. Nothing to remove elsewhere.
+    try {
+      await _removeAccessory(deviceId);
+    } catch (e) {
+      Logger.debug("DeviceService: accessory removal for $deviceId failed: $e");
+    }
   }
 }

@@ -639,12 +639,13 @@ fast_bundle_fingerprint() {
     local desktop_api_fingerprint="${OMI_DESKTOP_API_URL:-}"
     local python_api_fingerprint="${OMI_PYTHON_API_URL:-}"
     local auth_api_fingerprint="${OMI_AUTH_API_URL:-}"
-    # The local-profile writer refreshes both endpoint settings plus disposable
+    # The local-profile writer refreshes the endpoint settings plus disposable
     # Auth-emulator values inside the installed bundle on every fast patch.
     # They are launch configuration, not a packaged-input boundary.
     if [ "$LOCAL_PROFILE" = true ]; then
         desktop_api_fingerprint="local-profile-refreshed"
         python_api_fingerprint="local-profile-refreshed"
+        auth_api_fingerprint="local-profile-refreshed"
     fi
     omi_fast_bundle_fingerprint \
         "$SCRIPT_DIR" \
@@ -822,10 +823,6 @@ sign_app_bundle() {
         if [ -d "$bundle/Contents/Frameworks/Sparkle.framework" ]; then
             substep "Signing Sparkle framework"
             omi_codesign --force --options runtime --sign "$SIGN_IDENTITY" "$bundle/Contents/Frameworks/Sparkle.framework"
-        fi
-        if [ -d "$bundle/Contents/Frameworks/Sentry.framework" ]; then
-            substep "Signing Sentry framework"
-            omi_codesign --force --options runtime --sign "$SIGN_IDENTITY" "$bundle/Contents/Frameworks/Sentry.framework"
         fi
         if [ -d "$bundle/Contents/Frameworks/onnxruntime.framework" ]; then
             substep "Signing onnxruntime framework"
@@ -1338,14 +1335,6 @@ if [ -d "$SPARKLE_FRAMEWORK" ]; then
     substep "Copying Sparkle framework ($(du -sh "$SPARKLE_FRAMEWORK" 2>/dev/null | cut -f1))"
     rm -rf "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
     cp -R "$SPARKLE_FRAMEWORK" "$APP_BUNDLE/Contents/Frameworks/"
-fi
-
-# Copy Sentry framework
-SENTRY_FRAMEWORK="$SWIFTPM_DEBUG_PRODUCTS_DIR/Sentry.framework"
-if [ -d "$SENTRY_FRAMEWORK" ]; then
-    substep "Copying Sentry framework"
-    rm -rf "$APP_BUNDLE/Contents/Frameworks/Sentry.framework"
-    cp -R "$SENTRY_FRAMEWORK" "$APP_BUNDLE/Contents/Frameworks/"
 fi
 
 # Copy onnxruntime framework

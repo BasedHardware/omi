@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-transcript-edit-limit.png",
+      "platform": "mobile-ios",
+      "description": "Transcript tab of a conversation after an edit was refused because the transcript has reached its edit limit. Flutter render with synthetic text.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

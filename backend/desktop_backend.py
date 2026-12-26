@@ -31,18 +31,21 @@ from routers import (
     desktop_proxy,
     desktop_task_gate,
     metrics,
+    omi_flags,
     retired_app_client_contracts,
     retired_desktop_proactivity,
     desktop_realtime,
     desktop_screen_crisp,
     desktop_tts_updates,
 )
+from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
 from utils.llm.vertex_reservation_state import reservation_state
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.llm.managed_spend_ledger import shutdown_managed_spend_ledger
 from utils.executors import log_executor_health, start_background_task
 from utils.desktop_loop_watchdog import DesktopLoopWatchdog, InFlightRequestsMiddleware
+from utils.stt import server_text
 
 
 def _initialize_firebase_admin() -> None:
@@ -82,6 +85,8 @@ def _initialize_firebase_admin() -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     prepare_google_credentials()
     _initialize_firebase_admin()
+    install_month_shadow()
+    server_text.configure()
     start_metrics_sidecar_server()
     watchdog: DesktopLoopWatchdog = app.state.loop_watchdog
     watchdog.start()
@@ -156,9 +161,13 @@ def _build_app() -> FastAPI:
     app.include_router(desktop_chat.router)
     app.include_router(desktop_proxy.router)
     app.include_router(desktop_task_gate.router)
+    app.include_router(omi_flags.router)
     app.include_router(retired_desktop_proactivity.router)
     app.include_router(retired_app_client_contracts.router)
+    app.include_router(retired_app_client_contracts.desktop_only)
     app.include_router(desktop_realtime.router)
+    # This service accepts screen sync but has no frame claim, upload or promotion handlers.
+    app.state.frame_request_delivery_enabled = False
     app.include_router(desktop_screen_crisp.router)
     app.include_router(desktop_tts_updates.router)
     app.include_router(desktop_deprecated.router)

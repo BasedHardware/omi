@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:omi/pages/on_device/on_device_components.dart';
+import 'package:omi/pages/on_device/on_device_model_choice_page.dart';
 import 'package:omi/pages/on_device/on_device_schedule_page.dart';
+import 'package:omi/services/on_device/asr_model_catalog.dart';
 import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/on_device/sherpa_on_device_model.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
@@ -29,7 +32,7 @@ bool onDeviceOpensDownloadSetup(OnDeviceModel model) {
 /// timed-out lookup stays unavailable. SpeechAnalyzer and the system speech fallback are
 /// OS-managed. They turn on here, and a speech-asset install is a progress row on the settings
 /// page, not its own screen. Parakeet and Android keep the download setup page.
-Future<void> openOnDeviceSetup(BuildContext context, {OnDeviceTranscriptionController? controller}) async {
+Future<bool> openOnDeviceSetup(BuildContext context, {OnDeviceTranscriptionController? controller}) async {
   final resolved = controller ?? OnDeviceTranscriptionController.instance;
   final model = resolved.model;
   if (!model.engineResolved) await model.refresh();
@@ -38,10 +41,22 @@ Future<void> openOnDeviceSetup(BuildContext context, {OnDeviceTranscriptionContr
       if (!model.status.isInstalled && model.status.phase != OnDeviceModelPhase.downloading) {
         unawaited(model.download(wifiOnly: false));
       }
+      return model.status.isSupported;
     }
-    return;
+    return false;
   }
-  await routeToPage(context, OnDeviceSetupPage(controller: controller));
+  return await routeToPage(context, OnDeviceSetupPage(controller: controller)) == true;
+}
+
+Future<void> setSaveLiveHours(BuildContext context, OnDeviceTranscriptionController controller, bool value) async {
+  if (value) {
+    final model = controller.model;
+    if (!model.engineResolved) await model.refresh();
+    if (!context.mounted || !model.engineResolved || model.detectionFailed || !model.status.isSupported) return;
+    if (!model.status.isInstalled && !await openOnDeviceSetup(context, controller: controller)) return;
+  }
+  final settings = controller.settings;
+  await controller.updateSettings(settings.copyWith(enabled: value || settings.enabled, saveLiveHours: value));
 }
 
 /// Step 1 of 2: get the speech model. Recording never waits on this, so Next is always available
@@ -71,9 +86,11 @@ class _OnDeviceSetupPageState extends State<OnDeviceSetupPage> {
       body: SafeArea(
         top: false,
         child: ListenableBuilder(
-          listenable: _controller,
+          listenable: Listenable.merge([_controller, _controller.model]),
           builder: (context, _) {
             final settings = _controller.settings;
+            final model = _controller.model;
+            final sherpa = model is SherpaOnDeviceModel && model.status.isSupported ? model : null;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -97,6 +114,15 @@ class _OnDeviceSetupPageState extends State<OnDeviceSetupPage> {
                       if (!_controller.model.isOsManaged)
                         OmiSettingsGroup(
                           children: [
+                            if (sherpa != null)
+                              OmiSettingsRow(
+                                key: const Key('on_device_setup_model_choice'),
+                                leading: const Icon(Icons.translate),
+                                title: l10n.onDeviceModelChoice,
+                                value: asrModelChoiceLabel(l10n, picked: settings.asrModel, choice: sherpa.choice),
+                                onTap: () => unawaited(openOnDeviceModelChoice(context, controller: widget.controller)),
+                                showChevron: true,
+                              ),
                             OmiSettingsRow.toggle(
                               leading: const Icon(Icons.wifi),
                               title: l10n.onDeviceWifiOnly,
@@ -104,8 +130,21 @@ class _OnDeviceSetupPageState extends State<OnDeviceSetupPage> {
                               onChanged: (value) =>
                                   _controller.updateSettings(settings.copyWith(wifiOnlyDownload: value)),
                             ),
+                            if (sherpa != null)
+                              OmiSettingsRow.toggle(
+                                key: const Key('on_device_setup_charging_only'),
+                                leading: const Icon(Icons.battery_charging_full),
+                                title: l10n.onDeviceChargingOnly,
+                                value: settings.chargingOnlyDownload,
+                                onChanged: (value) =>
+                                    _controller.updateSettings(settings.copyWith(chargingOnlyDownload: value)),
+                              ),
                           ],
                         ),
+                      if (sherpa != null && sherpa.choice?.reason == AsrChoiceReason.lowMemory) ...[
+                        const SizedBox(height: OmiSpacing.sm),
+                        OnDeviceFactRow(icon: Icons.memory, text: l10n.onDeviceModelLowMemory),
+                      ],
                     ],
                   ),
                 ),

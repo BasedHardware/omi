@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_updated_title">Omi telah dikemas kini</string>
+    <string name="app_updated_reconnect">Buka aplikasi untuk menyambung semula.</string>
+</resources>

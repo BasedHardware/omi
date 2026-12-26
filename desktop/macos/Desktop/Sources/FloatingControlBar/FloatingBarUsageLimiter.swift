@@ -16,7 +16,7 @@ final class FloatingBarUsageLimiter: ObservableObject {
     switch defaults.string(forKey: .floatingBarCachedPlan) {
     case SubscriptionPlanType.architect.rawValue, SubscriptionPlanType.pro.rawValue:
       return 4
-    case SubscriptionPlanType.operator.rawValue:
+    case SubscriptionPlanType.operator.rawValue, SubscriptionPlanType.unlimitedV2.rawValue:
       return 2
     case SubscriptionPlanType.unlimited.rawValue:
       let grandfatherUntil = defaults.double(forKey: .floatingBarCachedDesktopGrandfatherUntil)
@@ -62,6 +62,20 @@ final class FloatingBarUsageLimiter: ObservableObject {
     if let quota = await APIClient.shared.fetchChatUsageQuota() {
       applyQuota(quota)
     }
+  }
+
+  /// `syncQuota` for a press that is waiting on the answer. A slow network must not hold it.
+  func syncQuota(waitingAtMost limit: Duration) async {
+    let (finished, signal) = AsyncStream.makeStream(of: Void.self)
+    Task {
+      await syncQuota()
+      signal.yield()
+    }
+    Task {
+      try? await Task.sleep(for: limit)
+      signal.yield()
+    }
+    for await _ in finished { return }
   }
 
   /// Apply a quota snapshot directly (used by syncQuota and tests).
@@ -130,6 +144,10 @@ final class FloatingBarUsageLimiter: ObservableObject {
     }
     guard let quota = serverQuota else {
       // No server data yet — allow the query (server will enforce).
+      return false
+    }
+    // The month this snapshot counted is over. The server still enforces the new one.
+    if let resetAt = quota.resetAt, TimeInterval(resetAt) <= Date().timeIntervalSince1970 {
       return false
     }
     // An overage plan bills the excess instead of refusing it: the server serves

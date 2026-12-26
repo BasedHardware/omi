@@ -1,0 +1,168 @@
+{
+  "_source": "Calibrated 2026-11-01 by the marginmeter prototype (margin-cal.json, billing days 2026-10-29 weekday and 2026-10-31 weekend). Ported as configured constants; re-derive when list prices or the calibration change.",
+  "asOf": "2026-11-01",
+  "crVcpuS": 1.8360657e-05,
+  "crGibS": 1.9840588e-06,
+  "crSpecs": {
+    "acceptinvitation": {
+      "vcpu": 1.0,
+      "gib": 0.25
+    },
+    "apps-js": {
+      "vcpu": 1.0,
+      "gib": 0.5
+    },
+    "backend": {
+      "vcpu": 2.0,
+      "gib": 8.0
+    },
+    "backend-integration": {
+      "vcpu": 2.0,
+      "gib": 2.0
+    },
+    "backend-sync": {
+      "vcpu": 2.0,
+      "gib": 6.0
+    },
+    "backend-sync-backfill": {
+      "vcpu": 2.0,
+      "gib": 4.0
+    },
+    "cleanupexpiredinvitations": {
+      "vcpu": 1.0,
+      "gib": 0.25
+    },
+    "declineinvitation": {
+      "vcpu": 1.0,
+      "gib": 0.25
+    },
+    "desktop-backend": {
+      "vcpu": 1.0,
+      "gib": 1.0
+    },
+    "distributor-dashboard": {
+      "vcpu": 1.0,
+      "gib": 0.5
+    },
+    "ext-firestore-typesense-conversations-indexonwrite": {
+      "vcpu": 0.1666,
+      "gib": 0.25
+    },
+    "frontend": {
+      "vcpu": 1.0,
+      "gib": 4.0
+    },
+    "getorgactionitems": {
+      "vcpu": 1.0,
+      "gib": 0.25
+    },
+    "getorgconversations": {
+      "vcpu": 1.0,
+      "gib": 0.25
+    },
+    "inviteuser": {
+      "vcpu": 1.0,
+      "gib": 0.25
+    },
+    "manageuser": {
+      "vcpu": 1.0,
+      "gib": 0.25
+    },
+    "modifyactionitem": {
+      "vcpu": 1.0,
+      "gib": 0.25
+    },
+    "omi": {
+      "vcpu": 1.0,
+      "gib": 0.5
+    },
+    "omi-admin-dashboard": {
+      "vcpu": 1.0,
+      "gib": 2.0
+    },
+    "omi-affiliate-dashboard": {
+      "vcpu": 1.0,
+      "gib": 0.5
+    },
+    "omi-carrier-service": {
+      "vcpu": 1.0,
+      "gib": 0.5
+    },
+    "omi-enterprise": {
+      "vcpu": 1.0,
+      "gib": 2.0
+    },
+    "omi-enterprise-backend": {
+      "vcpu": 1.0,
+      "gib": 0.5
+    },
+    "omi-grafana": {
+      "vcpu": 1.0,
+      "gib": 1.0
+    },
+    "omi-jp-subscribe": {
+      "vcpu": 1.0,
+      "gib": 0.5
+    },
+    "omi-web": {
+      "vcpu": 1.0,
+      "gib": 0.5
+    },
+    "omi-web-app": {
+      "vcpu": 1.0,
+      "gib": 0.5
+    },
+    "plugins": {
+      "vcpu": 1.0,
+      "gib": 1.0
+    },
+    "searchorgconversations": {
+      "vcpu": 1.0,
+      "gib": 0.25
+    }
+  },
+  "crDefaultSpec": {
+    "vcpu": 1.0,
+    "gib": 0.5
+  },
+  "_firestoreOpsSource": "USD per monitored document operation. Iowa: 2026-12-07 UTC net billing ($340.40 reads, $71.62 writes) divided by Cloud Monitoring read_ops_count (1,668,014,951) and write_ops_count (119,132,796). nam5: 2026-11-03/04 net per-op basis from margin-cal.json. Rates estimate net cost at the calibration volume.",
+  "firestoreOps": {
+    "nam5": { "read": 4.7981e-7, "write": 1.435656e-6 },
+    "us-central1": { "read": 2.04074909e-7, "write": 6.01177865e-7 }
+  },
+  "gcsA": 9e-06,
+  "gcsB": 3.6e-07,
+  "gcsAMethods": [
+    "ListObjects",
+    "WriteObject",
+    "ComposeObject",
+    "CloneObject",
+    "CreateBucket",
+    "ListBuckets",
+    "CreateObject",
+    "CopyObject"
+  ],
+  "logPerByte": 4e-10,
+  "gkePoolsDay": {
+    "weekday": 394.706047,
+    "weekend": 343.85159699999997
+  },
+  "carryDay": {
+    "weekday": 639.88,
+    "weekend": 467.28
+  },
+  "_firestoreStorageSource": "SCA-6184. Remove storage/PITR/backup from the Oct 29/31 carry and replace it from the first full UTC day after cutover with the Dec 7 Iowa estimate ($76.72 storage/PITR and $7.50 backup). Keep $45.20/day of transitional nam5 storage through Dec 12 UTC.",
+  "firestoreIowaFrom": "2026-12-06",
+  "firestoreStorageDay": {
+    "legacyInCarry": { "weekday": 37.84, "weekend": 38.85 },
+    "iowa": 84.22,
+    "temporaryNam5": 45.2,
+    "temporaryNam5Until": "2026-12-13"
+  },
+  "vertexReservedDay": 290.32,
+  "vertexPaygoDay": 21.16,
+  "crRequestBilled": [
+    "backend-sync-backfill"
+  ],
+  "_crBillingNote": "crRequestBilled: services the backend runbook (sync-cloudrun-rightsizing.md) names as request-based CPU billing. Their request metrics are not metered here, so they are priced at the instance-rate estimate and flagged estimated. Services not in crSpecs are estimated too."
+}

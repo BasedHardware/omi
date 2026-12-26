@@ -6,7 +6,7 @@ import { isNewLocalDay } from '../usage/usageDay'
 import { buildRewindFtsMatch } from '../rewind/rewindSearchQuery'
 import { addColumnIfMissing as ensureColumn, runMigrations } from './dbMigrations'
 import { applyRewindEmbeddingSchema } from './rewindEmbeddingSchema'
-import { LOCAL_CONVERSATION_SCHEMA } from './localConversationSchema'
+import { LOCAL_CONVERSATION_SCHEMA, PRUNE_SYNCED_RECORDING } from './localConversationSchema'
 import {
   clearCorruptionFlags,
   isCorruptionError,
@@ -20,7 +20,21 @@ import {
   type RecoveryStatus
 } from './dbRecovery'
 import { captureError } from '../sentry'
-import { wipeUserDataOn } from './dbWipe'
+import { startedBeforeWipe, wipeUserDataOn } from './dbWipe'
+import {
+  deleteRewindRowsOn,
+  heldImagePathsOn,
+  holdRewindRowsOn,
+  isDamageReported,
+  pruneHeldRewindRowsOn,
+  restoreRewindRowsOn,
+  type HoldDb
+} from './rewindHoldSql'
+import {
+  dropLegacyProfile,
+  readNewestLegacyProfile,
+  type LegacyProfileRow
+} from './legacyProfileTable'
 import { ByokKeyStore } from '../agentKernel/byokStore'
 import { McpKeyStore } from '../mcp/mcpKeyStore'
 import {
@@ -39,11 +53,16 @@ import {
   getFilteredActionItemsOn,
   updateCompletionStatusOn,
   updateActionItemFieldsOn,
+  savePendingEditsOn,
+  getPendingEditsOn,
+  markEditSentOn,
+  answerEditOn,
+  dropPendingEditOn,
+  type PendingEdit,
+  type TaskEdit,
   deleteActionItemByBackendIdOn,
   markSyncedActionItemOn,
   syncTaskActionItemsOn,
-  hardDeleteAbsentTasksOn,
-  hardDeleteAbsentCompletedTasksOn,
   getUnsyncedActionItemsOn,
   getSyncedActionItemIdsOn,
   getAllActionItemEmbeddingsOn,
@@ -96,6 +115,11 @@ import {
   deleteConversationFolderOn,
   type ConversationFoldersDb
 } from './conversationFolders'
+import {
+  recoverInterruptedPostOn,
+  updateConversationSyncOn,
+  type ConversationOutboxDb
+} from './conversationOutbox'
 import { scanTopKBySimilarity } from '../rewind/embedVector'
 // The privacy/backfill/scan SQL lives in one importable module so production and
 // the SQL tests run byte-identical statements — a re-declared test copy drifts
@@ -115,8 +139,6 @@ import {
 } from './rewindSampleSql'
 import { SCREEN_SYNTH_FRAMES_SQL, type ScreenSynthFrameRow } from './screenSynthSql'
 import type {
-  AiUserProfileInput,
-  AiUserProfileRecord,
   FocusSessionInput,
   FocusSessionRecord,
   MemoryInput,
@@ -619,15 +641,9 @@ function get(): Database.Database {
   // sibling tracks never collide on a user_version bump. See shared/types.ts for
   // the record shapes and the readers/writers at the end of this file.
   db.exec(`
-    CREATE TABLE IF NOT EXISTS ai_user_profiles (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      profile_text TEXT NOT NULL,
-      data_sources_used TEXT,
-      generated_at INTEGER NOT NULL,
-      backend_synced INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE INDEX IF NOT EXISTS idx_ai_user_profiles_generated_at ON ai_user_profiles(generated_at);
-
+    -- (The old local AI-profile history table is no longer created: the backend
+    -- owns the profile. legacyProfileTable.ts uploads its newest unsynced text
+    -- once, then drops it.)
     CREATE TABLE IF NOT EXISTS focus_sessions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       screenshot_id TEXT,
@@ -777,6 +793,7 @@ const LOCAL_CONVERSATION_COLUMNS =
   'sync_state AS syncState, segments_json AS segmentsJson, cloud_id AS cloudId, sync_attempts AS syncAttempts, sync_error AS syncError'
 
 export function insertLocalConversation(c: LocalConversation): void {
+  if (startedBeforeWipe(c)) return
   cachedStmt(
     get(),
     'INSERT OR REPLACE INTO local_conversation (id, started_at, ended_at, transcript, created_at, kind, messages, title, sync_state, segments_json, cloud_id, sync_attempts, sync_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -798,24 +815,13 @@ export function insertLocalConversation(c: LocalConversation): void {
 }
 
 /** Persist an outbox transition (see ConversationSyncState / lib/sync/outbox.ts).
- *  cloudId/syncError only change when present in the patch; incrementAttempts
- *  bumps the counter atomically with the state write. */
+ *  cloudId/syncError/attempts only change when present in the patch. */
 export function updateLocalConversationSync(id: string, patch: ConversationSyncPatch): void {
-  const sets = ['sync_state = ?']
-  const params: unknown[] = [patch.syncState]
-  if (patch.cloudId !== undefined) {
-    sets.push('cloud_id = ?')
-    params.push(patch.cloudId)
-  }
-  if (patch.syncError !== undefined) {
-    sets.push('sync_error = ?')
-    params.push(patch.syncError)
-  }
-  if (patch.incrementAttempts) sets.push('sync_attempts = sync_attempts + 1')
-  params.push(id)
-  get()
-    .prepare(`UPDATE local_conversation SET ${sets.join(', ')} WHERE id = ?`)
-    .run(...params)
+  updateConversationSyncOn(outboxDb(), id, patch)
+}
+
+function outboxDb(): ConversationOutboxDb {
+  return get() as unknown as ConversationOutboxDb
 }
 
 /**
@@ -826,9 +832,8 @@ export function updateLocalConversationSync(id: string, patch: ConversationSyncP
  * running with a row it read before an earlier sync moved it on): the loser sees
  * `changes === 0` and backs off instead of re-POSTing (which prod would
  * duplicate, since it ignores client_session_id). 'posting' is intentionally
- * excluded — a row already posting is owned by a live driver; a genuinely
- * crash-orphaned 'posting' row is first recovered to 'unconfirmed' (which IS
- * claimable) by the caller. Optionally resets sync_attempts (manual re-sync).
+ * excluded — a row already posting is owned by a live driver; reading a row left
+ * 'posting' by a crash turns it into 'unconfirmed' (which IS claimable). Optionally resets sync_attempts (manual re-sync).
  */
 export function claimConversationForPosting(id: string, resetAttempts = false): boolean {
   const attemptsExpr = resetAttempts ? '1' : 'sync_attempts + 1'
@@ -917,7 +922,7 @@ export function getLocalConversation(id: string): LocalConversation | null {
       get(),
       `SELECT ${LOCAL_CONVERSATION_COLUMNS} FROM local_conversation WHERE id = ?`
     ).get(id) as LocalConversationRow | undefined
-    return row ? mapLocalConversation(row) : null
+    return row ? mapLocalConversation(recoverInterruptedPostOn(outboxDb(), row)) : null
   })
 }
 
@@ -927,8 +932,19 @@ export function listLocalConversations(): LocalConversation[] {
       get(),
       `SELECT ${LOCAL_CONVERSATION_COLUMNS} FROM local_conversation ORDER BY created_at DESC`
     ).all() as LocalConversationRow[]
-    return rows.map(mapLocalConversation)
+    return rows.map((row) => mapLocalConversation(recoverInterruptedPostOn(outboxDb(), row)))
   })
+}
+
+export function pruneSyncedRecording(
+  id: string,
+  cloudId: string,
+  endedAt: number,
+  transcript: string
+): boolean {
+  return (
+    cachedStmt(get(), PRUNE_SYNCED_RECORDING).run(id, cloudId, endedAt, transcript).changes === 1
+  )
 }
 
 export async function deleteLocalConversation(id: string): Promise<void> {
@@ -1576,16 +1592,62 @@ export function rewindImagePathsBetween(fromMs: number, toMs: number): string[] 
   ).map((r) => r.image_path)
 }
 
+export function allRewindImagePaths(): string[] {
+  return (
+    cachedStmt(get(), 'SELECT image_path FROM rewind_frames').all() as { image_path: string }[]
+  ).map((r) => r.image_path)
+}
+
+/** Copy the Rewind rows to `file` before a wipe (see rewind/accountData.ts). */
+export function holdRewindRows(file: string, ownerDir: string, accountsPrefix: string): void {
+  holdRewindRowsOn(get() as unknown as HoldDb, file, ownerDir, accountsPrefix)
+}
+
+export function restoreRewindRows(
+  file: string,
+  afterId: number,
+  limit: number,
+  ownerDir: string,
+  accountsPrefix: string
+): number | null {
+  const d = get() as unknown as HoldDb
+  return restoreRewindRowsOn(d, file, afterId, limit, ownerDir, accountsPrefix)
+}
+
+export function deleteRewindRows(): void {
+  deleteRewindRowsOn(get() as unknown as HoldDb)
+}
+
+/** On its own connection, so damage in a held file is never taken for damage in omi.db. */
+function withHeldFile<T>(file: string, fn: (held: Database.Database) => T): T {
+  const held = new Database(file, { fileMustExist: true })
+  try {
+    return fn(held)
+  } finally {
+    held.close()
+  }
+}
+
+/** True only when SQLite reports the file itself as damaged. Throws on anything else,
+ *  such as a file that is in use. */
+export function isHeldFileDamaged(file: string): boolean {
+  return isDamageReported(() =>
+    withHeldFile(file, (held) => held.pragma('quick_check(1)', { simple: true }))
+  )
+}
+
+export function heldRewindImagePaths(file: string): string[] {
+  return withHeldFile(file, (held) => heldImagePathsOn(held as unknown as HoldDb))
+}
+
+export function pruneHeldRewindRows(file: string, cutoffTs: number): void {
+  withHeldFile(file, (held) => pruneHeldRewindRowsOn(held as unknown as HoldDb, cutoffTs))
+}
+
 export function deleteRewindFramesOlderThan(cutoffTs: number): RewindFrame[] {
   const d = get()
-  const select = cachedStmt(
-    d,
-    `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`
-  )
-  const del = cachedStmt(
-    d,
-    'DELETE FROM rewind_frames WHERE ts < ?'
-  )
+  const select = cachedStmt(d, `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`)
+  const del = cachedStmt(d, 'DELETE FROM rewind_frames WHERE ts < ?')
   const pruneOlderThan = d.transaction((cutoff: number) => {
     const doomed = select.all(cutoff) as RewindFrame[]
     del.run(cutoff)
@@ -1889,76 +1951,15 @@ export function recordVoiceTurnFailure(idempotencyKey: string, error: string): v
 
 /* ---- Track 3 (proactive intelligence & memory) ---- */
 
-// --- AI User Profile history ---
-// Local history of the daily-synthesized AI User Profile. Backend is the source
-// of truth; these rows feed the stage-2 consolidation (reads up to 5 past ones).
-
-const AI_USER_PROFILE_COLUMNS =
-  'id, profile_text AS profileText, data_sources_used AS dataSourcesUsed, generated_at AS generatedAt, backend_synced AS backendSynced'
-
-type AiUserProfileRow = {
-  id: number
-  profileText: string
-  dataSourcesUsed: string | null
-  generatedAt: number
-  backendSynced: number
+// --- Legacy local profile table (one-time upgrade salvage) ---
+// See legacyProfileTable.ts: read the newest pre-cloud row, then drop the table
+// once the backend has its text.
+export function readLegacyProfileRow(): LegacyProfileRow | null {
+  return readNewestLegacyProfile(get())
 }
 
-function mapAiUserProfile(row: AiUserProfileRow): AiUserProfileRecord {
-  return {
-    id: row.id,
-    profileText: row.profileText,
-    dataSourcesUsed: parseJsonArray(row.dataSourcesUsed) ?? [],
-    generatedAt: row.generatedAt,
-    backendSynced: row.backendSynced !== 0
-  }
-}
-
-export function insertAiUserProfile(rec: AiUserProfileInput): number {
-  const info = cachedStmt(
-    get(),
-    `INSERT INTO ai_user_profiles (profile_text, data_sources_used, generated_at, backend_synced)
-       VALUES (?, ?, ?, ?)`
-  ).run(
-    rec.profileText,
-    rec.dataSourcesUsed && rec.dataSourcesUsed.length ? JSON.stringify(rec.dataSourcesUsed) : null,
-    rec.generatedAt,
-    rec.backendSynced ? 1 : 0
-  )
-  return info.lastInsertRowid as number
-}
-
-// Newest first, for the consolidation read (default 5).
-export function listAiUserProfiles(limit = 5): AiUserProfileRecord[] {
-  const rows = cachedStmt(
-    get(),
-    `SELECT ${AI_USER_PROFILE_COLUMNS} FROM ai_user_profiles ORDER BY generated_at DESC, id DESC LIMIT ?`
-  ).all(limit) as AiUserProfileRow[]
-  return rows.map(mapAiUserProfile)
-}
-
-export function latestAiUserProfile(): AiUserProfileRecord | null {
-  const row = cachedStmt(
-    get(),
-    `SELECT ${AI_USER_PROFILE_COLUMNS} FROM ai_user_profiles ORDER BY generated_at DESC, id DESC LIMIT 1`
-  ).get() as AiUserProfileRow | undefined
-  return row ? mapAiUserProfile(row) : null
-}
-
-export function updateAiUserProfileText(id: number, text: string): void {
-  cachedStmt(get(), 'UPDATE ai_user_profiles SET profile_text = ? WHERE id = ?').run(text, id)
-}
-
-export function markAiUserProfileSynced(id: number): void {
-  cachedStmt(get(), 'UPDATE ai_user_profiles SET backend_synced = 1 WHERE id = ?').run(id)
-}
-
-export function deleteAiUserProfile(id: number): void {
-  cachedStmt(get(), 'DELETE FROM ai_user_profiles WHERE id = ?').run(id)
-}
-
-export function deleteAllAiUserProfiles(): void {
-  cachedStmt(get(), 'DELETE FROM ai_user_profiles').run()
+export function dropLegacyProfileTable(): void {
+  dropLegacyProfile(get())
 }
 
 // --- Focus sessions ---
@@ -2166,6 +2167,30 @@ export function updateActionItemFields(
   updateActionItemFieldsOn(taskStoreDb(), backendId, fields, now)
 }
 
+export function savePendingEdits(uid: string, backendId: string, edits: TaskEdit): void {
+  savePendingEditsOn(taskStoreDb(), uid, backendId, edits)
+}
+
+export function getPendingEdits(uid: string, backendId?: string): PendingEdit[] {
+  return getPendingEditsOn(taskStoreDb(), uid, backendId)
+}
+
+export function markEditSent(
+  edit: PendingEdit,
+  base: string | number | null,
+  serverUpdatedAt: number
+): void {
+  markEditSentOn(taskStoreDb(), edit, base, serverUpdatedAt)
+}
+
+export function answerEdit(edit: PendingEdit, accepted: boolean): void {
+  answerEditOn(taskStoreDb(), edit, accepted)
+}
+
+export function dropPendingEdit(edit: PendingEdit): void {
+  dropPendingEditOn(taskStoreDb(), edit)
+}
+
 export function deleteActionItemByBackendId(
   backendId: string,
   deletedBy?: string | null
@@ -2187,24 +2212,15 @@ export function syncTaskActionItems(
     overrideStagedDeletions?: boolean
     now?: number
     isTombstoned?: (backendId: string) => boolean
+    onlyExisting?: boolean
   }
 ): { skipped: number; adopted: number; inserted: number; updated: number } {
   return syncTaskActionItemsOn(taskStoreDb(), items, {
     overrideStagedDeletions: opts?.overrideStagedDeletions,
     now: opts?.now ?? Date.now(),
-    isTombstoned: opts?.isTombstoned
+    isTombstoned: opts?.isTombstoned,
+    onlyExisting: opts?.onlyExisting
   })
-}
-
-export function hardDeleteAbsentTasks(apiIds: string[]): number[] {
-  return hardDeleteAbsentTasksOn(taskStoreDb(), apiIds)
-}
-
-export function hardDeleteAbsentCompletedTasks(
-  apiIds: string[],
-  now: number = Date.now()
-): number[] {
-  return hardDeleteAbsentCompletedTasksOn(taskStoreDb(), apiIds, now)
 }
 
 export function getUnsyncedActionItems(opts?: {

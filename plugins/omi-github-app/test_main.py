@@ -1,3 +1,4 @@
+import asyncio
 """Hermetic regression tests for issue #13911.
 
 Drives the real chat-tool handlers in main.py and the real GitHubClient in
@@ -16,6 +17,7 @@ test_github_client.py.
 """
 import asyncio
 import importlib.util
+import os
 import sys
 import types
 import unittest
@@ -23,6 +25,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 PLUGIN_DIR = Path(__file__).resolve().parent
+
+# The settings routes now require a signed session; unit tests are not the place
+# to exercise that guard (test_github_settings_auth.py does). A fixed test secret
+# lets the success paths mint one.
+os.environ.setdefault("GITHUB_SETTINGS_SECRET", "test-settings-secret")
 
 
 # ---- Third-party stubs -------------------------------------------------
@@ -44,9 +51,16 @@ class _HTTPException(Exception):
 class _Request:
     def __init__(self, payload=None):
         self._payload = payload or {}
+        self.cookies = {}
 
     async def json(self):
         return self._payload
+
+
+def _settings_request(uid="u1", payload=None):
+    request = _Request(payload)
+    request.cookies = {main.COOKIE_NAME: main.session_value(uid)}
+    return request
 
 
 def _Query(default=None, **kwargs):
@@ -90,6 +104,9 @@ class _StubResponse:
         self.status_code = kwargs.get("status_code", 200)
         self.content = kwargs.get("content", args[0] if args else "")
         self.body = self.content.encode("utf-8") if isinstance(self.content, str) else self.content
+
+    def set_cookie(self, *args, **kwargs):
+        self.cookie = kwargs
 
 
 _responses.HTMLResponse = _StubResponse
@@ -166,6 +183,18 @@ async def _ai_select_labels(*args, **kwargs):
 
 _issue_detector.ai_select_labels = _ai_select_labels
 
+# Account binding is exercised against real signed grants and state cookies in
+# plugins/test_omi_plugin_auth.py; here the stub names the account each check yields.
+_plugin_auth = types.ModuleType("omi_plugin_auth")
+_plugin_auth.page_account = lambda request, uid, omi_token=None: uid
+_plugin_auth.require_status = lambda request, uid: uid
+_plugin_auth.finish_oauth = lambda request, state: None
+_plugin_auth.session_uid = lambda request: None
+_plugin_auth.start_oauth = lambda response, uid, state=None: state
+_plugin_auth.start_session = lambda response, uid: response
+_plugin_auth.clear_oauth = lambda response: response
+_plugin_auth.signin_required_page = lambda app_name: _StubResponse(content="signin", status_code=401)
+
 STUBS = {
     "requests": _requests,
     "dotenv": _dotenv,
@@ -174,6 +203,7 @@ STUBS = {
     "pydantic": _pydantic,
     "simple_storage": _simple_storage,
     "issue_detector": _issue_detector,
+    "omi_plugin_auth": _plugin_auth,
 }
 
 
@@ -483,7 +513,7 @@ class ClientContractTests(unittest.TestCase):
             "get",
             return_value=FakeResponse({"message": "Not Found"}, status_code=404),
         ):
-            result = client.list_issues("tok", "owner/repo")
+            result = asyncio.run(client.list_issues("tok", "owner/repo"))
 
         self.assertEqual(result["status"], 404)
         self.assertIn("Not Found", result["error"])
@@ -778,14 +808,14 @@ class OwnerRepoValidationTests(unittest.TestCase):
 class UpdateRepoEndpointTests(unittest.TestCase):
     def test_update_repo_user_not_found(self):
         with patch.object(main.SimpleUserStorage, "get_user", return_value=None):
-            resp = asyncio.run(main.update_repo(uid="nonexistent", repo="owner/repo"))
+            resp = asyncio.run(main.update_repo(_settings_request("nonexistent"), uid="nonexistent", repo="owner/repo"))
             self.assertFalse(resp["success"])
             self.assertEqual(resp["error"], "User not found")
 
     def test_update_repo_invalid_format(self):
         user = {"uid": "u1", "available_repos": []}
         with patch.object(main.SimpleUserStorage, "get_user", return_value=user):
-            resp = asyncio.run(main.update_repo(uid="u1", repo="invalid..format//bad"))
+            resp = asyncio.run(main.update_repo(_settings_request("u1"), uid="u1", repo="invalid..format//bad"))
             self.assertFalse(resp["success"])
             self.assertIn("Invalid repository", resp["error"])
 
@@ -796,7 +826,7 @@ class UpdateRepoEndpointTests(unittest.TestCase):
         }
         with patch.object(main.SimpleUserStorage, "get_user", return_value=user), \
              patch.object(main.SimpleUserStorage, "update_repo_selection", return_value=True) as mock_update:
-            resp = asyncio.run(main.update_repo(uid="u1", repo="omi"))
+            resp = asyncio.run(main.update_repo(_settings_request("u1"), uid="u1", repo="omi"))
             self.assertTrue(resp["success"])
             self.assertIn("BasedHardware/omi", resp["message"])
             mock_update.assert_called_once_with("u1", "BasedHardware/omi")
@@ -805,7 +835,7 @@ class UpdateRepoEndpointTests(unittest.TestCase):
         user = {"uid": "u1", "available_repos": []}
         with patch.object(main.SimpleUserStorage, "get_user", return_value=user), \
              patch.object(main.SimpleUserStorage, "update_repo_selection", return_value=True) as mock_update:
-            resp = asyncio.run(main.update_repo(uid="u1", repo="org/my-project"))
+            resp = asyncio.run(main.update_repo(_settings_request("u1"), uid="u1", repo="org/my-project"))
             self.assertTrue(resp["success"])
             mock_update.assert_called_once_with("u1", "org/my-project")
 
@@ -896,7 +926,7 @@ class NullDataResilienceTests(unittest.TestCase):
             "created_at": "2026-01-01T00:00:00Z"
         }]
         with patch.object(github_client.requests, "get", return_value=FakeResponse(raw_issues)):
-            res = main.github_client.list_issues("tok", "BasedHardware/omi")
+            res = asyncio.run(main.github_client.list_issues("tok", "BasedHardware/omi"))
             self.assertNotIn("error", res)
             self.assertEqual(len(res["issues"]), 1)
             self.assertEqual(res["issues"][0]["labels"], [])
@@ -1008,14 +1038,13 @@ class OAuthAndHtmlSinkSanitizationTests(unittest.TestCase):
             main.github_client, "get_authorization_url", side_effect=RuntimeError("secret connection string: postgres://...")
         ):
             with self.assertRaises(main.HTTPException) as ctx:
-                asyncio.run(main.auth_start(uid="u1"))
+                asyncio.run(main.auth_start(_Request(), uid="u1"))
             self.assertEqual(ctx.exception.status_code, 500)
             self.assertEqual(ctx.exception.detail, "OAuth initialization failed")
             self.assertNotIn("secret connection string", ctx.exception.detail)
 
     def test_auth_callback_error_page_never_reflects_exception_string(self):
-        main.oauth_states["valid_state"] = "user_123"
-        with patch.object(
+        with patch.object(main, "finish_oauth", return_value="user_123"), patch.object(
             main.github_client, "exchange_code_for_token", side_effect=RuntimeError("<script>alert(1)</script> token service down")
         ):
             resp = asyncio.run(main.auth_callback(_Request(), code="auth_code", state="valid_state"))
@@ -1025,8 +1054,9 @@ class OAuthAndHtmlSinkSanitizationTests(unittest.TestCase):
             self.assertNotIn("token service down", resp.content)
 
     def test_auth_callback_error_page_escapes_uid_in_retry_link(self):
-        main.oauth_states["xss_state"] = 'test"><script>alert("uid")</script>'
         with patch.object(
+            main, "finish_oauth", return_value='test"><script>alert("uid")</script>'
+        ), patch.object(
             main.github_client, "exchange_code_for_token", side_effect=RuntimeError("boom")
         ):
             resp = asyncio.run(main.auth_callback(_Request(), code="auth_code", state="xss_state"))
@@ -1034,8 +1064,7 @@ class OAuthAndHtmlSinkSanitizationTests(unittest.TestCase):
             self.assertNotIn('"><script>alert("uid")</script>', resp.content)
 
     def test_auth_callback_success_page_escapes_username_and_uid(self):
-        main.oauth_states["ok_state"] = 'test"uid'
-        with patch.object(
+        with patch.object(main, "finish_oauth", return_value='test"uid'), patch.object(
             main.github_client, "exchange_code_for_token", return_value={"access_token": "tok"}
         ), patch.object(
             main.github_client, "get_user_info", return_value={"login": '<b onmouseover="alert(1)">user</b>'}
@@ -1052,7 +1081,7 @@ class OAuthAndHtmlSinkSanitizationTests(unittest.TestCase):
 
     def test_root_page_escapes_unauthenticated_uid(self):
         with patch.object(main.SimpleUserStorage, "get_user", return_value=None):
-            resp = asyncio.run(main.root(uid='"><script>alert("xss")</script>'))
+            resp = asyncio.run(main.root(_Request(), uid='"><script>alert("xss")</script>'))
             self.assertNotIn('"><script>alert("xss")</script>', resp.content)
 
     def test_root_page_escapes_authenticated_uid_and_username(self):
@@ -1063,46 +1092,178 @@ class OAuthAndHtmlSinkSanitizationTests(unittest.TestCase):
             "selected_repo": "",
         }
         with patch.object(main.SimpleUserStorage, "get_user", return_value=malicious_user):
-            resp = asyncio.run(main.root(uid='"><script>alert("auth_uid")</script>'))
+            resp = asyncio.run(main.root(_Request(), uid='"><script>alert("auth_uid")</script>'))
             self.assertNotIn('<script>alert("user")</script>', resp.content)
             self.assertNotIn('"><script>alert("auth_uid")</script>', resp.content)
+
+
+class OAuthCallbackRebindTests(unittest.TestCase):
+    """Already-linked users must recover, while other identities stay blocked."""
+
+    EXISTING = {
+        "uid": "u1",
+        "access_token": "old-token",
+        "github_username": "Octocat",
+        "available_repos": [],
+        "selected_repo": "",
+    }
+
+    def _run_callback(self, login, user=None, request=None, state="rebind_state", state_uid="u1", plugin_session=None):
+        with patch.object(main, "finish_oauth", return_value=state_uid), patch.object(
+            main, "session_uid", return_value=plugin_session
+        ), patch.object(main.SimpleUserStorage, "get_user", return_value=user), patch.object(
+            main.github_client, "exchange_code_for_token", return_value={"access_token": "new-token"}
+        ), patch.object(
+            main.github_client, "get_user_info", return_value={"login": login}
+        ), patch.object(
+            main.github_client, "list_user_repos", return_value=[]
+        ), patch.object(
+            main.SimpleUserStorage, "save_user"
+        ) as save_user:
+            resp = asyncio.run(main.auth_callback(request or _Request(), code="c", state=state))
+        return resp, save_user
+
+    def test_same_identity_reauth_recovers_a_linked_user_without_a_session(self):
+        resp, save_user = self._run_callback("octocat", user=self.EXISTING)
+        self.assertEqual(resp.status_code, 200)
+        save_user.assert_called_once()
+        self.assertEqual(resp.cookie["key"], main.COOKIE_NAME)
+
+    def test_different_identity_cannot_rebind_without_a_session(self):
+        resp, save_user = self._run_callback("attacker", user=self.EXISTING)
+        self.assertEqual(resp.status_code, 403)
+        self.assertIn("Already Connected", resp.content)
+        save_user.assert_not_called()
+        self.assertFalse(hasattr(resp, "cookie"))
+
+    def test_valid_session_can_rebind_a_different_identity(self):
+        request = _Request()
+        request.cookies = {main.COOKIE_NAME: main.session_value("u1")}
+        resp, save_user = self._run_callback("attacker", user=self.EXISTING, request=request)
+        self.assertEqual(resp.status_code, 200)
+        save_user.assert_called_once()
+
+    def test_first_link_for_an_unlinked_uid_is_still_allowed(self):
+        resp, save_user = self._run_callback("octocat", user=None)
+        self.assertEqual(resp.status_code, 200)
+        save_user.assert_called_once()
+
+    def test_state_not_started_in_this_browser_is_rejected(self):
+        resp, save_user = self._run_callback("octocat", user=None, state_uid=None)
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("Invalid State", resp.content)
+        save_user.assert_not_called()
+
+    def test_plugin_session_can_rebind_a_different_identity(self):
+        resp, save_user = self._run_callback("other", user=self.EXISTING, plugin_session="u1")
+        self.assertEqual(resp.status_code, 200)
+        save_user.assert_called_once()
+
+    def test_plugin_session_for_another_account_cannot_rebind(self):
+        resp, save_user = self._run_callback("attacker", user=self.EXISTING, plugin_session="u2")
+        self.assertEqual(resp.status_code, 403)
+        save_user.assert_not_called()
+
+
+class SettingsPageAccountBindingTests(unittest.TestCase):
+    """Pages that show or start a GitHub binding need the account's Omi grant or session."""
+
+    LINKED = {
+        "access_token": "victim-token",
+        "github_username": "victim-login",
+        "available_repos": [{"full_name": "victim/private-repo", "private": True}],
+        "selected_repo": "victim/private-repo",
+        "agent_api_keys": {"cursor": "sk-victim-agent-key-123"},
+    }
+
+    def test_settings_page_without_grant_discloses_nothing(self):
+        with patch.object(main, "page_account", return_value=None), patch.object(
+            main.SimpleUserStorage, "get_user", return_value=self.LINKED
+        ) as get_user:
+            resp = asyncio.run(main.root(_Request(), uid="victim", omi_token=None))
+        self.assertEqual(resp.status_code, 401)
+        get_user.assert_not_called()
+        for secret in ("victim-login", "victim/private-repo", "sk-victim-"):
+            self.assertNotIn(secret, resp.content)
+
+    def test_landing_without_uid_stays_public(self):
+        with patch.object(main, "page_account") as page_account:
+            resp = asyncio.run(main.root(_Request(), uid=None))
+        self.assertEqual(resp["status"], "active")
+        page_account.assert_not_called()
+
+    def test_auth_start_without_grant_does_not_start_oauth(self):
+        with patch.object(main, "page_account", return_value=None), patch.object(
+            main.github_client, "get_authorization_url"
+        ) as authorize, patch.object(main, "start_oauth") as start_oauth:
+            resp = asyncio.run(main.auth_start(_Request(), uid="victim", omi_token=None))
+        self.assertEqual(resp.status_code, 401)
+        authorize.assert_not_called()
+        start_oauth.assert_not_called()
+
+    def test_auth_start_binds_the_state_to_this_browser(self):
+        with patch.object(main.github_client, "get_authorization_url", return_value="https://github.invalid/authorize"), \
+                patch.object(main, "start_oauth") as start_oauth:
+            asyncio.run(main.auth_start(_Request(), uid="u1", omi_token="grant"))
+        start_oauth.assert_called_once()
+        self.assertEqual(start_oauth.call_args.args[1], "u1")
+        state = start_oauth.call_args.args[2]
+        self.assertGreaterEqual(len(state), 32)
+        self.assertNotIn("u1", state)
+
+    def test_setup_status_requires_a_status_grant(self):
+        def deny(request, uid):
+            raise main.HTTPException(status_code=401, detail="unauthorized")
+
+        with patch.object(main, "require_status", side_effect=deny), patch.object(
+            main.SimpleUserStorage, "is_authenticated"
+        ) as is_authenticated:
+            with self.assertRaises(main.HTTPException) as ctx:
+                asyncio.run(main.check_setup(_Request(), uid="victim"))
+        self.assertEqual(ctx.exception.status_code, 401)
+        is_authenticated.assert_not_called()
 
 
 class JsonEndpointErrorHandlingTests(unittest.TestCase):
     def test_update_repo_exception_returns_stable_error(self):
         with patch.object(main.SimpleUserStorage, "get_user", side_effect=RuntimeError("db crash: /secret/path")):
-            resp = asyncio.run(main.update_repo(uid="u1", repo="owner/repo"))
+            resp = asyncio.run(main.update_repo(_settings_request("u1"), uid="u1", repo="owner/repo"))
             self.assertEqual(resp, {"success": False, "error": "Failed to update repository"})
 
     def test_refresh_repos_exception_returns_stable_error(self):
         with patch.object(main.SimpleUserStorage, "get_user", side_effect=RuntimeError("db crash: /secret/path")):
-            resp = asyncio.run(main.refresh_repos(uid="u1"))
+            resp = asyncio.run(main.refresh_repos(_settings_request("u1"), uid="u1"))
             self.assertEqual(resp, {"success": False, "error": "Failed to refresh repositories"})
 
     def test_check_repo_access_exception_returns_stable_error(self):
         with patch.object(main.SimpleUserStorage, "get_user", side_effect=RuntimeError("db crash: /secret/path")):
-            resp = asyncio.run(main.check_repo_access(uid="u1", repo="owner/repo"))
+            resp = asyncio.run(main.check_repo_access(_settings_request("u1"), uid="u1", repo="owner/repo"))
             self.assertEqual(resp, {"success": False, "error": "Failed to check repository access"})
 
     def test_save_agent_provider_exception_returns_stable_error(self):
         with patch.object(main.SimpleUserStorage, "get_user", side_effect=RuntimeError("db crash: /secret/path")):
-            resp = asyncio.run(main.save_agent_provider(uid="u1", provider="cursor"))
+            resp = asyncio.run(main.save_agent_provider(_settings_request("u1"), uid="u1", provider="cursor"))
             self.assertEqual(resp, {"success": False, "error": "Failed to save agent provider"})
 
     def test_save_agent_key_exception_returns_stable_error(self):
         with patch.object(main.SimpleUserStorage, "get_user", side_effect=RuntimeError("db crash: /secret/path")):
-            resp = asyncio.run(main.save_agent_key(uid="u1", provider="cursor", key="secret-key"))
+            resp = asyncio.run(main.save_agent_key(_settings_request("u1"), uid="u1", provider="cursor", key="secret-key"))
             self.assertEqual(resp, {"success": False, "error": "Failed to save agent key"})
 
     def test_delete_agent_key_exception_returns_stable_error(self):
         with patch.object(main.SimpleUserStorage, "delete_agent_api_key", side_effect=RuntimeError("db crash: /secret/path")):
-            resp = asyncio.run(main.delete_agent_key(uid="u1", provider="cursor"))
+            resp = asyncio.run(main.delete_agent_key(_settings_request("u1"), uid="u1", provider="cursor"))
             self.assertEqual(resp, {"success": False, "error": "Failed to delete agent key"})
 
     def test_test_agent_exception_returns_stable_error(self):
         with patch.object(main.SimpleUserStorage, "get_user", side_effect=RuntimeError("db crash: /secret/path")):
-            resp = asyncio.run(main.test_agent(_Request({"uid": "u1", "prompt": "hello"})))
+            resp = asyncio.run(main.test_agent(_settings_request("u1", {"uid": "u1", "prompt": "hello"})))
             self.assertEqual(resp, {"success": False, "error": "Failed to execute agent test"})
+
+    def test_test_agent_missing_session_surfaces_401(self):
+        with self.assertRaises(main.HTTPException) as ctx:
+            asyncio.run(main.test_agent(_Request({"uid": "u1", "prompt": "hello"})))
+        self.assertEqual(ctx.exception.status_code, 401)
 
 
 if __name__ == "__main__":

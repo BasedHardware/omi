@@ -19,7 +19,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/conversation_capturing/page.dart';
+import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -31,6 +31,9 @@ import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/constants.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   @override
   BtDevice? get connectedDevice => null;
 
@@ -92,6 +95,19 @@ class _QuietCapture extends CaptureProvider {
   String? get liveCaptureSource => 'omi';
   @override
   bool get pendantCaptureVerified => false;
+  @override
+  bool get pendantReconnectInFlight => false;
+}
+
+/// A phone-mic recording with nothing transcribed yet.
+class _PhoneCapture extends _QuietCapture {
+  bool paused = true;
+  @override
+  String? get liveCaptureSource => 'phone';
+  @override
+  bool get pendantCaptureVerified => true;
+  @override
+  bool get isPaused => paused;
 }
 
 CaptureProvider _hermeticCapture() {
@@ -112,7 +128,7 @@ Future<void> _pumpCapturingPage(
   WidgetTester tester, {
   required CaptureProvider capture,
   required ConnectivityProvider connectivity,
-  ConversationCapturingPage page = const ConversationCapturingPage(),
+  LiveEpisodePage page = const LiveEpisodePage(),
   List<Person> people = const [],
   UsageProvider? usage,
 }) async {
@@ -263,7 +279,7 @@ void main() {
       capture: capture,
       connectivity: _StubConnectivityProvider(true),
       people: [Person(id: 'maya', name: 'Maya', createdAt: DateTime(2026), updatedAt: DateTime(2026))],
-      page: ConversationCapturingPage(
+      page: LiveEpisodePage(
           topConversationId: 'live', rejectSpeaker: (_, __, ___, {personId, segmentIds}) => receipt.future),
     );
     await tester.tap(find.byKey(const Key('speaker_suggestion_chip')));
@@ -321,9 +337,7 @@ void main() {
               transcriptionSecondsUsed: 300,
               transcriptionSecondsLimit: 300,
               wordsTranscribedUsed: 0,
-              wordsTranscribedLimit: 0,
               insightsGainedUsed: 0,
-              insightsGainedLimit: 0,
             ));
     addTearDown(usage.dispose);
     await usage.fetchSubscription();
@@ -377,5 +391,22 @@ void main() {
 
     expect(find.textContaining('a transcript will appear here'), findsOneWidget);
     expect(find.textContaining('recording continues on device'), findsNothing);
+  });
+
+  testWidgets('a paused recording with no lines says it is paused, then listens again on Resume', (tester) async {
+    final capture = _PhoneCapture();
+    addTearDown(capture.dispose);
+    capture.updateRecordingState(RecordingState.pause);
+
+    await _pumpCapturingPage(tester, capture: capture, connectivity: _StubConnectivityProvider(true));
+    expect(find.text('Recording paused'), findsOneWidget);
+    expect(find.textContaining('a transcript will appear here'), findsNothing);
+
+    capture.paused = false;
+    capture.updateRecordingState(RecordingState.record);
+    await tester.pump();
+    expect(find.text('Recording paused'), findsNothing);
+    expect(find.textContaining('a transcript will appear here'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

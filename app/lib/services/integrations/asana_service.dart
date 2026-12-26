@@ -9,25 +9,21 @@ class AsanaService {
   AsanaService._internal();
 
   bool _isAuthenticated = false;
-  String? _userGid;
 
   /// Check if user is authenticated (updated by provider from Firebase)
   bool get isAuthenticated => _isAuthenticated;
 
-  String? get currentUserGid => _userGid;
-
-  void setAuthenticated(bool value, {String? userGid}) {
+  void setAuthenticated(bool value) {
     _isAuthenticated = value;
-    _userGid = userGid;
   }
 
   /// Start OAuth authentication flow (get URL from backend)
-  Future<bool> authenticate() => launchIntegrationOAuth(() => getOAuthUrl('asana'));
+  Future<bool> authenticate({bool Function()? isCurrent}) =>
+      launchIntegrationOAuth(() => getOAuthUrl('asana'), isCurrent: isCurrent);
 
   /// Handle OAuth callback
-  Future<bool> handleCallback({String? userGid}) async {
+  Future<bool> handleCallback() async {
     _isAuthenticated = true;
-    _userGid = userGid;
     Logger.debug('Asana authentication successful');
     return true;
   }
@@ -76,14 +72,16 @@ class AsanaService {
   }
 
   /// Disconnect from Asana
-  Future<void> disconnect() async {
+  /// False when the account is still connected.
+  Future<bool> disconnect() async {
     try {
-      await deleteTaskIntegration('asana');
+      if (!await deleteTaskIntegration('asana')) return false;
       _isAuthenticated = false;
-      _userGid = null;
       Logger.debug('Disconnected from Asana');
+      return true;
     } catch (e) {
       Logger.debug('Error disconnecting from Asana: $e');
+      return false;
     }
   }
 }

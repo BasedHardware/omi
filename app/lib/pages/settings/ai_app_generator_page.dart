@@ -86,7 +86,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
           leading: OmiBackButton(
             onPressed: () {
               provider.clear();
-              Navigator.pop(context);
+              omiPop(context);
             },
           ),
         ),
@@ -97,8 +97,10 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
               Expanded(
                 child: isGenerating
                     ? _buildGenerationProgressView(provider)
-                    : Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                    : Center(
+                        child: SingleChildScrollView(
+                            child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
                             context.l10n.trySomethingLike,
@@ -133,9 +135,11 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                             ),
                           ],
                         ],
-                      ),
+                      ))),
               ),
-              _buildBottomInputBar(provider),
+              // The step list is the one progress surface while generating; the input bar would
+              // repeat it with a second shimmer and spinner.
+              if (!isGenerating) _buildBottomInputBar(provider),
             ],
           ),
         ),
@@ -170,9 +174,8 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                   children: [
                     _AppIconTile(
                       iconBytes: provider.generatedIconBytes,
-                      placeholder: provider.currentStep.index >= GenerationStep.generatingIcon.index
-                          ? const OmiSpinner()
-                          : FaIcon(FontAwesomeIcons.wandMagicSparkles, color: OmiColors.textTertiary, size: 28),
+                      // The active step row already spins for "Generating icon".
+                      placeholder: FaIcon(FontAwesomeIcons.wandMagicSparkles, color: OmiColors.textTertiary, size: 28),
                     ),
                     if (provider.generatedIconBytes == null)
                       Positioned(
@@ -372,62 +375,41 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
 
   Widget _buildBottomInputBar(AiAppGeneratorProvider provider) {
     final hasText = _promptController.text.trim().isNotEmpty;
-    final isGenerating = provider.isGenerating;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.md),
       child: Container(
-        padding: EdgeInsets.only(
-          left: OmiSpacing.lg,
-          right: (hasText || isGenerating) ? OmiSpacing.xxs : OmiSpacing.lg,
-          top: 6,
-          bottom: 6,
-        ),
+        padding:
+            EdgeInsets.only(left: OmiSpacing.lg, right: hasText ? OmiSpacing.xxs : OmiSpacing.lg, top: 6, bottom: 6),
         decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.pillAll),
         child: Row(
           children: [
             Expanded(
-              child: isGenerating
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: ShimmerWithTimeout(
-                        baseColor: OmiColors.textTertiary,
-                        highlightColor: OmiColors.textSecondary,
-                        child: Text(
-                          provider.state == GenerationState.generatingApp
-                              ? context.l10n.creatingYourApp
-                              : context.l10n.generatingIcon,
-                          style: OmiType.callout.copyWith(fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                    )
-                  : TextField(
-                      controller: _promptController,
-                      focusNode: _promptFocusNode,
-                      maxLines: 3,
-                      minLines: 1,
-                      textInputAction: TextInputAction.newline,
-                      style: OmiType.callout.copyWith(height: 1.6),
-                      decoration: InputDecoration(
-                        hintText: context.l10n.whatShouldWeMake,
-                        hintStyle: OmiType.callout.copyWith(color: OmiColors.textTertiary),
-                        border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
-                      ),
-                      onChanged: (_) => setState(() {}),
-                    ),
+              child: TextField(
+                controller: _promptController,
+                focusNode: _promptFocusNode,
+                maxLines: 3,
+                minLines: 1,
+                textInputAction: TextInputAction.newline,
+                style: OmiType.callout.copyWith(height: 1.6),
+                decoration: InputDecoration(
+                  hintText: context.l10n.whatShouldWeMake,
+                  hintStyle: OmiType.callout.copyWith(color: OmiColors.textTertiary),
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
             ),
-            if (hasText || isGenerating) ...[
+            if (hasText) ...[
               const SizedBox(width: OmiSpacing.xs),
-              isGenerating
-                  ? const SizedBox.square(dimension: kOmiMinTapTarget, child: Center(child: OmiSpinner()))
-                  : OmiIconButton.filled(
-                      icon: const FaIcon(FontAwesomeIcons.arrowUp, size: 18),
-                      label: context.l10n.send,
-                      color: OmiColors.onAccent,
-                      fillColor: OmiColors.accent,
-                      onPressed: () => _generateApp(provider),
-                    ),
+              OmiIconButton.filled(
+                icon: const FaIcon(FontAwesomeIcons.arrowUp, size: 18),
+                label: context.l10n.send,
+                color: OmiColors.onAccent,
+                fillColor: OmiColors.accent,
+                onPressed: () => _generateApp(provider),
+              ),
             ],
           ],
         ),
@@ -506,7 +488,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                       color: OmiColors.onAccent,
                       fillColor: OmiColors.accent,
                       diameter: 32,
-                      onPressed: provider.isLoading ? null : () => provider.regenerateIcon(),
+                      onPressed: provider.isLoading ? null : () => _regenerateIcon(provider),
                     ),
                   ),
                 ],
@@ -718,6 +700,11 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
     PlatformManager.instance.analytics.aiAppGeneratorAppGenerated(success: provider.hasGeneratedApp);
   }
 
+  Future<void> _regenerateIcon(AiAppGeneratorProvider provider) async {
+    final generated = await provider.regenerateIcon();
+    if (!generated && mounted && provider.errorMessage != null) OmiFeedback.error(context, provider.errorMessage!);
+  }
+
   Future<void> _submitApp(AiAppGeneratorProvider provider) async {
     final appId = await provider.submitGeneratedApp();
     // The error text lives on the prompt view; the reader is on the generated view here.
@@ -729,7 +716,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
       // Get the app and navigate to detail page (same as normal app creation flow)
       App? app = await context.read<AppProvider>().getAppFromId(appId);
       if (app != null && mounted && context.mounted) {
-        Navigator.pop(context); // Close AI generator page
+        omiPop(context); // Close AI generator page
         routeToPage(context, AppDetailPage(app: app));
       }
     }

@@ -1,9 +1,7 @@
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'dart:async';
-import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -13,6 +11,7 @@ import 'package:omi/services/devices/connectors/limitless_clock_drift.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
@@ -44,7 +43,9 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
 
   IWalSyncListener listener;
 
-  FlashPageWalSyncImpl(this.listener);
+  final DateTime Function() _clock;
+
+  FlashPageWalSyncImpl(this.listener, {DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 
   @visibleForTesting
   set testWals(List<Wal> wals) => _wals = wals;
@@ -112,14 +113,9 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
   }
 
   Future<void> _acknowledgeProcessedData(String deviceId, int upToIndex) async {
-    var connection = await ServiceManager.instance().device.ensureConnection(deviceId);
-    if (connection is LimitlessDeviceConnection) {
-      try {
-        await connection.acknowledgeProcessedData(upToIndex);
-      } catch (e) {
-        Logger.debug('FlashPageSync: Could not acknowledge processed data: $e');
-      }
-    }
+    final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(deviceId);
+    if (connection is! LimitlessDeviceConnection) throw StateError('Device is unavailable');
+    await connection.acknowledgeProcessedData(upToIndex);
   }
 
   Future<void> _enableRealTimeMode(String deviceId) async {
@@ -138,11 +134,13 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
   @override
   Future deleteWal(Wal wal) async {
     if (wal.storage != WalStorage.flashPage || !_wals.any((w) => w.id == wal.id)) return;
-    _wals.removeWhere((w) => w.id == wal.id);
-
-    if (_device != null && wal.device == _device!.id && wal.status == WalStatus.synced) {
-      await _acknowledgeProcessedData(_device!.id, wal.storageTotalBytes);
+    // Flash-page ACK releases processed audio; it is not a targeted erase for
+    // pending recordings. Keep unsupported or active deletes visible (#24783).
+    if (_isSyncing || wal.isSyncing || wal.status != WalStatus.synced || _device?.id != wal.device) {
+      throw StateError('Device deletion is unavailable for this recording');
     }
+    await _acknowledgeProcessedData(wal.device, wal.storageTotalBytes);
+    _wals.removeWhere((w) => w.id == wal.id);
 
     listener.onWalUpdated();
   }
@@ -317,12 +315,12 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
   Future<SyncLocalFilesResponse?> syncWal({required Wal wal, IWalSyncProgressListener? progress}) async {
     _cancelRequested = false;
     _lastStallReason = FlashSyncStallReason.none;
-    final matches = _wals.where((w) => w == wal).toList();
-    // Transfer to Phone reports any normal return as complete. The list is
-    // rebuilt when the pendant connects and before each sync, so a recording
-    // opened before that must fail here, not return null.
-    if (matches.isEmpty) throw Exception('Device recording list changed; go back and try again');
-    final walToSync = matches.first;
+    // The list is rebuilt with new Wal objects when the pendant connects, on every
+    // discovery wake and after each sync pass, while a recording page keeps the Wal
+    // it was opened with. Match by id, as deleteWal does; the listing keeps the id.
+    final walToSync = _wals.where((w) => w.storage == wal.storage && w.id == wal.id).firstOrNull;
+    // Transfer to Phone reports any normal return as complete.
+    if (walToSync == null) throw Exception('Device recording list changed; go back and try again');
 
     walToSync.isSyncing = true;
     walToSync.syncStartedAt = DateTime.now();
@@ -415,11 +413,20 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
           // connect-time drift so filenames/session gaps match real-time conversations (#5734).
           // Only correct when a real page timestamp was parsed — DateTime.now() fallback
           // is already phone time and must not be double-corrected.
-          final timestampMs = LimitlessClockDrift.correctedFlashPageTimestampMs(
-            pageTimestampMs: pageData['timestamp_ms'] as int?,
+          final rawTimestampMs = pageData['timestamp_ms'] as int?;
+          final phoneNowMs = _clock().millisecondsSinceEpoch;
+          var timestampMs = LimitlessClockDrift.correctedFlashPageTimestampMs(
+            pageTimestampMs: rawTimestampMs,
             clockDriftOffsetMs: limitlessConnection.clockDriftOffsetMs,
-            phoneNowMs: DateTime.now().millisecondsSinceEpoch,
+            phoneNowMs: phoneNowMs,
           );
+          if (!deviceCaptureClockRepairOff &&
+              (!LimitlessClockDrift.isUsableDeviceTimestamp(rawTimestampMs) ||
+                  !useDeviceCaptureTime(timestampMs ~/ 1000, phoneNowMs ~/ 1000))) {
+            // Unknown time is not a recording gap. Estimate from this batch's
+            // decoded duration at persistence, with its own clock-run token.
+            timestampMs = 0;
+          }
           final maxIndex = pageData['max_index'] as int?;
 
           if (maxIndex != null && (lastProcessedIndex == null || maxIndex > lastProcessedIndex)) {
@@ -727,95 +734,38 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
     }
   }
 
-  /// Saves a batch of frames to disk and registers with LocalWalSync for later upload.
   Future<String> _saveBatchToFile(
-    List<List<int>> frames,
-    int timestampMs,
-    Wal sourceWal,
-    int admittedGeneration,
-  ) async {
-    if (frames.isEmpty) throw StateError('refusing to persist an empty batch');
-
+      List<List<int>> frames, int timestampMs, Wal sourceWal, int admittedGeneration) async {
     final localSync = _localSync;
-    if (localSync == null) {
-      throw StateError('LocalWalSync unavailable; batch cannot be proven durable');
-    }
-    var bytes = 0;
-    for (final f in frames) {
-      bytes += 4 + f.length;
-    }
-    if (!await localSync.ensureStorageAdmission(bytes: bytes, admittedGeneration: admittedGeneration)) {
-      throw StateError('storage admission refused (cap/disk reserve)');
-    }
-
-    try {
-      final tempDir = await getApplicationDocumentsDirectory();
-      String fileName;
-      var seq = 0;
-      do {
-        final random = DateTime.now().microsecondsSinceEpoch % 10000;
-        fileName = 'audio_limitless_opus_16000_1_fs320_r${random}_${seq++}_$timestampMs.bin';
-      } while (await File('${tempDir.path}/$fileName').exists());
-      final filePath = '${tempDir.path}/$fileName';
-
-      final data = BytesBuilder();
-      for (final frame in frames) {
-        data.add([
-          frame.length & 0xFF,
-          (frame.length >> 8) & 0xFF,
-          (frame.length >> 16) & 0xFF,
-          (frame.length >> 24) & 0xFF,
-        ]);
-        data.add(frame);
-      }
-      final file = File(filePath);
-      await file.writeAsBytes(data.toBytes(), flush: true);
-
-      await _registerChunkWithLocalSync(fileName, timestampMs, frames.length, sourceWal, admittedGeneration);
-
-      return filePath;
-    } catch (e) {
-      localSync.releaseStorageAdmission(bytes);
-      rethrow;
-    }
-  }
-
-  Future<void> _registerChunkWithLocalSync(
-    String fileName,
-    int timestampMs,
-    int frameCount,
-    Wal sourceWal,
-    int admittedGeneration,
-  ) async {
-    final localSync = _localSync;
-    if (localSync == null) {
-      throw StateError('LocalWalSync unavailable; chunk cannot be proven durable');
-    }
-
-    int seconds = (frameCount / 50).ceil();
-    if (seconds < 1) seconds = 1;
-
-    Wal localWal = Wal(
-      codec: BleAudioCodec.opus,
-      channel: 1,
-      sampleRate: 16000,
-      timerStart: timestampMs ~/ 1000,
-      filePath: fileName,
-      storage: WalStorage.disk,
-      status: WalStatus.miss,
-      device: sourceWal.device,
-      deviceModel: sourceWal.deviceModel ?? "Limitless",
-      seconds: seconds,
-      totalFrames: frameCount,
-      syncedFrameOffset: 0,
-      originalStorage: WalStorage.flashPage,
+    if (localSync == null) throw StateError('LocalWalSync unavailable; batch cannot be proven durable');
+    // A Limitless drift correction is still device-derived time. Guard the
+    // final persisted batch, using decoded audio duration if it is impossible.
+    final captureClock = deviceFileCaptureClock(
+      deviceSeconds: timestampMs ~/ 1000,
+      durationSeconds: (frames.length / 50).ceil(),
+      nowSeconds: _clock().millisecondsSinceEpoch ~/ 1000,
     );
-
-    await localSync.addExternalWal(localWal, admittedGeneration: admittedGeneration);
-    if (!await localSync.hasDurableWal(localWal, admittedGeneration: admittedGeneration)) {
-      throw StateError('WAL not durable after registration');
-    }
-    Logger.debug("FlashPageSync: Registered chunk (ts: $timestampMs, ${seconds}s) with LocalWalSync");
+    final persistedTimestampMs = captureClock.run == null ? timestampMs : captureClock.start * 1000;
+    var seq = 0;
+    final saved = await localSync.persistDeviceChunk(
+        source: sourceWal,
+        frames: frames,
+        timerStart: captureClock.start,
+        clockRun: captureClock.run,
+        admittedGeneration: admittedGeneration,
+        nextCollisionSequence: () => seq++,
+        originalStorage: WalStorage.flashPage,
+        codec: BleAudioCodec.opus,
+        channel: 1,
+        sampleRate: 16000,
+        seconds: (frames.length / 50).ceil().clamp(1, 1 << 31),
+        deviceModel: sourceWal.deviceModel ?? 'Limitless',
+        fileName: () {
+          final random = DateTime.now().microsecondsSinceEpoch % 10000;
+          final run = captureClock.run == null ? '' : '_clke${captureClock.run}';
+          return 'audio_limitless_opus_16000_1_fs320_r${random}_${seq++}${run}_$persistedTimestampMs.bin';
+        });
+    return (await Wal.getFilePath(saved.filePath))!;
   }
 
   @override

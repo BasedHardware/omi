@@ -1,8 +1,11 @@
-from datetime import datetime
+from datetime import datetime, timezone
+import logging
 
+from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 import pytest
 
+from config.mcp_scopes import MCP_READ_ONLY_API_KEY_SCOPES
 import database.mcp_api_key as mcp_api_key_db
 import database.api_key_cache as api_key_cache
 from database.api_key_metadata import ApiKeyCacheReadMode, ApiKeyCacheReadResult, ApiKeyValidationError
@@ -58,22 +61,27 @@ class _DocReference:
         self._collection._docs[self.id] = dict(data)
 
     def update(self, data):
+        from google.cloud.firestore_v1 import _helpers
+        from google.cloud.firestore_v1.field_path import FieldPath
+
         self._collection.update_count += 1
-        doc = self._collection._docs.setdefault(self.id, {})
+        self._collection.update_calls.append((self.id, dict(data)))
+        if self.id not in self._collection._docs:
+            raise NotFound("update requires an existing document")
+        _helpers.DocumentExtractorForUpdate(data)
+        doc = self._collection._docs[self.id]
         for key, value in data.items():
-            if "." in key:
-                parts = key.split(".")
-                target = doc
+            parts = FieldPath.from_api_repr(key).parts
+            target = doc
+            if value is firestore.DELETE_FIELD:
+                for part in parts[:-1]:
+                    target = target.get(part) if isinstance(target, dict) else None
+                if isinstance(target, dict):
+                    target.pop(parts[-1], None)
+            else:
                 for part in parts[:-1]:
                     target = target.setdefault(part, {})
-                if value is firestore.DELETE_FIELD:
-                    target.pop(parts[-1], None)
-                else:
-                    target[parts[-1]] = value
-            elif value is firestore.DELETE_FIELD:
-                doc.pop(key, None)
-            else:
-                doc[key] = value
+                target[parts[-1]] = value
 
     def delete(self):
         self._collection._docs.pop(self.id, None)
@@ -106,6 +114,7 @@ class _Collection:
         self._docs = {}
         self.set_count = 0
         self.update_count = 0
+        self.update_calls = []
 
     def document(self, doc_id):
         return _DocReference(self, doc_id)
@@ -146,6 +155,7 @@ class _Redis:
         app_id=None,
         memory_grant_seeded=True,
         auth_context_version=mcp_api_key_db.MCP_API_KEY_AUTH_CONTEXT_VERSION,
+        agent=None,
     ):
         self.auth_context = {
             "user_id": user_id,
@@ -154,12 +164,21 @@ class _Redis:
             "app_id": app_id,
             "memory_grant_seeded": memory_grant_seeded,
             "auth_context_version": auth_context_version,
+            "agent": agent,
         }
         self.cached.append({"hashed_key": hashed_key, **self.auth_context})
         return True
 
     def delete_cached_mcp_api_key_strict(self, _hashed_key):
         self.auth_context = None
+        return True
+
+    def claim_mcp_key_first_use(self, key_id, ttl=None):
+        claimed = getattr(self, "_first_use_claims", set())
+        self._first_use_claims = claimed
+        if key_id in claimed:
+            return False
+        claimed.add(key_id)
         return True
 
 
@@ -244,6 +263,65 @@ def test_legacy_mcp_key_auth_repairs_identity_scopes_and_memory_grant(monkeypatc
     assert redis.cached[0]["app_id"] == mcp_api_key_db.MCP_DEFAULT_APP_ID
 
 
+def test_first_key_auth_reports_agent_and_first_use_then_cache_keeps_agent(monkeypatch):
+    db = _DB()
+    created_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    db.collection("mcp_api_keys").document("muse-key").set(
+        {
+            "id": "muse-key",
+            "user_id": "user-1",
+            "name": "Muse (Omi app)",
+            "hashed_key": "hashed",
+            "key_prefix": "omi_mcp",
+            "created_at": created_at,
+            "last_used_at": None,
+            "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+            "scopes": ["memories.read"],
+        }
+    )
+    redis = _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+    monkeypatch.setattr(mcp_api_key_db, "hash_api_key", lambda _secret: "hashed")
+
+    first = mcp_api_key_db.get_user_and_scopes_by_api_key("omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert first["agent"] == "muse"
+    assert first["first_use"] is True
+    assert first["key_created_at"] == created_at
+    assert redis.cached[0]["agent"] == "muse"
+
+    redis.auth_context = None  # force the Firestore path again: last_used_at is now set
+    second = mcp_api_key_db.get_user_and_scopes_by_api_key("omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert second["first_use"] is False
+
+
+def test_concurrent_first_auths_report_first_use_once(monkeypatch):
+    db = _DB()
+    db.collection("mcp_api_keys").document("new-key").set(
+        {
+            "id": "new-key",
+            "user_id": "user-1",
+            "name": "Codex (Omi app)",
+            "hashed_key": "hashed",
+            "key_prefix": "omi_mcp",
+            "created_at": datetime(2026, 12, 5, tzinfo=timezone.utc),
+            "last_used_at": None,
+            "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+            "scopes": ["memories.read"],
+        }
+    )
+    redis = _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+    monkeypatch.setattr(mcp_api_key_db, "hash_api_key", lambda _secret: "hashed")
+    # A second request that read the key before the first one stamped last_used_at.
+    redis.claim_mcp_key_first_use("new-key")
+
+    result = mcp_api_key_db.get_user_and_scopes_by_api_key("omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert result["agent"] == "codex"
+    assert result["first_use"] is False
+
+
 def test_stale_cached_mcp_key_auth_repairs_once_and_rewrites_cache(monkeypatch):
     db = _DB()
     db.collection("mcp_api_keys").document("cached-key").set(
@@ -299,23 +377,37 @@ def test_fresh_cached_mcp_key_auth_does_not_write_firestore(monkeypatch):
 
 
 def test_delete_mcp_key_removes_memory_grant(monkeypatch):
+    from google.cloud.firestore_v1 import _helpers
+
+    revoked_key_id = "0f6a4d1c-9b2e-4a77-8c31-2f5c9a8d7e10"
+    sibling_key_id = "9a4b7c2e-5d1f-4e88-9b02-1c3d5e7f8a90"
     db = _DB()
-    db.collection("mcp_api_keys").document("key-1").set(
-        {
-            "id": "key-1",
-            "user_id": "user-1",
-            "hashed_key": "a" * 64,
-            "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
-        }
-    )
-    mcp_api_key_db._seed_mcp_memory_grant("user-1", "key-1", firestore_client=db)
+    for key_id, key_hash in ((revoked_key_id, "a" * 64), (sibling_key_id, "b" * 64)):
+        db.collection("mcp_api_keys").document(key_id).set(
+            {
+                "id": key_id,
+                "user_id": "user-1",
+                "hashed_key": key_hash,
+                "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+            }
+        )
+        mcp_api_key_db._seed_mcp_memory_grant("user-1", key_id, firestore_client=db)
     redis = _Redis()
     monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
     monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
 
-    mcp_api_key_db.delete_mcp_key("user-1", "key-1")
+    mcp_api_key_db.delete_mcp_key("user-1", revoked_key_id)
 
-    assert db.collection("mcp_api_keys").document("key-1").get().exists is False
+    assert db.collection("mcp_api_keys").document(revoked_key_id).get().exists is False
+    assert db.collection("mcp_api_keys").document(sibling_key_id).get().exists is True
+    grant_collection = db.collection(f"users/user-1/{mcp_api_key_db.MCP_MEMORY_CONTROL_COLLECTION}")
+    _doc_id, fields = grant_collection.update_calls[-1]
+    expected_path = f"grants.mcp.apps.`{mcp_api_key_db.MCP_DEFAULT_APP_ID}`.keys.`{revoked_key_id}`"
+    assert expected_path in fields
+    assert fields[expected_path] is firestore.DELETE_FIELD
+    extractor = _helpers.DocumentExtractorForUpdate(fields)
+    assert [p.to_api_repr() for p in extractor.top_level_paths] == list(fields)
+
     grants_doc = (
         db.collection("users")
         .document("user-1")
@@ -325,7 +417,111 @@ def test_delete_mcp_key_removes_memory_grant(monkeypatch):
         .to_dict()
     )
     keys = grants_doc["grants"]["mcp"]["apps"][mcp_api_key_db.MCP_DEFAULT_APP_ID]["keys"]
-    assert "key-1" not in keys
+    assert revoked_key_id not in keys
+    assert sibling_key_id in keys
+    assert keys[sibling_key_id]["enabled"] is True
+
+
+def test_delete_mcp_key_handles_missing_grant_document(monkeypatch, caplog):
+    key_id = "0f6a4d1c-9b2e-4a77-8c31-2f5c9a8d7e10"
+    db = _DB()
+    db.collection("mcp_api_keys").document(key_id).set(
+        {
+            "id": key_id,
+            "user_id": "user-1",
+            "hashed_key": "a" * 64,
+            "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+        }
+    )
+    redis = _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+
+    with caplog.at_level(logging.WARNING, logger=mcp_api_key_db.logger.name):
+        mcp_api_key_db.delete_mcp_key("user-1", key_id)
+
+    assert db.collection("mcp_api_keys").document(key_id).get().exists is False
+    assert "Failed to delete MCP memory grant" not in caplog.text
+
+
+def test_delete_mcp_key_keeps_revocation_effective_when_grant_cleanup_needs_retry(monkeypatch, caplog):
+    revoked_key_id = "0f6a4d1c-9b2e-4a77-8c31-2f5c9a8d7e10"
+    sibling_key_id = "9a4b7c2e-5d1f-4e88-9b02-1c3d5e7f8a90"
+    secret = "a" * 32
+    raw_key = f"omi_mcp_{secret}"
+    hashed = mcp_api_key_db.hash_api_key(secret)
+
+    db = _DB()
+    for key_id, key_hash in ((revoked_key_id, hashed), (sibling_key_id, "b" * 64)):
+        db.collection("mcp_api_keys").document(key_id).set(
+            {
+                "id": key_id,
+                "user_id": "user-1",
+                "hashed_key": key_hash,
+                "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
+                "scopes": list(mcp_api_key_db.MCP_FULL_ACCESS_SCOPES),
+            }
+        )
+        mcp_api_key_db._seed_mcp_memory_grant("user-1", key_id, firestore_client=db)
+
+    redis = _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+
+    # Populate cache before revoke so we verify cache invalidation + Firestore deletion both hold.
+    assert mcp_api_key_db.get_api_key_auth_result(raw_key).context is not None
+    assert redis.auth_context is not None
+
+    original_update = _DocReference.update
+    failed_once = {"done": False}
+
+    def flaky_grant_update(self, data):
+        if self.id == mcp_api_key_db.MCP_APP_KEY_MEMORY_GRANTS_DOC_ID and not failed_once["done"]:
+            failed_once["done"] = True
+            raise RuntimeError("transient firestore error")
+        return original_update(self, data)
+
+    monkeypatch.setattr(_DocReference, "update", flaky_grant_update)
+
+    with caplog.at_level(logging.WARNING, logger=mcp_api_key_db.logger.name):
+        mcp_api_key_db.delete_mcp_key("user-1", revoked_key_id)
+
+    assert redis.auth_context is None
+    assert db.collection("mcp_api_keys").document(revoked_key_id).get().exists is False
+    assert mcp_api_key_db.get_api_key_auth_result(raw_key).context is None
+    assert "Failed to delete MCP memory grant" in caplog.text
+
+    mcp_api_key_db._delete_mcp_memory_grant(
+        "user-1",
+        revoked_key_id,
+        mcp_api_key_db.MCP_DEFAULT_APP_ID,
+        firestore_client=db,
+    )
+    grants_doc = (
+        db.collection("users")
+        .document("user-1")
+        .collection(mcp_api_key_db.MCP_MEMORY_CONTROL_COLLECTION)
+        .document(mcp_api_key_db.MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
+        .get()
+        .to_dict()
+    )
+    keys = grants_doc["grants"]["mcp"]["apps"][mcp_api_key_db.MCP_DEFAULT_APP_ID]["keys"]
+    assert revoked_key_id not in keys
+    assert sibling_key_id in keys
+
+
+def test_fake_update_rejects_unescaped_mcp_default_app_field_path():
+    db = _DB()
+    key_id = "0f6a4d1c-9b2e-4a77-8c31-2f5c9a8d7e10"
+    mcp_api_key_db._seed_mcp_memory_grant("user-1", key_id, firestore_client=db)
+    grant_ref = (
+        db.collection("users")
+        .document("user-1")
+        .collection(mcp_api_key_db.MCP_MEMORY_CONTROL_COLLECTION)
+        .document(mcp_api_key_db.MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
+    )
+    with pytest.raises(ValueError):
+        grant_ref.update({f"grants.mcp.apps.{mcp_api_key_db.MCP_DEFAULT_APP_ID}.keys.{key_id}": firestore.DELETE_FIELD})
 
 
 def test_backfill_normalized_scopes_treats_invalid_scope_shape_as_empty():
@@ -484,3 +680,43 @@ def test_explicit_key_without_memory_scopes_does_not_seed_memory_grant(monkeypat
     assert auth_result.context is not None
     assert auth_result.context["scopes"] == ["conversations.read"]
     assert grant_collection.set_count == 0
+
+
+def test_only_legacy_connector_keys_upgrade_from_stale_cache(monkeypatch):
+    db, redis = _DB(), _Redis()
+    monkeypatch.setattr(mcp_api_key_db, "get_firestore_client", lambda: db)
+    monkeypatch.setattr(mcp_api_key_db, "redis_db", redis)
+    monkeypatch.setattr(mcp_api_key_db, "hash_api_key", lambda _: "hashed")
+    preset = sorted(mcp_api_key_db.LEGACY_READ_SCOPES)
+    old = datetime(2026, 12, 13, 23, 59, tzinfo=timezone.utc)
+    doc = db.collection("mcp_api_keys").document("old")
+    for created, scopes, expected in [
+        (old, preset, sorted(MCP_READ_ONLY_API_KEY_SCOPES)),
+        (datetime(2026, 12, 14, tzinfo=timezone.utc), preset, preset),
+        (None, preset, preset),
+        (old, ["memories.read"], ["memories.read"]),
+        (old, preset + ["memories.write"], sorted(preset + ["memories.write"])),
+        (old, preset + ["invalid"], preset),
+    ]:
+        doc.set(
+            {
+                "id": "old",
+                "user_id": "user-1",
+                "hashed_key": "hashed",
+                "created_at": created,
+                "explicit_scopes": True,
+                "scopes": scopes,
+            }
+        )
+        redis.cache_mcp_api_key_auth_context(
+            "hashed", "user-1", preset, key_id="old", app_id="mcp-api", auth_context_version=3
+        )
+        for _ in range(2):
+            auth = mcp_api_key_db.get_user_and_scopes_by_api_key("omi_mcp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+            assert auth["scopes"] == expected
+        assert "people.cleanup" not in auth["scopes"]
+        if created == old and scopes == preset:
+            keys, repairs = mcp_api_key_db.get_mcp_keys_for_user_with_repair_info("user-1")
+            assert keys[0].scopes == expected and mcp_api_key_db.ApiKeyMetadataRepair.SCOPES not in repairs
+        if scopes == preset:
+            assert doc.get().to_dict()["scopes"] == preset

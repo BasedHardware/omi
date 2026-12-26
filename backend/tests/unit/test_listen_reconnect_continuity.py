@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from database import listen_continuations
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.calendar_context import CalendarMeetingContext
 from models.conversation import Conversation
 from models.structured import Structured
@@ -17,7 +18,7 @@ from models.transcript_segment import TranscriptSegment
 from routers.listen import conversations as controller_module
 from routers.listen.conversations import LiveConversationController
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils.conversations import process_conversation as pc
+from utils.conversations import live_continuation, process_conversation as pc
 
 
 @pytest.fixture
@@ -75,6 +76,27 @@ class CaptureHarness:
 
     async def call(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
         name = fn.__name__
+        if fn.__module__ == 'database.listen_batch_reconnect':
+            uid, cid, sid = args[:3]
+            self.store.rows[('users', uid)] = {'private_cloud_sync_enabled': True, 'time_zone': 'UTC'}
+            self.store.rows[('users', uid, 'conversations', cid)] = deepcopy(self.rows[cid])
+            self.store.rows.setdefault(
+                ('users', uid, 'recording_sessions', sid),
+                {
+                    'uid': uid,
+                    'conversation_id': cid,
+                    'recording_session_id': sid,
+                    'lifecycle_phase': 'in_progress',
+                    'lease_expires_at': self.now + timedelta(minutes=5),
+                },
+            )
+            result = fn(*args, firestore_client=self.store, **kwargs)
+            self.rows[cid] = deepcopy(self.store.rows[('users', uid, 'conversations', cid)])
+            return result
+        if fn.__module__ == 'utils.boundary_evidence.boundaries':
+            return fn(*args, firestore_client=self.store, **kwargs)
+        if name == 'arm':
+            return fn(*args, firestore_client=self.store, **kwargs)
         if name == 'open_live_recording_session':
             uid, sid, proposed = args
             was_bound = sid in self.bindings
@@ -102,7 +124,7 @@ class CaptureHarness:
         if name == 'set_in_progress_conversation_id':
             self.pointer = args[1]
             return None
-        if name == 'retrieve_in_progress_conversation':
+        if name == 'conversation_to_resume':
             return deepcopy(self.rows.get(self.pointer or ''))
         if name == 'resolve_live_continuation':
             return fn(*args, **kwargs)
@@ -190,7 +212,7 @@ async def test_live_meeting_stamp_reaches_finalization_and_meeting_aware_summary
     monkeypatch.setattr(pc, 'conversation_transcripts_for_llm', lambda *args: (transcript, transcript, {0: 'David'}))
     monkeypatch.setattr(pc, 'track_usage', lambda *args, **kwargs: nullcontext())
     # Isolate the persisted meeting stamp from optional roster/background reads.
-    monkeypatch.setattr(pc, 'rich_notes_inputs', lambda *args, **kwargs: (None, None, False, ()))
+    monkeypatch.setattr(pc, 'rich_notes_inputs', lambda *args, **kwargs: (None, None, False, (), 0))
     monkeypatch.setattr(pc, '_fetch_dedup_candidates_for_query', lambda *args: [])
     notes = Mock(return_value=Structured(title='Project launch', overview='Launch next week; review on Friday.'))
     monkeypatch.setattr(pc, 'get_conversation_notes', notes)
@@ -239,6 +261,53 @@ async def test_legacy_reconnect_already_reuses_empty_stub_within_window(monkeypa
     await reconnect.prepare()
     assert reconnect.host.state.current_conversation_id == cid
     assert harness.creates == 1
+
+
+@pytest.mark.anyio
+async def test_speech_after_a_delete_starts_its_own_conversation_and_later_reconnects_stay_there(monkeypatch):
+    harness = CaptureHarness(monkeypatch)
+    first = harness.connect()
+    await first.prepare()
+    cid = first.host.state.current_conversation_id
+    before = deepcopy(harness.rows[cid])
+    # The user's delete got as far as its marker: the row still says it is being recorded.
+    harness.store.rows[('users', 'u', 'deleted_conversations', cid)] = {'id': cid}
+
+    ids = []
+    for _ in range(2):
+        harness.now += timedelta(seconds=35)
+        again = harness.connect()
+        await again.prepare()
+        ids.append(again.host.state.current_conversation_id)
+
+    assert cid not in ids and ids[0] == ids[1]
+    assert harness.creates == 2 and harness.rows[cid] == before
+    assert not harness.deleted  # the delete that is under way owns that row
+
+
+def _in_progress(monkeypatch, markers):
+    row = {'id': 'recording', 'status': 'in_progress'}
+    monkeypatch.setattr(pc.redis_db, 'get_in_progress_conversation_id', lambda _uid: 'recording')
+    monkeypatch.setattr(pc.conversations_db, 'get_conversation', lambda *_a, **_k: row)
+    monkeypatch.setattr(pc, 'deleted_ids', markers)
+    return row
+
+
+def test_a_socket_without_its_own_id_continues_only_a_recording_the_user_kept(monkeypatch):
+    row = _in_progress(monkeypatch, lambda *_: set())
+    assert live_continuation.conversation_to_resume('u') is row
+    _in_progress(monkeypatch, lambda _uid, ids: set(ids))
+    assert live_continuation.conversation_to_resume('u') is None
+
+
+def test_an_unreadable_marker_starts_a_new_conversation_but_end_does_not_say_there_is_nothing(monkeypatch):
+    _in_progress(monkeypatch, Mock(side_effect=ConversationMarkersUnavailable('synthetic')))
+    noted = Mock()
+    monkeypatch.setattr(live_continuation, 'record_fallback', noted)
+    assert live_continuation.conversation_to_resume('u') is None
+    assert noted.call_count == 1
+    with pytest.raises(ConversationMarkersUnavailable):
+        pc.retrieve_in_progress_conversation('u')
 
 
 @pytest.mark.anyio
@@ -410,7 +479,7 @@ async def test_calendar_meeting_reconnect_and_lifecycle_continue_until_scheduled
     'empty,device,eligible', [(False, 'phone', False), (False, 'other', False), (True, 'phone', False)]
 )
 def test_meeting_continuation_keeps_device_and_empty_generation_fences(empty, device, eligible):
-    from utils.conversation_continuity import resumable_continuation
+    from models.conversation_continuity import resumable_continuation
 
     now = datetime(2026, 10, 7, tzinfo=timezone.utc)
     row = dict(
@@ -422,7 +491,7 @@ def test_meeting_continuation_keeps_device_and_empty_generation_fences(empty, de
         transcript_segments=[] if empty else [{'text': 'kept'}],
     )
     assert resumable_continuation(
-        row, source='omi', device_id=device, now=now + timedelta(minutes=10), timeout=120
+        row, source='omi', device_id=device, arrival_at=now + timedelta(minutes=10), timeout=120
     ) is (not empty and device == 'phone')
 
 
@@ -466,7 +535,7 @@ def test_metadata_only_continuation_lookup_reads_stored_calendar_context():
     ],
 )
 def test_missing_or_invalid_calendar_context_keeps_120_second_boundary(context):
-    from utils.conversation_continuity import resumable_continuation
+    from models.conversation_continuity import resumable_continuation
 
     now = datetime(2026, 10, 7, tzinfo=timezone.utc)
     row = dict(
@@ -477,14 +546,16 @@ def test_missing_or_invalid_calendar_context_keeps_120_second_boundary(context):
         external_data={'calendar_meeting_context': context},
         has_content=True,
     )
-    assert resumable_continuation(row, source='omi', device_id='phone', now=now + timedelta(seconds=119), timeout=120)
+    assert resumable_continuation(
+        row, source='omi', device_id='phone', arrival_at=now + timedelta(seconds=119), timeout=120
+    )
     assert not resumable_continuation(
-        row, source='omi', device_id='phone', now=now + timedelta(seconds=120), timeout=120
+        row, source='omi', device_id='phone', arrival_at=now + timedelta(seconds=120), timeout=120
     )
 
 
 def test_compressed_empty_recording_does_not_extend_meeting_deadline():
-    from utils.conversation_continuity import continuation_timeout
+    from models.conversation_continuity import continuation_timeout
 
     now = datetime(2026, 10, 7, tzinfo=timezone.utc)
     row = dict(
@@ -554,7 +625,7 @@ def test_calendar_id_only_continuation_resolves_exact_users_meeting(identity):
 )
 def test_calendar_id_fallback_does_not_join_a_different_event(record):
     from database.document_ids import calendar_meeting_doc_id
-    from utils.conversation_continuity import resumable_continuation
+    from models.conversation_continuity import resumable_continuation
 
     store = StrictFirestore()
     now = datetime(2026, 10, 7, tzinfo=timezone.utc)
@@ -571,7 +642,7 @@ def test_calendar_id_fallback_does_not_join_a_different_event(record):
     resolved = listen_continuations.calendar_continuity_row('u', row, firestore_client=store)
     assert resolved is row
     assert not resumable_continuation(
-        resolved, source='omi', device_id='phone', now=now + timedelta(seconds=120), timeout=120
+        resolved, source='omi', device_id='phone', arrival_at=now + timedelta(seconds=120), timeout=120
     )
 
 
@@ -678,7 +749,15 @@ async def test_meeting_that_runs_over_its_scheduled_end_keeps_the_silence_bounda
     assert row['external_data']['calendar_meeting_context']['end_time'] == end
     # The meeting runs over: its latest speech lands 110 seconds after the scheduled end.
     last_speech = end + timedelta(seconds=110)
-    row.update(has_content=True, transcript_segments=[{'text': 'kept'}], finished_at=last_speech)
+    row.update(
+        has_content=True,
+        transcript_segments=[{'text': 'kept'}],
+        finished_at=last_speech,
+        last_speech_at=last_speech,
+        recorded_start=row['started_at'],
+        recorded_end=last_speech,
+        clock='live_capture',
+    )
     controller.process_conversation = AsyncMock(return_value=True)
     harness.now = last_speech + timedelta(seconds=15)
     controller.host.wait = AsyncMock(side_effect=[False, True])
@@ -807,3 +886,27 @@ def test_reconnect_window_cache_defers_writes_until_candidate_reads(monkeypatch)
         store.rows[('users', 'u', 'conversations', 'old')]['external_data']['calendar_meeting_context']['start_time']
         == now
     )
+
+
+@pytest.mark.anyio
+async def test_a_rollover_that_adopts_another_generation_keeps_its_bound_loser(monkeypatch):
+    harness = CaptureHarness(monkeypatch)
+    controller = harness.connect()
+    await controller.prepare()
+    winner = controller.host.state.current_conversation_id
+    refused = []
+
+    def refuse(uid, cid, sid):
+        refused.append(cid)
+        return False
+
+    refuse.__name__ = 'delete_empty'
+    monkeypatch.setattr(controller_module.lifecycle_service, 'delete_empty_recording_conversation', refuse)
+    adopted = {'conversation_id': winner, 'recording_session_id': controller.host.recording_session_id}
+    # The first lookup finds nothing; the proposal then loses to the winner.
+    monkeypatch.setattr(controller, '_continuation', AsyncMock(side_effect=[None, adopted]))
+    monkeypatch.setattr(controller, '_resume_continuation', AsyncMock(return_value=True))
+    await controller.create_new_in_progress_conversation(rollover=True)
+    (loser,) = refused
+    assert loser != winner
+    assert harness.rows[loser]['status'] == 'in_progress'

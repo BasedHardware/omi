@@ -7,6 +7,7 @@ import 'package:omi/backend/schema/message.dart';
 /// Common interface for notification services across all platforms
 abstract class NotificationInterface {
   Future<void> initialize();
+  Future<void> setActionListener(ActionHandler listener);
 
   Future<void> showNotification({
     required int id,
@@ -18,20 +19,21 @@ abstract class NotificationInterface {
     NotificationLayout layout = NotificationLayout.Default,
   });
 
-  Future<bool> requestNotificationPermissions();
+  Future<bool> requestNotificationPermissions({bool onboarding = false});
   Future<void> register();
   Future<String> getTimeZone();
   Future<void> saveFcmToken(String? token);
   void saveNotificationToken();
   Future<bool> hasNotificationPermissions();
 
-  /// Returns whether the permission check passed and the notification was handed
-  /// to the presenter. False means it was not presented.
+  /// Completes when the phone has taken the notification; false means it was not presented.
+  /// [canPost] is asked last, after the permission check.
   Future<bool> createNotification({
     String title = '',
     String body = '',
     int notificationId = 1,
     Map<String, String?>? payload,
+    bool Function()? canPost,
   });
 
   void clearNotification(int id);

@@ -12,10 +12,16 @@ utils/routers layers use.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from typing import Dict, List, Mapping, Optional, Tuple
 
 # 1 ms: filename-rounding tolerance for coverage and continuity checks.
 COVERAGE_TOLERANCE_SECONDS = 0.001
+# Past this many parts a listing joins neighbours this close, so a long recording's list stays small.
+MAX_EXACT_PARTS = 50
+NEAR_SECONDS = 1.0
+# Go builds a whole part in memory, at most 256 MiB (2.3 hours) of sound.
+MAX_JOINED_SECONDS = 7200.0
 
 
 def chunk_span(chunk: Mapping) -> Optional[Dict]:
@@ -29,7 +35,7 @@ def chunk_span(chunk: Mapping) -> Optional[Dict]:
         rate = int(span['sample_rate'])
     except (KeyError, TypeError, ValueError):
         return None
-    if samples <= 0 or rate <= 0:
+    if samples <= 0 or rate <= 0 or not math.isfinite(start):
         return None
     return {'start': start, 'samples': samples, 'sample_rate': rate}
 
@@ -49,6 +55,11 @@ def parse_span_blob_metadata(metadata: Optional[Dict]) -> Optional[Dict]:
     Only a real mapping is a metadata document: a GCS blob carries ``None`` or
     a dict, and anything else (an ORM/test double answering attribute probes)
     is not span evidence and must fail closed to the legacy listing behavior.
+
+    A well-formed ``v2_playback_start`` — finite and never ahead of the raw
+    span start, since skew normalization only moves capture starts back onto
+    the server clock — rides along as ``playback_start`` for playback wall
+    math; malformed values leave the span on the raw capture clock.
     """
     if not isinstance(metadata, dict):
         return None
@@ -58,9 +69,16 @@ def parse_span_blob_metadata(metadata: Optional[Dict]) -> Optional[Dict]:
         rate = int(metadata['v2_sample_rate'])
     except (KeyError, TypeError, ValueError):
         return None
-    if samples <= 0 or rate <= 0:
+    if samples <= 0 or rate <= 0 or not math.isfinite(start):
         return None
-    return {'start': start, 'samples': samples, 'sample_rate': rate}
+    span = {'start': start, 'samples': samples, 'sample_rate': rate}
+    try:
+        playback_start = float(metadata['v2_playback_start'])
+    except (KeyError, TypeError, ValueError):
+        return span
+    if math.isfinite(playback_start) and playback_start <= start:
+        span['playback_start'] = playback_start
+    return span
 
 
 def chunk_span_bounds(item: object) -> Optional[Tuple[float, float]]:
@@ -135,6 +153,38 @@ def group_chunks_by_coverage(
         else:
             groups[-1].append(chunk)
     return groups
+
+
+def join_near_groups(groups: List[List[Dict]]) -> List[List[Dict]]:
+    """Join neighbouring exact groups whose clocks differ by at most ``NEAR_SECONDS``, up to ``MAX_JOINED_SECONDS``.
+
+    A phone stamps each piece on its own clock, so pieces recorded back to back rarely meet within a millisecond.
+    Every piece keeps its own span; the builders fill a small gap with silence and play an overlap once, so times
+    inside a joined part stay true. A part that starts or ends no later than the one before it stays apart, and so
+    does one holding a timestamp that another piece shares: the builders tell those apart by the exact grouping.
+    """
+    if any(chunk_span(chunk) is None for group in groups for chunk in group):
+        return groups  # Without a span on every chunk, nothing says where the audio ends.
+    stamps = Counter(chunk['timestamp'] for group in groups for chunk in group)
+    joined: List[List[Dict]] = []
+    before: Optional[Tuple[float, float]] = None
+    for group in groups:
+        last = group[-1]['span']
+        start, end = float(group[0]['span']['start']), float(last['start']) + last['samples'] / last['sample_rate']
+        apart = any(stamps[chunk['timestamp']] > 1 for chunk in group)
+        near = before is not None and abs(start - before[1]) <= NEAR_SECONDS and start > before[0] and end > before[1]
+        if near and not apart and end - joined[-1][0]['span']['start'] <= MAX_JOINED_SECONDS:
+            joined[-1].extend(group)
+        else:
+            joined.append(list(group))
+        before = None if apart else (float(last['start']), end)
+    return joined
+
+
+def group_playback_parts(chunks: List[Dict], *, gap_threshold: float) -> List[List[Dict]]:
+    """The parts a conversation's playback list stores: exact coverage groups, joined once there are many."""
+    groups = group_chunks_by_coverage(chunks, gap_threshold=gap_threshold)
+    return join_near_groups(groups) if len(groups) > MAX_EXACT_PARTS else groups
 
 
 def get_extension_for_path(path: str) -> str:

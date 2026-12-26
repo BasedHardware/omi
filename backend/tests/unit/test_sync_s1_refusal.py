@@ -13,17 +13,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import tests.unit.test_sync_v2 as sync_v2_harness
-from tests.unit.test_sync_recording_lineage import ORIGIN, generation
-from tests.unit.test_wal_audio_coverage_pipeline import (
-    BIN_NAME,
-    _claim,
-    _coverage_env,
-    _run_batch,
-    _s1_spies,
-    _WHOLE_BATCH_ARGS,
-    _wire,
-)
+from tests.unit.test_sync_recording_lineage import ORIGIN
+from tests.unit.test_wal_audio_coverage import EPOCH, RATE, ROOT
 from utils.sync import recording_lineage
 from utils.sync.recording_lineage import (
     OUTCOMES,
@@ -32,16 +23,22 @@ from utils.sync.recording_lineage import (
     lineage_resolution_requested,
 )
 
+BIN_NAME = 'audio_pcm16_1760000000.bin'
+
+
+def _claim(frame_count=10):
+    return {
+        'capture_root': ROOT,
+        'clock_epoch': EPOCH,
+        'source_frame_start': 0,
+        'frame_count': frame_count,
+        'rate_hz': RATE,
+        'codec': 'pcm16',
+        'channel': 'mono',
+    }
+
+
 VALID = {BIN_NAME: _claim()}
-
-
-@pytest.fixture
-def coordinator():
-    module, stubs = sync_v2_harness.TestAsyncCoordinatorBehavioral._load_sync_module()
-    try:
-        yield module, stubs
-    finally:
-        sync_v2_harness.TestAsyncCoordinatorBehavioral._cleanup(stubs['saved_modules'])
 
 
 @pytest.fixture(autouse=True)
@@ -123,12 +120,15 @@ def test_refusal_reasons_emit_once_and_stay_bounded(monkeypatch, caplog, claims,
     assert 'job_ref=none' in lines[0]
 
 
-def test_oversize_serialized_claim_set_is_parse_failed(monkeypatch, caplog):
+def test_http_wire_budget_still_refuses_oversized_header(monkeypatch, caplog):
+    import json
+
     names = [f"{'a' * 240}{i:03d}.bin" for i in range(20)]
-    claims = {name: _claim() for name in names}
-    requested, outcomes, lines = _request(monkeypatch, caplog, claims, names)
-    assert requested is False
-    assert outcomes == ['s1_refused'] and 'reason=parse_failed' in lines[0]
+    wire = json.dumps({'version': 1, 'files': [dict(_claim(), name=name) for name in names]}, separators=(',', ':'))
+    assert len(wire.encode()) > 4096
+    with caplog.at_level(logging.INFO, logger=recording_lineage.__name__):
+        assert recording_lineage.parse_s1_upload_claims(wire, names) == {}
+    assert 'outcome=s1_refused reason=parse_failed stage=http_boundary' in caplog.text
 
 
 def test_valid_claims_pass_silently(monkeypatch, caplog):
@@ -165,26 +165,31 @@ def test_emit_s1_refusal_clamps_unknown_reasons(monkeypatch, caplog):
     assert 'attacker-supplied' not in lines[0]
 
 
-@pytest.mark.asyncio
-async def test_observed_map_count_mismatch_emits_one_s1_refusal(coordinator, monkeypatch, tmp_path):
-    """Post-decode: source-map count != surviving WAV count emits count_mismatch
-    exactly once before the legacy whole-batch resolution runs."""
-    module, stubs = coordinator
-    pipeline = stubs['pipeline']
-    _coverage_env(monkeypatch)
+@pytest.mark.parametrize('stage', ['http_boundary', 'intake', 'batch_projection', 'coordinator', 'SECRET-stage'])
+@pytest.mark.parametrize(
+    'count,bucket', [(0, '0'), (1, '1'), (5, '2_5'), (10, '6_10'), (20, '11_20'), (999999, 'gt_20')]
+)
+def test_refusal_diagnostics_are_closed_and_content_free(monkeypatch, caplog, stage, count, bucket):
+    metrics = MagicMock()
+    monkeypatch.setattr(recording_lineage, 'OMI_SYNC_LINEAGE_RESOLVE_TOTAL', metrics)
+    with caplog.at_level(logging.INFO, logger=recording_lineage.__name__):
+        emit_s1_refusal('count_mismatch', stage=stage, claim_count=count, file_count=0)
+    safe_stage = 'intake' if stage == 'SECRET-stage' else stage
+    metrics.labels.assert_called_once_with(
+        outcome='s1_refused', stage=safe_stage, claim_count_bucket=bucket, file_count_bucket='0'
+    )
+    line = caplog.records[-1].getMessage()
+    assert f'stage={safe_stage} claim_count_bucket={bucket} file_count_bucket=0 job_ref=none' in line
+    assert 'SECRET' not in line and 'capture_root' not in line and 'filename=' not in line
 
-    state = _wire(pipeline, monkeypatch, tmp_path, lineage_rows=[generation(1)])
-    refusals = []
-    lineage_module = getattr(pipeline, 'sync_recording_lineage', recording_lineage)
-    monkeypatch.setattr(lineage_module, 'emit_s1_refusal', lambda reason: refusals.append(reason))
 
-    async def coverage(uid, source, should_lock, client_device_id, session, claims, wav_paths, decoded_frames, **kw):
-        return (list(wav_paths), {}, False)
-
-    pipeline.apply_sync_wal_audio_coverage = coverage
-    spies = _s1_spies(pipeline, monkeypatch)
-    await _run_batch(module, stubs, tmp_path)
-    assert refusals == ['count_mismatch']
-    assert spies.plan_calls == []
-    assert spies.resolver_calls == [_WHOLE_BATCH_ARGS]
-    assert state.outcomes[-1].value == 'success'
+def test_http_boundary_rejection_is_identifiable_without_header_content(monkeypatch, caplog):
+    metrics = MagicMock()
+    monkeypatch.setattr(recording_lineage, 'OMI_SYNC_LINEAGE_RESOLVE_TOTAL', metrics)
+    with caplog.at_level(logging.INFO, logger=recording_lineage.__name__):
+        assert recording_lineage.parse_s1_upload_claims('SECRET-invalid-header', ['SECRET-name.bin']) == {}
+    metrics.labels.assert_called_once_with(
+        outcome='s1_refused', stage='http_boundary', claim_count_bucket='none', file_count_bucket='none'
+    )
+    assert 'reason=parse_failed stage=http_boundary' in caplog.text
+    assert 'SECRET' not in caplog.text

@@ -54,7 +54,7 @@ class MemoryItem extends StatelessWidget {
           showMemoryQuickEditSheet(context, memory, provider, readOnly: true);
           return;
         }
-        routeToPage(context, const UsagePage());
+        routeToPage(context, const UsagePage(showUpgradeDialog: true, paywallSource: 'locked_memory'));
         return;
       }
       if (editable) {
@@ -76,7 +76,7 @@ class MemoryItem extends StatelessWidget {
                 children: [
                   if (memory.isKnowledgeLedger) ...[
                     Padding(
-                      padding: const EdgeInsets.only(top: 2, right: 8),
+                      padding: const EdgeInsetsDirectional.only(top: 2, end: 8),
                       child: Icon(
                         _ledgerIcon(memory),
                         size: 15,
@@ -117,6 +117,22 @@ class MemoryItem extends StatelessWidget {
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                  ),
+                ),
+              if (memory.ownerOnly)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(
+                    children: [
+                      Icon(Icons.lock_outline, size: 12, color: OmiColors.textTertiary),
+                      const SizedBox(width: OmiSpacing.xxs),
+                      Flexible(
+                        child: Text(
+                          context.l10n.memoryOnlyYouCanSee,
+                          style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               if (provenanceLabel != null)
@@ -175,8 +191,7 @@ class MemoryItem extends StatelessWidget {
         ),
         child: memory.isLocked
             ? OmiLockedPreview(
-                status: context.l10n.statusPending,
-                label: context.watch<UsageProvider>().showSubscriptionUI ? context.l10n.viewUsage : context.l10n.saved,
+                label: context.watch<UsageProvider>().showSubscriptionUI ? context.l10n.upgrade : context.l10n.saved,
                 onPressed: openMemory,
                 child: rowContent,
               )
@@ -196,8 +211,8 @@ class MemoryItem extends StatelessWidget {
       background: Container(
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(color: OmiColors.danger, borderRadius: OmiRadius.xlAll),
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20),
+        alignment: AlignmentDirectional.centerEnd,
+        padding: const EdgeInsetsDirectional.only(end: 20),
         child: const Icon(Icons.delete_outline, color: Colors.white),
       ),
       child: memoryWidget,

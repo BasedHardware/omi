@@ -11,6 +11,7 @@ from database import voice_preferences
 from models.tts import DEFAULT_VOICE_ID, TtsSynthesizeRequest
 from routers import desktop_tts_updates as desktop_router
 from routers import tts as tts_router
+from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from utils import tts as tts_utils
 
 EXPECTED_VOICES = (
@@ -69,6 +70,9 @@ def test_gemini_voice_map_accepts_every_catalog_voice(client, voice):
 )
 def test_normalize_rejects_empty_unknown_and_legacy_ids(value):
     assert normalize_assistant_voice(value) == 'Charon'
+
+
+pytestmark = pytest.mark.usefixtures('direct_account_writes')
 
 
 class _FakeSnapshot:
@@ -334,8 +338,6 @@ async def test_desktop_omitted_voice_resolves_stored_preference(monkeypatch):
     async def run_blocking(_executor, function, *_args, **_kwargs):
         if function is desktop_router.get_assistant_voice:
             return 'Kore'
-        if function is desktop_router.is_desktop_trial_paywalled:
-            return False
         return 0, None
 
     monkeypatch.setattr(desktop_router, 'run_blocking', run_blocking)
@@ -359,8 +361,6 @@ def _desktop_legacy_mocks(monkeypatch, payloads):
         return _FakeUpstream()
 
     async def run_blocking(_executor, function, *_args, **_kwargs):
-        if function is desktop_router.is_desktop_trial_paywalled:
-            return False
         return 0, None
 
     monkeypatch.setattr(desktop_router, 'run_blocking', run_blocking)

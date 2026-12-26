@@ -5,9 +5,7 @@ closed event vocabulary, fail-open recording, never uid / conversation / device
 IDs as labels. Label names follow the repo convention (``client_kind``,
 ``app_build``) rather than free-text surface/version strings.
 
-Counters are per-pod. Alert queries must ``sum()`` across
-``job=backend-listen-metrics``. Zero-initialize ``event × client_kind`` only;
-``app_build`` is recorded when seen and is not pre-expanded. Per-user-daily
+Product events create label children on first use. Per-user-daily
 threshold crossings zero-initialize ``event × threshold``.
 """
 
@@ -38,6 +36,7 @@ EVENTS = frozenset(
         'action_item_created',
         'action_item_mutated',
         'conversation_sync_mutation',
+        'space_sync_mutation',
         'app_enabled',
         'conversation_deleted',
     }
@@ -56,6 +55,7 @@ OUTCOMES = frozenset(
         'degraded',
         'cancelled',
         'unknown',
+        'abstained',
     }
 )
 SOURCES = frozenset({'none', 'client', 'import', 'extract', 'integration', 'live', 'sync', 'desktop'})
@@ -102,14 +102,15 @@ def sanitize_label(value: object) -> str:
     return value if _SAFE_LABEL.fullmatch(value) else 'unknown'
 
 
-def sanitize_app_build(*raw_values: object) -> str:
+def sanitize_app_build(*raw_values: object, build_allowlist: frozenset[str] | None = None) -> str:
     """Normalize client version headers to a bounded ``app_build`` label.
 
     Prefers ``parse_client_build`` (numeric Flutter ``version+build`` suffix or a
     dedicated build header). Dotted release versions that are not integers
     (desktop ``0.12.365``) stay as the sanitized version string. Anything else,
     including raw User-Agent text, collapses to ``unknown``. A process-lifetime
-    cap bounds cardinality; overflow shares ``unknown``.
+    cap bounds cardinality; overflow shares ``unknown``. A fixed allowlist instead
+    bands numeric builds before they reach the process-lifetime cache.
     """
     parsed_build: int | None = None
     version_fallback: str | None = None
@@ -123,6 +124,11 @@ def sanitize_app_build(*raw_values: object) -> str:
         label = sanitize_label(raw)
         if _VERSION.fullmatch(label) and version_fallback is None:
             version_fallback = label
+    if build_allowlist is not None:
+        if parsed_build is None:
+            return 'unknown'
+        candidate = str(parsed_build)
+        return candidate if candidate in build_allowlist else 'older'
     if parsed_build is not None:
         candidate = str(parsed_build)
     elif version_fallback is not None:
@@ -138,16 +144,66 @@ def sanitize_app_build(*raw_values: object) -> str:
     return candidate
 
 
-def extract_app_build(request: object | None) -> str:
+def extract_app_build(request: object | None, *, build_allowlist: frozenset[str] | None = None) -> str:
     """Flutter shared.dart, macOS OmiHTTPTransport, Windows apiClient use X-App-Version.
 
     X-App-Build is preferred when present. User-Agent is never a version source.
+    A fixed allowlist returns an exact numeric build, ``older``, or ``unknown``.
     """
     try:
         headers = _headers_mapping(request)
-        return sanitize_app_build(headers.get('x-app-build'), headers.get('x-app-version'))
+        return sanitize_app_build(
+            headers.get('x-app-build'), headers.get('x-app-version'), build_allowlist=build_allowlist
+        )
     except Exception:
         return 'unknown'
+
+
+_release_builds: set[str] = set()
+_release_builds_lock = threading.Lock()
+
+
+def release_build_band(
+    request: object | None,
+    platform: str,
+    *,
+    floors: Mapping[str, int],
+    max_exact: int,
+    seen: set[str] | None = None,
+) -> str:
+    """Exact recent release build, ``older``, ``other`` or ``unknown`` (SCA-4753).
+
+    A build at or above its platform's floor keeps its exact number until the
+    process has seen ``max_exact`` distinct exact builds; later ones share
+    ``other``. Builds below the floor are ``older``. A floor only lets more
+    builds through as releases ship, so a stale floor degrades to ``other``
+    rather than to an allowlist that matches nothing. A caller that few builds
+    reach brings its own ``seen``, so the others do not take its places.
+    """
+    try:
+        headers = _headers_mapping(request)
+        build = None
+        for raw in (headers.get('x-app-build'), headers.get('x-app-version')):
+            if isinstance(raw, str) and raw and len(raw) <= MAX_LABEL_LENGTH:
+                build = parse_client_build(raw)
+                if build is not None:
+                    break
+    except Exception:
+        return 'unknown'
+    floor = floors.get(platform)
+    if build is None or floor is None:
+        return 'unknown'
+    if build < floor:
+        return 'older'
+    candidate = str(build)
+    seen = _release_builds if seen is None else seen
+    with _release_builds_lock:
+        if candidate in seen:
+            return candidate
+        if len(seen) >= max_exact:
+            return 'other'
+        seen.add(candidate)
+    return candidate
 
 
 def extract_client_kind(request: object | None) -> str:
@@ -173,21 +229,7 @@ def _closed(value: object, allowed: frozenset[str], default: str) -> str:
 
 
 def _zero_initialize_label_children() -> None:
-    """Export event×client_kind zeros so idle pods are distinguishable from missing scrapes.
-
-    ``app_build`` is not pre-expanded: every historical build would multiply the
-    series. Default extra labels are the unused sentinels.
-    """
-    for event in sorted(EVENTS):
-        for client_kind in CLIENT_KINDS:
-            OMI_PRODUCT_EVENT_TOTAL.labels(
-                event=event,
-                client_kind=client_kind,
-                app_build='unknown',
-                outcome='none',
-                source='none',
-                op='none',
-            )
+    """Keep the daily threshold baseline independent of product-event traffic."""
     for event in sorted(PER_USER_DAILY_EVENTS):
         for threshold in USER_DAILY_THRESHOLDS:
             OMI_PRODUCT_EVENT_USER_DAILY_OVER_TOTAL.labels(event=event, threshold=str(threshold))

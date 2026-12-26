@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
 import typer
 from rich.markup import escape
 
 from omi_cli.client import path_segment
-from omi_cli.datetime_options import ISO_DATETIME_FORMATS
-from omi_cli.errors import NotFoundError, UsageError
+from omi_cli.datetime_options import ISO_DATETIME_FORMATS, as_utc
+from omi_cli.errors import UsageError
 from omi_cli.output import shorten
+from omi_cli.validation import bounded_text
 
 if TYPE_CHECKING:
     from omi_cli.main import AppContext
@@ -41,14 +42,11 @@ def list_action_items(
     offset: int = typer.Option(0, "--offset", min=0),
 ) -> None:
     ctx = _ctx(typer_ctx)
-    if start_date is not None and end_date is not None:
-        s_cmp = start_date.astimezone(timezone.utc) if start_date.tzinfo is not None else start_date.replace(tzinfo=timezone.utc)
-        e_cmp = end_date.astimezone(timezone.utc) if end_date.tzinfo is not None else end_date.replace(tzinfo=timezone.utc)
-        if s_cmp > e_cmp:
-            raise UsageError(
-                message="Invalid date range",
-                detail="--start-date cannot be later than --end-date.",
-            )
+    if start_date is not None and end_date is not None and as_utc(start_date) > as_utc(end_date):
+        raise UsageError(
+            message="Invalid date range",
+            detail="--start-date cannot be later than --end-date.",
+        )
 
     params: dict[str, object] = {"limit": limit, "offset": offset}
     if completed is not None:
@@ -61,10 +59,12 @@ def list_action_items(
         params["end_date"] = end_date.isoformat()
 
     with ctx.make_client() as client:
-        items = client.get("/v1/dev/user/action-items", params=params)
+        items, unfinished = client.list_rows("/v1/dev/user/action-items", params)
 
     if ctx.renderer.json_mode:
         ctx.renderer.emit(items)
+        if unfinished:
+            raise unfinished
         return
     rows = []
     if isinstance(items, list):
@@ -82,6 +82,8 @@ def list_action_items(
     elif items is not None:
         ctx.renderer.warn("Unexpected API response envelope; expected a list.")
     ctx.renderer.emit(rows, columns=_LIST_COLUMNS, title=f"action items (limit={limit})")
+    if unfinished:
+        raise unfinished
 
 
 @app.command("get", help="Fetch a single action item by ID. (Not directly exposed by the dev API; uses list scan.)")
@@ -91,27 +93,11 @@ def get_action_item(
 ) -> None:
     ctx = _ctx(typer_ctx)
     with ctx.make_client() as client:
-        # Like memories, the dev API has no single-resource GET for action items.
-        # Search until the item is found or the API exhausts the result set.
-        # A fixed page cap would report existing older items as not found.
-        page_size = 200
-        offset = 0
-        # The API filters locked records after pagination, so a short page
-        # does not mean the result set is exhausted. Continue until empty
-        # or the documented 10k scan cap (checked before the next request).
-        max_offset = 10_000
-        while offset <= max_offset:
-            page = client.get("/v1/dev/user/action-items", params={"limit": page_size, "offset": offset})
-            if not page or not isinstance(page, list):
-                break
-            for item in page:
-                if isinstance(item, dict) and item.get("id") == action_item_id:
-                    ctx.renderer.emit(item, title="action item")
-                    return
-            offset += page_size
-    # Exit code 5 (NotFoundError) — same contract as a server-side 404,
-    # whether or not the dev API exposed a direct GET for this noun.
-    raise NotFoundError(message=f"Action item not found: {action_item_id}")
+        # Include the existing final request at offset 10,000.
+        item = client.find_by_id(
+            "/v1/dev/user/action-items", action_item_id, "Action item", page_size=200, max_pages=51
+        )
+    ctx.renderer.emit(item, title="action item")
 
 
 @app.command("create", help="Create a new action item.")
@@ -122,12 +108,8 @@ def create_action_item(
     due_at: Optional[datetime] = typer.Option(None, "--due-at", formats=ISO_DATETIME_FORMATS, help="ISO datetime."),
 ) -> None:
     ctx = _ctx(typer_ctx)
-    if not description or not description.strip():
-        raise UsageError(
-            message="Invalid description",
-            detail="Description cannot be empty or whitespace.",
-        )
-    body: dict[str, object] = {"description": description.strip(), "completed": completed}
+    description = bounded_text(description, label="description")
+    body: dict[str, object] = {"description": description, "completed": completed}
     if due_at is not None:
         body["due_at"] = due_at.isoformat()
     with ctx.make_client() as client:
@@ -155,7 +137,7 @@ def update_action_item(
         )
     body: dict[str, object] = {}
     if description is not None:
-        body["description"] = description.strip()
+        body["description"] = bounded_text(description, label="description")
     if completed is not None:
         body["completed"] = completed
     if clear_due_at:

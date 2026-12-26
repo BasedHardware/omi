@@ -4,10 +4,12 @@ import asyncio
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+import threading
 import wave
 
 import pytest
 
+from utils import funded_processing
 from utils.observability import held_content as held_metrics
 from utils.sync import cap_hold, cap_hold_lifecycle, cap_hold_redrive, live_cap_hold as live, live_cap_staging
 from utils.sync.live_cap_publication import Publication
@@ -15,17 +17,38 @@ from utils.sync import live_cap_codec
 from utils.stt import pre_recorded
 
 _EMPTY_FLEET = {
-    'pending_count': 0,
-    'pending_seconds': 0.0,
     'oldest_listed_at': None,
-    'undated_pending': 0,
+    'has_pending': False,
     'backlog_items': 0,
 }
 
 
+_REAL_PAID_OWNER = funded_processing.paid_owner
+
+
+def _scripted_choices(monkeypatch, snaps):
+    """Drive paid-first discovery from a scripted page; classification has its own tests."""
+    page = list(snaps)
+
+    async def paid_choices(limit):
+        return page[:limit]
+
+    monkeypatch.setattr(cap_hold_redrive, '_paid_choices', paid_choices)
+
+
 @pytest.fixture(autouse=True)
 def _fleet_snapshot_stays_local(monkeypatch):
+    # Reset the process-local snapshot gate so every test schedules one snapshot.
+    cap_hold_redrive._snapshot_gate.update(inflight=False, attempt_at=None)
     monkeypatch.setattr(cap_hold_redrive.store, 'fleet_snapshot', lambda firestore_client=None: dict(_EMPTY_FLEET))
+    # The paid-first probe and its cursor are Firestore I/O; every test that
+    # needs owners scripts them explicitly.
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [])
+    monkeypatch.setattr(cap_hold_redrive.store, 'choices_cursor', lambda firestore_client=None: None)
+    monkeypatch.setattr(cap_hold_redrive.store, 'page', lambda kind, after=None, limit=None, firestore_client=None: [])
+    monkeypatch.setattr(cap_hold_redrive.store, 'set_choices_cursor', lambda after, firestore_client=None: None)
+    # The paid-only filter is part of the sweep; these owners are paid. Its own test reads subscriptions.
+    monkeypatch.setattr(cap_hold_redrive.funded_processing, 'paid_owner', lambda uid: True)
 
 
 @pytest.fixture
@@ -62,6 +85,7 @@ def fragment_sink(monkeypatch, tmp_path):
             sealed.append((identity, list(staged[identity].values())))
         return True
 
+    monkeypatch.setattr(cap_hold, 'upload_held_audio', Mock(return_value={'audio_size': 36}))
     monkeypatch.setattr(live_cap_staging, 'append', Mock(side_effect=append))
     monkeypatch.setattr(live_cap_staging, 'seal', Mock(side_effect=seal))
     yield sink, staged, sealed
@@ -125,13 +149,15 @@ async def test_shutdown_flushes_partial_and_awaits_inflight_publication(fragment
 
 async def test_sweep_awaits_worker_and_does_not_create_consent(monkeypatch):
     snap = SimpleNamespace(id='current', reference=SimpleNamespace(path='users/owner/processing_backlog/current'))
-    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind: [snap] if kind == 'choices' else [])
+    _scripted_choices(monkeypatch, [snap])
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [])
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
     monkeypatch.setenv('STT_CAP_DISPATCH_COHORT', 'all')
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def run(uid, **kwargs):
-        assert uid == 'owner' and kwargs == {'max_items': 100, 'time_budget': 900}
+        assert uid == 'owner' and kwargs['max_items'] == 10 and not kwargs['continuation']
+        assert 0 < kwargs['time_budget'] <= 900
         entered.set()
         await release.wait()
 
@@ -158,13 +184,17 @@ async def test_sweep_kill_switch_does_not_read_or_dispatch(monkeypatch):
 
 def test_retry_observing_purged_receipt_counts_post_delete_publication(monkeypatch):
     manifest = live.live_cap_manifest
+    writes: list[tuple] = []
 
     class Tx:
         def create(self, *args, **kwargs):
-            raise AssertionError('tombstone published a manifest')
+            raise AssertionError('an existing receipt published a manifest')
 
-        def set(self, *args, **kwargs):
-            raise AssertionError('tombstone updated the summary')
+        def update(self, _ref, patch):
+            writes.append(('update', dict(patch)))
+
+        def set(self, _ref, payload, merge=False):
+            writes.append(('set', sorted(payload)))
 
     receipt = {'state': 'purged'}
     ref = SimpleNamespace(get=lambda transaction=None: SimpleNamespace(exists=True, to_dict=lambda: dict(receipt)))
@@ -173,7 +203,7 @@ def test_retry_observing_purged_receipt_counts_post_delete_publication(monkeypat
     monkeypatch.setattr(manifest, 'external_write_fence', lambda *args, **kwargs: nullcontext())
     monkeypatch.setattr(manifest.cap_hold, 'holds', lambda uid: SimpleNamespace(document=lambda identity: ref))
     monkeypatch.setattr(manifest.cap_hold, 'summary_ref', lambda uid: SimpleNamespace())
-    upload = Mock(side_effect=AssertionError('tombstone uploaded audio'))
+    upload = Mock(side_effect=AssertionError('an existing receipt uploaded audio'))
     monkeypatch.setattr(manifest.cap_hold, 'upload_held_audio', upload)
 
     source = Publication('synthetic')
@@ -181,16 +211,26 @@ def test_retry_observing_purged_receipt_counts_post_delete_publication(monkeypat
     before = held_metrics.ERASURE.labels(outcome='post_delete_publication')._value.get()
     manifest.publish('synthetic', 'unused', source, {'timestamp': 1000}, 60)
     assert held_metrics.ERASURE.labels(outcome='post_delete_publication')._value.get() == before + 1
+    assert writes == []  # The tombstone wins: no manifest and no summary movement.
     upload.assert_not_called()
 
+    # A held receipt without the marker was already counted by the writer that
+    # created it: receipt and summary increment commit in one transaction, so
+    # only the marker is stamped and the summary never moves again.
     receipt['state'] = 'held'
     manifest.publish('synthetic', 'unused', source, {'timestamp': 1000}, 60)
     assert held_metrics.ERASURE.labels(outcome='post_delete_publication')._value.get() == before + 1
+    assert writes == [('update', {'usage_applied': True})]
+    upload.assert_not_called()
+
+    receipt['usage_applied'] = True
+    manifest.publish('synthetic', 'unused', source, {'timestamp': 1000}, 60)
+    assert writes == [('update', {'usage_applied': True})]
     upload.assert_not_called()
 
 
 async def test_sweep_publishes_one_fleet_snapshot_and_clears_an_empty_backlog(monkeypatch):
-    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind: [])
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [])
     calls = []
 
     def snapshot(firestore_client=None):
@@ -199,14 +239,45 @@ async def test_sweep_publishes_one_fleet_snapshot_and_clears_an_empty_backlog(mo
 
     monkeypatch.setattr(cap_hold_redrive.store, 'fleet_snapshot', snapshot)
     held_metrics.OLDEST_AGE.set(9)
-    held_metrics.UNDATED_PENDING.set(9)
     held_metrics.BACKLOG.set(9)
     await cap_hold_redrive.sweep()
     assert calls == [None]
     assert held_metrics.OLDEST_AGE._value.get() == 0
-    assert held_metrics.PENDING_COUNT._value.get() == 0
-    assert held_metrics.UNDATED_PENDING._value.get() == 0
     assert held_metrics.BACKLOG._value.get() == 0
+
+
+async def test_sweep_finishes_batch_hand_offs_on_their_own_page(monkeypatch):
+    handed_off = SimpleNamespace(reference=SimpleNamespace(path='users/synthetic/stt_cap_holds/hold-1'))
+    pages = []
+
+    def discover(kind, **kwargs):
+        pages.append((kind, kwargs.get('limit')))
+        return [handed_off] if kind == 'handoff' else []
+
+    finished = []
+
+    async def finish_handoff(uid, snapshot):
+        finished.append((uid, snapshot))
+        return True
+
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', discover)
+    monkeypatch.setattr(cap_hold_redrive, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(cap_hold_redrive.cap_hold_recovery, 'finish_handoff', finish_handoff)
+    counts = await cap_hold_redrive.sweep()
+    assert ('handoff', cap_hold_redrive.store.HANDOFF_PAGE) in pages
+    assert finished == [('synthetic', handed_off)]
+    assert counts['handoffs_erased'] == 1
+
+
+async def test_sweep_never_finishes_a_hand_off_for_a_deleting_account(monkeypatch):
+    handed_off = SimpleNamespace(reference=SimpleNamespace(path='users/synthetic/stt_cap_holds/hold-1'))
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [handed_off] if kind == 'handoff' else [])
+    monkeypatch.setattr(cap_hold_redrive, 'account_deletion_blocks_user_work', lambda uid: True)
+    monkeypatch.setattr(
+        cap_hold_redrive.cap_hold_recovery, 'finish_handoff', AsyncMock(side_effect=AssertionError('finished'))
+    )
+    counts = await cap_hold_redrive.sweep()
+    assert 'handoffs_erased' not in counts
 
 
 @pytest.mark.parametrize('provider', ['modulate', 'parakeet'])
@@ -412,16 +483,16 @@ async def test_shutdown_parked_executor_keeps_scratch_until_upload_completion(
     sink, _, _ = fragment_sink
     entered, release = threading.Event(), threading.Event()
     paths = []
-    original = live_cap_staging.append.side_effect
+    original = cap_hold.upload_held_audio
 
-    def parked(uid, path, *args):
+    def parked(uid, path, *args, **kwargs):
         paths.append(Path(path))
         entered.set()
         assert release.wait(5)
         assert Path(path).exists(), 'scratch was deleted while executor still owned it'
-        return original(uid, path, *args)
+        return original(uid, path, *args, **kwargs)
 
-    live_cap_staging.append.side_effect = parked
+    monkeypatch.setattr(cap_hold, 'upload_held_audio', parked)
     sink.append(b'\1\0' * 100, 100, 1000, 'conversation')
     shutdown = asyncio.create_task(cap_hold_lifecycle.flush_active(timeout=0.05))
     try:
@@ -451,7 +522,7 @@ async def test_shutdown_parked_executor_keeps_scratch_until_upload_completion(
     await sink.close()
     assert sink.seconds == 1
     assert live.live_cap_capacity.release.call_args.args[0].used == 1
-    assert len(paths) == (2 if cancel_publication else 1)
+    assert len(paths) == 1  # Cancellation adopts the completed upload; no fresh identity/put.
 
 
 async def test_shutdown_cancellation_resistant_close_cannot_extend_deadline(monkeypatch):
@@ -472,26 +543,77 @@ async def test_shutdown_cancellation_resistant_close_cannot_extend_deadline(monk
     await asyncio.gather(*cap_hold_lifecycle.CLOSING)
 
 
-async def test_sweep_progresses_five_owners_concurrently(monkeypatch):
-    snaps = [SimpleNamespace(reference=SimpleNamespace(path=f'users/{i}/processing_backlog/current')) for i in range(5)]
-    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind: snaps if kind == 'choices' else [])
+async def test_sweep_progresses_eight_owners_concurrently(monkeypatch):
+    snaps = [SimpleNamespace(reference=SimpleNamespace(path=f'users/{i}/processing_backlog/current')) for i in range(8)]
+    _scripted_choices(monkeypatch, snaps)
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [])
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
     monkeypatch.setenv('STT_CAP_DISPATCH_COHORT', 'all')
     entered = set()
     all_entered = asyncio.Event()
     completed = []
 
-    async def run(uid, *, max_items, time_budget):
-        assert (max_items, time_budget) == (100, 900)
+    async def run(uid, *, continuation, max_items, time_budget, observe=None):
+        assert max_items == 10 and not continuation and 0 < time_budget <= 900
         entered.add(uid)
-        if len(entered) == 5:
+        if len(entered) == 8:
             all_entered.set()
         await asyncio.wait_for(all_entered.wait(), timeout=1)
         completed.append(uid)
 
     monkeypatch.setattr(cap_hold_redrive.processing_backlog_worker, 'run', run)
+    assert (await cap_hold_redrive.sweep())['visited'] == 8
+    assert len(completed) == 8
+
+
+async def test_sweep_rotates_owners_before_fast_owner_gets_another_turn(monkeypatch):
+    snaps = [SimpleNamespace(reference=SimpleNamespace(path=f'users/{i}/processing_backlog/current')) for i in range(5)]
+    _scripted_choices(monkeypatch, snaps)
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [])
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setenv('STT_CAP_DISPATCH_COHORT', 'all')
+    turns, seen = [], {str(i): 0 for i in range(5)}
+
+    async def run(uid, *, continuation, max_items, time_budget, observe=None):
+        assert max_items == 10
+        assert continuation == (seen[uid] > 0)
+        assert max(seen.values()) - min(seen.values()) <= 1
+        turns.append(uid)
+        seen[uid] += 1
+        await asyncio.sleep(0)
+        return seen[uid] < 3
+
+    monkeypatch.setattr(cap_hold_redrive.processing_backlog_worker, 'run', run)
     assert (await cap_hold_redrive.sweep())['visited'] == 5
-    assert len(completed) == 5
+    assert len(turns) == 15
+    assert all(set(turns[offset : offset + 5]) == set(seen) for offset in range(0, 15, 5))
+
+
+async def test_paced_owner_does_not_stop_other_owners_or_custody_maintenance(monkeypatch):
+    snaps = [
+        SimpleNamespace(id=str(i), reference=SimpleNamespace(path=f'users/{i}/processing_backlog/current'))
+        for i in range(2)
+    ]
+    staging = SimpleNamespace(id='source', reference=SimpleNamespace(path='users/0/stt_cap_holds/source'))
+    _scripted_choices(monkeypatch, snaps)
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [staging])
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setenv('STT_CAP_DISPATCH_COHORT', 'all')
+    calls = []
+
+    async def run(uid, **kwargs):
+        calls.append(uid)
+        return uid == '1' and calls.count(uid) < 3
+
+    seal = Mock(return_value=True)
+    cleanup = Mock()
+    monkeypatch.setattr(cap_hold_redrive.live_cap_staging, 'seal', seal)
+    monkeypatch.setattr(cap_hold_redrive.live_cap_staging, 'cleanup', cleanup)
+    monkeypatch.setattr(cap_hold_redrive.processing_backlog_worker, 'run', run)
+    assert await cap_hold_redrive.sweep() == {'sealed': 1, 'visited': 2}
+    assert calls.count('0') == 1 and calls.count('1') == 3
+    seal.assert_called_once()
+    cleanup.assert_called_once()
 
 
 @pytest.mark.parametrize('size', [900 * 1024, 100 * 1024])
@@ -539,10 +661,324 @@ async def test_sweep_excludes_unenrolled_owner_but_preserves_custody_maintenance
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
     monkeypatch.setenv('STT_CAP_DISPATCH_COHORT', 'uid:chosen')
     monkeypatch.setenv('STT_CAP_DISPATCH_LANES', 'live')
-    discover = Mock(side_effect=lambda kind: [snap] if kind == 'choices' else [])
+    _scripted_choices(monkeypatch, [snap])
+    discover = Mock(side_effect=lambda kind, **_: [])
     monkeypatch.setattr(cap_hold_redrive.store, 'discover', discover)
     worker = AsyncMock(side_effect=AssertionError('unenrolled owner dispatched'))
     monkeypatch.setattr(cap_hold_redrive.processing_backlog_worker, 'run', worker)
     assert await cap_hold_redrive.sweep() == {'sealed': 0, 'visited': 0}
-    assert [call.args[0] for call in discover.call_args_list] == ['staging', 'cleanup', 'choices']
+    assert [call.args[0] for call in discover.call_args_list] == ['staging', 'cleanup', 'handoff']
     worker.assert_not_called()
+
+
+async def test_fleet_snapshot_runs_beside_the_sweep_not_ahead_of_its_work(monkeypatch):
+    seen, release = [], threading.Event()
+
+    def discover(kind, limit=None):
+        seen.append(kind)
+        return []
+
+    def snapshot(firestore_client=None):
+        seen.append('snapshot-start')
+        release.wait(timeout=5)
+        return {
+            'oldest_listed_at': None,
+            'has_pending': False,
+            'backlog_items': 0,
+        }
+
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', discover)
+    monkeypatch.setattr(cap_hold_redrive.store, 'fleet_snapshot', snapshot)
+    sweep = asyncio.create_task(cap_hold_redrive.sweep())
+    # Discovery proceeds while the aggregation still runs: the gauge is no
+    # longer awaited work sitting ahead of the drain.
+    try:
+        for _ in range(400):
+            if 'staging' in seen and 'snapshot-start' in seen:
+                break
+            await asyncio.sleep(0.005)
+        assert 'staging' in seen and 'snapshot-start' in seen
+        assert not sweep.done()
+    finally:
+        release.set()
+        result = await sweep
+    assert result == {'sealed': 0, 'visited': 0}
+    assert held_metrics.FLEET_SNAPSHOT_TIMESTAMP._value.get() > 0
+
+
+async def test_fleet_snapshot_waits_at_most_its_budget_then_trails(monkeypatch, caplog):
+    release = threading.Event()
+
+    def snapshot(firestore_client=None):
+        release.wait(timeout=5)
+        return dict(_EMPTY_FLEET)
+
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [])
+    monkeypatch.setattr(cap_hold_redrive.store, 'fleet_snapshot', snapshot)
+    monkeypatch.setenv('CAP_HOLD_FLEET_SNAPSHOT_WAIT_SECONDS', '0.05')
+    assert await cap_hold_redrive.sweep() == {'sealed': 0, 'visited': 0}
+    assert 'outcome=fleet_snapshot_slow' in caplog.text
+    release.set()  # the trailing aggregation publishes late, not never
+
+
+async def test_fleet_snapshot_interval_gates_repeat_aggregations(monkeypatch):
+    calls = []
+
+    def snapshot(firestore_client=None):
+        calls.append(firestore_client)
+        return dict(_EMPTY_FLEET)
+
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [])
+    monkeypatch.setattr(cap_hold_redrive.store, 'fleet_snapshot', snapshot)
+    await cap_hold_redrive.sweep()
+    await cap_hold_redrive.sweep()
+    assert len(calls) == 1  # the default interval holds across back-to-back sweeps
+    monkeypatch.setenv('CAP_HOLD_FLEET_SNAPSHOT_MIN_INTERVAL_SECONDS', '0')
+    await cap_hold_redrive.sweep()
+    assert len(calls) == 2
+
+
+async def test_fleet_snapshot_failure_defers_the_gauge_and_clears_the_gate(monkeypatch, caplog):
+    def snapshot(firestore_client=None):
+        raise RuntimeError('aggregation unavailable')
+
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [])
+    monkeypatch.setattr(cap_hold_redrive.store, 'fleet_snapshot', snapshot)
+    assert await cap_hold_redrive.sweep() == {'sealed': 0, 'visited': 0}
+    assert 'outcome=fleet_snapshot_deferred exception_type=RuntimeError' in caplog.text
+    assert not cap_hold_redrive._snapshot_gate['inflight']
+    monkeypatch.setenv('CAP_HOLD_FLEET_SNAPSHOT_MIN_INTERVAL_SECONDS', '0')
+    await cap_hold_redrive.sweep()
+    assert caplog.text.count('outcome=fleet_snapshot_deferred') == 2
+
+
+async def test_fleet_snapshot_kill_switch_skips_aggregation(monkeypatch):
+    monkeypatch.setenv('CAP_HOLD_FLEET_SNAPSHOT_ENABLED', 'false')
+    snapshot = Mock(side_effect=AssertionError('gauge ran while disabled'))
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [])
+    monkeypatch.setattr(cap_hold_redrive.store, 'fleet_snapshot', snapshot)
+    assert await cap_hold_redrive.sweep() == {'sealed': 0, 'visited': 0}
+    snapshot.assert_not_called()
+
+
+async def test_parallel_drain_bounds_reach_discovery_and_the_worker(monkeypatch):
+    snaps = [
+        SimpleNamespace(reference=SimpleNamespace(path=f'users/{index}/processing_backlog/current'))
+        for index in range(8)
+    ]
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setenv('STT_CAP_DISPATCH_COHORT', 'all')
+    monkeypatch.setenv('STT_CAP_DISPATCH_LANES', 'live,sync,batch')
+    kept = []
+
+    async def paid_choices(limit):
+        kept.append(limit)
+        return snaps[:limit]
+
+    items = []
+
+    async def run(uid, *, continuation, max_items, time_budget, observe=None):
+        items.append(max_items)
+        return False
+
+    monkeypatch.setattr(cap_hold_redrive, '_paid_choices', paid_choices)
+    monkeypatch.setattr(cap_hold_redrive.processing_backlog_worker, 'run', run)
+    assert (await cap_hold_redrive.sweep())['visited'] == 8
+    # Defaults: eight concurrent owners (legacy was five), ten items per turn.
+    assert kept == [8] and items == [10] * 8
+
+    kept.clear()
+    items.clear()
+    monkeypatch.setenv('CAP_HOLD_REDRIVE_CHOICES_PAGE', '7')
+    monkeypatch.setenv('CAP_HOLD_REDRIVE_ITEMS_PER_OWNER', '3')
+    await cap_hold_redrive.sweep()
+    assert kept == [7] and items == [3] * 7
+
+    kept.clear()
+    items.clear()
+    monkeypatch.setenv('CAP_HOLD_REDRIVE_CHOICES_PAGE', '9999')  # clamped to the ceiling
+    await cap_hold_redrive.sweep()
+    assert kept == [cap_hold_redrive.CHOICES_PAGE_CEILING] and cap_hold_redrive.CHOICES_PAGE_CEILING == 16
+    assert items == [3] * 8
+
+
+async def test_paid_first_discovery_classifies_every_owner_and_keeps_paid_ones(monkeypatch):
+    from config.plan_catalog import PAID_PLAN_TYPES, PlanType
+    from database import users as users_db
+
+    order = ('free', 'paid', 'unreadable', 'lapsed', 'deleting')
+    snaps = {
+        uid: SimpleNamespace(reference=SimpleNamespace(path=f'users/{uid}/processing_backlog/current')) for uid in order
+    }
+    calls = []
+
+    def subscription(uid, *, provision):
+        calls.append((uid, provision))
+        if uid == 'unreadable':
+            raise RuntimeError('synthetic outage')
+        # A lapsed paid period reads back as Basic from get_user_valid_subscription.
+        return SimpleNamespace(plan=next(iter(PAID_PLAN_TYPES)) if uid == 'paid' else PlanType.basic)
+
+    async def run_blocking(_executor, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    # Restore the real predicate over the autouse stub; it reads the synthetic subscriptions.
+    monkeypatch.setattr(funded_processing, 'paid_owner', _REAL_PAID_OWNER)
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setenv('STT_CAP_DISPATCH_LANES', 'live,sync,batch')
+    monkeypatch.setenv('STT_CAP_DISPATCH_COHORT', 'all')
+    monkeypatch.setattr(users_db, 'get_user_valid_subscription', subscription)
+    monkeypatch.setattr(cap_hold_redrive, 'account_deletion_blocks_user_work', lambda uid: uid == 'deleting')
+    monkeypatch.setattr(cap_hold_redrive, 'run_blocking', run_blocking)
+    assert funded_processing.paid_owner('paid')
+    calls.clear()
+    results = [await cap_hold_redrive._classify(snaps[uid]) for uid in order]
+    # A Free owner, an unreadable entitlement and a lapsed paid period fail closed
+    # to not_paid; only an active paid owner takes a work slot.
+    assert results == ['not_paid', 'eligible', 'not_paid', 'not_paid', 'out_of_scope']
+    assert calls == [('free', False), ('paid', False), ('unreadable', False), ('lapsed', False)]
+    broken = SimpleNamespace(reference=SimpleNamespace(path='users/only/three/parts'))
+    assert await cap_hold_redrive._classify(broken) == 'invalid'
+
+
+async def test_parallel_drain_kill_switch_restores_the_legacy_shape(monkeypatch):
+    snap = SimpleNamespace(reference=SimpleNamespace(path='users/owner/processing_backlog/current'))
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setenv('STT_CAP_DISPATCH_COHORT', 'all')
+    monkeypatch.setenv('STT_CAP_DISPATCH_LANES', 'live,sync,batch')
+    monkeypatch.setenv('CAP_HOLD_REDRIVE_PARALLEL_DRAIN_ENABLED', 'false')
+    monkeypatch.setenv('CAP_HOLD_REDRIVE_CHOICES_PAGE', '40')
+    monkeypatch.setenv('CAP_HOLD_REDRIVE_ITEMS_PER_OWNER', '9')
+    kept = []
+
+    async def paid_choices(limit):
+        kept.append(limit)
+        return [snap][:limit]
+
+    items = []
+
+    async def run(uid, *, continuation, max_items, time_budget, observe=None):
+        items.append(max_items)
+        return False
+
+    monkeypatch.setattr(cap_hold_redrive, '_paid_choices', paid_choices)
+    monkeypatch.setattr(cap_hold_redrive.processing_backlog_worker, 'run', run)
+    assert (await cap_hold_redrive.sweep())['visited'] == 1
+    assert kept == [cap_hold_redrive.LEGACY_CHOICES_PAGE]
+    assert items == [1]
+
+
+def _choice(uid: str):
+    return SimpleNamespace(reference=SimpleNamespace(path=f'users/{uid}/processing_backlog/current'))
+
+
+def _owner_metric(result: str) -> float:
+    return held_metrics.OWNERS.labels(result=result)._value.get()
+
+
+async def test_paid_first_probe_resumes_after_the_last_kept_owner(monkeypatch):
+    """Discovery keeps the first paid owners and resumes after the last one it kept."""
+    page = [_choice(f'u{index}') for index in range(cap_hold_redrive.CHOICES_EXAMINE_CEILING)]
+    written = []
+    monkeypatch.setattr(
+        cap_hold_redrive.store, 'choices_cursor', lambda firestore_client=None: 'users/tail/processing_backlog/current'
+    )
+
+    def read_page(kind, after=None, limit=None, firestore_client=None):
+        assert kind == 'choices' and after == 'users/tail/processing_backlog/current'
+        assert limit == cap_hold_redrive.CHOICES_EXAMINE_CEILING
+        return list(page)
+
+    monkeypatch.setattr(cap_hold_redrive.store, 'page', read_page)
+    monkeypatch.setattr(
+        cap_hold_redrive.store, 'set_choices_cursor', lambda after, firestore_client=None: written.append(after)
+    )
+
+    async def classify(snap):
+        uid = snap.reference.path.split('/')[1]
+        return 'eligible' if uid in {'u1', 'u2', 'u5', 'u7'} else 'not_paid'
+
+    monkeypatch.setattr(cap_hold_redrive, '_classify', classify)
+    before = {result: _owner_metric(result) for result in ('eligible', 'not_paid')}
+    kept = await cap_hold_redrive._paid_choices(2)
+    assert kept == [page[1], page[2]]
+    # Paid owners remain past the kept prefix, so the next probe starts right after the last kept one.
+    assert written == [page[2].reference.path]
+    assert _owner_metric('eligible') - before['eligible'] == 4
+    assert _owner_metric('not_paid') - before['not_paid'] == cap_hold_redrive.CHOICES_EXAMINE_CEILING - 4
+
+
+async def test_paid_first_probe_advances_past_the_page_when_every_paid_owner_fit(monkeypatch):
+    page = [_choice(f'u{index}') for index in range(cap_hold_redrive.CHOICES_EXAMINE_CEILING)]
+    written = []
+    monkeypatch.setattr(cap_hold_redrive.store, 'choices_cursor', lambda firestore_client=None: None)
+    monkeypatch.setattr(
+        cap_hold_redrive.store, 'page', lambda kind, after=None, limit=None, firestore_client=None: page
+    )
+    monkeypatch.setattr(
+        cap_hold_redrive.store, 'set_choices_cursor', lambda after, firestore_client=None: written.append(after)
+    )
+
+    async def classify(snap):
+        return 'eligible' if snap.reference.path.split('/')[1] in {'u3', 'u9'} else 'not_paid'
+
+    monkeypatch.setattr(cap_hold_redrive, '_classify', classify)
+    assert await cap_hold_redrive._paid_choices(8) == [page[3], page[9]]
+    assert written == [page[-1].reference.path]
+
+
+async def test_every_paid_owner_on_a_crowded_page_gets_a_turn(monkeypatch):
+    """A stable, path-ordered population with more paid owners than slots: no owner waits a full rotation."""
+    rows = [_choice(f'u{index:03d}') for index in range(150)]
+    paid = {snap.reference.path for index, snap in enumerate(rows) if index % 3 != 2}  # 100 paid of 150
+    cursor = {'after': None}
+
+    def read_page(kind, after=None, limit=None, firestore_client=None):
+        paths = [snap.reference.path for snap in rows]
+        start = paths.index(after) + 1 if after else 0
+        return rows[start : start + limit]
+
+    def set_cursor(after, firestore_client=None):
+        cursor['after'] = after
+
+    monkeypatch.setattr(cap_hold_redrive.store, 'choices_cursor', lambda firestore_client=None: cursor['after'])
+    monkeypatch.setattr(cap_hold_redrive.store, 'page', read_page)
+    monkeypatch.setattr(cap_hold_redrive.store, 'set_choices_cursor', set_cursor)
+
+    async def classify(snap):
+        return 'eligible' if snap.reference.path in paid else 'not_paid'
+
+    monkeypatch.setattr(cap_hold_redrive, '_classify', classify)
+    visited = []
+    for _ in range(len(paid) // 8 + 1):
+        visited.extend(snap.reference.path for snap in await cap_hold_redrive._paid_choices(8))
+    assert visited == sorted(paid)  # in order, nobody twice before everyone once
+    assert cursor['after'] is None  # the rotation wrapped
+
+
+async def test_paid_first_probe_wraps_around_a_short_or_all_ineligible_page(monkeypatch):
+    written = []
+    pages = [[_choice('free1'), _choice('free2')], [_choice('paid')]]
+    reads = []
+
+    def read_page(kind, after=None, limit=None, firestore_client=None):
+        reads.append(after)
+        return pages[len(reads) - 1]
+
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', lambda kind, **_: [])
+    monkeypatch.setattr(cap_hold_redrive.store, 'choices_cursor', lambda firestore_client=None: None)
+    monkeypatch.setattr(cap_hold_redrive.store, 'page', read_page)
+    monkeypatch.setattr(
+        cap_hold_redrive.store, 'set_choices_cursor', lambda after, firestore_client=None: written.append(after)
+    )
+
+    async def classify(snap):
+        return 'eligible' if snap.reference.path.split('/')[1] == 'paid' else 'not_paid'
+
+    monkeypatch.setattr(cap_hold_redrive, '_classify', classify)
+    # A short page that holds no paid owner still advances the rotation to its end.
+    assert await cap_hold_redrive._paid_choices(8) == []
+    assert written == [None]
+    assert reads == [None]
+    # One probe per sweep: the next sweep reads from the restarted cursor.
+    assert await cap_hold_redrive._paid_choices(8) == [pages[1][0]]

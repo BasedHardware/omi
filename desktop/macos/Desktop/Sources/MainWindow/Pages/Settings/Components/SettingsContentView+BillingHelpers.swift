@@ -4,12 +4,27 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-/// Single edit point for the Operator price quoted in the deprecation-banner
+/// Omi Pro (`unlimited_v2`) is the only plan sold. Retired plans render only as
+/// the subscriber's own current plan.
+let omiProPlanId = "unlimited_v2"
+
+/// Single edit point for the Omi Pro price quoted in the deprecation-banner
 /// fallback (used only when the backend omits `deprecationMessage`).
-let operatorDeprecationFallbackPrice = "$49/mo"
+let omiProDeprecationFallbackPrice = "$29.99/mo"
 
 enum SubscriptionPlanPresentation {
   static let resubscribeFirst = "Resubscribe first to change plans."
+
+  /// The two routes use 409 for different refusals: upgrade means a pending
+  /// cancellation, checkout means the account already has a subscription.
+  static func upgradeErrorMessage(_ error: APIError) -> String {
+    if case .httpError(let statusCode, _) = error, statusCode == 409 { return resubscribeFirst }
+    return error.detail ?? "Failed to schedule plan change."
+  }
+
+  static func checkoutErrorMessage(_ error: APIError) -> String {
+    error.detail ?? "Failed to open checkout."
+  }
 
   enum Purchase {
     case resubscribe
@@ -31,6 +46,11 @@ enum SubscriptionPlanPresentation {
 
   static func renewsLine(plan: String, date: String) -> String {
     "Your \(plan) plan will renew on \(date)."
+  }
+
+  /// "Will renew" stops being true as soon as a refresh says the plan ends or is gone.
+  static func confirmation(_ current: String?, cancelAtPeriodEnd: Bool, hasPaidPlan: Bool) -> String? {
+    cancelAtPeriodEnd || !hasPaidPlan ? nil : current
   }
 
   static func selectionLabel(planTitle: String, startingPrice: String?) -> String {
@@ -117,14 +137,21 @@ extension SettingsContentView {
     !subscriptionPlansForDisplay.isEmpty
   }
 
+  static let retiredPlanIds: Set<String> = ["plus", "operator", "architect", "pro", "unlimited"]
+
   var subscriptionPlansForDisplay: [SubscriptionPlanOption] {
-    // Operator (mass-market, green) on the left, Architect (premium, white accent)
-    // on the right. Hide the user's current plan — they already see it above.
-    // Neo ($20) | Operator ($49) | Architect ($200) — cheapest to premium
-    let order = ["unlimited": 0, "operator": 1, "architect": 2]
+    Self.purchasablePlans(mergedPlanCatalog, isCurrent: isCurrentSubscriptionPlan)
+  }
+
+  /// Omi Pro first. Retired plans are never offered; the user's own current plan
+  /// is already shown in the current-plan card above, so it is hidden here too.
+  static func purchasablePlans(
+    _ catalog: [SubscriptionPlanOption], isCurrent: (SubscriptionPlanOption) -> Bool
+  ) -> [SubscriptionPlanOption] {
+    let order = [omiProPlanId: 0]
     return
-      mergedPlanCatalog
-      .filter { !isCurrentSubscriptionPlan($0) }
+      catalog
+      .filter { !retiredPlanIds.contains($0.id) && !isCurrent($0) }
       .sorted { lhs, rhs in
         let lhsOrder = order[lhs.id, default: Int.max]
         let rhsOrder = order[rhs.id, default: Int.max]
@@ -155,15 +182,15 @@ extension SettingsContentView {
       // `operator` enum. Distinguish by matching current_price_id against
       // an Operator-titled plan in the catalog.
       if isCurrentSubscriptionOperator() {
-        return "Pro"
+        return "Operator"
       }
       return "Neo"
     case .unlimitedV2:
-      return "Unlimited"
+      return "Omi Pro"
     case .architect, .pro:
       return "Architect"
     case .operator:
-      return "Pro"
+      return "Operator"
     case .unknown:
       return subscription.plan.displayName
     }
@@ -241,6 +268,8 @@ extension SettingsContentView {
 
   static func planSubtitle(for planId: String) -> String? {
     switch planId {
+    case omiProPlanId:
+      return "1,000 questions per month"
     case "unlimited":
       return "200 questions per month"
     case "operator":
@@ -253,8 +282,7 @@ extension SettingsContentView {
   }
 
   func planAccentColor(for planId: String) -> Color {
-    // Architect is the premium white-accent tier; Operator + legacy Unlimited
-    // are the mass-market green tier.
+    // Retired Architect keeps its white accent; Omi Pro and the rest are green.
     planId == "architect" ? Ink.accent : Ink.listeningGreen
   }
 
@@ -282,6 +310,8 @@ extension SettingsContentView {
 
   static func planEyebrow(for planId: String) -> String {
     switch planId {
+    case omiProPlanId:
+      return "Mac + mobile + web"
     case "unlimited":
       return "Starter"
     case "operator":
@@ -295,6 +325,8 @@ extension SettingsContentView {
 
   static func planDescription(for planId: String) -> String {
     switch planId {
+    case omiProPlanId:
+      return "1,000 chat questions per month. Works on Mac, mobile, and web."
     case "unlimited":
       return "200 chat questions per month. Shared with mobile and web."
     case "operator":
@@ -343,6 +375,13 @@ extension SettingsContentView {
 
   static func fallbackFeatures(for planId: String) -> [String] {
     switch planId {
+    case omiProPlanId:
+      return [
+        "Unlimited listening and transcription",
+        "1,000 chat questions per month",
+        "Unlimited memories and insights",
+        "Works on Mac, mobile, and web",
+      ]
     case "architect":
       return [
         "Automations and vibe coding",
@@ -375,7 +414,7 @@ extension SettingsContentView {
 
   func planCatalog(from prices: [AvailablePlanPriceOption]) -> [SubscriptionPlanOption] {
     let groupedPrices = Dictionary(grouping: prices) { price in
-      normalizedPlanId(from: price.title) ?? "unknown"
+      price.planId ?? normalizedPlanId(from: price.title) ?? "unknown"
     }
 
     return groupedPrices.compactMap { planId, options in
@@ -386,13 +425,13 @@ extension SettingsContentView {
       case "unlimited":
         title = "Neo"
       case "operator":
-        title = "Pro"
+        title = "Operator"
       case "architect":
         title = "Architect"
       case "plus":
         title = "Plus"
-      case "unlimited_v2":
-        title = "Unlimited"
+      case omiProPlanId:
+        title = "Omi Pro"
       default:
         title = options.first?.title ?? "Plan"
       }
@@ -725,8 +764,8 @@ extension SettingsContentView {
       isToggling = false
     }
 
-    // Persist the setting
-    AssistantSettings.shared.screenAnalysisEnabled = enabled
+    // Persist the setting. A later account sync must not turn a user off back on.
+    SettingsSyncManager.shared.setUserScreenAnalysisEnabled(enabled)
   }
 
   func startGlowPreview() {
@@ -755,41 +794,58 @@ extension SettingsContentView {
     }
   }
 
+  func showAIProfile(_ profile: AIUserProfile?) {
+    aiProfileText = profile?.profileText
+    aiProfileGeneratedAt = profile?.generatedAt
+    aiProfileDataSourcesUsed = profile?.dataSourcesUsed ?? 0
+  }
+
   func deleteCurrentAIProfile() {
-    guard let id = aiProfileId else { return }
+    aiProfileError = nil
     Task {
-      let previous = await AIUserProfileService.shared.deleteProfile(id: id)
-      await MainActor.run {
-        if let previous {
-          aiProfileId = previous.id
-          aiProfileText = previous.profileText
-          aiProfileGeneratedAt = previous.generatedAt
-          aiProfileDataSourcesUsed = previous.dataSourcesUsed
-        } else {
-          aiProfileId = nil
-          aiProfileText = nil
-          aiProfileGeneratedAt = nil
-          aiProfileDataSourcesUsed = 0
+      do {
+        try await AIUserProfileService.shared.deleteProfile()
+        await MainActor.run { showAIProfile(nil) }
+      } catch {
+        log("Settings: AI profile delete failed: \(error.localizedDescription)")
+        await MainActor.run { aiProfileError = "Couldn't delete your profile. Try again." }
+      }
+    }
+  }
+
+  func saveAIProfileEdit() {
+    aiProfileError = nil
+    let text = aiProfileEditText
+    Task {
+      do {
+        let saved = try await AIUserProfileService.shared.updateProfileText(text, source: .userEdit)
+        await MainActor.run {
+          showAIProfile(saved)
+          isEditingAIProfile = false
         }
+      } catch {
+        // Leave the editor open with the text intact so the edit survives and can be retried;
+        // closing it would look exactly like a save that worked.
+        log("Settings: AI profile save failed: \(error.localizedDescription)")
+        await MainActor.run { aiProfileError = "Couldn't save your changes. Try again." }
       }
     }
   }
 
   func regenerateAIProfile() {
     isGeneratingAIProfile = true
+    aiProfileError = nil
     Task {
       do {
-        let result = try await AIUserProfileService.shared.generateProfile()
+        let result = try await AIUserProfileService.shared.refresh()
         await MainActor.run {
-          aiProfileId = result.id
-          aiProfileText = result.profileText
-          aiProfileGeneratedAt = result.generatedAt
-          aiProfileDataSourcesUsed = result.dataSourcesUsed
+          if let result { showAIProfile(result) }
           isGeneratingAIProfile = false
         }
       } catch {
-        log("Settings: AI profile generation failed: \(error.localizedDescription)")
+        let message = AIUserProfileRefreshError(error).errorDescription
         await MainActor.run {
+          aiProfileError = message
           isGeneratingAIProfile = false
         }
       }
@@ -846,6 +902,7 @@ extension SettingsContentView {
   func loadBackendSettings() {
     guard !isLoadingSettings else { return }
     isLoadingSettings = true
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
 
     // Load local transcription settings first (these are used immediately)
     transcriptionLanguage = AssistantSettings.shared.transcriptionLanguage
@@ -855,35 +912,33 @@ extension SettingsContentView {
     let transcriptionVocabularyRevisionAtLoadStart =
       AssistantSettings.shared.transcriptionVocabularyRevision
     let dailySummaryDepthRevisionAtLoadStart = dailySummaryDepthRevision
-    vadGateEnabled = AssistantSettings.shared.vadGateEnabled
     Task {
       do {
         // Load all settings in parallel
         async let dailySummaryTask = APIClient.shared.getDailySummarySettings()
         async let notificationsReconcile: Void = NotificationSettingsSyncCoordinator.shared.reconcile()
         async let languageTask = APIClient.shared.getUserLanguage()
-        async let recordingTask = APIClient.shared.getRecordingPermission()
-        async let cloudSyncTask = APIClient.shared.getPrivateCloudSync()
         async let transcriptionTask = APIClient.shared.getTranscriptionPreferences()
 
         // Sync assistant settings from server in parallel
         async let assistantSyncTask: () = SettingsSyncManager.shared.syncFromServer()
 
-        let (dailySummary, _, language, recording, cloudSync, transcription, _) = try await (
+        let (dailySummary, _, language, transcription, _) = try await (
           dailySummaryTask,
           notificationsReconcile,
           languageTask,
-          recordingTask,
-          cloudSyncTask,
           transcriptionTask,
           assistantSyncTask
         )
 
         await MainActor.run {
-          dailySummaryEnabled = dailySummary.enabled
-          savedDailySummaryEnabled = dailySummary.enabled
-          dailySummaryEnabledError = nil
+          // The answer is also stored on this Mac, where the next account would inherit it.
+          guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+            isLoadingSettings = false
+            return
+          }
           dailySummaryHour = dailySummary.hour
+          savedDailySummaryHour = dailySummary.hour
           if dailySummaryDepthRevision == dailySummaryDepthRevisionAtLoadStart {
             savedDailySummaryDepth = dailySummary.depth
             dailySummaryDepth = dailySummary.depth
@@ -895,12 +950,6 @@ extension SettingsContentView {
           notificationsEnabled = NotificationService.areNotificationsEnabled()
           notificationFrequency = NotificationService.currentFrequencyLevel()
           userLanguage = language.language
-          recordingPermissionEnabled = recording.enabled
-          savedRecordingPermissionEnabled = recording.enabled
-          recordingPermissionError = nil
-          privateCloudSyncEnabled = cloudSync.enabled
-          savedPrivateCloudSyncEnabled = cloudSync.enabled
-          privateCloudSyncError = nil
           singleLanguageMode = transcription.singleLanguageMode
           // Do not let a GET that began before a local/PATCH mutation overwrite
           // the newer vocabulary when it finally completes.
@@ -960,8 +1009,15 @@ extension SettingsContentView {
         }
         let availablePlans = try? await APIClient.shared.getAvailablePlans()
         await MainActor.run {
+          guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+            isLoadingSubscription = false
+            return
+          }
           userSubscription = subscription
           subscriptionError = nil
+          subscriptionConfirmation = SubscriptionPlanPresentation.confirmation(
+            subscriptionConfirmation, cancelAtPeriodEnd: subscription.subscription.cancelAtPeriodEnd,
+            hasPaidPlan: subscription.subscription.plan.hasPaidCapability)
           fallbackPlanCatalog = availablePlans.map { planCatalog(from: $0.plans) } ?? []
           if let selectedPlanIdForCheckout,
             subscription.subscription.plan.rawValue == selectedPlanIdForCheckout
@@ -1001,10 +1057,16 @@ extension SettingsContentView {
     chatUsageQuota = nil
     overageInfo = nil
 
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     Task {
       async let quota = APIClient.shared.fetchChatUsageQuota()
       async let overageInfo = fetchOverageInfoForPlanUsage()
       let (quotaValue, overageInfoValue) = await (quota, overageInfo)
+      guard RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization else {
+        isLoadingChatUsage = false
+        isLoadingOverage = false
+        return
+      }
       applyPlanUsageDetails(
         requestID: requestID,
         quota: quotaValue,
@@ -1125,9 +1187,7 @@ extension SettingsContentView {
           await MainActor.run {
             activeCheckoutPriceId = nil
             pendingSubscriptionPriceId = nil
-            subscriptionError =
-              pendingCancelCheckoutMessage(apiError) ?? apiError.detail
-              ?? "Failed to schedule plan change."
+            subscriptionError = SubscriptionPlanPresentation.upgradeErrorMessage(apiError)
           }
         } catch {
           logError("Failed to schedule plan change", error: error)
@@ -1173,7 +1233,9 @@ extension SettingsContentView {
               completionURLs: [
                 normalizedBaseURL + "v1/payments/success",
                 normalizedBaseURL + "v1/payments/cancel",
-              ]
+              ],
+              checkoutPlan: selection.plan,
+              checkoutInterval: selection.interval
             )
           }
         } else {
@@ -1187,7 +1249,7 @@ extension SettingsContentView {
           activeCheckoutPriceId = nil
           pendingSubscriptionPriceId = nil
           pendingCheckoutSessionId = nil
-          subscriptionError = pendingCancelCheckoutMessage(apiError) ?? apiError.detail ?? "Failed to open checkout."
+          subscriptionError = SubscriptionPlanPresentation.checkoutErrorMessage(apiError)
         }
       } catch {
         logError("Failed to create checkout session", error: error)
@@ -1199,13 +1261,6 @@ extension SettingsContentView {
         }
       }
     }
-  }
-
-  func pendingCancelCheckoutMessage(_ error: APIError) -> String? {
-    if case .httpError(let statusCode, _) = error, statusCode == 409 {
-      return SubscriptionPlanPresentation.resubscribeFirst
-    }
-    return nil
   }
 
   func openCustomerPortal() {
@@ -1223,6 +1278,7 @@ extension SettingsContentView {
         if let url = URL(string: response.url) {
           await MainActor.run {
             openURLInDefaultBrowser(url)
+            viewModel.openedCustomerPortal = true
             subscriptionError = "Billing portal opened in your browser."
           }
         } else {

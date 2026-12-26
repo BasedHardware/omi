@@ -18,21 +18,14 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from utils.llm.clients import feature_auto_lane_id, get_or_create_omi_gateway_llm
-
 logger = logging.getLogger(__name__)
 
 BACKGROUND_FLEX_CAPABLE_ENV = "OMI_BACKGROUND_FLEX_CAPABLE"
 BACKGROUND_FLEX_CONTROL_COLLECTION = "llm_runtime_controls"
 BACKGROUND_FLEX_CONTROL_DOCUMENT_PREFIX = "background_flex"
 BACKGROUND_FLEX_TIMEOUT_SECONDS = 900.0
-BACKGROUND_FLEX_LEASE_SECONDS = 1_200
 BACKGROUND_FLEX_JOB_BUDGET_SECONDS = 3_600.0
 BACKGROUND_FLEX_JOB_SAFETY_SECONDS = 300.0
-
-# The maintenance cron still imports this lease constant while its call sites
-# migrate to the shared Flex router.
-MEMORY_PROMOTION_FLEX_LEASE_SECONDS = BACKGROUND_FLEX_LEASE_SECONDS
 
 _TRANSIENT_FLEX_STATUS_CODES = frozenset({408, 409, 429, 500, 502, 503, 504})
 _TRANSIENT_FLEX_EXCEPTION_NAMES = frozenset(
@@ -41,6 +34,8 @@ _TRANSIENT_FLEX_EXCEPTION_NAMES = frozenset(
 
 
 def _get_gateway_flex_llm(feature: str, *, request_timeout: float) -> Any:
+    from utils.llm.clients import feature_auto_lane_id, get_or_create_omi_gateway_llm
+
     return get_or_create_omi_gateway_llm(
         feature_auto_lane_id(feature),
         options={"request_timeout": request_timeout, "max_retries": 0},
@@ -207,11 +202,6 @@ class PromotionFlexRunRouter:
             <= BACKGROUND_FLEX_JOB_BUDGET_SECONDS - BACKGROUND_FLEX_JOB_SAFETY_SECONDS
         )
 
-    def require_job_budget(self) -> None:
-        """Stop in-UID TTL/outbox work when the same one-hour clock is gone."""
-        if not self.job_budget_fits():
-            raise PromotionFlexDeferred("job_budget")
-
     def invoke_flex(
         self,
         *,
@@ -253,9 +243,7 @@ __all__ = [
     "BACKGROUND_FLEX_CONTROL_DOCUMENT_PREFIX",
     "BACKGROUND_FLEX_JOB_BUDGET_SECONDS",
     "BACKGROUND_FLEX_JOB_SAFETY_SECONDS",
-    "BACKGROUND_FLEX_LEASE_SECONDS",
     "BACKGROUND_FLEX_TIMEOUT_SECONDS",
-    "MEMORY_PROMOTION_FLEX_LEASE_SECONDS",
     "PromotionFlexControl",
     "PromotionFlexControlChanged",
     "PromotionFlexDeferred",

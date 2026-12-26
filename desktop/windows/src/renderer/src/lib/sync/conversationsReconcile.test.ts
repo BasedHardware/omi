@@ -59,6 +59,29 @@ describe('reconcileSyncedLocals', () => {
     expect(out[0]).toMatchObject({ syncState: 'done', cloudId: 'cloud-9' })
   })
 
+  it.each([
+    { finished_at: null },
+    { finished_at: 'invalid' },
+    { source: 'phone' },
+    { external_data: { from_segments_client_session_id: 'another-session' } }
+  ])('keeps an unrelated same-start local transcript visible and retryable (%j)', (over) => {
+    const persist = vi.fn().mockResolvedValue(undefined)
+    const locals = [local({ syncState: 'unconfirmed' })]
+    const rows = reconcileSyncedLocals(locals, [{ ...cloudTwin, ...over }], persist)
+    expect(hideSyncedLocals(rows, new Set([cloudTwin.id]))).toEqual(locals)
+    expect(persist).not.toHaveBeenCalled()
+  })
+
+  it('does not infer success from timestamps before a first upload', () => {
+    expect(findSyncedMatches([local({ syncState: 'pending' })], [cloudTwin])).toEqual([])
+  })
+
+  it('uses the session key to distinguish two local recordings with identical times', () => {
+    const locals = [local({}), local({ id: 'local-2' })]
+    const twin = { ...cloudTwin, external_data: { from_segments_client_session_id: 'local-2' } }
+    expect(findSyncedMatches(locals, [twin])).toEqual([{ id: 'local-2', cloudId: twin.id }])
+  })
+
   it('no matches → returns the input untouched, persists nothing', () => {
     const persist = vi.fn()
     const locals = [local({ syncState: 'local_only' })]

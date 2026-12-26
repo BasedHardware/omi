@@ -20,19 +20,19 @@ class VoiceRecorderWidget extends StatefulWidget {
   State<VoiceRecorderWidget> createState() => _VoiceRecorderWidgetState();
 }
 
-class _VoiceRecorderWidgetState extends State<VoiceRecorderWidget> with SingleTickerProviderStateMixin {
-  late AnimationController _animationController;
+class _VoiceRecorderWidgetState extends State<VoiceRecorderWidget> {
+  VoiceRecorderProvider? _provider;
+  Function(String transcript, bool autoSend)? _registered;
 
   @override
   void initState() {
     super.initState();
-    _animationController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000))
-      ..repeat(reverse: true);
-
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final provider = context.read<VoiceRecorderProvider>();
       provider.setCallbacks(onTranscriptReady: widget.onTranscriptReady, onClose: widget.onClose);
+      _provider = provider;
+      _registered = widget.onTranscriptReady;
 
       if (provider.state == VoiceRecorderState.idle) {
         provider.startRecording();
@@ -42,7 +42,9 @@ class _VoiceRecorderWidgetState extends State<VoiceRecorderWidget> with SingleTi
 
   @override
   void dispose() {
-    _animationController.dispose();
+    // A gone chat page must not receive a later transcript; a newer widget keeps its callbacks.
+    final registered = _registered;
+    if (registered != null) _provider?.clearCallbacksOwnedBy(registered);
     super.dispose();
   }
 

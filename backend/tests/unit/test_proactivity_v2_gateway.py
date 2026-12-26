@@ -25,6 +25,7 @@ from llm_gateway.gateway.providers import ProviderResponse
 from llm_gateway.gateway.resolver import resolve_chat_completion_route, resolve_systemone_route
 from tests.unit.test_proactivity_v2_budget import NOW, Redis, claim, store
 from utils import proactivity
+from tests.support.synthetic_proactivity_producers import synthetic_producers  # noqa: F401
 
 
 @pytest.mark.asyncio
@@ -35,6 +36,7 @@ async def test_admission_flag_unavailable_logs_sdk_type_and_status(monkeypatch, 
     from posthog.request import APIError
 
     flags = proactivity.proactivity_flags
+    monkeypatch.setenv('OMI_FLAGS_SOURCE', 'posthog')
     monkeypatch.setattr(flags, '_flag_cache', OrderedDict())
     monkeypatch.setattr(flags, '_next_warning_at', 0.0)
     client = Mock()

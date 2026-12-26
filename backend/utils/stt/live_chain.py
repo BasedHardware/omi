@@ -19,7 +19,7 @@ from utils.observability.fallback import record_fallback
 from utils.stt.connect_metrics import CONNECT_FAILURE, CONNECT_SUCCESS, record_stt_provider_connect
 from utils.stt.live_failure import PendingLiveFailover, fallback_metric_reason
 from utils.stt.live_outcome import LiveLegOutcome, record_managed_leg_handoff
-from utils.stt.live_reason import normalize_live_stt_reason
+from utils.stt.live_reason import LIVE_STT_REASONS, normalize_live_stt_reason
 from utils.stt.live_signal import provider_observation
 from utils.observability.demand_cohort import record_metric
 from utils.observability.demand_cohort import demand_cohort
@@ -56,7 +56,6 @@ from utils.stt.provider_resilience import (
 from utils.stt.socket import STTSocket
 from utils.stt import parakeet_window as window
 from utils.stt.stream_close import ACCOUNT_REJECTION_REASONS, PROVIDER_RATE_LIMITED
-from utils.stt import paid_admission
 
 Connect = Callable[[], Awaitable[STTSocket | None]]
 logger = logging.getLogger(__name__)
@@ -96,17 +95,49 @@ def _safe_cost_stage(identity: str, language: str | None) -> int:
 
 
 def failure_reason(error: BaseException) -> str:
-    from utils.stt.streaming import DeepgramConnectionRejection, ParakeetConnectionError
+    from utils.stt.streaming import (
+        DeepgramConnectionRejection,
+        ModulateConnectionRejection,
+        ParakeetConnectionError,
+    )
 
     if isinstance(error, DeepgramConnectionRejection) or getattr(error, 'reason', None) == 'auth':
         return 'auth'
-    if isinstance(error, ParakeetConnectionError):
+    if isinstance(error, ModulateConnectionRejection):
+        # Velma answered the upgrade with account state (402 payment / 429
+        # insufficient credits) or a rate limit; .reason is already the bounded
+        # token, so provider_budget_exhausted reaches the ACCOUNT_REJECTION
+        # handling below instead of collapsing into provider_5xx.
         return error.reason
+    if isinstance(error, ParakeetConnectionError):
+        # The window leg's startup latch defaults to a typed token, but a
+        # wrapper that hands back an unlatched value would slip past the
+        # vocabulary here and resurface downstream as the ``other`` metric
+        # bucket (P59).
+        reason = error.reason
+        return reason if reason in LIVE_STT_REASONS else 'provider_5xx'
     if isinstance(error, TimeoutError):
         return 'timeout'
     if getattr(error, 'reason', None) == 'provider_rate_limited':
         return 'provider_429'
     return 'provider_5xx'
+
+
+def dial_failure_reason(error: BaseException) -> str:
+    """Typed reason for a candidate dial that raised, never a metric bucket.
+
+    ``RejectedStream`` carries our own refusal of the dial, so a reason the
+    live vocabulary cannot name (a selection sentinel raised through a nested
+    chain, any unclassified token) is our side of the fence, not the
+    provider's: it types as ``config_incomplete`` — censored for provider
+    evidence, exactly like the ``other`` bucket it replaces. The former
+    ``default='other'`` here latched the fallback metric's bucket token onto
+    leg outcomes, so a Soniox leg death surfaced as ``reason=other`` on every
+    later failover hop (2026-10-22 P59: 0.5 -> 37.5/h on the live-tail
+    catch-up train 72936c9).
+    """
+    raw = error.reason if isinstance(error, RejectedStream) else failure_reason(error)
+    return normalize_live_stt_reason(raw, default='config_incomplete')
 
 
 class RejectedStream(RuntimeError):
@@ -437,16 +468,6 @@ async def connect_configured_chain(
     capacity_blocked = set()
     capacity_resorts = []
     backoff_skipped = []
-    parakeet_capacity_refused = (
-        active
-        and paid_admission.enabled()
-        and STTService.parakeet in configured_candidates
-        and callbacks.get(STTService.parakeet) is not None
-        and (
-            any(target.family == 'parakeet' and not capacity_available(target) for target in capacity_targets.values())
-            or ((routing_models or {}).get('parakeet') == 'parakeet-window' and not window.admission.available())
-        )
-    )
 
     def attempt_identity(service: STTService, target) -> str:
         if target is not None:
@@ -455,50 +476,17 @@ async def connect_configured_chain(
             return (routing_models or {}).get('parakeet') or 'parakeet'
         return DEFAULT_IDS.get(service.value) or service.value
 
-    async def _restore_configured_chain() -> tuple[STTSocket, STTService]:
-        record_fallback(
-            component='stt_selection',
-            from_mode=origin,
-            to_mode=primary_service.value,
-            reason='config_incomplete',
-            outcome='degraded',
-        )
-        return await connect_configured_chain(
-            primary_service=primary_service,
-            connect_primary=connect_primary,
-            callbacks=callbacks,
-            failed=failed,
-            models=models,
-            routing_uid=routing_uid,
-            routing_language=routing_language,
-            routing_languages=routing_languages,
-            routing_models=routing_models,
-            failed_targets=failed_targets,
-            _routing_static=True,
-        )
-
-    def _paid_spillover_scope(service: STTService) -> bool:
-        return (
-            active
-            and paid_admission.enabled()
-            and service.value in {'soniox', 'modulate', 'deepgram'}
-            and (parakeet_capacity_refused or prior_reason == 'capacity_full')
-        )
+    def pin_dial_generations(socket, generations) -> None:
+        outcome = getattr(socket, 'leg_outcome', None)
+        if isinstance(outcome, LiveLegOutcome):
+            outcome.generations = generations
 
     async def attempt(
         service: STTService, connect: Connect, target=None, *, force_backoff: bool = False, rescue: bool = False
     ) -> tuple[STTSocket, STTService] | None:
         nonlocal origin, prior_reason, prior_capacity_subtype, primary_open
         if not recovery_on:
-            # Legacy dialing has no backoff lease or recovery reservation
-            # between here and its connect(), so this is already the last
-            # policy gate before the dial.
-            if _paid_spillover_scope(service) and not await paid_admission.admit(service.value):
-                # Release any half-open probe acquired by the route loop.
-                # Budget denial is policy, never a provider-health failure.
-                _, release = target_circuit(target, _circuit_for_primary(service)).deferred_result_callbacks()
-                release()
-                return await _restore_configured_chain()
+            # Legacy dialing has no backoff lease or recovery reservation.
             return await _attempt_legacy(service, connect, target)
         circuit = target_circuit(target, _circuit_for_primary(service))
         on_success, on_close = circuit.deferred_result_callbacks()
@@ -521,20 +509,11 @@ async def connect_configured_chain(
             )
             return None
         try:
-            # The spillover budget admits paid dials, not selection attempts:
-            # spend it only after the backoff lease exists and the episode
-            # still has dial time, so skipped or expired attempts cannot burn
-            # the per-minute cap without any provider traffic.
             episode = current_recovery.get()
             if episode is not None and episode.dial_budget() <= 0:
                 on_close()
                 note_skip(service, 'recovery_budget')
                 return None
-            if _paid_spillover_scope(service) and not await paid_admission.admit(service.value):
-                # Release any half-open probe acquired for this attempt.
-                # Budget denial is policy, never a provider-health failure.
-                on_close()
-                return await _restore_configured_chain()
             return await _attempt_dial(service, connect, target, circuit, on_success, on_close, backoff_lease)
         finally:
             backoff_lease.finish()
@@ -550,10 +529,15 @@ async def connect_configured_chain(
         circuit = target_circuit(target, _circuit_for_primary(service))
         on_success, on_close = circuit.deferred_result_callbacks()
         socket = None
+        dial_generations = None
         try:
+            dial_generations = health.cost_generations(
+                attempt_identity(service, target), bounded_language(routing_language)
+            )
             token = connecting_target.set(target)
             try:
                 socket = await connect()
+                pin_dial_generations(socket, dial_generations)
             finally:
                 connecting_target.reset(token)
             if socket is None:
@@ -633,9 +617,7 @@ async def connect_configured_chain(
                     failed_targets=failed_targets,
                     _routing_static=True,
                 )
-            reason = normalize_live_stt_reason(
-                error.reason if isinstance(error, RejectedStream) else failure_reason(error), default='other'
-            )
+            reason = dial_failure_reason(error)
             if prior_outcome is not None:
                 PendingLiveFailover(
                     component='stt_selection',
@@ -656,9 +638,10 @@ async def connect_configured_chain(
                 ),
                 bounded_language(routing_language),
                 routing_uid,
-                None,
+                dial_generations,
                 health.record_session,
             )
+            rejected_outcome.generations = dial_generations
             rejected_outcome.claim(reason, connect=True)
             if socket is not None and rejected_outcome.connection_cause is None:
                 rejected_outcome.connection_cause = getattr(socket, 'connection_cause', None)
@@ -683,7 +666,8 @@ async def connect_configured_chain(
                 circuit.record_account_failure(
                     float(
                         listen_value('account_circuit_cooldown_seconds', 'STT_ACCOUNT_CIRCUIT_COOLDOWN_SECONDS', '1800')
-                    )
+                    ),
+                    error_class=reason,
                 )
                 health.quarantine(service.value, 'account', circuit.account_cooldown_seconds_remaining)
                 if active and target is not None:
@@ -703,7 +687,7 @@ async def connect_configured_chain(
                     if identity is not None and identity in capacity_targets:
                         note_capacity_full(capacity_targets[identity].id)
             else:
-                circuit.record_failure()
+                circuit.record_failure(error_class=reason)
                 if circuit.state == 'open':
                     health.quarantine(
                         service.value,
@@ -753,6 +737,7 @@ async def connect_configured_chain(
     ) -> tuple[STTSocket, STTService] | None:
         nonlocal origin, prior_reason, prior_capacity_subtype, prior_outcome, attempted
         socket = None
+        dial_generations = None
         recovery = current_recovery.get()
         dial_budget = recovery.dial_budget() if recovery is not None else None
 
@@ -788,14 +773,19 @@ async def connect_configured_chain(
                 await asyncio.sleep(slept)
                 if dial_budget is not None:
                     dial_budget = max(0.001, dial_budget - slept)
+            dial_generations = health.cost_generations(
+                attempt_identity(service, target), bounded_language(routing_language)
+            )
             token = connecting_target.set(target)
             try:
                 if dial_budget is not None:
                     async with asyncio.timeout(dial_budget):
                         socket = await connect()
+                        pin_dial_generations(socket, dial_generations)
                         serving = socket is not None and await fallback_socket_is_serving(socket)
                 else:
                     socket = await connect()
+                    pin_dial_generations(socket, dial_generations)
                     serving = socket is not None and await fallback_socket_is_serving(socket)
             finally:
                 connecting_target.reset(token)
@@ -891,9 +881,7 @@ async def connect_configured_chain(
                     failed_targets=failed_targets,
                     _routing_static=True,
                 )
-            reason = normalize_live_stt_reason(
-                error.reason if isinstance(error, RejectedStream) else failure_reason(error), default='other'
-            )
+            reason = dial_failure_reason(error)
             backoff_lease.finish(
                 refused=reason in ('provider_429', PROVIDER_RATE_LIMITED) or isinstance(error, ConnectionRefusedError)
             )
@@ -917,9 +905,10 @@ async def connect_configured_chain(
                 ),
                 bounded_language(routing_language),
                 routing_uid,
-                None,
+                dial_generations,
                 health.record_session,
             )
+            rejected_outcome.generations = dial_generations
             rejected_outcome.claim(reason, connect=True)
             if retry_dial:
                 rejected_outcome.evidence = False
@@ -946,7 +935,8 @@ async def connect_configured_chain(
                 circuit.record_account_failure(
                     float(
                         listen_value('account_circuit_cooldown_seconds', 'STT_ACCOUNT_CIRCUIT_COOLDOWN_SECONDS', '1800')
-                    )
+                    ),
+                    error_class=reason,
                 )
                 health.quarantine(service.value, 'account', circuit.account_cooldown_seconds_remaining)
                 if active and target is not None:
@@ -968,7 +958,7 @@ async def connect_configured_chain(
                     if identity is not None and identity in capacity_targets:
                         note_capacity_full(capacity_targets[identity].id)
             else:
-                circuit.record_failure()
+                circuit.record_failure(error_class=reason)
                 if circuit.state == 'open':
                     health.quarantine(
                         service.value,

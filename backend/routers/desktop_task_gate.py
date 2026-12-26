@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from utils.executors import db_executor, llm_executor, run_blocking
+from utils.llm import screen_task_eligibility
 from utils.llm.screen_task_gate import decide_screen_task
 from utils.other.endpoints import get_current_user_uid
 from utils.managed_compute import authorize_managed_compute
@@ -15,7 +16,6 @@ from utils.llm.screen_task_admission import (
     screen_task_build_floor_refusal,
     screen_task_stopped,
 )
-from utils.subscription import is_desktop_trial_paywalled
 from utils.metrics import SCREEN_TASK_GATE_FRAMES_TOTAL
 
 logger = logging.getLogger(__name__)
@@ -52,6 +52,9 @@ async def screen_task_gate(
     build_floor = screen_task_build_floor_refusal(request.headers, 'gate')
     if build_floor is not None:
         raise build_floor
+    if not await run_blocking(db_executor, screen_task_eligibility.eligible, uid):
+        SCREEN_TASK_GATE_FRAMES_TOTAL.labels(outcome='not_eligible').inc()
+        raise screen_task_eligibility.not_eligible_error()
     # Separate burst and daily budgets, fail closed when Redis admission is unavailable.
     try:
         await run_blocking(db_executor, check_screen_task_limit, uid, 'screen_task:gate')
@@ -73,9 +76,6 @@ async def screen_task_gate(
             detail={'error': 'plan_gated', 'reason': decision.reason},
             headers={'X-Omi-Retryable': 'false'},
         )
-    if await run_blocking(db_executor, is_desktop_trial_paywalled, uid, 'desktop'):
-        SCREEN_TASK_GATE_FRAMES_TOTAL.labels(outcome='trial_expired').inc()
-        raise HTTPException(status_code=402, detail='trial_expired', headers={'X-Omi-Retryable': 'false'})
     existing = '\n'.join(task[:512] for task in body.related_tasks)
     state = (
         f'User: {body.user_context}. App: {body.app_name}.\nEXISTING TASKS:\n{existing}\n'
@@ -108,4 +108,4 @@ def screen_task_admission(request: Request, uid: str = Depends(get_current_user_
     build_floor = screen_task_build_floor_refusal(request.headers, 'admission')
     if build_floor is not None:
         raise build_floor
-    return ScreenTaskAdmissionResponse(enabled=True)
+    return ScreenTaskAdmissionResponse(enabled=screen_task_eligibility.eligible(uid))

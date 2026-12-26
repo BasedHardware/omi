@@ -832,6 +832,48 @@ void main() {
       monitor.dispose();
     });
 
+    test('a pendant that pauses audio in silence is not declared on a quiet link', () async {
+      final monitor = makeMonitor(withRetry: true);
+      monitor.onCaptureSessionConnected(deviceId: 'pendant-9', source: 'omi', audioPausesInSilence: true);
+      monitor.onBleIngressBytes('pendant-9', 4000);
+
+      now = now.add(const Duration(minutes: 30));
+      monitor.runConnectedWatchdog();
+      await pumpEventQueue();
+
+      expect(forEvent('Capture Wedge Detected'), isEmpty);
+      expect(retriedDevices, isEmpty);
+      expect(monitor.visiblePrompt, isNull);
+      monitor.dispose();
+    });
+
+    test('a pendant that pauses audio in silence is not declared when silent since connect', () async {
+      final monitor = makeMonitor(withRetry: true);
+      monitor.onCaptureSessionConnected(deviceId: 'pendant-9', source: 'omi', audioPausesInSilence: true);
+
+      now = now.add(const Duration(hours: 2));
+      monitor.runConnectedWatchdog();
+      await pumpEventQueue();
+
+      expect(forEvent('Capture Wedge Detected'), isEmpty);
+      expect(retriedDevices, isEmpty);
+      monitor.dispose();
+    });
+
+    test('a pendant that pauses audio in silence still declares bytes sent without a transcript', () async {
+      final monitor = makeMonitor(withRetry: true);
+      final handle =
+          monitor.onCaptureSessionConnected(deviceId: 'pendant-9', source: 'omi', audioPausesInSilence: true);
+      monitor.onSocketBytesSent(handle, 640);
+
+      now = now.add(CaptureWedgeMonitor.connectedNoTranscriptWindow);
+      monitor.runConnectedWatchdog();
+      await pumpEventQueue();
+
+      expect(forEvent('Capture Wedge Detected').single['trigger'], CaptureWedgeMonitor.triggerBytesSentNoTranscript);
+      monitor.dispose();
+    });
+
     test('ingress bytes resuming before five minutes do not declare', () async {
       final monitor = makeMonitor(withRetry: true);
       connectedSession(monitor);
@@ -1490,6 +1532,68 @@ void main() {
       expect(monitor.visiblePrompt, isNotNull);
       monitor.reset();
       expect(monitor.visiblePrompt, isNull);
+    });
+  });
+
+  group('sync silence (the watchdog stall row, #15501)', () {
+    test('a declared stall engages the row and lights the bell', () {
+      final monitor = makeMonitor();
+      final lastActivityAt = now.subtract(const Duration(hours: 26));
+      monitor.observeSyncSilence(stalled: true, since: lastActivityAt);
+
+      expect(monitor.syncSilence?.since, lastActivityAt);
+      expect(monitor.hasCaptureAttention, isTrue);
+      expect(monitor.hasUnseenCaptureAttention.value, isTrue);
+      monitor.dispose();
+    });
+
+    test('re-declaring the same stall is a no-op; a new silence age refreshes the row', () {
+      final monitor = makeMonitor();
+      monitor.observeSyncSilence(stalled: true, since: now.subtract(const Duration(hours: 25)));
+      monitor.markCaptureAttentionSeen();
+      expect(monitor.hasUnseenCaptureAttention.value, isFalse);
+
+      // The watchdog ticks every 30 minutes with the same last-activity time: no re-light.
+      monitor.observeSyncSilence(stalled: true, since: now.subtract(const Duration(hours: 25)));
+      expect(monitor.hasUnseenCaptureAttention.value, isFalse);
+
+      // Activity resumed for a while and then the pipeline went silent again: news.
+      monitor.observeSyncSilence(stalled: true, since: now.add(const Duration(hours: 1)));
+      expect(monitor.hasUnseenCaptureAttention.value, isTrue);
+      expect(monitor.syncSilence?.since, now.add(const Duration(hours: 1)));
+      monitor.dispose();
+    });
+
+    test('the watchdog ending the stall clears the row and the bell', () {
+      final monitor = makeMonitor();
+      monitor.observeSyncSilence(stalled: true, since: now.subtract(const Duration(hours: 26)));
+      expect(monitor.hasCaptureAttention, isTrue);
+
+      monitor.observeSyncSilence(stalled: false, since: now);
+      expect(monitor.syncSilence, isNull);
+      expect(monitor.hasCaptureAttention, isFalse);
+      expect(monitor.hasUnseenCaptureAttention.value, isFalse);
+      monitor.dispose();
+    });
+
+    test('a local-wal reset does not end the watchdog-owned row', () {
+      final monitor = makeMonitor();
+      monitor.observeSyncSilence(stalled: true, since: now.subtract(const Duration(hours: 26)));
+
+      // A storage dismissal resets local-WAL state; the silence row belongs
+      // to the watchdog's evaluation and must survive it.
+      monitor.dismissDeviceEpisode(CaptureWedgeMonitor.localWalDeviceId);
+      expect(monitor.syncSilence, isNotNull);
+      monitor.dispose();
+    });
+
+    test('reset drops the sync silence state', () {
+      final monitor = makeMonitor();
+      monitor.observeSyncSilence(stalled: true, since: now.subtract(const Duration(hours: 26)));
+      monitor.reset();
+      expect(monitor.syncSilence, isNull);
+      expect(monitor.hasUnseenCaptureAttention.value, isFalse);
+      monitor.dispose();
     });
   });
 }

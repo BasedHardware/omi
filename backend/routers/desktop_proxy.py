@@ -1,3 +1,12 @@
+"""Desktop Gemini proxy (/v1/proxy/gemini*): company-paid Vertex lanes with
+reservation-aware admission, BYOK passthrough, and sanitized request bodies.
+
+Reserved capacity is finite and shared with internal workloads, so requests are
+admitted against live reservation state and refused rather than queued when the
+lane is exhausted; body sanitization and size limits live in utils/llm so this
+router stays routing-only (backend/docs/llm/model_endpoint_inventory.yaml).
+"""
+
 import asyncio
 import json
 import os
@@ -47,12 +56,12 @@ from utils.llm.desktop_llm_stub import (
 )
 from utils.journey_metrics_contract import ClientKind, resolve_client_kind_from_headers
 from utils.observability.journeys import ClientJourneyAttempt
-from utils.screen_vector_entitlements import resolve_for_uid as _cloud_screen_entitlements
 from utils.metrics import SCREEN_TASK_CLIENT_BYPASS_TOTAL
 from utils.managed_compute import Decision, authorize_managed_compute
+from utils.llm import desktop_ocr_embedding, screen_task_eligibility, screen_vector_gate
 from utils.llm.screen_task_admission import enforce_flagged_screen_task_proxy
 from utils.other.endpoints import get_current_user_uid
-from utils.subscription import RELEASE_PROBE_UID, is_desktop_trial_paywalled
+from utils.subscription import RELEASE_PROBE_UID
 
 router = APIRouter(route_class=DesktopGeminiProxyRoute)
 
@@ -1127,6 +1136,8 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         telemetry.model = model
         telemetry.action = action
         telemetry.payer = 'omi' if model == LUNA_MODEL else ('byok' if get_byok_key('gemini') else 'omi')
+        desktop_ocr_embedding.refuse_company_paid_ocr_embedding(uid, action, body, request.headers)
+        await screen_vector_gate.refuse_unentitled_document_embedding(uid, action, body)
         if llm_stub_enabled():
             body_text = body.decode('utf-8', errors='replace')
             telemetry.provider = 'offline_stub'
@@ -1155,6 +1166,17 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
             # credential overrides here instead of silently accepting them.
             _safe_provider_query(dict(request.query_params))
         telemetry.phase = 'reservation'
+        if (
+            not get_byok_key('gemini')
+            and screen_task_eligibility.task_extraction_request(action, body)
+            and not await run_blocking(db_executor, screen_task_eligibility.eligible, uid)
+        ):
+            # Legacy screen-task extraction for an owner who never completed a task: the quiet refusal.
+            telemetry.complete(outcome='screen_task_not_eligible', status_code=200, retryable=False, phase='routing')
+            return refusal_response(
+                streaming=streaming or action == 'streamGenerateContent',
+                headers=_response_headers(telemetry, retryable=False),
+            )
         if model != LUNA_MODEL and await should_refuse(
             model, action, body, request.headers, byok=bool(get_byok_key('gemini')), refresh=_refresh_reservations
         ):
@@ -1182,9 +1204,13 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
         body = _sanitize(body, action, max_output_tokens=_output_token_cap(model))
         telemetry.shape = _payload_shape(body)
     except HTTPException as exc:
+        plan_unavailable = isinstance(exc, screen_vector_gate.PlanUnavailable)
         outcome = 'rate_limited' if exc.status_code == 429 else 'validation_rejected'
+        outcome = 'plan_unavailable' if plan_unavailable else outcome
         phase = telemetry.phase if telemetry.phase == 'metering' else 'validation'
-        retryable = exc.retryable if isinstance(exc, _GeminiRateLimitExceeded) else exc.status_code == 429
+        retryable = (
+            exc.retryable if isinstance(exc, _GeminiRateLimitExceeded) else plan_unavailable or exc.status_code == 429
+        )
         telemetry.complete(outcome=outcome, status_code=exc.status_code, retryable=retryable, phase=phase)
         exc.headers = {
             **(exc.headers or {}),
@@ -1372,27 +1398,10 @@ async def _proxy_unobserved(request: Request, path: str, streaming: bool, uid: s
     )
 
 
-async def _authorized_desktop_user(request: Request, uid: str = Depends(get_current_user_uid)) -> str:
-    try:
-        _, requested_model, _ = _path_parts(request.path_params.get('path', ''))
-    except HTTPException:
-        requested_model = ''
-    managed_luna = requested_model == LUNA_MODEL
-    if await run_blocking(
-        db_executor,
-        is_desktop_trial_paywalled,
-        uid,
-        'desktop',
-        required_byok_provider=None if managed_luna else 'gemini',
-        byok_exempt=not managed_luna,
-    ):
-        raise HTTPException(status_code=402, detail='trial_expired')
-    return uid
-
-
 # Existing generate/stream gates retain their managed-compute authority.
-# Embedding refusal instead uses the catalog capability and exact client opt-in:
-# old clients retain proxy access, and validated Gemini BYOK stays exempt.
+# Embedding refusal instead uses the catalog capability: every embedding from a
+# client that opted in, and document embeddings from any client. Search queries
+# from old clients retain proxy access, and validated Gemini BYOK stays exempt.
 _PLAN_GATED_PROXY_GENERATE_ACTIONS = frozenset({'generateContent', 'streamGenerateContent'})
 _PLAN_GATED_PROXY_EMBED_ACTIONS = frozenset({'embedContent', 'batchEmbedContents'})
 # generate/stream stay gated unconditionally (S14, already live in prod).
@@ -1407,7 +1416,7 @@ def _plan_gate_detail(decision: Decision) -> dict[str, str]:
     detail = {'error': 'plan_gated', 'plan_type': plan_type, 'reason': decision.reason}
     if decision.reason == 'ladder_pro_required':
         detail.update(trigger='screen_context', upgrade_plan='operator')
-    elif decision.reason == 'usage_budget_exhausted':
+    elif decision.reason == 'cloud_admission_refused':
         detail.update(trigger='usage_budget')
     return detail
 
@@ -1418,7 +1427,7 @@ async def _enforce_managed_plan_gate(uid: str, path: str, local_embeddings: str 
     except HTTPException:
         return
     if action in _PLAN_GATED_PROXY_EMBED_ACTIONS:
-        if local_embeddings != '1' or os.getenv('CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED', 'true') == 'false':
+        if local_embeddings != '1' or not screen_vector_gate.refusal_enabled():
             return
     elif action not in _PLAN_GATED_PROXY_GENERATE_ACTIONS:
         return
@@ -1432,22 +1441,8 @@ async def _enforce_managed_plan_gate(uid: str, path: str, local_embeddings: str 
     if action in _PLAN_GATED_PROXY_EMBED_ACTIONS:
         if funding_owner == 'byok' and has_validated_byok_keys() and get_byok_uid() == uid:
             return
-        try:
-            entitlement = await _cloud_screen_entitlements(uid)
-        except Exception as error:
-            raise HTTPException(status_code=503, detail='plan authorization is temporarily unavailable') from error
-        if entitlement['capabilities']['cloud_screen_vectors']:
-            return
-        raise HTTPException(
-            status_code=402,
-            detail={
-                'error': 'plan_gated',
-                'plan_type': entitlement['plan_id'],
-                'reason': 'ladder_pro_required',
-                'trigger': 'screen_context',
-                'upgrade_plan': 'operator',
-            },
-        )
+        await screen_vector_gate.require_cloud_screen_vectors(uid)
+        return
     decision = await run_blocking(
         db_executor,
         authorize_managed_compute,
@@ -1463,15 +1458,19 @@ async def _enforce_managed_plan_gate(uid: str, path: str, local_embeddings: str 
 
 
 @router.post('/v1/proxy/gemini/{path:path}')
-async def gemini_proxy(request: Request, path: str, uid: str = Depends(_authorized_desktop_user)) -> Response:
+async def gemini_proxy(request: Request, path: str, uid: str = Depends(get_current_user_uid)) -> Response:
     if request.headers.get('X-Omi-Screen-Task-Client-Bypass') == 'true':
         SCREEN_TASK_CLIENT_BYPASS_TOTAL.inc()
     enforce_flagged_screen_task_proxy(request.headers)
+    if request.headers.get('X-Omi-Screen-Task-Gate') and not await run_blocking(
+        db_executor, screen_task_eligibility.eligible, uid
+    ):
+        raise screen_task_eligibility.not_eligible_error()
     await _enforce_managed_plan_gate(uid, path, request.headers.get('X-Omi-Local-Embeddings'))
     return await _proxy(request, path, False, uid)
 
 
 @router.post('/v1/proxy/gemini-stream/{path:path}')
-async def gemini_stream_proxy(request: Request, path: str, uid: str = Depends(_authorized_desktop_user)) -> Response:
+async def gemini_stream_proxy(request: Request, path: str, uid: str = Depends(get_current_user_uid)) -> Response:
     await _enforce_managed_plan_gate(uid, path, request.headers.get('X-Omi-Local-Embeddings'))
     return await _proxy(request, path, True, uid)

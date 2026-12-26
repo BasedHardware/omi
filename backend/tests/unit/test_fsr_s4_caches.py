@@ -4,29 +4,37 @@ import asyncio
 import copy
 import json
 import time
+from unittest.mock import AsyncMock, Mock
 from datetime import datetime, timezone
 from contextvars import Context
 from types import SimpleNamespace
 
 import fakeredis
 import pytest
+from prometheus_client import REGISTRY
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from google.cloud.firestore_v1.transforms import Increment
 
-from database import account_deletion_marker as deletion
-from database import desktop_update_policy, serving_query_reads, user_usage, users
+from database import _client, account_deletion_marker as deletion, monthly_usage_observation
+from database import firestore_snapshot_query, serving_query_reads, user_usage, users
 from models.users import PlanType, Subscription
-from routers import users as router, payment, desktop_prompts, updates
+from services.monthly_usage_shadow import install_month_shadow
+from routers import users as router, payment, desktop_prompts
 from utils.other import endpoints as auth
 from database import fsr_read_cache as cache
 from utils import subscription
+from tests.unit.fixtures.shadow_usage_firestore import Transaction
+
+# The cache sends scripts by SHA; doubles that intercept a script map the SHA back to its source.
+_SCRIPT_BY_SHA = {sha: script for script, sha in cache._SHAS.items()}
 
 
 class Snapshot:
     def __init__(self, path, data):
         self.id = path.split('/')[-1]
         self.exists = data is not None
+        self.read_time = datetime(2026, 11, 24, tzinfo=timezone.utc)
         self.data = copy.deepcopy(data)
 
     def to_dict(self):
@@ -46,12 +54,30 @@ class Store:
         return Ref(self, name)
 
     def transaction(self):
-        return None
+        return Transaction()
+
+    def batch(self):
+        class Batch:
+            def __init__(self):
+                self.pending = []
+
+            def set(self, ref, data, merge=False):
+                self.pending.append((ref, data, merge))
+
+            def commit(self):
+                for ref, data, merge in self.pending:
+                    ref.set(data, merge=merge)
+
+        return Batch()
 
 
 class Ref:
     def __init__(self, store, path, filters=(), count=None):
         self.store, self.path, self.filters, self.count = store, path, filters, count
+
+    @property
+    def id(self):
+        return self.path.split('/')[-1]
 
     def document(self, name):
         return Ref(self.store, self.path + '/' + name)
@@ -59,11 +85,13 @@ class Ref:
     def collection(self, name):
         return Ref(self.store, self.path + '/' + name)
 
-    def get(self, fields=None):
+    def get(self, field_paths=None, transaction=None):
+        if transaction is not None and transaction.pending:
+            raise RuntimeError('Firestore transactions must read before writing')
         self.store.reads.append(self.path)
         data = self.store.docs.get(self.path)
-        if fields is not None and data is not None:
-            data = {key: value for key, value in data.items() if key in fields}
+        if field_paths is not None and data is not None:
+            data = {key: value for key, value in data.items() if key in field_paths}
         return Snapshot(self.path, data)
 
     def where(self, *args, filter=None):
@@ -110,13 +138,18 @@ class Ref:
 
 @pytest.fixture
 def env(monkeypatch):
+    monkeypatch.setattr(monthly_usage_observation, '_observer', None)
+    install_month_shadow()
+    monkeypatch.setenv('OMI_USAGE_MONTH_TOTAL_SHADOW_RATE', '0')
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
     store = Store()
     redis = fakeredis.FakeRedis()
     monkeypatch.setattr(cache, '_redis', lambda: redis)
     monkeypatch.setattr(users, 'db', store)
     monkeypatch.setattr(users, 'get_data_plane_firestore_client', lambda: store)
-    monkeypatch.setattr(deletion, 'get_data_plane_firestore_client', lambda: store)
+    monkeypatch.setattr(_client, 'get_data_plane_firestore_client', lambda: store)
     monkeypatch.setattr(user_usage, 'db', store)
+    monkeypatch.setattr(user_usage, 'get_firestore_client', lambda: store)
     monkeypatch.setattr(user_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'basic')
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
     cache._configs.clear()
@@ -129,14 +162,25 @@ def enable(monkeypatch, *names):
 
 @pytest.mark.parametrize('enabled,expected', [(False, 6), (True, 1)])
 def test_deletion_negative_cache_read_count(env, monkeypatch, enabled, expected):
+    from database import privacy_check_metrics as metrics
+
+    calls = metrics.CALLS.labels('deletion_marker', 'live')._value.get()
+    decisions = metrics.CHECKS.labels('deletion_marker', 'live', 'allow', 'unattributed')._value.get()
+    reads = metrics.READS.labels('deletion_marker', 'live', 'miss', 'unattributed')._value.get()
     if enabled:
         enable(monkeypatch, 'deletion_marker_cache')
     for _ in range(6):
         assert deletion.get_user_deletion_wipe_status('u') is None
     assert len(env[0].reads) == expected
+    assert metrics.CALLS.labels('deletion_marker', 'live')._value.get() == calls + 6
+    assert metrics.CHECKS.labels('deletion_marker', 'live', 'allow', 'unattributed')._value.get() == decisions + 6
+    assert metrics.READS.labels('deletion_marker', 'live', 'miss', 'unattributed')._value.get() == reads + expected
 
 
 def test_deletion_next_request_fenced_after_real_intent_writer(env, monkeypatch):
+    # This read-counter fixture fakes the intent transaction and exercises
+    # cache invalidation. Atomic routing is covered with the real emulator.
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
     enable(monkeypatch, 'deletion_marker_cache')
     assert deletion.get_user_deletion_wipe_status('u') is None
 
@@ -152,6 +196,25 @@ def test_deletion_next_request_fenced_after_real_intent_writer(env, monkeypatch)
     assert deletion.get_user_deletion_wipe_status('u') == 'pending'  # Positive state stays durable.
     users.cancel_user_deletion_wipe('u')
     assert deletion.get_user_deletion_wipe_status('u') == 'cancelled'
+
+
+@pytest.mark.asyncio
+async def test_deletion_request_dedupe_counts_every_decision_but_only_issued_reads(env, monkeypatch):
+    from database import privacy_check_metrics as metrics
+
+    enable(monkeypatch, 'request_read_dedupe')
+    calls = metrics.CALLS.labels('deletion_marker', 'live')._value.get()
+    decisions = metrics.CHECKS.labels('deletion_marker', 'live', 'allow', 'unattributed')._value.get()
+    scope = cache.request_read_scope()
+    await anext(scope)
+    try:
+        for _ in range(6):
+            assert deletion.get_user_deletion_wipe_status('u') is None
+    finally:
+        await scope.aclose()
+    assert len(env[0].reads) == 6  # Deletion marker is not memoized in request scope (Issue #24647)
+    assert metrics.CALLS.labels('deletion_marker', 'live')._value.get() == calls + 6
+    assert metrics.CHECKS.labels('deletion_marker', 'live', 'allow', 'unattributed')._value.get() == decisions + 6
 
 
 def test_lever_off_writer_still_fences_enabled_readers(env, monkeypatch):
@@ -209,10 +272,11 @@ def test_byok_cache_invalidated_by_real_deactivation_writer(env, monkeypatch):
     assert len(env[0].reads) == 1
     users.clear_byok_active('u')
     assert not users.is_byok_active('u')
-    assert len(env[0].reads) == 2
+    assert env[0].reads == ['users/u', 'account_deletions/u', 'users/u']
 
 
-@pytest.mark.parametrize('enabled,expected', [(False, 10), (True, 2)])
+# Each uncached total also reads the month document for the seconds Go published.
+@pytest.mark.parametrize('enabled,expected', [(False, 15), (True, 3)])
 def test_usage_month_counts_and_writer_never_undercounts(env, monkeypatch, enabled, expected):
     store, _ = env
     date = datetime(2026, 10, 16, tzinfo=timezone.utc)
@@ -230,6 +294,176 @@ def test_usage_month_counts_and_writer_never_undercounts(env, monkeypatch, enabl
     assert len(store.reads) == expected
     user_usage.update_hourly_usage('u', date, {'transcription_seconds': 100})
     assert user_usage.get_monthly_usage_stats_since('u', date, date)['transcription_seconds'] == 120
+
+
+@pytest.mark.parametrize('since', [False, True])
+def test_hourly_backed_cache_hit_without_projection_snapshot_is_skipped(env, monkeypatch, since):
+    from utils import executors, read_cache_shadow as shadow
+
+    enable(monkeypatch, 'usage_month_cache')
+    monkeypatch.setenv('OMI_USAGE_MONTH_TOTAL_SHADOW_RATE', '1')
+    submit, metric = Mock(), Mock()
+    monkeypatch.setattr(shadow, 'MONTH_SHADOW', metric)
+    monkeypatch.setattr(executors, 'submit_with_context', submit)
+    date = datetime(2026, 10, 16, tzinfo=timezone.utc)
+    read = user_usage.get_monthly_usage_stats_since if since else user_usage.get_monthly_usage_stats
+    args = ('u', date, date) if since else ('u', date)
+    expected = read(*args)
+    metric.labels.assert_not_called()
+    assert read(*args) == expected
+    submit.assert_not_called()
+    assert metric.labels.call_args.kwargs['path'] == 'cache_hit'
+    assert metric.labels.call_args.kwargs['outcome'] == 'skipped'
+
+
+def test_broken_hit_observer_does_not_fetch_or_change_response(env, monkeypatch):
+    enable(monkeypatch, 'usage_month_cache')
+    fetch = Mock(return_value={'total': 10})
+    observer = Mock(side_effect=RuntimeError('observer broken'))
+    assert cache.cached_read('usage_month_cache', 'u', 'v', fetch, on_hit=observer) == {'total': 10}
+    assert cache.cached_read('usage_month_cache', 'u', 'v', fetch, on_hit=observer) == {'total': 10}
+    fetch.assert_called_once()
+    observer.assert_called_once_with({'total': 10})
+
+
+@pytest.mark.parametrize('start_day,expected', [(None, 17), (16, 16)])
+def test_fresh_usage_aggregates_hourly_totals_with_rpc_bound(env, monkeypatch, start_day, expected):
+    from database import firestore_document_probe as probe
+    from database.firestore_read_origin import current_read_origin
+
+    store, _ = env
+    for day in (1, 16):
+        key = f'2026-10-{day:02}-00'
+        store.docs[f'users/u/hourly_usage/{key}'] = {
+            'id': key,
+            'year': 2026,
+            'month': 10,
+            'transcription_seconds': day,
+        }
+    options_seen = []
+    recorded = Mock()
+    monkeypatch.setattr(user_usage, 'record_firestore_read', recorded)
+    caller_counter = probe.FIRESTORE_BILLED_READS_BY_CALLER.labels(
+        collection='users/hourly_usage',
+        kind='query',
+        caller='database.user_usage:read_hourly_usage_for_shadow',
+        engine='other',
+        population='other',
+    )
+    origin_counter = probe.FIRESTORE_BILLED_READS_BY_ORIGIN.labels(
+        collection='users/hourly_usage', kind='query', origin='job:usage_month_total_shadow'
+    )
+    before_caller, before_origin = caller_counter._value.get(), origin_counter._value.get()
+    stream = Ref.stream
+
+    def bounded_stream(query, read_time, *, timeout, caller):
+        assert query.count == 745
+        assert current_read_origin() == 'job:usage_month_total_shadow'
+        options_seen.append((read_time, timeout))
+        return probe.observe_query_stream(query, stream(query), caller=caller)
+
+    monkeypatch.setattr(
+        Ref, '_parent', property(lambda self: SimpleNamespace(_path=tuple(self.path.split('/')))), raising=False
+    )
+    date = datetime(2026, 10, 16, tzinfo=timezone.utc)
+    start = date.replace(day=start_day) if start_day else None
+    assert (
+        user_usage.read_hourly_usage_for_shadow('u', date, start, 5, read_time=date, stream_snapshot=bounded_stream)[
+            'transcription_seconds'
+        ]
+        == expected
+    )
+    assert options_seen == [(date, 5)]
+    recorded.assert_called_once_with(
+        user_usage.FirestoreReadFamily.LISTEN_MONTHLY_USAGE,
+        user_usage.FirestoreReadMode.BOUNDED,
+        2 if start_day is None else 1,
+    )
+    count = 2 if start_day is None else 1
+    assert caller_counter._value.get() == before_caller + count
+    assert origin_counter._value.get() == before_origin + count
+    assert not store.writes
+
+
+@pytest.mark.parametrize('since', [False, True])
+def test_real_projection_cache_compares_hourly_float_sums_as_match(env, monkeypatch, since):
+    from utils import executors, read_cache_shadow as shadow
+
+    store, _ = env
+    enable(monkeypatch, 'usage_month_cache', 'usage_month_total')
+    monkeypatch.setenv('FSR_USAGE_MONTH_TOTAL_EPOCH', 'v1')
+    monkeypatch.setenv('OMI_USAGE_MONTH_TOTAL_SHADOW_RATE', '1')
+    values = [0.1, 0.2, 0.3]
+    total = sum(reversed(values))
+    assert total != sum(values)
+    projection = dict.fromkeys(user_usage.monthly_usage_totals.FIELDS, 3)
+    projection.update(transcription_seconds=total, speech_seconds=total)
+    store.docs['users/u/monthly_usage_totals/2026-10'] = {
+        'ready': True,
+        'schema_version': 1,
+        'epoch': 'v1',
+        'totals': projection,
+        'days': {'16': projection},
+    }
+    for hour, value in enumerate(values):
+        key = f'2026-10-16-{hour:02d}'
+        store.docs[f'users/u/hourly_usage/{key}'] = {
+            'id': key,
+            'year': 2026,
+            'month': 10,
+            **dict.fromkeys(shadow.USAGE_FIELDS, 1),
+            'transcription_seconds': value,
+            'speech_seconds': value,
+        }
+    stream = Mock(side_effect=lambda query, read_time, **options: query.stream())
+    monkeypatch.setattr(firestore_snapshot_query, 'stream_at_read_time', stream)
+    install_month_shadow()
+    pending, metric = [], Mock()
+    monkeypatch.setattr(executors, 'submit_with_context', lambda pool, fn: pending.append(fn))
+    monkeypatch.setattr(shadow, 'MONTH_SHADOW', metric)
+    date = datetime(2026, 10, 16, tzinfo=timezone.utc)
+    read = user_usage.get_monthly_usage_stats_since if since else user_usage.get_monthly_usage_stats
+    args = ('u', date, date) if since else ('u', date)
+    first = read(*args)
+    assert first == projection
+    first['transcription_seconds'] = 500  # Callers cannot mutate either sampled value.
+    assert read(*args) == projection
+    stream.assert_not_called()
+    assert len(pending) == 2
+    for compare in pending:
+        compare()
+    assert [(c.kwargs['path'], c.kwargs['outcome']) for c in metric.labels.call_args_list] == [
+        ('total_uncached', 'match'),
+        ('cache_hit', 'match'),
+    ]
+    for call in stream.call_args_list:
+        query, read_time = call.args
+        assert read_time == datetime(2026, 11, 24, tzinfo=timezone.utc)
+        assert ('id', '>=', '2026-10-16-00') in query.filters if since else len(query.filters) == 2
+        assert call.kwargs['timeout'] == 5.0
+    assert not store.writes
+
+
+@pytest.mark.parametrize('documents', [744, 745, 746])
+def test_usage_document_limit_is_bounded_and_skips_incomplete_comparison(env, monkeypatch, documents):
+    from utils import executors, read_cache_shadow as shadow
+
+    store, _ = env
+    for number in range(documents):
+        store.docs[f'users/u/hourly_usage/{number:04d}'] = {'year': 2026, 'month': 10}
+    monkeypatch.setattr(firestore_snapshot_query, 'stream_at_read_time', lambda query, *a, **kw: query.stream())
+    install_month_shadow()
+    monkeypatch.setenv('OMI_USAGE_MONTH_TOTAL_SHADOW_RATE', '1')
+    pending, metric = [], Mock()
+    monkeypatch.setattr(executors, 'submit_with_context', lambda pool, fn: pending.append(fn))
+    monkeypatch.setattr(shadow, 'MONTH_SHADOW', metric)
+    date = datetime(2026, 10, 16, tzinfo=timezone.utc)
+    monthly_usage_observation.observe_monthly_usage(
+        'total_uncached', 'u', date, None, dict.fromkeys(shadow.USAGE_FIELDS, 0), store, date, 'v1'
+    )
+    pending.pop()()
+    assert len(store.reads) == min(documents, 745)
+    assert metric.labels.call_args.kwargs['outcome'] == ('skipped' if documents >= 745 else 'match')
 
 
 def test_usage_month_and_launch_boundary_separate(env, monkeypatch):
@@ -258,6 +492,8 @@ def test_redis_down_falls_back_to_firestore(env, monkeypatch, family):
     class Down:
         def eval(self, *args):
             raise ConnectionError('unavailable')
+
+        evalsha = eval
 
     monkeypatch.setattr(cache, '_redis', Down)
     for _ in range(2):
@@ -347,6 +583,59 @@ def test_request_memo_crosses_fastapi_threadpool_and_resets(env, monkeypatch, en
     assert len(env[0].reads) == expected
 
 
+def test_request_dedupe_projects_stripe_renewal_state(env, monkeypatch):
+    enable(monkeypatch, 'request_read_dedupe')
+    subscription = env[0].docs['users/u']['subscription']
+    subscription.update(
+        {
+            'plan': 'unlimited_v2',
+            'status': 'active',
+            'stripe_subscription_id': 'sub_test',
+            'cancel_at_period_end': False,
+        }
+    )
+    env[0].docs['users/u']['stripe_renewal_state'] = {
+        'subscription_id': 'sub_test',
+        'cancel_at_period_end': True,
+        'revision': 'confirmed',
+    }
+
+    async def request():
+        scope = cache.request_read_scope()
+        await anext(scope)
+        try:
+            assert users.get_user_subscription('u').cancel_at_period_end is True
+        finally:
+            await scope.aclose()
+
+    asyncio.run(request())
+    assert len(env[0].reads) == 1
+
+
+def test_request_dedupe_ignores_a_fence_left_on_a_terminal_row(env, monkeypatch):
+    enable(monkeypatch, 'request_read_dedupe')
+    subscription = env[0].docs['users/u']['subscription']
+    subscription.update({'stripe_subscription_id': 'sub_test', 'cancel_at_period_end': False})
+    env[0].docs['users/u']['stripe_renewal_state'] = {
+        'subscription_id': 'sub_test',
+        'cancel_at_period_end': True,
+        'revision': 'stale',
+    }
+
+    async def request():
+        scope = cache.request_read_scope()
+        await anext(scope)
+        try:
+            # The default fixture is a Basic row; a leftover fence must not make it
+            # look like a cancelled paid plan.
+            assert users.get_user_subscription('u').cancel_at_period_end is False
+        finally:
+            await scope.aclose()
+
+    asyncio.run(request())
+    assert len(env[0].reads) == 1
+
+
 def test_request_writer_invalidates_shared_snapshot_and_return_value(env, monkeypatch):
     enable(monkeypatch, 'request_read_dedupe')
 
@@ -361,33 +650,22 @@ def test_request_writer_invalidates_shared_snapshot_and_return_value(env, monkey
             await scope.aclose()
 
     asyncio.run(request())
-    assert len(env[0].reads) == 2
+    assert len(env[0].reads) == 3  # one is the paid save reading the plan it replaces
 
 
-@pytest.mark.parametrize('enabled,expected', [(False, 12), (True, 3)])
-def test_desktop_serving_config_read_counts_and_platform_isolation(env, monkeypatch, enabled, expected):
+@pytest.mark.parametrize('enabled,expected', [(False, 8), (True, 2)])
+def test_desktop_serving_config_read_counts_and_copies(env, monkeypatch, enabled, expected):
     if enabled:
         enable(monkeypatch, 'serving_config_cache')
     store, _ = env
     store.docs['desktop_prompts/a'] = {'active': True, 'question': 'A', 'type': 'banner'}
     store.docs['desktop_prompts/b'] = {'active': True, 'question': 'B', 'type': 'stars'}
-    store.docs['desktop_update_policy/current'] = {
-        'active': True,
-        'maximum_build_number': 100,
-        'severity': 'required',
-        'platforms': ['macos'],
-    }
     for _ in range(4):
         prompts = serving_query_reads.list_active_desktop_prompt_snapshots(firestore_client=store)
         assert len(prompts) == 2
         doc = prompts[0].to_dict()
         doc['question'] = 'mutated'
-        policy = desktop_update_policy.get_desktop_update_policy(50, firestore_client=store)
-        assert policy['active']
-        policy['severity'] = 'none'
     assert len(store.reads) == expected
-    assert not desktop_update_policy.get_desktop_update_policy(200, firestore_client=store)['active']
-    assert not desktop_update_policy.get_desktop_update_policy(50, 'windows', firestore_client=store)['active']
     assert (
         serving_query_reads.list_active_desktop_prompt_snapshots(firestore_client=store)[0].to_dict()['question'] == 'A'
     )
@@ -411,13 +689,12 @@ def test_serving_config_expires_and_does_not_serve_stale_after_error(env, monkey
 @pytest.mark.parametrize(
     'route,enabled,expected',
     [
-        ('trial', False, 6),
-        ('trial', True, 2),
         # +1 per request (this case issues two) for the trial-eligibility read of
         # stripe_customer_id; it joins the entitlement projection when request_read_dedupe
         # is on, so the deduped budget below is unchanged.
-        ('subscription', False, 14),
-        ('subscription', True, 5),
+        # +1 per uncached month total for the seconds Go published.
+        ('subscription', False, 16),
+        ('subscription', True, 6),
     ],
 )
 def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enabled, expected):
@@ -434,20 +711,14 @@ def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enab
             'month': now.month,
             'transcription_seconds': 10,
         }
-    monkeypatch.setattr(auth, 'verify_token', lambda token: 'u')
+    monkeypatch.setattr(auth, 'verify_token', lambda token, **_: 'u')
     monkeypatch.setattr(auth, 'record_user_platform', lambda *args: None)
     monkeypatch.setattr(auth, 'record_client_device', lambda *args, **kwargs: None)
     monkeypatch.setattr(auth, 'validate_byok_request', lambda uid: None)
     monkeypatch.setattr(auth, '_recover_locked_content_if_request', lambda *args: None)
     monkeypatch.setattr(auth, '_enforce_cutover_http_if_request', lambda *args: None)
-    monkeypatch.setattr(subscription, 'TRIAL_PAYWALL_ENABLED', True)
-    monkeypatch.setattr(
-        subscription,
-        '_get_user',
-        lambda uid: SimpleNamespace(user_metadata=SimpleNamespace(creation_timestamp=(time.time() - 3600) * 1000)),
-    )
     monkeypatch.setattr(router, 'is_marketplace_reviewer', lambda uid: False)
-    monkeypatch.setattr(router, 'reconcile_basic_plan_with_stripe', lambda uid, sub: sub)
+    monkeypatch.setattr(router, 'reconcile_basic_plan_with_stripe', AsyncMock(return_value=None))
     monkeypatch.setattr(router, 'get_paid_plan_definitions', lambda: [])
     monkeypatch.setattr(router, 'should_hide_subscription_ui', lambda *args: False)
     monkeypatch.setattr(
@@ -467,7 +738,6 @@ def test_real_users_endpoints_read_count_with_auth(env, monkeypatch, route, enab
         },
     )
     app = FastAPI()
-    app.add_api_route('/v1/users/me/trial', router.get_user_trial_status)
     app.add_api_route('/v1/users/me/subscription', router.get_user_subscription_endpoint)
     with TestClient(app) as client:
         for _ in range(2):
@@ -517,13 +787,80 @@ def test_failed_writer_end_leaves_persistent_fence(env, monkeypatch):
                 raise ConnectionError('end unavailable')
             return real.eval(script, *args)
 
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
+
     monkeypatch.setattr(cache, '_redis', EndUnavailable)
     users.get_user_subscription('u')
     users.update_user_subscription('u', {'plan': 'operator', 'status': 'active'})
     monkeypatch.setattr(cache, '_redis', lambda: real)
     assert users.get_user_subscription('u').plan == PlanType.operator
     assert users.get_user_subscription('u').plan == PlanType.operator
-    assert len(env[0].reads) == 3
+    assert len(env[0].reads) == 4  # one is the paid save reading the plan it replaces
+
+
+@pytest.mark.parametrize('dedupe', [False, True])
+@pytest.mark.parametrize(
+    'grace,paired_days_ago,reason',
+    [
+        (False, None, 'plan_allowance_exhausted'),
+        (True, None, 'admitted'),
+        (False, 6, 'admitted'),
+        (False, 8, 'plan_allowance_exhausted'),
+    ],
+)
+async def test_default_monthly_credits_shadow_real_funding_without_an_extra_read(
+    env, monkeypatch, dedupe, grace, paired_days_ago, reason
+):
+    store, _ = env
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    monkeypatch.setenv('CAPTURE_COVERAGE_MODE', 'serve')
+    monkeypatch.delenv('SUBSCRIPTION_LAUNCH_DATE', raising=False)
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false')
+    if dedupe:
+        enable(monkeypatch, 'request_read_dedupe')
+    if grace:
+        start = int(time.time()) - 1
+        store.docs['users/u']['cloud_admission_grace'] = {
+            'invoice_id': 'synthetic',
+            'started_at': start,
+            'expires_at': start + 172800,
+            'consumed_at': None,
+        }
+    if paired_days_ago is not None:
+        store.docs['users/u']['first_device_paired_at'] = time.time() - paired_days_ago * 86400
+
+    def count():
+        return REGISTRY.get_sample_value('omi_cloud_admission_shadow_total', {'reason': reason}) or 0
+
+    before = count()
+    scope = cache.request_read_scope()
+    await anext(scope)
+    try:
+        assert subscription.has_transcription_credits('u', source='omi')
+    finally:
+        await scope.aclose()
+    assert count() == before + 1
+    assert len(store.reads) == (1 if dedupe else 2)
+    assert not store.writes
+
+
+def test_default_shadow_never_guesses_basic_funding_or_rereads_injected_facts(env, monkeypatch):
+    monkeypatch.delenv('CLOUD_ADMISSION_GATE_ENABLED', raising=False)
+    record = Mock()
+    monkeypatch.setattr(subscription, 'record_cloud_admission_shadow', record)
+    answer = subscription.resolve_transcription_allowance(
+        'u',
+        subscription=subscription.get_default_basic_subscription(),
+        byok_active=False,
+        usage={'transcription_seconds': 5},
+    )
+    assert answer.managed and answer.remaining_seconds == 17995
+    record.assert_called_once_with('unknown')
+    assert not env[0].reads and not env[0].writes
 
 
 def test_usage_allowance_exhausts_immediately_after_write(env, monkeypatch):
@@ -548,7 +885,8 @@ def test_corrupt_cache_falls_back_to_current_firestore(env, monkeypatch, family)
         expected = PlanType.basic
     elif family == 'deletion_marker_cache':
         read = lambda: deletion.get_user_deletion_wipe_status('u')
-        corrupt = 'cancelled'
+        # Found statuses are cacheable (SCA-3508 L2); a wrongly typed payload is not.
+        corrupt = {'wipe_status': 'cancelled'}
         expected = None
     else:
         read = lambda: user_usage.get_monthly_usage_stats('u', now)['transcription_seconds']
@@ -573,18 +911,6 @@ def test_desktop_prompts_endpoint_config_reads(env, monkeypatch, enabled, expect
     for _ in range(4):
         response = desktop_prompts.get_desktop_prompts(uid='u')
         assert [prompt.id for prompt in response.prompts] == ['a', 'b']
-    assert len(store.reads) == expected
-
-
-@pytest.mark.parametrize('enabled,expected', [(False, 4), (True, 1)])
-def test_desktop_update_policy_endpoint_config_reads(env, monkeypatch, enabled, expected):
-    if enabled:
-        enable(monkeypatch, 'serving_config_cache')
-    store, _ = env
-    monkeypatch.setattr(desktop_update_policy, 'get_firestore_client', lambda: store)
-    store.docs['desktop_update_policy/current'] = {'active': True, 'maximum_build_number': 100, 'severity': 'required'}
-    for _ in range(4):
-        assert updates.get_desktop_update_policy_endpoint(platform='macos', current_build=50)['active']
     assert len(store.reads) == expected
 
 
@@ -648,6 +974,12 @@ def test_both_invalidations_fail_staleness_expires_at_bound(env, monkeypatch, fa
                 raise ConnectionError('invalidation unavailable')
             return real.eval(script, *args)
 
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
+
     monkeypatch.setattr(cache, '_redis', InvalidationsUnavailable)
     with cache.writing(family, 'u'):
         durable[0] = 1
@@ -696,7 +1028,7 @@ def test_fresh_entitlement_refresh_discards_auth_memo_but_dedupes(env, monkeypat
             await scope.aclose()
 
     asyncio.run(request())
-    assert len(env[0].reads) == 2
+    assert len(env[0].reads) == 3  # one is the paid save reading the plan it replaces
 
 
 @pytest.mark.parametrize('delay', [5, 31])
@@ -711,6 +1043,12 @@ def test_delayed_publication_cannot_extend_deletion_bound(env, monkeypatch, dela
             if script == cache._PUBLISH:
                 clock[0] += delay
             return real.eval(script, *args)
+
+        def evalsha(self, sha, *args):
+            return self.eval(_SCRIPT_BY_SHA[sha], *args)
+
+        def time(self):
+            return real.time()
 
     monkeypatch.setattr(cache, '_redis', DelayedPublish)
     assert deletion.get_user_deletion_wipe_status('u') is None
@@ -757,3 +1095,115 @@ def test_streaming_route_with_read_scope_returns_200(monkeypatch):
     with TestClient(app, raise_server_exceptions=True) as client:
         response = client.get('/stream')
     assert response.status_code == 200 and response.content == b'ab'
+
+
+@pytest.mark.parametrize('switch,expected', [('true', 1), ('false', 6)])
+def test_deletion_found_status_cache_follows_kill_switch(env, monkeypatch, switch, expected):
+    # SCA-3508 L2: found statuses (allow and deny) share the absent entry's 30 s cap and writer fence.
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', switch)
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': 'pending'}
+    for _ in range(6):
+        assert deletion.get_user_deletion_wipe_status('u') == 'pending'
+    assert env[0].reads.count('account_deletions/u') == expected
+
+
+def test_deletion_found_status_cache_is_fenced_by_writer_and_bypassed_by_fresh(env, monkeypatch):
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', 'true')
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': 'pending'}
+    assert deletion.account_deletion_blocks_user_work('u') is True
+    assert deletion.account_deletion_blocks_user_work('u') is True
+    reads = env[0].reads.count('account_deletions/u')
+
+    # A fresh read always goes to Firestore.
+    assert deletion.account_deletion_blocks_user_work('u', fresh=True) is True
+    assert env[0].reads.count('account_deletions/u') == reads + 1
+
+    # A fenced marker writer (deny -> allow) is visible on the next read, not after the TTL.
+    users.cancel_user_deletion_wipe('u')
+    assert deletion.get_user_deletion_wipe_status('u') == 'cancelled'
+    assert deletion.account_deletion_blocks_user_work('u') is False
+
+
+def test_deletion_found_status_entry_respects_the_30s_cap(env, monkeypatch):
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', 'true')
+    monkeypatch.setenv('FSR_DELETION_NEGATIVE_TTL_SECONDS', '999')
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': 'pending'}
+    assert deletion.get_user_deletion_wipe_status('u') == 'pending'
+    key = cache._root('deletion_marker_cache', 'u') + ':data:absent:' + cache.plane_id(env[0])
+    assert 0 < env[1].pttl(key) <= 30_000
+
+
+def _mark_pending_writer(monkeypatch):
+    monkeypatch.setattr(
+        users,
+        '_mark_user_deletion_wipe_intent_txn',
+        lambda transaction, ref, job_id: ref.set({'wipe_status': 'pending', 'wipe_job_id': job_id}, merge=True)
+        or {'wipe_job_id': job_id, 'dispatch_claimed': True},
+    )
+    return lambda: users.mark_user_deletion_wipe_intent('u')
+
+
+@pytest.mark.parametrize(
+    'before,writer,after',
+    [
+        ('pending', 'cancel', 'cancelled'),  # deny -> allow
+        ('cancelled', 'mark', 'pending'),  # allow -> deny
+    ],
+)
+def test_deletion_found_status_stale_refill_racing_a_marker_write_is_fenced(env, monkeypatch, before, writer, after):
+    # SCA-3508 L2 proof: a read that started before a fenced marker write cannot publish its
+    # stale status after the write, for both allow and deny.
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', 'true')
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': before}
+    write = _mark_pending_writer(monkeypatch) if writer == 'mark' else (lambda: users.cancel_user_deletion_wipe('u'))
+    real = deletion._s4_read_deletion_status
+    raced = []
+
+    def read_then_race(uid, *, firestore_client=None):
+        status = real(uid, firestore_client=firestore_client)
+        if not raced:
+            raced.append(status)
+            write()  # Commits after the durable read, before the cache publish.
+        return status
+
+    monkeypatch.setattr(deletion, '_s4_read_deletion_status', read_then_race)
+    assert deletion.get_user_deletion_wipe_status('u') == before  # The in-flight read itself.
+    assert raced == [before]
+    assert env[0].docs['account_deletions/u']['wipe_status'] == after
+    assert deletion.get_user_deletion_wipe_status('u') == after
+    assert deletion.get_user_deletion_wipe_status('u') == after
+
+
+@pytest.mark.parametrize('before,writer,after', [('pending', 'cancel', 'cancelled'), ('cancelled', 'mark', 'pending')])
+def test_deletion_found_status_warm_entry_is_fenced_by_the_next_write(env, monkeypatch, before, writer, after):
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', 'true')
+    monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': before}
+    assert deletion.get_user_deletion_wipe_status('u') == before
+    assert deletion.get_user_deletion_wipe_status('u') == before  # Warm.
+    (_mark_pending_writer(monkeypatch) if writer == 'mark' else (lambda: users.cancel_user_deletion_wipe('u')))()
+    assert deletion.get_user_deletion_wipe_status('u') == after
+
+
+def test_deletion_found_status_redis_error_reads_firestore(env, monkeypatch):
+    monkeypatch.setenv('DELETION_MARKER_FOUND_CACHE', 'true')
+    enable(monkeypatch, 'deletion_marker_cache')
+    env[0].docs['account_deletions/u'] = {'wipe_status': 'pending'}
+
+    class Down:
+        def eval(self, *args):
+            raise ConnectionError('unavailable')
+
+        evalsha = eval
+
+    monkeypatch.setattr(cache, '_redis', Down)
+    for _ in range(3):
+        assert deletion.get_user_deletion_wipe_status('u') == 'pending'
+    assert env[0].reads.count('account_deletions/u') == 3

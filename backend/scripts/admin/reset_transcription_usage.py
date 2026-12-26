@@ -608,35 +608,13 @@ def resolve_account_view(uid: str) -> AccountView:
     plan = subscription.plan
     limits = get_plan_limits(plan)
     status = getattr(subscription.status, "value", str(subscription.status))
-    listening = limits.transcription_seconds
     return AccountView(
         plan_name=get_plan_display_name(plan),
         status=status,
-        listening_limit_seconds=None if listening is None else listening,
+        listening_limit_seconds=limits.transcription_seconds,
         chat_questions_limit=limits.chat_questions_per_month,
         chat_cost_usd_limit=limits.chat_cost_usd_per_month,
     )
-
-
-def resolve_plan_and_limit(uid: str) -> tuple[str, Optional[int]]:
-    """Return ``(plan_name, monthly_seconds_limit_or_None)``.
-
-    Uses ``get_user_valid_subscription`` — the same effective subscription the
-    enforcement path (``get_remaining_transcription_seconds``) uses. This is a
-    **non-mutating** read: unlike ``get_user_subscription``, it never creates a
-    default subscription or rewrites legacy ``free`` plans, so ``show`` and
-    dry-run commands stay genuinely read-only.
-
-    For a user whose paid plan has expired, this returns the Basic fallback
-    rather than the stored paid plan — matching what enforcement sees.
-
-    ``None`` limit = unlimited plan (operator/architect/unlimited/neo). The
-    transcription cap only bites basic + plus, whose limits come straight from
-    ``utils.subscription.get_plan_limits`` (Free still honors
-    ``BASIC_TIER_MINUTES_LIMIT_PER_MONTH`` via that helper).
-    """
-    view = resolve_account_view(uid)
-    return view.plan_name, view.listening_limit_seconds
 
 
 def apply_reset(client: Any, uid: str, plan: ResetPlan) -> None:
@@ -644,14 +622,32 @@ def apply_reset(client: Any, uid: str, plan: ResetPlan) -> None:
     if not plan.doc_ids:
         return
     from database.fsr_read_cache import writing
+    from database.monthly_usage_totals import commit_fenced
 
     with writing('usage_month_cache', uid):
-        hourly = client.collection("users").document(uid).collection("hourly_usage")
-        for chunk_start in range(0, len(plan.doc_ids), _BATCH_LIMIT):
-            batch = client.batch()
-            for doc_id in plan.doc_ids[chunk_start : chunk_start + _BATCH_LIMIT]:
-                batch.set(hourly.document(doc_id), {"transcription_seconds": 0}, merge=True)
-            batch.commit()
+        user_ref = client.collection("users").document(uid)
+        hourly = user_ref.collection("hourly_usage")
+        # A reset also invalidates each affected monthly projection atomically.
+        # Half the write limit leaves room even for one distinct month per doc.
+        chunk_size = _BATCH_LIMIT // 2
+        for chunk_start in range(0, len(plan.doc_ids), chunk_size):
+
+            def write(transaction):
+                months = set()
+                for doc_id in plan.doc_ids[chunk_start : chunk_start + chunk_size]:
+                    transaction.set(hourly.document(doc_id), {"transcription_seconds": 0}, merge=True)
+                    try:
+                        stamp = datetime.strptime(doc_id, '%Y-%m-%d-%H')
+                    except ValueError:
+                        # Noncanonical rows cannot have a ready monthly projection.
+                        continue
+                    months.add(stamp.strftime('%Y-%m'))
+                for month in months:
+                    transaction.set(
+                        user_ref.collection('monthly_usage_totals').document(month), {'ready': False}, merge=True
+                    )
+
+            commit_fenced(user_ref, write, firestore_client=client)
 
 
 def apply_chat_reset(client: Any, uid: str, plan: ChatResetPlan) -> None:

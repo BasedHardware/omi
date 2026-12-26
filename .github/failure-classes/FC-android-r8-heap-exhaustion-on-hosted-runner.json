@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-android-r8-heap-exhaustion-on-hosted-runner",
+  "family": "ci-merge-integrity",
+  "violated_contract": "Android Compile Smoke must finish its minified dev APK build on the hosted runner; an R8 heap exhaustion on an unchanged merge group must not eject the queued PR and rebuild work behind it.",
+  "canonical_prevention": "Keep the Gradle daemon heap above the observed R8 requirement with bounded headroom within the hosted runner's memory, and pin the selected value with a contract test.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/test_android_gradle_heap.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/android/gradle.properties",
+    ".github/scripts/test_android_gradle_heap.py"
+  ],
+  "status": "open"
+}

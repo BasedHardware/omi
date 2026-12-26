@@ -12,7 +12,8 @@ extension APIClient {
 
   /// Updates daily summary settings
   func updateDailySummarySettings(
-    enabled: Bool? = nil, hour: Int? = nil, depth: DailySummaryDepth? = nil
+    enabled: Bool? = nil, hour: Int? = nil, depth: DailySummaryDepth? = nil,
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws {
     struct UpdateRequest: Encodable {
       let enabled: Bool?
@@ -24,7 +25,8 @@ extension APIClient {
       let depth: DailySummaryDepth?
     }
     let body = UpdateRequest(enabled: enabled, hour: hour, depth: depth)
-    let response: StatusResponse = try await patch("v1/users/daily-summary-settings", body: body)
+    let response: StatusResponse = try await patch(
+      "v1/users/daily-summary-settings", body: body, authorizationSnapshot: authorizationSnapshot)
     guard response.status == "ok" else {
       throw DailySummaryDepthSaveError.notConfirmed
     }
@@ -121,32 +123,46 @@ extension APIClient {
   }
 
   /// Sets recording permission
-  func setRecordingPermission(enabled: Bool) async throws {
+  func setRecordingPermission(
+    enabled: Bool,
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws {
     guard let url = URL(string: baseURL + "v1/users/store-recording-permission?value=\(enabled)") else {
       throw APIError.invalidResponse
     }
+    let authPolicy = try resolvedRequestAuthPolicy(expectedOwnerId: nil, authorizationSnapshot: authorizationSnapshot)
+    try validateExpectedOwner(authPolicy)
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
-    request.allHTTPHeaderFields = try await buildHeaders(requireAuth: true)
+    request.allHTTPHeaderFields = try await buildHeaders(
+      requireAuth: true, expectedAuthOwnerId: authPolicy.expectedAuthOwnerId)
 
-    try await performVoidRequest(request)
+    try await performVoidRequest(request, authPolicy: authPolicy)
   }
 
   /// Fetches private cloud sync setting
-  func getPrivateCloudSync() async throws -> PrivateCloudSyncResponse {
-    return try await get("v1/users/private-cloud-sync")
+  func getPrivateCloudSync(
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws -> PrivateCloudSyncResponse {
+    return try await get("v1/users/private-cloud-sync", authorizationSnapshot: authorizationSnapshot)
   }
 
   /// Sets private cloud sync
-  func setPrivateCloudSync(enabled: Bool) async throws {
+  func setPrivateCloudSync(
+    enabled: Bool,
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws {
     guard let url = URL(string: baseURL + "v1/users/private-cloud-sync?value=\(enabled)") else {
       throw APIError.invalidResponse
     }
+    let authPolicy = try resolvedRequestAuthPolicy(expectedOwnerId: nil, authorizationSnapshot: authorizationSnapshot)
+    try validateExpectedOwner(authPolicy)
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
-    request.allHTTPHeaderFields = try await buildHeaders(requireAuth: true)
+    request.allHTTPHeaderFields = try await buildHeaders(
+      requireAuth: true, expectedAuthOwnerId: authPolicy.expectedAuthOwnerId)
 
-    try await performVoidRequest(request)
+    try await performVoidRequest(request, authPolicy: authPolicy)
   }
 
   /// Fetches notification settings
@@ -202,15 +218,19 @@ extension APIClient {
   // MARK: - Assistant Settings API
 
   /// Fetches assistant settings from the backend
-  func getAssistantSettings() async throws -> AssistantSettingsResponse {
-    return try await get("v1/users/assistant-settings")
+  func getAssistantSettings(authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil) async throws
+    -> AssistantSettingsResponse
+  {
+    return try await get("v1/users/assistant-settings", authorizationSnapshot: authorizationSnapshot)
   }
 
   /// Updates assistant settings on the backend (partial update — only non-nil fields are changed)
-  func updateAssistantSettings(_ settings: AssistantSettingsResponse) async throws
+  func updateAssistantSettings(
+    _ settings: AssistantSettingsResponse, authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws
     -> AssistantSettingsResponse
   {
-    return try await patch("v1/users/assistant-settings", body: settings)
+    return try await patch("v1/users/assistant-settings", body: settings, authorizationSnapshot: authorizationSnapshot)
   }
 
   /// Fetches server-controlled desktop update/banner policy.
@@ -412,10 +432,10 @@ enum SubscriptionPlanType: Codable, Equatable, RawRepresentable {
   case basic  // display "Free"
   case plus
   case unlimited  // legacy — display "Neo"
-  case unlimitedV2
-  case architect  // display "Architect" ($400/mo, cost_usd quota)
+  case unlimitedV2  // display "Omi Pro" — the only plan sold
+  case architect  // retired — display "Architect" ($400/mo, cost_usd quota)
   case pro  // backward compat: old Firestore docs may still say "pro"
-  case `operator`  // display "Pro"
+  case `operator`  // retired — display "Operator"
   case unknown(String)
 
   init(rawValue: String) {
@@ -460,9 +480,9 @@ enum SubscriptionPlanType: Codable, Equatable, RawRepresentable {
     case .basic: return "Free"
     case .plus: return "Plus"
     case .unlimited: return "Neo"
-    case .unlimitedV2: return "Unlimited"
+    case .unlimitedV2: return "Omi Pro"
     case .architect, .pro: return "Architect"
-    case .operator: return "Pro"
+    case .operator: return "Operator"
     case .unknown: return "Plan unavailable"
     }
   }
@@ -477,11 +497,12 @@ enum SubscriptionPlanType: Codable, Equatable, RawRepresentable {
 }
 
 /// Title compatibility for catalogs that predate explicit plan IDs.
-/// Bare Pro is Operator; the retired Omi Pro title still identifies Architect.
+/// Omi Pro is `unlimited_v2`; bare Pro is the retired Operator plan.
 enum SubscriptionPlanNames {
   static func planId(from title: String) -> String? {
     let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if normalized.contains("architect") || normalized.contains("omi pro") { return "architect" }
+    if normalized.contains("omi pro") { return "unlimited_v2" }
+    if normalized.contains("architect") { return "architect" }
     if normalized.contains("operator") || normalized == "pro" || normalized.hasPrefix("pro ") {
       return "operator"
     }
@@ -672,6 +693,8 @@ struct UpgradeSubscriptionResponse: Codable {
 
 struct AvailablePlanPriceOption: Codable, Identifiable {
   let id: String
+  /// Backend plan id; older backends omit it and the title is parsed instead.
+  var planId: String? = nil
   let title: String
   let priceString: String
   let description: String?
@@ -684,6 +707,7 @@ struct AvailablePlanPriceOption: Codable, Identifiable {
     case priceString = "price_string"
     case unitAmount = "unit_amount"
     case isActive = "is_active"
+    case planId = "plan_id"
   }
 }
 

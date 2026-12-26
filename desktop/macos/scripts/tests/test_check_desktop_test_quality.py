@@ -66,6 +66,15 @@ class CollectionSafetyTests(unittest.TestCase):
         self.assertIn("#9288", guidance)
         self.assertIn("static tripwire", guidance)
 
+    def test_diagnostics_print_the_escape_templates(self) -> None:
+        for guidance, template in [
+            (CHECKER.COLLECTION_SAFETY_GUIDANCE, "// omi-collection-safety: static-unique-keys --"),
+            (CHECKER.SOURCE_INSPECTION_GUIDANCE, "// omi-test-quality: source-inspection -- static contract:"),
+            (CHECKER.WALL_CLOCK_GUIDANCE, "// omi-test-quality: wall-clock-wait --"),
+        ]:
+            with self.subTest(template=template):
+                self.assertIn(template, guidance)
+
 
 class TestQualityRatchetTests(unittest.TestCase):
     def test_counts_behavioral_source_inspection_at_exact_site(self) -> None:

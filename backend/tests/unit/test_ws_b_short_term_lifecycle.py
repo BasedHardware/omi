@@ -6,6 +6,7 @@ import importlib
 import os
 import sys
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from google.api_core.exceptions import NotFound
@@ -38,8 +39,15 @@ _RUNTIME_MODULES = (
     "utils.memory.canonical_memory_adapter",
     "utils.memory.required_promotion",
     "utils.memory.canonical_required_processing",
+    "utils.memory.required_intake",
     "utils.memory.short_term_promotion",
 )
+
+
+@pytest.fixture(autouse=True)
+def _manual_processor_ownership(monkeypatch):
+    # This suite explicitly drives required normalization and retry clocks.
+    monkeypatch.setenv('MEMORY_REQUIRED_INTAKE_ENABLED', 'false')
 
 
 def _load_runtime() -> None:
@@ -113,11 +121,14 @@ class _Snapshot:
 
 
 class _Document:
+    def collection(self, name):
+        return _Collection(self.db, f'{self.path}/{name}')
+
     def __init__(self, db, path):
         self.db = db
         self.path = path
 
-    def get(self, transaction=None):
+    def get(self, transaction=None, **_kwargs):
         if self.path not in self.db.docs:
             return _Snapshot(None, exists=False)
         return _Snapshot(self.db.docs[self.path])
@@ -135,6 +146,9 @@ class _Document:
 
 
 class _Collection:
+    def document(self, key):
+        return _Document(self.db, f'{self.path}/{key}')
+
     def __init__(self, db, path, filters=None, order_fields=None, limit_count=None):
         self.db = db
         self.path = path
@@ -241,6 +255,9 @@ class _Transaction:
 
 
 class _Db:
+    def get_all(self, refs, **kwargs):
+        return [SimpleNamespace(id=ref.path.rsplit('/', 1)[-1], exists=ref.path in self.docs) for ref in refs]
+
     def __init__(self, uid):
         self.docs = {
             f"users/{uid}/memory_state/apply_control": MemoryControlState(
@@ -816,7 +833,9 @@ def test_identical_user_review_is_idempotent_without_corroboration_inflation(mon
     assert second.last_corroborated_at == first.last_corroborated_at
 
 
-def test_expired_short_term_remains_visible_until_ttl_disposition_is_applied(monkeypatch, caplog):
+@pytest.mark.parametrize('enabled', [True, False])
+def test_expired_short_term_remains_visible_until_ttl_disposition_is_applied(monkeypatch, caplog, enabled):
+    monkeypatch.setenv('MEMORY_UNDECIDED_VISIBLE', 'true' if enabled else 'false')
     uid = "uid-expired"
     _set_canonical(monkeypatch, uid)
     db = _Db(uid)
@@ -866,6 +885,12 @@ def test_expired_short_term_remains_visible_until_ttl_disposition_is_applied(mon
             run_id="run-expiry",
         )
 
+    if enabled:
+        assert [memory.id for memory in read_canonical_memories(uid, db_client=db, now=NOW)] == [item.memory_id]
+        assert report.lifecycle_created_count == 0
+        assert report.lifecycle_terminal_count == 0
+        assert db.docs[f"users/{uid}/memory_items/{item.memory_id}"]["status"] == "active"
+        return
     assert read_canonical_memories(uid, db_client=db, now=NOW) == []
     assert report.lifecycle_created_count == 1
     assert report.lifecycle_terminal_count == 1

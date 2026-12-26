@@ -1,0 +1,1211 @@
+{
+ "cases": {
+  "gateway-accounting-refused-for-deleting-account": {
+   "attempts": [],
+   "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "7d1f5c0a-93a1-4a52-8a41-0c2f6f1f3b10"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 200,
+   "user_days": 0
+  },
+  "gateway-auth-caller-not-allowed": {
+   "attempts": [],
+   "body": "{\"detail\":\"service caller is not allowed\"}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "97973fc7-5653-4742-b124-3677257c2fd6"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 403,
+   "user_days": 0
+  },
+  "gateway-auth-missing-caller": {
+   "attempts": [],
+   "body": "{\"detail\":\"missing service caller\"}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "a57b79b6-be4a-4016-b209-412141bae668"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 403,
+   "user_days": 0
+  },
+  "gateway-auth-missing-token": {
+   "attempts": [],
+   "body": "{\"detail\":\"invalid service authentication\"}",
+   "claims": [],
+   "headers": {
+    "www-authenticate": "Bearer",
+    "x-omi-request-id": "ec1dc438-9c33-45c1-b185-108878752b88"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 401,
+   "user_days": 0
+  },
+  "gateway-auth-uid-not-a-document-id": {
+   "attempts": [],
+   "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "2db383ef-f07b-4a10-8ef8-b3271a20f23c"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 200,
+   "user_days": 0
+  },
+  "gateway-auth-wrong-token": {
+   "attempts": [],
+   "body": "{\"detail\":\"invalid service authentication\"}",
+   "claims": [],
+   "headers": {
+    "www-authenticate": "Bearer",
+    "x-omi-request-id": "39921965-63fa-43b1-b35a-03457e787dfc"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 401,
+   "user_days": 0
+  },
+  "gateway-chat-body-not-object": {
+   "attempts": [],
+   "body": "{\"error\":{\"message\":\"request body must be an object\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"invalid_request\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "2621d7ae-5829-49c1-b7a6-4b6f75eecc65"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-chat-byok-forwarded-key": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "excluded",
+     "error_class": "none",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "success",
+     "payer": "byok",
+     "provider": "openai",
+     "request_id": "fbf06c7b-e663-4c7f-bf6e-1d3ba733bd19",
+     "retry_ordinal": 1,
+     "total_tokens": 18,
+     "usage_status": "confirmed",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "fbf06c7b-e663-4c7f-bf6e-1d3ba733bd19"
+   },
+   "provider_authorization": [
+    "Bearer byok-test-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 200,
+   "user_days": 1
+  },
+  "gateway-chat-byok-provider-429": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "excluded",
+     "error_class": "byok_rate_limit",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "error",
+     "payer": "byok",
+     "provider": "openai",
+     "request_id": "e811dbbf-7980-476b-a2d8-23a74aceaa51",
+     "retry_ordinal": 1,
+     "total_tokens": 0,
+     "usage_status": "indeterminate",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"error\":{\"message\":\"provider request failed: byok_rate_limit\",\"type\":\"rate_limit_error\",\"param\":\"provider\",\"code\":\"credential_failure\",\"failure_class\":\"byok_rate_limit\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "e811dbbf-7980-476b-a2d8-23a74aceaa51"
+   },
+   "provider_authorization": [
+    "Bearer byok-test-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 429,
+   "user_days": 1
+  },
+  "gateway-chat-idempotency-header-on-ordinary-route": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_operations_route_required\",\"message\":\"idempotency_operations_route_required\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "2e583d65-7ae4-4ded-a1f7-ca1faeaab434"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-chat-invalid-json": {
+   "attempts": [],
+   "body": "{\"error\":{\"message\":\"request body must be valid JSON\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"invalid_request\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "e6d6b0bd-56b9-4460-9f6a-61b55fd524fb"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-chat-no-owner": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "complete",
+     "error_class": "none",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "success",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "25e7feae-0280-4875-bce7-aa6edb70f9e4",
+     "retry_ordinal": 1,
+     "total_tokens": 18,
+     "usage_status": "confirmed",
+     "user_uid": null
+    }
+   ],
+   "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "25e7feae-0280-4875-bce7-aa6edb70f9e4"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 200,
+   "user_days": 0
+  },
+  "gateway-chat-provider-200-wrong-shape": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "missing",
+     "error_class": "provider_5xx_omi_paid",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "error",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "6a4745c0-7000-4147-a4b1-58df96207903",
+     "retry_ordinal": 1,
+     "total_tokens": 0,
+     "usage_status": "indeterminate",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "6a4745c0-7000-4147-a4b1-58df96207903"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 502,
+   "user_days": 1
+  },
+  "gateway-chat-provider-401-managed": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "missing",
+     "error_class": "invalid_config",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "error",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "03271186-c81d-476f-9dd3-a8027c4875c6",
+     "retry_ordinal": 1,
+     "total_tokens": 0,
+     "usage_status": "indeterminate",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"error\":{\"message\":\"provider request failed: invalid_config\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"invalid_route_config\",\"failure_class\":\"invalid_config\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "03271186-c81d-476f-9dd3-a8027c4875c6"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 503,
+   "user_days": 1
+  },
+  "gateway-chat-provider-5xx": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "missing",
+     "error_class": "provider_5xx_omi_paid",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "error",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "6ce3edc2-5bac-4e71-90df-16108f46c4a0",
+     "retry_ordinal": 1,
+     "total_tokens": 0,
+     "usage_status": "indeterminate",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "6ce3edc2-5bac-4e71-90df-16108f46c4a0"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 502,
+   "user_days": 1
+  },
+  "gateway-chat-request-id-echo": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "complete",
+     "error_class": "none",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "success",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "7d1f5c0a-93a1-4a52-8a41-0c2f6f1f3b10",
+     "retry_ordinal": 1,
+     "total_tokens": 18,
+     "usage_status": "confirmed",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "7d1f5c0a-93a1-4a52-8a41-0c2f6f1f3b10"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 200,
+   "user_days": 1
+  },
+  "gateway-chat-request-id-not-a-uuid": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "complete",
+     "error_class": "none",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "success",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "6617e359-a604-46ac-a6e8-4a1c7c7f41df",
+     "retry_ordinal": 1,
+     "total_tokens": 18,
+     "usage_status": "confirmed",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "6617e359-a604-46ac-a6e8-4a1c7c7f41df"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 200,
+   "user_days": 1
+  },
+  "gateway-chat-retry-then-success-writes-two-attempts": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "missing",
+     "error_class": "provider_5xx_omi_paid",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "error",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "7d1f5c0a-93a1-4a52-8a41-0c2f6f1f3b10",
+     "retry_ordinal": 1,
+     "total_tokens": 0,
+     "usage_status": "indeterminate",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "7d1f5c0a-93a1-4a52-8a41-0c2f6f1f3b10"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 502,
+   "user_days": 1
+  },
+  "gateway-chat-success-writes-one-attempt": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "complete",
+     "error_class": "none",
+     "feature": "chat",
+     "outcome": "success",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "7d1f5c0a-93a1-4a52-8a41-0c2f6f1f3b10",
+     "retry_ordinal": 1,
+     "total_tokens": 18,
+     "usage_status": "confirmed",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "7d1f5c0a-93a1-4a52-8a41-0c2f6f1f3b10"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 200,
+   "user_days": 1
+  },
+  "gateway-chat-unknown-model": {
+   "attempts": [],
+   "body": "{\"error\":{\"message\":\"auto lane not found: omi:auto:none\",\"type\":\"api_error\",\"param\":\"model\",\"code\":\"model_not_found\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "540c3ab4-3ed8-4cfc-a3a2-42c1b9dc321d"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 404,
+   "user_days": 0
+  },
+  "gateway-embeddings-missing-input": {
+   "attempts": [],
+   "body": "{\"error\":{\"message\":\"input must be a string or a list of strings\",\"type\":\"invalid_request_error\",\"param\":\"input\",\"code\":\"invalid_request\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "5f5266f0-322f-442f-9049-6a3147e83350"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-embeddings-provider-429": {
+   "attempts": [
+    {
+     "api_surface": "openai_embeddings",
+     "cost_attribution_status": "missing",
+     "error_class": "provider_429_omi_paid",
+     "feature": "omi:auto:openai-embeddings",
+     "outcome": "error",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "bcf44fca-461a-414c-a48d-eca524ed331e",
+     "retry_ordinal": 1,
+     "total_tokens": 0,
+     "usage_status": "indeterminate",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"error\":{\"message\":\"provider request failed: provider_429_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_429_omi_paid\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "bcf44fca-461a-414c-a48d-eca524ed331e"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/embeddings"
+   ],
+   "results": 0,
+   "status": 502,
+   "user_days": 1
+  },
+  "gateway-embeddings-success": {
+   "attempts": [
+    {
+     "api_surface": "openai_embeddings",
+     "cost_attribution_status": "complete",
+     "error_class": "none",
+     "feature": "omi:auto:openai-embeddings",
+     "outcome": "success",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "7916f2dd-f4be-4df5-921d-3a6b1c795955",
+     "retry_ordinal": 1,
+     "total_tokens": 3,
+     "usage_status": "confirmed",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"data\":[{\"embedding\":[0.25,-0.5],\"index\":0,\"object\":\"embedding\"}],\"model\":\"provider-embedding\",\"object\":\"list\",\"usage\":{\"prompt_tokens\":3,\"total_tokens\":3}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "7916f2dd-f4be-4df5-921d-3a6b1c795955"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/embeddings"
+   ],
+   "results": 0,
+   "status": 200,
+   "user_days": 1
+  },
+  "gateway-health-open": {
+   "attempts": [],
+   "body": "{\"status\":\"healthy\"}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "d7664ec0-07a1-44cb-910b-724bd0bdf450"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 200,
+   "user_days": 0
+  },
+  "gateway-keyed-body-not-object": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_nonstreaming_object_required\",\"message\":\"idempotency_nonstreaming_object_required\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "d39180dd-4cf7-4163-8736-8637a25439ed"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-keyed-claim-expired": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_expired\",\"message\":\"idempotency_expired\"}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "e0f5a57e-0ce0-4cde-8fd1-ba86d9bac753"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 1,
+   "status": 410,
+   "user_days": 0
+  },
+  "gateway-keyed-claim-from-another-environment": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_store_unavailable\",\"message\":\"idempotency_store_unavailable\"}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "d694c63a-5661-4551-a844-93bd61bc673f"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 1,
+   "status": 503,
+   "user_days": 0
+  },
+  "gateway-keyed-concurrent-one-dispatch": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_pending\",\"message\":\"idempotency_pending\"}}",
+   "claims": [
+    {
+     "state": "pending"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "retry-after": "2",
+    "x-omi-request-id": "d6b3c393-b1ae-46be-9010-5e189885f396"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 409,
+   "user_days": 0
+  },
+  "gateway-keyed-conflict-against-committed": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_conflict\",\"message\":\"idempotency_conflict\"}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "ef85e0b5-e923-4fea-aaab-da8734b1c4c3"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 1,
+   "status": 409,
+   "user_days": 0
+  },
+  "gateway-keyed-conflict-different-body": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_conflict\",\"message\":\"idempotency_conflict\"}}",
+   "claims": [
+    {
+     "state": "pending"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "bb12207f-a531-46d5-b70a-dc86d9a9f208"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 409,
+   "user_days": 0
+  },
+  "gateway-keyed-first-post-commits-result-and-attempt": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "complete",
+     "error_class": "none",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "success",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+     "retry_ordinal": 1,
+     "total_tokens": 18,
+     "usage_status": "confirmed",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"synthetic answer\",\"role\":\"assistant\"}}],\"created\":1,\"id\":\"chatcmpl-fake\",\"model\":\"omi:auto:conv-structure\",\"object\":\"chat.completion\",\"usage\":{\"completion_tokens\":7,\"prompt_tokens\":11,\"total_tokens\":18}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-idempotency-key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+    "x-omi-request-id": "a464649a-39fa-4d6b-9a0f-3954f4d7d9f5"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 1,
+   "status": 200,
+   "user_days": 1
+  },
+  "gateway-keyed-indeterminate-is-held": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_indeterminate\",\"message\":\"idempotency_indeterminate\"}}",
+   "claims": [
+    {
+     "state": "indeterminate"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "94415449-a891-42af-aecd-663481d0b874"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 409,
+   "user_days": 0
+  },
+  "gateway-keyed-invalid-json": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_invalid_body\",\"message\":\"idempotency_invalid_body\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "5a5f5027-1dcd-4648-9250-121a48cc9af8"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-keyed-key-not-canonical": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_invalid_key\",\"message\":\"idempotency_invalid_key\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "a7f0e409-ad2f-4311-98cd-94d7a5e9dbd6"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-keyed-lookup-hit": {
+   "attempts": [],
+   "body": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"provider-model\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"synthetic answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-idempotency-key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+    "x-omi-request-id": "49842f8b-3b9f-429c-9e8d-ebfa840164c7"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 1,
+   "status": 200,
+   "user_days": 0
+  },
+  "gateway-keyed-lookup-key-not-canonical": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_invalid_key\",\"message\":\"idempotency_invalid_key\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "e0f06ef0-08c7-4752-a717-a7f7ed9883a7"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-keyed-lookup-not-found": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_not_found\",\"message\":\"idempotency_not_found\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "751df58a-54b0-446b-a5dd-945e9b0abc66"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 404,
+   "user_days": 0
+  },
+  "gateway-keyed-lookup-other-user": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_not_found\",\"message\":\"idempotency_not_found\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "2e72ed81-7454-41b9-b48f-fd175ddce31c"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 404,
+   "user_days": 0
+  },
+  "gateway-keyed-lookup-owner-deleting": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_owner_unavailable\",\"message\":\"idempotency_owner_unavailable\"}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "b8fd87d7-ac35-4e7c-8364-01684309ed5c"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 1,
+   "status": 403,
+   "user_days": 0
+  },
+  "gateway-keyed-lookup-pending": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_pending\",\"message\":\"idempotency_pending\"}}",
+   "claims": [
+    {
+     "state": "pending"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "retry-after": "2",
+    "x-omi-request-id": "78885587-dbba-48b2-ba45-97c0ef6d3fdd"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 409,
+   "user_days": 0
+  },
+  "gateway-keyed-lookup-stored-refusal-has-no-completion": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_not_found\",\"message\":\"idempotency_not_found\"}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "ab427cd5-3cb6-4844-ade0-1f7832dd7aa5"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 1,
+   "status": 404,
+   "user_days": 0
+  },
+  "gateway-keyed-managed-429-proposal": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "missing",
+     "error_class": "provider_429_omi_paid",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "error",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+     "retry_ordinal": 1,
+     "total_tokens": 0,
+     "usage_status": "indeterminate",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"error\":{\"message\":\"provider request failed: provider_429_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_429_omi_paid\"}}",
+   "claims": [
+    {
+     "state": "indeterminate"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "35f96a51-11bb-474b-8b59-eac3731088c0"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 502,
+   "user_days": 1
+  },
+  "gateway-keyed-missing-key": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_invalid_key\",\"message\":\"idempotency_invalid_key\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "35124097-f7fa-4927-b48b-93b099c52522"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-keyed-owner-deleting": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_owner_unavailable\",\"message\":\"idempotency_owner_unavailable\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "a37e67db-6898-417f-ae6a-7034564d9bb4"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 403,
+   "user_days": 0
+  },
+  "gateway-keyed-owner-required": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_owner_required\",\"message\":\"idempotency_owner_required\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "c6fe4b28-fd51-4354-a8b2-c39e43af36f0"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-keyed-pending-past-window-is-held": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_indeterminate\",\"message\":\"idempotency_indeterminate\"}}",
+   "claims": [
+    {
+     "state": "pending"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "74f8af96-bd15-48a7-a58f-0934300f3be9"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 409,
+   "user_days": 0
+  },
+  "gateway-keyed-proactivity-feature-refused": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_proactivity_unsupported\",\"message\":\"idempotency_proactivity_unsupported\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "045e65f0-fe4b-4fef-8577-c51af14774f0"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-keyed-proactivity-header-refused": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_proactivity_unsupported\",\"message\":\"idempotency_proactivity_unsupported\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "91edc28f-1177-408c-93f1-0e03e3f20b2b"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-keyed-provider-4xx-is-committed": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "missing",
+     "error_class": "provider_invalid_request",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "error",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+     "retry_ordinal": 1,
+     "total_tokens": 0,
+     "usage_status": "indeterminate",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-idempotency-key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+    "x-omi-request-id": "e4797ab5-91cf-44db-8148-2d866ea3112d"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 1,
+   "status": 400,
+   "user_days": 1
+  },
+  "gateway-keyed-provider-5xx-is-held": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "missing",
+     "error_class": "provider_5xx_omi_paid",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "error",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+     "retry_ordinal": 1,
+     "total_tokens": 0,
+     "usage_status": "indeterminate",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"error\":{\"message\":\"provider request failed: provider_5xx_omi_paid\",\"type\":\"api_error\",\"param\":\"provider\",\"code\":\"provider_failure\",\"failure_class\":\"provider_5xx_omi_paid\"}}",
+   "claims": [
+    {
+     "state": "indeterminate"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "b57b7c46-4cb4-465a-8f6f-f7ecc1bbd8a1"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 502,
+   "user_days": 1
+  },
+  "gateway-keyed-replay-one-dispatch": {
+   "attempts": [],
+   "body": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"provider-model\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"synthetic answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-idempotency-key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+    "x-omi-request-id": "823f95e4-c155-435e-84ad-b3acc6be694a"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 1,
+   "status": 200,
+   "user_days": 0
+  },
+  "gateway-keyed-result-expired": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_expired\",\"message\":\"idempotency_expired\"}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "723c899e-c2e5-44f4-80a2-49e274297c86"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 1,
+   "status": 410,
+   "user_days": 0
+  },
+  "gateway-keyed-stored-refusal-is-replayed": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"credential_failure\"}}",
+   "claims": [
+    {
+     "state": "committed"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-idempotency-key": "0b0e7d5e-3b0a-4c58-9a3e-1f2f4d5e6a7b",
+    "x-omi-request-id": "aef1b4de-dc7d-4663-bb1b-1c699b724c07"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 1,
+   "status": 429,
+   "user_days": 0
+  },
+  "gateway-keyed-streaming-refused": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_nonstreaming_object_required\",\"message\":\"idempotency_nonstreaming_object_required\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "1fb9d8a2-4b08-45ce-a0c8-1fca2a02de73"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-keyed-two-key-headers": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_invalid_key\",\"message\":\"idempotency_invalid_key\"}}",
+   "claims": [],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "5d10ed96-a180-4060-af4c-bac91389251a"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 400,
+   "user_days": 0
+  },
+  "gateway-keyed-unknown-state-is-held": {
+   "attempts": [],
+   "body": "{\"error\":{\"code\":\"idempotency_indeterminate\",\"message\":\"idempotency_indeterminate\"}}",
+   "claims": [
+    {
+     "state": "settling"
+    }
+   ],
+   "headers": {
+    "cache-control": "no-store",
+    "x-omi-request-id": "a6f07ef8-17a2-4942-b5d3-50476f515f68"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 409,
+   "user_days": 0
+  },
+  "gateway-provider-4xx-message-is-bounded": {
+   "attempts": [
+    {
+     "api_surface": "openai_chat_completions",
+     "cost_attribution_status": "missing",
+     "error_class": "provider_invalid_request",
+     "feature": "omi:auto:conv-structure",
+     "outcome": "error",
+     "payer": "omi",
+     "provider": "openai",
+     "request_id": "1795abf5-b44f-4ac9-a765-72a34a7c31f1",
+     "retry_ordinal": 1,
+     "total_tokens": 0,
+     "usage_status": "indeterminate",
+     "user_uid": "uid-test-1"
+    }
+   ],
+   "body": "{\"error\":{\"message\":\"provider request failed: provider_invalid_request\",\"type\":\"invalid_request_error\",\"param\":\"provider\",\"code\":\"provider_request_rejected\",\"failure_class\":\"provider_invalid_request\",\"provider_rejection\":\"other_4xx\"}}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "1795abf5-b44f-4ac9-a765-72a34a7c31f1"
+   },
+   "provider_authorization": [
+    "Bearer test-provider-key"
+   ],
+   "provider_calls": [
+    "/v1/chat/completions"
+   ],
+   "results": 0,
+   "status": 400,
+   "user_days": 1
+  },
+  "gateway-ready-authenticated": {
+   "attempts": [],
+   "body": "{\"detail\":\"llm gateway managed web search provider is not configured\"}",
+   "claims": [],
+   "headers": {
+    "x-omi-request-id": "aa60e7cf-6b43-4206-86e9-d5f11abdd9b7"
+   },
+   "provider_authorization": [],
+   "provider_calls": [],
+   "results": 0,
+   "status": 503,
+   "user_days": 0
+  }
+ },
+ "python_commit": "6ff0370b9a918a48f12e4b855e7235198c97b501",
+ "skipped": [
+  "gateway-injected-fault-is-unknown-500"
+ ]
+}

@@ -38,6 +38,11 @@ let overflow = 0;
 const collections = new Set([
   "users",
   "adminData",
+  "adminAuditLog",
+  "adminUserReadAuditLog",
+  "adminProposals",
+  "adminProposalLocks",
+  "affiliate_payout_claims",
   "csat_ratings",
   "desktop_prompts",
   "plugins_data",

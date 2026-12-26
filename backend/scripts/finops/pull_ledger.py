@@ -7,15 +7,26 @@ uids are hashed sha256(uid)[:16] in flight.
 Usage:
   python3 pull_ledger.py --out DIR --dates 2026-09-06 [2026-09-05 ...]
 Optional: --page-size 5000 --project based-hardware --collection llm_gateway_attempts
+
+Ledger rows including back-stamped history expire 30 days after they are written
+(``ledger_expires_at``, backend/docs/llm-gateway-attempts-ttl.md). A date that
+old would read back partial or empty, so it is refused instead; read
+``llm_gateway_user_days`` for it.
 """
 
-import argparse, collections, csv, hashlib, json, os, subprocess, sys, time, urllib.error, urllib.request
+import argparse, collections, csv, datetime as dt, json, os, subprocess, sys, time, urllib.error, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
+from database.firestore_target import PROD_DATABASE, PROD_PROJECT, resolve_database_id  # noqa: E402
+
 import auth_http  # noqa: E402
+from finops_uid import uid_hash  # noqa: E402
 
 PROJECT_DEFAULT = "based-hardware"
 COLLECTION_DEFAULT = "llm_gateway_attempts"
+# Rows expire 30 days after they are written; a day stays whole until day + 29.
+READABLE_DAYS = 29
 ENV_SCRIPT = os.path.expanduser("~/.hermes/scripts/omi-prod-gcp-read-only-env.sh")
 FIELDS = [
     "user_uid",
@@ -97,8 +108,11 @@ def i(v):
 
 
 class Api:
-    def __init__(self, project, collection, timeout=300):
-        self.base = "https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents" % project
+    def __init__(self, project, collection, timeout=300, *, database=None):
+        database = resolve_database_id(project, database)
+        if project == PROD_PROJECT and database != PROD_DATABASE:
+            raise SystemExit(f"FinOps requires Firestore database {PROD_DATABASE}")
+        self.base = "https://firestore.googleapis.com/v1/projects/%s/databases/%s/documents" % (project, database)
         self.collection = collection
         self.timeout = timeout
         self.token = get_token()
@@ -204,7 +218,7 @@ class DayAgg:
     def add(self, f):
         plat = sval(f.get("app_platform")) or UNATTR
         uid = sval(f.get("user_uid"))
-        uh = hashlib.sha256(uid.encode()).hexdigest()[:16] if uid else "anonymous"
+        uh = uid_hash(uid) if uid else "anonymous"
         cost = i(sval(f.get("estimated_cost_micro_usd")))
         tier = s(sval(f.get("subscription_tier")))
         plan = s(sval(f.get("plan_id")))
@@ -411,17 +425,30 @@ def run_day(api, date, out, page_size):
     return elapsed
 
 
+def expired_dates(dates, today):
+    """Dates whose stamped ledger rows may already have been deleted by the TTL policy."""
+    oldest = today - dt.timedelta(days=READABLE_DAYS)
+    return [d for d in dates if dt.date.fromisoformat(d) < oldest]
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--out", required=True)
     p.add_argument("--dates", nargs="+", required=True)
     p.add_argument("--page-size", type=int, default=5000)
     p.add_argument("--project", default=PROJECT_DEFAULT)
+    p.add_argument("--database")
     p.add_argument("--collection", default=COLLECTION_DEFAULT)
     p.add_argument("--max-day-seconds", type=float, default=1500.0)
     a = p.parse_args()
+    expired = expired_dates(a.dates, dt.datetime.now(dt.timezone.utc).date())
+    if expired:
+        p.error("ledger rows for %s may have expired (30-day TTL); read llm_gateway_user_days" % ",".join(expired))
     os.makedirs(a.out, exist_ok=True)
-    api = Api(a.project, a.collection)
+    try:
+        api = Api(a.project, a.collection, database=a.database)
+    except ValueError as error:
+        p.error(str(error))
     for d in a.dates:
         el = run_day(api, d, a.out, a.page_size)
         if el > a.max_day_seconds:

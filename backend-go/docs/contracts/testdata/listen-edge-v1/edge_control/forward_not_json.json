@@ -1,0 +1,5 @@
+{
+  "description": "Text that is not JSON is forwarded.",
+  "text": "ping",
+  "result": "forward"
+}

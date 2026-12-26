@@ -17,7 +17,10 @@ traffic it scrapes, with no cross-environment comparison or labels.
 | `omi_live_stt_terminal_failures_total` | `provider`, `outcome`, `client_platform`, `deployment_environment`, `phase` | Provider failure detail correlated with a live-STT terminal. |
 | `omi_capture_finalization_reconciliations_total` | `outcome` | A stale durable capture job was requeued, or its requeue handoff failed. |
 | `omi_capture_finalization_failures_total` | `reason` | A persisted finalizer failed with one privacy-safe reason: `memory_fence`, `memory_config`, `provider`, `stale`, or `processing`. |
-| `listen_finalization_oldest_nonterminal_age_seconds` | none | Age of the oldest queued, leased, or BYOK-blocked capture finalization job. |
+| `listen_finalization_oldest_nonterminal_age_seconds` | none | Age of the oldest queued or leased system-owned capture finalization job; excludes BYOK-blocked waits and missing-audio waits whose recheck is on time. |
+| `listen_finalization_archive_waits` | none | Queued jobs waiting for missing audio, overdue ones included. Warned by `omi-finalization-archive-waits`. |
+| `listen_finalization_oldest_archive_wait_age_seconds` | none | Longest of those waits. Warned by `omi-finalization-archive-waits`. |
+| `listen_finalization_oldest_blocked_byok_age_seconds` | none | Age of the oldest job waiting for user BYOK credentials; informational, separate from system-owned age. |
 | `listen_finalization_durable_jobs` | `state` | Authoritative Firestore job projection: `accepted`, `success`, `failure`, `stale`, `nonterminal`, `blocked_byok`, or `terminal_unknown`. |
 
 `journey` is exactly `chat_response`, `pusher_session`, or
@@ -41,7 +44,7 @@ rewrite that contract:
 | Metric | Labels | Meaning |
 | --- | --- | --- |
 | `omi_client_journey_accepted_total` | `journey`, `client_kind`, `app_build` | A semantic journey was accepted. |
-| `omi_client_journey_terminal_total` | `journey`, `client_kind`, `app_build`, `outcome` | Its one-shot coarse terminal result. |
+| `omi_client_journey_terminal_total` | `journey`, `client_kind`, `app_build`, `outcome`, `reason` | Its one-shot terminal result with a closed issue reason. |
 | `omi_client_journey_issues_total` | `journey`, `client_kind`, `app_build`, `issue_class` | One bounded detail for a failed, degraded, or unknown terminal. |
 | `omi_client_journey_duration_seconds` | `journey`, `outcome` | Acceptance-to-terminal duration. |
 
@@ -49,8 +52,12 @@ rewrite that contract:
 sentinel `unknown`. `degraded` means the request completed but did not deliver
 the requested primary product result. `canned_fallback` and `quota_capped` stay
 separate `issue_class` values; they must not be inferred from the coarse
-outcome. Failure/degradation detail is a separate counter, and `client_kind` is
-omitted from the histogram, to avoid multiplying every histogram bucket.
+outcome. Terminal `reason` reuses the closed `CLIENT_JOURNEY_ISSUE_CLASSES`
+vocabulary for failure, degraded and unknown outcomes; unrecognized inputs
+become `unknown`, and success/cancelled always use `none`. The issue counter
+retains the same detail separately. Historical terminal series without `reason`
+are shown as `legacy_unlabeled` in Core Features. Neither `client_kind` nor
+`reason` is added to the histogram, to avoid multiplying every histogram bucket.
 
 `client_kind` prefers the bounded `X-App-Platform` value, then recognizes only
 known User-Agent families. Headerless CFNetwork and Electron clients resolve to
@@ -222,7 +229,7 @@ the `Resilience` group and link the matching **Omi Core Features** panel.
 | `omi-journey-pusher-success-critical` | pusher success share < 0.90 for 10m | ≥ 20 accepted in 30m | `NoData` |
 | `omi-journey-chat-success-critical` | chat success share < 0.90 for 10m | ≥ 20 accepted in 30m | `NoData` |
 | `omi-journey-capture-settle-gap` | accepted − settled > 50 per 1h for 15m | ≥ 100 accepted in 1h | `NoData` |
-| `omi-capture-oldest-nonterminal` | oldest nonterminal job age > 3600s for 15m | none (queue-age is traffic-independent) | `Alerting` |
+| `omi-capture-oldest-nonterminal` | oldest nonterminal job age > 3600s for 15m, read from the listener pod with the newest summary of the last 30 minutes, even if that pod is gone | none (queue-age is traffic-independent) | `Alerting` |
 | `omi-capture-dead-letter-surge` | dead letters > 50 per 1h for 15m | none (each is a lost capture) | `Alerting` |
 | `omi-capture-finalization-memory-fence` | any `memory_fence` or `memory_config` failure in 5m | none (the first admitted-runtime violation is actionable) | `Alerting` |
 
@@ -244,7 +251,10 @@ measurements; replay against production history when the rules are imported):
   per hour accepted-but-never-settled while the backlog aged to 5.9 days;
   normal in-flight work settles in minutes, so a 1h window gap stays near zero.
 - **Oldest job > 3600s** — healthy finalization drains in minutes; the
-  incident's oldest job was ~5.9 days old.
+  incident's oldest job was ~5.9 days old. A job waiting for missing audio is
+  left out while its recheck is on time. If the oldest job is such a wait, its
+  rechecks have stopped: check the reconciler and the task queue. With 1,000 or
+  more waits ahead of the first other job, the age is an upper bound.
 - **Dead letters > 50 / 1h** — the incident produced ~2.5k dead letters per
   day (~104/h); each dead letter is a capture that exhausted every retry.
 - **Any memory admission failure** — a host that accepted persisted

@@ -13,13 +13,26 @@ from contextvars import ContextVar
 from functools import wraps
 from typing import Any, Callable, Literal, TypeVar, cast
 
-from prometheus_client import Counter
+from prometheus_client import REGISTRY, Counter
 
 MAX_ORIGINS = 400
-FIRESTORE_ORIGIN_LABEL_OVERFLOW = Counter(
-    'omi_firestore_origin_label_overflow_total',
-    'Firestore read origin observations folded into overflow because the origin cap is full.',
-)
+
+
+def _origin_label_overflow_counter() -> Counter:
+    # Import isolation evicts modules while the process-wide registry survives.
+    try:
+        return Counter(
+            'omi_firestore_origin_label_overflow_total',
+            'Firestore read origin observations folded into overflow because the origin cap is full.',
+        )
+    except ValueError:
+        return cast(
+            Counter,
+            REGISTRY._names_to_collectors['omi_firestore_origin_label_overflow_total'],  # type: ignore[attr-defined]
+        )
+
+
+FIRESTORE_ORIGIN_LABEL_OVERFLOW = _origin_label_overflow_counter()
 _known_origins: set[str] = set()
 _origin_lock = threading.Lock()
 _JOB_NAME = re.compile(r'^(job|task):[A-Za-z_][A-Za-z0-9_.:-]{0,119}$')
@@ -109,6 +122,30 @@ class read_origin(ContextDecorator):
 
             return cast(_F, wrapped)
         return super().__call__(func)
+
+
+def carry_read_origin(fn: _F) -> _F:
+    """Bind the caller's ``job:``/``task:`` origin to ``fn`` for a raw thread or executor hop.
+
+    ``executor.submit`` and ``threading.Thread`` start from an empty context, so their reads
+    record ``unset``. Only a constant job/task name is carried: never another ContextVar
+    (unlike ``copy_context().run``) and never a request scope, so ``batch_privacy_cert.store_site``
+    (keyed on ``http:`` origins) and every non-telemetry decision see exactly what they saw before.
+    ``wraps`` keeps ``__name__``, so the executor's task label is unchanged.
+    """
+    value = _read_origin.get()
+    if not (isinstance(value, str) and _JOB_NAME.fullmatch(value)):
+        return fn
+
+    @wraps(fn)
+    def bound(*args: Any, **kwargs: Any) -> Any:
+        token = _read_origin.set(value)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _read_origin.reset(token)
+
+    return cast(_F, bound)
 
 
 def bind_read_scope(scope: Any):

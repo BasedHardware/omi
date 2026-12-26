@@ -25,6 +25,7 @@ def managed_admission(monkeypatch):
         lambda *a: Decision(True, 'plan_paid', 'screen_frame_judge', 'omi', None, True),
     )
     monkeypatch.setattr(route, 'check_screen_task_limit', lambda *a: None)
+    monkeypatch.setattr(route.screen_task_eligibility, 'eligible', lambda uid: True)
 
 
 def _answers(score):
@@ -87,7 +88,6 @@ async def test_http_route_rejects_without_pixels_and_logs_only_bounded_fields(mo
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[route.screen_task_gate.__defaults__[0].dependency] = lambda: 'synthetic-user'
-    monkeypatch.setattr(route, 'is_desktop_trial_paywalled', lambda *a: False)
     seen = []
     monkeypatch.setattr(
         route, 'decide_screen_task', lambda state: seen.append(state) or gate.ScreenTaskGateDecision(False, 'rejected')
@@ -102,18 +102,6 @@ async def test_http_route_rejects_without_pixels_and_logs_only_bounded_fields(mo
     assert invalid.status_code == 422
     assert 'PRIVATE_SENTINEL' in seen[0]
     assert 'PRIVATE_SENTINEL' not in caplog.text and 'private task' not in caplog.text
-
-
-@pytest.mark.asyncio
-async def test_http_gate_preserves_trial_paywall(monkeypatch):
-    app = FastAPI()
-    app.include_router(route.router)
-    app.dependency_overrides[route.screen_task_gate.__defaults__[0].dependency] = lambda: 'synthetic-user'
-    monkeypatch.setattr(route, 'is_desktop_trial_paywalled', lambda *a: True)
-    monkeypatch.setattr(route, 'decide_screen_task', lambda *a: pytest.fail('paywalled request called Jev'))
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://local') as client:
-        result = await client.post('/v1/screen-task/gate', json={'ocr_text': 'screen'})
-    assert result.status_code == 402
 
 
 @pytest.mark.asyncio
@@ -205,7 +193,6 @@ def _gate_app():
 
 
 def _serve_gate(monkeypatch):
-    monkeypatch.setattr(route, 'is_desktop_trial_paywalled', lambda *a: False)
     monkeypatch.setattr(route, 'decide_screen_task', lambda *a: gate.ScreenTaskGateDecision(False, 'rejected'))
 
 
@@ -340,3 +327,17 @@ def test_gate_daily_budget_admits_full_day_at_messaging_cadence_and_retains_burs
     with pytest.raises(HTTPException) as burst:
         admission.check_screen_task_limit('synthetic-burst', 'screen_task:gate')
     assert burst.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_owner_without_a_completed_task_gets_no_admission_and_a_typed_gate_refusal(monkeypatch):
+    monkeypatch.setattr(route.screen_task_eligibility, 'eligible', lambda uid: False)
+    monkeypatch.setattr(route, 'check_screen_task_limit', lambda *a: pytest.fail('refused frame spent budget'))
+    monkeypatch.setattr(route, 'decide_screen_task', lambda *a: pytest.fail('refused frame spent provider work'))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(_gate_app()), base_url='http://local') as client:
+        admitted = await client.get('/v1/screen-task/admission')
+        refused = await client.post('/v1/screen-task/gate', json={'ocr_text': 'synthetic'})
+    assert admitted.json() == {'enabled': False, 'lease_seconds': 55}
+    assert refused.status_code == 409
+    assert refused.json()['detail'] == {'error': 'screen_task_not_eligible'}
+    assert refused.headers['X-Omi-Retryable'] == 'false'

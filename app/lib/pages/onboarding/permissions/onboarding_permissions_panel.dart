@@ -8,6 +8,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/ui/components/omi_permission_row.dart';
@@ -48,7 +49,12 @@ class PlatformOnboardingPermissionsSource implements OnboardingPermissionsSource
   Future<OmiPermissionStatus> status(OnboardingPermission permission) async {
     switch (permission) {
       case OnboardingPermission.bluetooth:
-        if (Platform.isIOS) return OmiPermissionStatus.fromStatus(await Permission.bluetooth.status);
+        if (Platform.isIOS) {
+          // iOS 18+ (AccessorySetupKit): no Bluetooth permission exists; the accessory sheet
+          // authorizes each device when it is paired.
+          if (await AccessorySetup.instance.isActive()) return OmiPermissionStatus.granted;
+          return OmiPermissionStatus.fromStatus(await Permission.bluetooth.status);
+        }
         final scan = OmiPermissionStatus.fromStatus(await Permission.bluetoothScan.status);
         final connect = OmiPermissionStatus.fromStatus(await Permission.bluetoothConnect.status);
         if (scan == OmiPermissionStatus.granted && connect == OmiPermissionStatus.granted) {

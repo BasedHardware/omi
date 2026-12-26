@@ -84,16 +84,18 @@ the deterministic disposition primitive used by TTL and explicit required intake
 not an autonomous semantic planner. Required promotion keeps the server-authored
 receipt defined by INV-MEM-4 and never considers existing facts as candidates.
 
-Scheduled maintenance runs:
+Scheduled maintenance was retired on 2026-10-26 (`memory-maintenance-job` and
+`canonical_short_term_maintenance_cron.py` are deleted; the job never served
+production). The retired call tree, kept here as the contract its orphaned
+duties held:
 
 ```text
-backend/modal/memory_maintenance_job.py
-  canonical_short_term_maintenance_cron.py (async coordinator)
+canonical_short_term_maintenance_cron.py (async coordinator; RETIRED)
     bounded expiry + rotating registry inventory
     short_term_promotion.py
       memory_outbox_worker.py: deliver prior commits first
       canonical_required_processing.py: DB claim -> LLM normalize -> DB settle
-      TTL audit (compatibility accounts; daily sweep owns ledger lifecycle)
+      TTL audit (compatibility accounts; the retired daily sweep owned ledger lifecycle)
       canonical_consolidation.py: complete receipted required intake only
       memory_outbox_worker.py: deliver newly committed intents
     drain previously committed recurrence inbox receipts
@@ -133,14 +135,10 @@ deliberately absent from vector projection and therefore cannot be recovered
 reliably as vector neighbors.
 
 `decision_path_telemetry.py` emits the stable
-`canonical_memory_decision_path.v1` event for persisted capture, applied or
-blocked promotion routes, and daily-sweep candidate-gate decisions. Capture
+`canonical_memory_decision_path.v1` event for persisted capture. Capture
 events carry conversation source, resolved subject attribution, a non-PII
 classification of model-authored `about`, disagreement, distinct speaker-ID count,
-and `owner_trust`. Promotion events carry the route, stage status, and
-structured reason fields. Sweep events carry per-day counters
-(`dropped_subjectless`, `dropped_basis_proposed`, `demoted_owner_untrusted`,
-`skipped_duplicate_lookup`) with no memory or transcript text.
+and `owner_trust`, with no memory or transcript text.
 
 ## Owner attribution at capture and daily sweep
 
@@ -190,6 +188,12 @@ The normal `projection_sync` and `vector_sync` outbox is the retry authority for
 Typesense, compatibility, Pinecone, and derived graph delivery. Restricted
 items are delete-only. Provider identity is the stable `memproj:` hash of
 `(uid, memory_id)`; cleanup also removes the retired bare-ID identity.
+
+Projection workers defer during account deletion grace, preserving any provider
+repair needed after restoration. Once the deletion marker confirms irreversible
+erasure, workers settling a provider operation use that marker for delete-only
+cleanup. Graph citation cleanup verifies live account authority, current
+citations, and edge endpoints inside its transaction.
 
 `memory_graph_assertions/{memory_id}` is graph authority. Retained historical
 graph data is a bounded read overlay only and cannot admit, mutate, or delete a

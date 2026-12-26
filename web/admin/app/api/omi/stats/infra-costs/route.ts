@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyAdmin } from "@/lib/auth";
+import { requireScope } from "@/lib/auth";
 import { getDb } from "@/lib/firebase/admin";
 import {
   MAX_PRECOMPUTED_AGE_MS,
@@ -34,8 +34,8 @@ export const maxDuration = 3600;
 //
 //   2) A configurable monthly overhead for all the shared infra that doesn't
 //      attribute per-user (Gemini platform, Compute Engine, App Engine, Cloud
-//      Run, Storage, Networking, Logging, …). Defaults to the user's current
-//      projection of $57,447/mo. Split proportionally to each day's
+//      Run, Storage, Networking, Logging, …). Defaults to
+//      DEFAULT_OVERHEAD_MONTHLY. Split proportionally to each day's
 //      per-platform LLM share. Override via env or ?overhead_monthly=…
 //      query param.
 
@@ -55,6 +55,9 @@ interface DailyCostPoint {
     anthropic: number;
     /** GCP net by service; the TV's one-time incident detector reads it. */
     gcpServices?: Record<string, number>;
+    /** Net GCP on the development project (inside gcpInfra/vertexLlm): the
+     * variable margin excludes it; the all-in stack keeps it. */
+    gcpDevUsd?: number;
   };
 }
 
@@ -199,8 +202,6 @@ const DEFAULT_SERVICE_COSTS: ServiceCostEntry[] = [
   // GCP rows — scaled to a 30-day trailing window. The team-beasts report
   // gives us MTD (Apr 1-17 = 17 days); scaling each MTD value by 30/17
   // gives the effective trailing-30-day spend at the same run rate.
-  // Totals here sum to ~$57.4K which matches the "Apr projection" column
-  // the team computes internally.
   {
     service: "Gemini API",
     cost30d: 17803,
@@ -250,8 +251,8 @@ const DEFAULT_SERVICE_COSTS: ServiceCostEntry[] = [
     mobileWeight: 0.73,
   },
   { service: "Others", cost30d: 1741, desktopWeight: 0.27, mobileWeight: 0.73 },
-  // External LLMs — 7-day daily-report total × 2 ≈ MTD actual (matches
-  // codex's ~$99K). These use actual spend rather than run-rate projection
+  // External LLMs — 7-day daily-report total × 2 ≈ MTD actual.
+  // These use actual spend rather than run-rate projection
   // so one-off spikes (e.g. Anthropic Apr 16 15x) don't blow up the total.
   // Anthropic is nearly all desktop (Claude-Opus floating bar).
   {
@@ -368,14 +369,14 @@ async function fetchLlmCostsPerDay(
     cutoff.setUTCDate(cutoff.getUTCDate() - (days - 1));
     const cutoffKey = formatDate(cutoff);
 
-    const snap = await db
+    const docs = db
       .collectionGroup("llm_usage")
       .where("date", ">=", cutoffKey)
-      .get();
+      .stream() as unknown as AsyncIterable<FirebaseFirestore.QueryDocumentSnapshot>;
 
     const byDay: Record<string, Record<Platform, number>> = {};
 
-    for (const doc of snap.docs) {
+    for await (const doc of docs) {
       const data = doc.data();
       const date = (data?.date as string | undefined) ?? doc.id;
       if (!date) continue;
@@ -536,12 +537,17 @@ export async function computeBillingInfraCosts(
       total: round(desktop + mobile),
       // Provider legs of the same total (TV cost stack). Vertex/Gemini LLM is
       // inside the GCP bill; OpenAI and Anthropic are their own invoices.
+      // `vertexReserved` is the prepaid Provisioned-Throughput slice already
+      // inside `vertexLlm` (never an extra dollar): the variable-margin tile
+      // subtracts it; the all-in total keeps counting it.
       components: {
         gcpInfra: round(otherPool),
         vertexLlm: round(row.llmNetUsd),
+        vertexReserved: round(row.vertexReservedUsd ?? 0),
         openai: round(openaiByDay.get(row.date) ?? 0),
         anthropic: round(chatPool),
         gcpServices: row.services,
+        gcpDevUsd: round(row.devNetUsd ?? 0),
       },
     };
   });
@@ -609,7 +615,7 @@ export async function computeBillingInfraCosts(
     .map((d) => ledgerByDay.get(d.date))
     .filter(Boolean) as GatewayLedgerDay[];
   const ledgerSummary =
-    windowLedgerDays.length > 0
+    windowLedgerDays.length > 0 && windowLedgerDays.length === daily.length
       ? {
           windowUsd: round(
             windowLedgerDays.reduce((s, d) => s + d.totalUsd, 0)
@@ -829,7 +835,7 @@ export async function computeInfraCosts(opts: {
 }
 
 export async function GET(request: NextRequest) {
-  const authResult = await verifyAdmin(request);
+  const authResult = await requireScope(request, "finance:read");
   if (authResult instanceof NextResponse) return authResult;
 
   try {
@@ -846,16 +852,16 @@ export async function GET(request: NextRequest) {
       maxAgeMs: MAX_PRECOMPUTED_AGE_MS,
     });
     if (cached) {
-      return NextResponse.json(withFreshness(cached.data, cached.freshAt));
+      return authResult.json(withFreshness(cached.data, cached.freshAt));
     }
 
     // Cold start before the first precompute: compute inline (may be slow), cache, return.
     const payload = await computeInfraCosts({ days, overheadMonthly });
     await setPayload(key, payload);
-    return NextResponse.json(withFreshness(payload, Date.now()));
+    return authResult.json(withFreshness(payload, Date.now()));
   } catch (err: any) {
     console.error("Infra costs error:", err);
-    return NextResponse.json(
+    return authResult.json(
       { error: err?.message || "Failed to compute infra costs" },
       { status: 500 }
     );

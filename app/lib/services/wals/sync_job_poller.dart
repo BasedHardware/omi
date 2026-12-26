@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -58,6 +59,10 @@ class SyncJobPoller {
   static const missingRetention = Duration(days: 7);
   static const maxPersistedMissing = 20000;
   static const recentUploadWindow = Duration(hours: 24);
+
+  /// A server-held upload ([SyncJobStatusResponse.serverHeld]) changes only when a later recovery
+  /// or an operator acts on it, so it is asked about this rarely. The server's hint is the floor.
+  static const heldPollInterval = Duration(hours: 6);
   DateTime Function() _clock;
   final SyncRateLimiter _limiter;
   SyncJobMissingStore? _missingStore;
@@ -184,6 +189,19 @@ class SyncJobPoller {
     if (deadline.isAfter(_nextPoll[jobId] ?? DateTime(1970))) _nextPoll[jobId] = deadline;
   }
 
+  /// A bounded batch of jobs this pass can actually poll. Skipping locally
+  /// deferred jobs avoids thousands of no-op futures and misleading transient
+  /// diagnostics while preserving the ordering and backoff used by [fetch].
+  List<String> dueForPass(Iterable<String> jobs, {Map<String, int>? uploadedAtSeconds}) {
+    final now = _clock();
+    _requests.removeWhere((time) => !time.isAfter(now.subtract(const Duration(minutes: 1))));
+    if (_limiter.isLimited || _requests.length >= maxRequestsPerMinute) return const [];
+    return ordered(jobs, uploadedAtSeconds: uploadedAtSeconds)
+        .where((id) => !_inFlight.contains(id) && !now.isBefore(_nextPoll[id] ?? DateTime(1970)))
+        .take(maxRequestsPerMinute - _requests.length)
+        .toList();
+  }
+
   Future<SyncJobFetch> fetch(String jobId, Future<SyncJobFetch> Function(String) fetcher) async {
     _loadMissing();
     final now = _clock();
@@ -192,7 +210,7 @@ class SyncJobPoller {
         _inFlight.contains(jobId) ||
         now.isBefore(_nextPoll[jobId] ?? DateTime(1970)) ||
         _requests.length >= maxRequestsPerMinute) {
-      return const SyncJobFetch(SyncJobFetchOutcome.transient);
+      return const SyncJobFetch.deferred();
     }
     // Reserve before awaiting, including failed requests and overlapping owners.
     _requests.add(now);
@@ -213,7 +231,7 @@ class SyncJobPoller {
             _missing.putIfAbsent(jobId, () => now);
             if (firstSeen == null) _saveMissing();
             defer(jobId, missingConfirmationInterval.inMilliseconds);
-            return const SyncJobFetch(SyncJobFetchOutcome.transient);
+            return const SyncJobFetch.missingConfirmation();
           }
           _missing.remove(jobId);
           _confirmedMissing.add(jobId);
@@ -224,7 +242,8 @@ class SyncJobPoller {
           break;
         case SyncJobFetchOutcome.ok:
           if (_missing.remove(jobId) != null) _saveMissing();
-          defer(jobId, fetch.status?.pollAfterMs ?? 20000);
+          final hint = fetch.status?.pollAfterMs ?? 20000;
+          defer(jobId, fetch.status?.serverHeld == true ? max(hint, heldPollInterval.inMilliseconds) : hint);
           break;
       }
       return fetch;
@@ -242,5 +261,6 @@ extension SyncRateLimitCooldown on SyncRateLimitKind {
         SyncRateLimitKind.fairUse => RateLimitReason.fairUse,
         SyncRateLimitKind.backendCapacity => RateLimitReason.backendBusy,
         SyncRateLimitKind.edgeThrottle => RateLimitReason.edgeThrottle,
+        SyncRateLimitKind.planRefused => RateLimitReason.planRefused,
       };
 }

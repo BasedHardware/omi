@@ -28,7 +28,6 @@ from database.client_telemetry import (
     dedup_document_id,
     load_day_merged,
     merge_day_for_query,
-    observation_visible,
     purge_expired_aggregates,
     query_is_stale,
     seal_day,
@@ -297,6 +296,28 @@ def test_histogram_ignores_absent_and_screen_stage_zero():
     assert series["counters"]["observations_total"] == 1
 
 
+def test_capture_ingress_native_phases_pass_through_without_bucketing():
+    for phase in ["inactive", "unverified", "flowing", "quiet", "repairing", "reconnecting", "action_required"]:
+        observation = {
+            "event_id": "14141414-1414-4414-8414-141414141414",
+            "occurred_at": "2026-10-12T11:00:00Z",
+            "platform": "ios",
+            "channel": "production",
+            "family": "capture_ingress",
+            "attributes": {
+                "operation_id": ATTEMPT,
+                "phase": phase,
+                "reason": "none",
+                "subscription_confirmed": True,
+                "recovery_outcome": "none",
+                "recovery_spent": False,
+                "reconnect_spent": False,
+            },
+        }
+        _, normalized = validate_batch(_batch(observation), NOW)
+        assert normalized[0]["dimensions"]["phase"] == phase
+
+
 def test_aliases_bucket_unknown_without_rejecting_the_batch():
     observation = {
         "event_id": E1,
@@ -371,7 +392,6 @@ def test_dedup_ttl_and_aggregate_retention_filter():
         days=1, channel="all", firestore_client=db, now=datetime(2026, 10, 1, tzinfo=timezone.utc)
     )
     assert all(row["day"] != "2026-07-01" for row in hidden["rows"])
-    assert observation_visible({"expires_at": "2026-09-01T00:00:00Z"}, NOW) is False
 
 
 def test_rate_limit_and_concurrency():
@@ -517,6 +537,27 @@ def _app(owner: str | None):
     return app
 
 
+def test_enroll_channel_serializes_the_persisted_timestamp(monkeypatch):
+    db = TelemetryMemoryFirestore()
+    key = "test-admin-key-value-0123456789"
+    monkeypatch.setattr(store, "get_firestore_client", lambda: db)
+    monkeypatch.setenv("ADMIN_KEY", key)
+
+    with TestClient(_app(None)) as client:
+        response = client.post(
+            "/v1/telemetry/client/ops/enroll-channel",
+            json={"owner": OWNER, "channel": "beta"},
+            headers={"X-Admin-Key": key},
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    stored = db.read_committed((store.ROSTER, OWNER))
+    assert body["owner"] == OWNER
+    assert body["channel"] == stored["channel"] == "beta"
+    assert datetime.fromisoformat(body["updated_at"]) == stored["updated_at"]
+
+
 def test_http_auth_size_and_admin_gate(monkeypatch):
     db = TelemetryMemoryFirestore()
     monkeypatch.setattr(store, "get_firestore_client", lambda: db)
@@ -557,10 +598,20 @@ def test_http_auth_size_and_admin_gate(monkeypatch):
 
 
 def test_router_is_registered_on_the_backend_app():
-    main = Path(__file__).resolve().parents[2] / "main.py"
-    text = main.read_text()
-    assert "client_telemetry" in text
-    assert "app.include_router(client_telemetry.router)" in text
+    # main.py mounts through the B8 role map; read its ROUTER_MOUNTS rows structurally (AST, not an
+    # import: importing app_roles loads every router, too slow for a fast unit test).
+    import ast
+
+    role_map = ast.parse((Path(__file__).resolve().parents[2] / "app_roles.py").read_text())
+    mounts = {
+        (node.args[0].id, next((k.value.value for k in node.keywords if k.arg == "attr"), "router"))
+        for node in ast.walk(role_map)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "Mount"
+        and node.args
+        and isinstance(node.args[0], ast.Name)
+    }
+    assert ("client_telemetry", "router") in mounts
 
 
 def test_session_histogram_adds_the_week_bucket():
@@ -675,6 +726,43 @@ def test_voice_actor_capacity_sharded_across_documents(monkeypatch):
     assert sum(row["count"] for row in response["voice_rows"]) == 2200
 
 
+def test_seal_rechecks_freshness_after_a_concurrent_acceptance(monkeypatch):
+    from database.client_telemetry_ops import seal_settled_day
+
+    db = TelemetryMemoryFirestore()
+    day = '2026-10-11'
+    create_transaction = db.transaction
+    first = create_transaction()
+    commit = first.commit
+
+    def accept_before_commit():
+        db.plant(DAYS, day, {'day': day, 'last_accepted_at': (NOW - timedelta(minutes=1)).isoformat()})
+        commit()
+
+    monkeypatch.setattr(first, 'commit', accept_before_commit)
+    transactions = iter([first, create_transaction()])
+    monkeypatch.setattr(db, 'transaction', lambda: next(transactions))
+
+    with pytest.raises(TelemetryContractError) as exc:
+        seal_settled_day(day, firestore_client=db, now=NOW)
+
+    assert exc.value.code == 'telemetry_conflict'
+    assert not db.read_committed((DAYS, day)).get('rollup_sealed')
+
+
+def test_purge_pages_expired_observations_and_respects_the_exact_cutoff():
+    from database.client_telemetry_ops import purge_expired_observations
+
+    db = TelemetryMemoryFirestore()
+    db.plant(store.OBSERVATIONS, 'expired-1', {'expires_at': '2026-10-12T11:00:00Z'})
+    db.plant(store.OBSERVATIONS, 'expired-2', {'expires_at': '2026-10-12T12:00:00Z'})
+    db.plant(store.OBSERVATIONS, 'still-active', {'expires_at': '2026-10-12T12:00:00.010000Z'})
+
+    assert purge_expired_observations(firestore_client=db, now=NOW, batch_limit=1)[store.OBSERVATIONS] == 1
+    assert purge_expired_observations(firestore_client=db, now=NOW)[store.OBSERVATIONS] == 1
+    assert db.read_committed((store.OBSERVATIONS, 'still-active')) is not None
+
+
 def test_seal_settled_day_guardrails_and_roster_exclusion(monkeypatch):
     import pytest as _pytest
 
@@ -720,8 +808,9 @@ def test_seal_settled_day_guardrails_and_roster_exclusion(monkeypatch):
     assert actors, "fixture must produce voice rows"
     response, _ = query_is_stale(days=3, channel="all", firestore_client=db, now=settled, channel_by_actor=None)
     assert response["partial"] is True
+    assert channel_roster(set(actors), firestore_client=db) is None
     enroll_channel(sorted(actors)[0], "production", firestore_client=db, now=settled)
-    db.plant("client_telemetry_channel_roster", "__anchor__", {"seeded": True})
+    assert channel_roster({"unenrolled-owner"}, firestore_client=db) == {}
     mapping = channel_roster(set(actors), firestore_client=db)
     assert sorted(actors)[0] in mapping
     response, _ = query_is_stale(days=3, channel="all", firestore_client=db, now=settled, channel_by_actor=mapping)

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-busy-flag-raised-before-unguarded-await",
+  "family": "resource-lifecycle",
+  "violated_contract": "A provider that raises a busy, loading or single-flight marker before an await must release it on every exit of that await, including a throw. refreshMessages raised isLoadingMessages and the app-switch fence, _streamReply awaited a TTS interrupt before its try/finally, and loadProjects memoized its in-flight future, each clearing the marker only on the success path; one decode TypeError or failed TTS cancel left Send disabled or the project picker spinning until the app was killed.",
+  "canonical_prevention": "Put every await that follows a raised busy marker inside the try whose catch or finally clears it for the current generation, and make a memoized in-flight future release its slot on failure. A provider test drives the read through a seam that throws and asserts the marker is cleared and a retry runs.",
+  "canonical_prevention_artifact": [
+    "app/test/providers/chat_history_state_test.dart",
+    "app/test/providers/action_items_projects_load_test.dart",
+    "app/test/providers/message_provider_read_aloud_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/providers/"
+  ],
+  "status": "open"
+}

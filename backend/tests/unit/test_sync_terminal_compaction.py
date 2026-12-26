@@ -6,6 +6,7 @@ import uuid
 
 import fakeredis
 import pytest
+from utils.sync.job_retry_policy import terminal_repeat_failure_kwargs
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -60,6 +61,8 @@ def result(failed):
 def test_terminal_compaction_keeps_real_poll_response(redis, monkeypatch, fenced, failed, status):
     job, key = seed(redis)
     final_result = result(failed)
+    if not failed:
+        final_result['speech_detected_no_text'] = True
     original_result = copy.deepcopy(final_result)
     _, _, _, updates = sync_jobs._sync_job_finalization_updates(final_result, completed_at=123.0)
     # Baseline is the original terminal document passed through the real route,
@@ -84,12 +87,13 @@ def test_terminal_compaction_keeps_real_poll_response(redis, monkeypatch, fenced
     assert before.status_code == after.status_code == 200
     assert before.json() == after.json()
     assert after.json()['status'] == status
+    assert after.json()['result'].get('speech_detected_no_text') is (None if failed else True)
     assert final_result == original_result
     assert 'partial_result' not in finalized
     assert 'last_error' not in finalized
     assert 'stage_timings' not in finalized['result']
     assert finalized['result']['repeat_failure_fingerprint'] == 'a' * 64
-    assert sync_router._terminal_repeat_failure_kwargs(finalized) == (
+    assert terminal_repeat_failure_kwargs(finalized) == (
         {'failure_key': 'persistent_persistence', 'failure_fingerprint': 'a' * 64} if failed else {}
     )
     assert len(redis.get(key)) < len(json.dumps(old_terminal).encode()) / 2

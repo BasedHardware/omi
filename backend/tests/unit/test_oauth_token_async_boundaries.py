@@ -31,10 +31,11 @@ class _App:
         self.image = None
         self.capabilities = []
         self.private = False
+        self.approved = True
         self.uid = None
         self.is_paid = False
         self.external_integration = SimpleNamespace(
-            app_home_url='https://app.test/complete',
+            app_home_url=values.get('home', 'https://app.test/complete'),
             setup_completed_url=None,
             actions=[],
             triggers_on=None,
@@ -43,6 +44,10 @@ class _App:
 
     def works_externally(self) -> bool:
         return False
+
+    @classmethod
+    def deserialize_safe(cls, data: Any) -> '_App | None':
+        return cls(**data) if data else None
 
 
 @contextmanager
@@ -57,14 +62,15 @@ def _loaded_oauth_router() -> Iterator[tuple[ModuleType, ModuleType, ModuleType]
     apps_db = _module('database.apps', get_app_by_id_db=lambda _app_id: {'id': 'app-1'})
     redis_db = _module(
         'database.redis_db',
-        enable_app=lambda _uid, _app_id: None,
-        increase_app_installs_count=lambda _app_id: None,
+        enable_app=lambda _uid, _app_id, counted: None,
     )
     apps = _module(
         'utils.apps',
+        get_available_app_by_id=lambda app_id, uid, **kwargs: apps_db.get_app_by_id_db(app_id),
         is_user_app_enabled=lambda _uid, _app_id: True,
         get_is_user_paid_app=lambda _app_id, _uid: True,
         is_tester=lambda _uid: False,
+        is_app_creator_deletion_blocked=lambda _app: False,
     )
     app_model = _module(
         'models.app',
@@ -84,6 +90,7 @@ def _loaded_oauth_router() -> Iterator[tuple[ModuleType, ModuleType, ModuleType]
     http_client = _module(
         'utils.http_client',
         get_auth_client=lambda: None,
+        get_pinned_delivery_client=lambda: None,
         # Passthrough: none of this file's tests exercise the setup_completed_url
         # branch (default is_user_app_enabled=True skips it), so this only needs
         # to satisfy the import and match safe_request_target's (url, extra) shape.
@@ -139,7 +146,7 @@ def test_oauth_token_routes_auth_and_app_reads_to_owned_executors() -> None:
         assert [(executor, func) for executor, func, _args in calls] == [
             (oauth.critical_executor, firebase_auth.verify_id_token),
             (oauth.db_executor, oauth.enforce_account_deletion_http_access),
-            (oauth.db_executor, apps_db.get_app_by_id_db),
+            (oauth.db_executor, oauth.get_available_app_by_id),
             (oauth.db_executor, oauth.is_user_app_enabled),
         ]
 

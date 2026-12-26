@@ -105,6 +105,15 @@ export function useChatSessions(options?: {
   // Bumping this re-runs the fetch effect (retry, or a post-mutation re-query)
   // without changing `showStarredOnly`.
   const [reloadToken, setReloadToken] = useState(0)
+  // Ticks while the popover is mounted so `groupedSessions` re-buckets across
+  // local midnight even when the session list itself never changes (e.g. the
+  // popover is left open overnight) — otherwise the Today/Yesterday labels
+  // freeze at whatever `now` the last list change happened to capture.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(id)
+  }, [])
 
   // The fetch is INLINED in the effect (not a shared setState-ing callback) and
   // every write lands after the await, so the effect never triggers a
@@ -115,6 +124,9 @@ export function useChatSessions(options?: {
     void (async () => {
       try {
         const rows = await client.listSessions({
+          // The most the server returns. Without it only the newest 50 come back,
+          // and an older chat can be neither seen nor searched for.
+          limit: 500,
           ...(appId ? { appId } : {}),
           ...(showStarredOnly ? { starred: true } : {})
         })
@@ -237,7 +249,10 @@ export function useChatSessions(options?: {
     () => filterSessions(sessions, searchQuery),
     [sessions, searchQuery]
   )
-  const groupedSessions = useMemo(() => groupSessionsByDate(filteredSessions), [filteredSessions])
+  const groupedSessions = useMemo(
+    () => groupSessionsByDate(filteredSessions, now),
+    [filteredSessions, now]
+  )
 
   return {
     sessions,

@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 from utils.metrics import OMI_FALLBACK_TOTAL
-from utils.observability.demand_cohort import record_metric
+from utils.observability.demand_cohort import initialize_metric, record_metric
 from utils.observability.demand_cohort import DEMAND_COHORTS, FAILURE_DETAIL, current_demand
 from utils.observability.routing_cohort import current_routing_cohort
+from utils.observability.reasons import FallbackReason, LiveSttReason, reason_values
 from utils.stt.failure_diagnostics import CONNECTION_LOSS_CAUSES
-from utils.stt.live_reason import LIVE_STT_REASONS
 
 logger = logging.getLogger(__name__)
 
@@ -146,65 +147,25 @@ _SAFE_LABEL_CHARS = frozenset('._:-')
 
 ALLOWED_OUTCOMES = frozenset({'recovered', 'degraded', 'exhausted'})
 
-ALLOWED_REASONS = LIVE_STT_REASONS | frozenset(
-    {
-        'gate_unavailable',
-        'http_error',
-        'http_429',
-        'transport_error',
-        'unavailable',
-        'unconfigured',
-        'malformed',
-        'timeout',
-        'provider_5xx',
-        'provider_429',
-        'enqueue_failed',
-        'marker_failed',
-        'enqueue_uncertain',
-        'marker_timeout',
-        'acquire_unsettled',
-        'marker_clear_failed',
-        'owner_write_failed',
-        'pre_lock_expiry',
-        'preamble_timeout',
-        'deferrals_exhausted',
-        'config_incomplete',
-        'circuit_open',
-        'last_resort',
-        'session_excluded',
-        'recovery_budget',
-        'connection_lost',
-        'modulate_serve_error',
-        'capability_mismatch',
-        'auth',
-        'quota',
-        'local_heal',
-        'policy',
-        'dispatch_disabled',
-        'byok',
-        'malformed_doc',
-        'capacity_full',
-        'auth_error',
-        'connection_error',
-        'first_text_deadline',
-        'empty_streak',
-        'allocation_rejected',
-        'private_tool_output_in_context',
-        'not_authorized',
-        'authorization_unavailable',
-        'unmigrated_principal',
-        'document_size_limit',
-        'kept_over_80pct',
-        'other',
-        'none',
-    }
-)
+ALLOWED_REASONS = reason_values(FallbackReason)
 
 # Diagnostic detail stays in the log; metric dimensions stay fixed and live
 # STT reasons share the bounded vocabulary used by cost health.
 ALLOWED_CAPACITY_SUBTYPES = frozenset({'buffer_cap', 'span_cap', 'admission', 'queue_timeout'})
-# Bounded ramp-watch reasons with their own failure-detail series.
-FAILURE_DETAIL_REASONS = frozenset({'first_text_deadline', 'capacity_full', 'replay_ring_overflow', 'gate_unavailable'})
+# Bounded ramp-watch reasons with their own failure-detail series. The local
+# delivery deaths (send_queue_full / replay_send_stalled / delivery_expired)
+# carry their own series instead of hiding inside capacity_full.
+FAILURE_DETAIL_REASONS = frozenset(
+    {
+        'first_text_deadline',
+        'capacity_full',
+        'replay_ring_overflow',
+        'gate_unavailable',
+        'send_queue_full',
+        'replay_send_stalled',
+        'delivery_expired',
+    }
+)
 ALLOWED_STT_FAILURE_SUBTYPES = frozenset(
     {
         'initialization_failed',
@@ -231,9 +192,12 @@ ALLOWED_COMPONENTS = frozenset(
         'sync_dispatch',
         'pusher',
         'stt_selection',
+        'stt_prerecorded',
+        'speaker_learning',
         'stt_live_session',
         'vad',
         'audio_merge',
+        'audio_custody',
         'webhook',
         'realtime_hub',
         'ptt_cascade',
@@ -245,12 +209,21 @@ ALLOWED_COMPONENTS = frozenset(
         'redis_ratelimit',
         'silent_mic',
         'firestore_read',
+        'app_review_config',
+        'usage_publication',
         'knowledge_graph',
         'agent_tools',
+        'calendar_read',
         'conversation_relevance',
         'conversation_finalization',
         'conversation_notes',
+        'speaker_assignments',
         'daily_summary',
+        'mcp_daily_rollup',
+        'capture_day_mark',
+        'feature_flags',
+        'play_billing',
+        'conversations_v3',
         'other',
     }
 )
@@ -277,8 +250,8 @@ def record_fallback(
     Invalid outcomes are bucketed to ``degraded`` so the counter still fires.
     """
     component_label = bucket_component(component)
-    from_label = safe_label(from_mode, default='none')
-    to_label = safe_label(to_mode, default='none')
+    from_label = bound_mode(from_mode)
+    to_label = bound_mode(to_mode)
     reason_label = bucket_reason(reason)
     outcome_label = bucket_outcome(outcome)
 
@@ -377,6 +350,24 @@ def bucket_component(component: str) -> str:
     return 'other'
 
 
+# from_mode/to_mode stay open strings (providers, cache families, routes), but
+# one process may export at most this many distinct values; later new values
+# read 'other'. Prod emits 95 from_mode / 86 to_mode values fleet-wide
+# (2026-12-17), so every known value keeps its label.
+MODE_LABEL_LIMIT = 256
+_seen_modes: set[str] = set()
+
+
+def bound_mode(value: object) -> str:
+    label = safe_label(value, default='none')
+    if label in _seen_modes:
+        return label
+    if len(_seen_modes) >= MODE_LABEL_LIMIT:
+        return 'other'
+    _seen_modes.add(label)
+    return label
+
+
 def safe_label(value: object, *, default: str = 'unknown') -> str:
     text = str(value or '').strip().casefold()
     if not text:
@@ -386,9 +377,31 @@ def safe_label(value: object, *, default: str = 'unknown') -> str:
 
 
 def initialize_live_stt_exhausted_children() -> None:
-    """Expose zero before the first burst so increase() can observe it."""
+    """Expose zero before the first burst so increase() can observe it.
+
+    The full provider x replacement x reason matrix is deliberate: increase()
+    cannot observe a one-off burst on a lazily created counter (its first sample
+    already holds the burst, and the flat tail reads as zero), and the
+    retired-provider and capacity_full-by-to_mode alerts select across the whole
+    from x to x reason product over 6h windows. Shrink it only by shrinking the
+    reason vocabulary itself, never by dropping combinations.
+
+    Every reader of this matrix selects the backend-listen job, so only processes
+    with STT_ZERO_BASELINE_ENV=1 (the backend-listen charts) build it. Elsewhere it
+    was 860 zero series per pod and Cloud Run instance: 76k of the 116k live
+    omi_fallback_total series on 2026-12-17, none of them ever read.
+
+    'text' and 'no_text' are transcript-outcome tokens, never fallback reasons,
+    so they stay out of the baseline (they were silently adding 2 x 24 series
+    per emitter).
+    """
     providers = ('parakeet', 'modulate', 'soniox', 'deepgram')
-    reasons = LIVE_STT_REASONS | {'auth', 'quota', 'last_resort', 'config_incomplete'}
+    # Built from the enum, not utils.stt.live_reason: live_reason imports utils.observability.reasons,
+    # whose package import loads this module (and runs this at import), so importing it here cycles
+    # when live_reason loads first (#23074's provider_resilience does). Same set as
+    # live_reason.LIVE_STT_FAILURE_REASONS.
+    live_failures = reason_values(LiveSttReason) - {'text', 'no_text'}
+    reasons = live_failures | {'auth', 'quota', 'last_resort', 'config_incomplete'}
     for reason in sorted(reasons):
         for provider in providers:
             for replacement in providers:
@@ -437,5 +450,18 @@ def initialize_cache_write_fail_open_children() -> None:
         )
 
 
-initialize_live_stt_exhausted_children()
+STT_ZERO_BASELINE_ENV = 'OMI_FALLBACK_STT_ZERO_BASELINE'
+
+
+def stt_zero_baseline_enabled() -> bool:
+    """Kill switch: set STT_ZERO_BASELINE_ENV=1 on any service to restore its zero matrix."""
+    return os.getenv(STT_ZERO_BASELINE_ENV, '').strip().lower() in {'1', 'true'}
+
+
+if stt_zero_baseline_enabled():
+    # The admitted gate alert needs a scrape before the first degraded session.
+    initialize_metric(
+        FAILURE_DETAIL, demand_cohort='admitted', reason='gate_unavailable', capacity_subtype='none', outcome='degraded'
+    )
+    initialize_live_stt_exhausted_children()
 initialize_cache_write_fail_open_children()

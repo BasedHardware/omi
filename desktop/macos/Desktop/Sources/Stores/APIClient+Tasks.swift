@@ -194,11 +194,26 @@ extension APIClient {
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
   ) async throws -> [String] {
     let endpoint = completed.map { "v1/action-items/ids?completed=\($0)" } ?? "v1/action-items/ids"
-    let response: ActionItemIdsResponse = try await get(
-      endpoint,
-      expectedOwnerId: expectedOwnerId,
-      authorizationSnapshot: authorizationSnapshot
-    )
+    guard let url = URL(string: baseURL + endpoint) else { throw APIError.invalidResponse }
+    let authPolicy = try resolvedRequestAuthPolicy(
+      expectedOwnerId: expectedOwnerId, authorizationSnapshot: authorizationSnapshot)
+    try validateExpectedOwner(authPolicy)
+    var request = URLRequest(url: url)
+    request.allHTTPHeaderFields = try await buildHeaders(
+      requireAuth: true, expectedAuthOwnerId: authPolicy.expectedAuthOwnerId)
+    try validateExpectedOwner(authPolicy)
+    let (data, httpResponse) = try await performAuthenticatedData(for: request, authPolicy: authPolicy)
+    guard (200...299).contains(httpResponse.statusCode) else {
+      throw APIError.httpError(
+        statusCode: httpResponse.statusCode, detail: OmiHTTPTransport.extractErrorDetail(from: data))
+    }
+    // Callers remove or act on tasks by absence from this list, so a cut-short
+    // list is no answer at all.
+    guard httpResponse.value(forHTTPHeaderField: Self.listTruncatedHeader) != "true" else {
+      throw APIError.invalidResponse
+    }
+    let response = try decoder.decode(ActionItemIdsResponse.self, from: data)
+    try validateExpectedOwner(authPolicy)
     if let completed, response.completedScope != completed {
       // Older backend revisions ignore the unknown query parameter and return
       // every account ID. Never treat that unscoped response as proof of the
@@ -284,26 +299,6 @@ extension APIClient {
       expectedOwnerId: expectedOwnerId,
       authorizationSnapshot: authorizationSnapshot
     )
-  }
-
-  func batchUpdateScores(
-    _ scores: [(id: String, score: Int)],
-    expectedOwnerId: String? = nil,
-    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
-  ) async throws {
-    struct ScoreUpdate: Encodable {
-      let id: String
-      let relevance_score: Int
-    }
-    struct BatchRequest: Encodable { let scores: [ScoreUpdate] }
-    struct StatusResponse: Decodable { let status: String }
-    let request = BatchRequest(
-      scores: scores.map { ScoreUpdate(id: $0.id, relevance_score: $0.score) })
-    let _: StatusResponse = try await patch(
-      "v1/action-items/batch-scores",
-      body: request,
-      expectedOwnerId: expectedOwnerId,
-      authorizationSnapshot: authorizationSnapshot)
   }
 
   func batchUpdateSortOrders(

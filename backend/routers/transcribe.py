@@ -18,7 +18,10 @@ from fastapi.websockets import WebSocket, WebSocketDisconnect
 from firebase_admin.auth import InvalidIdTokenError
 
 from models.geolocation import Geolocation, geolocation_from_private_header
+from starlette.responses import Response
+from routers.listen.edge import admits_audio, trusted_peer
 from routers.listen.contracts import CustomSttMode, ListenRequest
+from routers.listen.live_words import run_live_words
 from routers.listen.runtime import run_listen_session
 from utils.client_device import (
     ClientDeviceContext,
@@ -44,6 +47,8 @@ async def _watch_account_deletion(request: ListenRequest) -> None:
         try:
             await run_blocking(db_executor, auth.enforce_account_deletion_ws_access, request.uid)
         except WebSocketException as error:
+            if error.code != 1013:  # 1013: the check is unavailable, which is no refusal.
+                request.owner_access_refused.set()
             request.owner_persistence_blocked.set()
             try:
                 await request.websocket.close(code=error.code, reason=error.reason)
@@ -101,6 +106,8 @@ async def _stream_handler(
     geolocation: Optional[Geolocation] = None,
     speech_profile_redo: bool = False,
     screen_evidence_pass: bool = False,
+    local_preview: bool = False,
+    listen_edge: bool = False,
 ) -> None:
     """Compatibility facade for the accepted-socket listen session."""
     await _run_listen_session_with_deletion_fence(
@@ -127,6 +134,8 @@ async def _stream_handler(
             geolocation=geolocation,
             speech_profile_redo=speech_profile_redo,
             screen_evidence_pass=screen_evidence_pass and conversation_role == 'meeting',
+            local_preview=local_preview,
+            listen_edge=listen_edge,
         )
     )
 
@@ -153,6 +162,8 @@ async def _listen(
     geolocation: Optional[Geolocation] = None,
     speech_profile_redo: bool = False,
     screen_evidence_pass: bool = False,
+    local_preview: bool = False,
+    listen_edge: bool = False,
 ) -> None:
     try:
         await websocket.accept()
@@ -181,6 +192,8 @@ async def _listen(
         geolocation=geolocation,
         speech_profile_redo=speech_profile_redo,
         screen_evidence_pass=screen_evidence_pass,
+        local_preview=local_preview,
+        listen_edge=listen_edge,
     )
 
 
@@ -206,7 +219,15 @@ async def listen_handler(
     conversation_role: str = 'ambient',
     speech_profile_redo: str = 'disabled',
     screen_evidence: str = 'disabled',
+    local_preview: str = 'disabled',
 ) -> None:
+    listen_edge = 'x-omi-edge' in websocket.headers
+    if listen_edge and (not trusted_peer(websocket) or not admits_audio(codec, sample_rate, channels, custom_stt)):
+        if 'websocket.http.response' in websocket.scope.get('extensions', {}):
+            await websocket.send_denial_response(Response(status_code=403, headers={'X-Omi-Edge-Refused': 'lep1'}))
+        else:
+            await websocket.close(code=1008)
+        return
     geolocation = geolocation_from_private_header(websocket.headers.get('x-omi-conversation-geolocation'))
     await _listen(
         websocket,
@@ -232,7 +253,23 @@ async def listen_handler(
         # The desktop runs a pre-notes screen-evidence pass for this meeting; the
         # finalizer may wait for it (utils/conversations/meeting_evidence_admission.py).
         screen_evidence_pass=screen_evidence == 'enabled',
+        # The client renders its own on-device live transcript preview, so it
+        # tolerates a session with no cloud streaming STT (CLOUD_LIVE_STT_MODE).
+        local_preview=local_preview == 'enabled',
+        listen_edge=listen_edge,
     )
+
+
+@router.websocket('/v4/live-words')
+async def live_words_handler(
+    websocket: WebSocket,
+    uid: str = Depends(auth.get_current_user_uid_ws_listen),
+    language: str = 'multi',
+    sample_rate: int = 16000,
+    codec: str = 'opus',
+) -> None:
+    """Reliability experiment ``vendor_recognizer_on_opened_app``: display-only words, nothing stored."""
+    await run_live_words(websocket, uid, language=language, sample_rate=sample_rate, codec=codec)
 
 
 @router.websocket('/v4/web/listen')
@@ -275,7 +312,10 @@ async def web_listen_handler(
         await websocket.close(code=1008, reason='Invalid token')
         return
     except WebSocketException as error:
-        await websocket.send_json({'type': 'auth_response', 'success': False})
+        # Clients read a failed auth_response as a final sign-in refusal and drop held audio.
+        # A retryable outage (1013) is only closed, so they reconnect and send it.
+        if error.code != 1013:
+            await websocket.send_json({'type': 'auth_response', 'success': False})
         await websocket.close(code=error.code, reason=error.reason)
         return
     except Exception as error:

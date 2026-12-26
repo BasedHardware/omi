@@ -8,6 +8,7 @@ No Firestore read is performed by admission, promotion or queue-age publication.
 from __future__ import annotations
 
 import hashlib
+from utils.observability.queue_flow import record_queue_rows
 import json
 import logging
 import os
@@ -152,7 +153,10 @@ def schedule(
         p.expire(prefix() + f'queue:{priority}', TTL)
         p.zadd(prefix() + f'ready:{priority}', {obligation: due})
         p.expire(prefix() + f'ready:{priority}', TTL)
-        p.execute()
+        result = p.execute()
+        # ZADD's committed reply distinguishes insertion from rescheduling under contention.
+        if result and result[1] == 1:
+            record_queue_rows('demand', 'in')
         _wake(row)
         EVENTS.labels('scheduled').inc()
         return True
@@ -282,6 +286,7 @@ def admit(obligation: str, *, now: float | None = None, token: str | int | None 
                 invoker_sa=binding['invoker_sa'],
                 schedule_at=int(wake_at),
             )
+            record_queue_rows('demand', 'noop')
             return False
 
         if row['due_at'] > now:
@@ -303,7 +308,9 @@ def admit(obligation: str, *, now: float | None = None, token: str | int | None 
             p.zrem(prefix() + f'ready:{priority}', obligation)
         p.zrem(row['owner'] + ':pending', obligation)
         p.delete(prefix() + obligation)
-        p.execute()
+        result = p.execute()
+        if result and result[-1] == 1:
+            record_queue_rows('demand', 'done')
         EVENTS.labels('admitted').inc()
         return True
     except Exception:

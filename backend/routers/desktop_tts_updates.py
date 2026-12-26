@@ -4,6 +4,7 @@ from utils.generated_compute import require_generated_compute, generated_compute
 from datetime import datetime, timezone
 from html import escape
 import hmac
+import logging
 import os
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -16,8 +17,8 @@ from database.voice_preferences import get_assistant_voice
 from database.serving_query_reads import list_desktop_release_snapshots
 from utils.byok import get_byok_key
 from utils.executors import critical_executor, db_executor, run_blocking
+from utils.log_sanitizer import sanitize
 from utils.other.endpoints import get_current_user_uid
-from utils.subscription import is_desktop_trial_paywalled
 from utils.tts import (
     TtsConfigurationError,
     TtsRequestLog,
@@ -28,14 +29,16 @@ from utils.tts import (
     open_gemini_mp3_stream,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
 
 _OPENAI_TTS_URL = "https://api.openai.com/v1/audio/speech"
 _OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
 _MAX_TTS_CHARS = 4096
+_MAX_TTS_INSTRUCTION_CHARS = 1024
 _TTS_BURST_PER_MINUTE = 20
 _TTS_DAILY_CHARS = 50_000
-_TTS_RETRY_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
 _OPENAI_VOICES = frozenset(
     {"alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"}
 )
@@ -165,23 +168,19 @@ def _promote_release(doc_id: str) -> tuple[str, str]:
 
 def _release_authorized(secret: str | None) -> bool:
     expected = os.getenv("RELEASE_SECRET", "")
-    return bool(expected) and bool(secret) and hmac.compare_digest(secret, expected)
+    if not expected or not secret:
+        return False
+    return hmac.compare_digest(secret.encode('utf-8'), expected.encode('utf-8'))
 
 
 async def _openai_tts(payload: dict[str, str], api_key: str) -> httpx.Response:
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-        for attempt in range(3):
-            try:
-                response = await client.post(
-                    _OPENAI_TTS_URL, headers={"Authorization": f"Bearer {api_key}"}, json=payload
-                )
-            except httpx.HTTPError as exc:
-                if attempt == 2:
-                    raise HTTPException(status_code=502, detail="OpenAI TTS request failed") from exc
-            else:
-                if response.status_code not in _TTS_RETRY_STATUSES or attempt == 2:
-                    return response
-        raise HTTPException(status_code=502, detail="OpenAI TTS request failed")
+    # A failed response or a lost connection does not prove the provider did no work.
+    # Each synthesis request can spend on at most one upstream attempt.
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
+            return await client.post(_OPENAI_TTS_URL, headers={"Authorization": f"Bearer {api_key}"}, json=payload)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="OpenAI TTS request failed") from exc
 
 
 @router.post(
@@ -200,6 +199,9 @@ async def tts_synthesize(request: TtsSynthesizeRequest, uid: str = Depends(get_c
         raise HTTPException(status_code=400, detail="text is required")
     if len(text) > _MAX_TTS_CHARS:
         raise HTTPException(status_code=400, detail="text is too long")
+    if request.instructions is not None and len(request.instructions) > _MAX_TTS_INSTRUCTION_CHARS:
+        raise HTTPException(status_code=400, detail="instructions are too long")
+    instructions = (request.instructions or '').strip()
     voice_id = (request.voice_id or '').strip()
     try:
         provider = get_tts_provider()
@@ -215,15 +217,6 @@ async def tts_synthesize(request: TtsSynthesizeRequest, uid: str = Depends(get_c
     elif not _is_valid_voice_name(voice_id):
         raise HTTPException(status_code=400, detail="voice_id is not supported")
     legacy_openai = provider == 'legacy'
-    if await run_blocking(
-        db_executor,
-        is_desktop_trial_paywalled,
-        uid,
-        "desktop",
-        required_byok_provider="openai" if legacy_openai else None,
-        byok_exempt=legacy_openai,
-    ):
-        raise HTTPException(status_code=403, detail="A paid subscription is required")
     if generated_compute_configured():
         await run_blocking(
             db_executor,
@@ -239,7 +232,7 @@ async def tts_synthesize(request: TtsSynthesizeRequest, uid: str = Depends(get_c
             critical_executor,
             redis_db.check_tts_rate_limit_for_user,
             uid,
-            char_count=len(text),
+            char_count=len(text) + len(instructions),
             burst_limit=_TTS_BURST_PER_MINUTE,
             daily_char_limit=_TTS_DAILY_CHARS,
         )
@@ -256,7 +249,7 @@ async def tts_synthesize(request: TtsSynthesizeRequest, uid: str = Depends(get_c
                 text=text,
                 voice_id=voice_id,
                 client='desktop',
-                style=request.instructions,
+                style=instructions or None,
             )
         except TtsConfigurationError as exc:
             raise HTTPException(status_code=503, detail="TTS service is not configured") from exc
@@ -276,8 +269,8 @@ async def tts_synthesize(request: TtsSynthesizeRequest, uid: str = Depends(get_c
         metrics.finish('not_configured')
         raise HTTPException(status_code=503, detail="OpenAI TTS is not configured")
     payload = {"model": _OPENAI_TTS_MODEL, "input": text, "voice": voice_id, "response_format": "mp3"}
-    if request.instructions and request.instructions.strip():
-        payload["instructions"] = request.instructions.strip()
+    if instructions:
+        payload["instructions"] = instructions
     try:
         upstream = await _openai_tts(payload, api_key)
     except HTTPException:
@@ -349,7 +342,9 @@ async def promote_release(request: PromoteReleaseRequest, x_release_secret: str 
     try:
         old_channel, new_channel = await run_blocking(db_executor, _promote_release, request.doc_id)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"Failed to promote: {exc}") from exc
+        # CWE-209: keep datastore/manifest internals server-side.
+        logger.error("Failed to promote release: %s", sanitize(str(exc)), exc_info=True)
+        raise HTTPException(status_code=400, detail="Failed to promote release") from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Failed to promote release") from exc
     return {

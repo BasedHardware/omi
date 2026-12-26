@@ -1,6 +1,14 @@
 name: Public Build Configuration Preflight
 
 on:
+  # Nightly calls run these same jobs against one immutable main snapshot.
+  workflow_call:
+    inputs:
+      nightly_main_sha:
+        description: Main SHA pinned by the unfiltered nightly caller
+        type: string
+        required: false
+        default: ''
   pull_request:
     branches: ["main"]
     paths:
@@ -34,6 +42,13 @@ permissions:
   actions: read
   contents: read
 
+concurrency:
+  # A newer push to the same pull request supersedes this run; main pushes,
+  # dispatches and nightly calls never cancel. The literal prefix keeps this
+  # workflow's group its own when called (github.workflow names the caller).
+  group: public-build-config-preflight-${{ github.event.pull_request.number || github.sha }}-${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
   # retries instead of hanging 7-10 min until the TCP reset (#22890).
@@ -51,6 +66,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.nightly_main_sha || github.sha }}
 
       - name: Verify reviewed public build configuration
         env:
@@ -58,4 +75,5 @@ jobs:
         run: |
           python3 .github/scripts/preflight_public_build_config.py \
             --all \
-            --environment "${{ matrix.environment }}"
+            --environment "${{ matrix.environment }}" \
+            --ref "${{ inputs.nightly_main_sha || github.sha }}"
