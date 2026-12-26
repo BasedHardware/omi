@@ -219,6 +219,7 @@ def real_typesense(url: str, api_key: str, *, blind: bool = False) -> Any:
 def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outcome]]]:
     from langchain_core.tools import BaseTool
 
+    from database import conversation_sources
     from utils.conversations import media_disclosure
     from utils.conversations import search as conversation_search
     from utils.mcp_server.handlers import conversations as mcp_conversations
@@ -275,6 +276,7 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
         # This account never deleted a conversation, and its cards are not in a store.
         patch.object(media_disclosure, 'get_firestore_client', MagicMock),
         patch.object(media_disclosure, 'deleted_ids', lambda *a, **k: set()),
+        patch.object(conversation_sources, 'deleted_ids', lambda *a, **k: set()),
         patch.object(conversation_tools.conversations_db, 'get_conversations_by_id', hydrate),
         patch.object(conversation_tools.users_db, 'get_people_by_ids', lambda *a, **k: []),
         patch.object(conversation_tools, 'get_user_name', lambda *a, **k: 'User'),
