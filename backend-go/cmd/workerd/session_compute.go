@@ -388,7 +388,7 @@ func (s sessionGPU) commitGPU(ctx context.Context, a queue.Admitting, chunk sess
 	key, ref := chunk.Key, session.ObjectRef(wire.Object)
 	var err error
 	result.Paid = true
-	result.GPUHeard = result.GPUHeard || (wire.SpeechSeconds != nil && *wire.SpeechSeconds > 0) || (wire.VAD != nil && wire.VAD.SpeechSamples > 0)
+	result.GPUHeard = result.SpeechDetectedNoText || (wire.SpeechSeconds != nil && *wire.SpeechSeconds >= firstEmptySeconds) || (wire.VAD != nil && wire.VAD.SpeechSamples >= firstEmptySeconds*16000)
 	var retry string
 	receipt.Changed, retry, err = s.store.SettleWithRetry(ctx, a, key, token, result)
 	if err != nil {
@@ -425,6 +425,8 @@ func publishable(c session.Chunk, result session.Result) error {
 
 func absDifference(a, b float64) float64 { return max(a-b, b-a) }
 
+const firstEmptySeconds = 2
+
 func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (session.Result, error) {
 	var payload struct {
 		Audio  float64           `json:"audio_seconds"`
@@ -454,7 +456,7 @@ func speechResult(raw []byte, duration float64, receipt *batch.ResultReceipt) (s
 		// contributes neither transcript nor speech usage.
 		if len(payload.Words) == 0 {
 			// Match the phone retention threshold in batch_pipeline_projection.
-			return session.Result{GPUHeard: speech > 0, SpeechDetectedNoText: speech >= 2}, nil
+			return session.Result{SpeechDetectedNoText: speech >= firstEmptySeconds}, nil
 		}
 	}
 	return session.Result{}, session.ErrInvalid

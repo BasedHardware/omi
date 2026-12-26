@@ -18,7 +18,7 @@ const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.
 // of silence, including a revision an older worker has already assigned.
 const heardOnCopy = `COALESCE(c.metadata->'gpu_heard_generation'=to_jsonb(c.object_generation),false)`
 const retriedEmptyGPU = `(c.kind='native_record' AND COALESCE(c.route,'')='gpu' AND c.result IS NULL
- AND (c.attempts>1 OR ` + heardOnCopy + `))`
+ AND (c.attempts>1 OR ` + heardOnCopy + ` OR COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false)))`
 
 // A successful native result has text or a settlement revision for silence.
 const publishableRecord = `c.state='complete' AND (c.result IS NOT NULL OR c.result_revision IS NOT NULL)

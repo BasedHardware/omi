@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -209,4 +211,29 @@ func TestNativeEmptyRetryKeepsSourceAndCountsOnce(t *testing.T) {
 	})
 	checkSessionFailures(t, gpu.emptyRetries.WithLabelValues("gpu", "positive"), 1)
 	checkSessionFailures(t, gpu.emptyRetries.WithLabelValues("gpu", "unknown"), 0)
+}
+
+func TestNativeEmptyRetryFirstMeasurement(t *testing.T) {
+	for _, seconds := range []float64{0.1, 1.999, 2, 4} {
+		t.Run(fmt.Sprint(seconds), func(t *testing.T) {
+			f := retryRecording(t)
+			f.store.KeepStagedAudio = true
+			wire := &batch.ResultReceipt{Outcome: rules.NoRecoverableSpeech, SpeechSeconds: &seconds}
+			raw := fmt.Appendf(nil, `{"audio_seconds":6,"speech_seconds":%g,"words":[]}`, seconds)
+			result, err := speechResult(raw, 6, wire)
+			if err != nil {
+				t.Fatal(err)
+			}
+			retryGPU(t, f, func(a queue.Admitting, k session.IdempotencyKey, token string) error {
+				c, e := f.store.Lookup(t.Context(), a, k)
+				if e != nil {
+					return e
+				}
+				return f.runtime.gpu.commitGPU(t.Context(), a, c, token, wire, result, &batch.SettlementReceipt{})
+			})
+			if f.state().dirty != (seconds < 2) {
+				t.Fatalf("wrong publication decision for %g seconds", seconds)
+			}
+		})
+	}
 }
