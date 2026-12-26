@@ -473,6 +473,8 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     # Pusher retains its cloud/BYOK credential; listen has no managed cloud key.
     "prod": frozenset(
         {
+            # Pusher verifies incoming trigger streams. Listen only sends the header.
+            "PUSHER_SHARED_SECRET_REQUIRED",
             # Only pusher owns the drained recording worker's producer-pending retry bound.
             "PUSHER_RECORD_SEAL_PENDING_RETRY_BOUND_ENABLED",
             "PUSHER_RECORD_SEAL_WAKE_ENABLED",

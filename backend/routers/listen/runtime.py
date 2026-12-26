@@ -38,7 +38,7 @@ from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
 from routers.listen.edge import EDGE_SESSIONS
 from routers.listen.producer_wait import early_packets_pending
-from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
+from routers.listen.local_preview import preview_status_fields, renew_local_preview, restore_non_preview_path
 from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
 from utils.byok import get_byok_keys
@@ -1223,8 +1223,7 @@ class ListenSessionRuntime:
             return MessageServiceStatusEvent(
                 status='ready',
                 idle_heartbeat=idle_heartbeat,
-                mobile_standard_batch=local_preview,
-                local_preview=True if local_preview else None,
+                **preview_status_fields(self, local_preview),
                 server_batch_only=True if getattr(self, 'server_batch_only', False) else None,
             )
         serving = self.receiver._serving_provider()
@@ -1234,8 +1233,7 @@ class ListenSessionRuntime:
             status='ready',
             idle_heartbeat=idle_heartbeat,
             provider=serving,
-            mobile_standard_batch=local_preview,
-            local_preview=True if local_preview else None,
+            **preview_status_fields(self, local_preview),
             reason=f'fallback_from_{selected}' if fell_back else None,
         )
 
