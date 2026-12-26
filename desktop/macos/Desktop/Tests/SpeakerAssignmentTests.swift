@@ -43,6 +43,20 @@ final class SpeakerAssignmentTests: XCTestCase {
   }
 
   @MainActor
+  func testReplacingAPlaceholderPersonLeavesANewerNameAlone() {
+    let original = conversationForOptimisticTest()
+    let placeholder = AppState.assigningSpeaker(
+      original, targets: ["backend"], personId: "optimistic-person:1", isUser: false)
+    XCTAssertEqual(
+      AppState.replacingSpeaker("optimistic-person:1", with: "alice", in: placeholder)
+        .transcriptSegments[0].personId, "alice")
+    let renamed = AppState.assigningSpeaker(placeholder, targets: ["backend"], personId: "bob", isUser: false)
+    XCTAssertEqual(
+      AppState.replacingSpeaker("optimistic-person:1", with: "alice", in: renamed)
+        .transcriptSegments[0].personId, "bob")
+  }
+
+  @MainActor
   func testStaleCompletionCannotRollbackNewEditOrReload() {
     let original = conversationForOptimisticTest()
     let newer = AppState.assigningSpeaker(original, targets: ["backend"], personId: "bob", isUser: false)

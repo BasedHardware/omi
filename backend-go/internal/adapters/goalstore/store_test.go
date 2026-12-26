@@ -212,8 +212,8 @@ func TestMalformedGoalUsesMicrosecondClock(t *testing.T) {
 }
 
 // backend/database/goals.py get_all_goals and get_user_goal sort by
-// _coerce_created_at (only stored timestamps count). Only afterwards do
-// get_all_goals and get_current_goal in backend/routers/goals.py call
+// _coerce_created_at (only stored timestamps count). Only afterwards did
+// the Python handlers call
 // normalize_goal_response in backend/utils/goals_response.py. A legacy
 // date can look newer in the response without moving up the list.
 func TestGoalCreationOrderBeforeResponseNormalization(t *testing.T) {

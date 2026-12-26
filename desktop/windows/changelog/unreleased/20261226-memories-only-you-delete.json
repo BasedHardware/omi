@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Auto-cleanup now only removes short recordings from this PC. It never touches your memories."
+  ]
+}

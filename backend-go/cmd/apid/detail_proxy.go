@@ -10,7 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// backend's direct Cloud Run URL is disabled. D1's dedicated guard selects
+// backend's direct Cloud Run URL is disabled. A guard beside the D1 and P2 rules selects
 // Python on this host. Never send emulator or development credentials there.
 func configureDetailProxy(cfg *apix.Config, opt options, primary docstore.Config, transport http.RoundTripper) error {
 	if opt.mode != ModeRoutes || !slices.Contains(opt.names, "conversations") ||

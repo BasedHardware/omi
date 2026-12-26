@@ -261,3 +261,23 @@ def test_the_timer_outlives_a_failed_pass(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(stops.run_forever(0))
     assert len(passes) == 3
+
+
+def test_one_slow_failure_does_not_starve_another_payer(world, monkeypatch):
+    clock = [0]
+    monkeypatch.setattr(stops.time, 'monotonic', lambda: clock[0])
+    world.stripe.add('sub_1')
+    world.stripe.add('sub_2', uid='other payer')
+    reject(world)
+
+    def slow():
+        clock[0] += stops.PASS_SECONDS + 1
+        raise stripe.APIConnectionError('timeout')
+
+    for minute in (0, 6):
+        world.stripe.before['retrieve'] = slow if not minute else lambda: None
+        if minute:
+            world.stripe.refuse.add('sub_1')
+        assert stops.run_due(later(minutes=minute)) == {'failed': 1}
+    assert world.store.order()['attempts'] == 2
+    assert 'sub_2' in world.stripe.ending()

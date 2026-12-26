@@ -86,8 +86,6 @@ overlay:
           value: http://diarizer.omiapi.com:80
         PUBLIC_SHARED_CONVERSATION_CHAT_MODE:
           value: gateway
-        REFERRAL_PUBLIC_BASE_URL:
-          value: https://api.omiapi.com
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
           category: rollout
@@ -184,10 +182,6 @@ overlay:
           secret:
             name: dev-omi-backend-secrets
             key: OPENAI_API_KEY
-        FAL_KEY:
-          secret:
-            name: dev-omi-backend-secrets
-            key: FAL_KEY
         PINECONE_API_KEY:
           secret:
             name: dev-omi-backend-secrets
@@ -250,10 +244,6 @@ overlay:
           secret:
             name: dev-omi-backend-secrets
             key: ENCRYPTION_SECRET
-        DD_API_KEY:
-          secret:
-            name: dev-omi-backend-secrets
-            key: DD_API_KEY
         LANGCHAIN_API_KEY:
           secret:
             name: dev-omi-backend-secrets

@@ -10,11 +10,20 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
+    AND c.state IN ('pending','reserved'))`
+
+// A successful native result has text or a settlement revision for silence.
+const publishableRecord = `c.state='complete' AND (c.result IS NOT NULL OR c.result_revision IS NOT NULL)
+ AND NOT COALESCE(c.metadata ? 'phone_retry_blocked',false)`
+
+const allReplaced = `NOT EXISTS(SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND NOT (` + publishableRecord + `))`
+
 // promotionDue is a finished native recording whose every chunk settled and
 // whose latest revision is published, but whose Finish is not yet promoted.
 const promotionDue = `s.kind='native_record' AND s.finish IS NOT NULL AND s.finished_at IS NULL
  AND s.deleted_at IS NULL AND s.empty_at IS NULL AND s.conversation_id IS NOT NULL
- AND s.dirty_since IS NULL AND s.revision=s.flushed AND s.revision>0 AND ` + noActiveChunks
+ AND s.dirty_since IS NULL AND s.revision=s.flushed AND s.revision>0 AND ` + allReplaced
 
 // PromotionTarget is a finished recording due for promotion, with the Finish
 // it was listed under.
@@ -60,4 +69,17 @@ func (s *Store) PromoteFinished(ctx context.Context, a queue.Admitting, id strin
 	tag, err := s.pool.Exec(ctx, `UPDATE sessions s SET finished_at=clock_timestamp()
 		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND `+promotionDue+` AND `+recordPermission, a.Tenant(), id, string(raw))
 	return tag.RowsAffected() == 1, err
+}
+
+// Native silence carries a publication revision but no text. Only a fully
+// publishable set of siblings proves a Finish under the session lock.
+func publicationFilter(ctx context.Context, tx pgx.Tx, row *session.Session) (string, error) {
+	if row.Kind != session.NativeRecord {
+		return transcribed, nil
+	}
+	if row.Drained {
+		err := tx.QueryRow(ctx, `SELECT `+allReplaced+` FROM sessions s WHERE s.uid=$1 AND s.session_id=$2`, row.UID, row.ID).Scan(&row.Drained)
+		return publishableRecord, err
+	}
+	return publishableRecord, nil
 }

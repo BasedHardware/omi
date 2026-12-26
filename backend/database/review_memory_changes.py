@@ -78,6 +78,7 @@ def record_memory_change(
         subject_entity_id=source.subject_entity_id,
         curation_weight=source.curation_weight,
         visibility=source.visibility,
+        sensitivity_labels=source.sensitivity_labels,
         db_client=store.client(),
         required_source_item=source,
     )
@@ -137,6 +138,7 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
             subject_entity_id=source.subject_entity_id,
             curation_weight=source.curation_weight,
             visibility=source.visibility,
+            sensitivity_labels=source.sensitivity_labels,
             db_client=store.client(),
             required_source_item=source,
         )

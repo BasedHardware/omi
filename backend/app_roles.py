@@ -45,7 +45,6 @@ from routers import (
     pushd_app_integrations,
     chat,
     chat_video,
-    firmware,
     static_map,
     transcribe,
     omni_relay,
@@ -139,7 +138,6 @@ from routers import (
     frame_requests,
     retired_app_client_contracts,
     desktop_tts_updates,
-    scores,
     stt,
     tts,
     memory_admin,
@@ -196,7 +194,6 @@ class Mount:
 # the pre-B8 include order in main.py (asserted by the census test).
 ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(pendant_journal),
-    Mount(pendant_journal, 'stream', API_REALTIME),
     Mount(budget_choice),
     Mount(held_local_replay),
     Mount(messaging),
@@ -255,7 +252,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(episodes),  # main #22877 via sync 15 (same position as main.py)
     Mount(trends),
     Mount(other, roles=EVERY),  # health and readiness
-    Mount(firmware),
     Mount(updates),
     Mount(sync, roles=API_WORKERS),  # uploads (api) and Cloud Tasks /v2/sync-jobs/run (workers)
     Mount(batch_pipeline, roles=API_WORKERS),  # GPU worker RPC pull and recovery tasks
@@ -310,7 +306,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(advice),
     Mount(chat_sessions),
     Mount(chat_generation),
-    Mount(scores),
     Mount(stt),
     Mount(tts),
     Mount(memory_admin),

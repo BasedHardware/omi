@@ -1,8 +1,8 @@
 """SCA-3508 L2: realtime triggers check creator deletion only for the user's enabled apps.
 
 The kill switch PUSHER_CREATOR_FILTER_FIRST moves the enabled filter ahead of the per-creator
-deletion check. The app list a realtime caller acts on must be identical either way; only the
-number of creator checks changes.
+deletion check. Both modes must return the same apps. Filtering first limits both parent
+reads and creator checks to enabled apps.
 """
 
 import os
@@ -68,17 +68,21 @@ def _install(monkeypatch, seed, checked):
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [dict(r) for r in private])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [dict(r) for r in unapproved])
     monkeypatch.setattr(apps_utils, 'get_apps_for_tester_db', lambda uid: [dict(r) for r in tester])
+    records = {r['id']: r for r in tester + unapproved + private + public}
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [records[k] for k in ids if k in records])
     monkeypatch.setattr(apps_utils, 'get_enabled_apps', lambda uid: list(enabled))
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {i: len(i) for i in ids})
     monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})
 
-    def blocks(uid):
+    def blocks(uid, *, fresh):
+        assert fresh
         checked.append(uid)
-        if uid == 'creator-11':
-            raise RuntimeError('authority unavailable')  # Hidden, as today.
         return uid in blocked
 
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', blocks)
+    monkeypatch.setattr(
+        apps_utils, 'active_creator_ids', lambda owners: checked.extend(sorted(owners)) or owners - blocked
+    )
 
 
 def _dump(apps):
@@ -111,13 +115,14 @@ def test_creator_checks_drop_to_enabled_apps(monkeypatch):
     public = [_record(f'app-{n}', f'creator-{n}') for n in range(50)]
     monkeypatch.setattr(apps_db, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda: [dict(r) for r in public])
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [r for r in public if r['id'] in ids])
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: False)
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_apps_for_tester_db', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_enabled_apps', lambda uid: ['app-3', 'app-7'])
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {})
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: checked.append(uid) or False)
+    monkeypatch.setattr(apps_utils, 'active_creator_ids', lambda owners: checked.extend(owners) or owners)
 
     apps = apps_utils.get_available_apps('viewer', enabled_only=True)
 

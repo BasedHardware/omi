@@ -48,6 +48,9 @@ def _open(now: datetime, due: datetime) -> dict[str, Any]:
         'attempts': 0,
         'last_error': None,
         'changes': {},
+        'checked': [],
+        'deferred': [],
+        'left_stopped': [],
     }
 
 
@@ -84,6 +87,18 @@ def offered_again() -> dict[str, Any]:
     """The fields that open an order again once its app is back. A pass still running for the stop loses its say."""
     now = datetime.now(timezone.utc)
     return {'reoffered_at': now, **_open(now, now + SETTLE)}
+
+
+def follow_review_decision(tx: Any, client: Any, app_id: str, app: Mapping[str, Any], approved: bool) -> None:
+    """Stage the billing decision before the first app write so the transaction can still read the order."""
+    if not sold_subscriptions(app):
+        return
+    ref = stop_ref(app_id, firestore_client=client)
+    if not approved:
+        if app.get('status') != 'rejected':
+            tx.set(ref, new_order(app, REJECTED))
+    elif not app.get('private') and ref.get(transaction=tx).exists:
+        tx.update(ref, offered_again())
 
 
 def order_offered_again(app_id: str, app: Optional[Mapping[str, Any]], *, firestore_client: Any = None) -> None:

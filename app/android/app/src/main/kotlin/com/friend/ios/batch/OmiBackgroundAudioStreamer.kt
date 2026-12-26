@@ -48,6 +48,9 @@ class OmiBackgroundAudioStreamer internal constructor(
         private const val EARLY_RENEW_WAIT_MS = 2_000L
         private const val RENEW_MIN_INTERVAL_MS = 30_000L
         private const val MAX_CACHED_TRANSCRIPT_MESSAGES = 200
+        private const val UNDELIVERABLE_AFTER_MS = 30_000L
+        // The 20 second ping needs up to 40 seconds to notice that an open socket is dead.
+        private const val KEPT_AFTER_MS = 45_000L
         private val transcriptCacheLock = Any()
         private val cachedTranscriptMessages = ArrayDeque<String>()
         @Volatile
@@ -83,6 +86,14 @@ class OmiBackgroundAudioStreamer internal constructor(
     @Volatile
     private var lastFailureAtMs = 0L
 
+    // How much audio came since a socket last stayed open for KEPT_AFTER_MS. Quiet and muted time do
+    // not count: the pendant sends nothing then. A socket that closes sooner does not end the count:
+    // in a transcription outage the server accepts one and closes it again.
+    @Volatile
+    private var undeliveredMs = 0L
+    private var lastFrameAtMs = 0L
+    private var openedAtMs = 0L
+
     private class Renewal(val uid: String, val staleToken: String, val startedAtMs: Long, val refused: Boolean) {
         var dispatched = false
     }
@@ -103,6 +114,34 @@ class OmiBackgroundAudioStreamer internal constructor(
         return config.serviceUuid to config.characteristicUuid
     }
 
+    /** True after every 30 seconds of audio that no socket stayed open to take. */
+    fun undeliverable(): Boolean {
+        if (undeliveredMs < UNDELIVERABLE_AFTER_MS) return false
+        return synchronized(lock) {
+            (!connected && undeliveredMs >= UNDELIVERABLE_AFTER_MS).also { if (it) undeliveredMs = 0L }
+        }
+    }
+
+    // Caller holds lock. A clock set back must not make an old socket look new.
+    private fun socketKept() = connected && nowMs() - openedAtMs !in 0L until KEPT_AFTER_MS
+
+    // Caller holds lock.
+    private fun countUndelivered() {
+        val now = nowMs()
+        undeliveredMs = if (socketKept()) 0L else undeliveredMs + (now - lastFrameAtMs).coerceIn(0L, 1_000L)
+        lastFrameAtMs = now
+    }
+
+    // Caller holds lock. Returns whether the socket had stayed open.
+    private fun forgetSocket(): Boolean {
+        val kept = socketKept()
+        if (kept) undeliveredMs = 0L
+        socket = null
+        connecting = false
+        connected = false
+        return kept
+    }
+
     fun stop(reason: String) {
         var socketToClose: WebSocket? = null
         synchronized(lock) {
@@ -117,6 +156,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             renewal = null
             nextRenewalAtMs = 0L
             nextRefusedRenewalAtMs = 0L
+            undeliveredMs = 0L
             pendingFrames.clear()
             clearTranscriptsIfAccountChanged()
             hasNativeState = false
@@ -186,6 +226,7 @@ class OmiBackgroundAudioStreamer internal constructor(
                 return
             }
             ensureSocket(settings)
+            countUndelivered()
             for (frame in frames) sendOrQueue(frame, admission)
         }
         dispatchRenewal()
@@ -243,14 +284,12 @@ class OmiBackgroundAudioStreamer internal constructor(
                 cachedTranscriptUid = settings.uid
             }
             socket?.close(1000, "reconfigure")
-            socket = null
-            connecting = false
-            connected = false
+            forgetSocket()
             if (incompatible) pendingFrames.clear()
             activeSettings = settings
         }
         if ((connecting || connected) && socket != null) return
-        if (nowMs() - lastFailureAtMs < RECONNECT_BACKOFF_MS) return
+        if (nowMs() - lastFailureAtMs in 0L until RECONNECT_BACKOFF_MS) return
         if (awaitingRenewal(settings)) return
 
         val request = buildRequest(buildUrl(settings), settings)
@@ -330,6 +369,7 @@ class OmiBackgroundAudioStreamer internal constructor(
                 }
                 connecting = false
                 connected = true
+                openedAtMs = nowMs()
                 log(Log.INFO, "Background transcription socket connected")
                 while (pendingFrames.isNotEmpty()) {
                     val pending = pendingFrames.removeFirst()
@@ -362,9 +402,8 @@ class OmiBackgroundAudioStreamer internal constructor(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             synchronized(lock) {
                 if (webSocket != socket) return
-                socket = null
-                connecting = false
-                connected = false
+                // 1012 (restart) and 1013 ask for a new socket at once; any other early close is a refusal.
+                if (!forgetSocket() && code != 1012 && code != 1013) lastFailureAtMs = nowMs()
             }
             log(Log.INFO, "Background transcription socket closed (code=$code)")
         }
@@ -372,9 +411,7 @@ class OmiBackgroundAudioStreamer internal constructor(
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             synchronized(lock) {
                 if (webSocket != socket) return
-                socket = null
-                connecting = false
-                connected = false
+                forgetSocket()
                 lastFailureAtMs = nowMs()
                 val refused = activeSettings
                 if (refused != null && (response?.code == 401 || response?.code == 403)) {

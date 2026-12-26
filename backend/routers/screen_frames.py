@@ -8,6 +8,7 @@ bucket. There is no client-supplied verdict anywhere in this router.
 """
 
 from __future__ import annotations
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 
 import hashlib
@@ -76,6 +77,12 @@ EMPTY_FRAME_SET = ConversationScreenFrameSet(revision=0, banner=None, strip=[])
 def _get_owned_conversation(uid: str, conversation_id: str) -> Dict[str, Any]:
     conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     if conversation is None or conversations_db.is_soft_deleted(conversation):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    try:
+        exists = not conversation_tombstones.is_deleted(uid, conversation_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Conversation temporarily unavailable") from exc
+    if not exists:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return conversation
 
@@ -353,6 +360,7 @@ def adjudicate_screen_frames(
 )
 def get_conversation_screenshots(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     conversation = _get_owned_conversation(uid, conversation_id)
+    history_gate.require_readable(uid, conversation)
     window = _trusted_content_window(conversation)
     trusted = {'trusted_selection_fingerprint': _selection_fingerprint(*window) if window else None}
     # Opportunistic, bounded: bytes the other environment recorded as undeletable in this
@@ -403,7 +411,9 @@ def delete_all_conversation_screenshots(conversation_id: str, uid: str = Depends
 def update_conversation_screenshot_sharing(
     conversation_id: str, request: ScreenFrameSharingUpdateRequest, uid: str = Depends(auth.get_current_user_uid)
 ):
-    _get_owned_conversation(uid, conversation_id)
+    conversation = _get_owned_conversation(uid, conversation_id)
+    if request.enabled:
+        history_gate.require_readable(uid, conversation)
     screen_frames_db.set_conversation_screenshot_sharing_enabled(uid, conversation_id, request.enabled)
     return enforcement.build_frame_set_response(uid, conversation_id)
 

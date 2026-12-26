@@ -277,7 +277,7 @@ _LOG_BRANCHES = (REASONS - BODY_CODES) | frozenset("""
     account_deleted account_missing data_protection_changed privacy_generation_changed conversation_redirect_cycle
     conversation_fence_budget conversation_deleted recording_privacy_changed conversation_redirect_missing
     result_lease_lost owner_cancelled privacy_epoch_frozen privacy_epoch_unavailable recording_policy_changed
-    shadow_artifact_owner shadow_artifact_state pending_open pending_closed
+    shadow_artifact_owner shadow_artifact_state pending_open pending_closed go_v3_closed
     intake_error go_router_ineligible go_status_missing repaired_clock_batch_declined go_intake_ineligible go_byok
     go_missing_target backfill_capacity go_pin_changed python_intake_refused go_epoch_draining go_receipt_page
     go_handback_unavailable go_pin_unavailable go_record_target go_unsupported_target go_session_closed
@@ -301,6 +301,21 @@ _S1_PROOF_REASONS = frozenset(
         'ambiguous_session',
     }
 )
+
+
+# First failed early gate, paired with the actual full-route 409 only. Never label from request data.
+EARLY_MISSES = Counter(
+    'omi_sync_early_session_conflict_misses_total',
+    'Full-route upload 409s by first failed early gate and final conflict branch',
+    ['reason', 'branch'],
+)
+_EARLY_SKIPS = frozenset("""
+    repair manifest coverage_recovery recovery_hint end_checkpoint byok
+    conversation_id session_id conversation_placeholder file_count duplicate_name filename mixed_recordings
+    clock_run early_capture not_expired unsigned_owner old_original_owner wal_positions token_lease
+    mobile_late_guard rollover_sampling step0_cohort session_log_unconfigured go_intake_disabled
+    disabled owner binding record late_session receipt clock_anchor error
+    """.split())
 
 
 ROLLOVER_PROBE = Counter(
@@ -392,7 +407,9 @@ class Observation:
     token: Any
     done: bool = False
 
-    def finish(self, answer: Any, *, headers: Iterable[tuple[bytes, bytes]] = ()) -> None:
+    def finish(
+        self, answer: Any, *, headers: Iterable[tuple[bytes, bytes]] = (), early_skip: str | None = None
+    ) -> None:
         """Count ``answer`` once and close the read trace. Never raises."""
         if self.done:
             return
@@ -414,6 +431,8 @@ class Observation:
             ).inc()
             if reads:
                 FIRESTORE_READS.labels(route=self.route, status=status, reason=bounded_reason(reason)).inc(reads)
+            if status == '409' and early_skip in _EARLY_SKIPS:
+                EARLY_MISSES.labels(early_skip, 'session_mismatch' if branch == 'session_mismatch' else 'other').inc()
         except Exception:  # noqa: BLE001
             pass
         try:

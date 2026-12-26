@@ -4,6 +4,7 @@ import 'package:omi/backend/http/api/task_suggestions.dart';
 import 'package:omi/backend/http/api/task_projects.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/action_items_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 import 'api_presentation.dart';
@@ -49,34 +50,37 @@ class ActionItemsApiStatus extends StatelessWidget {
           ApiViewPhase.data => null,
         };
         if (keyName == null) return const SizedBox.shrink();
-        final copy = switch (view.phase) {
-          ApiViewPhase.empty => context.l10n.noTasksYet,
-          _ => context.l10n.somethingWentWrong,
-        };
+        final l10n = context.l10n;
         return Semantics(
+          key: ValueKey(keyName),
           container: true,
           liveRegion: view.phase == ApiViewPhase.error,
-          label: copy,
-          child: Padding(
-            key: ValueKey(keyName),
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  copy,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white),
-                ),
-                if (view.problem?.retryable == true)
-                  TextButton(
-                    key: OmiKeys.actionItemsRetry,
-                    onPressed: () => provider.forceRefreshActionItems(),
-                    child: Text(context.l10n.retry),
+          child: view.phase == ApiViewPhase.empty
+              ? OmiEmptyState(icon: Icons.task_alt_rounded, title: l10n.noTasksYet)
+              // Only the line and its button: tasks that did not load are no alarm, so no error glyph.
+              : Padding(
+                  padding: const EdgeInsets.all(OmiSpacing.xl),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        l10n.tasksLoadFailed,
+                        textAlign: TextAlign.center,
+                        style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                      ),
+                      if (view.problem?.retryable == true) ...[
+                        const SizedBox(height: OmiSpacing.lg),
+                        OmiButton.secondary(
+                          key: OmiKeys.actionItemsRetry,
+                          label: l10n.tryAgain,
+                          size: OmiButtonSize.compact,
+                          // Reloads the tasks and the suggestions to review together.
+                          onPressed: provider.forceRefreshActionItems,
+                        ),
+                      ],
+                    ],
                   ),
-              ],
-            ),
-          ),
+                ),
         );
       },
     );

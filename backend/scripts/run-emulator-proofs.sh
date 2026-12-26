@@ -54,7 +54,7 @@ failures=()
 # exactly one shard. An unlisted proof weighs 5s; re-measure from the
 # "Proof timing:" lines when a shard's wall drifts.
 # Shards share one runner, so proofs that assert elapsed time belong to no
-# shard: EMULATOR_PROOF_SHARD=timing runs those, alone before the shards start.
+# shard: EMULATOR_PROOF_SHARD=timing runs those, alone on a dedicated runner.
 EMULATOR_PROOF_SHARD="${EMULATOR_PROOF_SHARD:-}"
 shard_index=1
 shard_count=1
@@ -80,7 +80,7 @@ is_timing_proof() {
 }
 
 # Rounded means from merge-group runs 51514120554, 51434746705 and
-# 51438802755. The three timing proofs run separately before the LPT deals.
+# 51438802755. The three timing proofs run separately from the LPT deals.
 proof_weight() {
   case "$1" in
     "privacy cache replay"*) echo 252 ;;
@@ -241,6 +241,7 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider \
     tests/integration/test_owner_data_registry_emulator.py \
     tests/integration/test_conversation_batch_purge_emulator.py \
+    tests/integration/test_delayed_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
     tests/integration/test_go_transcript_parts_app_delete_firestore.py \
@@ -262,6 +263,8 @@ run_proof "summary task recovery, concurrency and expiry" \
   tests/integration/test_summary_debt_repair_firestore.py \
   tests/integration/test_summary_task_promotion_emulator.py \
   tests/integration/test_candidate_accept_expiry_emulator.py -q
+run_proof "task rewrite (a person's changes, two workers, a stop at each commit)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_task_rewrite_emulator.py
 run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_enrichment_unreadable_transcript_firestore.py
@@ -282,6 +285,8 @@ run_proof "v3 locked-closure save stopped between batches (dead process, lost le
 # compared after every builder pass. The suite's own docstring lists what is real and what is faked.
 run_proof "v3 outline_keep_stored against the baseline (late pieces, speaker writes, app open, failed outline, bounds, live capture)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_outline_keep_stored_firestore.py
+run_proof "app reads during a conversation deletion (each step seen by the next read, page same as single cards)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_integration_deleted_pieces_emulator.py
 run_proof "desktop screen sync frame request delivery, expiry and quota" \
   "$PYTHON" -m pytest -q tests/integration/test_screen_sync_frame_queue_emulator.py
 
@@ -435,6 +440,9 @@ run_proof "Firestore read budget: sync upload, privacy and status polls" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_sync.py
 run_proof "Firestore read budget: idle projection and pending-work backlog" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_idle.py
+
+run_proof "claims and messages survive a lost commit reply" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_lost_commit_reply_emulator.py
 
 # PL-487/482: durable record settlement and pacing use the real Store on every
 # backend. CI requires sim/emulator; full local qualification requires =all.

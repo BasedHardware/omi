@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 
 from database import _client, action_item_refresh, action_items, conversations as conversations_db
 from database import (
@@ -158,7 +159,7 @@ def test_a_merge_survivor_keeps_its_summary_and_tasks(arm):
     legacy(arm, sync_merged_from=['absorbed-earlier'])
     assert persist(arm, CID, sync_content_revision='r1')
     assert stored(arm, CID)['structured']['title'] == SUMMARY['title']
-    assert action_items.create_action_items_batch(arm.user.id, [dict(TASK)], source_conversation_id=CID)
+    assert action_item_refresh.replace(arm.user.id, CID, [dict(TASK)]).created
 
 
 def tasks(arm):
@@ -168,14 +169,35 @@ def tasks(arm):
 @pytest.mark.parametrize('deleted', [False, True])
 def test_task_writes_read_the_marker(arm, deleted):
     legacy(arm, finalization_job_id='job', **{finalization_tasks.PENDING_JOB: 'job'})
+    action_items.create_action_items_batch(arm.user.id, [{**TASK, 'source': 'conversation'}])
+    before = tasks(arm)
     if deleted:
         mark(arm)
-        with pytest.raises(ConversationEffectSourceChanged):
-            action_items.create_action_items_batch(arm.user.id, [dict(TASK)], source_conversation_id=CID)
+    first = action_item_refresh.replace(arm.user.id, CID, [{**TASK, 'description': 'A synthetic replacement'}])
+    second = finalization_tasks.commit_capture(arm.user.id, CID, 'job', [{**TASK, 'description': 'First capture'}])
+    if deleted:
+        assert first == second == action_item_refresh.Rewrite()
+        assert tasks(arm) == before
+        assert stored(arm, CID)[finalization_tasks.PENDING_JOB] == 'job'
     else:
-        assert action_items.create_action_items_batch(arm.user.id, [dict(TASK)], source_conversation_id=CID)
-    assert bool(finalization_tasks.commit_capture(arm.user.id, CID, 'job', [dict(TASK)])) is not deleted
-    assert len(tasks(arm)) == (0 if deleted else 2)
+        assert len(first.created) == len(first.removed) == len(second.created) == 1
+        assert before[0]['description'] not in [task['description'] for task in tasks(arm)]
+        assert stored(arm, CID)[finalization_tasks.PENDING_JOB] is None
+
+
+def test_an_unreadable_marker_keeps_the_old_tasks(arm, monkeypatch):
+    """The rewrite removes and adds in one commit, and the marker is read in it."""
+    legacy(arm)
+    action_items.create_action_items_batch(arm.user.id, [{**TASK, 'source': 'conversation'}])
+    before = tasks(arm)
+
+    def unreadable(*_args):
+        raise ServiceUnavailable('down')
+
+    monkeypatch.setattr(action_item_refresh, 'conversation_tombstoned', unreadable)
+    with pytest.raises(ServiceUnavailable):
+        action_item_refresh.replace(arm.user.id, CID, [{**TASK, 'description': 'A synthetic replacement'}])
+    assert tasks(arm) == before
 
 
 def test_a_refresh_adds_tasks_only_to_a_live_conversation(arm):

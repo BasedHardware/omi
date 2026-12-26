@@ -1,12 +1,12 @@
 """A `__name__` filter takes a Key, not a string — otherwise the query raises on every call.
 
-`get_usage_summary` and `get_plan_usage_report` bound their scan with
+`get_plan_usage_report` bounds its scan with
 `where("__name__", ">=", cutoff_id)` where `cutoff_id` is a date string like `2026-01-01`. Firestore
 requires a Key (a DocumentReference) there and rejects anything else:
 
     google.api_core.exceptions.InvalidArgument: 400 __key__ filter value must be a Key
 
-Measured against the Firestore emulator: both functions raised on every call, for every user.
+Measured against the Firestore emulator: the function raised on every call, for every user.
 
 The document ids ARE the dates, so the reference is simply `usage_collection.document(cutoff_id)` — the
 intent and the bound are unchanged, only the type is.
@@ -83,20 +83,6 @@ def _run(monkeypatch, function, collection: _Collection):
     return function('test-user')
 
 
-def test_the_usage_summary_bounds_its_scan_with_a_key(monkeypatch):
-    collection = _Collection([_Doc('2026-01-02', {'chat': {'m': {'input_tokens': 1}}})])
-
-    _run(monkeypatch, llm_usage.get_usage_summary, collection)
-
-    field, op, value = collection.filters[0]
-    assert (field, op) == ('__name__', '>=')
-    assert not isinstance(
-        value, str
-    ), 'a string here is rejected by Firestore with 400 __key__ filter value must be a Key'
-    assert collection.requested_documents, 'the cutoff must be resolved to a reference on this collection'
-    assert value is collection.references[collection.requested_documents[0]]
-
-
 def test_the_plan_usage_report_bounds_its_scan_with_a_key(monkeypatch):
     collection = _Collection([_Doc('2026-01-02', {'plan_usage': {}})])
 
@@ -106,14 +92,3 @@ def test_the_plan_usage_report_bounds_its_scan_with_a_key(monkeypatch):
     assert (field, op) == ('__name__', '>=')
     assert not isinstance(value, str)
     assert value is collection.references[collection.requested_documents[0]]
-
-
-def test_the_cutoff_reference_still_names_a_date(monkeypatch):
-    """The bound is unchanged — only its type is. A reference to some other id would silently widen or
-    narrow the window."""
-    import re
-
-    collection = _Collection([])
-    _run(monkeypatch, llm_usage.get_usage_summary, collection)
-
-    assert re.fullmatch(r'\d{4}-\d{2}-\d{2}', collection.requested_documents[0])

@@ -482,3 +482,85 @@ def test_an_app_that_is_still_away_gets_nothing_back(world):
     world.app().update(approved=True, private=True)
     apps_db.order_subscriptions_back('app', world.app())
     assert world.store.order()['reoffered_at'] is None
+
+
+@pytest.mark.parametrize(
+    'bad',
+    [paid(amount_refunded=1), paid(disputed=True), {**paid(), 'charge': None, 'post_payment_credit_notes_amount': 1}],
+)
+def test_a_refund_on_either_purchase_prevents_both_returns(world, bad):
+    world.stripe.add('sub_1')
+    world.stripe.add('sub_2', current_period_end=PERIOD_END + 86400)
+    reject(world)
+    stops.run_due(later())
+    world.sub()['earlier_invoices'] = [bad]
+    approve(world)
+    stops.run_due(later())
+    assert world.stripe.ending() == {'sub_1', 'sub_2'}
+
+
+@pytest.mark.parametrize('when', ['during_stop', 'same_second', 'two_minutes', 'no_event'])
+def test_the_current_stop_needs_an_unambiguous_transition_by_us(world, when):
+    world.stripe.add('sub_1')
+    if when == 'during_stop':
+        world.stripe.before['modify'] = lambda: world.stripe.modify('sub_1', cancel_at_period_end=True)
+    reject(world)
+    stops.run_due(later())
+    if when == 'no_event':
+        world.stripe.updates.clear()
+    if when in ('same_second', 'two_minutes'):
+        at = world.sub()['canceled_at'] + (120 if when == 'two_minutes' else 0)
+        world.stripe.modify('sub_1', cancel_at_period_end=False)
+        world.stripe.modify('sub_1', cancel_at_period_end=True)
+        world.sub()['canceled_at'] = world.stripe.updates[-1]['created'] = at
+    approve(world)
+    stops.run_due(later())
+    assert world.stripe.ending() == {'sub_1'}
+
+
+def test_cancel_before_worker_cannot_leave_a_draft_renewal_collectible(world, client):
+    world.stripe.add('sub_1', invoice='draft')
+    world.sub()['latest_invoice'].update(attempted=False, charge=None, payment_intent=None)
+    reject(world)
+    _cancel(client)
+    stops.run_due(later())
+    assert world.sub()['status'] == 'canceled'
+    assert world.stripe.writes[-1][1]['invoice_now'] is False
+    assert world.stripe.writes[-1][1]['prorate'] is False
+
+
+def test_late_return_after_another_rejection_stays_off(world):
+    world.stripe.add('sub_1')
+    reject(world)
+    stops.run_due(later())
+    approve(world)
+
+    def reject_again():
+        reject(world)
+        assert stops.run_due(later()) == {'recheck': 1}
+
+    world.stripe.before['modify'] = reject_again
+    assert stops.run_due(later()) == {'replaced': 1}
+    assert world.stripe.ending() == {'sub_1'}
+    assert stops.run_due(later(minutes=5)) == {'recheck': 1}
+
+
+@pytest.mark.parametrize(
+    'error', [stripe.APIConnectionError('down'), stripe.InvalidRequestError('missing', 'id', http_status=404)]
+)
+def test_unreadable_second_invoice_check_restores_the_stop_immediately(world, error):
+    world.stripe.add('sub_1')
+    reject(world)
+    stops.run_due(later())
+    approve(world)
+
+    def fail():
+        raise error
+
+    def refund():
+        world.sub()['latest_invoice'] = paid(amount_refunded=1)
+        world.stripe.before['invoices'] = fail
+
+    world.stripe.before['modify'] = refund
+    assert stops.run_due(later()) == {'failed': 1}
+    assert world.stripe.ending() == {'sub_1'}

@@ -99,12 +99,6 @@ def chat_request_messages(messages: list, configurable: dict) -> list:
     return [*messages[:-1], {'role': 'system', 'content': scope_context}, *messages[-1:]]
 
 
-def chat_scope_system_blocks(configurable: dict) -> list:
-    """Keep Anthropic attachment routing outside the cacheable system block."""
-    scope_context = _scope_context(configurable)
-    return [{'type': 'text', 'text': scope_context}] if scope_context else []
-
-
 def chat_turn_configurable(
     uid,
     tz,
@@ -138,6 +132,7 @@ def chat_turn_configurable(
         'client_kind': client_kind,
         'tools': tools,
         'chat_scope': build_chat_scope(context),
+        'user_question': next((m.text for m in reversed(messages) if m.sender == 'human'), None),
     }
     # A turn has one origin: the stored voice message or the stored typed message.
     if voice_message_id:

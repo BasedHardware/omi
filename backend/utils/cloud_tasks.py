@@ -599,21 +599,6 @@ def _enqueue_sync_job_routed(payload: Dict[str, Any], task_id: str, schedule_at:
     enqueue_named_task(os.getenv('SYNC_TASKS_QUEUE', ''), _handler_url(), task_id, payload, **schedule_options)
 
 
-def enqueue_sync_job_budget_replacement(payload: Dict[str, Any], schedule_at: int) -> None:
-    """Schedule the delayed replacement for a handler-budget expiry.
-
-    The completing task's own name stays tombstoned by Cloud Tasks for about
-    an hour, so the replacement embeds the schedule in its ``-rb`` name:
-    concurrent expiries deduplicate, and a later expiry of the same job gets a
-    fresh name instead of being swallowed. The caller schedules past the
-    preserved run lock's TTL so the replacement never defers against its own
-    predecessor.
-    """
-    if not sync_job_payload_keys_valid(payload):
-        raise ValueError('sync job payload does not match the durable worker schema')
-    _enqueue_sync_job_routed(payload, f"{payload['job_id']}-rb{schedule_at}", schedule_at)
-
-
 def enqueue_audio_merge_job(payload: Dict[str, Any]) -> None:
     """Enqueue one named merge task per (conversation, audio_file).
 

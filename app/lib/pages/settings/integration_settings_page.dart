@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -11,10 +12,46 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
+/// Saves the list or workspace a person picked. The first pick finishes connecting the app.
+Future<bool> saveTaskDestination(BuildContext context, TaskIntegrationApp app, Map<String, dynamic> destination) async {
+  final provider = context.read<TaskIntegrationProvider>();
+  final finishing = !provider.isAppConnected(app) || provider.owesDefault(app);
+  final saved = await provider.saveDestination(app, destination);
+  if (!context.mounted) return saved;
+  if (!saved) {
+    OmiFeedback.error(context, context.l10n.connectionErrorDesc);
+  } else if (finishing) {
+    _confirmDefault(context, provider, app);
+  }
+  return saved;
+}
+
+/// Says whether [app] now gets the tasks. When only that part failed, the list stays chosen and one
+/// tap tries again.
+void _confirmDefault(BuildContext context, TaskIntegrationProvider provider, TaskIntegrationApp app) {
+  if (!provider.owesDefault(app)) {
+    if (!provider.isAppConnected(app)) return; // Removed while the choice was on its way.
+    OmiFeedback.confirm(context, context.l10n.connectedToApp(app.displayName));
+    return;
+  }
+  OmiFeedback.error(
+    context,
+    context.l10n.taskAppNotDefault(app.displayName),
+    actionLabel: context.l10n.tryAgain,
+    onAction: () => unawaited(() async {
+      final isDefault = await provider.retryDefault(app);
+      // Another app was chosen since: this one no longer waits for anything.
+      if (context.mounted && (isDefault || provider.owesDefault(app))) _confirmDefault(context, provider, app);
+    }()),
+  );
+}
+
 class IntegrationSettingsPage extends StatefulWidget {
   final String appName;
   final String appKey;
-  final Future<void> Function() disconnectService;
+
+  /// Resolves false when the account is still connected.
+  final Future<bool> Function() disconnectService;
   final List<Widget> children;
   final bool showRefresh;
   final VoidCallback? onRefresh;
@@ -53,8 +90,12 @@ class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
     final provider = context.read<TaskIntegrationProvider>();
     setState(() => _disconnecting = true);
     try {
-      await widget.disconnectService();
+      final disconnected = await widget.disconnectService();
       if (!mounted) return;
+      if (!disconnected) {
+        OmiFeedback.error(context, l10n.failedToDisconnect);
+        return;
+      }
       await provider.deleteConnection(widget.appKey);
       if (provider.selectedApp.key == widget.appKey) {
         final candidates = TaskIntegrationApp.values.where((app) {
@@ -82,6 +123,8 @@ class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final app = TaskIntegrationApp.values.firstWhere((app) => app.key == widget.appKey);
+    final status = context.watch<TaskIntegrationProvider>().statusOf(app);
     return Scaffold(
       appBar: AppBar(
         leading: const OmiBackButton(),
@@ -100,9 +143,11 @@ class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
             OmiSettingsGroup(
               children: [
                 OmiSettingsRow(
-                  leading: Icon(Icons.check_circle, color: OmiColors.success),
-                  title: context.l10n.connectedToApp(widget.appName),
-                  subtitle: widget.infoText ?? context.l10n.actionItemsSyncedTo(widget.appName),
+                  title: widget.appName,
+                  status: ConnectionStatusLabel(status),
+                  subtitle: status == ConnectionStatus.connected
+                      ? widget.infoText ?? context.l10n.actionItemsSyncedTo(widget.appName)
+                      : null,
                 ),
               ],
             ),

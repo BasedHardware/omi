@@ -21,6 +21,7 @@ from utils.messaging.memory_privacy import (
     omit_channel_private,
 )
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
+from utils.retrieval.transcript_recall import register_sources
 from utils.retrieval.turn_refs import register_record_ref
 from utils.retrieval.memory_evidence import MAX_MEMORY_EVIDENCE_CHARS, format_memory_evidence, render_memory_evidence
 from utils.retrieval.tools.result_bounds import cap_items_for_llm
@@ -52,6 +53,7 @@ def _publish_memory_refs(configurable, memories):
     for memory in memories:
         memory_id = getattr(memory, 'id', None)
         register_record_ref(configurable, 'memories', memory_id)
+        register_sources(configurable, memory)
         if memory_id and isinstance(channel_items, list):
             channel_items.append({'kind': 'memory', 'id': memory_id, 'title': memory.content[:100]})
 
