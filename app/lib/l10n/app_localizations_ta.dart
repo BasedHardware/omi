@@ -14300,11 +14300,11 @@ class AppLocalizationsTa extends AppLocalizations {
   String get processingPaused => 'செயலாக்கம் இடைநிறுத்தப்பட்டது. இந்த மாத வரம்பை அடைந்துவிட்டீர்கள்.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'உங்கள் ஒலிப்பதிவுகள் பின்னருக்காகச் சேமிக்கப்பட்டுள்ளன.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, இந்த மாதத்தின் நேரத்தில் $percent%.';
   }
 
   @override
@@ -18114,65 +18114,65 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'உங்கள் பெர்சோனா தனிப்பட்ட தரவுகளைப் பயன்படுத்த அனுமதிக்கவா?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'உங்கள் பெர்சோனாவைப் பொதுவாக்கவா?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name” பொதுவில் உள்ளது. அதனுடன் உரையாடுபவர்கள் அது பயன்படுத்தும் எதிலிருந்தும் கற்றுக்கொள்ளலாம்.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'தற்போது அதில் உங்கள் தனிப்பட்ட நினைவுகள் மற்றும் சமீபத்திய உரையாடல்கள் அடங்கலாம்.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '“$name” பொதுவில் வந்த பிறகு, அதனுடன் உரையாடுபவர்கள் அது பயன்படுத்தும் எதிலிருந்தும் கற்றுக்கொள்ளலாம். அது எதுவாக இருக்கும் என்பதைத் தேர்வுசெய்யவும்.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'பொதுத் தரவை மட்டும் பயன்படுத்தவும்';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'பொதுவாக அமைக்கப்பட்ட நினைவுகள் மற்றும் உங்கள் இணைக்கப்பட்ட X இடுகைகள் மட்டுமே. அதற்கேற்ப Omi உங்கள் பெர்சோனாவையும் அதன் விவரத்தையும் மீண்டும் எழுதும்.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'தனிப்பட்ட தரவை அனுமதிக்கவும்';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'உங்கள் தனிப்பட்ட நினைவுகள் மற்றும் சமீபத்திய உரையாடல்களும் அடங்கும். அவற்றில் உள்ளதை மற்றவர்கள் அறிந்துகொள்ள வாய்ப்புண்டு.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'நீங்கள் தேர்வுசெய்யும் வரை எதுவும் மாறாது. அமைப்புகளில், தரவு மற்றும் தனியுரிமையின் கீழ் இதற்குப் பதிலளிக்கவோ மாற்றவோ முடியும்.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'இதைப் பின்னர் அமைப்புகளில், தரவு மற்றும் தனியுரிமையின் கீழ் மாற்றலாம்.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'சேமிக்கப்பட்டது. Omi உங்கள் பெர்சோனாவை மீண்டும் எழுதுகிறது.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'சேமிக்கப்பட்டது. உங்கள் பெர்சோனா தனிப்பட்ட தரவைப் பயன்படுத்தலாம்.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'பொது பெர்சோனா';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'மக்கள் உங்கள் பெர்சோனாவிலிருந்து என்ன கற்றுக்கொள்ளலாம்';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'பொது நினைவுகள் மற்றும் X இடுகைகளை மட்டுமே பயன்படுத்துகிறது';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'தனிப்பட்ட நினைவுகள் மற்றும் உரையாடல்களைப் பயன்படுத்தலாம்';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'இன்னும் தேர்வுசெய்யப்படவில்லை. சமீபத்திய உரையாடல்களைப் பயன்படுத்தலாம்';
 
   @override
   String get freshNoOmiGetOne => 'Omi இல்லையா? ஒன்றை வாங்குங்கள்';
@@ -18407,47 +18407,50 @@ class AppLocalizationsTa extends AppLocalizations {
   String get omiStillPaused => 'Omi இன்னும் இடைநிறுத்தப்பட்டுள்ளது';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid =>
+      'இந்தத் தொலைபேசி எண் சரியாகத் தெரியவில்லை. அதைச் சரிபார்க்கவும் அல்லது நாட்டின் குறியீட்டைச் சேர்க்கவும்.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'உங்கள் புதிய திட்டம் இப்போது செயலில் உள்ளது.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage =>
+      'உங்கள் இலவச சோதனைக் காலம் தொடர்கிறது. அது முடிந்ததும் உங்கள் புதிய திட்டம் தொடங்கும்.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'மாற்றம் திட்டமிடப்பட்டது! உங்கள் ஆண்டுத் திட்டம் கட்டணக் காலம் முடியும் வரை தொடரும், பின்னர் தானாகவே மாதத் திட்டமாக மாறும்.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged =>
+      'நீங்கள் திருத்திக்கொண்டிருந்தபோது இந்த வரி மாறிவிட்டது. அதைத் திருத்த மீண்டும் திறக்கவும்.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'உங்கள் ஆப் தயாராக உள்ளது, ஆனால் அதன் சின்னம் உருவாக்கப்படவில்லை. சின்னத்தை மட்டும் மீண்டும் முயற்சிக்க உங்கள் கேட்டுகோளை மீண்டும் அனுப்பவும்.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'உரையாக்க முடியவில்லை';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'உங்கள் பணிகளை ஏற்ற முடியவில்லை.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'இந்தப் பணியை ஏற்ற முடியவில்லை';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'செயலாக்கத் தட்டவும்';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'மாத வரம்பு எட்டப்பட்டது';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: '$count ஒலிப்பதிவுகளைச் செயலாக்கவா?',
+      one: '$count ஒலிப்பதிவைச் செயலாக்கவா?',
     );
     return '$_temp0';
   }
@@ -18457,8 +18460,8 @@ class AppLocalizationsTa extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'ஏறத்தாழ $count நிமிடங்கள்',
+      one: 'ஏறத்தாழ $count நிமிடம்',
     );
     return '$_temp0';
   }
@@ -18468,8 +18471,8 @@ class AppLocalizationsTa extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'ஏறத்தாழ $hours மணிநேரம்',
+      one: 'ஏறத்தாழ $hours மணிநேரம்',
     );
     return '$_temp0';
   }

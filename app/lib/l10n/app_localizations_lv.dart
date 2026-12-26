@@ -14234,11 +14234,11 @@ class AppLocalizationsLv extends AppLocalizations {
   String get processingPaused => 'Apstrāde apturēta. Sasniegts šī mēneša limits.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'Jūsu ieraksti saglabāti vēlākai apstrādei.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, $percent% no šī mēneša laika.';
   }
 
   @override
@@ -17997,65 +17997,65 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Vai ļaut savai personai izmantot privātos datus?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Vai padarīt savu personu publisku?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '„$name“ ir publiska. Cilvēki, kas ar to čato, var uzzināt visu, ko tā izmanto.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Pašlaik tas var ietvert jūsu privātās atmiņas un nesenās sarunas.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Kad „$name“ kļūs publiska, cilvēki, kas ar to čatos, varēs uzzināt visu, ko tā izmanto. Izvēlieties, ko tā izmantos.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Izmantot tikai publiskos datus';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Tikai atmiņas, kas atzīmētas kā publiskas, un jūsu piesaistītās X ziņas. Omi pārrakstīs jūsu personu un tās aprakstu, lai tas atbilstu.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Atļaut privātos datus';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Tiek izmantotas arī jūsu privātās atmiņas un nesenās sarunas. Citi var uzzināt, kas tajās atrodas.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Kamēr jūs neizvēlaties, nekas nemainās. Atbildēt vai mainīt to varat Iestatījumos, sadaļā „Dati un konfidencialitāte“.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'To vēlāk varat mainīt Iestatījumos, sadaļā „Dati un konfidencialitāte“.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Saglabāts. Omi pārraksta jūsu personu.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Saglabāts. Jūsu persona var izmantot privātos datus.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Publiskā persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Ko cilvēki var uzzināt no jūsu personas';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Izmanto tikai publiskās atmiņas un X ziņas';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Var izmantot privātās atmiņas un sarunas';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Vēl nav izvēlēts. Var izmantot nesenās sarunas';
 
   @override
   String get freshNoOmiGetOne => 'Nav Omi? Iegādājieties';
@@ -18290,47 +18290,49 @@ class AppLocalizationsLv extends AppLocalizations {
   String get omiStillPaused => 'Omi joprojām ir pauzēts';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid =>
+      'Šis tālruņa numurs izskatās nepareizs. Pārbaudiet to vai pievienojiet valsts kodu.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'Jūsu jaunais plāns ir aktīvs.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage =>
+      'Jūsu bezmaksas izmēģinājums turpinās. Jaunais plāns sāksies, kad tas beigsies.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'Izmaiņa ieplānota! Jūsu gada plāns turpinās līdz norēķinu perioda beigām, pēc tam automātiski pāries uz mēneša plānu.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged => 'Šī rinda mainījās, kamēr jūs to rediģējāt. Atveriet to vēlreiz, lai izlabotu.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'Jūsu lietotne ir gatava, bet tās ikona neizdevās. Nosūtiet savu uzvedni vēlreiz, lai atkārtotu tikai ikonas izveidi.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'Neizdevās transkribēt';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'Neizdevās ielādēt jūsu uzdevumus.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'Neizdevās ielādēt šo uzdevumu';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'Pieskarieties, lai apstrādātu';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'Sasniegts mēneša limits';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: 'Apstrādāt $count ierakstus?',
+      one: 'Apstrādāt $count ierakstu?',
     );
     return '$_temp0';
   }
@@ -18340,8 +18342,8 @@ class AppLocalizationsLv extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'Apmēram $count minūtes',
+      one: 'Apmēram $count minūti',
     );
     return '$_temp0';
   }
@@ -18351,8 +18353,8 @@ class AppLocalizationsLv extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'Apmēram $hours stundas',
+      one: 'Apmēram $hours stundu',
     );
     return '$_temp0';
   }

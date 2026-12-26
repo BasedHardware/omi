@@ -14264,11 +14264,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get processingPaused => 'Procesarea este în pauză. Ai atins limita pentru această lună.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'Înregistrările tale sunt salvate pentru mai târziu.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, $percent% din timpul acestei luni.';
   }
 
   @override
@@ -18040,65 +18040,65 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Permiți ca persona ta să folosească date private?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Vrei să faci persona ta publică?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '„$name” este publică. Persoanele care discută cu ea pot afla din tot ce folosește.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Deocamdată, asta poate include amintirile tale private și conversațiile recente.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'După ce „$name” devine publică, persoanele care discută cu ea pot afla din tot ce folosește. Alege ce va fi.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Folosește doar date publice';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Doar amintirile setate ca publice și postările tale conectate de pe X. Omi rescrie persona ta și descrierea acesteia în consecință.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Permite date private';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Și amintirile tale private și conversațiile recente. Alte persoane pot afla ce conțin acestea.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Nimic nu se schimbă până când nu alegi. Poți răspunde sau schimba asta în Setări, la Date și confidențialitate.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Poți schimba asta mai târziu în Setări, la Date și confidențialitate.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Salvat. Omi rescrie persona ta.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Salvat. Persona ta poate folosi date private.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Persona publică';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Ce pot afla ceilalți din persona ta';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Folosește doar amintiri publice și postări de pe X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Poate folosi amintiri private și conversații';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Nicio alegere încă. Poate folosi conversații recente';
 
   @override
   String get freshNoOmiGetOne => 'Nu ai un Omi? Ia-ți unul';
@@ -18333,47 +18333,49 @@ class AppLocalizationsRo extends AppLocalizations {
   String get omiStillPaused => 'Omi este încă în pauză';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid => 'Acest număr de telefon nu pare corect. Verifică-l sau adaugă prefixul țării.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'Noul tău plan este activ acum.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage =>
+      'Perioada de probă gratuită continuă. Noul tău plan începe după ce aceasta se termină.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'Modificare programată! Planul tău anual continuă până la sfârșitul perioadei de facturare, apoi trece automat la cel lunar.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged =>
+      'Această linie s-a schimbat în timp ce o editai. Deschide-o din nou pentru a o corecta.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'Aplicația ta este gata, dar iconița ei a eșuat. Trimite din nou promptul pentru a reîncerca doar iconița.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'Nu s-a putut transcrie';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'Nu s-au putut încărca sarcinile tale.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'Nu s-a putut încărca această sarcină';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'Atinge pentru a procesa';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'Limită lunară atinsă';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: 'Procesezi $count înregistrări?',
+      one: 'Procesezi $count înregistrare?',
     );
     return '$_temp0';
   }
@@ -18383,8 +18385,8 @@ class AppLocalizationsRo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'Aproximativ $count minute',
+      one: 'Aproximativ $count minut',
     );
     return '$_temp0';
   }
@@ -18394,8 +18396,8 @@ class AppLocalizationsRo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'Aproximativ $hours ore',
+      one: 'Aproximativ $hours oră',
     );
     return '$_temp0';
   }

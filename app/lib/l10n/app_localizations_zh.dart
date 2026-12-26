@@ -13976,11 +13976,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get processingPaused => '处理已暂停。你已达到本月上限。';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => '您的录音已保存，稍后可处理。';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration，占本月时长的 $percent%。';
   }
 
   @override
@@ -17645,65 +17645,62 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => '让您的 Persona 使用私密数据？';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => '将您的 Persona 设为公开？';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name”已公开。与它聊天的人可以从它使用的任何内容中学习。';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => '目前这可能包括您的私密记忆和最近的对话。';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '“$name”公开后，与它聊天的人就可以从它使用的任何内容中学习。请选择具体包含哪些内容。';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => '仅使用公开数据';
 
   @override
-  String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+  String get personaSourcesPublicOnlyDetail => '仅限设为公开的记忆和您已关联的 X 帖子。Omi 会相应地重写您的 Persona 及其描述。';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => '允许私密数据';
 
   @override
-  String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+  String get personaSourcesAllowDetail => '还包括您的私密记忆和最近的对话。他人可能会了解其中的内容。';
 
   @override
-  String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+  String get personaSourcesLater => '在您做出选择之前，一切保持不变。您可以在“设置”的“数据与隐私”下回答或更改。';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => '您可以稍后在“设置”的“数据与隐私”下更改。';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => '已保存。Omi 正在重写您的 Persona。';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => '已保存。您的 Persona 可以使用私密数据。';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => '公开的 Persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => '人们可以从您的 Persona 中了解到的内容';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => '仅使用公开记忆和 X 帖子';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => '可以使用私密记忆和对话';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => '尚未选择。可以使用最近的对话';
 
   @override
   String get freshNoOmiGetOne => '还没有 Omi？立即购买';
@@ -17937,47 +17934,45 @@ class AppLocalizationsZh extends AppLocalizations {
   String get omiStillPaused => 'Omi 仍处于暂停状态';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid => '此电话号码似乎不正确。请检查号码，或添加国家/地区代码。';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => '您的新方案现已生效。';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage => '您的免费试用将继续进行。新方案将在试用结束后开始。';
 
   @override
-  String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+  String get planChangeScheduledMonthlyMessage => '已计划更改！您的年度方案将持续到账单周期结束，之后自动切换为月度方案。';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged => '您编辑时此行已发生更改。请重新打开以更正。';
 
   @override
-  String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+  String get aiGenIconFailedSendAgain => '您的应用已生成，但图标生成失败。请重新发送提示词，仅重新生成图标。';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => '无法转录';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => '无法加载您的任务。';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => '无法加载此任务';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => '点按以处理';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => '已达到每月上限';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: '要处理 $count 条录音吗？',
+      one: '要处理 $count 条录音吗？',
     );
     return '$_temp0';
   }
@@ -17987,8 +17982,8 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: '约 $count 分钟',
+      one: '约 $count 分钟',
     );
     return '$_temp0';
   }
@@ -17998,8 +17993,8 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: '约 $hours 小时',
+      one: '约 $hours 小时',
     );
     return '$_temp0';
   }

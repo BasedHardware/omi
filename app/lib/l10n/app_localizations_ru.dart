@@ -14246,11 +14246,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get processingPaused => 'Обработка приостановлена. Вы достигли лимита на этот месяц.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'Ваши записи сохранены на потом.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, $percent% времени этого месяца.';
   }
 
   @override
@@ -18014,65 +18014,66 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Разрешить вашей персоне использовать приватные данные?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Сделать вашу персону общедоступной?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '«$name» общедоступна. Люди, которые с ней общаются, могут учиться на всём, что она использует.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Сейчас сюда могут входить ваши приватные воспоминания и недавние разговоры.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Когда «$name» станет общедоступной, люди, которые с ней общаются, смогут учиться на всём, что она использует. Выберите, что это будет.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Использовать только публичные данные';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Только воспоминания, отмеченные как публичные, и ваши подключённые посты в X. Omi перепишет вашу персону и её описание в соответствии с этим.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Разрешить приватные данные';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'А также ваши приватные воспоминания и недавние разговоры. Другие люди могут узнать, что в них.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Пока вы не выберете, ничего не изменится. Ответить или изменить это можно в Настройках, в разделе «Данные и конфиденциальность».';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater =>
+      'Вы можете изменить это позже в Настройках, в разделе «Данные и конфиденциальность».';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Сохранено. Omi переписывает вашу персону.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Сохранено. Ваша персона может использовать приватные данные.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Публичная персона';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Что люди могут узнать из вашей персоны';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Использует только публичные воспоминания и посты в X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Может использовать приватные воспоминания и разговоры';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Пока не выбрано. Может использовать недавние разговоры';
 
   @override
   String get freshNoOmiGetOne => 'Нет Omi? Закажите';
@@ -18307,47 +18308,50 @@ class AppLocalizationsRu extends AppLocalizations {
   String get omiStillPaused => 'Omi всё ещё на паузе';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid =>
+      'Этот номер телефона выглядит неправильно. Проверьте его или добавьте код страны.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'Ваш новый тариф уже активен.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage =>
+      'Ваш бесплатный пробный период продолжается. Новый тариф начнёт действовать после его окончания.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'Изменение запланировано! Ваш годовой тариф действует до конца платёжного периода, затем автоматически сменится на месячный.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged =>
+      'Эта строка изменилась, пока вы редактировали. Откройте её снова, чтобы исправить.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'Ваше приложение готово, но его значок создать не удалось. Отправьте запрос ещё раз, чтобы повторить только значок.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'Не удалось расшифровать';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'Не удалось загрузить ваши задачи.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'Не удалось загрузить эту задачу';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'Нажмите, чтобы обработать';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'Достигнут месячный лимит';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: 'Обработать записи ($count)?',
+      one: 'Обработать $count запись?',
     );
     return '$_temp0';
   }
@@ -18357,8 +18361,8 @@ class AppLocalizationsRu extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'Около $count минут',
+      one: 'Около $count минуты',
     );
     return '$_temp0';
   }
@@ -18368,8 +18372,8 @@ class AppLocalizationsRu extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'Около $hours ч',
+      one: 'Около $hours часа',
     );
     return '$_temp0';
   }

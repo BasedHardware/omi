@@ -14202,11 +14202,11 @@ class AppLocalizationsCs extends AppLocalizations {
   String get processingPaused => 'Zpracování pozastaveno. Dosáhli jste limitu pro tento měsíc.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'Vaše nahrávky jsou uloženy na později.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, $percent % měsíčního času.';
   }
 
   @override
@@ -17953,65 +17953,65 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Povolit vaší personě používat soukromá data?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Zveřejnit vaši personu?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '„$name“ je veřejná. Lidé, kteří s ní chatují, se mohou poučit ze všeho, co využívá.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Právě teď to může zahrnovat vaše soukromé vzpomínky a nedávné konverzace.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Když bude „$name“ veřejná, lidé, kteří s ní chatují, se budou moci poučit ze všeho, co využívá. Vyberte, co to bude.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Používat pouze veřejná data';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Pouze vzpomínky nastavené jako veřejné a vaše připojené příspěvky na X. Omi přepíše vaši personu i její popis, aby tomu odpovídaly.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Povolit soukromá data';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Zahrnuje také vaše soukromé vzpomínky a nedávné konverzace. Ostatní se mohou dozvědět, co je v nich.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Nic se nemění, dokud se nerozhodnete. Odpovědět nebo to změnit můžete v Nastavení v sekci Data a soukromí.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Toto můžete později změnit v Nastavení v sekci Data a soukromí.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Uloženo. Omi přepisuje vaši personu.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Uloženo. Vaše persona může používat soukromá data.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Veřejná persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Co se lidé mohou z vaší persony dozvědět';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Používá jen veřejné vzpomínky a příspěvky na X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Může používat soukromé vzpomínky a konverzace';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Zatím nevybráno. Může používat nedávné konverzace';
 
   @override
   String get freshNoOmiGetOne => 'Nemáte Omi? Pořiďte si ho';
@@ -18246,47 +18246,48 @@ class AppLocalizationsCs extends AppLocalizations {
   String get omiStillPaused => 'Omi je stále pozastaven';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid =>
+      'Toto telefonní číslo nevypadá správně. Zkontrolujte ho, nebo přidejte kód země.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'Váš nový tarif je nyní aktivní.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage => 'Vaše bezplatná zkušební verze pokračuje. Nový tarif začne, až skončí.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'Změna naplánována! Váš roční tarif pokračuje do konce fakturačního období a poté se automaticky přepne na měsíční.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged => 'Tento řádek se mezitím změnil. Otevřete ho znovu a opravte ho.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'Vaše aplikace je hotová, ale její ikonu se nepodařilo vytvořit. Odešlete výzvu znovu, zopakuje se jen ikona.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'Přepis se nezdařil';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'Nepodařilo se načíst vaše úkoly.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'Úkol se nepodařilo načíst';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'Klepnutím zpracujete';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'Dosažen měsíční limit';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: 'Zpracovat $count nahrávky?',
+      one: 'Zpracovat $count nahrávku?',
     );
     return '$_temp0';
   }
@@ -18296,8 +18297,8 @@ class AppLocalizationsCs extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'Asi $count minut',
+      one: 'Asi $count minuta',
     );
     return '$_temp0';
   }
@@ -18307,8 +18308,8 @@ class AppLocalizationsCs extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'Asi $hours hodiny',
+      one: 'Asi $hours hodina',
     );
     return '$_temp0';
   }

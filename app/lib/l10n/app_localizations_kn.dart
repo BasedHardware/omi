@@ -14245,11 +14245,11 @@ class AppLocalizationsKn extends AppLocalizations {
   String get processingPaused => 'ಪ್ರಕ್ರಿಯೆ ವಿರಾಮಗೊಂಡಿದೆ. ಈ ತಿಂಗಳ ಮಿತಿಯನ್ನು ತಲುಪಿದ್ದೀರಿ.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'ನಿಮ್ಮ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ನಂತರಕ್ಕಾಗಿ ಉಳಿಸಲಾಗಿದೆ.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, ಈ ತಿಂಗಳ ಸಮಯದ $percent%.';
   }
 
   @override
@@ -18018,65 +18018,65 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'ನಿಮ್ಮ ಪರ್ಸೋನಾ ಖಾಸಗಿ ಡೇಟಾವನ್ನು ಬಳಸಲು ಅನುಮತಿಸಬೇಕಾ?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'ನಿಮ್ಮ ಪರ್ಸೋನಾವನ್ನು ಸಾರ್ವಜನಿಕವಾಗಿಸಬೇಕಾ?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name” ಪರ್ಸೋನಾ ಸಾರ್ವಜನಿಕವಾಗಿದೆ. ಅದರೊಂದಿಗೆ ಸಂವಾದ ನಡೆಸುವವರು ಅದು ಬಳಸುವ ಯಾವುದರಿಂದಲಾದರೂ ಕಲಿಯಬಹುದು.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'ಈಗ ಅದರಲ್ಲಿ ನಿಮ್ಮ ಖಾಸಗಿ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಇತ್ತೀಚಿನ ಸಂವಾದಗಳು ಸೇರಿರಬಹುದು.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '“$name” ಪರ್ಸೋನಾ ಸಾರ್ವಜನಿಕವಾದ ನಂತರ, ಅದರೊಂದಿಗೆ ಸಂವಾದ ನಡೆಸುವವರು ಅದು ಬಳಸುವ ಯಾವುದರಿಂದಲಾದರೂ ಕಲಿಯಬಹುದು. ಅದು ಯಾವುದನ್ನು ಬಳಸುತ್ತದೆ ಎಂಬುದನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'ಕೇವಲ ಸಾರ್ವಜನಿಕ ಡೇಟಾವನ್ನು ಬಳಸಿ';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'ಸಾರ್ವಜನಿಕವೆಂದು ಹೊಂದಿಸಿರುವ ಸ್ಮೃತಿಗಳು ಮತ್ತು ನಿಮ್ಮ ಸಂಪರ್ಕಿತ X ಪೋಸ್ಟ್‌ಗಳು ಮಾತ್ರ. ಅದಕ್ಕೆ ತಕ್ಕಂತೆ Omi ನಿಮ್ಮ ಪರ್ಸೋನಾ ಮತ್ತು ಅದರ ವಿವರಣೆಯನ್ನು ಮರುಬರೆಯುತ್ತದೆ.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'ಖಾಸಗಿ ಡೇಟಾವನ್ನು ಅನುಮತಿಸಿ';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'ನಿಮ್ಮ ಖಾಸಗಿ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಇತ್ತೀಚಿನ ಸಂವಾದಗಳೂ ಬಳಸಲ್ಪಡುತ್ತವೆ. ಅವುಗಳಲ್ಲಿ ಏನಿದೆ ಎಂಬುದನ್ನು ಇತರರು ತಿಳಿದುಕೊಳ್ಳಬಹುದು.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'ನೀವು ಆಯ್ಕೆ ಮಾಡುವವರೆಗೆ ಏನೂ ಬದಲಾಗುವುದಿಲ್ಲ. ಸೆಟ್ಟಿಂಗ್‌ಗಳ ಡೇಟಾ ಮತ್ತು ಗೋಪ್ಯತೆ ವಿಭಾಗದಲ್ಲಿ ಇದಕ್ಕೆ ಉತ್ತರಿಸಬಹುದು ಅಥವಾ ಇದನ್ನು ಬದಲಾಯಿಸಬಹುದು.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'ನಂತರ ನೀವು ಇದನ್ನು ಸೆಟ್ಟಿಂಗ್‌ಗಳ ಡೇಟಾ ಮತ್ತು ಗೋಪ್ಯತೆ ವಿಭಾಗದಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'ಉಳಿಸಲಾಗಿದೆ. Omi ನಿಮ್ಮ ಪರ್ಸೋನಾವನ್ನು ಮರುಬರೆಯುತ್ತಿದೆ.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'ಉಳಿಸಲಾಗಿದೆ. ನಿಮ್ಮ ಪರ್ಸೋನಾ ಖಾಸಗಿ ಡೇಟಾವನ್ನು ಬಳಸಬಹುದು.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'ಸಾರ್ವಜನಿಕ ಪರ್ಸೋನಾ';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'ಜನರು ನಿಮ್ಮ ಪರ್ಸೋನಾದಿಂದ ಏನನ್ನು ತಿಳಿದುಕೊಳ್ಳಬಹುದು';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'ಸಾರ್ವಜನಿಕ ಸ್ಮೃತಿಗಳು ಮತ್ತು X ಪೋಸ್ಟ್‌ಗಳನ್ನು ಮಾತ್ರ ಬಳಸುತ್ತದೆ';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'ಖಾಸಗಿ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಸಂವಾದಗಳನ್ನು ಬಳಸಬಹುದು';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'ಇನ್ನೂ ಆಯ್ಕೆ ಮಾಡಿಲ್ಲ. ಇತ್ತೀಚಿನ ಸಂವಾದಗಳನ್ನು ಬಳಸಬಹುದು';
 
   @override
   String get freshNoOmiGetOne => 'Omi ಇಲ್ಲವೇ? ಒಂದನ್ನು ಪಡೆಯಿರಿ';
@@ -18311,47 +18311,48 @@ class AppLocalizationsKn extends AppLocalizations {
   String get omiStillPaused => 'Omi ಇನ್ನೂ ವಿರಾಮದಲ್ಲಿದೆ';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid =>
+      'ಈ ಫೋನ್ ಸಂಖ್ಯೆ ಸರಿಯಾಗಿ ಕಾಣುತ್ತಿಲ್ಲ. ಅದನ್ನು ಪರಿಶೀಲಿಸಿ ಅಥವಾ ದೇಶದ ಕೋಡ್ ಅನ್ನು ಸೇರಿಸಿ.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'ನಿಮ್ಮ ಹೊಸ ಪ್ಲಾನ್ ಈಗ ಸಕ್ರಿಯವಾಗಿದೆ.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage => 'ನಿಮ್ಮ ಉಚಿತ ಟ್ರಯಲ್ ಮುಂದುವರಿಯುತ್ತದೆ. ಅದು ಮುಗಿದಾಗ ಹೊಸ ಪ್ಲಾನ್ ಶುರುವಾಗುತ್ತದೆ.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'ಬದಲಾವಣೆ ನಿಗದಿಯಾಗಿದೆ! ನಿಮ್ಮ ವಾರ್ಷಿಕ ಪ್ಲಾನ್ ಬಿಲ್ಲಿಂಗ್ ಅವಧಿಯ ಅಂತ್ಯದವರೆಗೆ ಮುಂದುವರಿಯುತ್ತದೆ, ನಂತರ ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಮಾಸಿಕ ಪ್ಲಾನ್‌ಗೆ ಬದಲಾಗುತ್ತದೆ.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged => 'ನೀವು ಸಂಪಾದಿಸುತ್ತಿರುವಾಗ ಈ ಸಾಲು ಬದಲಾಗಿದೆ. ಸರಿಪಡಿಸಲು ಅದನ್ನು ಮತ್ತೆ ತೆರೆಯಿರಿ.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'ನಿಮ್ಮ ಆ್ಯಪ್ ಸಿದ್ಧವಾಗಿದೆ, ಆದರೆ ಐಕಾನ್ ರಚನೆ ವಿಫಲವಾಗಿದೆ. ಕೇವಲ ಐಕಾನ್ ಅನ್ನು ಮತ್ತೆ ರಚಿಸಲು ನಿಮ್ಮ ಪ್ರಾಂಪ್ಟ್ ಅನ್ನು ಮತ್ತೆ ಕಳುಹಿಸಿ.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲಾಗಲಿಲ್ಲ';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'ನಿಮ್ಮ ಕಾರ್ಯಗಳನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'ಈ ಕಾರ್ಯವನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಟ್ಯಾಪ್ ಮಾಡಿ';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'ಮಾಸಿಕ ಮಿತಿ ತಲುಪಿದೆ';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: '$count ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಬೇಕಾ?',
+      one: '$count ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಬೇಕಾ?',
     );
     return '$_temp0';
   }
@@ -18361,8 +18362,8 @@ class AppLocalizationsKn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'ಸುಮಾರು $count ನಿಮಿಷಗಳು',
+      one: 'ಸುಮಾರು $count ನಿಮಿಷ',
     );
     return '$_temp0';
   }
@@ -18372,8 +18373,8 @@ class AppLocalizationsKn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'ಸುಮಾರು $hours ಗಂಟೆಗಳು',
+      one: 'ಸುಮಾರು $hours ಗಂಟೆ',
     );
     return '$_temp0';
   }

@@ -14318,11 +14318,11 @@ class AppLocalizationsFr extends AppLocalizations {
   String get processingPaused => 'Traitement en pause. Vous avez atteint la limite de ce mois.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'Vos enregistrements sont conservés pour plus tard.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, soit $percent % du temps de ce mois.';
   }
 
   @override
@@ -18129,65 +18129,67 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Laisser votre persona utiliser des données privées ?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Rendre votre persona public ?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '« $name » est public. Les personnes qui discutent avec lui peuvent apprendre de tout ce qu\'il utilise.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow =>
+      'Pour le moment, cela peut inclure vos souvenirs privés et vos conversations récentes.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Une fois « $name » public, les personnes qui discutent avec lui pourront apprendre de tout ce qu\'il utilise. Choisissez ce que ce sera.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Utiliser uniquement des données publiques';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Uniquement les souvenirs définis comme publics et vos publications X connectées. Omi réécrit votre persona et sa description pour les adapter.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Autoriser les données privées';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Aussi vos souvenirs privés et vos conversations récentes. D\'autres personnes peuvent découvrir ce qu\'ils contiennent.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Rien ne change tant que vous n\'avez pas choisi. Vous pouvez répondre ou modifier ce réglage dans Paramètres, sous Données et confidentialité.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater =>
+      'Vous pouvez modifier ce réglage plus tard dans Paramètres, sous Données et confidentialité.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Enregistré. Omi réécrit votre persona.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Enregistré. Votre persona peut utiliser des données privées.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Persona public';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Ce que les personnes peuvent apprendre de votre persona';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Utilise uniquement des souvenirs publics et des publications X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Peut utiliser des souvenirs privés et des conversations';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Pas encore choisi. Peut utiliser des conversations récentes';
 
   @override
   String get freshNoOmiGetOne => 'Pas encore d’Omi ? Procurez-vous-en un';
@@ -18422,47 +18424,50 @@ class AppLocalizationsFr extends AppLocalizations {
   String get omiStillPaused => 'Omi est toujours en pause';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid =>
+      'Ce numéro de téléphone ne semble pas correct. Vérifiez-le ou ajoutez l\'indicatif du pays.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'Votre nouveau forfait est désormais actif.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage =>
+      'Votre essai gratuit continue. Votre nouveau forfait démarrera à la fin de celui-ci.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'Changement planifié ! Votre forfait annuel continue jusqu\'à la fin de votre période de facturation, puis passe automatiquement au forfait mensuel.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged =>
+      'Cette ligne a changé pendant que vous la modifiiez. Rouvrez-la pour la corriger.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'Votre app est prête, mais la génération de son icône a échoué. Renvoyez votre prompt pour réessayer uniquement l\'icône.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'Transcription impossible';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'Impossible de charger vos tâches.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'Impossible de charger cette tâche';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'Touchez pour traiter';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'Limite mensuelle atteinte';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: 'Traiter $count enregistrements ?',
+      one: 'Traiter $count enregistrement ?',
     );
     return '$_temp0';
   }
@@ -18472,8 +18477,8 @@ class AppLocalizationsFr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'Environ $count minutes',
+      one: 'Environ $count minute',
     );
     return '$_temp0';
   }
@@ -18483,8 +18488,8 @@ class AppLocalizationsFr extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'Environ $hours heures',
+      one: 'Environ $hours heure',
     );
     return '$_temp0';
   }

@@ -13991,11 +13991,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get processingPaused => '処理を一時停止しました。今月の上限に達しました。';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => '録音は後で処理できるよう保存されています。';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration、今月の利用時間の$percent%です。';
   }
 
   @override
@@ -17675,65 +17675,62 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'ペルソナに非公開データの利用を許可しますか？';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'ペルソナを公開しますか？';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '「$name」は公開中です。チャットした人は、このペルソナが利用するすべてのものから学ぶことができます。';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => '現時点では、あなたの非公開の記憶や最近の会話が含まれる可能性があります。';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '「$name」を公開すると、チャットした人は、このペルソナが利用するすべてのものから学ぶことができます。利用する内容を選びましょう。';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => '公開データのみを使用';
 
   @override
-  String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+  String get personaSourcesPublicOnlyDetail => '公開に設定された記憶と連携済みのXの投稿のみ。Omiはペルソナとその説明をそれに合わせて書き直します。';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => '非公開データを許可';
 
   @override
-  String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+  String get personaSourcesAllowDetail => '非公開の記憶と最近の会話も含まれます。その内容をほかの人に知られる可能性があります。';
 
   @override
-  String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+  String get personaSourcesLater => '選択するまで何も変更されません。「設定」の「データとプライバシー」で回答や変更ができます。';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => '後から「設定」の「データとプライバシー」で変更できます。';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => '保存しました。Omiがペルソナを書き直しています。';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => '保存しました。ペルソナは非公開データを利用できます。';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => '公開ペルソナ';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'ほかの人がペルソナから学べること';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => '公開の記憶とXの投稿のみを使用';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => '非公開の記憶と会話を利用できます';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => '未選択です。最近の会話を利用できます';
 
   @override
   String get freshNoOmiGetOne => 'Omiをお持ちでない方はこちら';
@@ -17967,47 +17964,45 @@ class AppLocalizationsJa extends AppLocalizations {
   String get omiStillPaused => 'Omiは一時停止したままです';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid => 'この電話番号は正しくないようです。確認するか、国番号を追加してください。';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => '新しいプランが有効になりました。';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage => '無料トライアルは継続中です。新しいプランはトライアル終了後に開始します。';
 
   @override
-  String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+  String get planChangeScheduledMonthlyMessage => '変更を予約しました！年間プランは請求期間の終了まで継続し、その後自動的に月額プランに切り替わります。';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged => '編集中にこの行が変更されました。もう一度開いて修正してください。';
 
   @override
-  String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+  String get aiGenIconFailedSendAgain => 'アプリは完成しましたが、アイコンの生成に失敗しました。プロンプトをもう一度送信すると、アイコンのみ再試行します。';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => '文字起こしできませんでした';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'タスクを読み込めませんでした。';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'このタスクを読み込めませんでした';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'タップして処理';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => '月間上限に達しました';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: '$count件の録音を処理しますか？',
+      one: '$count件の録音を処理しますか？',
     );
     return '$_temp0';
   }
@@ -18017,8 +18012,8 @@ class AppLocalizationsJa extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: '約$count分',
+      one: '約$count分',
     );
     return '$_temp0';
   }
@@ -18028,8 +18023,8 @@ class AppLocalizationsJa extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: '約$hours時間',
+      one: '約$hours時間',
     );
     return '$_temp0';
   }

@@ -14198,11 +14198,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get processingPaused => 'Đã tạm dừng xử lý. Bạn đã đạt giới hạn tháng này.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'Bản ghi âm của bạn đã được lưu để xử lý sau.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, $percent% thời gian của tháng này.';
   }
 
   @override
@@ -17958,65 +17958,66 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Để persona của bạn dùng dữ liệu riêng tư?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Công khai persona của bạn?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name” đang công khai. Những người trò chuyện với nó có thể học hỏi từ mọi thứ nó sử dụng.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow =>
+      'Hiện tại, điều đó có thể bao gồm kỷ niệm riêng tư và các cuộc trò chuyện gần đây của bạn.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Khi “$name” trở nên công khai, những người trò chuyện với nó có thể học hỏi từ mọi thứ nó sử dụng. Hãy chọn xem đó là những gì.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Chỉ dùng dữ liệu công khai';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Chỉ những kỷ niệm được đặt thành công khai và các bài đăng trên X đã kết nối của bạn. Omi sẽ viết lại persona và mô tả của nó cho phù hợp.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Cho phép dữ liệu riêng tư';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Còn bao gồm cả kỷ niệm riêng tư và các cuộc trò chuyện gần đây của bạn. Người khác có thể biết được bên trong có những gì.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Mọi thứ sẽ không thay đổi cho đến khi bạn chọn. Bạn có thể trả lời hoặc thay đổi trong Cài đặt, ở phần Dữ liệu & Quyền riêng tư.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Bạn có thể thay đổi sau trong Cài đặt, ở phần Dữ liệu & Quyền riêng tư.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Đã lưu. Omi đang viết lại persona của bạn.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Đã lưu. Persona của bạn có thể dùng dữ liệu riêng tư.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Persona công khai';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Những gì mọi người có thể học từ persona của bạn';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Chỉ dùng kỷ niệm công khai và bài đăng trên X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Có thể dùng kỷ niệm riêng tư và các cuộc trò chuyện';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Chưa chọn. Có thể dùng các cuộc trò chuyện gần đây';
 
   @override
   String get freshNoOmiGetOne => 'Chưa có Omi? Mua ngay';
@@ -18251,47 +18252,49 @@ class AppLocalizationsVi extends AppLocalizations {
   String get omiStillPaused => 'Omi vẫn đang tạm dừng';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid => 'Số điện thoại này có vẻ không đúng. Hãy kiểm tra lại hoặc thêm mã quốc gia.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'Gói mới của bạn hiện đã hoạt động.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage =>
+      'Bản dùng thử miễn phí của bạn vẫn tiếp tục. Gói mới sẽ bắt đầu khi bản dùng thử kết thúc.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'Đã lên lịch thay đổi! Gói theo năm của bạn sẽ tiếp tục cho đến hết kỳ thanh toán, sau đó tự động chuyển sang gói theo tháng.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged =>
+      'Dòng này đã thay đổi trong khi bạn đang chỉnh sửa. Hãy mở lại để sửa lại nội dung.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'Ứng dụng của bạn đã sẵn sàng, nhưng biểu tượng bị lỗi. Hãy gửi lại lời nhắc của bạn để chỉ thử lại biểu tượng.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'Không thể chuyển thành văn bản';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'Không thể tải nhiệm vụ của bạn.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'Không thể tải nhiệm vụ này';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'Chạm để xử lý';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'Đã đạt giới hạn hàng tháng';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: 'Xử lý $count bản ghi âm?',
+      one: 'Xử lý $count bản ghi âm?',
     );
     return '$_temp0';
   }
@@ -18301,8 +18304,8 @@ class AppLocalizationsVi extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'Khoảng $count phút',
+      one: 'Khoảng $count phút',
     );
     return '$_temp0';
   }
@@ -18312,8 +18315,8 @@ class AppLocalizationsVi extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'Khoảng $hours giờ',
+      one: 'Khoảng $hours giờ',
     );
     return '$_temp0';
   }

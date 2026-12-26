@@ -14274,11 +14274,11 @@ class AppLocalizationsIt extends AppLocalizations {
   String get processingPaused => 'Elaborazione in pausa. Hai raggiunto il limite di questo mese.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'Le tue registrazioni sono salvate per dopo.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, $percent% del tempo di questo mese.';
   }
 
   @override
@@ -18057,65 +18057,66 @@ class AppLocalizationsIt extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Consentire alla tua Persona di usare dati privati?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Rendere pubblica la tua Persona?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name” è pubblica. Le persone che chattano con essa possono imparare da tutto ciò che usa.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Al momento può includere i tuoi ricordi privati e le conversazioni recenti.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Una volta che “$name” sarà pubblica, le persone che chattano con essa potranno imparare da tutto ciò che usa. Scegli cosa includerà.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Usa solo dati pubblici';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Solo i ricordi impostati come pubblici e i post del tuo account X collegato. Omi riscrive la tua Persona e la sua descrizione di conseguenza.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Consenti dati privati';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Anche i tuoi ricordi privati e le conversazioni recenti. Altre persone potrebbero scoprire cosa contengono.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Non cambia nulla finché non scegli. Puoi rispondere o modificare questa impostazione in Impostazioni, alla voce Dati e privacy.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater =>
+      'Puoi modificare questa impostazione più avanti in Impostazioni, alla voce Dati e privacy.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Salvato. Omi sta riscrivendo la tua Persona.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Salvato. La tua Persona può usare dati privati.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Persona pubblica';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Cosa le persone possono imparare dalla tua Persona';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Usa solo ricordi pubblici e post su X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Può usare ricordi privati e conversazioni';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Scelta non ancora effettuata. Può usare conversazioni recenti';
 
   @override
   String get freshNoOmiGetOne => 'Non hai un Omi? Acquistane uno';
@@ -18350,47 +18351,49 @@ class AppLocalizationsIt extends AppLocalizations {
   String get omiStillPaused => 'Omi è ancora in pausa';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid =>
+      'Questo numero di telefono non sembra corretto. Controllalo o aggiungi il prefisso internazionale.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'Il tuo nuovo piano è ora attivo.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage =>
+      'La tua prova gratuita continua. Il tuo nuovo piano inizia quando termina.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'Modifica programmata! Il tuo piano annuale continua fino alla fine del periodo di fatturazione, poi passa automaticamente a quello mensile.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged => 'Questa riga è cambiata mentre la modificavi. Aprila di nuovo per correggerla.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'La tua app è pronta, ma l’icona non è riuscita. Invia di nuovo il prompt per riprovare solo l’icona.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'Trascrizione non riuscita';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'Impossibile caricare le tue attività.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'Impossibile caricare questa attività';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'Tocca per elaborare';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'Limite mensile raggiunto';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: 'Elaborare $count registrazioni?',
+      one: 'Elaborare $count registrazione?',
     );
     return '$_temp0';
   }
@@ -18400,8 +18403,8 @@ class AppLocalizationsIt extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'Circa $count minuti',
+      one: 'Circa $count minuto',
     );
     return '$_temp0';
   }
@@ -18411,8 +18414,8 @@ class AppLocalizationsIt extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'Circa $hours ore',
+      one: 'Circa $hours ora',
     );
     return '$_temp0';
   }

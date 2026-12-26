@@ -14225,11 +14225,11 @@ class AppLocalizationsSl extends AppLocalizations {
   String get processingPaused => 'Obdelava je začasno ustavljena. Dosegli ste omejitev za ta mesec.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'Vaši posnetki so shranjeni za pozneje.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, $percent % časa za ta mesec.';
   }
 
   @override
@@ -17985,65 +17985,65 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Dovolite, da vaša persona uporablja zasebne podatke?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Želite objaviti svojo persono?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '„$name“ je javna. Ljudje, ki se z njo pogovarjajo, se lahko učijo iz vsega, kar uporablja.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'Trenutno lahko to vključuje vaše zasebne spomine in nedavne pogovore.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Ko bo „$name“ javna, se bodo ljudje, ki se z njo pogovarjajo, lahko učili iz vsega, kar uporablja. Izberite, kaj bo to.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Uporabite samo javne podatke';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Le spomini, označeni kot javni, in vaše povezane objave na X. Omi ustrezno prepiše vašo persono in njen opis.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Dovolite zasebne podatke';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Poleg tega vaše zasebne spomine in nedavne pogovore. Drugi ljudje lahko izvedo, kaj je v njih.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Dokler ne izberete, se nič ne spremeni. Odgovorite ali spremenite to v Nastavitvah, pod Podatki in zasebnost.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'To lahko pozneje spremenite v Nastavitvah, pod Podatki in zasebnost.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Shranjeno. Omi prepisuje vašo persono.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Shranjeno. Vaša persona lahko uporablja zasebne podatke.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Javna persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Česa se lahko ljudje naučijo iz vaše persone';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Uporablja samo javne spomine in objave na X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Lahko uporablja zasebne spomine in pogovore';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Še ni izbrano. Lahko uporablja nedavne pogovore';
 
   @override
   String get freshNoOmiGetOne => 'Še nimate Omija? Naročite ga';
@@ -18278,47 +18278,49 @@ class AppLocalizationsSl extends AppLocalizations {
   String get omiStillPaused => 'Omi je še vedno začasno ustavljen';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid =>
+      'Ta telefonska številka ni videti pravilna. Preverite jo ali dodajte kodo države.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'Vaš novi paket je zdaj aktiven.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage =>
+      'Brezplačno preizkusno obdobje se nadaljuje. Vaš novi paket začne veljati, ko se ta konča.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'Sprememba je načrtovana! Vaš letni paket velja do konca obračunskega obdobja, nato pa samodejno preide na mesečni.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged => 'Ta vrstica se je med urejanjem spremenila. Da jo popravite, jo znova odprite.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'Vaša aplikacija je pripravljena, ikona pa ni bila ustvarjena. Znova pošljite poziv za ponovni poskus samo ikone.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'Prepisovanje ni uspelo';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'Vaših nalog ni bilo mogoče naložiti.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'Te naloge ni bilo mogoče naložiti';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'Tapnite za obdelavo';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'Mesečna omejitev dosežena';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: 'Obdelati posnetke ($count)?',
+      one: 'Obdelati $count posnetek?',
     );
     return '$_temp0';
   }
@@ -18328,8 +18330,8 @@ class AppLocalizationsSl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'Približno $count min',
+      one: 'Približno $count minuta',
     );
     return '$_temp0';
   }
@@ -18339,8 +18341,8 @@ class AppLocalizationsSl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'Približno $hours h',
+      one: 'Približno $hours ura',
     );
     return '$_temp0';
   }

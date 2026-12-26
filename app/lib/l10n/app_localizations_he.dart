@@ -14100,11 +14100,11 @@ class AppLocalizationsHe extends AppLocalizations {
   String get processingPaused => 'העיבוד הושהה. הגעת למגבלה של החודש.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'ההקלטות שלך נשמרות למועד מאוחר יותר.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, $percent% מהזמן של החודש הזה.';
   }
 
   @override
@@ -17817,65 +17817,64 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'לאפשר לפרסונה שלך להשתמש בנתונים פרטיים?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'להפוך את הפרסונה שלך לציבורית?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '„$name“ ציבורית. אנשים שמשוחחים איתה יכולים ללמוד מכל מה שהיא עושה בו שימוש.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'כרגע זה עשוי לכלול את הזיכרונות הפרטיים והשיחות האחרונות שלך.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'לאחר ש„$name“ תהיה ציבורית, אנשים שמשוחחים איתה יוכלו ללמוד מכל מה שהיא עושה בו שימוש. בחר מה זה יהיה.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'שימוש בנתונים ציבוריים בלבד';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'רק זיכרונות שהוגדרו כציבוריים והפוסטים המקושרים שלך ב-X. Omi כותב מחדש את הפרסונה שלך ואת התיאור שלה בהתאם.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'אישור נתונים פרטיים';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'גם את הזיכרונות הפרטיים והשיחות האחרונות שלך. אנשים אחרים עשויים לגלות מה יש בהם.';
 
   @override
-  String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+  String get personaSourcesLater => 'שום דבר לא משתנה עד שתבחר. אפשר לענות או לשנות זאת בהגדרות, תחת נתונים ופרטיות.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'אפשר לשנות זאת מאוחר יותר בהגדרות, תחת נתונים ופרטיות.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'נשמר. Omi כותב מחדש את הפרסונה שלך.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'נשמר. הפרסונה שלך יכולה להשתמש בנתונים פרטיים.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'פרסונה ציבורית';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'מה אנשים יכולים ללמוד מהפרסונה שלך';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'משתמשת רק בזיכרונות ציבוריים ובפוסטים ב-X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'יכולה להשתמש בזיכרונות פרטיים ובשיחות';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'הבחירה טרם נעשתה. יכולה להשתמש בשיחות אחרונות';
 
   @override
   String get freshNoOmiGetOne => 'אין לכם Omi? השיגו אחד';
@@ -18110,47 +18109,47 @@ class AppLocalizationsHe extends AppLocalizations {
   String get omiStillPaused => 'Omi עדיין מושהה';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid => 'מספר הטלפון הזה לא נראה תקין. בדוק אותו, או הוסף את קוד המדינה.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'המסלול החדש שלך פעיל כעת.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage => 'הניסיון החינמי שלך נמשך. המסלול החדש שלך יתחיל כשהוא יסתיים.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'השינוי תוזמן! המסלול השנתי שלך ימשיך עד סוף תקופת החיוב שלך ואז יעבור אוטומטית למסלול החודשי.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged => 'השורה הזו השתנתה בזמן שערכת אותה. פתח אותה שוב כדי לתקן אותה.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'האפליקציה שלך מוכנה, אבל יצירת האייקון נכשלה. שלח את הפרומפט שלך שוב כדי לנסות ליצור מחדש רק את האייקון.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'לא ניתן לתמלל';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'טעינת המשימות שלך נכשלה.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'לא ניתן לטעון את המשימה הזו';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'הקש לעיבוד';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'הגעת למגבלה החודשית';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: 'לעבד $count הקלטות?',
+      one: 'לעבד $count הקלטה?',
     );
     return '$_temp0';
   }
@@ -18160,8 +18159,8 @@ class AppLocalizationsHe extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'בערך $count דקות',
+      one: 'בערך $count דקה',
     );
     return '$_temp0';
   }
@@ -18171,8 +18170,8 @@ class AppLocalizationsHe extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'בערך $hours שעות',
+      one: 'בערך $hours שעה',
     );
     return '$_temp0';
   }

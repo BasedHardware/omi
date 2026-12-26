@@ -14295,11 +14295,11 @@ class AppLocalizationsEl extends AppLocalizations {
   String get processingPaused => 'Η επεξεργασία διακόπηκε. Φτάσατε το όριο αυτού του μήνα.';
 
   @override
-  String get processingStored => 'Your recordings are saved for later.';
+  String get processingStored => 'Οι εγγραφές σας παραμένουν αποθηκευμένες για αργότερα.';
 
   @override
   String processingEstimate(String duration, String percent) {
-    return '$duration, $percent% of this month\'s time.';
+    return '$duration, $percent% του μηνιαίου χρόνου.';
   }
 
   @override
@@ -18101,65 +18101,67 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Να χρησιμοποιεί το Persona σας ιδιωτικά δεδομένα;';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Να γίνει το Persona σας δημόσιο;';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return 'Το «$name» είναι δημόσιο. Τα άτομα που συνομιλούν μαζί του μπορούν να μάθουν από ό,τι χρησιμοποιεί.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow =>
+      'Αυτή τη στιγμή αυτό μπορεί να περιλαμβάνει τις ιδιωτικές αναμνήσεις και τις πρόσφατες συνομιλίες σας.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'Όταν το «$name» γίνει δημόσιο, τα άτομα που συνομιλούν μαζί του μπορούν να μάθουν από ό,τι χρησιμοποιεί. Επιλέξτε τι θα είναι αυτό.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Χρήση μόνο δημόσιων δεδομένων';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Μόνο οι αναμνήσεις που έχουν οριστεί ως δημόσιες και οι αναρτήσεις από τον συνδεδεμένο λογαριασμό σας στο X. Το Omi ξαναγράφει το Persona και την περιγραφή του για να ταιριάζουν.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Να επιτρέπονται ιδιωτικά δεδομένα';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Επίσης οι ιδιωτικές αναμνήσεις και οι πρόσφατες συνομιλίες σας. Άλλα άτομα μπορεί να μάθουν τι περιέχουν.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Τίποτα δεν αλλάζει μέχρι να επιλέξετε. Μπορείτε να απαντήσετε ή να το αλλάξετε στις Ρυθμίσεις, στην ενότητα Δεδομένα & Απόρρητο.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater =>
+      'Μπορείτε να το αλλάξετε αργότερα στις Ρυθμίσεις, στην ενότητα Δεδομένα & Απόρρητο.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Αποθηκεύτηκε. Το Omi ξαναγράφει το Persona σας.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Αποθηκεύτηκε. Το Persona σας μπορεί να χρησιμοποιεί ιδιωτικά δεδομένα.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Δημόσιο Persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Τι μπορούν να μάθουν τα άτομα από το Persona σας';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Χρησιμοποιεί μόνο δημόσιες αναμνήσεις και αναρτήσεις στο X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Μπορεί να χρησιμοποιεί ιδιωτικές αναμνήσεις και συνομιλίες';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Δεν έχει επιλεγεί ακόμη. Μπορεί να χρησιμοποιεί πρόσφατες συνομιλίες';
 
   @override
   String get freshNoOmiGetOne => 'Δεν έχετε Omi; Αποκτήστε ένα';
@@ -18394,47 +18396,49 @@ class AppLocalizationsEl extends AppLocalizations {
   String get omiStillPaused => 'Το Omi είναι ακόμα σε παύση';
 
   @override
-  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+  String get phoneCallNumberInvalid =>
+      'Αυτός ο αριθμός τηλεφώνου δεν φαίνεται σωστός. Ελέγξτε τον ή προσθέστε τον κωδικό χώρας.';
 
   @override
-  String get planChangedNowMessage => 'Your new plan is active now.';
+  String get planChangedNowMessage => 'Το νέο σας πλάνο είναι πλέον ενεργό.';
 
   @override
-  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+  String get planChangedAfterTrialMessage => 'Η δωρεάν δοκιμή σας συνεχίζεται. Το νέο σας πλάνο ξεκινά όταν τελειώσει.';
 
   @override
   String get planChangeScheduledMonthlyMessage =>
-      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+      'Η αλλαγή προγραμματίστηκε! Το ετήσιο πλάνο σας συνεχίζεται μέχρι το τέλος της περιόδου χρέωσης και μετά αλλάζει αυτόματα σε μηνιαίο.';
 
   @override
-  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+  String get transcriptLineChanged =>
+      'Αυτή η γραμμή άλλαξε ενώ την επεξεργάζεστε. Ανοίξτε την ξανά για να τη διορθώσετε.';
 
   @override
   String get aiGenIconFailedSendAgain =>
-      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+      'Η εφαρμογή σας είναι έτοιμη, αλλά το εικονίδιό της απέτυχε. Στείλτε ξανά την εντολή σας για να επαναληφθεί μόνο το εικονίδιο.';
 
   @override
-  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+  String get summaryTranscriptionFailedTitle => 'Δεν ήταν δυνατή η μεταγραφή';
 
   @override
-  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+  String get tasksLoadFailed => 'Δεν ήταν δυνατή η φόρτωση των εργασιών σας.';
 
   @override
-  String get couldNotLoadTask => 'Couldn\'t load this task';
+  String get couldNotLoadTask => 'Δεν ήταν δυνατή η φόρτωση αυτής της εργασίας';
 
   @override
-  String get homeLockedProcess => 'Tap to process';
+  String get homeLockedProcess => 'Πατήστε για επεξεργασία';
 
   @override
-  String get processingLimitReached => 'Monthly limit reached';
+  String get processingLimitReached => 'Συμπληρώθηκε το μηνιαίο όριο';
 
   @override
   String processingConfirmTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Process $count recordings?',
-      one: 'Process $count recording?',
+      other: 'Να γίνει επεξεργασία $count εγγραφών;',
+      one: 'Να γίνει επεξεργασία $count εγγραφής;',
     );
     return '$_temp0';
   }
@@ -18444,8 +18448,8 @@ class AppLocalizationsEl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $count minutes',
-      one: 'About $count minute',
+      other: 'Περίπου $count λεπτά',
+      one: 'Περίπου $count λεπτό',
     );
     return '$_temp0';
   }
@@ -18455,8 +18459,8 @@ class AppLocalizationsEl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'About $hours hours',
-      one: 'About $hours hour',
+      other: 'Περίπου $hours ώρες',
+      one: 'Περίπου $hours ώρα',
     );
     return '$_temp0';
   }
