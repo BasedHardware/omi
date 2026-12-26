@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-row-waiting-after-light.png",
+      "platform": "mobile-ios",
+      "description": "Home row for two waiting recordings on a paid plan: Tap to process",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-dialog-after-light.png",
+      "platform": "mobile-ios",
+      "description": "The confirmation: Process 2 recordings?, About 20 minutes, 5% of this month's time.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-row-limit-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "Home row when the monthly limit is reached, dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-limit-dialog-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "The dialog when the monthly limit is reached, dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
