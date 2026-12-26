@@ -5,6 +5,7 @@ import { startTranscription, type TranscriptionHandle } from '../lib/transcripti
 import { invalidateConversationsCache, refreshCloudConversations } from '../lib/pageCache'
 import { createSegmentStore, type SegmentStore } from '../lib/sync/segmentRetention'
 import { mergeLanes } from '../lib/sync/mergeLanes'
+import { captureLocalSave, type LocalSave } from '../lib/localSave'
 import { queueForSync } from '../lib/sync/outbox'
 import { syncLocalConversation } from '../lib/sync/conversationSync'
 import type { CaptureSource, LocalConversation, TranscriptLine } from '../../../shared/types'
@@ -77,6 +78,9 @@ export function useRecorder(): UseRecorder {
   const micStoreRef = useRef<SegmentStore | null>(null)
   const systemStoreRef = useRef<SegmentStore | null>(null)
 
+  // Where this recording is saved, noted when it starts.
+  const localSaveRef = useRef<LocalSave | null>(null)
+
   // The decorative desktop-video preview lives in the capture window now (it
   // renders nothing here). We just track the picked source id so the capture
   // window can re-open the preview if it restarts mid-session.
@@ -97,6 +101,7 @@ export function useRecorder(): UseRecorder {
   const start = async (opts?: { system?: boolean }): Promise<void> => {
     const withSystem = opts?.system ?? false
     startSession()
+    localSaveRef.current = captureLocalSave()
     setMicLines([])
     setMicInterim('')
     setSystemLines([])
@@ -203,7 +208,8 @@ export function useRecorder(): UseRecorder {
     window.omi?.captureCommand?.({ type: 'screen-view', active: false })
 
     const session = stopSession()
-    if (!session) {
+    const localSave = localSaveRef.current
+    if (!session || !localSave) {
       setSaving(false)
       return
     }
@@ -239,8 +245,9 @@ export function useRecorder(): UseRecorder {
         },
         segments
       )
-      await window.omi.insertLocalConversation(conversation)
+      if (!(await localSave.save(conversation))) return
       invalidateConversationsCache()
+      if (!localSave.signedIn()) return
       navigate(`/conversations/${session.conversationId}`, { replace: true })
       if (segments.length > 0) {
         // Fire-and-forget: the outbox owns retries; the Conversations list

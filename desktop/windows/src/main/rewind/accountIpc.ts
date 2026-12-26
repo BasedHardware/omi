@@ -66,12 +66,14 @@ export function registerRewindAccountHandlers(
       throw new Error(reason(err)) // the message of a file error names a path
     })
   })
-  // A recording that names the local data it started in is saved into no other.
+  // A conversation names the local data it started in, and is saved into no other.
   ipcMain.handle('db:localDataId', async () => getLocalDataId())
   ipcMain.handle(
     'db:insertLocalConversation',
-    async (_e, c: LocalConversation, startedIn?: number, owner?: string) => {
-      if (takesRecording(startedIn, owner)) insert(c)
+    async (_e, c: LocalConversation, startedIn: number, owner: string) => {
+      const taken = takesRecording(startedIn, owner)
+      if (taken) insert(c)
+      return taken
     }
   )
   // The signed-in account, sent by the main window once its local data is ready.

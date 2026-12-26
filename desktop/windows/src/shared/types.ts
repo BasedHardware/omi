@@ -712,13 +712,14 @@ export type PickedChatFile = {
 export type OmiBridgeApi = {
   getCaptureSources: () => Promise<CaptureSource[]>
   remapConversationId: (fromId: string, toId: string) => Promise<number>
-  /** A meeting names the local data it started in, and is not saved into any other, and its
-   *  account: rejects unless the local data is known to be that account's. */
+  /** Names the local data the conversation started in, and is not saved into any other (false),
+   *  and its account: rejects unless the local data is known to be that account's. Use
+   *  captureLocalSave. */
   insertLocalConversation: (
     c: LocalConversation,
-    startedIn?: number,
-    owner?: string
-  ) => Promise<void>
+    startedIn: number,
+    owner: string
+  ) => Promise<boolean>
   /** Names the present local data. An account change that clears it starts another one. */
   localDataId: () => Promise<number>
   getLocalConversation: (id: string) => Promise<LocalConversation | null>

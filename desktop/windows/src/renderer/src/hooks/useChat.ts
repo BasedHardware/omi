@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { auth } from '../lib/firebase'
 import { whenAccountReady } from '../lib/authTeardown'
 import { captureFirstSession, captureSession, onAccountChange } from '../lib/ownerGuard'
+import { captureLocalSave } from '../lib/localSave'
 import { invalidateConversationsCache } from '../lib/pageCache'
 import { gatherLocalContext } from '../lib/localAgent'
 import { readCurrentScreen } from '../lib/screenContext'
@@ -419,6 +420,7 @@ export function useChat(): UseChat {
   // the write instead of committing a dismissed (zombie) reply into the thread.
   const persistChat = async (thread: ChatMsg[], stillValid?: () => boolean): Promise<void> => {
     if (stillValid && !stillValid()) return
+    const { save } = captureLocalSave()
     if (!chatIdRef.current) {
       chatIdRef.current = `chat-${crypto.randomUUID()}`
     }
@@ -449,7 +451,7 @@ export function useChat(): UseChat {
       .join('\n\n')
     if (stillValid && !stillValid()) return
     try {
-      await window.omi.insertLocalConversation({
+      const saved = await save({
         id: chatIdRef.current,
         startedAt: startedAtRef.current,
         endedAt: Date.now(),
@@ -458,6 +460,7 @@ export function useChat(): UseChat {
         kind: 'chat',
         messages: toStore
       })
+      if (!saved) return
       invalidateConversationsCache() // this renderer's cache (immediate)
       // …and tell every OTHER window (main ↔ overlay) to refresh too, since each
       // renderer has its own per-process conversations cache.

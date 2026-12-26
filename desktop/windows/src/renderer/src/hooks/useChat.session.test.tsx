@@ -72,6 +72,13 @@ vi.mock('../lib/chatQuotaGate', () => ({
   })
 }))
 
+import {
+  getLocalDataId,
+  getLocalDataOwner,
+  handLocalDataTo,
+  startNewLocalData,
+  takesRecording
+} from '../../../main/rewind/rewindAccount'
 import { useChat } from './useChat'
 import { addAttachments, clearAttachments, getPendingAttachments } from '../lib/chatAttachments'
 import { reconcileAccountForSignIn } from '../lib/authTeardown'
@@ -84,6 +91,8 @@ async function next(uid: string, announced = true): Promise<void> {
   auth.currentUser = user(uid)
   if (!announced) return
   await reconcileAccountForSignIn(uid)
+  if (getLocalDataOwner() !== uid) startNewLocalData()
+  handLocalDataTo(uid)
   announce()
 }
 
@@ -99,7 +108,11 @@ const omi = {
   automationConfirmRun: vi.fn(async () => ({ ok: true })),
   chatGetEngine: async () => engine,
   getLocalConversation: vi.fn(async (): Promise<unknown> => null),
-  insertLocalConversation: vi.fn(async (_: unknown) => {}),
+  localDataId: async () => getLocalDataId(),
+  // The real rule of the main process.
+  insertLocalConversation: vi.fn(async (_: unknown, id: number, owner: string) =>
+    takesRecording(id, owner)
+  ),
   notifyConversationsChanged: vi.fn(),
   onMainChatEvent: (fn: typeof chatEvent) => {
     chatEvent = fn
@@ -291,6 +304,26 @@ describe('useChat and the session', () => {
     await act(() => chat.current.send('again'))
     expect(sent.at(-1)).toEqual({ authorization: 'Bearer token-two', text: 'SCREEN\n\nagain' })
     expect(chat.current.history.map((m) => m.content)).toEqual(['again', 'Answer'])
+  })
+
+  it('stores its thread, and only in the local data it was open in', async () => {
+    const chat = await open()
+    await act(() => chat.current.send('hello'))
+    const outcomes = (): Promise<unknown[]> =>
+      Promise.all(omi.insertLocalConversation.mock.results.map((r) => r.value))
+    expect(new Set(await outcomes())).toEqual(new Set([true]))
+    expect(omi.notifyConversationsChanged).toHaveBeenCalled()
+    omi.insertLocalConversation.mockClear()
+    omi.notifyConversationsChanged.mockClear()
+    // Cleared by a window whose sign-out this one has not heard of.
+    omi.getLocalConversation.mockImplementation(async () => {
+      startNewLocalData()
+      handLocalDataTo('one')
+      return null
+    })
+    await act(() => chat.current.send('again'))
+    expect(new Set(await outcomes())).toEqual(new Set([false]))
+    expect(omi.notifyConversationsChanged).not.toHaveBeenCalled()
   })
 
   it('shows no thread that was read for an ended session', async () => {

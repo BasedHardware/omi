@@ -38,6 +38,10 @@ const isSecondary = (u) => SECONDARY_HASHES.some((h) => u.includes(h))
 // The default shared thread's local-conversation id key (renderer chatStorageKeys.ts).
 const CHAT_INFINITE_ID_KEY = 'omi-chat-infinite-id'
 const SEED_ID = 'chat-e2e-attach-rehydrate'
+// The pretend account (renderer lib/dev/e2eAuth.ts), and where a real sign-in is noted
+// (LAST_UID_KEY): a thread is only read for the account this computer is set up for.
+const E2E_UID = 'e2e-user'
+const LAST_UID_KEY = 'omi.lastSignedInUid'
 
 async function launch(extraArgs = []) {
   const dir = mkdtempSync(path.join(tmpdir(), 'omi-attach-rehydrate-e2e-'))
@@ -90,8 +94,9 @@ describe('Attachment rehydrate after reload', () => {
       // NO thumbnailUrl — the real post-upload shape for files with no thumbnail),
       // through the REAL db IPC that getLocalConversation reads back on mount.
       await page.evaluate(
-        async ({ key, id }) => {
+        async ({ key, id, uid, uidKey }) => {
           window.localStorage.setItem(key, id)
+          window.localStorage.setItem(uidKey, uid)
           const now = Date.now()
           const messages = [
             {
@@ -110,7 +115,7 @@ describe('Attachment rehydrate after reload', () => {
             },
             { id: 'seed-reply', role: 'assistant', content: 'Got your files.' }
           ]
-          await window.omi.insertLocalConversation({
+          const conversation = {
             id,
             startedAt: now,
             endedAt: now,
@@ -118,9 +123,11 @@ describe('Attachment rehydrate after reload', () => {
             createdAt: now,
             kind: 'chat',
             messages
-          })
+          }
+          const localData = await window.omi.localDataId()
+          await window.omi.insertLocalConversation(conversation, localData, uid)
         },
-        { key: CHAT_INFINITE_ID_KEY, id: SEED_ID }
+        { key: CHAT_INFINITE_ID_KEY, id: SEED_ID, uid: E2E_UID, uidKey: LAST_UID_KEY }
       )
 
       // RELOAD — remounts useChat, which reads the infinite id from localStorage and

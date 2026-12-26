@@ -95,8 +95,10 @@ beforeEach(() => {
     automationEnabled: false,
     chatGetEngine: async () => 'pi_mono',
     getLocalConversation: async () => null,
+    localDataId: async () => 0,
     insertLocalConversation: async (c: { messages?: ChatMessage[] }) => {
       persisted.push(JSON.parse(JSON.stringify(c.messages ?? [])))
+      return true
     },
     notifyConversationsChanged: vi.fn(),
     onMainChatEvent: (cb: (e: MainChatEvent) => void) => {

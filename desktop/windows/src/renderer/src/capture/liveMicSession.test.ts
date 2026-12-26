@@ -36,10 +36,12 @@ vi.mock('../lib/transcriptionClient', async (importOriginal) => {
   }
 })
 
-const flag = vi.hoisted(() => ({ longBuffer: true }))
+const flag = vi.hoisted(() => ({ longBuffer: true, boundary: false }))
+const auth = vi.hoisted(() => ({ currentUser: null as { uid: string } | null }))
+vi.mock('../lib/firebase', () => ({ auth }))
 
 vi.mock('../lib/liveConversation', () => ({
-  isConversationBoundary: () => false,
+  isConversationBoundary: () => flag.boundary,
   onFinalizeRequest: () => () => {}
 }))
 
@@ -75,6 +77,12 @@ const track = vi.hoisted(() => vi.fn())
 vi.mock('../lib/recordingRecovery', () => ({ trackRecordingRecovery: track }))
 
 import {
+  getLocalDataId,
+  handLocalDataTo,
+  startNewLocalData,
+  takesRecording
+} from '../../../main/rewind/rewindAccount'
+import {
   getLiveMicSessionHealth,
   holdLiveMicResume,
   isLiveMicSessionActive,
@@ -89,7 +97,11 @@ import {
 } from './liveRescue'
 import { LISTEN_CLOSED_ERROR, LISTEN_TRANSPORT_ERROR } from '../lib/transcriptionClient'
 
-const insertLocalConversation = vi.fn(async (_row: unknown) => {})
+// The real rule of the main process.
+const insertLocalConversation = vi.fn(async (_row: unknown, id: number, owner: string) =>
+  takesRecording(id, owner)
+)
+const localDataId = async (): Promise<number> => getLocalDataId()
 const notifyConversationsChanged = vi.fn()
 
 /** The callbacks the most recent (re)connect registered. */
@@ -103,6 +115,10 @@ beforeEach(() => {
   // the delay equals the exact exponential base these timing assertions advance by.
   vi.spyOn(Math, 'random').mockReturnValue(0)
   flag.longBuffer = true
+  flag.boundary = false
+  auth.currentUser = { uid: 'a' }
+  startNewLocalData()
+  handLocalDataTo('a')
   calls.length = 0
   storeSegments.length = 0
   stop.mockClear()
@@ -110,7 +126,9 @@ beforeEach(() => {
   syncLocalConversation.mockClear()
   insertLocalConversation.mockClear()
   notifyConversationsChanged.mockClear()
-  vi.stubGlobal('window', { omi: { insertLocalConversation, notifyConversationsChanged } })
+  vi.stubGlobal('window', {
+    omi: { insertLocalConversation, localDataId, notifyConversationsChanged }
+  })
   if (!globalThis.crypto?.randomUUID) {
     let n = 0
     vi.stubGlobal('crypto', { randomUUID: () => `uuid-${n++}` })
@@ -538,6 +556,7 @@ describe('always-on resume after the reconnect budget is spent', () => {
     vi.stubGlobal('window', {
       omi: {
         insertLocalConversation,
+        localDataId,
         notifyConversationsChanged,
         onCaptureCommand: (cb: typeof command) => {
           command = cb
@@ -687,4 +706,77 @@ describe('always-on resume after the reconnect budget is spent', () => {
     await vi.advanceTimersByTimeAsync(5 * RESUME_INTERVAL_MS)
     expect(calls).toHaveLength(MAX_RECONNECT_ATTEMPTS + 1)
   })
+})
+
+describe('a rescued recording and the session', () => {
+  let ctrl: ReturnType<typeof startLiveMicSession>
+  afterEach(() => ctrl.stop())
+
+  const speak = (): void =>
+    latest().cb.onSegments?.([
+      { id: 's1', text: 'this is a genuine long enough sentence', is_user: true, start: 0, end: 2 }
+    ])
+  /** Speech, then an outage that outlasts every reconnect. `during` runs early in it. */
+  async function outage(during = (): void => {}): Promise<void> {
+    speak()
+    latest().cb.onError(new Error('outage'))
+    during()
+    for (let i = 0; i < MAX_RECONNECT_ATTEMPTS; i++) {
+      await vi.advanceTimersByTimeAsync(32_000)
+      latest().cb.onError(new Error('outage'))
+    }
+    await vi.advanceTimersByTimeAsync(0)
+    expect(insertLocalConversation).toHaveBeenCalledOnce()
+  }
+  const outcome = (): Promise<boolean> => insertLocalConversation.mock.results[0].value
+  const nextSession = (uid: string): void => {
+    auth.currentUser = { uid }
+    startNewLocalData()
+    handLocalDataTo(uid)
+  }
+  beforeEach(async () => {
+    ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+  })
+
+  it('is saved and uploaded within one session', async () => {
+    await outage()
+    expect(await outcome()).toBe(true)
+    expect(notifyConversationsChanged).toHaveBeenCalledOnce()
+    expect(syncLocalConversation).toHaveBeenCalledOnce()
+  })
+
+  it('is saved but not uploaded when the session expired', async () => {
+    await outage(() => (auth.currentUser = null))
+    expect(await outcome()).toBe(true)
+    expect(notifyConversationsChanged).toHaveBeenCalledOnce()
+    expect(syncLocalConversation).not.toHaveBeenCalled()
+  })
+
+  it.each(['b', 'a'])('is neither saved nor uploaded in the next session: %s', async (uid) => {
+    await outage(() => nextSession(uid))
+    expect(await outcome()).toBe(false)
+    expect(notifyConversationsChanged).not.toHaveBeenCalled()
+    expect(syncLocalConversation).not.toHaveBeenCalled()
+  })
+
+  it.each(['a new session of ours', 'a boundary of the server'])(
+    'belongs to the session its own conversation started in, after %s',
+    async (how) => {
+      nextSession('b')
+      if (how === 'a boundary of the server') {
+        flag.boundary = true
+        latest().cb.onEvent?.({} as never)
+        flag.boundary = false
+      } else {
+        ctrl.stop()
+        ctrl = startLiveMicSession()
+        nextSession('b')
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      await outage()
+      expect(await outcome()).toBe(true)
+      expect(syncLocalConversation).toHaveBeenCalledOnce()
+    }
+  )
 })

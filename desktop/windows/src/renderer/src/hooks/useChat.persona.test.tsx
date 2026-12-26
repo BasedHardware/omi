@@ -95,7 +95,8 @@ describe('useChat.selectApp — pi_mono kernel path', () => {
       automationEnabled: false,
       chatGetEngine: async () => 'pi_mono',
       getLocalConversation: async () => null,
-      insertLocalConversation: async () => {},
+      localDataId: async () => 0,
+      insertLocalConversation: async () => true,
       notifyConversationsChanged: vi.fn(),
       onMainChatEvent: (cb: (e: MainChatEvent) => void) => {
         eventCb = cb
@@ -242,7 +243,8 @@ describe('useChat.selectApp — legacy_sse path', () => {
       automationEnabled: false,
       // No chatGetEngine → engineRef stays 'legacy_sse' (the safe default).
       getLocalConversation: async () => null,
-      insertLocalConversation: async (_c: { messages?: ChatMessage[] }) => {},
+      localDataId: async () => 0,
+      insertLocalConversation: async (_c: { messages?: ChatMessage[] }) => true,
       notifyConversationsChanged: vi.fn(),
       codingAgentCancel: vi.fn(async () => {}),
       mainChatCancel: vi.fn(async () => true)

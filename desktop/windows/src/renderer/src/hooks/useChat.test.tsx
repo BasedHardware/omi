@@ -201,9 +201,11 @@ beforeEach(() => {
   ;(window as unknown as { omi: unknown }).omi = {
     automationEnabled: false,
     getLocalConversation: async () => null,
+    localDataId: async () => 0,
     insertLocalConversation: async (c: { messages?: ChatMessage[] }) => {
       // Snapshot the thread as-persisted so later mutations can't rewrite history.
       persisted.push(JSON.parse(JSON.stringify(c.messages ?? [])))
+      return true
     },
     notifyConversationsChanged: vi.fn(),
     // Coding-agent bridge (used only by the agent-task path test).

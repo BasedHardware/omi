@@ -82,11 +82,9 @@ export function getLocalDataOwner(): string | null {
   return localDataOwner
 }
 
-/** Whether a recording that started in this local data can still be saved. One that names its
- *  local data or its account has to name both: throws unless the data is known to be that
- *  account's. */
-export function takesRecording(startedIn?: number, owner?: string): boolean {
-  if (startedIn === undefined && owner === undefined) return true
+/** Whether a conversation that started in this local data can still be saved. It has to name
+ *  both its local data and its account: throws unless the data is known to be that account's. */
+export function takesRecording(startedIn: number, owner: string): boolean {
   if (typeof startedIn === 'number' && startedIn !== localData) return false
   if (typeof startedIn !== 'number' || !owner || owner !== localDataOwner) {
     throw new Error('the local data of this account was not ready')

@@ -437,6 +437,35 @@ describe('uploads and the account', () => {
     expect(await __canSend()).toBe(false)
   })
 
+  it.each([syncLocalConversation, (c: LocalConversation) => resyncConversation(c.id)])(
+    'sends a row for the account that asked, also when the next one signs in during the read',
+    async (send) => {
+      const pending = row({ syncState: 'unconfirmed' })
+      store.set(pending.id, pending)
+      const sending = send(pending)
+      firebase.auth.currentUser = { uid: 'b' }
+      await sending
+      const requests = [
+        ...listRecent.mock.calls.map((c) => c[1]),
+        ...post.mock.calls.map((c) => c[2])
+      ]
+      expect(requests.length).toBeGreaterThan(0)
+      for (const { __canSend } of requests) expect(await __canSend()).toBe(false)
+    }
+  )
+
+  it('ends a retry pass with its session', async () => {
+    const two = ['one', 'two'].map((id) => row({ id }))
+    two.forEach((c) => store.set(c.id, c))
+    post.mockImplementationOnce(async () => {
+      firebase.auth.currentUser = { uid: 'b' }
+      return { data: { id: 'cloud-one' } }
+    })
+    await retryUnsyncedConversations(two)
+    expect(post).toHaveBeenCalledOnce()
+    expect(store.get('two')).toEqual(two[1])
+  })
+
   it('sends nothing while sign-out has paused uploads, then uploads the untouched row', async () => {
     const pending = row({})
     store.set(pending.id, pending)
