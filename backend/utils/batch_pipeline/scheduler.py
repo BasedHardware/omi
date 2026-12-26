@@ -1194,7 +1194,11 @@ class Scheduler:
                 token='',
                 lease_until=0.0,
             )
-            if held_reason:
+            if held_reason == 'worker_interrupted':
+                # The attempt budget was refunded, but the server did
+                # dispatch this unit. Retain that fact across the next lease.
+                job['compute_repeated'] = True
+            elif held_reason:
                 job['compute_decision'] = {'reason': held_reason, 'outcome': 'held', 'at': now}
                 clear_policy_hold(job)
                 if held_reason == 'allowance_exhausted':

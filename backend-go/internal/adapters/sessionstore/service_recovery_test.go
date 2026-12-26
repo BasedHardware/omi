@@ -43,7 +43,7 @@ func TestServiceRecoveryPreservesOrdinaryCharges(t *testing.T) {
 			claim := &session.AllowanceClaim{Period: thisMonth(), Seconds: 600}
 			speech := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)}
 			// Untrusted metadata cannot waive this ordinary sibling.
-			admitWithMetadata(t, f.Store, "owner", 1000, 40, `{"service_recovery":true}`, claim)
+			admitWithMetadata(t, f.Store, "owner", 1000, 40, `{"service_recovery":true,"compute_started":true,"allowance_waited":false,"attempt":8,"intro_receipt":"intro:2026-12"}`, claim)
 			settleNext(t, f.Store, "owner", speech)
 			if got := speechOf(t, f.Store, "owner"); got != 30 {
 				t.Fatalf("ordinary charged %v", got)
@@ -131,7 +131,7 @@ func TestServiceRecoveryExistingHoldsKeepTheirCharge(t *testing.T) {
 			f.Plans.Clock = clock.System{}
 			admitWithMetadata(t, f.Store, "owner", 1000, 40, `{}`, &session.AllowanceClaim{Period: thisMonth(), Seconds: 0})
 			// An allowance hold created before the migration has no decision.
-			f.exec("UPDATE session_chunks SET service_recovery=NULL,recovery_eligible=NULL")
+			f.exec("UPDATE session_chunks SET service_recovery=NULL,allowance_waited=NULL")
 			if mode == "held" {
 				f.exec(releaseHeldSQL, "owner", false, 600., int64(0), 0., thisMonth(), nil)
 			} else {
@@ -155,7 +155,7 @@ func TestServiceRecoveryUnknownLegacyAdmissionKeepsOriginalTerms(t *testing.T) {
 	f.WaiveServiceRecovery = true
 	f.Plans.Clock = clock.System{}
 	admitWithMetadata(t, f.Store, "owner", 1000, 40, `{"recovery_eligible":true}`, &session.AllowanceClaim{Period: thisMonth(), Seconds: 600})
-	f.exec("UPDATE session_chunks SET recovery_eligible=NULL,service_recovery=NULL")
+	f.exec("UPDATE session_chunks SET allowance_waited=NULL,service_recovery=NULL")
 	interruptWorker(t, f)
 	settleNext(t, f.Store, "owner", session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
 	if got := speechOf(t, f.Store, "owner"); got != 30 || f.one(monthlyReserved) != 30 {
@@ -206,7 +206,7 @@ func TestServiceRecoveryReturnsOnlyOriginalIntroGrant(t *testing.T) {
 	s.Plans.Clock = clock.Fixed{T: time.Date(2025, 2, 1, 0, 1, 0, 0, time.UTC)}
 	f.exec("INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES('new','intro:2025-02','2025-02','processing',60)")
 	settleNext(t, s, "new", session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
-	if f.one("SELECT seconds FROM session_audio_reservations WHERE request_key='intro:2025-01'") != 50 || f.one("SELECT seconds FROM session_audio_reservations WHERE request_key='intro:2025-02'") != 60 {
+	if f.one("SELECT seconds FROM session_audio_reservations WHERE request_key='intro:2025-01'") != 10 || f.one("SELECT seconds FROM session_audio_reservations WHERE request_key='intro:2025-02'") != 60 {
 		t.Fatal("returned the wrong duration or touched another month's grant")
 	}
 }
@@ -234,7 +234,7 @@ func TestServiceRecoveryMissingIntroCopy(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.one("SELECT sum(seconds) FROM session_audio_reservations WHERE request_key LIKE 'intro:%'"); got != 50 {
+	if got := f.one("SELECT sum(seconds) FROM session_audio_reservations WHERE request_key LIKE 'intro:%'"); got != 10 {
 		t.Fatalf("intro balance charged %v after lost copy", got)
 	}
 }

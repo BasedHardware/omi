@@ -3,7 +3,7 @@
 from copy import deepcopy
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 from google.api_core.exceptions import Aborted
@@ -831,7 +831,9 @@ def test_funded_byok_and_legacy_waiver_with_speech_at_or_above_floor_unpark(park
     assert row(parked.client)['recovery_state'] == 'held'
     parked.recovery.dispatch.assert_called_once_with('bad', parked.owner)
     if funding_mode == 'sync_allowed':
-        sync_mock.assert_called_once_with(parked.owner, 5.0, lane='batch', path=DispatchPath.QUARANTINE)
+        sync_mock.assert_called_once_with(
+            parked.owner, 5.0, lane='batch', path=DispatchPath.QUARANTINE, on_exhausted=ANY
+        )
     else:
         sync_mock.assert_not_called()
 

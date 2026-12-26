@@ -392,7 +392,14 @@ class QuarantineRecovery:
             ready = self.second_stt is not second_transcribe or independent_ready()
             if ready and (
                 waiver()
-                or sync_allowed(owner_id, item.duration_seconds, provider, lane='batch', path=DispatchPath.QUARANTINE)
+                or sync_allowed(
+                    owner_id,
+                    item.duration_seconds,
+                    provider,
+                    lane='batch',
+                    path=DispatchPath.QUARANTINE,
+                    on_exhausted=lambda: self.protocol.record_exhaustion(item.segment_id, token),
+                )
             ):
                 if not record_recognizer(
                     self.store, item.segment_id, token, 'recovery', provider, 'started', None, measured, claim=True
@@ -704,7 +711,13 @@ class QuarantineRecovery:
                 not disposition
                 and (not byok or language_guarded(job))
                 and not waiver()
-                and not sync_allowed(owner_id, item.duration_seconds, lane='batch', path=DispatchPath.QUARANTINE)
+                and not sync_allowed(
+                    owner_id,
+                    item.duration_seconds,
+                    lane='batch',
+                    path=DispatchPath.QUARANTINE,
+                    on_exhausted=lambda: self.protocol.record_exhaustion(item.segment_id, token),
+                )
             ):
                 return 'held'
             audio, may_send, ended = self._fetch_wanted_audio(segment_id, token, item, job)
@@ -746,7 +759,13 @@ class QuarantineRecovery:
                 and inspection_failure is None
                 and (not byok or language_guarded(job))
                 and not waiver()
-                and not sync_allowed(owner_id, item.duration_seconds, lane='batch', path=DispatchPath.QUARANTINE)
+                and not sync_allowed(
+                    owner_id,
+                    item.duration_seconds,
+                    lane='batch',
+                    path=DispatchPath.QUARANTINE,
+                    on_exhausted=lambda: self.protocol.record_exhaustion(item.segment_id, token),
+                )
             ):
                 if measured_vad is not None:
                     self.protocol.observe_vad(segment_id, token, measured_vad)
@@ -1351,7 +1370,13 @@ class QuarantineRecovery:
             return True
         if duration_seconds is None:
             return False
-        return bool(sync_allowed(owner_id, duration_seconds, lane='batch', path=DispatchPath.QUARANTINE))
+        return sync_allowed(
+            owner_id,
+            duration_seconds,
+            lane='batch',
+            path=DispatchPath.QUARANTINE,
+            on_exhausted=lambda: self.protocol.record_exhaustion(job['segment_id'], parked=job),
+        )
 
     def _recover_parked_empty_asr_unit(self, segment_id, owner_id, now) -> tuple[bool, str]:
         """Unpark one never-attempted non-language empty_asr hold and dispatch it. Never raises."""

@@ -160,9 +160,15 @@ def test_no_wire_field_or_client_time_can_mark_service_recovery():
     from utils.batch_pipeline.contracts import WorkItem, WorkResult
 
     for typ in (WorkItem, WorkResult):
-        assert {'service_recovery', 'language_unparked_at', 'held_requeued_at', 'recovery_state'}.isdisjoint(
-            typ.__dataclass_fields__
-        )
+        assert {
+            'attempt',
+            'compute_repeated',
+            'allowance_waited',
+            'service_recovery',
+            'language_unparked_at',
+            'held_requeued_at',
+            'recovery_state',
+        }.isdisjoint(typ.__dataclass_fields__)
     assert not service_recovery({'service_recovery': 'true'}, {'recovered_release': True})
     assert not service_recovery({'last_policy_hold': {'reason': 'allowance_exhausted'}}, {'service_recovery': True})
     assert not service_recovery({'allowance_waited': True}, {'service_recovery': True})

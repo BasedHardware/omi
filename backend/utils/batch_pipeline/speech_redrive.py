@@ -87,6 +87,9 @@ def speech_preflight(job, artifacts, uid, *, independent, repair, protocol, now,
         provider,
         lane='batch',
         path=DispatchPath.SPEECH_REDRIVE,
+        on_exhausted=lambda: protocol.observe_preflight(
+            item.segment_id, uid, expected_recovery, now, None, exhausted=True
+        ),
     ):
         return 'allowance_held', None
     require_provider_environment(provider)
@@ -490,7 +493,12 @@ def prepared_independent_one(
     # Pre-rollover stock skips it on every batch route alike (SCA-6157).
     waiver = LegacyWaiver(job, DispatchPath.QUARANTINE)
     if not waiver() and not sync_allowed(
-        uid, item.duration_seconds, 'soniox', lane='batch', path=DispatchPath.QUARANTINE
+        uid,
+        item.duration_seconds,
+        'soniox',
+        lane='batch',
+        path=DispatchPath.QUARANTINE,
+        on_exhausted=lambda: protocol.record_exhaustion(sid, token),
     ):
         return 'allowance_held'
     require_provider_environment(PrerecordedSTTService.SONIOX)

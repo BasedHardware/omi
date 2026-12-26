@@ -65,17 +65,26 @@ func (s Store) admitOne(ctx context.Context, c apix.Call, stage string, l pipeli
 		return Decision{}, err
 	}
 	d, err := s.price(ctx, c, stage, l, job)
-	if err != nil || !d.Allowed {
-		return d, err
+	if err != nil {
+		return Decision{}, err
+	}
+	if !d.Allowed && d.Reason != "allowance_exhausted" {
+		return d, nil
 	}
 	err = s.fenced(ctx, c, owner, ref, func(tx *docstore.Tx, m row) error {
 		now := seconds(s.Clock.Now())
 		if !current(m, l, seconds(s.Clock.Now())) || number(m["duration_seconds"]) != number(job["duration_seconds"]) {
 			return docstore.ErrOwnerMismatch
 		}
+		if !d.Allowed {
+			return tx.Update(ref, row{"allowance_waited": true})
+		}
 		return tx.Update(ref, row{"compute_admission_token": l.Token, "compute_decision": row{"outcome": "allowed", "at": now, "reason": d.Reason}})
 	})
-	return d, err
+	if err != nil {
+		return Decision{}, err
+	}
+	return d, nil
 }
 
 func current(m row, l pipelinehttp.Lease, now float64) bool {

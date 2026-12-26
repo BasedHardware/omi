@@ -140,7 +140,7 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
  attempts=attempts-CASE WHEN $4 OR `+finalTry+` THEN 0 ELSE 1 END,
  metadata=CASE WHEN $5 OR NOT EXISTS(SELECT FROM soniox_staging j WHERE j.path=metadata->>'vendor_job'
    AND j.retry_at > statement_timestamp()+`+refusalPause+`+interval '2 minutes') THEN metadata-'vendor_job' ELSE metadata END,
- paid=paid OR $5,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
+ compute_started=false,paid=paid OR $5,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
  ready_at=statement_timestamp()+`+refusalPause+`
  FROM (SELECT 0.8+0.4*random() AS jitter) spread
  WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'

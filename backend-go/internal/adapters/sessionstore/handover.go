@@ -40,7 +40,6 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		return db.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
 		route=CASE WHEN $6::jsonb IS NULL THEN c.route ELSE 'modulate' END,
-        service_recovery=`+recoveryDecision+`,
 		settled_at=CASE WHEN $6::jsonb IS NULL THEN statement_timestamp() END,
 		reservation=CASE WHEN $6::jsonb IS NULL THEN c.reservation END,
 		reserved_at=CASE WHEN $6::jsonb IS NULL THEN c.reserved_at END,
@@ -66,7 +65,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 			if charged != "" {
 				return nil
 			}
-			return releaseIntro(ctx, tx, a.Tenant(), key)
+			return settleIntro(ctx, tx, a.Tenant(), key, 0)
 		})
 	} else {
 		err = advance(s.pool)
@@ -218,7 +217,7 @@ func (s *Store) reopenFailed(ctx context.Context, tx pgx.Tx, chunks []session.Ch
 func reopen(ctx context.Context, tx pgx.Tx, c session.Chunk) (bool, error) {
 	tag, err := tx.Exec(ctx, `WITH reopened AS (
 		UPDATE session_chunks c SET state='pending',route='modulate',object_uri=$3,object_generation=$4,
-			service_recovery=`+recoveryDecision+`,attempts=0,authorized_at=NULL,ready_at=statement_timestamp(),staging_purge_at=NULL,staging_purge_if_refused_at=NULL,
+			attempts=0,authorized_at=NULL,ready_at=statement_timestamp(),staging_purge_at=NULL,staging_purge_if_refused_at=NULL,
 			metadata=(COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
 				jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
 		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND `+gpuFailed+` AND `+reopenScope+`

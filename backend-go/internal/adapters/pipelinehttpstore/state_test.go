@@ -1,11 +1,13 @@
 package pipelinehttpstore
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -215,4 +217,25 @@ func TestParkedRetention(t *testing.T) {
 	m["enqueued_at"] = int64(101)
 	delete(m, "audio_uri")
 	check(false)
+}
+
+type exhaustedPolicy struct{}
+
+func (exhaustedPolicy) Reserve(context.Context, apix.Call, Reservation) (Decision, error) {
+	return Decision{Reason: "allowance_exhausted"}, nil
+}
+
+func TestExhaustionBeforeDefer(t *testing.T) {
+	f := open(t)
+	f.store.Compute = exhaustedPolicy{}
+	path := "batch_pipeline_dev_jobs/x"
+	f.put(t, path, row{"owner_id": "u", "token": "w", "state": "leased", "lease_until": 1700000300, "requires_compute_admission": true, "duration_seconds": 40})
+	d, err := f.store.admitOne(t.Context(), service(t), "dev", pipelinehttp.Lease{SegmentID: "x", Token: "w"})
+	if err != nil || d.Allowed || d.Reason != "allowance_exhausted" {
+		t.Fatal(d, err)
+	}
+	got, err := f.db.Raw.Doc(path).Get(t.Context())
+	if err != nil || got.Data()["allowance_waited"] != true || got.Data()["compute_admission_token"] != nil {
+		t.Fatal("denial was not durable", err)
+	}
 }

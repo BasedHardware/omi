@@ -151,8 +151,12 @@ def sync_allowed(
     lane: str = 'sync',
     path: DispatchPath | None = None,
     backfill: bool = False,
+    on_exhausted: Callable[[], None] | None = None,
 ) -> bool:
-    return sync_admission(uid, seconds, provider, lane=lane, path=path, backfill=backfill)[0]
+    allowed, reason = sync_admission(uid, seconds, provider, lane=lane, path=path, backfill=backfill)
+    if not allowed and reason == DispatchReason.ALLOWANCE_EXHAUSTED.value and on_exhausted is not None:
+        on_exhausted()
+    return allowed
 
 
 HELD_SPAN_MERGE_GAP_SECONDS = 0.5

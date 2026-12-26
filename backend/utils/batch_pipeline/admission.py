@@ -283,6 +283,20 @@ async def authorize(
                     path=DispatchPath.BATCH_GPU,
                 )
                 if not permitted:
+                    if reason == DispatchReason.ALLOWANCE_EXHAUSTED.value:
+                        # A dead pump may never issue defer. Fence the refusal by
+                        # the very same lease as an allowed decision.
+                        def refuse(tx):
+                            latest = tx.get('jobs', segment)
+                            if not owns_lease(latest, token, time.time() if now is None else current):
+                                return False
+                            check_record_retention(tx, latest)
+                            latest['allowance_waited'] = True
+                            tx.put('jobs', segment, latest)
+                            return True
+
+                        if not await stage('seal', store.run, refuse):
+                            return
                     # An exhausted allowance/budget is durable until the plan
                     # changes, so the unit parks for the hold window instead of
                     # re-charging the lease cycle at every escalation step.

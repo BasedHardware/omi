@@ -135,9 +135,13 @@ def service_recovery(job: dict, entry: dict) -> bool:
     hold = job.get('last_policy_hold')
     if hold is not None and (not isinstance(hold, dict) or hold.get('reason') == 'allowance_exhausted'):
         return False
-    # Still-open recoveries may predate the stamp. recovery_version also covers ordinary vendor work.
+    # Count only fenced server work. Client delivery and replay of a
+    # stored response do not acquire another lease or mint another intent.
+    attempt = job.get('attempt')
     return (
-        job.get('service_recovery') is True
+        (type(attempt) is int and attempt > 1)
+        or job.get('compute_repeated') is True
+        or job.get('service_recovery') is True
         or entry.get('service_recovery') is True
         or job.get('recovery_state') == 'recovered'
         or entry.get('aged_gpu_release') is True

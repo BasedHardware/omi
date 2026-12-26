@@ -1,0 +1,12 @@
+[
+  {"name":"first", "attempts":1, "bill":true},
+  {"name":"client resend", "attempts":1, "bill":true},
+  {"name":"saved reply replay", "attempts":1, "bill":true},
+  {"name":"server retry", "attempts":2, "bill":false},
+  {"name":"second vendor error", "attempts":3, "bill":false},
+  {"name":"allowance refused before repair", "attempts":2, "exhausted":true, "bill":true},
+  {"name":"allowance refused after retry", "attempts":3, "exhausted":true, "bill":true},
+  {"name":"requested import", "attempts":2, "requested":true, "bill":true},
+  {"name":"ordinary policy wait", "attempts":1, "bill":true},
+  {"name":"disabled", "attempts":2, "disabled":true, "bill":true}
+]

@@ -323,6 +323,10 @@ class ProviderSttStore:
                 return job
             if job.get('state') != PENDING:
                 return None
+            # A second fenced mint on the same unit is a repeat even when
+            # the unsent attempt was removed from the vendor budget.
+            if (job.get('provider_intent') or {}).get('token') or job.get(ATTEMPTS_FIELD):
+                job['compute_repeated'] = True
             attempts = bounding_attempts(attempts_of(job))
             number = check_new_attempt(attempts, service)
             eligible_at = job.get(ELIGIBLE_AT_FIELD)

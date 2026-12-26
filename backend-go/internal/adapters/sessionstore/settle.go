@@ -136,15 +136,15 @@ func releaseWaived(ctx context.Context, tx pgx.Tx, uid string, key session.Idemp
 
 // Introductory grants reserve the full capture duration, even across month
 // boundaries. Consume the admission receipt once, in the same transaction
-// that completes the waiver or closes a lost copy before a new admission.
-func releaseIntro(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey) error {
+// that publishes speech. A failed state cancels its receipt in the database.
+func settleIntro(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, billed float64) error {
 	_, err := tx.Exec(ctx, `WITH returned AS (
     UPDATE session_chunks c SET intro_receipt=NULL FROM session_audio_reservations r
-    WHERE c.uid=$1 AND c.chunk_key=$2 AND c.service_recovery AND c.recovery_eligible
+    WHERE c.uid=$1 AND c.chunk_key=$2
       AND r.uid=c.uid AND r.request_key=c.intro_receipt AND r.request_key='intro:'||r.period
     RETURNING r.request_key, c.capture_end_s-c.capture_start_s AS duration)
-    UPDATE session_audio_reservations r SET seconds=GREATEST(0,r.seconds-g.duration)
-    FROM returned g WHERE r.uid=$1 AND r.request_key=g.request_key`, uid, key)
+    UPDATE session_audio_reservations r SET seconds=GREATEST(0,r.seconds-GREATEST(0,g.duration-$3::float8))
+    FROM returned g WHERE r.uid=$1 AND r.request_key=g.request_key`, uid, key, billed)
 	return err
 }
 
@@ -167,7 +167,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
 		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
-		c.service_recovery IS TRUE AND c.recovery_eligible IS TRUE, c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
+		c.service_recovery IS TRUE, c.allowance_waited IS DISTINCT FROM false, c.intro_receipt IS NOT NULL, c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
@@ -185,10 +185,10 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 		state = session.Failed
 	}
 	var sid string
-	var byok, recovered, ordinary, fresh, counted, dated, publish bool
+	var byok, recovered, exhausted, intro, ordinary, fresh, counted, dated, publish bool
 	var due bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result)).Scan(route, &sid, handles, &byok, &recovered, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, &audio.extra)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result)).Scan(route, &sid, handles, &byok, &recovered, &exhausted, &intro, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, &audio.extra)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
@@ -210,15 +210,22 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
 		}
-		if ordinary && recovered && s.WaiveServiceRecovery {
+		waived := waiveRepeat(s.WaiveServiceRecovery, ordinary, recovered, exhausted)
+		if intro && ordinary && s.WaiveServiceRecovery {
+			kept := result.SpeechSeconds
+			if waived {
+				kept = 0
+			}
+			if err := settleIntro(ctx, tx, uid, key, kept); err != nil {
+				return false, err
+			}
+		}
+		if waived {
 			ordinary = false
 			if *charged != "" {
-				err = releaseWaived(ctx, tx, uid, key, *charged)
-			} else {
-				err = releaseIntro(ctx, tx, uid, key)
-			}
-			if err != nil {
-				return false, err
+				if err := releaseWaived(ctx, tx, uid, key, *charged); err != nil {
+					return false, err
+				}
 			}
 		}
 		due = ordinary && result.SpeechSeconds > 0 && *charged != "" && dated && !s.DisableRepeatCheck

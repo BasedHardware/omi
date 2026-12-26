@@ -972,6 +972,7 @@ class Pump:
                                     lease.token,
                                     time.time(),
                                     1,
+                                    held_reason='worker_interrupted',
                                 )
                             except Exception as error:
                                 logger.error(
@@ -1038,6 +1039,7 @@ class Pump:
                             lease.item.segment_id,
                             lease.token,
                             time.time(),
+                            held_reason='worker_interrupted',
                         )
                     except Exception as error:
                         # A revoked owner / ambiguous DB response must not stop
@@ -1072,6 +1074,7 @@ class Pump:
                             lease.token,
                             time.time(),
                             1,
+                            held_reason='worker_interrupted',
                         )
                     except Exception as error:
                         logger.error(
@@ -1120,7 +1123,15 @@ class Pump:
         refunded = 0
         for scheduler, lease in list(self._held.values()):
             try:
-                if await run_blocking(db_executor, scheduler.defer, lease.item.segment_id, lease.token, time.time(), 1):
+                if await run_blocking(
+                    db_executor,
+                    scheduler.defer,
+                    lease.item.segment_id,
+                    lease.token,
+                    time.time(),
+                    1,
+                    held_reason='worker_interrupted',
+                ):
                     refunded += 1
             except Exception as error:
                 # Lease expiry remains the durable fallback for this unit.

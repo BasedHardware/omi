@@ -422,3 +422,24 @@ func TestSecondErrorRefusedAfterReply(t *testing.T) {
 		})
 	}
 }
+
+func TestSecondErrorBilling(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		f := twoErrors(t)
+		f.gpu.store.WaiveServiceRecovery = enabled
+		f.retryDue()
+		f.want(session.Pending, session.Modulate)
+		if !f.vendor(session.Modulate, &countingVendor{words: heardWords()}) {
+			t.Fatal("missing final vendor try")
+		}
+		f.want(session.Complete, session.Modulate)
+		f.wantPaidCalls(1)
+		var gross, billed float64
+		if err := f.pool.QueryRow(t.Context(), `SELECT speech_seconds, (SELECT COALESCE(sum(seconds),0) FROM session_audio_reservations WHERE request_key LIKE 'speech:%') FROM owner_usage`).Scan(&gross, &billed); err != nil {
+			t.Fatal(err)
+		}
+		if gross <= 0 || (enabled && billed != 0) || (!enabled && billed != gross) {
+			t.Fatalf("enabled %v, gross %v, billed %v", enabled, gross, billed)
+		}
+	}
+}

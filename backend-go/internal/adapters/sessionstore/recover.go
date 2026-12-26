@@ -109,7 +109,6 @@ const recoverSQL = `WITH due AS (
  AND ` + addsNothingNew + ` AND c.object_generation=$4 AND c.object_uri=$5 FOR UPDATE OF c SKIP LOCKED
  ), reopened AS (
  UPDATE session_chunks c SET state='pending',route=d.next,reservation=NULL,reserved_at=NULL,lease_until=NULL,
- service_recovery=` + recoveryDecision + `,
  authorized_at=NULL,settled_at=NULL,paid=false,ready_at=statement_timestamp(),attempts=0,
  metadata=CASE WHEN $3 THEN (c.metadata-'second_error_due'-'vendor_job'-'failure_reason')
  ||'{"vendor_resend":"second_error","vendor_skip":true}'::jsonb

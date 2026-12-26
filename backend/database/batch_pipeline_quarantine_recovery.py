@@ -518,6 +518,32 @@ class RecoveryStore(RecoveryFence):
 
         return self._run(commit)
 
+    def record_exhaustion(self, segment_id, token=None, *, parked=None):
+        """A stale delivery must never change the terms of a newer intent."""
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            if parked is not None:
+                current = (
+                    job.get('state') == 'quarantine_parked'
+                    and job.get('recovery_state') == 'parked'
+                    and job.get('owner_id') == parked.get('owner_id')
+                    and job.get('quarantine_parked_at') == parked.get('quarantine_parked_at')
+                    and job.get('recovery') == parked.get('recovery')
+                )
+            else:
+                current = (
+                    job.get('state') == 'quarantined'
+                    and job.get('recovery_state') in {'prepared', 'running', 'failed_held'}
+                    and (job.get('recovery') or {}).get('token') == token
+                    and token
+                )
+            if current and not job.get('allowance_waited'):
+                job['allowance_waited'] = True
+                tx.put('jobs', segment_id, job)
+
+        self._run(commit)
+
     def claim_wake(self, segment_id, token, now, lease_seconds, *, queue='', expected_seq=0):
         """Reserve the next delivery wake for a prepared intent.
 

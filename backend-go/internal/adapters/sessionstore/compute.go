@@ -161,7 +161,7 @@ func claimSQL(disableAmbientIdleOnly bool, backfill int, aged int) string {
                    THEN $5::int ELSE $2::int END
     ), claimed AS (
 		UPDATE session_chunks c SET retention_generation=(SELECT generation FROM seed),state='reserved',allowance_deadline=NULL,attempts=c.attempts+1,reservation=nextval('session_claim_token')::text,
-		  service_recovery=CASE WHEN c.state='reserved' THEN ` + recoveryDecision + ` ELSE c.service_recovery END,
+		  compute_started=true, service_recovery=` + recoveryDecision + `,
 		  reserved_at=statement_timestamp(),lease_until=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM packed p WHERE c.uid=p.uid AND c.chunk_key=p.chunk_key
 		RETURNING c.*
@@ -309,6 +309,22 @@ func (s *Store) DeferAuthorizedGPU(ctx context.Context, a queue.Admitting, key s
 	return tag.RowsAffected() == 1, err
 }
 
+// DeferPolicy returns a lease that waited for policy, without making
+// the next claim a retry. Only an actual allowance refusal is sticky.
+func (s *Store) DeferPolicy(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration, exhausted bool) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',reservation=NULL,reserved_at=NULL,
+        lease_until=NULL,authorized_at=NULL,attempts=c.attempts-1,compute_started=false,
+        allowance_waited=CASE WHEN $5 THEN true ELSE c.allowance_waited END,
+        service_recovery=CASE WHEN $5 THEN false ELSE c.service_recovery END,
+        ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
+        FROM sessions s WHERE c.route='gpu' AND `+liveComputeReservation,
+		a.Tenant(), key, token, after.Microseconds(), exhausted)
+	return tag.RowsAffected() == 1, err
+}
+
 // FailGPU records a definitive failed GPU report. ExpireAuthorized retries a
 // grant whose worker never reported.
 func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, maxAttempts int, terminal bool) (session.State, error) {
@@ -319,7 +335,6 @@ func (s *Store) FailGPU(ctx context.Context, a queue.Admitting, key session.Idem
 	var seconds float64
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
         state=CASE WHEN $5 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
-        service_recovery=`+recoveryDecision+`,
         reservation=NULL,reserved_at=NULL,lease_until=NULL,authorized_at=NULL,
         ready_at=statement_timestamp()+`+gpuBackoff+`
         FROM sessions s

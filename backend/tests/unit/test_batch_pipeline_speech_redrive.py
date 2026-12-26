@@ -370,5 +370,6 @@ def test_default_on_speech_redrive_does_not_buy_unfunded_recovery(setup, monkeyp
     legacy.assert_not_called()
     if access == 'capped':
         assert result == 'allowance_held' and not row(client).get('speech_redrive')
+        assert row(client)['allowance_waited'] is True
     if access in {'byok', 'kill_off'}:
         resolver.assert_not_called()

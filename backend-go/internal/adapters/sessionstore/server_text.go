@@ -54,7 +54,7 @@ func (s *Store) HoldGPU(ctx context.Context, a queue.Admitting, leases []Lease, 
 	for i, l := range leases {
 		keys[i], reservations[i] = string(l.Chunk.Key), l.Reservation()
 	}
-	_, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',attempts=c.attempts-1,
+	_, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',attempts=c.attempts-1,compute_started=false,
 		reservation=NULL,reserved_at=NULL,lease_until=NULL,
 		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM unnest($2::text[],$3::text[]) AS held(chunk_key,reservation)

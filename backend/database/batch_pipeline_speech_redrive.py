@@ -115,7 +115,7 @@ class SpeechRedriveStore:
     def checked(self, tx, segment_id):
         return RecoveryStore(self.store).checked(tx, segment_id, allow_completed_speech_redrive=True)
 
-    def observe_preflight(self, segment_id, owner_id, expected_recovery, now, seconds):
+    def observe_preflight(self, segment_id, owner_id, expected_recovery, now, seconds, *, exhausted=False):
         """Retain acoustic custody evidence without creating a paid intent."""
 
         def commit(tx):
@@ -127,6 +127,11 @@ class SpeechRedriveStore:
                 or not self.terminal(job, result, now)
             ):
                 raise ProjectionBlocked('terminal held obligation required')
+            if exhausted:
+                if not job.get('allowance_waited'):
+                    job['allowance_waited'] = True
+                    tx.put('jobs', segment_id, job)
+                return
             measured = held_vad_census(job, seconds)
             if job.get('measured_held_vad_speech_seconds') != measured:
                 job['measured_held_vad_speech_seconds'] = measured

@@ -123,9 +123,15 @@ const (
 	fundedSeconds = 1e12
 )
 
-// Only a server retry of interrupted ordinary sync can waive a debit. A previously
-// funded hold or a prior exemption keeps its decision across subsequent attempts.
-const recoveryDecision = "COALESCE(c.service_recovery, c.recovery_eligible IS TRUE AND c.kind='external_upload' AND NOT " + byokChunk + " AND NOT COALESCE(c.metadata ?| " + serverHeldKeys + ",false))"
+// A claim, never an upload or a receipt replay, starts a compute attempt.
+// False records an allowance refusal across release and re-admission.
+// A row predating the migration has no reliable admission history.
+const recoveryDecision = `CASE WHEN c.service_recovery IS FALSE THEN false
+ WHEN c.compute_started THEN true ELSE c.service_recovery END`
+
+func waiveRepeat(enabled, ordinary, repeat, exhausted bool) bool {
+	return enabled && ordinary && repeat && !exhausted
+}
 
 // settleReservedSQL gives back what a settled chunk reserved above what it used:
 // Waived completions already returned their own reservation in settle. It runs once
@@ -269,7 +275,8 @@ const parkSQL = `WITH inputs AS (
  ), stamped AS (
  UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
  intro_receipt=CASE WHEN NOT d.held AND $6::text='' THEN NULLIF($7::text,'') END,
- recovery_eligible=NOT d.held,service_recovery=CASE WHEN d.held THEN false ELSE c.service_recovery END,
+ allowance_waited=d.held OR c.allowance_waited IS TRUE,
+ service_recovery=CASE WHEN d.held THEN false ELSE c.service_recovery END,
  allowance_deadline=CASE WHEN d.held THEN ` + parkDeadline + ` ELSE c.allowance_deadline END,
  metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
  WHEN $6::text<>'' AND NOT d.held THEN COALESCE(c.metadata,'{}'::jsonb)||
