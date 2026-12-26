@@ -745,6 +745,15 @@ class TestDecodeFilesToWavOpus:
         assert source.exists()
         assert not source.with_suffix('.wav').exists()
 
+    @pytest.mark.parametrize('named,used', [(320, 320), (480, 1920), (999999999, 1920)])
+    def test_a_file_decodes_whatever_frame_size_its_name_gives(self, named, used):
+        klass, decoder = _good_decoder()
+        with tempfile.TemporaryDirectory() as d, patch('utils.sync.files.Decoder', klass):
+            source = os.path.join(d, f'audio_omi_opus_16000_1_fs{named}_1710000000.bin')
+            self._write_valid_opus_bin(source)
+            assert decode_files_to_wav([source]) == [source.replace('.bin', '.wav')]
+        assert {call.kwargs['frame_size'] for call in decoder.decode.call_args_list} == {used}
+
     def test_valid_opus_file_included_in_output(self):
         """Valid Opus file with > 1 s of audio → wav path included."""
         klass, _ = _good_decoder()

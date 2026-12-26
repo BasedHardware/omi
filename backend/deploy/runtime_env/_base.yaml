@@ -2434,6 +2434,17 @@ environment_shared:
             category: rollout
     jobs:
       notifications-job:
+        forbidden_env:
+        - HOSTED_PUSHER_API_URL
+        - ADMIN_KEY
+        - DEEPGRAM_API_KEY
+        - FAL_KEY
+        - GITHUB_TOKEN
+        - GROQ_API_KEY
+        - SONIOX_API_KEY
+        - STRIPE_API_KEY
+        - STRIPE_WEBHOOK_SECRET
+        - WORKFLOW_API_KEY
         flags:
           --task-timeout: 3600s
           --memory: 2Gi

@@ -400,11 +400,10 @@ def test_sealed_cleanup_failure_recovers_same_target_through_real_coordinator(wo
     monkeypatch.setattr(merges, 'get_firestore_client', lambda: client)
     first = merges.begin_recovery(job['job_id'], firestore_client=client)
     assert first['recovery'] == 'resume_cleanup'
-    monkeypatch.setattr(
-        conversations,
-        'get_conversation',
-        lambda _uid, cid: user.collection('conversations').document(cid).get().to_dict(),
-    )
+    for reader in ('get_conversation', 'get_conversation_raw_snapshot'):
+        monkeypatch.setattr(
+            conversations, reader, lambda _uid, cid: user.collection('conversations').document(cid).get().to_dict()
+        )
     fail_once = True
 
     def delete_source(_uid, cid, target_id):

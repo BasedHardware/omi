@@ -322,9 +322,10 @@ user-managed rejects the absorb with no writes; the decision-time
 commit. An explicit sync target carrying `sync_merged_into` resolves in one
 hop inside the assignment transaction only when the row is smart-merge
 lineage (a smart-merge donor tombstone or a redirect to a smart-merge
-survivor); ordinary sync tombstones keep the prior temporal fallback — a
-deleted or discarded survivor supersedes, a longer chain or cycle conflicts —
-so late uploads land on the survivor. Bridge cleanup and the flattened ancestors' transfer, retraction
+survivor), where a deleted or discarded survivor supersedes and a longer chain
+or cycle conflicts. Any other merged target is followed to its living
+conversation and used only for audio of its time and device, else the temporal
+fallback applies — so late uploads land on the survivor. Bridge cleanup and the flattened ancestors' transfer, retraction
 and audio copy finish on the donor marker's persisted count even after the
 flag is off. Absorbs and bounded rejection reasons count in
 `omi_conversation_smart_merge_flatten_total`; the audit sibling carries the

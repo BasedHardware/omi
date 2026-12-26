@@ -22330,22 +22330,9 @@
     "@phoneHelpProBody": {
         "description": "Text under 'Instant with Omi Pro'."
     },
-    "leadAgentTitle": "Lead Agent",
-    "@leadAgentTitle": {
-        "description": "Switch in a connected agent's sheet. On means the agent receives what the person says to their Omi pendant. Title Case feature name."
-    },
-    "leadAgentDescription": "Tap your pendant and talk. {name} gets what you say and replies in its own chat.",
-    "@leadAgentDescription": {
-        "description": "Under the Lead Agent switch: what turning it on does. {name} is the agent's product name, such as OpenClaw.",
-        "placeholders": {
-            "name": {
-                "type": "String"
-            }
-        }
-    },
-    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name}. Anything you say before then waits for it.",
+    "leadAgentNeedsSetup": "{name} hasn't set up voice yet. Copy this prompt and paste it to {name} so it can answer your pendant button.",
     "@leadAgentNeedsSetup": {
-        "description": "In a connected agent's sheet, above the Copy Voice Setup Prompt button. {name} is the agent's product name, such as OpenClaw.",
+        "description": "Shown on a connected agent's sheet above the Copy Voice Setup Prompt button. {name} is the AI agent's name.",
         "placeholders": {
             "name": {
                 "type": "String"
@@ -22764,5 +22751,95 @@
     "doubleTapAskOmi": "Ask Omi (single tap off)",
     "@doubleTapAskOmi": {
         "description": "Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled."
+    },
+    "pendantButtonTitle": "Pendant Button",
+    "@pendantButtonTitle": {
+        "description": "Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case."
+    },
+    "pendantButtonOmi": "Omi (Default)",
+    "@pendantButtonOmi": {
+        "description": "The default choice for who answers the pendant button. Omi is the product name; never translate it."
+    },
+    "pendantButtonOmiDetail": "Answers your pendant button",
+    "@pendantButtonOmiDetail": {
+        "description": "Line under 'Omi (Default)': Omi answers when the person presses the button on their pendant."
+    },
+    "pendantButtonLiveWebhook": "Live · Webhook",
+    "@pendantButtonLiveWebhook": {
+        "description": "Short status under an agent's name: it receives pendant questions at once, through a webhook. Keep the word Webhook and the middle dot."
+    },
+    "pendantButtonLiveListening": "Live · Listening",
+    "@pendantButtonLiveListening": {
+        "description": "Short status under an agent's name: the agent is connected and listening for pendant questions right now. Keep the middle dot."
+    },
+    "pendantButtonQueuing": "Ready · Queuing offline",
+    "@pendantButtonQueuing": {
+        "description": "Short status under an agent's name: voice is set up but the agent is not listening now, so questions wait for it. Keep the middle dot."
+    },
+    "pendantButtonNeedsSetup": "Needs voice setup",
+    "@pendantButtonNeedsSetup": {
+        "description": "Short warning status under an agent's name: it was chosen for the pendant button but cannot receive voice yet."
+    },
+    "pendantButtonSetUpAgent": "Set up an agent for voice…",
+    "@pendantButtonSetUpAgent": {
+        "description": "Last row of the sheet that chooses who answers the pendant button. Explains how to make another agent available. Ends with a single … character."
+    },
+    "pendantButtonSetUpHint": "Tap an agent in this list to connect it or copy its voice setup prompt.",
+    "@pendantButtonSetUpHint": {
+        "description": "Short message shown over the list of agents after tapping 'Set up an agent for voice…'."
+    },
+    "pendantButtonSendTest": "Send Test",
+    "@pendantButtonSendTest": {
+        "description": "Row that sends one test message to the agent chosen for the pendant button. Title Case."
+    },
+    "pendantButtonTestDelivered": "Delivered",
+    "@pendantButtonTestDelivered": {
+        "description": "Result of Send Test: the agent received the test message."
+    },
+    "pendantButtonTestDeliveredIn": "Delivered in {latencyMs} ms",
+    "@pendantButtonTestDeliveredIn": {
+        "description": "Result of Send Test: the agent received the test message. {latencyMs} is a whole number of milliseconds, like 143.",
+        "placeholders": {
+            "latencyMs": {
+                "type": "int"
+            }
+        }
+    },
+    "pendantButtonTestNotConfigured": "Voice inbox not configured yet",
+    "@pendantButtonTestNotConfigured": {
+        "description": "Result of Send Test: the agent has not set up a way to receive pendant voice messages (its voice inbox)."
+    },
+    "pendantButtonTestNotListening": "Agent not listening right now",
+    "@pendantButtonTestNotListening": {
+        "description": "Result of Send Test: the AI agent is not connected at the moment."
+    },
+    "pendantButtonTestWakeUnavailable": "Wake service unavailable — try again",
+    "@pendantButtonTestWakeUnavailable": {
+        "description": "Result of Send Test: Omi's service that wakes the agent did not work."
+    },
+    "pendantButtonTestTimeout": "Timed out waiting for webhook",
+    "@pendantButtonTestTimeout": {
+        "description": "Result of Send Test: the agent's webhook did not answer in time. Keep the word webhook."
+    },
+    "pendantButtonTestUrlRejected": "Webhook URL rejected",
+    "@pendantButtonTestUrlRejected": {
+        "description": "Result of Send Test: the agent's webhook address is not allowed. Keep the words Webhook URL."
+    },
+    "pendantButtonTestStatus": "Webhook returned {code}",
+    "@pendantButtonTestStatus": {
+        "description": "Result of Send Test: the agent's webhook answered with an error. {code} is an HTTP status code like 500. Keep the word Webhook.",
+        "placeholders": {
+            "code": {
+                "type": "String"
+            }
+        }
+    },
+    "pendantButtonTestRateLimited": "Too many tests. Wait a minute and try again.",
+    "@pendantButtonTestRateLimited": {
+        "description": "Result of Send Test: the person sent too many tests in a minute."
+    },
+    "pendantButtonTestFailed": "Couldn't send the test. Try again.",
+    "@pendantButtonTestFailed": {
+        "description": "Result of Send Test: it failed for another reason."
     }
 }
