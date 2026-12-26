@@ -23,6 +23,8 @@ before an upload's first words land and clears it when the upload held none, so 
 ## Conversation ownership after End
 
 For accounts with `end_open_conversation`, a locked conversation carries its owner's End instant.
+It is the first End after its last line starts, also when that line
+[runs past the End](changes/2026-12-26-v3-end-instant-crossing-line.md).
 Its stored transcript and recording claims retain priority. It can also take unclaimed speech from
 up to one silence gap before its start, bounded by the previous End and the end of an earlier
 conversation. Its reach stops at its End or the start of a later row that begins at or after
@@ -1023,6 +1025,11 @@ retries. Previously consumed source receipts are refused rather than merged agai
 restart, cache and
 release verification.
 
+If the owner deletes the merged card before the merge is over, its sources are deleted with it, also when the merge is
+rolled back or resumed. Under a legal hold they are hidden and kept. While the delete mark can't be read, the sources stay
+held and the sweeper tries again. A merged card that is gone without a mark, or that another merge took in, never deletes
+its sources. Details: [a resumed merge](changes/2026-12-25-merge-cleanup-deleted-card.md).
+
 ### P4: grounded task descriptions and valid conversation sources
 
 The notes extraction call asks for self-contained actions and outcomes, using cited context and P2's shared speaker-role projection. No
@@ -1081,6 +1088,10 @@ Task payloads and the reconciler protocol are unchanged. The workspace release
 floor excludes older workers whose completion cannot fence a re-arm. For
 emergency handback, roll out the switch off to all purge consumers. See the
 [rollback and canary contract](../runbooks/conversation-purge-coalescing.md).
+
+### Summary progress streams
+
+Wire contract moved to [summary progress streams](changes/2026-12-23-summary-progress-streams.md).
 
 ### Abandoned conversation audio purges
 

@@ -873,6 +873,8 @@ overlay:
           # which stays unset until every conversation writer serves the stamping code (no cutoff before it).
           # Rollback: OMI_HOME_VISIBILITY_INDEX_ENABLED 'false' in one config train.
           OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
+          # Store owners by stable hash: 1 -> 10 -> 50 -> 100, one full day per step. Rollback: ENABLED 'false'.
+          OMI_HOME_VISIBILITY_INDEX_PERCENT: {value: '1', category: rollout}
           OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
           OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
           # SCA-7207 step 2a (David 2026-12-12/12-16, ANX ev_a0df8a3a; runbook list-read-serving.md): serving switch
@@ -1485,6 +1487,9 @@ overlay:
           # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
           # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
           CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
+          # SCA-2520: the conversations-v3-sweep job on backend-sync removes expired, unreferenced transcript parts.
+          # Collection-group index on transcript_parts.transcript_retirement_oldest_at is READY. Rollback: revert this PR.
+          CONVERSATIONS_V3_MULTIPART_RECLAIM: {value: 'on', category: config}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}

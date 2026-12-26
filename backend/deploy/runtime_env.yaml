@@ -4771,6 +4771,7 @@ environments:
             HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
+            OMI_HOME_VISIBILITY_INDEX_PERCENT: {value: '1', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
             OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
             OMI_INDEXED_LIST_READS_ENABLED: {value: 'true', category: rollout}
@@ -5550,6 +5551,9 @@ environments:
               value: 'on'
               category: config
             CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
+            CONVERSATIONS_V3_MULTIPART_RECLAIM:
+              value: 'on'
+              category: config
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED:
               value: 'true'

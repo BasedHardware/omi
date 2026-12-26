@@ -1,5 +1,4 @@
-import { fetchAllMemories, deleteMemoriesPaced } from './memoriesBulk'
-import { planRetention, memoryJunkBreakdown, type SweepConvo } from './retentionRules'
+import { planRetention, type SweepConvo } from './retentionRules'
 import { invalidateConversationsCache, isCompletedUpload } from './pageCache'
 import { getPreferences } from './preferences'
 
@@ -61,53 +60,27 @@ let running = false
 // a 'manual' pass is the user pressing Preview in Settings and waiting for output.
 export type SweepTrigger = 'scheduled' | 'manual'
 
-// One sweep pass: identify junk, then log (dry-run) or delete (live).
+// One sweep pass over synced local recordings: log the near-empty ones (dry-run) or
+// remove their local copies (live). Memories are never read or deleted here: only the
+// person may delete a memory, also when 'live' was saved by an older version.
 export async function runRetentionSweep(trigger: SweepTrigger = 'manual'): Promise<void> {
   const mode = getPreferences().retentionMode ?? 'dry-run'
   if (mode === 'off' || running) return
-  // Only an explicit Preview should page through memories in dry-run mode.
   if (trigger === 'scheduled' && mode !== 'live') return
   running = true
   try {
-    const [convos, memories] = await Promise.all([loadLocalConvos(), fetchAllMemories()])
-    const plan = planRetention(convos, memories)
-    const counts = {
-      convos: plan.localConvoIds.length,
-      memories: plan.memoryIds.length
-    }
-    if (counts.convos === 0 && counts.memories === 0) return
+    const convos = await loadLocalConvos()
+    const ids = new Set(planRetention(convos))
+    if (ids.size === 0) return
 
     if (mode === 'dry-run') {
-      const memBreakdown = memoryJunkBreakdown(memories)
-      // Print the actual CONTENT of (up to 25 of) the memories that would be deleted
-      // INLINE as readable lines (not a nested object that collapses to "Object" in
-      // DevTools), so the user can read what they are before switching to live.
-      const junkSet = new Set(plan.memoryIds)
-      const sampleLines = memories
-        .filter((m) => junkSet.has(m.id))
-        .slice(0, 25)
-        .map(
-          (m, i) =>
-            `  ${i + 1}. ${(m.content ?? '(no content)').replace(/\s+/g, ' ').slice(0, 200)}`
-        )
-        .join('\n')
-      console.log(
-        `[retention] DRY-RUN would remove ${counts.convos} local recordings, ` +
-          `${counts.memories} memories — ` +
-          `${memBreakdown.screenSynth} screen-synth, ${memBreakdown.appIndex} app-index, ` +
-          `${memBreakdown.meta} meta, ${memBreakdown.duplicate} duplicate\n` +
-          `Sample memories that would be deleted:\n${sampleLines}`
-      )
+      console.log(`[retention] DRY-RUN would remove ${ids.size} local recordings`)
       return
     }
 
     // mode === 'live'
-    const ids = new Set(plan.localConvoIds)
-    const convoN = await deleteLocalConvosPaced(convos.filter((c) => ids.has(c.id)))
-    const memRes = await deleteMemoriesPaced(plan.memoryIds, () => {})
-    console.log(
-      `[retention] removed ${convoN} convos, ${memRes.deleted} memories (${memRes.failed} failed)`
-    )
+    const removed = await deleteLocalConvosPaced(convos.filter((c) => ids.has(c.id)))
+    console.log(`[retention] removed ${removed} local recordings`)
     invalidateConversationsCache()
   } catch (e) {
     console.warn('[retention] sweep failed:', (e as Error).message)
