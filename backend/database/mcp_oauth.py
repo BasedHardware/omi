@@ -834,6 +834,45 @@ def create_grant_and_authorization_code_if_allowed(
     return _create(transaction)
 
 
+def consume_authorization_code(
+    code: str,
+    client_id: str,
+    redirect_uri: str,
+    resource: str,
+    code_verifier: str,
+) -> Optional[Dict[str, Any]]:
+    ref = db.collection("mcp_oauth_authorization_codes").document(hash_secret(code))
+    transaction = db.transaction()
+
+    @_typed_transactional
+    def _consume(transaction: Any) -> Optional[Dict[str, Any]]:
+        doc = ref.get(transaction=transaction)
+        if not doc.exists:
+            return None
+        data: Dict[str, Any] = _typed_doc(doc)
+        expires_at = data.get("expires_at")
+        if data.get("consumed_at") or (expires_at and expires_at <= _now()):
+            return None
+        if (
+            data.get("client_id") != client_id
+            or data.get("redirect_uri") != redirect_uri
+            or not mcp_resource_urls_match(data.get("resource"), resource)
+        ):
+            return None
+        try:
+            verifier_challenge = pkce_s256(code_verifier)
+        except ValueError:
+            return None
+        if data.get("code_challenge_method") != "S256" or not hmac.compare_digest(
+            data.get("code_challenge") or "", verifier_challenge
+        ):
+            return None
+        transaction.update(ref, {"consumed_at": _now()})
+        return data
+
+    return _consume(transaction)
+
+
 def exchange_authorization_code_for_tokens(
     code: str,
     client_id: str,
