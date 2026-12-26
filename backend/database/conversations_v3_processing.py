@@ -273,6 +273,9 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
+        if current.get('user_overview'):
+            # The user's own summary stands alone: shared pages show sections first.
+            patch['structured'].update(overview=current['user_overview'], sections=[])
         if current.get('title_locked'):
             # A stale or compound locked title may take the first settling notes title (retitle.polishes).
             patch['structured']['title'] = quality_levers.synthesized_title(

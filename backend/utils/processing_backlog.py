@@ -50,7 +50,8 @@ def snapshot(uid: str, *, allowance=None, audio=None, summary=None, paid=None) -
     rate = float(recording_units_per_hour('batch'))
     estimate = seconds * rate / 3600 + max(0, summary.get('units', 0))
     remaining, budget = funded_processing.capacity(allowance)
-    active = is_active(summary) or rolls(summary, remaining)
+    # A release that waits for intake moves nothing, so the owner keeps the recordings and the Process button.
+    active = (is_active(summary) or rolls(summary, remaining)) and not summary.get('intake_wait')
     waiting = count + deferred > 0
     if waiting and paid is None:
         paid = funded_processing.paid_owner(uid)
