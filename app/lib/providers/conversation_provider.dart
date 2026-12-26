@@ -164,6 +164,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   // Cache read/modify/write and journal retirement are one ordered operation.
   // Keep the tail across account clears; queued work rechecks its own scope.
   Future<void> _conversationPersistence = Future<void>.value();
+  final _cacheRestores = <int, List<ServerConversation>>{};
   String? _mergeJournalOwner;
   String? _mergeJournalOrigin;
   final MergeConversationFetcher _mergeConversationFetcher;
@@ -1969,9 +1970,16 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
               Future.value(false))
           : _inServerDeleteTurn(() async {
               // A queued delete must not go out under a different account.
+              if (!ownsCache() || !await prefs.beginConversationDelete(conversationId)) return false;
               if (!ownsCache()) return false;
-              return conversationDeleteFetcherOverride?.call(conversationId) ??
-                  deleteConversationServer(conversationId);
+              var confirmed = false;
+              try {
+                confirmed = await (conversationDeleteFetcherOverride?.call(conversationId) ??
+                    deleteConversationServer(conversationId));
+                return confirmed;
+              } finally {
+                if (!confirmed && ownsCache()) await prefs.finishConversationDelete(owner, conversationId);
+              }
             }));
     } catch (_) {
       succeeded = false;
@@ -2011,6 +2019,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         await persistDeletion;
         if (ownsCache() && await prefs.evictCachedConversation(conversationId) && ownsCache()) {
           _clearDeleteTombstone(conversationId);
+          await prefs.finishConversationDelete(owner, conversationId);
         }
       });
     } catch (error) {

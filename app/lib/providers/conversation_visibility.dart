@@ -120,18 +120,24 @@ extension _ConversationVisibility on ConversationProvider {
         session == prefs.conversationCacheSession &&
         prefs.uid == owner &&
         _isSignedIn() &&
-        prefs.hasCachedConversationsFor(owner) &&
-        !_isHiddenByDelete(conversation.id) &&
-        !_mergedAwayConversationIds.contains(conversation.id);
+        prefs.hasCachedConversationsFor(owner);
+    // A bulk Undo starts all restores together. Merge them into the newest saved list once.
+    (_cacheRestores[session] ??= []).add(conversation);
     try {
-      // Read inside the queue so a pending page save finishes first. Keep any newer copy of this row.
       await _queueConversationPersistence(() async {
-        if (!current()) return;
+        final batch = _cacheRestores.remove(session);
+        if (batch == null || !current()) return;
         final cached = await prefs.loadCachedConversations(expectedOwnerUid: owner);
-        if (!current() || cached.isEmpty || cached.any((row) => row.id == conversation.id)) return;
-        final date = conversation.startedAt ?? conversation.createdAt;
-        final index = cached.indexWhere((row) => (row.startedAt ?? row.createdAt).isBefore(date));
-        cached.insert(index < 0 ? cached.length : index, conversation);
+        if (!current() || cached.isEmpty) return;
+        final ids = cached.map((row) => row.id).toSet();
+        final count = cached.length;
+        for (final row in batch) {
+          if (_isHiddenByDelete(row.id) || _mergedAwayConversationIds.contains(row.id) || !ids.add(row.id)) continue;
+          final date = row.startedAt ?? row.createdAt;
+          final index = cached.indexWhere((other) => (other.startedAt ?? other.createdAt).isBefore(date));
+          cached.insert(index < 0 ? cached.length : index, row);
+        }
+        if (cached.length == count) return;
         await prefs.cacheConversations(cached);
       });
     } catch (_) {} // omi-ux-allow: silent-catch -- Home restored the row and the caller reports the refused delete

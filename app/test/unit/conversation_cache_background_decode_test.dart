@@ -411,7 +411,7 @@ void main() {
       final store = _InterruptedConversationCache(
         {
           'flutter.uid': 'fixture-owner',
-          'flutter.cachedConversationsOwner': 'fixture-owner',
+          'flutter.cachedConversationsOwner': step == 'owner mark removed' ? 'previous-owner' : 'fixture-owner',
           'flutter.cachedConversations': [
             for (final id in ['deleted', 'old']) jsonEncode(_conversation(id).toJson()),
           ],
