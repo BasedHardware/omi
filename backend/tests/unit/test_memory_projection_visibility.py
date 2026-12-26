@@ -123,8 +123,8 @@ def test_filtered_mcp_does_not_serialize_check_inputs_or_read_other_candidates(s
     assert 'hidden-link' not in json.dumps(result)
 
 
-def test_original_and_indirect_conversation_references_both_count(store):
-    store.rows[0]['evidence'] = [_source('live', conversation_id='hidden-link')]
-    store.rows = store.rows[:1]
-    assert service.MemoryService(db_client=store).read(UID) == []
-    assert store.lookups == [{'live', 'hidden-link'}]
+def test_summary_id_is_not_a_conversation_and_detached_edits_stay_unlinked(store):
+    store.deleted = {'summary', 'edit'}
+    result = service.MemoryService(db_client=store).read(UID)
+    assert {row.id for row in result} == {'m0000', 'shared', 'kept'}
+    assert store.lookups == [{'hidden-link', 'live'}]
