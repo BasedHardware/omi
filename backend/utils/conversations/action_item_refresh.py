@@ -13,7 +13,7 @@ import logging
 from typing import Any, Callable
 
 from config.action_item_identity import action_item_refresh_preserve_enabled
-from config.action_item_reminder_policy import action_item_reminder_lifecycle_allows_delivery
+from utils.conversations import task_dates
 from database import action_item_refresh as refresh_db, action_items as action_items_db
 from utils.conversations.action_item_extraction import filter_extracted_items
 from utils.conversations.action_item_identity import follow_notes
@@ -90,23 +90,34 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
     deliverable = refresh_db.claim_delivery(uid, conversation.id, pending)
     if deliverable:
         ended_at = conversation_ended_at(conversation)
-        submit_with_context(postprocess_executor, _deliver, uid, conversation.id, deliverable, ended_at)
+        submit_with_context(
+            postprocess_executor,
+            _deliver,
+            uid,
+            conversation.id,
+            deliverable,
+            ended_at,
+            None if merged else conversation,
+        )
     return True
 
 
-def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) -> None:
+def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at: Any, conversation: Any) -> None:
+    """Only automatic refreshes pass a conversation for spoken dates."""
     if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
         return
-    rows = [
-        row
-        for row in refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows])
-        if action_item_reminder_lifecycle_allows_delivery(
-            completed=bool(row.get('completed')), status=row.get('status'), deleted=bool(row.get('deleted'))
-        )
-        and not row.get('exported')
-        and not row.get('sync_requested')
-        and not row.get('apple_reminder_id')
-    ]
+    rows = task_dates.undelivered(refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows]))
+    if conversation is None or not task_dates.undated(conversation, rows):
+        return _send(uid, conversation_id, ended_at, rows)
+
+    def after_question(current, _dated):
+        if may_send_tasks(uid, conversation_id):
+            _send(uid, conversation_id, ended_at, current)
+
+    task_dates.ask_then(uid, conversation, rows, after_question)
+
+
+def _send(uid: str, conversation_id: str, ended_at: Any, rows: Any) -> None:
     for row in rows:
         if row.get('due_at') and not late_reminder_passed(conversation_id, row['due_at']):
             dispatch_action_item_reminder(

@@ -123,3 +123,28 @@ func checkDeletionSQLDeadline(t *testing.T, pool *pgxpool.Pool, s *sessionstore.
 	}
 	return nil
 }
+
+// A definitive refusal on the extra try must not count as a missed read.
+func TestVendorDeletionFinalRefusal(t *testing.T) {
+	f := twoErrors(t)
+	f.retryDue()
+	ctx := t.Context()
+	leases, err := f.gpu.claimVendor(ctx, session.Modulate)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim %v %v", leases, err)
+	}
+	s := f.gpu.store
+	reg := prometheus.NewRegistry()
+	s.ObserveDeletion = newDeletionMetrics(reg)
+	s.SecondError = false
+	f.tenant(func(a queue.Admitting) error {
+		err := s.CheckVendorSend(ctx, a, leases[0].Chunk.Key, sessionstore.BeforeGrant)
+		if !errors.Is(err, session.ErrPrivacyPending) || !sessionstore.UnsettledDeletion(err) {
+			t.Fatalf("final refusal: %v", err)
+		}
+		return nil
+	})
+	if got := audioMeter(t, reg, "omi_session_vendor_deletion_checks_total"); got["send_blocked"] != 1 || got["unavailable"] != 0 {
+		t.Fatalf("outcomes %v", got)
+	}
+}

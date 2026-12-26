@@ -1267,6 +1267,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       if (walAudioSeconds(w) > 0 && w.timerStart > 0 && w.timerStart + w.seconds <= cutoff) stale.add(w);
     }
     unawaited(_backlogTelemetry.localFailures(failures, now));
+    unawaited(_backlogTelemetry.refusalRecovery(_uploadGate.takeRefusalRecovery, now));
     if (stale.isEmpty) {
       _lastStaleWalReportAt = null;
       return;

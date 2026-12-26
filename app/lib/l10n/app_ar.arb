@@ -5483,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "تم رفض Webhook URL",
     "pendantButtonTestStatus": "أعاد Webhook الرمز {code}",
     "pendantButtonTestRateLimited": "عدد الاختبارات كبير جدًا. انتظر دقيقة وحاول مرة أخرى.",
-    "pendantButtonTestFailed": "تعذّر إرسال الاختبار. حاول مرة أخرى."
+    "pendantButtonTestFailed": "تعذّر إرسال الاختبار. حاول مرة أخرى.",
+    "updatePaymentMethod": "تحديث طريقة الدفع"
 }

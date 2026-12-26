@@ -18469,4 +18469,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'A tesztet nem sikerült elküldeni. Próbáld újra.';
+
+  @override
+  String get updatePaymentMethod => 'Fizetési mód frissítése';
 }

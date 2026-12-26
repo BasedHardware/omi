@@ -12957,5 +12957,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL е отфрлен",
     "pendantButtonTestStatus": "Webhook врати {code}",
     "pendantButtonTestRateLimited": "Премногу тестови. Почекајте минута и обидете се повторно.",
-    "pendantButtonTestFailed": "Не можеше да се испрати тестот. Обидете се повторно."
+    "pendantButtonTestFailed": "Не можеше да се испрати тестот. Обидете се повторно.",
+    "updatePaymentMethod": "Ажурирај начин на плаќање"
 }
