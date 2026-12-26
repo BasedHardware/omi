@@ -68,6 +68,8 @@ class _WalService implements IWalService {
 ServerConversation _row(String id,
     {ConversationTileState tile = ConversationTileState.done,
     bool hidden = false,
+    bool recording = false,
+    ConversationStatus? status,
     DateTime? endedBy,
     DateTime? from,
     DateTime? to}) {
@@ -77,9 +79,11 @@ ServerConversation _row(String id,
     createdAt: start,
     startedAt: start,
     finishedAt: to ?? start.add(const Duration(seconds: 25)),
-    status: tile == ConversationTileState.live ? ConversationStatus.in_progress : ConversationStatus.completed,
+    status:
+        status ?? (tile == ConversationTileState.live ? ConversationStatus.in_progress : ConversationStatus.completed),
     structured: Structured('Title $id', 'Overview', emoji: '💬', category: 'other'),
-    v3: ConversationV3Fields(kind: 'conversation', tileState: tile, homeHidden: hidden, manualCutAt: endedBy),
+    v3: ConversationV3Fields(
+        kind: 'conversation', recording: recording, tileState: tile, homeHidden: hidden, manualCutAt: endedBy),
   );
 }
 
@@ -101,9 +105,12 @@ class _World {
   late final ConversationProvider conversations = composeTypedConversationProvider(ConversationApi(
     baseUrl: 'http://fixture.invalid/',
     send: (request) async {
-      if (Uri.parse(request.url).queryParameters.containsKey('start_date')) recentReads++;
+      final from = DateTime.tryParse(Uri.parse(request.url).queryParameters['start_date'] ?? '');
+      if (from != null) recentReads++;
       await held?.future;
       if (offline) return http.Response('{}', 503);
+      // As the server does: by when a conversation started, not by when it was listed.
+      final rows = this.rows.where((row) => from == null || !row.startedAt!.isBefore(from));
       return http.Response.bytes(utf8.encode(jsonEncode([for (final row in rows) row.toJson()])), 200,
           headers: {'content-type': 'application/json; charset=utf-8'});
     },
@@ -113,7 +120,9 @@ class _World {
     uid: () => uid,
     cached: '$uid:1',
     foreground: () => foreground,
-    fetchLive: () async => const ApiSuccess(ConversationsLiveRead(v3: true, conversation: null)),
+    fetchLive: () async => offline
+        ? const ApiFailure(ApiProblem(ApiProblemKind.transport))
+        : const ApiSuccess(ConversationsLiveRead(v3: true, conversation: null)),
   );
 
   final _messages = MessageProvider();
@@ -345,7 +354,7 @@ void main() {
     world
       ..offline = false
       ..rows = [_row('first')];
-    await _wait(tester, const Duration(seconds: 15));
+    await _wait(tester, const Duration(seconds: 30));
     expect(_shown(tester), ['first']);
     await world.close(tester);
   });
@@ -418,6 +427,82 @@ void main() {
         await world.close(tester);
       });
     }
+
+    ServerConversation closedBy(DateTime end, String id, {Duration length = const Duration(minutes: 1)}) =>
+        _row(id, endedBy: end, from: end.subtract(length), to: end.subtract(const Duration(seconds: 5)));
+
+    // The server lists by start and caps a conversation at two hours.
+    for (final minutes in [90, 120]) {
+      testWidgets('it began $minutes minutes before the End: its row comes up', (tester) async {
+        final world = await endOnHome(tester);
+        await _wait(tester, const Duration(minutes: 7));
+        world.rows = [closedBy(world.storedEndAt!, 'long', length: Duration(minutes: minutes)), ...world.rows];
+        await _wait(tester, const Duration(seconds: 15));
+        expect(_shown(tester), contains('long'));
+        await world.close(tester);
+      });
+    }
+
+    for (final (first, second) in [('A', 'B'), ('B', 'A')]) {
+      testWidgets('two Ends a minute apart, $first listed before $second: both rows come up', (tester) async {
+        final world = _World()
+          ..storesEnd = true
+          ..rows = [_row('older')];
+        await world.openHome(tester);
+        final ends = <String, DateTime>{};
+        for (final id in ['A', 'B']) {
+          await world.capture.forceProcessingCurrentConversation(manualFinish: true);
+          ends[id] = world.storedEndAt!;
+          await _wait(tester, const Duration(minutes: 1));
+        }
+        await _wait(tester, const Duration(minutes: 2));
+        for (final id in [first, second]) {
+          world.rows = [closedBy(ends[id]!, id, length: const Duration(seconds: 50)), ...world.rows];
+          await _wait(tester, const Duration(minutes: 2));
+          expect(_shown(tester), contains(id));
+        }
+        final reads = world.recentReads;
+        await _wait(tester, const Duration(minutes: 5));
+        expect(world.recentReads, reads, reason: 'both found: Home stops looking');
+        await world.close(tester);
+      });
+    }
+
+    for (final (name, row) in [
+      (
+        'still in progress',
+        (DateTime at) => _row('not it',
+            tile: ConversationTileState.live, status: ConversationStatus.completed, endedBy: at, from: at)
+      ),
+      ('that is a recording', (DateTime at) => _row('not it', recording: true, endedBy: at, from: at)),
+    ]) {
+      testWidgets('a row $name is not the ended one', (tester) async {
+        final world = await endOnHome(tester);
+        final end = world.storedEndAt!;
+        world.rows = [row(end), ...world.rows];
+        await _wait(tester, const Duration(minutes: 1));
+        expect(world.conversations.conversations.map((c) => c.id), contains('not it'));
+
+        world.rows = [closedBy(end, 'ended'), ...world.rows];
+        await _wait(tester, const Duration(seconds: 15));
+        expect(_shown(tester), contains('ended'));
+        await world.close(tester);
+      });
+    }
+
+    testWidgets('no network for 12 minutes: nothing is spent and the row comes up after it', (tester) async {
+      final world = await endOnHome(tester);
+      world
+        ..offline = true
+        ..rows = [closedBy(world.storedEndAt!, 'ended'), ...world.rows];
+      final reads = world.recentReads;
+      await _wait(tester, const Duration(minutes: 12));
+      expect(world.recentReads - reads, lessThanOrEqualTo(1));
+      world.offline = false;
+      await _wait(tester, const Duration(seconds: 30));
+      expect(_shown(tester), contains('ended'));
+      await world.close(tester);
+    });
 
     testWidgets('never listed: Home stops after a fixed number of reads', (tester) async {
       final world = await endOnHome(tester);

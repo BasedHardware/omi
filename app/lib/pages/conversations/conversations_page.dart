@@ -318,7 +318,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     return provider
         .refreshRecentConversations(ConversationsV3Provider.recentRefreshSince([
           ...touched,
-          if (_v3?.firstRecordingEndedAt case final at?) at.subtract(const Duration(minutes: 10)),
+          if (_v3?.firstRecordingSince case final at?) at,
           for (final row in ConversationsV3Provider.recentlyMidPipeline(provider.conversations, now)) row.createdAt,
           for (final row in provider.processingConversations) row.createdAt,
         ], now))

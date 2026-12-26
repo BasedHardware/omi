@@ -268,7 +268,6 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
         // row goes, and Home reads its list once in case the conversation is there under another id.
         // The server can still be at it: Home then looks for the one that End closed on its tick.
         _reconcileOnHome = true;
-        _lateEndAt = _finishCutAt;
         _clearManualFinish();
       } else {
         _finishExpired = true;
@@ -282,6 +281,8 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     _finishExpiry?.cancel();
     _finishDeadline?.cancel();
     _listeningResumed = false;
+    // Timed out or replaced by a newer End, with its conversation still to come.
+    if (_finishAccepted && !keepClosedLive && _finishCutAt != null) _lateEnds.add(_finishCutAt!);
     _finishRow = null;
     _finishRecordingId = null;
     _finishCutAt = null;
@@ -393,23 +394,27 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   DateTime? _endedAt;
   int _firstRecordingReadsLeft = 0;
 
-  /// The stored End whose conversation had not come when its Finishing up… row went.
-  DateTime? _lateEndAt;
+  /// The stored Ends whose conversation had not come when their Finishing up… row went.
+  final _lateEnds = <DateTime>[];
 
-  /// Whether that End's conversation is still missing from [rows]. One that lands late can come without
-  /// the End's instant: then it is the one that was going on at it.
-  bool awaitsLateEnd(Iterable<ServerConversation> rows) {
-    final end = _lateEndAt;
-    if (end == null) return false;
-    return !rows.any((row) =>
-        row.v3?.recording != true &&
-        row.v3?.tileState != ConversationTileState.live &&
-        (_closedAt(row, end) ||
-            ((row.startedAt ?? row.createdAt).isBefore(end) && row.finishedAt?.isAfter(end) == true)));
-  }
+  /// Whether one of those Ends still misses its conversation in [rows]. One that lands late can come
+  /// without the End's instant: then it is the one that was going on at it.
+  bool awaitsLateEnd(Iterable<ServerConversation> rows) => _lateEnds.any((end) => !rows.any((row) =>
+      row.v3?.recording != true &&
+      row.v3?.tileState != ConversationTileState.live &&
+      (_closedAt(row, end) ||
+          ((row.startedAt ?? row.createdAt).isBefore(end) && row.finishedAt?.isAfter(end) == true))));
 
   /// When this phone last ended a recording that Home still looks for.
   DateTime? get firstRecordingEndedAt => _owner == _uid() ? _endedAt : null;
+
+  /// Where the search reads from. The server lists by start and caps a conversation at two hours, so
+  /// one can have begun that long before the earliest End remembered here.
+  DateTime? get firstRecordingSince {
+    if (firstRecordingEndedAt == null) return null;
+    final earliest = _lateEnds.fold(_endedAt!, (a, b) => b.isBefore(a) ? b : a);
+    return earliest.subtract(const Duration(hours: 2, minutes: 15));
+  }
 
   /// This phone sent an End, on any screen.
   void noteEnd() {
@@ -419,11 +424,17 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   }
 
   /// Home has the row: there is nothing to look for.
-  void firstRecordingFound() => _endedAt = _lateEndAt = null;
+  void firstRecordingFound() {
+    _endedAt = null;
+    _lateEnds.clear();
+  }
+
+  /// The last live read got no answer. The search waits for the next one instead of using up its reads.
+  bool _unreachable = false;
 
   /// Takes one of the reads left for the first recording; false when there is none to look for.
   bool takeFirstRecordingRead() {
-    if (firstRecordingEndedAt == null) return false;
+    if (firstRecordingEndedAt == null || _unreachable) return false;
     if (_firstRecordingReadsLeft-- > 0) return true;
     firstRecordingFound();
     return false;
@@ -546,6 +557,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     final result = await _fetchLive();
     if (_disposed || owner != _uid()) return;
     final wasLive = _live;
+    _unreachable = false;
     switch (result) {
       case ApiSuccess(:final data):
         _live = data.conversation;
@@ -561,6 +573,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
         _live = null;
       case ApiFailure():
         // Offline or a server error: keep the last live conversation; the next read decides again.
+        _unreachable = true;
         return;
     }
     if (!_sameLive(wasLive, _live)) notifyListeners();
