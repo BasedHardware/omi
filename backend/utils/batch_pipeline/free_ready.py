@@ -111,17 +111,15 @@ def _no_room(tx, owner: dict, job: dict, rows: list[dict], owed: unpaid.Unpaid, 
 
 
 def _free(user: dict, now: float) -> bool:
-    """No paid plan or trial stored, cloud storage not turned off, no other recogniser chosen. Unreadable is no."""
+    """No paid plan or trial stored and no other recogniser chosen. Unreadable is no."""
     try:
-        if user.get('private_cloud_sync_enabled') is False:
-            return False
         if (user.get('transcription_preferences') or {}).get('uses_custom_stt'):
             return False
         stored = dict(user.get('subscription') or {'plan': FREE_PLAN})
         if stored.get('plan') == 'free':
             stored['plan'] = FREE_PLAN
         subscription = Subscription.model_validate(stored)
-        if stored.get('status') == 'trialing' or (subscription.trial_end or 0) > now:
+        if (subscription.trial_end or 0) > now:
             return False
         clock = datetime.fromtimestamp(now, timezone.utc)
         effective = effective_promo_subscription_payload(subscription.model_dump(), user.get(PROMO_FIELD), now=clock)

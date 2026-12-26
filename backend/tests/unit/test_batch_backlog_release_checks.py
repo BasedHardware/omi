@@ -332,7 +332,8 @@ def test_a_gate_that_went_stale_during_the_checks_releases_nothing(world):
     open_gate = gate.Gate.parse(policy)
 
     def pick(tx):
-        return gate.pick(tx, open_gate, {}, KEY, UID, lambda: clock['at'], world.facts, placement=lambda row: None)
+        clocked = tx, open_gate, {}, KEY, UID, lambda: clock['at'], world.facts
+        return gate.pick(*clocked, placement=lambda row: None, store=world.store)
 
     assert world.store.run(pick) == (None, 'stale')
 

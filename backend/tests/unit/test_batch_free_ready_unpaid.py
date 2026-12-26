@@ -476,6 +476,25 @@ def test_every_month_the_charge_can_go_to(now, capture, enqueued, intake, months
     assert unpaid._months({'capture_at': at(capture), 'enqueued_at': at(enqueued)}, intake, at(now)) == months
 
 
+def test_the_month_of_an_allowance_hold_goes_before_the_later_ones():
+    row = {'capture_at': at('2026-11-20T12:00'), 'enqueued_at': at('2026-12-10T12:00')}
+    parked = {**row, 'idle_backlog': {'period': '2026-10'}}
+    assert unpaid._months(parked, {'usage_period': '2026-12'}, at('2026-12-20T12:00')) == {'2026-10'}
+
+
+def test_a_piece_let_through_that_went_another_way_is_not_kept_twice(world):
+    world.begin('a', 'b', 'c')
+    world.store.rows['jobs', 'b'].update(state='committed', merge_pending=False)
+    assert [name for _, name in unpaid._read(world.store, OWNER, world.now).waiting] == ['c']
+
+
+def test_what_asks_when_its_turn_comes_does_not_use_up_the_limits(asks, monkeypatch):
+    for index in range(5):
+        asks.piece(f'w{index}', BEHIND + index * 3600, 1, upload=f'w{index}')
+    monkeypatch.setattr(unpaid, 'MAX_SIBLINGS', 4)
+    assert known(asks) == {}
+
+
 def test_a_failed_read_is_not_repeated_within_the_minute(asks, monkeypatch):
     read = Mock(side_effect=TimeoutError)
     monkeypatch.setattr(asks.store, 'unsettled_pieces', read)

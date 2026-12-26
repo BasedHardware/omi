@@ -91,7 +91,7 @@ def granted(owner: dict) -> tuple[str, ...]:
 
 
 def _queue(owner: dict, allowance: dict) -> tuple:
-    return owner.get('revision', 0), allowance.get('revision', 0), allowance.get('held_count', 0), granted(owner)
+    return owner.get('revision', 0), allowance.get('revision', 0), allowance.get('held_count', 0)
 
 
 def _read(store, owner_id: str, now: float) -> Unpaid:
@@ -224,8 +224,7 @@ def _months(job: dict, intake: dict, now: float) -> set[str]:
 
 def measured(row: dict) -> bool:
     length = row.get('duration_seconds')
-    known = isinstance(length, (int, float)) and math.isfinite(length) and length >= 0
-    return known and bool(row.get('projection_binding'))
+    return isinstance(length, (int, float)) and length >= 0 and bool(row.get('projection_binding'))
 
 
 def place(row: dict) -> tuple[float, str]:
