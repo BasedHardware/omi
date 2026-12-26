@@ -1150,7 +1150,7 @@
       "runs_on": "ubuntu-latest"
     },
     "desktop_promote_prod.yml/promote": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "promote",
       "expected_runs_class": "non-pr-or-unsampled",
       "expected_runs_per_day": 0,
@@ -1159,7 +1159,7 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. The past_beta dispatch input adds the standard one-minute planning allowance; manual runs only, frequency unchanged",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -5481,7 +5481,7 @@
     "desktop_promote_prod.yml": {
       "name": "Promote Desktop Beta to Stable",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory",
+      "rationale": "Initial workflow inventory. past_beta lets Stable take an earlier Beta that the production database proves; manual dispatch only",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -5489,6 +5489,12 @@
               "description": "Type promote-stable to advance the stable pointer",
               "required": "true",
               "type": "string"
+            },
+            "past_beta": {
+              "default": "false",
+              "description": "Accept release_tag as an earlier Beta: at least 24 hours old, and no Beta rolled back since",
+              "required": "false",
+              "type": "boolean"
             },
             "release_tag": {
               "description": "Current beta v*-macos release tag",

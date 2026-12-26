@@ -10,6 +10,11 @@ on:
         description: 'Current beta v*-macos release tag'
         required: true
         type: string
+      past_beta:
+        description: 'Accept release_tag as an earlier Beta: at least 24 hours old, and no Beta rolled back since'
+        required: false
+        default: false
+        type: boolean
       confirm:
         description: 'Type promote-stable to advance the stable pointer'
         required: true
@@ -121,6 +126,7 @@ jobs:
         env:
           PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           FIRESTORE_DATABASE_ID: ${{ vars.FIRESTORE_DATABASE_ID || 'omi-uc1' }}
+          PAST_BETA: ${{ inputs.past_beta }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
@@ -130,6 +136,10 @@ jobs:
           BASE="https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/${FIRESTORE_DATABASE_ID}/documents/desktop_update_channels"
           curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" "$BASE/macos-beta" > /tmp/macos-beta-pointer.json
           curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" "$BASE/macos-stable" > /tmp/macos-stable-pointer.json
+          if [[ "$PAST_BETA" == true ]]; then
+            ACCESS_TOKEN="$ACCESS_TOKEN" python3 .github/scripts/desktop_past_beta_proof.py \
+              --project "$PROJECT_ID" --database "$FIRESTORE_DATABASE_ID" --release-tag "$RELEASE_TAG"
+          fi
           python3 - <<'PY' >> "$GITHUB_ENV"
           import json
           import os
@@ -141,7 +151,7 @@ jobs:
               return values.get(key, {}).get("stringValue", "")
 
           beta, stable = fields("/tmp/macos-beta-pointer.json"), fields("/tmp/macos-stable-pointer.json")
-          if text(beta, "release_id") != os.environ["RELEASE_TAG"]:
+          if os.environ["PAST_BETA"] != "true" and text(beta, "release_id") != os.environ["RELEASE_TAG"]:
               raise SystemExit("Stable promotion requires the exact current Beta release ID")
           generation = stable.get("generation", {}).get("integerValue", "0")
           if not generation.isdigit():

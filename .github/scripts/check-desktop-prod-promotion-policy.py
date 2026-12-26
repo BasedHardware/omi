@@ -6,7 +6,8 @@ from pathlib import Path
 WORKFLOW = Path(".github/workflows/desktop_promote_prod.yml")
 
 # Stable CAS inputs are workflow-owned and the requested release must already
-# be the exact current Beta pointer target.
+# be the exact current Beta pointer target, unless the caller asks for an
+# earlier Beta and the database proves it qualifies.
 REQUIRED = (
     "on:\n  workflow_dispatch:",
     "confirm:",
@@ -23,6 +24,9 @@ REQUIRED = (
     "manifest_sha256",
     "Read current pointers and capture workflow-owned CAS inputs",
     "Stable promotion requires the exact current Beta release ID",
+    'if os.environ["PAST_BETA"] != "true" and text(beta, "release_id") != os.environ["RELEASE_TAG"]:',
+    'if [[ "$PAST_BETA" == true ]]; then\n            ACCESS_TOKEN="$ACCESS_TOKEN" python3 .github/scripts/desktop_past_beta_proof.py',
+    "PAST_BETA: ${{ inputs.past_beta }}",
     '"$BASE/macos-beta"',
     "EXPECTED_RELEASE_ID",
     "EXPECTED_GENERATION",
