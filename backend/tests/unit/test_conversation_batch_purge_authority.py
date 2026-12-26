@@ -377,6 +377,11 @@ def test_a_purge_finishes_the_conversations_the_request_did_not_look_at(
     deletion_batch_purge.reconcile_conversation_batch_purges()
     if post_window:
         tombstone_db.docs[job].update(post_window=True, owner_batch={})
+        monkeypatch.setattr(
+            purge_jobs,
+            'owner_rows',
+            lambda uid, *, firestore_client: [firestore_client.collection(purge_jobs.COLLECTION).document(armed).get()],
+        )
     if checked is None and not post_window:
         assert _run(armed, 1) == 'busy' and tombstone_db.docs[job]['last_outcome'] == 'busy' and not woken
     elif checked is False and post_window:
