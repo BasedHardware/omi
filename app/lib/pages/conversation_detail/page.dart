@@ -1582,12 +1582,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   void _syncTranscriptOnScreenReport() {
     final capture = context.read<CaptureProvider?>();
     final want = capture != null &&
+        ModalRoute.isCurrentOf(context) != false &&
         (ReliabilityExperiments.enabled('instant_live_text') ||
             (selectedTab == ConversationTab.transcript && capture.livePreview?.vendorFallbackActive == true)) &&
         _showsOpenConversationThisPhoneFeeds(widget.conversation, capture);
     if (want == _reportedTranscriptOnScreen) return;
     _reportedTranscriptOnScreen = want;
-    // The report notifies listeners; never do that while this widget is building.
     scheduleMicrotask(
         want ? ListenClientState.instance.capturePageOpened : ListenClientState.instance.capturePageClosed);
   }
@@ -1901,6 +1901,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     // post-frame); after init, an unresolved conversation pops the route.
     final detailProvider = context.watch<ConversationDetailProvider>();
     final conversation = detailProvider.conversationOrNull;
+    _syncTranscriptOnScreenReport();
     // Another conversation page has the provider: stay as this one left off.
     if (_panes != null && !_holdsProvider) {
       if (_ownPage case final page?) return page;
@@ -1925,7 +1926,6 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           (provider) => (provider?.live?.id, provider?.live?.v3?.captureDeviceId));
     }
     _syncLiveSummaryTimer();
-    _syncTranscriptOnScreenReport();
     if (!_providerInitialized) {
       final preview = selectedTab == ConversationTab.transcript ? _livePreviewTail(widget.conversation, capture) : null;
       return Scaffold(

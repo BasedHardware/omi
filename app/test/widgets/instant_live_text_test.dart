@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -345,6 +347,25 @@ void main() {
       expect(state.value.transcriptVisible, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(state.value.transcriptVisible, isFalse);
+    });
+
+    testWidgets('covering the fallback transcript closes its report until the route pops', (tester) async {
+      final state = ListenClientState.instance..resetForTest();
+      final capture = await open(tester, liveDevice: null, recordingId: 'uploaded-1');
+      capture.enableFallback();
+      await tester.pump();
+      expect(state.value.transcriptVisible, isTrue);
+
+      final navigator = Navigator.of(tester.element(find.byType(ConversationDetailPage)));
+      unawaited(navigator.push<void>(MaterialPageRoute(builder: (_) => const SizedBox.shrink())));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(state.value.transcriptVisible, isFalse);
+
+      navigator.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(state.value.transcriptVisible, isTrue);
     });
 
     testWidgets('fallback catch-up disappears once stored segments cover the vendor tail', (tester) async {
