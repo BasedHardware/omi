@@ -267,6 +267,7 @@ Then, each step only if the one before is clean:
    `left_out_*` counts.
    `copy_elsewhere` are recordings with a file that is gone from staging while the copies bucket still has it. A save
    would settle that file as `staged_missing`, which is final, so they wait until a save can read that bucket.
+   `before_pairing` are recordings that are hidden because they are from before pairing.
    `erasure` are recordings with a file that is due for erasure or erased. Usually storage was off once. A result
    that was delivered twice could also make an older `workerd` erase a file, so this alone does not prove what the
    owner wanted. `names_unmatched` are names in `--leave-out` that fit nobody with a recording: a few may be right,

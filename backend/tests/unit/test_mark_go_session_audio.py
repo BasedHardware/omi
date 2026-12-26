@@ -635,6 +635,23 @@ def test_only_live_conversations_are_listed_and_merges_are_followed():
     assert found[3]['conversations'] == ['c', 'x']
 
 
+def test_recordings_hidden_as_from_before_pairing_are_left_out():
+    conversation = lambda uid, cid='c': f'users/{uid}/conversations/{cid}'
+    live, reason = {'sync_batch_session_id': 's', 'status': 'completed'}, 'pre_account_untrusted_capture'
+    records = _records(
+        {
+            conversation('b'): {**live, 'pre_pairing_quarantined': True, 'home_hidden_reason': reason},
+            conversation('c'): {**live, 'pre_pairing_quarantined': True},
+            conversation('d'): {**live, 'home_hidden_reason': reason},
+            conversation('e'): {**live, 'pre_pairing_quarantined': False, 'home_hidden': True},
+            conversation('f'): {**live, 'deleted': True, 'sync_merged_into': 'x'},
+            conversation('f', 'x'): {'status': 'completed', 'pre_pairing_quarantined': True},
+        }
+    )
+    hidden = 'before_pairing'
+    assert records.left_out([_row(uid) for uid in 'abcdefg']) == [None, hidden, hidden, hidden, None, hidden, None]
+
+
 def test_a_file_written_after_the_delete_is_found_also_under_the_survivor():
     records = _records({'users/a/deleted_conversations/x': {}, 'users/b/deleted_conversations/c': {}})
     row = {**_row('a'), 'conversations': ['c', 'x']}

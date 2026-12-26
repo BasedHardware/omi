@@ -17,13 +17,14 @@ PRIVATE FILES: the list, the journal and the --leave-out file name people. They 
 mode 0600; delete them after the run. Output has counts only.
 
 The list leaves out: people in --leave-out, under legal hold, without an account, with a deletion asked for or started
-or with cloud storage off; conversations that are deleted, merging or unresolved; recordings with a file that is due for
-erasure or erased, whatever the person's setting is now; and recordings with a file that is gone from staging while
-another copy exists, because a save would settle that file as ``staged_missing`` for good. ``mark`` repeats the checks
-of people and conversations and reads --leave-out again for each step, and the save repeats its own checks for each
-recording. The save knows neither legal holds nor --leave-out. ``names_unmatched`` counts the names there that fit
-nobody with a recording. Replace that file in one move, never in place. A list or --leave-out file older than a day is
-refused: rebuild both and run again with the same journal.
+or with cloud storage off; conversations that are deleted, merging or unresolved, or hidden because they are from before
+pairing (``before_pairing``); recordings with a file that is due for erasure or erased, whatever the person's setting is
+now; and recordings with a file that is gone from staging while another copy exists, because a save would settle that
+file as ``staged_missing`` for good. ``mark`` repeats the checks of people and conversations and reads --leave-out again
+for each step, and the save repeats its own checks for each recording. The save knows neither legal holds nor
+--leave-out. ``names_unmatched`` counts the names there that fit nobody with a recording. Replace that file in one move,
+never in place. A list or --leave-out file older than a day is refused: rebuild both and run again with the same
+journal.
 
 ``mark`` needs ``--leave-out-recordings FILE SHA256`` or ``--no-recordings-left-out``. The file names single recordings,
 one {"uid", "session"} a line, and is read once, at the start. ``recordings_left_out`` were taken off the list,
@@ -140,6 +141,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.batch_account_authority_schema import account_recording_policy_denies
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 SQL_FILE = Path(__file__).resolve().parents[2] / 'backend-go/internal/adapters/sessionstore/audio_marks.sql'
 STEP = 200
@@ -452,6 +454,7 @@ class Records:
         """Why each recording is left out, or None. Adds the conversations it would be saved in to its row."""
         people = self.people({row['uid'] for row in rows})
         fields = ['deleted', 'sync_batch_session_id', 'sync_merged_into', 'status', 'merge_job_id']
+        fields += ['pre_pairing_quarantined', 'home_hidden_reason']
         rest = [row for row in rows if row['uid'] not in people]
         # The same walk as ``go_session_audio._target``, a hop at a time for all recordings.
         why: dict[int, str | None] = {}
@@ -471,7 +474,7 @@ class Records:
                 elif data.get('status') == 'merging' or data.get('merge_job_id'):
                     why[id(row)] = 'merging'
                 elif not data.get('deleted'):
-                    why[id(row)] = None
+                    why[id(row)] = 'before_pairing' if is_pre_pairing_quarantined(data) else None
                 elif not isinstance(target, str) or not target or '/' in target or target in row['conversations']:
                     why[id(row)] = 'conversation_deleted'
                 else:
