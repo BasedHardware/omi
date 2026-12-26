@@ -631,7 +631,7 @@ class ProjectionSession:
         repeat_only = assigned.get('_sync_lineage_repeat_only', False)
         historical = all(historical_tier.is_historical(row) and not row.get('idle_backlog') for row, _ in outputs)
         silent = (self.job.get('speech_redrive') or {}).get('silent') is True
-        if silent and assigned.get('id') and not superseded and not repeat_only:
+        if silent and assigned.get('id') and not superseded and (not repeat_only or assigned.get('_sync_written')):
             # Same assignment transaction: even a previously queued enrichment
             # must observe the silent revision. A later normal append gets a new
             # revision and resumes its ordinary derived effects.
