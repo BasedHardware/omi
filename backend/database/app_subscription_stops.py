@@ -48,6 +48,9 @@ def _open(now: datetime, due: datetime) -> dict[str, Any]:
         'attempts': 0,
         'last_error': None,
         'changes': {},
+        'checked': [],
+        'deferred': [],
+        'left_stopped': [],
     }
 
 

@@ -3,7 +3,6 @@
 import copy
 import json
 import os
-import time
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -45,9 +44,9 @@ def test_a_rejected_app_stops_charging_at_the_paid_period(world):
     assert stops.run_due(later()) == {'recheck': 1}
     assert [sub_id for sub_id, _ in world.stripe.writes] == ['sub_1', 'sub_old_price']
     for _, change in world.stripe.writes:
-        mark, _, set_at = change['metadata'].pop('ended_with_app').rpartition(':')
+        mark, _, request = change['metadata'].pop('ended_with_app').rpartition(':')
         assert change == {'cancel_at_period_end': True, 'metadata': {'going_on_with_app': ''}}
-        assert mark == f'{int(asked_at.timestamp())}:rejected' and abs(int(set_at) - time.time()) < 60
+        assert mark == f'{int(asked_at.timestamp())}:rejected' and len(request) == 32
     world.stripe.add('sub_open_checkout')  # opened before the first pass, paid for after it
     assert stops.run_due(later(hours=24)) == {}
     assert stops.run_due(later(hours=25)) == {'stopped': 1}
@@ -179,7 +178,7 @@ def test_a_month_paid_in_the_very_moment_of_the_end_calls_a_person(world, caplog
 @pytest.mark.parametrize('end', [PERIOD_END - 1000, PERIOD_END + 10**7])
 @pytest.mark.parametrize('status', ['active', 'past_due'])
 def test_an_end_date_that_is_already_set_is_never_moved(world, end, status):
-    world.stripe.add('sub_1', cancel_at=end, status=status, invoice='open')
+    world.stripe.add('sub_1', cancel_at=end, status=status, invoice='paid')
     reject(world)
     stops.run_due(later())
     stops.run_due(later(days=2))
