@@ -156,193 +156,193 @@
       "source": "visual-audit"
     },
     {
-      "file": "023-web-item-list-before.png",
-      "platform": "web",
-      "description": "Before: Item list when its items cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "024-web-item-list-after.png",
-      "platform": "web",
-      "description": "After: Item list when its items cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "025-web-fair-use-case-before.png",
+      "file": "023-web-fair-use-case-before.png",
       "platform": "web",
       "description": "Before: Fair-use case when it cannot be read.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "026-web-fair-use-case-after.png",
+      "file": "024-web-fair-use-case-after.png",
       "platform": "web",
       "description": "After: Fair-use case when it cannot be read.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "027-web-public-app-store-before.png",
+      "file": "025-web-public-app-store-before.png",
       "platform": "web",
       "description": "Before: Public app store when apps cannot be read.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "028-web-public-app-store-after.png",
+      "file": "026-web-public-app-store-after.png",
       "platform": "web",
       "description": "After: Public app store when apps cannot be read.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "029-web-public-app-page-before.png",
-      "platform": "web",
-      "description": "Before: Public app page when apps cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "030-web-public-app-page-after.png",
-      "platform": "web",
-      "description": "After: Public app page when apps cannot be read.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "031-web-shared-recap-before.png",
+      "file": "027-web-shared-recap-before.png",
       "platform": "web",
       "description": "Before: Shared recap when it cannot be read.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "032-web-shared-recap-after.png",
+      "file": "028-web-shared-recap-after.png",
       "platform": "web",
       "description": "After: Shared recap when it cannot be read.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "033-web-shared-note-light-before.png",
+      "file": "029-web-shared-note-light-before.png",
       "platform": "web",
       "description": "Before: Shared note holding a transcript id, light.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "034-web-shared-note-light-after.png",
+      "file": "030-web-shared-note-light-after.png",
       "platform": "web",
       "description": "After: Shared note holding a transcript id, light.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "035-web-shared-note-dark-before.png",
-      "platform": "web",
-      "description": "Before: Shared note holding a transcript id, dark.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "036-web-shared-note-dark-after.png",
-      "platform": "web",
-      "description": "After: Shared note holding a transcript id, dark.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "037-web-shared-transcript-light-before.png",
+      "file": "031-web-shared-transcript-light-before.png",
       "platform": "web",
       "description": "Before: Shared transcript with unplaced speech, light.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "038-web-shared-transcript-light-after.png",
+      "file": "032-web-shared-transcript-light-after.png",
       "platform": "web",
       "description": "After: Shared transcript with unplaced speech, light.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "039-web-shared-transcript-dark-before.png",
-      "platform": "web",
-      "description": "Before: Shared transcript with unplaced speech, dark.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "040-web-shared-transcript-dark-after.png",
-      "platform": "web",
-      "description": "After: Shared transcript with unplaced speech, dark.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "041-web-summary-email-before.png",
-      "platform": "web",
-      "description": "Before: Summary email holding a transcript id.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "042-web-summary-email-after.png",
-      "platform": "web",
-      "description": "After: Summary email holding a transcript id.",
-      "captured_by": "agent",
-      "source": "visual-audit"
-    },
-    {
-      "file": "043-web-home-new-goal-before-after.png",
+      "file": "033-web-home-new-goal-before-after.png",
       "platform": "web",
       "description": "Before (left) and after (right). Home: a goal set after the list could not be read.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "044-web-privacy-saving-before-after.png",
+      "file": "034-web-privacy-saving-before-after.png",
       "platform": "web",
       "description": "Before (left) and after (right). Privacy: a switch while its choice is being saved.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "045-web-recap-conversations-before-after.png",
+      "file": "035-web-recap-conversations-before-after.png",
       "platform": "web",
       "description": "Before (left) and after (right). Conversations behind a recap while the failed one is read again.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "046-web-deleted-conversation-before-after.png",
+      "file": "036-web-deleted-conversation-before-after.png",
       "platform": "web",
       "description": "Before (left) and after (right). Conversations: after deleting Coffee with Alex and a cut-short refresh.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "047-web-deleted-in-search-before-after.png",
+      "file": "037-web-deleted-in-search-before-after.png",
       "platform": "web",
       "description": "Before (left) and after (right). Search results after deleting Coffee with Alex.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "048-web-case-retry-before-after.png",
+      "file": "038-web-case-retry-before-after.png",
       "platform": "web",
       "description": "Before (left) and after (right). Fair-use case while it is read again.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "049-web-edited-email-before-after.png",
+      "file": "039-web-windows-light-before.png",
       "platform": "web",
-      "description": "Before (left) and after (right). Summary email of an edited overview with transcript ids.",
+      "description": "Before, Windows width, light: Google only",
       "captured_by": "agent",
-      "source": "visual-audit"
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "040-web-windows-light-after.png",
+      "platform": "web",
+      "description": "After, Windows width, light: Google and Apple",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "041-web-android-light-before.png",
+      "platform": "web",
+      "description": "Before, Android width, light",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "042-web-android-light-after.png",
+      "platform": "web",
+      "description": "After, Android width, light",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "043-web-refused-account-before.png",
+      "platform": "web",
+      "description": "Before: a refused account leaves no Google or Apple button",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "044-web-refused-account-after.png",
+      "platform": "web",
+      "description": "After: a refused account can be changed",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "045-web-closed-window-after.png",
+      "platform": "web",
+      "description": "After: the sign-in window was closed (before: no message)",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "046-web-library-blocked-after.png",
+      "platform": "web",
+      "description": "After: the sign-in library is blocked (before: no message)",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "047-web-in-app-browser-after.png",
+      "platform": "web",
+      "description": "After: opened inside another Android app, with the note under the buttons",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "048-web-memories-before.png",
+      "platform": "web",
+      "description": "Memories page before, with invented memories. The web app is dark only.",
+      "captured_by": "agent",
+      "source": "manual"
+    },
+    {
+      "file": "049-web-memories-after.png",
+      "platform": "web",
+      "description": "Memories page after: health, money and family memories carry a lock and the words Only you can see this. Invented memories.",
+      "captured_by": "agent",
+      "source": "manual"
     }
   ]
 }
