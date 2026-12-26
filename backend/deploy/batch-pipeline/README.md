@@ -21,6 +21,15 @@ conversation that sync intake reuses instead of probing again. Preview it with
 `scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/language-decision-retention.json`.
 Readers ignore an expired row, so the policy only reclaims storage.
 
+`provider-attempt-retention.json` separately declares the 30-day TTL on
+content-free provider attempt-evidence rows used by the eligibility-to-start
+sample. Preview it with
+`scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/provider-attempt-retention.json`.
+Release must apply and confirm the target stage's index and TTL before
+deploying the evidence writer; see
+[`provider-stt-eligibility-wait.md`](../../docs/runbooks/provider-stt-eligibility-wait.md)
+for rollout and rollback.
+
 `pushd-app-integration-retention.json` declares 24-hour expiry for the durable
 pushd request-owner epochs. Preview it with
 `scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/pushd-app-integration-retention.json`.
