@@ -3246,6 +3246,18 @@ _add(DriverEntry('database.memories.unlock_all_memories', base={'uid': UID}, dom
 
 _add(
     DriverEntry(
+        'database.merged_memory_retraction.recap_updates',
+        base={'owner': ref_document(f'users/{UID}'), 'transaction': ref_transaction(), 'withdrawn': {'mem-1'}},
+    )
+)
+_add(
+    DriverEntry(
+        'database.merged_memory_retraction.reversed_merges',
+        base={'owner': ref_document(f'users/{UID}'), 'transaction': ref_transaction(), 'uid': UID},
+    )
+)
+_add(
+    DriverEntry(
         'database.merged_memory_retraction.verified_journal_keys',
         base={
             'transaction': ref_transaction(),

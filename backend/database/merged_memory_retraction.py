@@ -14,26 +14,151 @@ def review_fact(item: MemoryItem) -> bool:
     )
 
 
-def review_lineage(items: Iterable[MemoryItem], lookup: Callable[[str], MemoryItem | None]) -> list[MemoryItem]:
-    """An agent rewrite can cite only its predecessor. Require both directions of the link."""
+def reversed_merges(owner: Any, transaction: Any, uid: str) -> list[dict[str, Any]]:
+    """Undo replaces active_memory_ids, so the creation ID is no longer indexed."""
+    from google.cloud.firestore_v1 import FieldFilter
+    from database import review_store
+
+    query = owner.collection("review_changes").where(filter=FieldFilter("memory_merge", "==", True))
+    return [
+        review_store.require_doc(uid, doc.to_dict())
+        for doc in query.stream(transaction=transaction)
+        if doc.to_dict().get("revision")
+    ]
+
+
+def _second_copy(uid: str, source: str, evidence_id: str, reversals: list[dict[str, Any]]) -> tuple[str, str] | None:
+    """Review Undo appends two rows. Only the first has a forward link from the merge."""
+    from utils.memory.knowledge_ledger import (
+        LedgerProvenance,
+        LedgerWrite,
+        evidence_id_for_ledger_provenance,
+        row_id_for_ledger_write,
+    )
+
+    for record in reversals:
+        for revision in range(1, record["revision"] + 1, 2):
+            action = f"review:{record['change']['change_id']}:{revision}:undo"
+            first = LedgerProvenance(source_id=source, source_type="explicit_user_revert", action_id=action + ":first")
+            if evidence_id_for_ledger_provenance(uid, first) != evidence_id:
+                continue
+            original = record["before"][1]
+            second = LedgerProvenance(
+                source_id=original["memory_id"], source_type="explicit_user_statement", action_id=action + ":second"
+            )
+            write = LedgerWrite(
+                provenance=second,
+                kind=MemoryKind.fact,
+                content=original["content"],
+                slot=original.get("slot"),
+                subject_scope=original["subject_scope"],
+                subject_entity_id=original.get("subject_entity_id"),
+                write_reason=LedgerWriteReason.direct_user_statement,
+                user_asserted=True,
+            )
+            return row_id_for_ledger_write(uid, write), evidence_id_for_ledger_provenance(uid, second)
+    return None
+
+
+def review_lineage(
+    items: Iterable[MemoryItem],
+    lookup: Callable[[str], MemoryItem | None],
+    reversals: Callable[[], list[dict[str, Any]]],
+) -> list[MemoryItem]:
+    """Follow only forward links corroborated by the next row's provenance."""
     from database.person_memories import person_wrote
+    from database.memory_apply_store import ConversationSourceReplacementConflict
 
     rows = list(items)
     seen = {row.memory_id for row in rows}
-    # Each appended descendant is itself visited once, including chains of edits.
+    history = None
     for row in rows:
         target = row.canonical_memory_id or row.superseded_by
         if not target or target in seen:
             continue
         successor = lookup(target)
-        if not successor or successor.status == MemoryItemStatus.tombstoned or not review_fact(successor):
+        if not successor or successor.status == MemoryItemStatus.tombstoned:
             continue
-        if person_wrote(successor, merged_ids={successor.superseded_by} if successor.superseded_by else None):
+        if review_fact(successor):
+            if person_wrote(successor, merged_ids={successor.superseded_by} if successor.superseded_by else None):
+                continue
+            # Both merge writers inherit the evidence from both parents. Only
+            # one parent may be named by the new conclusion itself.
+            inherited = {e.evidence_id for e in row.evidence}
+            if not any(
+                e.evidence_id in inherited or (e.source_type == "agent_conclusion" and e.source_id == row.memory_id)
+                for e in successor.evidence
+            ):
+                continue
+        elif len(successor.evidence) == 1 and successor.evidence[0].source_type == "explicit_user_revert":
+            evidence = successor.evidence[0]
+            if evidence.source_id not in seen:
+                continue
+            if history is None:
+                history = reversals()
+            pair = _second_copy(row.uid, row.memory_id, evidence.evidence_id, history)
+            if pair and pair[0] not in seen:
+                sibling = lookup(pair[0])
+                if sibling and sibling.status != MemoryItemStatus.tombstoned:
+                    if len(sibling.evidence) != 1 or sibling.evidence[0].evidence_id != pair[1]:
+                        raise ConversationSourceReplacementConflict("Review copy changed")
+                    seen.add(sibling.memory_id)
+                    rows.append(sibling)
+        else:
             continue
-        if any(e.source_type == "agent_conclusion" and e.source_id == row.memory_id for e in successor.evidence):
-            seen.add(target)
-            rows.append(successor)
+        seen.add(target)
+        rows.append(successor)
     return rows
+
+
+def _live_original(transaction: Any, owner: Any, uid: str, row: dict[str, Any]) -> bool:
+    """An explicit correction after Undo replaces the original permanently."""
+    from database.memory_apply_store import privacy_deletion_receipt_id
+
+    seen: set[str] = set()
+    while row.get("status") == "superseded":
+        target = row.get("superseded_by")
+        if not target or target in seen:
+            return False
+        seen.add(target)
+        successor: dict[str, Any] = (
+            owner.collection("memory_items").document(target).get(transaction=transaction).to_dict() or {}
+        )
+        receipt = owner.collection("memory_deletion_receipts").document(privacy_deletion_receipt_id(uid, target))
+        if not (
+            successor.get("memory_id") == target
+            and successor.get("uid") == uid
+            and successor.get("source_state") == "active"
+            and successor.get("user_asserted")
+            and any(
+                e.get("source_type") == "explicit_user_correction" and e.get("source_id") == row["memory_id"]
+                for e in successor.get("evidence", [])
+            )
+            and not receipt.get(transaction=transaction).exists
+        ):
+            return False
+        row = successor
+    return row.get("status") == "active"
+
+
+def corrected_undo_originals(
+    transaction: Any, owner: Any, uid: str, records: list[dict[str, Any]], withdrawn: dict[str, MemoryItem]
+) -> set[str]:
+    """Do not reopen an independent original when the person corrected its Undo copy."""
+    from database.memory_apply_store import ConversationSourceReplacementConflict
+
+    corrected: set[str] = set()
+    for record in records:
+        if not record["change"].get("undone"):
+            continue
+        for original, copy_id in zip(record["before"], record.get("active_memory_ids", [])):
+            copy = withdrawn.get(copy_id)
+            if not copy or not copy.superseded_by or copy.superseded_by in withdrawn:
+                continue
+            if not _live_original(transaction, owner, uid, copy.model_dump(mode="python")):
+                raise ConversationSourceReplacementConflict("Review correction unavailable")
+            corrected.add(original["memory_id"])
+    return corrected
 
 
 def _verify_originals(
@@ -51,7 +176,7 @@ def _verify_originals(
             row
             and row.get("uid") == uid
             and row.get("memory_id") == original
-            and row.get("status") == "active"
+            and _live_original(transaction, owner, uid, row)
             and row.get("source_state") == "active"
             and row.get("content") == originals[original]["content"]
             and row.get("content_hash") == originals[original]["content_hash"]
@@ -91,6 +216,9 @@ def verified_journal_keys(
         # Without a creation journal, both branches must point to this merge
         # and account for all the original evidence.
         if item.memory_id in mixed_source_ids and not verified:
+            successor = withdrawn.get(item.superseded_by or "")
+            if own_citations and successor and any(e.source_type == "explicit_user_revert" for e in successor.evidence):
+                raise ConversationSourceReplacementConflict("Review reversal cannot be verified")
             if len(originals) != 2 or any(
                 e.source_type != "agent_conclusion" and e.evidence_id not in inherited for e in item.evidence
             ):
@@ -116,15 +244,22 @@ def withdrawal_journals(
         ("active_memory_ids", "array_contains", memory_id),
         ("after_memory_id", "==", memory_id),
         ("phase", "==", "applying"),
+        ("memory_merge", "==", True),
     ):
-        if field == "phase" and (not agent_evidence_ids or keys):
+        if field == "memory_merge" and (not agent_evidence_ids or backups):
             continue
         for doc in changes.where(filter=FieldFilter(field, op, value)).stream(transaction=transaction):
             raw = doc.to_dict()
-            if not raw.get("memory_edit"):
+            if not raw.get("memory_edit") or (field == "memory_merge" and not raw.get("revision")):
                 continue
             data = review_store.require_doc(uid, raw)
-            if field == "phase":
+            if field == "phase" and memory_id in (
+                data["memory_edit"]["memory_id"],
+                data["memory_edit"].get("duplicate_memory_id"),
+            ):
+                keys.add(doc.id)
+                continue
+            if field in {"phase", "memory_merge"}:
                 from utils.memory.knowledge_ledger import LedgerProvenance, evidence_id_for_ledger_provenance
 
                 provenance = LedgerProvenance(
@@ -171,3 +306,15 @@ def withdrawal_journals(
     for originals in backups:
         _verify_originals(transaction, owner, uid, originals, accounted_for)
     return keys, bool(backups)
+
+
+def recap_updates(transaction: Any, owner: Any, withdrawn: set[str]) -> list[tuple[Any, list[dict[str, Any]]]]:
+    """A recap can cite another day. Its saved learning text outlives temporary receipts."""
+    updates: list[tuple[Any, list[dict[str, Any]]]] = []
+    cards = owner.collection("daily_summaries").select(["memories_learned"])
+    for card in cards.stream(transaction=transaction):
+        refs = card.to_dict().get("memories_learned") or []
+        kept = [ref for ref in refs if ref.get("memory_id") not in withdrawn]
+        if len(kept) != len(refs):
+            updates.append((card.reference, kept))
+    return updates

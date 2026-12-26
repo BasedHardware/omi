@@ -37,7 +37,14 @@ from database.legal_holds import (
     destructive_operation_gate,
 )
 from database.memory_collections import MemoryCollections
-from database.merged_memory_retraction import review_fact, review_lineage, verified_journal_keys
+from database.merged_memory_retraction import (
+    corrected_undo_originals,
+    recap_updates,
+    review_fact,
+    review_lineage,
+    reversed_merges,
+    verified_journal_keys,
+)
 from database.read_boundary import parse_snapshot_strict
 from models.memory_evidence import (
     EVIDENCE_IDENTITY_FIELDS,
@@ -1726,7 +1733,8 @@ def _replace_conversation_source_firestore_transaction(
             raise ConversationSourceReplacementConflict(f"source memory changed: {memory_id}")
         authoritative_by_id[memory_id] = item
         item_evidence: List[MemoryEvidence] = []
-        combined = deleting and review_fact(item)
+        copied = deleting and not _item_has_conversation_source(item, conversation_id) and not review_fact(item)
+        combined = deleting and (review_fact(item) or copied)
         for embedded in item.evidence:
             evidence_ref = db_client.document(f"{collections.memory_evidence}/{embedded.evidence_id}")
             evidence_snapshot = evidence_ref.get(transaction=transaction)
@@ -1742,7 +1750,7 @@ def _replace_conversation_source_firestore_transaction(
                 or evidence.source_state != SourceState.active
             ):
                 raise ConversationSourceReplacementConflict(f"source evidence changed: {embedded.evidence_id}")
-            if evidence.source_id != conversation_id and evidence.conversation_id != conversation_id:
+            if not copied and evidence.source_id != conversation_id and evidence.conversation_id != conversation_id:
                 if not combined:
                     raise ConversationSourceReplacementConflict(f"source evidence changed: {embedded.evidence_id}")
                 mixed_source_ids.add(memory_id)
@@ -1755,9 +1763,16 @@ def _replace_conversation_source_firestore_transaction(
             old_evidence_ids.add(evidence.evidence_id)
         evidence_by_old_item[memory_id] = item_evidence
 
+    corrected_originals: set[str] = set()
     if deleting:
+        owner = db_client.document(collections.user_root)
         direct = [item for item in authoritative_by_id.values() if _item_has_conversation_source(item, conversation_id)]
-        if len(review_lineage(direct, authoritative_by_id.get)) != len(authoritative_by_id):
+        reversals = []
+        if any(e.source_type == "explicit_user_revert" for item in authoritative_by_id.values() for e in item.evidence):
+            reversals = reversed_merges(owner, transaction, uid)
+            corrected_originals = corrected_undo_originals(transaction, owner, uid, reversals, authoritative_by_id)
+        verified = review_lineage(direct, authoritative_by_id.get, lambda: reversals)
+        if len(verified) != len(authoritative_by_id):
             raise ConversationSourceReplacementConflict("agent rewrite lineage changed")
     lineage_targets = replacement_lineage_targets(authoritative_by_id.values(), deleting=deleting)
     expected_reactivation_by_id = {item.memory_id: item for item in expected_reactivation_items}
@@ -1985,7 +2000,7 @@ def _replace_conversation_source_firestore_transaction(
     new_memory_id_set = set(new_memory_ids)
     for item, item_snapshot, restore_ledger_fact in authoritative_reactivation_by_id.values():
         canonical_target = (item.canonical_memory_id or item.superseded_by or "").strip()
-        if canonical_target in new_memory_id_set:
+        if canonical_target in new_memory_id_set or item.memory_id in corrected_originals:
             continue
         reactivated, assertion = _reactivate_replacement_lineage_item(
             item=item,
@@ -2042,6 +2057,7 @@ def _replace_conversation_source_firestore_transaction(
         results=[replacement_apply_result, *results],
     )
     mutation_count += 1  # committed replacement receipt
+    recaps = []
     journals: set[str] = set()
     context_update: dict[str, Any] = {}
     if deleting and tombstoned_items:
@@ -2058,6 +2074,8 @@ def _replace_conversation_source_firestore_transaction(
             from database.users import retracted_memory_context_update
 
             context_update = retracted_memory_context_update(transaction, owner, set(tombstoned_items))
+            recaps = recap_updates(transaction, owner, set(tombstoned_items))
+        mutation_count += len(recaps)
         mutation_count += len(journals) + int(bool(context_update))
     if not writes:
         mutation_count += len(tombstoned_items)  # opaque anti-resurrection receipts
@@ -2068,6 +2086,8 @@ def _replace_conversation_source_firestore_transaction(
 
     # No writes occur before the complete source/control/operation validation
     # and mutation preflight above.
+    for card, refs in recaps:
+        transaction.update(card, {"memories_learned": refs})
     for journal in journals:
         transaction.delete(db_client.document(f"{collections.user_root}/review_changes/{journal}"))
     if context_update:

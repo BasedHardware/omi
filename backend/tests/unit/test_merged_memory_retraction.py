@@ -5,102 +5,19 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from google.cloud.firestore_v1.transaction import transactional
+from google.cloud.firestore_v1.transaction import transactional  # pyright: ignore[reportUnusedImport]
 
-from database import memory_apply_store, memory_ledger, memory_source_index, review_memory_hygiene
+from database import memory_apply_store, memory_source_index, review_memory_hygiene
 from database.legal_holds import LegalHoldActive, destructive_operation_gate
 from models.memory_apply import memory_content_hash
-from models.memory_evidence import MemoryEvidence
-from models.memory_promotion import PromotionGraphPlan
 from models.review import ReviewChange
-from tests.unit.fixtures.canonical_memory_fakes import _DocRef, _FakeDb
+from tests.unit.fixtures.merged_memory_review import EVIDENCE, ITEM, TEXT, USER, duplicate_writer, merged, review_client
 from tests.unit.test_conversation_delete_wire_contract import _delete_client, conversations
 from tests.unit.test_dream_memory_hygiene import NOW, UID, edit, memory
 from tests.unit.test_dream_memory_hygiene import hygiene, runtime, store  # pyright: ignore[reportUnusedImport]
 from utils.memory import atom_keyword_index, canonical_memory_adapter as adapter
 from utils.memory.memory_service import HistoricalMemoryAdapter, MemoryService
 from utils.memory.retraction_scope import retraction_can_be_skipped
-
-USER = f"users/{UID}/"
-ITEM = USER + "memory_items/"
-EVIDENCE = USER + "memory_evidence/"
-TEXT = {"one": "Home is North Hill.", "two": "Home is near the lake.", "three": "Home is in Toytown."}
-
-
-@pytest.fixture
-def merged(hygiene, monkeypatch):
-    db, _ = hygiene
-    # This fake supports source queries and rollback. Also enforce read-before-write.
-    get = _DocRef.get
-
-    def checked_get(ref, transaction=None, **kwargs):
-        if transaction is not None:
-            assert not transaction.sets and not transaction.deletes
-        return get(ref, transaction=transaction, **kwargs)
-
-    monkeypatch.setattr(_DocRef, "get", checked_get)
-    for unused in ("old", "new"):
-        del db.rows["users", UID, "memory_items", unused]
-
-    def setup(*, three=False, authored=False, citations=True, graph=False, manual=False, duplicate=False):
-        for cid, content in TEXT.items():
-            if cid == "three" and not three:
-                continue
-            ev = MemoryEvidence(
-                evidence_id="ev_" + cid,
-                source_type="conversation",
-                source_id=cid,
-                source_version="v1",
-                conversation_id=None if duplicate else cid,
-                artifact_preservation="preserved",
-            )
-            row = memory("fact_" + cid, content)
-            if manual and cid == "one":
-                row.update(slot="home_city", write_reason="direct_user_statement")
-                db.rows["users", UID, "memory_items", row["memory_id"]] = row
-                continue
-            row.update(
-                slot="home_city",
-                user_asserted=authored and cid == "one",
-                evidence=[ev.model_dump(mode="json")],
-                source_ids=[cid],
-                content_hash=memory_content_hash(content=content, evidence_ids=[ev.evidence_id]),
-            )
-            if manual and authored and cid == "two":
-                row.update(user_asserted=True, promotion={"person_edited": True}, write_reason="direct_user_statement")
-            if graph and cid == "two":
-                plan = PromotionGraphPlan(subject_entity_id="user", predicate="lives_near", arguments={"place": "lake"})
-                row.update(promotion={"graph_plan": plan.model_dump(mode="json")}, graph_ready=True)
-            db.rows["users", UID, "memory_items", row["memory_id"]] = row
-            db.rows["users", UID, "memory_evidence", ev.evidence_id] = ev.model_dump(mode="json")
-
-        def merge(left, right, text):
-            if duplicate:
-                from database import review_changes, review_memory_changes
-
-                change = ReviewChange(change_id="duplicate", kind="merge_memories", title=text, created_at=NOW)
-                operation = review_memory_changes.MemoryEdit(memory_id=left, duplicate_memory_id=right, content=text)
-                review_changes.record_agent_change(UID, change, [], edit_key="duplicate", memory_edit=operation)
-                return db.rows["users", UID, "memory_items", left]["superseded_by"]
-            operation = edit(
-                "merge_memories",
-                target="memory_items/" + left,
-                other="memory_items/" + right,
-                after=text,
-                evidence=["conversations/one"] if citations else ["memory_items/" + right],
-            )
-            change = ReviewChange(change_id="change_" + right, kind="merge_memories", title=text, created_at=NOW)
-            review_memory_hygiene.record_change(UID, change, operation, "dream:" + right)
-            return db.rows["users", UID, "memory_items", left]["superseded_by"]
-
-        first = merge("fact_one", "fact_two", "Home is North Hill near the lake.")
-        tail = merge(first, "fact_three", "Home is North Hill near the lake in Toytown.") if three else first
-        client = _FakeDb({"/".join(k): v for k, v in db.rows.items() if k[:2] == ("users", UID)})
-        monkeypatch.setattr(memory_apply_store, "_firestore_transactional", transactional)
-        monkeypatch.setattr(memory_ledger, "transactional", transactional)
-        return client, first, tail
-
-    return setup
 
 
 @pytest.fixture
@@ -289,3 +206,137 @@ def test_capture_metadata_is_not_a_source_change(merged, cascade):
     survivor["extractor_version"] = "later"
     assert cascade(client, "one").status_code == 204
     assert client.docs[EVIDENCE + "ev_two"] == survivor
+
+
+def _agent_edit(client, parent, key, duplicate=None):
+    from database import review_changes
+    from database.review_memory_changes import MemoryEdit
+
+    text = "Updated home near North Hill " + key
+    change = ReviewChange(
+        change_id=key,
+        kind="merge_memories" if duplicate else "other",
+        title=text,
+        before=client.docs[ITEM + parent]["content"],
+        after=text,
+        created_at=NOW,
+    )
+    review_changes.record_agent_change(
+        UID,
+        change,
+        [],
+        edit_key=key,
+        memory_edit=MemoryEdit(memory_id=parent, duplicate_memory_id=duplicate, content=text),
+    )
+    return client.docs[ITEM + parent]["superseded_by"]
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+@pytest.mark.parametrize("redo", [False, True])
+@pytest.mark.parametrize("deleted,other", [("one", "two"), ("two", "one")])
+def test_review_reversal_copies(review_client, cascade, monkeypatch, duplicate, redo, deleted, other):
+    from database import review_changes
+    from services.users.data_export_sources import ExportSources
+
+    client, tail = review_client(duplicate)
+    key = "duplicate" if duplicate else "rewrite"
+    if not duplicate:
+        _agent_edit(client, tail, key)
+    review_changes.set_undone(UID, key, True, now=NOW)
+    if redo:
+        review_changes.set_undone(UID, key, False, now=NOW)
+    copies = {k[len(ITEM) :] for k in client.docs if k.startswith(ITEM)} - {"fact_one", "fact_two"}
+    assert len(copies) >= 3
+    for _ in range(2):
+        assert cascade(client, deleted).status_code == 204
+    assert [k for k in client.docs if k.startswith(ITEM)] == [ITEM + "fact_" + other]
+    assert not any("/review_changes/" in k for k in client.docs)
+    for delete in (adapter.delete_canonical_memory_vector, atom_keyword_index.delete_atom_keyword_doc):
+        assert copies <= {call.args[1] for call in delete.call_args_list}
+    service = MemoryService(db_client=client)
+    monkeypatch.setattr(service.history, "iter_all_live", lambda *a, **kw: iter([]))
+    sources = ExportSources()
+    sources.settle([deleted], [], [other])
+    rows = sources.memories(m.model_dump(mode="python") for m in service.iter_portability_export_memories(UID))
+    assert [row["content"] for row in rows] == [TEXT[other]]
+    assert cascade(client, other).status_code == 204
+    assert not any(k.startswith(ITEM) for k in client.docs)
+
+
+@pytest.mark.parametrize("writer", ["rewrite", "dream", "duplicate"])
+def test_merge_after_rewrite(review_client, cascade, writer):
+    client, tail = review_client()
+    rewrite = _agent_edit(client, tail, "rewrite")
+    survivors = {"fact_two": TEXT["two"]}
+    if writer == "rewrite":
+        final = _agent_edit(client, rewrite, "rewrite_again")
+    else:
+        evidence = deepcopy(client.docs[EVIDENCE + "ev_two"])
+        evidence.update(
+            evidence_id="ev_three", source_id="three", conversation_id="three" if writer == "dream" else None
+        )
+        client.docs[EVIDENCE + "ev_three"] = evidence
+        third = memory("fact_three", TEXT["three"])
+        third.update(
+            slot="home_city",
+            user_asserted=False,
+            evidence=[evidence],
+            source_ids=["three"],
+            content_hash=memory_content_hash(content=TEXT["three"], evidence_ids=["ev_three"]),
+        )
+        client.docs[ITEM + "fact_three"] = third
+        survivors["fact_three"] = TEXT["three"]
+        if writer == "duplicate":
+            final = _agent_edit(client, "fact_three", "again", duplicate=rewrite)
+        else:
+            op = edit(
+                "merge_memories",
+                target="memory_items/" + rewrite,
+                other="memory_items/fact_three",
+                after="Home near North Hill in Toytown",
+                evidence=["memory_items/fact_three"],
+            )
+            change = ReviewChange(change_id="again", kind="merge_memories", title=op.after, created_at=NOW)
+            review_memory_hygiene.record_change(UID, change, op, "again")
+            final = client.docs[ITEM + rewrite]["superseded_by"]
+    assert cascade(client, "one").status_code == 204
+    assert not any("/review_changes/" in key for key in client.docs)
+    assert {
+        row["memory_id"]: row["content"]
+        for key, row in client.docs.items()
+        if key.startswith(ITEM) and row["status"] == "active"
+    } == survivors
+    for delete in (adapter.delete_canonical_memory_vector, atom_keyword_index.delete_atom_keyword_doc):
+        assert {tail, rewrite, final} <= {call.args[1] for call in delete.call_args_list}
+
+
+def test_interrupted_rewrite_prepare(review_client, cascade, monkeypatch):
+    from utils.memory import knowledge_ledger
+
+    client, tail = review_client()
+    with monkeypatch.context() as writer:
+        writer.setattr(knowledge_ledger, "amend_fact", MagicMock(side_effect=RuntimeError("interrupted")))
+        with pytest.raises(RuntimeError, match="interrupted"):
+            _agent_edit(client, tail, "pending")
+    assert any(row.get("phase") == "applying" for row in client.docs.values())
+    assert cascade(client, "one").status_code == 204
+    assert not any("/review_changes/" in key for key in client.docs)
+
+
+@pytest.mark.parametrize("deleted,other", [("one", "two"), ("two", "one")])
+def test_person_edit_after_duplicate_undo(review_client, cascade, deleted, other):
+    from database import review_changes
+
+    client, _ = review_client(duplicate=True)
+    review_changes.set_undone(UID, "duplicate", True, now=NOW)
+    copy = next(
+        row["memory_id"]
+        for key, row in client.docs.items()
+        if key.startswith(ITEM) and row["status"] == "active" and row["content"] == TEXT[other]
+    )
+    correction = MemoryService(db_client=client).update_content(UID, copy, "My current address.")
+    for cid in (deleted, other):
+        assert cascade(client, cid).status_code == 204
+        assert [
+            row["memory_id"] for key, row in client.docs.items() if key.startswith(ITEM) and row["status"] == "active"
+        ] == [correction.id]

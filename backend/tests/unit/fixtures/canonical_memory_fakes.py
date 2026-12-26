@@ -141,6 +141,10 @@ class _CollectionRef:
             cursor=self._cursor,
         )
 
+    def select(self, fields):
+        assert fields == ["memories_learned"]
+        return self
+
     def order_by(self, field_path):
         return _CollectionRef(
             self._db,

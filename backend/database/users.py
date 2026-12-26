@@ -3607,6 +3607,14 @@ def _write_ai_user_profile_if_unchanged_txn(
     current = (snapshot.to_dict() or {}).get('ai_user_profile') or {}
     if str(current.get('profile_text') or '').strip() != expected_text:
         return False
+    if memory_ids := profile.get('source_memory_ids'):
+        # A refresh can finish after a cascade even if the prior profile was blank.
+        from database.memory_apply_store import privacy_deletion_receipt_id
+
+        receipts = user_ref.collection('memory_deletion_receipts')
+        refs = [receipts.document(privacy_deletion_receipt_id(uid, mid)) for mid in set(memory_ids)]
+        if any(snapshot.exists for snapshot in client.get_all(refs, transaction=transaction)):
+            return False
     transaction.update(user_ref, {'ai_user_profile': profile})
     return True
 

@@ -12,7 +12,7 @@ from database.chat_context import ChatContextStore
 from database.conversation_effect_fence import AccountUnavailable
 from models.product_memory import MemoryItem
 from services.users import data_export
-from tests.support.dream_firestore import Document
+from tests.unit.fixtures.merged_memory_review import duplicate_writer
 from tests.unit.test_merged_memory_retraction import (
     EVIDENCE,
     ITEM,
@@ -24,6 +24,7 @@ from tests.unit.test_merged_memory_retraction import (
     cascade,
     hygiene,
     merged,
+    review_client,
     runtime,
     store,
 )
@@ -73,13 +74,6 @@ def test_peer_cascade_cannot_consume_unfinished_deletes(merged, cascade, monkeyp
     replace.assert_called_once()
     assert not pending
     assert not any("/memory_source_replacements/" in path or path.startswith(ITEM) for path in client.docs)
-
-
-@pytest.fixture
-def duplicate_writer(monkeypatch):
-    monkeypatch.setattr(
-        Document, "update", lambda ref, values: ref._database.transaction().update(ref, values), raising=False
-    )
 
 
 @pytest.mark.parametrize("duplicate", [True, False])
@@ -245,7 +239,7 @@ def test_unpublished_duplicate_with_backup(merged, cascade, duplicate_writer):
     assert not any("/review_changes/" in path for path in client.docs)
 
 
-@pytest.mark.parametrize("undo", [True, False])
+@pytest.mark.parametrize("undo", [True, False, "edit", "hash", "receipt"])
 def test_later_dream_history(merged, cascade, hygiene, monkeypatch, undo):
     from tests.unit.fixtures.canonical_memory_fakes import _FakeDb
     from tests.unit.test_dream_memory_hygiene import edit
@@ -262,31 +256,47 @@ def test_later_dream_history(merged, cascade, hygiene, monkeypatch, undo):
             change = edit_change(UID, op, {target: client.docs[ITEM + tail]}, "dream:retired")
             review_memory_hygiene.record_change(UID, change, op, "dream:retired")
     client = _FakeDb({"/".join(k): v for k, v in hygiene[0].rows.items() if k[:2] == ("users", UID)})
+    if undo == "edit":
+        from utils.memory.memory_service import MemoryService
+
+        correction = MemoryService(db_client=client).update_content(UID, "fact_two", "My new address.")
+        corrected_row = deepcopy(client.docs[ITEM + correction.id])
+    elif undo == "hash":
+        client.docs[ITEM + "fact_two"]["content_hash"] = "stale"
+    elif undo == "receipt":
+        key = memory_apply_store.privacy_deletion_receipt_id(UID, "fact_two")
+        client.docs[USER + "memory_deletion_receipts/" + key] = {"uid": UID}
     original = deepcopy(client.docs[ITEM + "fact_two"])
+    if undo in ("hash", "receipt"):
+        assert cascade(client, "one").status_code == 503
+        assert client.docs[ITEM + "fact_two"] == original
+        assert any("/review_changes/" in k for k in client.docs)
+        return
     assert sum("/review_changes/" in k for k in client.docs) == (1 if undo else 2)
     for _ in range(2):
         assert cascade(client, "one").status_code == 204
     assert not any("/review_changes/" in k for k in client.docs)
-    assert client.docs[ITEM + "fact_two"]["status"] == "active"
+    if undo == "edit":
+        assert client.docs[ITEM + correction.id] == corrected_row
+        assert client.docs[ITEM + "fact_two"]["status"] == "superseded"
+    else:
+        assert client.docs[ITEM + "fact_two"]["status"] == "active"
     if undo:
         assert client.docs[ITEM + "fact_two"] == original
     assert ITEM + tail not in client.docs
 
 
 @pytest.mark.parametrize("corrected", [False, True])
-def test_agent_rewrite_and_portability_export(merged, cascade, monkeypatch, corrected):
+def test_agent_rewrite_and_portability_export(review_client, cascade, monkeypatch, corrected):
     from fastapi import HTTPException
-    from google.cloud.firestore_v1.transaction import transactional
-    from database import review_changes, review_store
+    from database import review_changes
     from database.review_memory_changes import MemoryEdit
     from models.review import ReviewChange
     from services.users.data_export_sources import ExportSources
     from tests.unit.test_dream_memory_hygiene import NOW
     from utils.memory.memory_service import MemoryService
 
-    client, _, tail = merged()
-    monkeypatch.setattr(review_store, "client", lambda: client)
-    monkeypatch.setattr(review_store.firestore, "transactional", transactional)
+    client, tail = review_client()
     text = "Home is in North Hill by the lake."
     change = ReviewChange(
         change_id="refinement",
@@ -350,3 +360,87 @@ def test_retry_existing_receipt_that_also_names_restored_original(merged, cascad
     delete.reset_mock()
     assert cascade(client, "one").status_code == 204
     assert tail in {call.args[1] for call in delete.call_args_list}
+
+
+def test_no_journal_requires_both_parents_even_when_one_has_no_evidence(merged, cascade, duplicate_writer):
+    client, _, tail = merged(manual=True, duplicate=True)
+    del client.docs[ITEM + "fact_one"]
+    del client.docs[next(k for k in client.docs if "/review_changes/" in k)]
+    assert cascade(client, "two").status_code == 503
+    assert client.docs[ITEM + tail]["status"] == "active"
+
+
+def test_unrelated_generated_profile_and_cache(merged, cascade, monkeypatch):
+    client, _, _ = merged()
+    profile = {"source": "backend", "source_memory_ids": ["other"], "profile_text": "Other"}
+    client.docs[USER[:-1]] = {"ai_user_profile": deepcopy(profile)}
+    invalidated = MagicMock()
+    monkeypatch.setattr(users, "invalidate", invalidated)
+    assert cascade(client, "one").status_code == 204
+    assert client.docs[USER[:-1]]["ai_user_profile"] == profile
+    invalidated.assert_any_call(users._USER_AI_PROFILE_CACHE, UID)
+
+
+def test_history_cleanup_rechecks_account_in_transaction(merged):
+    from database.legal_holds import destructive_operation_gate
+
+    client, _, _ = merged()
+    ref = client.document(USER + "memory_operations/example")
+    ref.set({"uid": UID})
+    with destructive_operation_gate(UID, kind="explicit_memory_deletion", firestore_client=client):
+        client.docs["account_deletions/" + UID] = {"wipe_status": "pending_deletion"}
+        with pytest.raises(AccountUnavailable):
+            memory_ledger.erase_memory_history(UID, client, ref)
+    assert ref.get().exists
+
+
+def test_journals_and_context_count_against_transaction_limit(merged, cascade, monkeypatch):
+    client, _, tail = merged()
+    client.docs[USER[:-1]] = {"chat_context_generation": 4}
+    # Two tombstone receipts and a replacement receipt use the remaining three slots.
+    monkeypatch.setattr(memory_apply_store, "_replacement_mutation_count", lambda **kw: 497)
+    assert cascade(client, "one").status_code == 503
+    assert client.docs[USER[:-1]]["chat_context_generation"] == 4
+    assert client.docs[ITEM + tail]["status"] == "active"
+    assert any("/review_changes/" in key for key in client.docs)
+
+
+def test_cross_day_recap_keeps_other_learnings(review_client, cascade):
+    from utils.memory.learned_today import select_memories_learned
+    from utils.memory.memory_service import MemoryService
+
+    client, tail = review_client()
+    refs = select_memories_learned([MemoryService(db_client=client).fetch(UID, tail)], conversation_ids=["two"])
+    assert refs[0].memory_id == tail
+    unrelated = {"memory_id": "other", "content": "Independent"}
+    path = USER + "daily_summaries/day_b"
+    client.docs[path] = {"conversation_refs": [{"id": "two"}], "memories_learned": [refs[0].model_dump(), unrelated]}
+    for _ in range(2):
+        assert cascade(client, "one").status_code == 204
+    assert client.docs[path] == {"conversation_refs": [{"id": "two"}], "memories_learned": [unrelated]}
+
+
+def test_profile_refresh_finishing_after_cascade(merged, cascade, monkeypatch):
+    from utils import ai_profile_refresh as refresh
+
+    client, _, tail = merged()
+    text = client.docs[ITEM + tail]["content"]
+    client.docs[USER[:-1]] = {}
+    client.get_all = lambda refs, transaction: [ref.get(transaction=transaction) for ref in refs]
+    monkeypatch.setattr(users, "get_data_plane_firestore_client", lambda: client)
+    monkeypatch.setattr(users, "get_ai_user_profile_fresh", lambda uid: client.docs[USER[:-1]].get("ai_user_profile"))
+    sources = refresh.profile_llm.ProfileSources(memories=[text], source_memory_ids=[tail])
+    monkeypatch.setattr(refresh, "collect_sources", lambda *args: (sources, ()))
+
+    def finish(*args, **kwargs):
+        assert cascade(client, "one").status_code == 204
+        return refresh.profile_llm.ProfileSynthesis(
+            profile_text=text, data_sources_used=["memories"], memory_count=1, item_count=1
+        )
+
+    monkeypatch.setattr(refresh.profile_llm, "synthesize_ai_user_profile", finish)
+    assert refresh._generate(UID) == ({}, False)
+    assert cascade(client, "one").status_code == 204
+    assert "ai_user_profile" not in client.docs[USER[:-1]]
+    independent = {"source_memory_ids": ["fact_two"], "profile_text": TEXT["two"]}
+    assert users.write_ai_user_profile_if_unchanged(UID, "", independent, firestore_client=client)

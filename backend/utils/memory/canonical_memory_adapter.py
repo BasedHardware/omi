@@ -44,7 +44,7 @@ from utils.memory.canonical_visibility_filter import filter_canonical_default_vi
 from utils.memory.decision_path_telemetry import classify_model_about
 from database.document_ids import document_id_from_seed
 from database.memory_collections import MemoryCollections
-from database.merged_memory_retraction import review_fact, review_lineage
+from database.merged_memory_retraction import review_fact, review_lineage, reversed_merges
 from database.conversation_effect_fence import ConversationEffectSource
 from database.memory_apply_store import (
     CanonicalApplyWrite,
@@ -53,6 +53,7 @@ from database.memory_apply_store import (
     CanonicalReviewResolution,
     CanonicalReviewResolutionConflict,
     ConversationSourceReplacementConflict,
+    ConversationSourceReplacementLimitError,
     EvidenceIdentityConflict,
     apply_direct_user_long_term_patch_firestore,
     apply_long_term_patch_firestore,
@@ -2693,6 +2694,7 @@ def replace_conversation_sourced_memories(
             expected_source_items = review_lineage(
                 expected_source_items,
                 lambda key: read_canonical_memory_item(uid, key, db_client=client, include_inactive=True),
+                lambda: reversed_merges(client.document(MemoryCollections(uid=uid).user_root), None, uid),
             )
         source_ids = {item.memory_id for item in expected_source_items}
         lineage_targets = replacement_lineage_targets(
@@ -2870,6 +2872,12 @@ def replace_conversation_sourced_memories(
             break
         except DestructiveOperationInProgress as exc:
             raise account_gate_busy_http_exception() from exc
+        except ConversationSourceReplacementLimitError as exc:
+            if not items and claim_destructive_gate:
+                raise ConversationReplacementConflictError(
+                    "conversation retraction exceeds transaction budget"
+                ) from exc
+            raise
         except ConversationSourceReplacementConflict as exc:
             last_conflict = exc
             _backoff_before_replacement_retry(_attempt, conflict_backoff_seconds)
