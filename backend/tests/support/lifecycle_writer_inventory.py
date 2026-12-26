@@ -1714,16 +1714,20 @@ FIELD_SITES = {
         ),
         (
             '_dead_letter_finalization_job',
+            'finalization_status',
+            "'completed'",
+            ('finalization_status', 'summary_retryable'),
+        ),
+        (
+            '_dead_letter_finalization_job',
             'status',
             "'dead_letter'",
             (
-                'attempt_count',
                 'expires_at',
                 'last_failure_code',
                 'lease_expires_at',
                 'reconcile_after_at',
                 'status',
-                'task_retry_count',
                 'terminal_at',
                 'terminal_outcome',
                 'updated_at',
@@ -1916,21 +1920,6 @@ FIELD_SITES = {
             ),
         ),
         ('_resume_blocked_byok_job_txn', 'status', "'queued'", ('status',)),
-        (
-            '_terminalize_exhausted_requeued_job_txn',
-            'status',
-            "'dead_letter'",
-            (
-                'expires_at',
-                'last_failure_code',
-                'lease_expires_at',
-                'reconcile_after_at',
-                'status',
-                'terminal_at',
-                'terminal_outcome',
-                'updated_at',
-            ),
-        ),
         (
             'get_finalization_job_summary',
             'status',
@@ -5145,10 +5134,6 @@ KNOWN_TERMINAL_WRITERS = {
             'database/conversation_finalization_jobs.py',
             '_dead_letter_finalization_job',
         ): 'known_extra_writer: dead_letter',
-        (
-            'database/conversation_finalization_jobs.py',
-            '_terminalize_exhausted_requeued_job_txn',
-        ): 'known_extra_writer: dead_letter',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
         ('database/conversation_tombstones.py', 'accept_deletion.body'): 'known_extra_writer: deletion_tombstone',
         # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
@@ -5213,7 +5198,6 @@ KNOWN_TERMINAL_WRITERS = {
             'database/conversation_finalization_jobs.py',
             '_record_meeting_receipt_txn',
         ): 'known_extra_writer: meeting_receipt',
-        ('database/conversation_finalization_jobs.py', '_terminalize_exhausted_requeued_job_txn'): 'owner',
         ('database/conversation_merge_jobs.py', 'begin_recovery.commit'): 'unclassified',
         ('database/conversation_merge_jobs.py', 'finish.commit'): 'unclassified',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
