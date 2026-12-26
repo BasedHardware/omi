@@ -191,6 +191,7 @@ func TestIgnoredVoicesVisibilityOrderAndCap(t *testing.T) {
 	}
 	hidden := map[string]fields{
 		"deleted": {"deleted": true}, "discarded": {"discarded": true}, "recording": {"recording": true},
+		"early":  {"pre_pairing_quarantined": true, "user_title": "x"},
 		"failed": {"status": "failed"}, "dream": {"dream_duplicate_of": "other"}, "floor": {"status": "completed", "summary_blocked_reason": "content_below_floor"},
 	}
 	for label, row := range hidden {

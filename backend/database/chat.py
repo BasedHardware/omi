@@ -26,6 +26,7 @@ from database.firestore_index_registry import (
 CURRENT_CHAT_SESSION_SCAN_LIMIT = 200
 
 from models.chat import Message
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import encryption
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_list
 from utils.other.portability_read import (
@@ -431,8 +432,7 @@ def get_app_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
             conversations[doc.id] = conversation
 
     # Attach conversations to messages
@@ -543,8 +543,7 @@ def get_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
             conversations[doc.id] = conversation
 
     # Attach conversations to messages

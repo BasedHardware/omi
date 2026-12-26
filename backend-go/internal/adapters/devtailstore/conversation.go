@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change) (doc, error) {
@@ -39,7 +40,7 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 			cleanupID = text(marker["cleanup_pending"])
 			return nil
 		}
-		if !found || gone || row["deleted"] == true {
+		if !found || gone || row["deleted"] == true || playback.Quarantined(row) {
 			return devtail.Refuse(404, "Conversation not found")
 		}
 		if row["is_locked"] == true {

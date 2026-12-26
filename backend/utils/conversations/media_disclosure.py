@@ -30,6 +30,7 @@ PAIRING_FIELDS = (
     'capture_device_key',
     'started_at',
     'finished_at',
+    pairing.OPENED_FIELD,
 )
 
 
@@ -41,7 +42,7 @@ def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = Non
     """Old untrusted captures may predate the stored quarantine marker. ``strict`` raises a failed read."""
     if pairing.is_pre_pairing_quarantined(row):
         return False
-    if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end'):
+    if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end') or pairing.is_opened(row):
         return True
     try:
         anchor = pairing.resolve_pairing_anchor(

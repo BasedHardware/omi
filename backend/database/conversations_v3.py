@@ -47,6 +47,7 @@ from models.pre_pairing_quarantine import (
     QUARANTINE_FIELD,
     QUARANTINE_HOLD_FIELD,
     QUARANTINE_REASON,
+    is_opened,
     is_pre_pairing_quarantine_held,
     is_pre_pairing_quarantined,
     utc_datetime,
@@ -2507,7 +2508,7 @@ def _source_quarantine_patch(
     existing: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Mirror pre-pairing quarantine + 30d TTL onto source recordings whose claims all target quarantined rows."""
-    if recording.get('capture_time_trust') == 'untrusted' and claims:
+    if recording.get('capture_time_trust') == 'untrusted' and claims and not is_opened(observed_recording or recording):
         claim_targets: list[dict[str, Any]] = []
         all_quarantined = True
         for claim in claims:
@@ -2535,8 +2536,7 @@ def _source_quarantine_patch(
                     for target in claim_targets
                     if (exp := utc_datetime(target.get(QUARANTINE_EXPIRES_FIELD))) is not None
                 ]
-                expires_at = prior_expires or (min(target_expires) if target_expires else None)
-                if expires_at is not None:
+                if (expires_at := prior_expires or (min(target_expires) if target_expires else None)) is not None:
                     patch[QUARANTINE_EXPIRES_FIELD] = expires_at
             return patch
     if (observed_recording or {}).get(QUARANTINE_FIELD) or (observed_recording or {}).get(QUARANTINE_HOLD_FIELD):

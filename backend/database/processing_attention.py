@@ -15,6 +15,7 @@ from utils.conversations.home_step import HomeProcessingAgeReason
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
+from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
 from utils.conversations import phase_shadow
 
 from database._client import db, get_firestore_client, run_transactional
@@ -241,7 +242,10 @@ def list_items(
         if item.get('failure_code') == SIZE_QUARANTINE:
             # Raw recordings are private sources. Only read timing and the outstanding obligation.
             fields = ['v3_pending', 'deleted', 'is_deleted', 'started_at', 'finished_at', 'created_at']
+            fields += [QUARANTINE_FIELD, 'home_hidden_reason']
             source = conv_ref.get(field_paths=fields).to_dict() or {}
+            if is_pre_pairing_quarantined(source):
+                continue
             if not source.get('v3_pending') or source.get('deleted') or source.get('is_deleted'):
                 snapshot.reference.update({'active': False, 'resolved_at': now})
                 continue
@@ -253,6 +257,9 @@ def list_items(
             continue
         conv = conv_ref.get()
         row = conv.to_dict() if conv.exists else None
+        # The item stays active, so it is listed again if Support opens the recording.
+        if is_pre_pairing_quarantined(row):
+            continue
         if not unresolved(row) or (row and row.get('recording') and row.get('finalization_status') == 'completed'):
             snapshot.reference.update({'active': False, 'resolved_at': datetime.now(timezone.utc)})
             continue
@@ -332,7 +339,7 @@ def claim_in_transaction(
     snapshot = conv_ref.get(transaction=transaction)
     row = snapshot.to_dict() if snapshot.exists else None
     item_snapshot = attention_ref.get(transaction=transaction) if attention_ref is not None else None
-    if not row or row.get('deleted') or row.get('is_deleted'):
+    if not row or row.get('deleted') or row.get('is_deleted') or is_pre_pairing_quarantined(row):
         raise ClaimRejected('not_found')
     revision = generation(row)
     if row.get('recording') and item_snapshot is not None and item_snapshot.exists:

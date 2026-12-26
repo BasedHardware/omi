@@ -25,7 +25,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from functools import partial
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
 from enum import Enum
 from typing import Any, List, Literal, Optional
 
@@ -54,6 +53,7 @@ from utils.client_device import resolve_client_device_from_request
 from utils.product_metrics import extract_app_build, extract_client_kind, record_product_event
 from utils.goals_response import list_developer_goals, normalize_goal_history_entry, normalize_goal_response
 from models.memories import MemoryCategory, Memory, MemoryDB
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.free_tier_processing_policy import client_summaries_at_cap_enabled
 from models.client_processing import ClientProcessing
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
@@ -2845,7 +2845,8 @@ def delete_conversation_endpoint(
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
-    if not conversation or conversation.get('deleted', False) or conversation.get('sync_merged_into'):
+    gone = is_pre_pairing_quarantined(conversation) or not conversation or conversation.get('deleted', False)
+    if gone or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -2853,7 +2854,6 @@ def delete_conversation_endpoint(
     # Lazy: keep developer routes off the merge/memory import graph so stubbed
     # ``utils.memory.*`` tests can load this module without a complete retraction_scope.
     import os
-
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
     from database.legal_holds import (
         DestructiveGateTakeover,

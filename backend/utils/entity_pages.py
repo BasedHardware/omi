@@ -24,6 +24,7 @@ from database.conversation_sources import memory_conversation_ids, visible_recor
 from database.firestore_read_scope import request_read_budget
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
 from models.memory_apply import ApplyStatus, WriterAdmissionError, WriterMode
+from models.pre_pairing_quarantine import QUARANTINE_FIELD
 from models.product_memory import LedgerWriteReason, MemorySubjectScope
 from models.review import EntityRef, ReviewItem
 from utils.action_item_visibility import visible_action_items
@@ -293,6 +294,8 @@ def _entity_page_conversation_page(uid: str) -> tuple[dict[str, dict], set[str]]
         'status',
         'discarded',
         'deleted',
+        QUARANTINE_FIELD,
+        'home_hidden_reason',
         'relevance_decision',
         'sync_relevance_user_kept',
         'has_photos',

@@ -9,6 +9,7 @@ from google.cloud import firestore
 from database._client import get_firestore_client
 from database.people_generation import bump_people_generation
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.summary_delivery import rearm_after_refusal_clear
 
 COLLECTIONS = {'conversation': 'conversations', 'person': 'people', 'task': 'action_items'}
@@ -97,9 +98,9 @@ def restore(uid, kind, target_id, expected, previous, *, firestore_client=None):
     @firestore.transactional
     def apply(tx):
         row = ref.get(transaction=tx)
-        if not row.exists:
+        data = row.to_dict() if row.exists else None
+        if data is None or is_pre_pairing_quarantined(data):
             raise PermissionError('Edit target removed')
-        data = row.to_dict()
         current = encode({key: data[key] for key in FIELDS[kind] if key in data})
         if current != expected:
             raise PermissionError('Edit target changed; undo refused')

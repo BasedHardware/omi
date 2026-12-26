@@ -113,6 +113,8 @@ func TestConversationVisibilityUsesDefaultPythonFlags(t *testing.T) {
 		{name: "failed", row: fields{"status": "failed"}},
 		{name: "deleted even if curated", row: fields{"deleted": true, "starred": true}},
 		{name: "discarded", row: fields{"discarded": true}},
+		{name: "early even if curated", row: fields{"pre_pairing_quarantined": true, "starred": true}},
+		{name: "early by its reason", row: fields{"home_hidden_reason": "pre_account_untrusted_capture"}},
 		{name: "recording", row: fields{"recording": true}},
 		{name: "dream duplicate", row: fields{"dream_duplicate_of": "source"}},
 		{name: "bridge pending", row: fields{"sync_bridge_pending": fields{"expires_at": now.Unix() + 1}}},

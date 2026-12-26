@@ -1,4 +1,4 @@
-"""A public recap link closes when a conversation the recap was written from is gone."""
+"""A public recap link opens only if every conversation the recap was written from can be shown."""
 
 import pytest
 from fastapi import FastAPI
@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
 
 from routers import users
-from tests.unit.fixtures.generic_firestore_fake import FakeFirestore
+from tests.unit.fixtures.generic_firestore_fake import FakeFirestore, FakeSnapshot
 
 UID = 'synthetic-owner'
 RECAP = f'users/{UID}/daily_summaries/recap'
@@ -14,6 +14,7 @@ ROWS = f'users/{UID}/conversations'
 MARKERS = f'users/{UID}/deleted_conversations'
 SOURCES = {
     'conversation_refs': [{'id': 'source'}],
+    'earlier_recap_refs': [{'id': 'source'}],
     'highlights': [{'topic': 'A talk', 'conversation_ids': ['live', 'source']}],
     'action_items': [{'description': 'Call', 'source_conversation_id': 'source'}],
     'decisions_made': [{'decision': 'Go', 'conversation_id': 'source'}],
@@ -22,11 +23,21 @@ SOURCES = {
 
 class Store(FakeFirestore):
     readable = True
+    left_out = None
 
-    def get_all(self, references, **_options):
+    def get_all(self, references, field_paths=None, **_options):
         if not self.readable:
             raise ServiceUnavailable('synthetic outage')
-        return [reference.get() for reference in references]
+        found = [reference.get() for reference in references if reference.path != self.left_out]
+        if field_paths is None:
+            return found
+        return [
+            FakeSnapshot(
+                doc.reference.path,
+                {key: value for key, value in doc.to_dict().items() if key in field_paths} if doc.exists else None,
+            )
+            for doc in found
+        ]
 
 
 @pytest.fixture
@@ -62,10 +73,27 @@ def open_link(store, **fields):
         {f'{ROWS}/source': {'id': 'source'}, f'{MARKERS}/source': {'id': 'source'}},
         {f'{ROWS}/source': {'id': 'source', 'sync_merged_into': 'gone'}},
         {'users/someone-else/conversations/source': {'id': 'source'}},
+        {f'{ROWS}/source': {'id': 'source', 'pre_pairing_quarantined': True}},
+        {f'{ROWS}/source': {'id': 'source', 'home_hidden_reason': 'pre_account_untrusted_capture'}},
+        {f'{ROWS}/source': {'id': 'source', 'pre_pairing_quarantined': True, 'sync_merged_into': 'live'}},
+        {
+            f'{ROWS}/source': {'id': 'source', 'sync_merged_into': 'next'},
+            f'{ROWS}/next': {'id': 'next', 'home_hidden_reason': 'pre_account_untrusted_capture'},
+        },
     ],
-    ids=['no-longer-stored', 'hidden', 'marked', 'merged-into-one-that-is-gone', 'only-in-another-account'],
+    ids=[
+        'no-longer-stored',
+        'hidden',
+        'marked',
+        'merged-into-one-that-is-gone',
+        'only-in-another-account',
+        'early',
+        'early-by-its-reason',
+        'early-and-merged-on',
+        'merged-into-an-early-one',
+    ],
 )
-def test_one_source_that_is_gone_closes_the_link(store, field, rows):
+def test_one_source_that_cannot_be_shown_closes_the_link(store, field, rows):
     store.docs.update(rows)
 
     response = open_link(store, **{field: SOURCES[field]})
@@ -78,8 +106,9 @@ def test_one_source_that_is_gone_closes_the_link(store, field, rows):
     [
         {f'{ROWS}/source': {'id': 'source'}},
         {f'{ROWS}/source': {'id': 'source', 'deleted': True, 'sync_merged_into': 'live'}},
+        {f'{ROWS}/source': {'id': 'source', 'home_hidden': True, 'home_hidden_reason': 'another'}},
     ],
-    ids=['stored', 'merged-into-a-live-one'],
+    ids=['stored', 'merged-into-a-live-one', 'hidden-from-home-only'],
 )
 def test_live_sources_keep_the_link_open(store, rows):
     store.docs.update(rows)
@@ -90,7 +119,15 @@ def test_live_sources_keep_the_link_open(store, rows):
     assert response.json()['overview'] == 'What was said'
 
 
-@pytest.mark.parametrize('fields', [{}, {'conversation_refs': [{'id': 'not/a-document-id'}, {'id': None}]}])
+@pytest.mark.parametrize(
+    'fields',
+    [
+        {},
+        {'conversation_refs': [{'id': 'not/a-document-id'}, {'id': None}]},
+        {'earlier_recap_refs': None},
+        {'earlier_recap_refs': []},
+    ],
+)
 def test_a_recap_that_names_no_conversation_stays_open(store, fields):
     assert open_link(store, **fields).status_code == 200
 
@@ -102,3 +139,42 @@ def test_sources_that_cannot_be_read_never_show_the_recap(store):
     response = open_link(store, **SOURCES)
 
     assert (response.status_code, response.json()) == (503, {'detail': 'Daily summary unavailable'})
+
+
+@pytest.mark.parametrize('path', [f'{ROWS}/source', f'{MARKERS}/source', f'{ROWS}/next'])
+def test_an_answer_that_leaves_one_out_never_shows_the_recap(store, path):
+    store.docs[f'{ROWS}/source'] = {'id': 'source', 'sync_merged_into': 'next'}
+    store.docs[f'{ROWS}/next'] = {'id': 'next'}
+    assert open_link(store, **SOURCES).status_code == 200
+
+    store.left_out = path
+
+    assert open_link(store, **SOURCES).status_code == 503
+
+
+# The same values as in TestSharedHidesARecapWithADeletedSource (backend-go/internal/adapters/usercontentstore).
+@pytest.mark.parametrize(
+    'stored',
+    [
+        '',
+        'live',
+        7,
+        False,
+        {},
+        {'id': 'live'},
+        ['live'],
+        [None],
+        [{}],
+        [{'id': None}],
+        [{'id': ''}],
+        [{'id': 7}],
+        [{'id': ['live']}],
+        [{'id': 'a/b'}],
+        [{'id': '..'}],
+        [{'id': '__live__'}],
+        [{'id': 'live'}, {'id': 'x' * 1501}],
+    ],
+    ids=repr,
+)
+def test_earlier_sources_that_cannot_be_read_never_show_the_recap(store, stored):
+    assert open_link(store, earlier_recap_refs=stored).status_code == 503

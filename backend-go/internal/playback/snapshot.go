@@ -66,6 +66,9 @@ func Rows(v any) ([]Doc, error) {
 	return out, nil
 }
 
+// PairingReadFields is what Quarantined reads, for queries that name their fields.
+var PairingReadFields = []string{"pre_pairing_quarantined", "home_hidden_reason"}
+
 // Quarantined matches models.pre_pairing_quarantine.is_pre_pairing_quarantined.
 // Either marker alone excludes a conversation or recording from product reads.
 func Quarantined(d Doc) bool {

@@ -18,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type doc = api.Document
@@ -291,5 +292,5 @@ func pick(d doc, keys string) doc {
 func rowID(r docstore.ScanRow) string { return path.Base(r.Path) }
 
 func hidden(d doc) bool {
-	return d == nil || d["deleted"] == true || d["is_deleted"] == true || d["discarded"] == true
+	return d == nil || d["deleted"] == true || d["is_deleted"] == true || d["discarded"] == true || playback.Quarantined(d)
 }

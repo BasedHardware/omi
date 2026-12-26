@@ -5,10 +5,13 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
+from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 
 T = TypeVar('T')
+# The conversations behind the earlier recaps a recap was written from.
+EARLIER_RECAP_REFS = 'earlier_recap_refs'
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
 _TOOL_IDS = re.compile(
@@ -120,7 +123,16 @@ def memory_conversation_ids(row):
                 yield from _evidence_sources(evidence)
 
 
+def _earlier_recap_ids(row) -> list:
+    """The ids in a list of ``{'id': <document id>}``. Anything else in the field gives None."""
+    refs = row.get(EARLIER_RECAP_REFS)
+    if refs is None:
+        return []
+    return [_field(ref, 'id') for ref in refs] if isinstance(refs, list) else [None]
+
+
 def _summary_sources(row):
+    yield from _earlier_recap_ids(row)
     for field in (
         'conversation_refs',
         'highlights',
@@ -191,7 +203,7 @@ class SourceRemoved(LookupError):
 
 
 def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -> bool:
-    """Whether a conversation behind a public answer is gone, by its own marker or through a merge.
+    """Whether a conversation behind a public answer is gone or untrusted, itself or through a merge.
 
     A merge removes a source or points it at the merged conversation, and marks neither. An id a tool
     call only mentions may not be a conversation, so its missing row proves nothing.
@@ -204,11 +216,15 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
         seen |= ids
         merged_into = set()
         refs = [conversations.document(key) for key in ids]
-        rows = client.get_all(
-            refs, field_paths=['deleted', 'sync_merged_into'], timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY
-        )
+        fields = ['deleted', 'sync_merged_into', *PAIRING_READ_FIELDS]
+        rows = list(client.get_all(refs, field_paths=fields, timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY))
+        if {doc.id for doc in rows} != ids:
+            # An answer that leaves one out does not say that it is there.
+            raise ConversationMarkersUnavailable('Conversation visibility unavailable')
         for doc in rows:
             row = (doc.to_dict() if doc.exists else None) or {}
+            if is_pre_pairing_quarantined(row):
+                return True
             if row.get('sync_merged_into'):
                 merged_into.add(row['sync_merged_into'])
             elif row.get('deleted') or (not doc.exists and doc.id in required):
@@ -219,7 +235,9 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
 
 
 def shared_summary_source_gone(uid: str, row: dict, *, client) -> bool:
-    """A recap mixes every source in its text, so one that is gone closes the public link."""
+    """A recap mixes every source in its text, so one that is gone or untrusted closes the public link."""
+    if not all(isinstance(key, str) and names_a_document(key) for key in _earlier_recap_ids(row)):
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable')
     named = {key for key in _summary_sources(row) if isinstance(key, str) and names_a_document(key)}
     return _source_removed(uid, named, set(), client=client)
 

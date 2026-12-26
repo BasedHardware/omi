@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func (e *edit) separate(tx *docstore.Tx, m row) error {
@@ -36,7 +37,7 @@ func (e *edit) separate(tx *docstore.Tx, m row) error {
 		if err != nil {
 			return err
 		}
-		if !ok || other["deleted"] == true || obj(other["capture_group"])["id"] != group["id"] {
+		if !ok || other["deleted"] == true || playback.Quarantined(other) || obj(other["capture_group"])["id"] != group["id"] {
 			continue
 		}
 		member["started_at"] = other["started_at"]

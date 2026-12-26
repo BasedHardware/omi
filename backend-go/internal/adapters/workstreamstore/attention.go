@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const attentionCollection = "processing_attention_items"
@@ -65,6 +66,8 @@ type retryClaim struct {
 }
 
 type attentionConversation struct {
+	Early      bool    `firestore:"pre_pairing_quarantined"`
+	HomeHidden string  `firestore:"home_hidden_reason"`
 	Deleted    bool    `firestore:"deleted"`
 	IsDeleted  bool    `firestore:"is_deleted"`
 	UserTitle  *string `firestore:"user_title"`
@@ -170,6 +173,10 @@ func (s *Store) projectAttention(tx *docstore.Tx, owner string, fields map[strin
 	conversation, resolved, err := readAttentionConversation(tx, owner, row.ConversationID)
 	if err != nil {
 		return nil, nil, err
+	}
+	// A hidden early recording keeps its item, so it is listed again if Support opens the recording.
+	if playback.Quarantined(playback.Doc{"pre_pairing_quarantined": conversation.Early, "home_hidden_reason": conversation.HomeHidden}) {
+		return nil, nil, nil
 	}
 	if resolved {
 		return nil, map[string]any{"active": false, "resolved_at": now}, nil

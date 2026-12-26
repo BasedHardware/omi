@@ -278,3 +278,29 @@ uses a separate flow with proof tied to the anonymous source account.
    account change, record explicit consent in the private ticket for the
    affected accounts, the specific action, and its expected effects. Then use
    an approved operator procedure for that action.
+
+## Early recordings
+
+A recording without a trusted date that seems older than the account's first pairing is closed, because it may be from
+someone who used the pendant before. When the owner misses their own recordings, find out which ones are theirs. Write
+the ids of exactly those into a file, one per line, and open them:
+
+```bash
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings status UID
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE --sha256 SUM --apply
+python scripts/support/ops.py --ticket T --actor A --reason R early-recordings undo UID --apply
+```
+
+- There is no way to open a whole account. Everything that is not on the list stays closed, and later recordings are
+  judged by their date as before.
+- List recordings, not the cards made from them. A card opens only when all of its recordings are open; the dry run
+  counts the cards that would open and those that stay closed.
+- The dry run prints the checksum of the list. `--apply` needs the same one, so an approval holds for one list only.
+- One entry that is deleted, on hold, a card, or not closed as early refuses the whole list.
+- Opened recordings appear as they are stored: nothing is summarized, sent or indexed for search.
+- `undo` closes everything that is open on the account. Neither command erases
+  anything, sets an expiry date or prints an id. A card that is rebuilt while it is closed gets the usual expiry date.
+- A stopped `open` or `undo` can be run again; it goes on with what is left.
+
+How the servers treat these recordings: `backend/docs/listen_pusher_pipeline/changes/2026-12-26-recordings-before-pairing.md`.

@@ -197,14 +197,15 @@ def test_same_commitment_in_two_conversations_keeps_both_provenance_links(harnes
 
 
 @pytest.mark.parametrize(
-    'mutation', ['description', 'due_at', 'capture_owner', 'deleted', 'is_locked', 'different_link']
+    'mutation',
+    ['description', 'due_at', 'capture_owner', 'deleted', 'is_locked', 'pre_pairing_quarantined', 'different_link'],
 )
 def test_changed_summary_rejects_before_task_or_resolution_write(harness, mutation):
     client, db = harness
     candidate_id = prepare(client).json()['candidate_id']
     row = db.rows[CONVERSATION_PATH]
     item = row['structured']['action_items'][0]
-    if mutation in {'deleted', 'is_locked'}:
+    if mutation in {'deleted', 'is_locked', 'pre_pairing_quarantined'}:
         row[mutation] = True
     elif mutation == 'different_link':
         item['target_task_id'] = 'another-task'
@@ -217,6 +218,7 @@ def test_changed_summary_rejects_before_task_or_resolution_write(harness, mutati
     before = deepcopy(db.rows)
     response = accept(client, candidate_id)
     assert response.status_code in {404, 409}, response.text
+    assert response.status_code == 404 or mutation != 'pre_pairing_quarantined'
     assert db.rows == before
     assert tasks(db) == []
 

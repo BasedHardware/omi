@@ -128,6 +128,22 @@ func TestPendingAndRetry(t *testing.T) {
 	}
 }
 
+// A recording with the pre-pairing mark gives no retry, no task and no entities.
+func TestAnEarlyRecordingIsNotThere(t *testing.T) {
+	f := live(t)
+	f.attention(t, "a")
+	for _, mark := range []doc{{"pre_pairing_quarantined": true}, {"home_hidden_reason": "pre_account_untrusted_capture"}} {
+		mark["structured"] = doc{"action_items": []any{"write"}}
+		f.seed(t, "conversations/a", mark)
+		f.call(t, "POST /v1/attention-items/a/retry", "", "key", 404)
+		f.call(t, "POST /v1/candidates/from-conversation", `{"conversation_id":"a","action_item_index":0,"expected_description":"write"}`, "summary", 404)
+		f.call(t, "GET /v1/conversations/a/entities", "", "", 404)
+	}
+	if f.effects.retried.Load() != 0 {
+		t.Fatal("reprocessed")
+	}
+}
+
 func TestLeaseTakeover(t *testing.T) {
 	f := live(t)
 	f.attention(t, "a")

@@ -12,6 +12,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func (s *Store) restore(ctx context.Context, c apix.Call, i Inverse) (bool, error) {
@@ -32,7 +33,7 @@ func (s *Store) restore(ctx context.Context, c apix.Call, i Inverse) (bool, erro
 	err = s.DB.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
 		data, e := get(tx, ref)
 		applied = false
-		if e != nil || len(data) == 0 {
+		if e != nil || len(data) == 0 || playback.Quarantined(data) {
 			return e
 		}
 		before := value[row](i.Before)
