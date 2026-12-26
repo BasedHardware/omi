@@ -101,7 +101,7 @@ from utils.conversations.home_titles import (
     project_home,
     title_for_stability,
 )
-from utils.conversations import transcribing_hold
+from utils.conversations import home_step, transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
 from database import firestore_write_equality
@@ -3263,6 +3263,8 @@ def get_conversations_without_photos(
                 'sync_bridge_pending',
                 # held_for_notes evidence for the legacy Home list (show_held).
                 'sync_processing_hold',
+                'sync_batch_session_id',
+                *home_step.WAIT_FIELDS,
                 'relevance_decision',
                 'sync_relevance_user_kept',
                 'has_photos',

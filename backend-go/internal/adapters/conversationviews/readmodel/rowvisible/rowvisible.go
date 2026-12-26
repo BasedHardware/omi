@@ -172,10 +172,11 @@ func heldForNotes(d map[string]any, now float64) bool {
 		hold = map[string]any{}
 	}
 	bridge, isBridge := d["sync_bridge_pending"].(map[string]any)
-	waiting := hold["held"] == true || (isBridge && truthy(bridge["target_id"]))
-	if !waiting ||
+	waiting := (hold["held"] == true || (isBridge && truthy(bridge["target_id"]))) && d["sync_relevance"] == "keep"
+	goWaiting := truthy(d["sync_batch_session_id"]) && d["sync_batch_session_id"] == d["id"] &&
+		d["sync_relevance"] == nil && d["summary_due_at"] != nil
+	if (!waiting && !goWaiting) ||
 		d["status"] != "completed" ||
-		d["sync_relevance"] != "keep" ||
 		!truthy(d["has_content"]) ||
 		truthy(d["deleted"]) ||
 		truthy(d["sync_merged_into"]) ||

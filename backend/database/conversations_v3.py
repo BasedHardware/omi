@@ -133,6 +133,7 @@ from database.conversations_v3_source_fence import (
 )
 from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
+from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
     Conflict,
@@ -3301,6 +3302,7 @@ def _rederive_prior(row):
         'v3_rewrites': 0,
         'v3_process_attempts': 0,
         'v3_process_fingerprint': None,
+        PROCESS_STARTED_FIELD: None,
         'v3_process_failed': False,
         'v3_process_failure_reason': None,
         'v3_notes_written': False,

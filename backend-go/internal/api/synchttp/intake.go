@@ -201,7 +201,7 @@ func (p Ports) ordinaryUpload(ctx context.Context, c apix.Call, in apix.Input, i
 	if len(files) != count {
 		return forward
 	}
-	b := Batch{Received: p.Clock.Now(), Device: device(in)}
+	b := Batch{Received: p.Clock.Now(), Device: device(in), Platform: platform(in)}
 	if o = validate(files, &b, float64(b.Received.UnixMicro())/1e6, false); o.Status != 0 {
 		return forward
 	}

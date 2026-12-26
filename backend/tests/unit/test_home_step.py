@@ -395,6 +395,58 @@ def test_recent_capture_end_wins_over_old_recording_start_and_creation():
     )
 
 
+@pytest.mark.parametrize('waited,expected', [(timedelta(minutes=5), 'transcribing'), (timedelta(hours=7), 'failed')])
+def test_an_old_recording_waits_from_its_upload_not_its_capture(waited, expected):
+    # Go Batch stores the row when a phone hands over audio it recorded offline days ago.
+    data = row(
+        status='processing',
+        structured={'title': '', 'title_provenance': 'server_minimum'},
+        created_at=NOW - timedelta(days=2),
+        finished_at=NOW - timedelta(days=2),
+        arrival_at=NOW - waited,
+    )
+    assert home_step.classify(data) == expected
+
+
+def test_an_early_arrival_never_shortens_the_wait():
+    data = row(status='processing', finished_at=NOW - timedelta(hours=1), arrival_at=NOW - timedelta(hours=9))
+    assert home_step.classify(data) == 'writing_notes'
+
+
+@pytest.mark.parametrize(
+    'began,expected',
+    [
+        (NOW - timedelta(minutes=5), 'writing_notes'),
+        ((NOW - timedelta(minutes=5)).replace(tzinfo=None), 'writing_notes'),
+        (NOW - timedelta(hours=7), 'failed'),
+        # Older servers write none, and a settled pass clears it: the capture and arrival decide.
+        (None, 'failed'),
+        ('bad', 'failed'),
+    ],
+)
+def test_a_later_pass_on_an_old_row_waits_from_when_it_began(began, expected):
+    data = row(
+        status='processing',
+        finished_at=NOW - timedelta(hours=14),
+        arrival_at=NOW - timedelta(hours=13),
+        v3_process_started_at=began,
+    )
+    assert home_step.classify(data) == expected
+
+
+def test_a_pass_that_began_before_the_last_speech_never_shortens_the_wait():
+    data = row(
+        status='processing', finished_at=NOW - timedelta(hours=1), v3_process_started_at=NOW - timedelta(hours=9)
+    )
+    assert home_step.classify(data) == 'writing_notes'
+
+
+def test_the_start_of_a_pass_alone_is_not_a_clock():
+    # Like arrival_at: without a capture time the age stays unknown, in Python and in Go.
+    data = row(finished_at=None, created_at=None, v3_process_started_at=NOW - timedelta(hours=9))
+    assert home_step.processing_anchor(data) is None
+
+
 @pytest.mark.parametrize('title,expected', [('', 'transcribing'), ('Notes title', 'writing_notes')])
 def test_unknown_processing_age_is_unchanged_and_counted(title, expected):
     data = row(status='processing', structured={'title': title}, finished_at='bad', created_at=None)
