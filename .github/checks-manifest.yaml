@@ -1819,7 +1819,7 @@ checks:
     reason: "Play flipped changesNotSentForReview five times by 2026-11-21; android-internal-auto publishes without it and retries held only on Play's held instruction, recording the mode for the dispatcher"
   - id: android-resign-contract
     command: ["python3", ".github/scripts/test_resign_codemagic_bundle.py"]
-    triggers: [".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/workflows/android_resign_upload.yml", ".github/checks-manifest.yaml"]
+    triggers: [".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/scripts/codemagic_cli_requirements.txt", ".github/workflows/android_resign_upload.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the re-sign run holds the Play upload key in a public repository, so its main-only start, off-by-default upload, content comparison, full fingerprint check and key cleanup must stay pinned"
   - id: android-upload-key-copy-contract
