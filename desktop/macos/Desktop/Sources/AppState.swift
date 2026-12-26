@@ -590,10 +590,6 @@ class AppState: ObservableObject {
     !UserDefaults.standard.bool(forKey: .disableSystemAudioCapture)
       && !UserDefaults.standard.bool(forKey: .onboardingSystemAudioSkipped)
   }
-  var vadGateService: VADGateService? {
-    get { servicesCoordinator.vadGateService }
-    set { servicesCoordinator.vadGateService = newValue }
-  }
   var localMicService: LocalTranscriptionService? {
     get { servicesCoordinator.localMicService }
     set { servicesCoordinator.localMicService = newValue }

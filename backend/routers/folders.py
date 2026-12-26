@@ -167,7 +167,7 @@ def get_folder_conversations(
     history = history_gate.HistoryGate(uid)
     for conv in conversations:
         try:
-            prepared = conversations_db.prepare_conversation_for_read(conv, uid, defer_home_title=True)
+            prepared = conversations_db.prepare_listed_conversation(conv, uid, defer_home_title=True)
             if prepared is not None:
                 projected = history.row(transcribing_hold.project(prepared))
                 valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))

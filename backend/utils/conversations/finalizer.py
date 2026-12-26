@@ -34,6 +34,7 @@ from database.firestore_workload import Workload, firestore_workload
 from database import conversations as conversations_db
 from database import conversation_tombstones
 from database import finalization_tasks, server_batch_audio
+from database.conversation_effect_fence import ConversationEffectFenced, UndeletedConversation
 from database.conversation_finalization_values import parse_timestamp
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
@@ -362,6 +363,10 @@ async def finalize_persisted_conversation(
             conversation_data,
             conversation,
         )
+
+
+def _extract_memories_until_deleted(uid: str, conversation, conversation_id: str) -> None:
+    extract_memories(uid, conversation, effect_source=UndeletedConversation(conversation_id))
 
 
 async def _finalize_admitted_conversation(
@@ -851,7 +856,16 @@ async def _finalize_admitted_conversation(
                 features=MEMORY_FEATURES,
                 after_deadline=True,
             ):
-                await run_blocking(lifecycle_executor(uid), extract_memories, uid, conversation)
+                try:
+                    await run_blocking(
+                        lifecycle_executor(uid),
+                        _extract_memories_until_deleted,
+                        uid,
+                        conversation,
+                        conversation_id,
+                    )
+                except ConversationEffectFenced:
+                    return ConversationFinalizationDisposition.fenced  # Deleted: nothing is owed any more.
             if conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id:
                 stage = 'task_capture'
                 await run_blocking(

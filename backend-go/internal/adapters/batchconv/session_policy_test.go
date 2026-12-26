@@ -8,16 +8,17 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// The cloud sync flag a new conversation carries records the check made in the same transaction.
-func TestOnlyAnOwnerWithCloudSyncOnGetsAConversation(t *testing.T) {
+// A new conversation carries its account's cloud sync setting, read in the same transaction. Off refuses
+// new uploads at intake, so only words of audio accepted before it get here.
+func TestANewConversationCarriesItsAccountsCloudSyncSetting(t *testing.T) {
 	for name, tc := range map[string]struct {
-		owner   map[string]any
-		created bool
+		owner         map[string]any
+		created, sync bool
 	}{
-		"on":                 {owner: map[string]any{"private_cloud_sync_enabled": true}, created: true},
-		"never set":          {owner: map[string]any{"language": "en"}, created: true},
-		"off":                {owner: map[string]any{"private_cloud_sync_enabled": false}},
-		"unreadable setting": {owner: map[string]any{"private_cloud_sync_enabled": "yes"}},
+		"on":                 {owner: map[string]any{"private_cloud_sync_enabled": true}, created: true, sync: true},
+		"never set":          {owner: map[string]any{"language": "en"}, created: true, sync: true},
+		"off":                {owner: map[string]any{"private_cloud_sync_enabled": false}, created: true},
+		"unreadable setting": {owner: map[string]any{"private_cloud_sync_enabled": "yes"}, created: true},
 		"migrating":          {owner: map[string]any{"private_cloud_sync_enabled": true, "migration_status": "running"}},
 		"end to end":         {owner: map[string]any{"private_cloud_sync_enabled": true, "data_protection_level": "e2ee"}},
 		"no account":         {},
@@ -46,15 +47,13 @@ func TestOnlyAnOwnerWithCloudSyncOnGetsAConversation(t *testing.T) {
 				}
 				return
 			}
-			if len(rows) != 1 || rows[0].Data()["private_cloud_sync_enabled"] != true {
-				t.Fatalf("created %d conversations without the flag", len(rows))
+			if len(rows) != 1 || rows[0].Data()["private_cloud_sync_enabled"] != tc.sync {
+				t.Fatalf("created %d conversations, want one with cloud sync %v", len(rows), tc.sync)
 			}
 		})
 	}
 }
 
-// Turning cloud sync off later stops publication in Postgres, before this writer: see
-// TestPublicationPageMatchesReplayEligibility and TestRefusalErasesUnpublishedVendorText in sessionprivacy.
 func TestDeletedConversationGetsNoTextThoughItsFlagSaysCloudSyncIsOn(t *testing.T) {
 	db, ctx := docstoretest.Open(t), t.Context()
 	user := db.Raw.Collection("users").Doc(testSessionOwner)

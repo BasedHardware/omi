@@ -279,6 +279,11 @@ func (s *Store) undoRetention(ctx context.Context, tx pgx.Tx, a queue.Admitting,
 	return err
 }
 
+// lockUpload is lockAdmission for new audio, which an owner with cloud sync off cannot add.
+func (s *Store) lockUpload(ctx context.Context, tx pgx.Tx, uid string) error {
+	return s.lockOwner(ctx, tx, uid, pg.SessionUploadRefusal)
+}
+
 // Both upload admission and first-time retention take the tenant lock.
 func (s *Store) lockAdmission(ctx context.Context, tx pgx.Tx, uid string) error {
 	return s.lockOwner(ctx, tx, uid, "refused")
