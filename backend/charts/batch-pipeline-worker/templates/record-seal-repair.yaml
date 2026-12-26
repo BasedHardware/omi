@@ -23,6 +23,10 @@
 apiVersion: batch/v1
 kind: CronJob
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: record-seal-repair
 spec:
   suspend: {{ .Values.recordSealRepair.suspend }}
@@ -48,6 +52,10 @@ spec:
       {{- end }}
       template:
         metadata:
+          {{- with $.Values.chartSourceCommit }}
+          annotations:
+            omi.ai/chart-source-commit: {{ . | quote }}
+          {{- end }}
           labels:
             app.kubernetes.io/name: record-seal-repair
             service_name: record-seal-repair
