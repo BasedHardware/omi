@@ -136,9 +136,9 @@ Look twice: run `show`, compare the times with the owner's own words, then run t
 It is refused if anything changed in between. Check the account id against the ticket: a wrong one holds a stranger's
 sound until somebody lifts it.
 
-The command erases nothing that is stored. `--apply` is refused unless `DELETED_TIME_ENABLED=on` is set where you run it. Set it
-only when the servers have it on too: the command cannot see their setting, and without them the time has no effect
-(`docs/listen_pusher_pipeline/sync-and-recovery.md`).
+The command erases nothing that is stored. It exists only where `DELETED_TIME_ENABLED=on` is set: without it `ops.py`
+does not know `deleted-time`. Set it only when every server has it on too: the command cannot see their setting, and
+without them the time has no effect (`docs/listen_pusher_pipeline/sync-and-recovery.md`).
 
 ## Retention check and DSAR export
 

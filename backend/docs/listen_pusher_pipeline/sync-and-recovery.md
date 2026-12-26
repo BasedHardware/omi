@@ -844,11 +844,19 @@ because older apps then erase their file.
 | v3 builder | Lines from the deleted time join no conversation. The time is read before the recordings and compared inside the commit, so one set in between stops that commit. Unreadable: no commit, retried |
 | Reading a recording, playing a conversation, data export, the waiting card | Without the deleted time |
 
-`DELETED_TIME_ENABLED` is `off` (default) or `on`. Off reads nothing, and the Support command
-refuses to set or take back a time. Turn on workerd and the batch workers first, then the upload route; turn off in the
-opposite order. Cost while on: one more document in the batched read before a vendor call and in the builder's commit,
-and one small read per upload, per owner in a GPU admission batch, per Finish, per builder pass and per recording shown.
-Counters:
+`DELETED_TIME_ENABLED` is `off` (default, also when empty or not set) or `on`, in exactly these words. Any other word
+stops the process as it starts, in Python and in Go. Off reads nothing of it, also not what an earlier run left behind:
+no document, no field, no metric, and `ops.py` has no `deleted-time` command. A data export then lists a leftover
+`deletion_times` as `undeclared`, as it does any collection it does not know.
+
+An earlier draft called the switch `DELETED_TIME_MODE` (Helm: `intake.deletedTime`). This code ignores the old name, but
+the draft's images obey it and the chart refuses or carries over the old value. Remove both from every service and
+values file, and drain draft images, before relying on off. Turn on workerd and the batch workers first, then the upload
+route; turn off in the opposite order. While some of them are on and others off, held sound can still get through, so
+set no real time until all of them are on.
+
+Cost while on: one more document in the batched read before a vendor call and in the builder's commit, and one small read
+per upload, per owner in a GPU admission batch, per Finish, per builder pass and per recording shown. Counters:
 `omi_deleted_time_verdicts_total{site,verdict}` and `omi_go_deleted_time_verdicts_total{verdict}`.
 
 The builder keeps the deleted time in memory only (`ACCOUNT_DELETED`). Stored on a recording as `deleted_spans` it would

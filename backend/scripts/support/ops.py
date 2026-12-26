@@ -11,6 +11,7 @@ cloud credentials, for holds, retention checks, DSAR exports and account operati
     python scripts/support/ops.py --ticket T --actor A --reason R hold list
     python scripts/support/ops.py --ticket T --actor A --reason R deletion-request set UID --whole-account --apply
     python scripts/support/ops.py --ticket T --actor A --reason R deletion-request clear UID --apply
+    (deleted-time exists only with DELETED_TIME_ENABLED=on)
     python scripts/support/ops.py --ticket T --actor A --reason R deleted-time show UID
     python scripts/support/ops.py --ticket T --actor A --reason R deleted-time set UID --everything --before 2026-12-01T10:00Z --apply
     python scripts/support/ops.py --ticket T --actor A --reason R deleted-time lift UID --index 0 --revision 1 --apply
