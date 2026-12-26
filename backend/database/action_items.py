@@ -701,7 +701,8 @@ def get_action_items(
     filtering deleted rows so Windows can advance by the returned count.
     All buckets share the request budget and per-RPC timeout (#11831).
     MCP preserves missing owners as null instead of the app default.
-    ``fill_with_completed=False`` returns only open rows when they are short of the page.
+    ``fill_with_completed=False`` is a search read: only open rows, and never more documents than a
+    page of the newest needs, where a list ranks the whole open set first.
     """
     offset = max(0, int(offset or 0))
     if limit is None or limit <= 0:
@@ -739,7 +740,7 @@ def get_action_items(
             q = q.where(filter=FieldFilter('completed', '==', completed_filter))
         component = ReadComponent.COMPLETED if completed_filter else ReadComponent.INCOMPLETE
         scan_budget = _list_scan_budget(row_budget)
-        if completed_filter is False and not due_ordered:
+        if completed_filter is False and not due_ordered and fill_with_completed:
             # Only a due range streams in list order. Any other prefix is cut by document id or
             # creation date: ranking it hides urgent tasks and makes pages overlap and skip.
             # Rank the whole open set, then cut the page.
