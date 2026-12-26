@@ -61,6 +61,7 @@ GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 ACCOUNT_ANALYTICS_ERASE_FLAG_KEY = 'account_analytics_erase'
 PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
+AUDIO_RESEND_FLAG_KEY = 'audio_resend'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -424,6 +425,13 @@ EXPERIMENTS = {
         'the rule admits gets up to 100 of their explicit, learned and People spellings (about 3 document reads per '
         '15 minutes fleet-wide) and that owner\'s windows decode boosted. Off, the owner gets the empty entry with no '
         'read, so the worker forgets any phrases it held and decodes that owner exactly as before.'
+    ),
+    AUDIO_RESEND_FLAG_KEY: (
+        'GET /v2/sync-local-files/audio-resend lists the stretches of time whose saved sound the server asks this '
+        'account\'s phone for, and POST /v2/sync-local-files/audio-resend/{window_id} takes the phone\'s files for one '
+        'of them (utils/batch_pipeline/resent_audio.py). Sound is stored only where it reproduces the key of a piece '
+        'that was already transcribed, in that piece\'s own conversation. Nothing is transcribed, no conversation is '
+        'created and no allowance is used. Off, both paths return 404 and nothing is read or written.'
     ),
 }
 
