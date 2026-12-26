@@ -53,10 +53,14 @@ final class WifiSyncService: ObservableObject {
   private let deviceProvider = DeviceProvider.shared
   private let walServiceOverride: WALService?
 
+  /// The store of the current attempt, chosen when it starts. An attempt keeps
+  /// writing to that account's store even if the account changes meanwhile.
+  private var attemptStore: WALService?
+
   private var activeWalService: WALService {
-    // Keep the production singleton lazy: constructing an injected test
-    // service must never recover the real user's WAL directory.
-    walServiceOverride ?? WALService.shared
+    // Resolved lazily: constructing an injected test service must never
+    // recover the real user's WAL directory.
+    walServiceOverride ?? attemptStore ?? WALService.shared
   }
 
   private var tcpConnection: NWConnection?
@@ -117,7 +121,14 @@ final class WifiSyncService: ObservableObject {
       throw WifiSyncServiceError.notSupported
     }
 
+    // With nobody signed in the audio stays on the device.
+    let store = walServiceOverride ?? WALService.shared
+    guard store.acceptsRecordings else {
+      throw WifiSyncServiceError.notSignedIn
+    }
+
     isSyncing = true
+    attemptStore = store
     errorMessage = nil
     status = .off
 
@@ -450,9 +461,10 @@ final class WifiSyncService: ObservableObject {
 
   private func finishSync() async {
     guard let wal = currentWal else { return }
+    let store = activeWalService
 
     // Save downloaded data
-    await activeWalService.updateWalWithDownloadedData(
+    await store.updateWalWithDownloadedData(
       walId: wal.id,
       downloadedBytes: totalBytesDownloaded,
       frames: downloadedFrames
@@ -464,7 +476,7 @@ final class WifiSyncService: ObservableObject {
     // internet route before uploading downloaded WALs to cloud.
     await cleanup()
 
-    await activeWalService.syncToCloud()
+    await store.syncToCloud()
 
     logger.info("WiFi sync completed: \(frameCount) frames")
   }
@@ -498,6 +510,7 @@ final class WifiSyncService: ObservableObject {
     isSyncing = false
     status = .off
     currentWal = nil
+    attemptStore = nil
     downloadedFrames = []
     totalBytesDownloaded = 0
     transferSpeed = 0
@@ -509,6 +522,7 @@ final class WifiSyncService: ObservableObject {
 
 enum WifiSyncServiceError: LocalizedError {
   case deviceNotConnected
+  case notSignedIn
   case notSupported
   case setupFailed(String)
   case deviceFailed
@@ -522,6 +536,8 @@ enum WifiSyncServiceError: LocalizedError {
     switch self {
     case .deviceNotConnected:
       return "Device not connected"
+    case .notSignedIn:
+      return "Sign in to sync recordings from your device"
     case .notSupported:
       return "Device does not support WiFi sync"
     case .setupFailed(let reason):

@@ -106,6 +106,18 @@ def _stub_fastapi():
     sys.modules["fastapi.templating"] = fat
 
 
+def _stub_redis():
+    """The callback names Redis's error class; this suite must also run where the package is missing."""
+    try:
+        import redis.exceptions
+    except ImportError:
+        redis_mod = types.ModuleType("redis")
+        redis_mod.exceptions = types.ModuleType("redis.exceptions")
+        redis_mod.exceptions.RedisError = type("RedisError", (Exception,), {})
+        sys.modules["redis"] = redis_mod
+        sys.modules["redis.exceptions"] = redis_mod.exceptions
+
+
 class _FakeStateStore(types.ModuleType):
     """Dict-backed stand-in for the db.py state helpers (Redis setex/getdel semantics)."""
 
@@ -141,6 +153,7 @@ def _stub_db_and_models():
 
 _stub_requests()
 _stub_fastapi()
+_stub_redis()
 _stub_db_and_models()
 
 import hashlib
@@ -310,6 +323,25 @@ class RouterFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(retry_state, state)
         self.assertEqual(notion_client.consume_state_token(retry_state), "uid-abc")
         self.assertIsNotNone(page["context"].get("error_message"))
+
+    async def test_refused_credential_store_shows_the_setup_page(self):
+        """A store that is down, or refuses an account in deletion, is a retry page and never "connected"."""
+        from redis.exceptions import RedisError
+
+        state = notion_client.issue_state_token("uid-abc")
+        found = {"result": [types.SimpleNamespace(id="db-1")]}
+        with unittest.mock.patch.object(
+            notion_client, "get_access_token", return_value={"result": types.SimpleNamespace(access_token="tok")}
+        ), unittest.mock.patch.object(
+            notion_client, "get_databases_edited_time_desc", return_value=found
+        ), unittest.mock.patch.object(
+            conversation_created, "validate_database", return_value=True
+        ), unittest.mock.patch.object(
+            conversation_created, "store_notion_crm_api_key", side_effect=RedisError("refused")
+        ):
+            page = await conversation_created.callback_auth_notion_crm(MagicMock(), state, "some-code")
+        self.assertEqual(page["template"], "setup_notion_crm.html")
+        self.assertIn("400006", page["context"]["error_message"])
 
 
 if __name__ == "__main__":

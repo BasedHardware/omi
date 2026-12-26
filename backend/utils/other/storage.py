@@ -21,6 +21,7 @@ from utils.observability.reasons import TemporaryFileReason
 from utils.observability.sync_phases import sync_phase
 import base64
 import datetime
+import google_crc32c
 from utils.other.record_wal_readback import verified_original
 import hashlib
 import io
@@ -59,9 +60,9 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tupl
 from concurrent.futures import as_completed, wait, FIRST_COMPLETED
 
 from utils.executors import postprocess_executor, storage_executor
+from utils.other.account_purge_pool import account_purge_pool
 from utils.other import audio_opus
 from utils.other.audio_opus import decode_opus_to_pcm, encode_pcm_to_opus
-import google_crc32c
 from google.api_core.exceptions import PreconditionFailed
 from google.cloud.exceptions import NotFound, NotFound as BlobNotFound
 
@@ -230,6 +231,7 @@ def _delete_owner_bucket_prefix(
     *,
     account_deletion_uid: str | None = None,
     object_name_allowed: Callable[[str], bool] | None = None,
+    before_page: Callable[[], None] | None = None,
 ) -> int:
     return delete_owner_bucket_prefix(
         bucket,
@@ -237,10 +239,12 @@ def _delete_owner_bucket_prefix(
         real_gcs=uses_real_gcs_bucket(bucket),
         account_deletion_uid=account_deletion_uid,
         object_name_allowed=object_name_allowed,
+        before_page=before_page,
+        purge_submit=account_purge_pool(account_deletion_uid),
     )
 
 
-def _delete_direct_chat_voice_objects(bucket: Any, uid: str) -> int:
+def _delete_direct_chat_voice_objects(bucket: Any, uid: str, before_page: Callable[[], None]) -> int:
     """Erase exact-owner generations without re-expanding their names as prefixes."""
 
     return _delete_owner_bucket_prefix(
@@ -248,6 +252,7 @@ def _delete_direct_chat_voice_objects(bucket: Any, uid: str) -> int:
         f'/tmp/{uid}_',
         account_deletion_uid=uid,
         object_name_allowed=lambda name: _owner_uid_from_sync_path(name) == uid,
+        before_page=before_page,
     )
 
 
@@ -303,8 +308,11 @@ def conversation_recordings_bucket() -> Optional[str]:
     return (os.getenv('BUCKET_MEMORIES_RECORDINGS') or '').strip() or memories_recordings_bucket or None
 
 
-def delete_all_user_storage_objects(uid: str) -> int:
+def delete_all_user_storage_objects(uid: str, *, before_page: Callable[[], None]) -> int:
     """Purge every non-recordings configured GCS prefix owned by ``uid``.
+
+    ``before_page`` runs ahead of every page of deletes and raises when the wipe
+    may not continue: a hold, a lost run lock or a gate somebody else took.
 
     The account deletion worker calls this while it owns the account-wide
     destructive-operation gate. Prefix enumeration is intentionally broader
@@ -336,18 +344,21 @@ def delete_all_user_storage_objects(uid: str) -> int:
                 continue
             seen_buckets.add(key)
             if prefix == f'/tmp/{uid}_':
-                deleted += _delete_direct_chat_voice_objects(bucket, uid)
+                deleted += _delete_direct_chat_voice_objects(bucket, uid, before_page)
                 continue
             if bucket_name == private_cloud_sync_bucket and prefix == f'diagnostics/{uid}/':
                 # Remove ticket lookups alongside their owner-scoped bundles.
-                for blob in list(bucket.list_blobs(prefix=prefix)):
+                bundles = list(bucket.list_blobs(prefix=prefix))
+                if bundles:
+                    before_page()
+                for blob in bundles:
                     ticket = blob.name.rsplit('/', 1)[-1].removesuffix('.json')
                     if len(ticket) == 12 and all(c in '0123456789ABCDEF' for c in ticket):
                         lookup = bucket.blob(f'diagnostics/tickets/{ticket}.json')
                         if lookup.exists():
                             lookup.delete()
                             deleted += 1
-            deleted += _delete_owner_bucket_prefix(bucket, prefix, account_deletion_uid=uid)
+            deleted += _delete_owner_bucket_prefix(bucket, prefix, account_deletion_uid=uid, before_page=before_page)
     return deleted
 
 
@@ -577,25 +588,11 @@ def download_postprocessing_audio(file_path: str, destination_file_path: str) ->
 # ************************************************
 
 
-def upload_conversation_recording(file_path: str, uid: str, conversation_id: str) -> str:
-    bucket = _get_storage_client().bucket(memories_recordings_bucket)
-    path = f'{uid}/{conversation_id}.wav'
-    blob = bucket.blob(path)
-    with owner_storage_write_gate(uid, bucket):
-        blob.upload_from_filename(file_path)
-    return _blob_public_url(blob, memories_recordings_bucket, path)
-
-
-def get_conversation_recording_if_exists(uid: str, memory_id: str) -> Optional[str]:
-    logger.info(f'get_conversation_recording_if_exists {uid} {memory_id}')
-    bucket = _get_storage_client().bucket(memories_recordings_bucket)
-    path = f'{uid}/{memory_id}.wav'
-    blob = bucket.blob(path)
-    if blob.exists():
-        file_path = f'_temp/{memory_id}.wav'
-        blob.download_to_filename(file_path)
-        return file_path
-    return None
+def conversation_recording_exists(uid: str, memory_id: str) -> bool:
+    name = conversation_recordings_bucket()
+    if not name or any(not part or '/' in part or part in ('.', '..') for part in (uid, memory_id)):
+        return False
+    return _get_storage_client().bucket(name).blob(f'{uid}/{memory_id}.wav').exists(timeout=10)
 
 
 def delete_all_conversation_recordings(uid: str) -> int:

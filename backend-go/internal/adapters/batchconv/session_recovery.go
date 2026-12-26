@@ -401,7 +401,8 @@ func (s SessionWriter) reclaimOwn(tx *docstore.Tx, user docstore.Ref, row sessio
 		tx.Update(ref, map[string]any{sessionBinding: row.ID})
 }
 
-// ownerPolicy reads the owner's settings and refuses new words they no longer allow.
+// ownerPolicy reads the owner's settings and refuses new words they no longer allow. Cloud sync off
+// refuses new uploads at intake. Words of audio accepted before it are still published.
 func (s SessionWriter) ownerPolicy(tx *docstore.Tx, path string, user docstore.Ref, original map[string]any) (map[string]any, string, error) {
 	var policy map[string]any
 	found, err := s.read(tx, path, user, &policy)
@@ -415,9 +416,7 @@ func (s SessionWriter) ownerPolicy(tx *docstore.Tx, path string, user docstore.R
 	if level == "" {
 		level = "enhanced"
 	}
-	cloudSync, configured := policy["private_cloud_sync_enabled"]
-	if (original["data_protection_level"] == "enhanced" && level != "enhanced") || (level != "standard" && level != "enhanced") || policy["migration_status"] != nil ||
-		(configured && cloudSync != true) {
+	if (original["data_protection_level"] == "enhanced" && level != "enhanced") || (level != "standard" && level != "enhanced") || policy["migration_status"] != nil {
 		return nil, "", errors.Join(ErrPrivacy, session.ErrInitializeRefused)
 	}
 	return policy, level, nil

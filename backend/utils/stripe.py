@@ -364,13 +364,27 @@ def cancellation_confirmed(subscription) -> bool:
     )
 
 
+def _ends_within_paid_time(subscription) -> bool:
+    """A fixed end (a refund, a Support correction) inside the paid period, or inside a prepaid year that runs past it."""
+    cancel_at, period_end = subscription.get('cancel_at'), subscription.get('current_period_end')
+    if not isinstance(cancel_at, int) or not isinstance(period_end, int):
+        return False
+    return cancel_at <= max(period_end, prepaid_year.year_end(subscription) or 0)
+
+
 def cancel_subscription(subscription_id: str, keep_until: Optional[int] = None) -> stripe.Subscription:
     """Schedule cancellation or reread Stripe when the subscription ends during the update.
 
-    ``keep_until`` (``prepaid_year.cancel_end``) ends a prepaid year at the year's end instead of the period end."""
-    params: Dict[str, Any] = (
-        {'cancel_at': keep_until, 'proration_behavior': 'none'} if keep_until else {'cancel_at_period_end': True}
-    )
+    ``keep_until`` (``prepaid_year.cancel_end``) ends a prepaid year at the year's end instead of the period end.
+    A subscription that already ends within its paid time keeps that end: Stripe would move it to the period's
+    end, which bills the added time or cuts a prepaid year short. No proration, so an end set after the read is never billed either.
+    """
+    if keep_until is None:
+        live = stripe.Subscription.retrieve(subscription_id)
+        if _ends_within_paid_time(live):
+            return live
+    params: Dict[str, Any] = {'cancel_at': keep_until} if keep_until else {'cancel_at_period_end': True}
+    params['proration_behavior'] = 'none'
     try:
         subscription = stripe.Subscription.modify(subscription_id, **params)
     except stripe.InvalidRequestError as error:

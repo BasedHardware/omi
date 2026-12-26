@@ -127,6 +127,8 @@ import { startTaskPromotionService } from './assistants/tasks/promotionService'
 import { registerGoalGeneration } from './assistants/goals/register'
 import { startRendererServer, rendererBaseUrl } from './rendererServer'
 import { startRewindCapture } from './rewind/captureService'
+import { setRewindAccount } from './rewind/rewindAccount'
+import { registerRewindAccountHandlers } from './rewind/accountIpc'
 import {
   startRewindForegroundCaptureTrigger,
   stopRewindForegroundCaptureTrigger
@@ -336,6 +338,11 @@ app.on('child-process-gone', (_e, details) => {
 // and auto-killing a wedged-but-recoverable UI is a heavier behavior change out of
 // scope here.
 app.on('web-contents-created', (_e, wc) => {
+  const { id } = wc
+  const stopped = (): void => windowStoppedSending(id)
+  wc.on('render-process-gone', stopped)
+  wc.on('did-navigate', stopped) // a load or reload, not a route change
+  wc.on('destroyed', stopped)
   const urlOf = (): string => {
     try {
       return wc.getURL()
@@ -461,15 +468,17 @@ import {
   recordVoiceTurnFailure,
   pruneOrphanedRewindEmbeddings,
   getDbRecoveryStatus,
-  initDatabase,
-  wipeUserData
+  initDatabase
 } from './ipc/db'
 import {
   beginUpload,
   endUpload,
+  markBeingSent,
   mayUpload,
   pauseUploads,
-  resumeUploads
+  resumeUploads,
+  stoppedSending,
+  windowStoppedSending
 } from './ipc/uploadGate'
 
 // The first time the user closes the window to the tray, tell them Omi is still
@@ -733,7 +742,14 @@ app.whenReady().then(async () => {
       // `*` does NOT cover Authorization even for non-credentialed requests, so
       // list it (and content-type) explicitly alongside the wildcard.
       'access-control-allow-headers': ['authorization, content-type, *'],
-      'access-control-allow-methods': ['GET, POST, PUT, PATCH, DELETE, OPTIONS']
+      'access-control-allow-methods': ['GET, POST, PUT, PATCH, DELETE, OPTIONS'],
+      // The renderer can read only the headers named here. Keep what the server names.
+      'access-control-expose-headers': [
+        ...Object.entries(details.responseHeaders ?? {})
+          .filter(([name]) => name.toLowerCase() === 'access-control-expose-headers')
+          .flatMap(([, value]) => value),
+        'X-Omi-Has-More, X-Omi-Conversation-Page-Size, X-Omi-List-Truncated'
+      ]
     }
     // Preflight gotcha (surfaces only with webSecurity ON): a CORS preflight
     // OPTIONS must get a 2xx carrying the allow-* headers or the browser blocks
@@ -826,12 +842,18 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle(
     'db:claimConversationForPosting',
-    async (_e, id: string, resetAttempts?: boolean) =>
-      claimConversationForPosting(id, resetAttempts)
+    async (e, id: string, resetAttempts?: boolean) => {
+      const won = claimConversationForPosting(id, resetAttempts)
+      if (won) markBeingSent(id, e.sender.id)
+      return won
+    }
   )
   ipcMain.handle('uploads:begin', async () => beginUpload())
   ipcMain.handle('uploads:may', async (_e, ticket: number | null) => mayUpload(ticket))
-  ipcMain.handle('uploads:end', async () => endUpload())
+  ipcMain.handle('uploads:end', async (e, id: string) => {
+    stoppedSending(id, e.sender.id)
+    endUpload()
+  })
   ipcMain.handle('uploads:pause', async () => pauseUploads())
   ipcMain.handle('uploads:resume', async () => resumeUploads())
   // PR8: LiveNotes — AI + manual notes during a live recording (local-only).
@@ -858,9 +880,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:recordVoiceTurnFailure', async (_e, idempotencyKey: string, error: string) =>
     recordVoiceTurnFailure(idempotencyKey, error)
   )
-  // Sign-out teardown: clear every user-scoped table so a second account on this
-  // machine can't see the prior user's local data (renderer authTeardown.ts).
-  ipcMain.handle('db:wipeUserData', async () => wipeUserData())
+  registerRewindAccountHandlers(() => mainWindow?.webContents)
   registerOmiListenHandlers((ownerId) => {
     const captureWc = getCaptureWc()
     const mainWc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
@@ -1006,6 +1026,8 @@ app.whenReady().then(async () => {
   onSessionReset(() => {
     resetPendingDeletes()
     resetBackendDegraded()
+    // Second signal next to rewind:setAccount. The E2E shell has no Firebase session.
+    if (process.env.OMI_E2E_FAKE_AUTH !== '1') setRewindAccount(null)
   })
   // FIX (ii): keep the in-memory task-embedding index consistent — every hard-delete
   // path in the sync engine (deleteTask + the reconcile sweep) hands the storage-
