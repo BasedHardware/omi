@@ -6,7 +6,11 @@ from datetime import datetime
 from typing import Any
 
 from database.account_deletion_marker import account_deletion_document
-from database.account_deletion_policy import account_deletion_marker_blocks_access, account_deletion_restorable
+from database.account_deletion_policy import (
+    account_deletion_blocks_access,
+    account_deletion_restorable,
+    normalize_account_deletion_status,
+)
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
@@ -20,6 +24,10 @@ class ConversationEffectFenced(RuntimeError):
 
 class AccountUnavailable(ConversationEffectFenced):
     """The account is in deletion, so nothing may be written for it."""
+
+    def __init__(self, message: str, *, status: str | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 class ConversationEffectSourceChanged(ConversationEffectFenced):
@@ -113,12 +121,16 @@ def _read_current_conversation(transaction, client, uid: str, conversation_id: s
     return snapshot
 
 
+def _deletion_status(snapshot) -> str | None:
+    raw_status = (snapshot.to_dict() or {}).get('wipe_status')
+    return normalize_account_deletion_status(marker_exists=snapshot.exists, raw_status=raw_status)
+
+
 def require_active_account(transaction, client, uid: str) -> None:
     snapshot = account_deletion_document(uid, firestore_client=client).get(transaction=transaction)
-    if account_deletion_marker_blocks_access(
-        marker_exists=snapshot.exists, raw_status=(snapshot.to_dict() or {}).get('wipe_status')
-    ):
-        raise AccountUnavailable('conversation effect account unavailable')
+    status = _deletion_status(snapshot)
+    if account_deletion_blocks_access(status):
+        raise AccountUnavailable('conversation effect account unavailable', status=status)
 
 
 def require_account_not_erasing(transaction, client, uid: str) -> None:
@@ -128,8 +140,6 @@ def require_account_not_erasing(transaction, client, uid: str) -> None:
     claimed is removed by it, and is kept if the owner cancels instead.
     """
     snapshot = account_deletion_document(uid, firestore_client=client).get(transaction=transaction)
-    status = (snapshot.to_dict() or {}).get('wipe_status')
-    if account_deletion_marker_blocks_access(
-        marker_exists=snapshot.exists, raw_status=status
-    ) and not account_deletion_restorable(status):
-        raise AccountUnavailable('account is being erased')
+    status = _deletion_status(snapshot)
+    if account_deletion_blocks_access(status) and not account_deletion_restorable(status):
+        raise AccountUnavailable('account is being erased', status=status)

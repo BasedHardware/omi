@@ -7,23 +7,21 @@ until the owner can no longer cancel. The race itself runs on the Firestore emul
 
 import asyncio
 import json
-from contextlib import nullcontext
-from copy import deepcopy
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
 
 import pytest
+from fastapi import HTTPException
 from google.api_core.exceptions import ServiceUnavailable
 
 from config import shopify_prepaid_grant as grant_config
 from database import (
-    batch_pipeline_purge,
     chat,
     conversation_headroom,
     conversation_recorded_time,
     daily_summaries,
     device_pairing_state,
     lead_agent,
+    live_account_writes,
     notifications,
     shopify_prepaid_grants,
     users,
@@ -31,78 +29,16 @@ from database import (
     x_posts,
 )
 from database.conversation_effect_fence import AccountUnavailable
-from tests.unit.fixtures import strict_firestore_transaction as strict
+from tests.support.account_deletion_store import store  # noqa: F401
 from utils import x_connector
+from utils.other import endpoints
 
 UID, OTHER = 'u1', 'u2'
 NOW = datetime(2026, 12, 25, tzinfo=timezone.utc)
 
 
-class _Transaction(strict.StrictFirestoreTransaction):
-    """The strict read-before-write order, with a flat merge on any path."""
-
-    def set(self, ref, data, *, merge=False):
-        self._assert_reference_belongs(ref)
-        self.has_written = True
-        self._database.rows[ref.path] = {**(self._database.rows.get(ref.path) or {} if merge else {}), **deepcopy(data)}
-
-
-class _Document(strict.StrictFirestoreDocument):
-    def collection(self, name):
-        return _Collection(self._database, (*self.path, name))
-
-    def get(self, transaction=None, *, field_paths=None, **kwargs):
-        if self.path[0] == 'account_deletions' and self._database.unreadable:
-            raise ServiceUnavailable('marker unreadable')
-        return super().get(transaction, **kwargs)
-
-
-class _Collection(strict.StrictFirestoreCollection):
-    def document(self, name):
-        return _Document(self._database, (*self._path, name))
-
-
-class _Store(strict.StrictFirestore):
-    unreadable = projected = False
-
-    def collection(self, name):
-        return _Collection(self, (name,))
-
-    def transaction(self, max_attempts=None):
-        return _Transaction(self)
-
-    def written(self, uid):
-        """Rows that belong to ``uid``, without the seeded grant and deletion marker."""
-        return {
-            path: row
-            for path, row in self.rows.items()
-            if uid in path and path[0] != 'account_deletions' or row.get('claimed_by_uid') == uid
-        }
-
-
-@pytest.fixture
-def store(monkeypatch):
-    fake = _Store()
-    for module in (users, notifications, chat, daily_summaries, x_posts, x_connector):
-        monkeypatch.setattr(module, 'db', fake)
-    monkeypatch.setattr(users, 'get_data_plane_firestore_client', lambda: fake)
-    monkeypatch.setattr(users, 'try_acquire_client_device_write_lock', lambda *_: True)
-    monkeypatch.setattr(users, 'try_acquire_user_platform_write_lock', lambda *_: True)
-    monkeypatch.setattr(notifications, 'get_memory_cache', MagicMock)
-    monkeypatch.setattr(users, 'invalidate', lambda *_: None)
-    monkeypatch.setattr(users, 'legacy_projection_enabled', lambda: fake.projected)
-    monkeypatch.setattr(users, 'account_authority_writer_enabled', lambda: False)
-    monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda *_, **__: None)
-    monkeypatch.setattr(device_pairing_state, '_resolve_account_created_at', lambda *_: None)
-    monkeypatch.setattr(device_pairing_state, '_has_prior_non_untrusted_conversation', lambda _: False)
-    monkeypatch.setattr(shopify_prepaid_grants, 'writing', lambda *_: nullcontext())
-    monkeypatch.setattr(shopify_prepaid_grants.go_paid_release, 'owe', lambda *_: None)
-    monkeypatch.setattr(x_posts, 'account_deletion_blocks_user_work', lambda _: False)
-    return fake
-
-
-def _ordered_token(db, uid):
-    token = {'fcm_token': 't', 'device_key': 'ios_1', 'time_zone': 'Europe/London', 'registration_order': 1}
+def _push_token(db, uid, **order):
+    token = {'fcm_token': 't', 'device_key': 'ios_1', 'time_zone': 'Europe/London', **order}
     return notifications.save_token(uid, token, firestore_client=db)
 
 
@@ -140,7 +76,8 @@ STRICT = {
     'task_integration': lambda db, uid: users.set_task_integration(uid, 'todoist', {'access_token': 's'}),
     'integration': lambda db, uid: users.set_integration(uid, 'notion', {'access_token': 's'}),
     'x_connect': lambda db, uid: x_connector._store_tokens(uid, {'access_token': 's'}),
-    'push_token': _ordered_token,
+    'push_token': _push_token,
+    'push_token_ordered': lambda db, uid: _push_token(db, uid, registration_order=1),
     'summary_hour': lambda db, uid: notifications.set_daily_summary_hour_local(uid, 9, firestore_client=db),
     'mentor': lambda db, uid: notifications.set_mentor_notification_frequency(uid, 2),
     'pairing_seen': lambda db, uid: _pair(db, uid, False),
@@ -167,18 +104,19 @@ LENIENT = {
     ),
     'x_posts': lambda db, uid: x_posts.save_x_posts(uid, [{'id': '1', 'text': 't', 'kind': 'tweet'}]),
     'x_extracted': lambda db, uid: x_posts.mark_memory_extraction_completed(uid, ['1']),
+    'x_registry': lambda db, uid: x_connector._register_user(uid),
     'x_token_refresh': lambda db, uid: x_connector._store_tokens(uid, {'access_token': 's'}, during_grace=True),
     'new_conversation': lambda db, uid: conversation_recorded_time.create_if_absent(
         uid, dict(_CONVERSATION), firestore_client=db
     ),
 }
-RAISING = {**STRICT, **LENIENT}
-ALL = {**RAISING, **QUIET}
+SWALLOWED = {*QUIET, 'x_registry'}
+ALL = {**STRICT, **LENIENT, **QUIET}
 ERASING = ('retrying', 'running', 'failed', 'completed', 'deleting_auth', 'blocked_operational_hold', 'garbled')
 
 
 def _refused(store, name, error):
-    if name in QUIET:
+    if name in SWALLOWED:
         ALL[name](store, UID)
     else:
         with pytest.raises(error):
@@ -239,9 +177,97 @@ def test_a_full_conversation_write_always_asks_for_the_owner(store, monkeypatch,
     conversation_headroom.guard_owner(store.transaction(), store, OTHER)
 
 
-def test_a_refused_write_answers_403():
+# Settings that update an existing row, so the row is there before the deletion is requested.
+UPDATES = {
+    'recording_permission': (lambda uid: users.set_user_store_recording_permission(uid, True)),
+    'migration_end': (lambda uid: users.finalize_migration(uid, 'e2ee')),
+}
+
+
+@pytest.mark.parametrize('name', UPDATES)
+def test_an_update_of_the_existing_row_is_refused_until_the_deletion_is_cancelled(store, name):
+    store.projected = True
+    row = {'store_recording_permission': False, 'data_protection_level': 'enhanced'}
+    store.rows[('users', UID)] = dict(row)
+    store.rows[('account_deletions', UID)] = {'wipe_status': 'pending_deletion'}
+    with pytest.raises(AccountUnavailable):
+        UPDATES[name](UID)
+    assert store.written(UID) == {('users', UID): row}
+    store.rows[('account_deletions', UID)] = {'wipe_status': 'cancelled'}
+    UPDATES[name](UID)
+    assert store.rows[('users', UID)] != row
+
+
+def test_an_old_push_token_is_moved_only_for_an_open_account(store):
+    moved = ('users', UID, 'fcm_tokens', 'unknown_default')
+    store.rows[('users', UID)] = {'fcm_token': 'old'}
+    store.rows[('account_deletions', UID)] = {'wipe_status': 'pending_deletion'}
+    with pytest.raises(AccountUnavailable):
+        _push_token(store, UID)
+    assert moved not in store.rows
+    store.rows[('account_deletions', UID)] = {'wipe_status': 'cancelled'}
+    _push_token(store, UID)
+    assert store.rows[moved]['token'] == 'old'
+
+
+@pytest.mark.parametrize('create, attempts', [(False, 2), (True, 1)])
+def test_only_a_merge_or_set_is_repeated_after_a_throttle(store, monkeypatch, create, attempts):
+    begun = []
+
+    def transaction(**_):
+        begun.append(tx := type(store).transaction(store))
+        if len(begun) == 1:
+            monkeypatch.setattr(tx, '_commit', lambda: (_ for _ in ()).throw(ServiceUnavailable('throttled')))
+        return tx
+
+    monkeypatch.setattr(store, 'transaction', transaction)
+    ref = store.collection('users').document(UID).collection('messages').document('m')
+    write = lambda: live_account_writes.set_for_account(UID, ref, {'a': 1}, client=store, create=create)
+    if create:
+        with pytest.raises(ServiceUnavailable):
+            write()
+    else:
+        write()
+    assert len(begun) == attempts
+
+
+@pytest.mark.parametrize(
+    'name, budgets', [('client_device', [0.0]), ('platform', [1.0, 0.0])]  # The platform writer reads first.
+)
+def test_telemetry_is_not_written_once_the_request_has_no_time_left(store, monkeypatch, name, budgets):
+    left = iter(budgets)
+    monkeypatch.setattr(users, 'request_deadline_remaining_seconds', lambda: next(left))
+    QUIET[name](store, UID)
+    assert store.written(UID) == {} and next(left, None) is None
+
+
+@pytest.mark.parametrize(
+    'status, code',
+    [
+        ('pending_deletion', 'account_pending_deletion'),
+        ('pending', 'account_deletion_in_progress'),
+        ('running', 'account_deletion_in_progress'),
+        ('completed', 'account_deletion_in_progress'),
+    ],
+)
+def test_a_refused_write_answers_like_the_request_gate(store, monkeypatch, status, code):
     from main import app
 
-    response = asyncio.run(app.exception_handlers[AccountUnavailable](None, AccountUnavailable('erasing')))
+    store.rows[('account_deletions', UID)] = {'wipe_status': status}
+    with pytest.raises(AccountUnavailable) as refused:
+        users.set_user_language_preference(UID, 'en')
+    response = asyncio.run(app.exception_handlers[AccountUnavailable](None, refused.value))
     assert response.status_code == 403
-    assert json.loads(response.body) == {'detail': {'code': 'account_deletion_in_progress', 'retryable': False}}
+    assert json.loads(response.body) == {'detail': {'code': code, 'status': status, 'retryable': False}}
+
+    monkeypatch.setattr(endpoints, 'get_user_deletion_wipe_status', lambda _: status)
+    with pytest.raises(HTTPException) as gate:
+        endpoints.enforce_account_deletion_http_access(UID)
+    assert (gate.value.status_code, {'detail': gate.value.detail}) == (403, json.loads(response.body))
+
+
+def test_the_late_refusal_carries_the_erasing_status(store):
+    store.rows[('account_deletions', UID)] = {'wipe_status': 'running'}
+    with pytest.raises(AccountUnavailable) as refused:
+        LENIENT['recap'](store, UID)
+    assert refused.value.status == 'running'

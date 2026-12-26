@@ -96,6 +96,16 @@ def account_deletion_marker_blocks_access(*, marker_exists: bool, raw_status: ob
     )
 
 
+def account_deletion_refusal(status: str | None) -> dict[str, str | bool | None]:
+    """The 403 detail for a refused request. The apps end the session only once the owner can no longer cancel."""
+    pending = status == ACCOUNT_DELETION_GRACE_STATUS
+    return {
+        'code': 'account_pending_deletion' if pending else 'account_deletion_in_progress',
+        'status': status,
+        'retryable': False,
+    }
+
+
 def account_deletion_restorable(status: str | None) -> bool:
     """Whether the owner can still cancel the deletion and keep their data."""
     return status in ACCOUNT_DELETION_RESTORABLE_STATUSES
@@ -110,6 +120,7 @@ __all__ = [
     'DELETION_WIPE_RETRY_MAX_DELAY',
     'account_deletion_blocks_access',
     'account_deletion_marker_blocks_access',
+    'account_deletion_refusal',
     'account_deletion_restorable',
     'deletion_wipe_retry_delay',
     'normalize_account_deletion_status',
