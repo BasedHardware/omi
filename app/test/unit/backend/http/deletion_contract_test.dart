@@ -130,6 +130,7 @@ void main() {
     final offline = await readAccountDeletionForSignIn(api: api, allowCachedOfflineAccount: true, fallback: (_) {});
     expect((offline as ApiSuccess<AccountDeletionStatus>).data.gracePeriodDays, 0);
     expect(offline.data.pendingDeletion, isFalse);
+    expect(offline.data.answered, isFalse);
   });
 
   test('status uses loss_summary; restore and erase-now retain typed failures', () async {

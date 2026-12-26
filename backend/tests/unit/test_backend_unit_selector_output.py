@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -305,3 +306,24 @@ def test_revert_causing_edges_select_their_regression_test(selector, monkeypatch
     selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
 
     assert regression_test in selected
+
+
+@pytest.mark.parametrize(
+    ('path', 'audited'),
+    [
+        ('backend/database/review_changes.py', True),
+        ('backend/utils/speaker_learning_jobs.py', True),
+        ('backend/routers/a_new_module.py', True),
+        ('backend/docs/people-generation-writers.json', True),
+        ('backend/charts/pusher/templates/deployment.yaml', False),
+        ('app/lib/pages/home/page.dart', False),
+    ],
+)
+def test_a_changed_people_writer_meets_its_audit_before_the_merge_queue(selector, path, audited):
+    selected, _ = selector['tests_for_changed_paths']([path], selector['all_tests'])
+    assert ('tests/unit/test_people_generation_inventory.py' in selected) is audited
+
+
+def test_every_audited_people_writer_is_in_the_scope_of_that_rule(selector):
+    audited = json.loads((BACKEND_DIR.parent / selector['INVENTORY']).read_text())
+    assert audited and all(selector['is_people_writer_audit_path'](key.split(':')[0]) for key in audited)

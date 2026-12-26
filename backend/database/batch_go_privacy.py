@@ -67,11 +67,9 @@ def authority_fields(family: str, previous: dict, patch: dict | None, merge: boo
         else:
             following[field] = value
     if family == 'users':
-        fields = {
-            'go_user_refused': patch is None
-            or data_protection_denies(following)
-            or account_recording_policy_denies(following)
-        }
+        protected = patch is None or data_protection_denies(following)
+        sync_off = account_recording_policy_denies(following)
+        fields = {'go_user_refused': protected or sync_off, 'go_sync_off': sync_off and not protected}
     else:
         fields = deletion_fields(patch is not None, following)
     return {**fields, 'go_revision': firestore.SERVER_TIMESTAMP}
@@ -110,8 +108,12 @@ def project_legacy_authority(transaction, client, reference, before, patch, merg
     transaction.set(owner, {**fields, 'go_owner_key': key}, merge=True)
 
 
-def write_user_with_projection(client, uid: str, patch: dict, *, merge: bool | None = None) -> None:
-    """Keep the legacy user mutation and the Go projection atomic."""
+def write_user_with_projection(client, uid: str, patch: dict, *, account_check, merge: bool | None = None) -> None:
+    """Keep the legacy user mutation and the Go projection atomic.
+
+    ``account_check(transaction, client, uid)`` raises when the account may not be written. The caller passes it
+    because the GPU batch image imports this module and must not import the account fence.
+    """
     from database._client import run_transactional
     from database.batch_account_authority import write_account_authority
 
@@ -120,6 +122,7 @@ def write_user_with_projection(client, uid: str, patch: dict, *, merge: bool | N
 
     @firestore.transactional
     def commit(transaction):
+        account_check(transaction, client, uid)
         write_account_authority(transaction, user, patch, operation_id=operation_id, merge=merge, client=client)
 
     run_transactional(client, commit, transient=True)
@@ -179,6 +182,19 @@ def fence_record_retention(uid: str, conversation_id: str, operation_at: str, ve
     )
 
 
+def _sync_off_only(client, uid: str) -> bool:
+    """Whether the account itself still allows Go, whatever reason the projection holds.
+
+    A server without ``go_sync_off`` moves an account to E2EE and leaves the old reason behind.
+    """
+    user = (
+        client.collection('users')
+        .document(uid)
+        .get(field_paths=['data_protection_level', 'migration_status'], timeout=2, retry=None)
+    )
+    return user.exists and not data_protection_denies(user.to_dict() or {})
+
+
 def push_owner_privacy(client, uid: str) -> None:
     """Use the current committed revision, even when a later writer won the race."""
     try:
@@ -192,10 +208,21 @@ def push_owner_privacy(client, uid: str) -> None:
         if revision is None:
             return
         deleting = row.get('blocked') is True or row.get('go_deleting') is True
-        refused = deleting or any(
-            row.get(field) is True for field in ('purging', 'go_user_refused', 'go_deletion_refused')
-        )
-        staging = {'purge_staging': True} if not deleting and row.get('go_user_refused') is True else {}
+        restorable = row.get('purging') is True or row.get('go_deletion_refused') is True
+        policy = row.get('go_user_refused') is True
+        # Cloud sync off alone: workerd takes no new audio, finishes what it accepted and keeps none
+        # of it (allowed + purge_staging). A deletion grace period must not end work a restore resumes.
+        sync_off = policy and not deleting and row.get('go_sync_off') is True
+        if sync_off:
+            try:
+                sync_off = _sync_off_only(client, uid)
+            except Exception:
+                # A deletion grace period or a cleanup refuses this owner whatever the account says.
+                # A later refresh can still add the audio cleanup at this revision.
+                if not restorable:
+                    raise
+        refused = deleting or restorable or (policy and not sync_off)
+        staging = {'purge_staging': True} if policy and not deleting and not (sync_off and restorable) else {}
         _send(
             target,
             {

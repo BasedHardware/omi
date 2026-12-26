@@ -272,7 +272,10 @@ flutter_gen:
   output: lib/gen/
 
 flutter_native_splash:
-  background_image: "assets/images/splash.png"
+  # A solid colour and a centred logo, never a full-screen picture: that is stretched to the window's
+  # shape, and an unfolded phone is not shaped like a phone. The source image is drawn at 4x (114pt).
+  color: "#111111"
+  image: assets/splash/launch_logo.png
   android_12:
     image: assets/images/splash_icon.png
     color: "#000000" # TODO: improve hero banner on android12

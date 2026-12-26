@@ -18,6 +18,7 @@ from config import shopify_prepaid_grant as grant_config
 from config.subscription_promo import PROMO_FIELD
 from database import go_paid_release, redis_db
 from database._client import get_firestore_client, run_transactional
+from database.conversation_effect_fence import require_active_account
 from database.fsr_read_cache import writing
 
 logger = logging.getLogger(__name__)
@@ -173,6 +174,7 @@ def claim_grant(
 
     @transactional
     def _claim(transaction) -> tuple[str, Optional[int]]:
+        require_active_account(transaction, client, uid)
         grant_snapshot = grant_ref.get(transaction=transaction)
         user_snapshot = user_ref.get(transaction=transaction, field_paths=USER_FIELDS)
         grant = grant_snapshot.to_dict() if grant_snapshot.exists else None

@@ -532,12 +532,17 @@ spends no pacing, owner or fleet budget, and asks again after 10 minutes, doubli
 reserved and keeps that hold as its next one. Deferred summaries still run. The first accepted hold or a
 tap clears the pause. An upgrade accepted during a wait takes effect at once and keeps the pause.
 
+A visit that fails because a Firestore transaction expired or lost to another writer leaves the release running for
+the next sweep. Any other failure ends a release that has no hold reserved.
+
 A waiting release reads `waiting_choice` in `processing_backlog.snapshot`, so apps list the recordings and offer
 Process. A tap starts a new manual choice and asks intake again at the next sweep. On a trial grant, or with
 a reservation open, it only clears the pause. A finite plan's release still ends with its month, waiting or not.
 
 `go_missing_target`, `go_unsupported_target` and `python_prior_content` concern one hold, so the release
-passes it over: waiting for it would block every other hold.
+passes it over: waiting for it would block every other hold. A hold whose conversation the live lane owns
+(`go_record_target`, or `record_capture_pending` off Go) is passed over for the same reason. Its hours are
+given back and its audio stays held.
 
 A paid owner's tap expires at the monthly rollover only when recovery spends a
 finite allowance (Plus keeps the monthly tap, so prior consent never spends a new
