@@ -108,10 +108,12 @@ export function startedBeforeWipe(c: { startedAt: number; kind?: string }): bool
 }
 
 /** Clear every user-data table in one transaction. Rolls back on any failure so a
- *  partial wipe can't leave one account's data behind while dropping another's. */
-export function wipeUserDataOn(d: WipeableDb): void {
+ *  partial wipe can't leave one account's data behind while dropping another's. `keep` runs
+ *  first, in the same transaction: when it fails, nothing is cleared. */
+export function wipeUserDataOn(d: WipeableDb, keep?: () => void): void {
   d.exec('BEGIN')
   try {
+    keep?.()
     for (const table of USER_DATA_TABLES) {
       // Legacy data bootstrap is additive and deliberately fail-open for the
       // app. If it failed before creating every optional mirror table, account
