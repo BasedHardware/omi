@@ -20,11 +20,16 @@ class Rows(dict):
         super().__init__(data)
         self.reads = []
         self.unavailable = False
+        self.history_hidden = False
 
 
 class Reference:
     def __init__(self, rows, path=''):
         self.rows, self.path = rows, path
+
+    def transaction(self, *, max_attempts, read_only):
+        assert read_only and max_attempts == 1
+        return self.rows
 
     def collection(self, part):
         return Reference(self.rows, (self.path + '/' + part).strip('/'))
@@ -53,14 +58,8 @@ def rows(monkeypatch):
         }
     )
     monkeypatch.setattr(source, 'get_data_plane_firestore_client', lambda: Reference(rows))
-
-    def transaction(client, *, max_attempts, read_only):
-        assert read_only and max_attempts == 1
-        return rows
-
-    monkeypatch.setattr(Reference, 'transaction', transaction, raising=False)
     monkeypatch.setattr(source.firestore, 'transactional', lambda fn: fn)
-    monkeypatch.setattr(source.history_gate, 'hides', lambda uid, row: False)
+    monkeypatch.setattr(source.history_gate, 'hides', lambda uid, row: rows.history_hidden)
     return rows
 
 
@@ -92,7 +91,7 @@ def rows(monkeypatch):
         'history',
     ],
 )
-def test_current_source_metadata(rows, monkeypatch, state):
+def test_current_source_metadata(rows, state):
     if state in ('row', 'owner'):
         del rows[CARD if state == 'row' else OWNER]
     elif state in ('pending', 'running'):
@@ -106,7 +105,7 @@ def test_current_source_metadata(rows, monkeypatch, state):
     elif state == 'mismatch':
         rows[CARD]['external_data'] = {}
     elif state == 'history':
-        monkeypatch.setattr(source.history_gate, 'hides', lambda *_: True)
+        rows.history_hidden = True
     elif state != 'visible':
         rows[CARD][state] = {'held': True} if state == 'sync_processing_hold' else True
     assert source.allowed('owner', 'card', SESSION) is (state in ('visible', 'hold'))
@@ -244,7 +243,7 @@ def test_missing_identifier_and_inactive_owner(rows):
     'block',
     ['marker', 'cut', 'pending', 'private', 'e2ee', 'transfer', 'missing', 'untrusted', 'lock', 'cycle', 'none'],
 )
-def test_backing_sources_for_created_and_summary(rows, monkeypatch, lineage, block):
+def test_backing_sources_for_created_and_summary(rows, lineage, block):
     card = rows[CARD]
     path = OWNER + '/conversations/sound'
     rows[path] = {'status': 'completed', 'recording': lineage in ('v3', 'nested')}
@@ -266,7 +265,6 @@ def test_backing_sources_for_created_and_summary(rows, monkeypatch, lineage, blo
     elif block == 'marker':
         rows[OWNER + '/deleted_conversations/sound'] = {}
     elif block == 'untrusted':
-        monkeypatch.setattr(source.media_disclosure.pairing, 'resolve_pairing_anchor', lambda *a, **k: None)
         rows[path]['capture_time_trust'] = 'untrusted'
     else:
         rows[path].update(
@@ -297,8 +295,7 @@ def test_backing_sources_for_created_and_summary(rows, monkeypatch, lineage, blo
         {'sync_bridge_pending': {'curated': True}},
     ],
 )
-def test_direct_source_policy_on_every_attempt(rows, monkeypatch, fields):
-    monkeypatch.setattr(source.media_disclosure.pairing, 'resolve_pairing_anchor', lambda *a, **k: None)
+def test_direct_source_policy_on_every_attempt(rows, fields):
     rows[CARD].update(fields)
     assert not source.allowed('owner', 'card', realtime=True)
     assert not source.allowed('owner', 'card')
