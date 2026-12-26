@@ -2166,7 +2166,7 @@ class SharedPreferencesUtil {
       await removal;
     }
     if (pausedSince != null) {
-      await prefs.setInt(_pauseLeftBehindKey, LegacyPauseWindowStore.clock().millisecondsSinceEpoch ~/ 1000);
+      await prefs.setInt(_pauseLeftBehindKey, LegacyPauseWindowStore.nowSeconds());
     }
     await retainRecordingParks(prefs);
     return true;
