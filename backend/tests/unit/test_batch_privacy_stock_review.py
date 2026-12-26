@@ -52,3 +52,38 @@ def test_terminal_evidence_and_obligations(monkeypatch, proof):
         dict(ledger, expected_update_time=ledger['row_version']), refs
     )
     assert audit.classify('example', intent, ledger) == 'unverified_hold'
+
+
+def test_job_lane_requires_job_version_even_with_matching_digest(proof):
+    _, ledger = proof
+    stamp = ledger['row_version']
+    ledger['proof_basis'] = 'source_job_lane'
+    refs = ledger['source_proof_refs'] = {
+        'proof_basis': 'source_job_lane',
+        'source_receipt_exists': True,
+        'target_receipt_exists': True,
+        'target_receipt_update_time': stamp,
+        'source_receipt_create_time': stamp,
+        'source_receipt_update_time': stamp,
+        'proof_versions': [stamp] * 4,
+    }
+    spec = dict(ledger, expected_update_time=stamp)
+    ledger['evidence_digest'] = audit.compute_evidence_digest(spec, refs)
+    assert audit.evidence_matches(ledger)
+    refs['proof_versions'].pop()
+    ledger['evidence_digest'] = audit.compute_evidence_digest(spec, refs)
+    assert not audit.evidence_matches(ledger)
+
+
+def test_archive_followup_is_separate_from_unresolved_erasure(monkeypatch, proof):
+    monkeypatch.setattr(audit, 'verify_ledger_record', lambda *a, **kw: (True, ''))
+    intent, ledger = proof
+    counts = audit.Counter()
+    for obligations in ([], ['archive_decision'], ['archive_decision', 'delete_receipt'], ['unknown']):
+        ledger['obligations'] = obligations
+        counts[audit.classify('example', intent, ledger)] += 1
+    counts['verified_transfer_pending_review'] += 1
+    summary = audit.summarize(counts)
+    assert summary['stock'] == 5
+    assert summary['residual_audit_rows'] == 1
+    assert summary['open_review'] == 3

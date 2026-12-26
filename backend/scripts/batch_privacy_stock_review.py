@@ -3,6 +3,8 @@
 Run from backend with python -m scripts.batch_privacy_stock_review using read-only
 application default credentials. At most 1001 intents and 1000 ledger reads.
 A verified transfer establishes custody only. Pending reviews remain open.
+open_review counts unresolved erasure work. Archive-only follow-up for a
+verified terminal decision is counted separately in residual_audit_rows.
 """
 
 from collections import Counter
@@ -55,11 +57,26 @@ def evidence_matches(ledger):
         }:
             return False
         expected = [refs['source_receipt_create_time'], refs['source_receipt_update_time']]
-        if refs['target_receipt_exists'] is True:
-            expected.insert(0, refs['target_receipt_update_time'])
-        elif refs['target_receipt_exists'] is not False or ledger['proof_basis'] != 'receipt_deleted_after_cleanup':
+        basis = ledger['proof_basis']
+        if refs['source_receipt_exists'] is not True:
             return False
-        return refs['source_receipt_exists'] is True and versions[: len(expected)] == expected
+        if basis == 'receipt_deleted_after_cleanup':
+            if refs['target_receipt_exists'] is not False:
+                return False
+        else:
+            if refs['target_receipt_exists'] is not True:
+                return False
+            expected.insert(0, refs['target_receipt_update_time'])
+        if versions[: len(expected)] != expected:
+            return False
+        # The writer appends the frozen job version when the receipt alone
+        # cannot establish the lane. Cleanup may follow either proof path.
+        extra = len(versions) - len(expected)
+        if basis == 'source_job_lane':
+            return extra == 1
+        if basis == 'source_receipt_lane':
+            return extra == 0
+        return extra in (0, 1)
     except (AttributeError, KeyError, TypeError, ValueError):
         return False
 
@@ -84,8 +101,18 @@ def classify(intent_id, intent, ledger):
     if not ok or not evidence_matches(ledger):
         return 'unverified_hold'
     if error == 'terminal_closed':
-        return 'verified_terminal' if not ledger['obligations'] else 'verified_terminal_with_obligations'
+        if not ledger['obligations']:
+            return 'verified_terminal'
+        if set(ledger['obligations']) <= {'archive_decision', 'retain_audit_record'}:
+            return 'verified_terminal_with_obligations'
+        return 'terminal_pending_action'
     return 'verified_transfer_pending_review'
+
+
+def summarize(counts):
+    stock = sum(counts.values())
+    audit = counts['verified_terminal_with_obligations']
+    return dict(counts, stock=stock, residual_audit_rows=audit, open_review=stock - counts['verified_terminal'] - audit)
 
 
 def review(client):
@@ -104,7 +131,7 @@ def review(client):
         ledger = {doc.id: doc.to_dict() for doc in client.get_all(refs, timeout=15, retry=None) if doc.exists}
         for row, ref in zip(page, refs, strict=True):
             counts[classify(row.id, row.to_dict(), ledger.get(ref.id))] += 1
-    return dict(counts, stock=len(rows), open_review=len(rows) - counts['verified_terminal'])
+    return summarize(counts)
 
 
 if __name__ == '__main__':
