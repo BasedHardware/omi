@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 from fastapi import HTTPException
 
-from utils.byok import get_byok_key, has_validated_byok_keys
+from utils.byok import get_byok_key, has_own_llm_key, has_validated_byok_keys
 from utils.conversations.processing_metrics import REPROCESS_METRIC_ROUTE, record_retryable_processing_response
 from utils.conversations.processing_retry import retryable_provider_failure_class
 from utils.conversations.reprocess_contract import EmptyAppResult
@@ -487,6 +487,14 @@ def retryable_provider_failure_answer_enabled() -> bool:
     if raw is None:
         return True
     return raw.strip().lower() not in {'0', 'false', 'no', 'off'}
+
+
+def is_own_key_timeout(error: BaseException | None) -> bool:
+    """True when this request carries the person's own keys and its provider call ran out of time."""
+    if error is None or not has_own_llm_key():
+        return False
+    typed = getattr(error, 'omi_retryable_processing_failure_class', None)
+    return (typed or retryable_provider_failure_class(error)) in ('timeout', 'request_budget_exhausted')
 
 
 def retryable_provider_failure_http_exception(error: BaseException, *, route: str) -> HTTPException | None:

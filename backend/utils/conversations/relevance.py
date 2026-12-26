@@ -268,6 +268,7 @@ def decide_relevance(
     jev_discard_probability: Optional[Callable[[], Optional[float]]] = None,
     arm: RelevanceArm = 'nano',
     record_arm: bool = False,
+    allow_jev_without_model: bool = False,
 ) -> RelevanceDecision:
     """Decide keep/discard. Thunks run only when their tier is reached.
 
@@ -361,7 +362,7 @@ def decide_relevance(
         if verdict == 'discard':
             return discard_unless_calendar('rule', rule)
 
-    if model_discards is None:
+    if model_discards is None and not (allow_jev_without_model and jev_discard_probability is not None):
         return keep('policy', 'model_withheld')
 
     jev_failed = False

@@ -2288,16 +2288,29 @@ def persist_processing_result_with_lifecycle(
         if multipart and existing.get('is_locked'):
             return declined('locked', transient=True)
         handback = current_handback()
-        if handback is not None or (not multipart and conversation_headroom.enabled()):
-            marker = account_deletion_document(uid, firestore_client=db).get(transaction=transaction)
-            if account_deletion_marker_blocks_access(
-                marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
-            ):
+        from database.segment_upload_guard import current_upload, upload_permitted
+
+        upload = current_upload(uid, conversation_data['id'])
+        if upload:
+            if not upload_permitted(transaction, db, uid, conversation_data['id'], existing):
+                return declined('processing_owner_changed')
+            # Only notes belong to the processor. Keep the original encoding,
+            # speaker changes and any template text the owner has already saved.
+            for field in ('transcript_segments', 'transcript_segments_compressed', 'data_protection_level'):
+                write_data.pop(field, None)
+            if existing.get('apps_results'):
+                write_data.pop('apps_results', None)
+        else:
+            if handback is not None or (not multipart and conversation_headroom.enabled()):
+                marker = account_deletion_document(uid, firestore_client=db).get(transaction=transaction)
+                if account_deletion_marker_blocks_access(
+                    marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+                ):
+                    return declined('deleted')
+            # A delete writes this marker first and can stop before it flags the row.
+            tombstone = user_ref.collection('deleted_conversations').document(conversation_data['id'])
+            if tombstone.get(transaction=transaction).exists:
                 return declined('deleted')
-        # A delete writes this marker first and can stop before it flags the row.
-        tombstone = user_ref.collection('deleted_conversations').document(conversation_data['id'])
-        if tombstone.get(transaction=transaction).exists:
-            return declined('deleted')
         if handback is not None:
             try:
                 current = HandedBackNotes.from_row(uid, conversation_data['id'], existing)
@@ -5024,6 +5037,9 @@ def claim_conversation_status(
     extra_updates: Optional[Dict[str, Any]] = None,
     *,
     expected_fields: Optional[Dict[str, Any]] = None,
+    expected_updated_at: datetime | None = None,
+    guard_upload: bool = False,
+    prepare_terminal: Callable[[str, dict, Any, dict], dict] | None = None,
     allow_discarded: bool = False,
 ) -> bool:
     """CAS the status and optional privacy/job-generation guards.
@@ -5039,11 +5055,21 @@ def claim_conversation_status(
         snapshot = conversation_ref.get(transaction=transaction)
         if not snapshot.exists:
             raise NotFound(f'Conversation {conversation_id} not found')
+        if (
+            expected_updated_at is not None
+            and firestore_revision_datetime(getattr(snapshot, 'update_time', None)) != expected_updated_at
+        ):
+            return False
         current = snapshot.to_dict() or {}
         if not _conversation_claim_matches(
             current, expected_status.value, expected_fields, allow_discarded=allow_discarded
         ):
             return False
+        if guard_upload:
+            from database.segment_upload_guard import upload_permitted
+
+            if not upload_permitted(transaction, db, uid, conversation_id, current):
+                return False
         bound_updates = None
         if extra_updates:
             # Digest check against THIS snapshot, after the CAS guards and before
@@ -5080,6 +5106,10 @@ def claim_conversation_status(
             # Preserve the existing relevance metric outside the pure core.
             result = {**current, 'status': claimed_status.value, **(bound_updates or {})}
             stamp_terminal_decision(result, path='lifecycle_terminal')
+            if prepare_terminal is not None:
+                updates = prepare_terminal(uid, current, conversation_ref, updates | end_repair)
+                if updates.get('status') != 'completed':
+                    return False
         transaction.update(conversation_ref, updates | end_repair)
         return True
 

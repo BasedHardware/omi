@@ -773,3 +773,19 @@ def test_note_without_identity_context_still_admits_one_late_evidence_pass():
     assert claim_late_evidence(db.transaction(), ref, marker_at=marker_at, fingerprint='synthetic-window')
     assert not claim_late_evidence(db.transaction(), ref, marker_at=marker_at, fingerprint='synthetic-window')
     assert not any(path[-2] == 'people' for path in db.rows)
+
+
+def test_transcript_only_upload_does_not_start_notes_when_late_frames_arrive():
+    db = StrictFirestore({('users', UID): {}})
+    ref = db.collection('users').document(UID).collection('conversations').document(CID)
+    now = datetime.now(timezone.utc)
+    db.transaction().set(
+        ref,
+        {
+            'status': 'completed',
+            'notes_screen_frame_count': 0,
+            'notes_written_at': now,
+            'external_data': {'from_segments_transcript_only': True},
+        },
+    )
+    assert not claim_late_evidence(db.transaction(), ref, marker_at=now + timedelta(seconds=30), fingerprint='window')

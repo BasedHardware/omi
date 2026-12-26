@@ -42,6 +42,27 @@ def _claim_page_txn(transaction, state_ref, revision, next_cursor, now, *, delet
     return True
 
 
+_UPLOAD_CLAIM = (
+    'external_data.from_segments_client_session_id',
+    'external_data.from_segments_claimed_at',
+    'external_data.from_segments_own_key_attempt',
+    'external_data.own_key_notes_failures',
+)
+UPLOAD_RETRY_WINDOW = timedelta(days=1)
+
+
+def _client_still_sends(row: dict[str, Any], now: datetime) -> bool:
+    """A segment upload belongs to the client that sends it, not to a live session on the same account."""
+    external_data = row.get('external_data') or {}
+    claimed_at = external_data.get('from_segments_claimed_at')
+    return bool(
+        external_data.get('from_segments_client_session_id')
+        and ('own_key_notes_failures' in external_data or external_data.get('from_segments_own_key_attempt'))
+        and isinstance(claimed_at, datetime)
+        and now - claimed_at < UPLOAD_RETRY_WINDOW
+    )
+
+
 def get_stale_recovery_page(
     uid: str, *, cutoff: datetime, now: datetime | None = None, firestore_client: Any = None
 ) -> list[dict[str, Any]]:
@@ -71,7 +92,7 @@ def get_stale_recovery_page(
         )
         .order_by('finished_at', direction=firestore.Query.DESCENDING)
         .order_by('__name__', direction=firestore.Query.DESCENDING)
-        .select(['finished_at'])
+        .select(['finished_at', *_UPLOAD_CLAIM])
         .limit(PAGE_SIZE)
     )
     cursor = state.get('cursor')
@@ -111,4 +132,4 @@ def get_stale_recovery_page(
         now,
         deletion_ref=account_deletion_document(uid, firestore_client=client),
     )
-    return [{'id': snapshot.id} for snapshot in page] if claimed else []
+    return [{'id': row.id} for row in page if not _client_still_sends(row.to_dict() or {}, now)] if claimed else []

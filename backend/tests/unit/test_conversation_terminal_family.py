@@ -9,6 +9,7 @@ from google.cloud.firestore_v1 import _helpers
 
 from database import conversations as db, recurring_voice_privacy
 from database.conversation_processing_result import update_fields
+from database.segment_upload_guard import bind_upload
 from models.conversation_enums import ConversationStatus as Status
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations import lifecycle, terminal_relevance
@@ -544,3 +545,148 @@ def test_flag_off_with_masked_writes_uses_existing_row_update(store, monkeypatch
     store.rows[PATH]['status'] = 'in_progress'
     assert persist({'status': 'processing', 'title': 'masked'})
     assert store.rows[PATH]['title'] == 'masked' and store.rows[PATH]['status'] == 'processing'
+
+
+@pytest.mark.parametrize('existing_title', ['', 'Keep this title'])
+def test_timed_out_upload_keeps_text_and_a_title_in_one_write(store, existing_title):
+    from utils.byok import set_byok_keys
+
+    segments = [{'text': 'Synthetic recording about a garden.'}]
+    store.rows[PATH].update(
+        processing_admitted_at=NOW,
+        transcript_segments=segments,
+        structured={'title': existing_title, 'overview': ''},
+        external_data={'from_segments_client_session_id': 'local'},
+    )
+    set_byok_keys({'anthropic': 'synthetic'})
+    try:
+        with bind_upload('synthetic', 'capture', 'local', segments) as admission:
+            store.rows[PATH]['processing_admitted_at'] = admission.admitted_at
+            assert lifecycle.settle_own_key_upload_failure(
+                'synthetic', 'capture', TimeoutError(), admitted_at=admission.admitted_at, prior_failures=0
+            )
+    finally:
+        set_byok_keys({})
+    assert len(store.transactions[-1].updates) == 1
+    saved = store.rows[PATH]
+    assert saved['status'] == 'completed'
+    assert saved['transcript_segments'] == segments
+    assert saved['structured']['title']
+    if existing_title:
+        assert saved['structured']['title'] == existing_title
+    assert saved['external_data']['from_segments_transcript_only']
+    assert saved['external_data']['from_segments_client_session_id'] == 'local'
+
+
+@pytest.mark.parametrize('marker', ['raw', 'derived', 'pending_deletion', 'running'])
+def test_upload_cannot_publish_a_title_when_deletion_wins(store, marker):
+    store.rows[PATH].update(
+        processing_admitted_at=NOW,
+        transcript_segments=[{'text': 'a synthetic recording'}],
+        structured={'title': ''},
+        external_data={'from_segments_client_session_id': 'session'},
+    )
+    if marker in ('raw', 'derived'):
+        identity = 'session' if marker == 'raw' else 'capture'
+        store.rows[('users', 'synthetic', 'deleted_conversations', identity)] = {'deleted': True}
+    else:
+        store.rows[('account_deletions', 'synthetic')] = {'wipe_status': marker}
+    with bind_upload('synthetic', 'capture', 'session', store.rows[PATH]['transcript_segments']) as admission:
+        store.rows[PATH]['processing_admitted_at'] = admission.admitted_at
+        before = copy.deepcopy(store.rows)
+        assert not lifecycle.settle_own_key_upload_failure(
+            'synthetic', 'capture', TimeoutError(), admitted_at=admission.admitted_at, prior_failures=0
+        )
+    assert store.rows == before
+    assert not store.transactions[-1].updates
+
+
+@pytest.mark.parametrize('revision', [None, NOW, NOW + timedelta(microseconds=1)])
+def test_reserved_upload_requires_exact_snapshot_revision(store, monkeypatch, revision):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
+
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', revision, raising=False)
+    metadata = {'from_segments_client_session_id': 'session', 'from_segments_own_key_attempt': True}
+    store.rows[PATH].update(
+        processing_admitted_at=NOW,
+        transcript_segments=[{'text': 'original words' if revision == NOW else 'original'}],
+        structured={'title': ''},
+        external_data=metadata,
+    )
+    before = copy.deepcopy(store.rows)
+    accepted = lifecycle.settle_own_key_upload_failure(
+        'synthetic',
+        'capture',
+        None,
+        admitted_at=NOW,
+        prior_failures=0,
+        expected_updated_at=NOW,
+        expected_metadata=metadata,
+    )
+    assert accepted == (revision == NOW)
+    if accepted:
+        assert store.rows[PATH]['status'] == 'completed'
+    else:
+        assert not store.transactions[-1].updates
+        assert store.rows == before
+
+
+@pytest.mark.parametrize('marker', ['raw', 'derived', 'running', 'pending_deletion', 'none'])
+def test_orphan_upload_observes_both_identities_and_account(store, marker):
+    from database.conversation_processing_recovery import _complete_orphan_conversation_txn
+
+    store.rows[PATH].update(
+        processing_admitted_at=NOW,
+        external_data={'from_segments_client_session_id': 'session'},
+        transcript_segments=[{'text': 'A synthetic garden plan'}],
+        structured={'title': ''},
+    )
+    if marker in ('raw', 'derived'):
+        identity = 'session' if marker == 'raw' else 'capture'
+        store.rows[('users', 'synthetic', 'deleted_conversations', identity)] = {'deleted': True}
+    elif marker != 'none':
+        store.rows[('account_deletions', 'synthetic')] = {'wipe_status': marker}
+    ref = store.collection('users').document('synthetic').collection('conversations').document('capture')
+    before = copy.deepcopy(store.rows)
+    assert _complete_orphan_conversation_txn(
+        store.transaction(), ref, NOW, NOW + timedelta(hours=1), 'synthetic', lambda _: 'UTC', firestore_client=store
+    ) == (marker == 'none')
+    if marker != 'none':
+        assert before == store.rows
+
+
+def test_manual_template_change_survives_inline_notes(store):
+    segments = [{'text': 'Synthetic garden plan', 'start': 0, 'end': 10}]
+    with bind_upload('synthetic', 'capture', 'session', segments) as admission:
+        store.rows[PATH].update(
+            processing_admitted_at=admission.admitted_at,
+            external_data={'from_segments_client_session_id': 'session'},
+            transcript_segments=segments,
+            structured={'title': ''},
+            apps_results=[{'app_id': 'selected', 'content': 'generated'}],
+        )
+        outgoing = copy.deepcopy(store.rows[PATH])
+        outgoing.update(status='completed', structured={'title': 'Garden', 'overview': 'Plans for a garden'})
+        assert inspect.unwrap(db.update_conversation_summary)('synthetic', 'capture', 'selected', 'manual edit') == 'ok'
+        assert persist(outgoing)
+        assert store.rows[PATH]['apps_results'][0]['content'] == 'manual edit'
+        assert store.rows[PATH]['structured']['overview'] == 'Plans for a garden'
+
+
+@pytest.mark.parametrize('change', [False, True])
+def test_inline_admission_compares_the_decoded_storage_shape(store, change):
+    incoming = [{'text': ' Synthetic garden plan ', 'start': 0, 'end': 10}]
+    stored = [{'text': 'Synthetic garden plan' if not change else 'Other words', 'start': 0, 'end': 10}]
+    encoded = db._protect_json_value(stored, 'synthetic', 'standard')
+    with bind_upload('synthetic', 'capture', 'session', incoming) as admission:
+        store.rows[PATH].update(
+            processing_admitted_at=admission.admitted_at,
+            external_data={'from_segments_client_session_id': 'session'},
+            transcript_segments=encoded,
+            transcript_segments_compressed=True,
+            structured={'title': ''},
+        )
+        assert lifecycle.settle_own_key_upload_failure(
+            'synthetic', 'capture', TimeoutError(), admitted_at=admission.admitted_at, prior_failures=0
+        ) == (not change)
+        assert store.rows[PATH]['transcript_segments'] == encoded

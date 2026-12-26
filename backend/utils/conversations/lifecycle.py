@@ -17,6 +17,7 @@ from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
 
 import logging
+import httpx
 import os
 import threading
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,7 @@ from database.batch_pipeline_store import FirestoreStore
 from utils.sync.stage import current_stage
 from database.helpers import set_data_protection_level
 from database import conversation_finalization_jobs as jobs_db
+from database.conversation_terminal_title import title_transcript_only_upload
 from utils.conversations import merge_conversations_job
 
 from database import conversations as conversations_db
@@ -61,10 +63,12 @@ from utils.conversations.terminal_relevance import stamp_terminal_decision
 from utils.conversations import terminal_settled
 from utils.llm.gateway_error_contract import (
     is_byok_account_state_http_exception,
+    is_own_key_timeout,
     is_retryable_processing_http_exception,
 )
 from utils.observability.fallback import record_fallback
 from utils.observability.transcription import record_sync_intake_outcome
+from utils.other.request_deadline import take_unused_upload_attempt
 from utils.other.storage import count_retained_raw_conversation_objects
 from utils.journey_metrics_contract import bounded_client_kind
 from utils.observability.journeys import record_client_journey_accepted, record_journey_accepted
@@ -375,7 +379,7 @@ def reclaim_stale_processing(
         conversation_id,
         ConversationStatus.processing,
         ConversationStatus.processing,
-        extra_updates={**extra_updates, 'processing_admitted_at': datetime.now(timezone.utc)},
+        extra_updates={'processing_admitted_at': datetime.now(timezone.utc), **extra_updates},
         expected_fields=expected_fields,
     )
 
@@ -563,6 +567,95 @@ def close_oversized_in_progress_conversation(
     )
 
 
+OWN_KEY_AUTOMATIC_NOTES_TRIES = 5
+
+
+def settle_own_key_upload_failure(
+    uid: str,
+    conversation_id: str,
+    error: BaseException | None,
+    *,
+    admitted_at: datetime,
+    prior_failures: int,
+    started: bool = True,
+    expected_metadata: dict | None = None,
+    expected_updated_at: datetime | None = None,
+) -> bool:
+    """Only the upload that owns this admission may stop or release it."""
+    from database.segment_upload_guard import current_upload
+
+    # Live processors must still own the original session and words. A retry
+    # has no live context and must instead pin its checked document revision.
+    if current_upload(uid, conversation_id) is None and (expected_updated_at is None or expected_metadata is None):
+        return False
+    # No error object survives a lost settlement. A stale reserved attempt is
+    # uncertain and must never be automatically dispatched again.
+    failures = prior_failures + int(started)
+    # An HTTP error or a dropped response can follow a billable request.
+    # A failed connection is the only automatic retry after entering processing.
+    retry_connect = (
+        isinstance(error, httpx.ConnectError)
+        and failures < OWN_KEY_AUTOMATIC_NOTES_TRIES
+        and take_unused_upload_attempt()
+    )
+    stop = started and not retry_connect
+    return conversations_db.claim_conversation_status(
+        uid,
+        conversation_id,
+        ConversationStatus.processing,
+        ConversationStatus.completed if stop else ConversationStatus.in_progress,
+        prepare_terminal=title_transcript_only_upload if stop else None,
+        guard_upload=True,
+        **({'expected_updated_at': expected_updated_at} if expected_updated_at is not None else {}),
+        expected_fields={
+            'processing_admitted_at': admitted_at,
+            **(
+                {'external_data': expected_metadata, 'finalization_job_id': None}
+                if expected_metadata is not None
+                else {}
+            ),
+            'deleted': False,
+            'is_locked': False,
+            'deferred': False,
+        },
+        extra_updates={
+            'external_data.from_segments_own_key_attempt': False,
+            'external_data.own_key_notes_failures': failures,
+            **({'external_data.from_segments_transcript_only': True} if stop else {}),
+        },
+    )
+
+
+def finish_deferred_upload(uid: str, conversation_id: str, row: dict[str, Any], *, personal: bool) -> bool:
+    """Preserve managed first-open enrichment when acknowledging a deferred recording."""
+    revision = row.get('updated_at')
+    if not isinstance(revision, datetime):
+        return False
+    updates: dict[str, Any] = {}
+    if personal:
+        updates.update({'deferred': False, 'external_data.from_segments_transcript_only': True})
+    if job_id := row.get('finalization_job_id'):
+        # Fenced jobs are terminal even when their projection still says processing.
+        # A new admission must change the conversation revision below.
+        job = jobs_db.get_finalization_job(job_id) or {}
+        if job.get('status') != 'completed' or job.get('uid') != uid or job.get('conversation_id') != conversation_id:
+            return False
+        updates['finalization_status'] = 'completed'
+    if not personal and row['status'] in ('processing', 'completed'):
+        return True
+    return conversations_db.claim_conversation_status(
+        uid,
+        conversation_id,
+        ConversationStatus(row['status']),
+        ConversationStatus.completed,
+        expected_updated_at=revision,
+        prepare_terminal=title_transcript_only_upload if personal else None,
+        guard_upload=True,
+        expected_fields={'deferred': True, 'deleted': False, 'is_locked': False, 'recording': False},
+        extra_updates=updates,
+    )
+
+
 def rollback_processing_admission(uid: str, conversation_id: str) -> bool:
     """Return a failed synchronous finalization's admission to in_progress.
 
@@ -746,15 +839,22 @@ def recover_deferred_processing_failure(
     *,
     expected_admitted_at: datetime | None = None,
     expected_idle_open_at: datetime | None = None,
+    error: BaseException | None = None,
 ) -> bool:
     """Atomically re-arm deferred enrichment and expose a non-spinning terminal.
+
+    A timed-out call on the person's own key is not re-armed: every open would charge them again.
 
     The paired status/flag mutation belongs here rather than in a router so a
     partial recovery write cannot strand a row in ``processing`` while the
     stale sweep intentionally excludes deferred conversations.
     """
     return jobs_db.recover_deferred_processing_failure(
-        uid, conversation_id, expected_admitted_at=expected_admitted_at, expected_idle_open_at=expected_idle_open_at
+        uid,
+        conversation_id,
+        expected_admitted_at=expected_admitted_at,
+        expected_idle_open_at=expected_idle_open_at,
+        **({'rearm': False} if is_own_key_timeout(error) else {}),
     )
 
 

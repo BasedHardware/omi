@@ -558,9 +558,24 @@ Uploads carrying BYOK keys, deployments without Cloud Tasks and the developer AP
 run the notes in the API process, because a job cannot hold request keys and the
 developer API answers with the finished conversation.
 
+A repeat can settle a deferred upload when no worker remains and the stored words
+cover the submission in order. Managed recordings retain first-open notes. Personal-key
+settlement checks the observed revision before disabling first-open notes. Reconnect
+recovery skips personal-key uploads claimed in the last day. A verified discard is terminal.
+
+Inline uploads on a personal model key share a single deadline with the HTTP wait.
+A repeatable upload allows 19 seconds of work and reserves one second for settlement.
+Admission reserves an attempt before dispatch. A stale reservation with no recorded result
+settles without a new call. A preferred template, overview and tasks share one request.
+Once processing starts, only a connection failure before dispatch permits another attempt,
+up to five. Uncertain delivery ends automatic attempts. The next matching upload gets the saved
+transcript. The user can request notes through the app picker. Competing uploads and polls
+also check the session and ordered words before success. Stale settlement requires the same revision.
+
 A delete during processing wins: the job finds the row gone, or the recording's
-session id tombstoned, and writes nothing. See the
-[change note](changes/2026-12-22-from-segments-durable-handoff.md).
+session id tombstoned, and writes nothing. See the change notes for
+[the handoff](changes/2026-12-22-from-segments-durable-handoff.md) and
+[repeated uploads](changes/2026-12-26-repeated-uploads-end.md).
 
 ### Historical sync queue retirement
 

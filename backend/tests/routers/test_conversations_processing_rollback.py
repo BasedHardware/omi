@@ -254,7 +254,7 @@ def test_deferred_enrichment_failure_rearms_retry_through_lifecycle_owner(monkey
     import threading
 
     recovered = threading.Event()
-    recovery = MagicMock(side_effect=lambda *_args: recovered.set() or True)
+    recovery = MagicMock(side_effect=lambda *_args, **_kwargs: recovered.set() or True)
     raw_update = MagicMock()
 
     monkeypatch.setattr(lifecycle_service, 'reacquire_deferred_processing', lambda *_args: True)
@@ -278,7 +278,9 @@ def test_deferred_enrichment_failure_rearms_retry_through_lifecycle_owner(monkey
     )
 
     assert recovered.wait(timeout=10.0), 'deferred failure recovery did not run'
-    recovery.assert_called_once_with('uid1', 'deferred-conv-1')
+    recovery.assert_called_once()
+    assert recovery.call_args.args == ('uid1', 'deferred-conv-1')
+    assert str(recovery.call_args.kwargs['error']) == 'enrichment unavailable'
     raw_update.assert_not_called()
 
 
@@ -387,7 +389,7 @@ def test_deferred_enrichment_counts_failed_and_lost_ownership(monkeypatch):
     monkeypatch.setattr(
         lifecycle_service,
         'recover_deferred_processing_failure',
-        MagicMock(side_effect=lambda *_args: recovered.set() or True),
+        MagicMock(side_effect=lambda *_args, **_kwargs: recovered.set() or True),
         raising=False,
     )
     monkeypatch.setattr(lifecycle_service.jobs_db, 'renew_processing_lease', lambda *_args: True)

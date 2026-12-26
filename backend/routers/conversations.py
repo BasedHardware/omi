@@ -543,7 +543,7 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
                 return
             try:
                 recovered = lifecycle_service.recover_deferred_processing_failure(
-                    uid, conversation_id, **({'expected_idle_open_at': admitted_at} if idle_first else {})
+                    uid, conversation_id, error=e, **({'expected_idle_open_at': admitted_at} if idle_first else {})
                 )
                 if not recovered:
                     logger.warning(

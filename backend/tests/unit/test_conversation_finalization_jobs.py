@@ -2173,6 +2173,16 @@ def test_reacquire_deferred_processing_reopens_a_failed_retry_terminal():
     ]
 
 
+def test_recover_deferred_processing_failure_can_settle_without_another_automatic_try():
+    transaction = _Transaction()
+    processing = _Ref('processing', {'status': 'processing', 'deferred': False})
+
+    assert terminal_title.recover_deferred_processing_failure_txn(transaction, processing, rearm=False) is True
+    [(_ref, patch)] = transaction.updates
+    assert patch['status'] == 'completed'
+    assert patch['deferred'] is False
+
+
 def test_recover_deferred_processing_failure_atomically_rearms_retry():
     transaction = _Transaction()
     processing = _Ref('processing', {'status': 'processing', 'deferred': False})
