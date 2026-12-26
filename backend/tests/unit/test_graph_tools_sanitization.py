@@ -8,7 +8,10 @@ os.environ.setdefault(
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
 )
 
+from utils.memory.kg_graph_traversal import TraversalResult
 from utils.retrieval.tools.graph_tools import traverse_knowledge_graph_tool
+
+EMPTY_RESULT = TraversalResult(entity_query="Project Orion", requested_hops=1, effective_hops=1, hops_capped=False)
 
 
 def test_traverse_knowledge_graph_tool_exception_sanitized(caplog):
@@ -70,7 +73,7 @@ def test_traverse_knowledge_graph_tool_fails_closed_under_conversation_scope():
 
 def test_traverse_knowledge_graph_tool_date_scope_still_reads():
     with (
-        patch("utils.retrieval.tools.graph_tools.traverse_knowledge_graph", return_value={}) as traverse,
+        patch("utils.retrieval.tools.graph_tools.traverse_knowledge_graph", return_value=EMPTY_RESULT) as traverse,
         patch("utils.retrieval.tools.graph_tools.format_traversal_result", return_value="graph"),
     ):
         result = traverse_knowledge_graph_tool.func(

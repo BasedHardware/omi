@@ -760,13 +760,13 @@ def ended_by_owner(row):
     return bool(row and row.get('manual_end') and isinstance(row.get(CUT_FIELD), datetime))
 
 
-def ending_cut(finished_at, cuts, silence_gap):
-    """The owner-level cut that ends a stretch whose last speech is ``finished_at``; None when none does.
+def ending_cut(lines, finished_at, cuts, silence_gap):
+    """The owner-level cut that ends the stretch of ``lines`` whose last speech is ``finished_at``; None when none does.
 
-    The same test ``outline.stretches`` applies: the first cut at or after the last speech, and only
-    while the stretch is still open at that cut (less than ``silence_gap`` after its last speech).
+    The test ``outline.stretches`` applies: the first cut after its last line starts (a line belongs to the side it
+    starts on, even if it crosses the cut), and only less than ``silence_gap`` after the stretch's last speech.
     """
-    cut = next((c for c in sorted(cuts or ()) if c >= finished_at), None)
+    cut = next((c for c in sorted(cuts or ()) if all(line['start'] < c for line in lines)), None)
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 

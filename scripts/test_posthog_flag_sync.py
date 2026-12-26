@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import posthog_flag_sync as sync  # noqa: E402
+from config.refused_flag_rules import REFUSED_FLAG_RULES, RefusedFlagRuleError  # noqa: E402
 
 ENV = {
     "POSTHOG_PERSONAL_API_KEY": "token-1",
@@ -304,6 +305,41 @@ class ApplyTest(unittest.TestCase):
                 },
             )
         self.assertEqual({body["key"] for _, body in posts}, {"need-kill-a", "need-kill-b"})
+
+    def test_apply_leaves_out_refused_keys_by_name_and_creates_the_rest(self) -> None:
+        refused = sorted(REFUSED_FLAG_RULES)
+        for keys, created in ((["need-kill", *refused], ["need-kill"]), (refused, [])):
+            with self.subTest(keys=keys):
+                reg = registry([flag(key, role="kill", row="expected") for key in keys])
+                posts: list[str] = []
+
+                def fake_transport(request: urllib.request.Request) -> dict[str, object]:
+                    if request.data is None:
+                        return {"results": [], "next": None}
+                    posts.append(json.loads(request.data)["key"])
+                    return {}
+
+                argv = ["posthog_flag_sync.py", "--root", self.temp.name, "--apply-missing-kills"]
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (
+                    mock.patch.object(sync, "_default_transport", side_effect=fake_transport),
+                    mock.patch.dict(os.environ, ENV, clear=False),
+                    mock.patch.object(sys, "argv", argv),
+                    mock.patch.object(sync, "_parse_yaml_subset", return_value=reg),
+                    contextlib.redirect_stdout(stdout),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    self.assertEqual(sync.main(), 0)
+                self.assertEqual(posts, created)
+                for key in refused:
+                    self.assertIn(f"left out {key}: refused, a rule for this key would let phones", stderr.getvalue())
+
+    def test_create_kill_row_refuses_a_refused_key_before_any_request(self) -> None:
+        transport = mock.Mock()
+        for key in REFUSED_FLAG_RULES:
+            with self.subTest(key=key), self.assertRaises(RefusedFlagRuleError):
+                sync.create_kill_row("https://us.posthog.com", "302298", "t", key, transport=transport)
+        transport.assert_not_called()
 
     def test_default_mode_is_read_only(self) -> None:
         reg = registry([flag("need-kill", role="kill", row="expected")])

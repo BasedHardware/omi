@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -83,5 +84,18 @@ func (s *Store) ReopenHidden(ctx context.Context) error {
 			ORDER BY dirty_since LIMIT 32 FOR NO KEY UPDATE SKIP LOCKED
 		) UPDATE sessions SET `+reopenEmptySQL+` FROM hidden h
 		WHERE sessions.uid=h.uid AND sessions.session_id=h.session_id`)
+	return err
+}
+
+// endLost settles a session whose conversation no longer names it. A lost commit of
+// discardEmpty looks like a deletion, so an unlinked session goes back to recovery,
+// which looks for the deletion's own records. It keeps its attempt, as in reopenEmptySQL.
+func endLost(ctx context.Context, tx pgx.Tx, row session.Session, lost error) error {
+	if !errors.Is(lost, session.ErrUnlinked) {
+		return markSessionDeleted(ctx, tx, row.UID, row.ID)
+	}
+	_, err := tx.Exec(ctx, `UPDATE sessions SET conversation_id=NULL,conversation_version=NULL,
+		initialize_started_at=COALESCE(initialize_started_at,clock_timestamp())
+		WHERE uid=$1 AND session_id=$2`, row.UID, row.ID)
 	return err
 }

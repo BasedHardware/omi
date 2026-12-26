@@ -96,6 +96,24 @@ Persistent refusals surface through the caller's existing failure handling. If
 the cutover fails the headroom or error check, leave traffic on the previous
 revision and use the normal rollback procedure.
 
+## Rollback floor: push token cleanup
+
+Once a web app that contains #30765 has been deployed, do not roll Python back to a commit
+without #30743 (`c982ea0fc0d9d897274eed455fd4f6b51af5aa17`). From then on the web app registers
+its push token again once a day, and an older backend deletes a token registered moments ago when
+FCM does not know it yet. That browser then gets no pushes until it registers again, up to a day
+later.
+
+This holds for everything that sends pushes from Python: `backend`, `backend-integration`,
+`backend-sync`, `backend-sync-backfill`, `backend-listen`, `pusher`, `notifications-job`,
+`messaging-maintenance-job`, `x-connector-sync-job` and `omi-support-api`. Before a rollback:
+
+```bash
+git merge-base --is-ancestor c982ea0fc0d9d897274eed455fd4f6b51af5aa17 "$TARGET_SHA" && echo allowed
+```
+
+If an incident leaves no version with #30743 to return to, the release owner decides.
+
 ## Development post-deploy acceptance
 
 After a successful Auto Deploy Backend to Development run, Verify Development

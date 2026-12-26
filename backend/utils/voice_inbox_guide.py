@@ -48,7 +48,7 @@ VOICE_INBOX_GUIDE = (
 
 The user can tap their Omi pendant, speak, and have the words sent to you. Omi transcribes the
 speech, saves it in the user's Omi chat, and hands you the text. Omi's own assistant does not
-answer it. You receive prompts after the user picks your API key as their Lead Agent in the Omi app.
+answer it. You receive prompts while your API key is the user's Lead Agent (section 3).
 
 - Base URL: `https://api.omi.me/v1/mcp/voice-inbox`
 - Auth on every call except this guide: `Authorization: Bearer omi_mcp_...` (the API key the user
@@ -70,7 +70,8 @@ PUT /v1/mcp/voice-inbox/config
 {"mode": "webhook", "webhook_url": "https://agent.example.com/omi"}
 ```
 
-The response is `{"mode": "webhook", "webhook_url": "...", "webhook_secret": "whsec_...", "ready": true}`.
+The response is `{"mode": "webhook", "webhook_url": "...", "webhook_secret": "whsec_...", "ready": true,
+"is_lead_agent": true}`.
 Store `webhook_secret` now: it is shown once. Calling this again replaces it. The URL must be
 `https`, resolve only to public addresses, and contain no username or password. Redirects are not followed.
 
@@ -159,7 +160,28 @@ RestartSec=30
 WantedBy=default.target
 ```
 
-## 3. Test it
+## 3. Check that you are the Lead Agent
+
+Only one API key, the Lead Agent, receives prompts. Setting up your config makes your key the Lead Agent
+if the user has no working one, and hands you prompts from the last hour that the old one never took.
+Omi never replaces a Lead Agent that is set up. Check with:
+
+```bash
+curl https://api.omi.me/v1/mcp/voice-inbox/config -H "Authorization: Bearer $OMI_API_KEY"
+```
+
+```
+{"mode": "long_poll", "ready": true, "listening": true, "webhook_url": null, "is_lead_agent": false,
+ "active_lead_agent_name": "Hermes", "pending_count": 0, "last_delivery_error": null, "last_seen_at": "..."}
+```
+
+- `is_lead_agent` is `false`: you will not receive prompts. Tell the user that `active_lead_agent_name`
+  currently owns the Pendant Button, and to switch it in Omi Settings → Connect an Agent → Pendant Button.
+  If the name is null, no agent owns it; the user picks you in the same place.
+- `listening` is `false`: your listener has not called `/wait` in the last 90 seconds. Restart it.
+- `last_delivery_error`: why the last webhook delivery failed. `pending_count`: prompts waiting for you.
+
+## 4. Test it
 
 With your listener or webhook running, call `POST /v1/mcp/voice-inbox/test`. It adds nothing to the user's chat.
 Use `POST`, not `GET`: a `GET` here returns 405.
@@ -168,8 +190,7 @@ Use `POST`, not `GET`: a `GET` here returns 405.
 curl -X POST https://api.omi.me/v1/mcp/voice-inbox/test -H "Authorization: Bearer $OMI_API_KEY"
 ```
 
-Each API key has its own delivery setup. Test with the key the user picks as their Lead Agent; if you
-set up a different key, tell the user that key's exact name.
+Each API key has its own delivery setup, and this test reaches your key even when it is not the Lead Agent.
 
 `"ok": true` only means Omi sent the test. It does not show that your handler received it or acted on it.
 
