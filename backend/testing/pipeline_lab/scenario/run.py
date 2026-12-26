@@ -226,6 +226,7 @@ async def run_scenario(
     from testing.pipeline_lab.scenario.ops import SCENARIO_MODULES, ScenarioOps
     from testing.pipeline_lab.seed.writer import reset_lab_state
     from testing.pipeline_lab.sinks.capture import CaptureSinks
+    from testing.pipeline_lab.stack.cache_clock import install_cache_clock
     from testing.pipeline_lab.stack.clock import LabClock, installed_clock
     from testing.pipeline_lab.stack.config import LabStackConfig
     from testing.pipeline_lab.stack.env import lab_environment
@@ -281,6 +282,7 @@ async def run_scenario(
         install_attribution(stack)
         counter = budgets.install(stack, env.firestore, budgets.OpCounter(write_sites=trace_writes))
         stack.enter_context(installed_clock(clock))
+        install_cache_clock(stack, clock)
         # --trace-calls (scenario/reach.py): files with a function called from here to the final snapshot.
         trace = None
         if trace_calls:
