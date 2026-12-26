@@ -114,6 +114,7 @@ from models.users import (
     WebhookType,
     webhook_url_from_setting,
     UserSubscriptionResponse,
+    UserDataExportResponse,
     Subscription,
     SubscriptionPlan,
     SubscriptionStatus,
@@ -262,28 +263,6 @@ class UserWebhooksStatusResponse(BaseModel):
 
 class UserWebhookUrlResponse(BaseModel):
     url: Optional[str] = None
-
-
-class UserDataExportResponse(BaseModel):
-    profile: Dict[str, Any] = Field(default_factory=dict)
-    conversations: List[Dict[str, Any]] = Field(default_factory=list)
-    conversation_photo_manifest: List[Dict[str, Any]] = Field(default_factory=list)
-    frame_requests: List[Dict[str, Any]] = Field(default_factory=list)
-    frame_vision_receipts: List[Dict[str, Any]] = Field(default_factory=list)
-    conversation_keyframe_jobs: List[Dict[str, Any]] = Field(default_factory=list)
-    memories: List[Dict[str, Any]] = Field(default_factory=list)
-    memory_review_data: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
-    memory_ledger_data: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
-    jit_data: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
-    people: List[Dict[str, Any]] = Field(default_factory=list)
-    action_items: List[Dict[str, Any]] = Field(default_factory=list)
-    task_data: Dict[str, List[Dict[str, Any]]] = Field(default_factory=dict)
-    chat_messages: List[Dict[str, Any]] = Field(default_factory=list)
-    export_complete: Optional[bool] = None
-    export_omissions: Optional[Dict[str, int]] = None
-    export_issues: Optional[Dict[str, int]] = None
-    export_error: Optional[str] = None
-    retry_after_seconds: Optional[int] = None
 
 
 class OnboardingStateResponse(BaseModel):
