@@ -18,8 +18,9 @@ margin, when a line of the recording really lies in that time). Differences from
   A phone's own microphone shares the pendant's device id and can record something else. When any of this is unknown the
   line is shown. The device id is that of the app on the phone, so two pendants used with one phone count as one.
 - A line that a conversation already shows stays there: its span is in the recording's `claims`. So conversations that
-  came back earlier are not changed, and a repeated pass gives the same result. One exception: a hidden line inside the
-  time of a line that stays is shown from the next pass on, because that claim covers it too.
+  came back earlier are not changed, and a repeated pass gives the same result.
+- Two people can speak at once. A line said wholly during a line that stays, or up to a second outside it, stays too:
+  its sound plays there. Of a line that is covered in part only the rest counts, so the claim never brings it back.
 - A conversation that still exists keeps the time that it shows from other recordings of the same microphone, by their
   `claims`, and not its whole time: a conversation around deleted time would let the deleted words back in at the next
   pass. A legacy conversation, or one whose recordings or claims cannot be read, keeps all of its time. A recording

@@ -6,9 +6,10 @@ builder made the deleted conversation again from the other one. Here the builder
 what the person deleted.
 
 Only time that is surely deleted is left out, and only from the same sound. When a stored value is missing, the speech
-is shown. A line that a conversation already shows stays there: its span is among the recording's ``claims``. What one
-pass has hidden stays hidden until an operator opens the deletion: a mark that is gone, or a later pass that cannot
-compare the recording, never brings deleted speech back.
+is shown. A line that a conversation already shows stays there: its span is among the recording's ``claims``. One that is
+said wholly during a line that stays, stays too: its sound plays there, and a cut could not take it alone. What one pass
+has hidden stays hidden until an operator opens the deletion: a mark that is gone, or a later pass that cannot compare
+the recording, never brings deleted speech back.
 
 ``omi-support-ops late-sound show`` brings the speech back at the person's request for ``TERM`` from the deletion, and
 never less than ``LEAST`` from when it was hidden. Then a sweep cuts it out of the recording
@@ -22,9 +23,11 @@ from __future__ import annotations
 
 import logging
 import zlib
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from operator import itemgetter
 from typing import Any
 
 from config.recorded_time_tolerances import RECORDING_START_SKEW_SECONDS
@@ -40,9 +43,13 @@ Span = tuple[datetime, datetime]
 Seconds = tuple[float, float]
 # Deleted time and the mark of its deletion.
 Deletion = tuple[float, float, dict]
-# Set on a loaded recording for one pass, never stored: the deleted time in it, and the same by deletion.
+# What was deleted in the time of a recording, and what other recordings still show of that.
+Found = tuple[list[Deletion], list[Seconds]]
+# Set on a loaded recording for one pass, never stored: the deleted time in it, the same by deletion, and the lines that
+# are left out.
 DELETED = '_v3_deleted_time'
 DELETIONS = '_v3_deletions'
+HIDDEN = '_v3_hidden'
 # Stored on a recording by the builder's commit: that it has hidden lines, when they were said, a code for each of them,
 # and when the first of them ends.
 HIDES_SPEECH = 'v3_hides_speech'
@@ -63,6 +70,8 @@ UNTIL = 'until'
 TERM_CUT = 'hidden_speech_term'
 # Hidden lines with a shorter pause between them, and no line that stays in it, are one stored span.
 PAUSE_SECONDS = 60
+# A line may begin or end this much outside the lines around it and is still said during them.
+EDGE_SECONDS = 1
 # Stored times are rounded, and a line can have no length.
 TICK_SECONDS = 0.001
 MALFORMED = (AttributeError, KeyError, TypeError, ValueError)
@@ -83,23 +92,79 @@ def find(client: Any, uid: str, recordings: Iterable[dict]) -> None:
     for row, lines, span in waiting:
         # A full page may lack the older deletions of a long load. The time of one recording rarely fills it.
         page = marks if len(marks) < reads.MARK_PAGE else marks_around(client, uid, *span)
-        deletions: list[Deletion] = []
+        looks: list[Found] = []
         compared = partial(_deleted, client, uid, row, lines, hiding(page, *span))
         for look in (compared, partial(_hidden_before, client, uid, row, page)):
             try:
-                claimed = _claimed(row) or []
-                deletions += [(*part, mark) for low, high, mark in look() for part in without([(low, high)], claimed)]
+                looks.append(look())
             except MALFORMED as error:
                 _left_as_it_was(error)
+        claimed = _claimed(row) or []
+        deletions = [
+            (*part, mark)
+            for found, kept in looks
+            for low, high, mark in found
+            for part in without([(low, high)], [*kept, *claimed])
+        ]
         if deletions:
             row[DELETIONS] = deletions
             row[DELETED] = _times((low, high) for low, high, _ in deletions)
+            row[HIDDEN] = _hidden(row, lines, claimed, looks)
             metrics.DELETED_COPIES.inc()
 
 
-def _hidden_before(client: Any, uid: str, row: dict, marks: list[dict]) -> list[Deletion]:
+def _hidden(row: Mapping[str, Any], lines: list[Seconds], claimed: list[Seconds], looks: list[Found]) -> set[Seconds]:
+    """The lines that are left out: those with the middle in deleted time, and with it the rest that nothing else shows.
+
+    Two people can speak at once. A line that stays then covers a part of a deleted one, and the next pass finds that
+    part among the claims, so it must not count. Of a line that an earlier pass hid only the rest is asked about: its
+    stored span is no more than that.
+    """
+    codes = _codes(row)
+    deleted = [([(low, high) for low, high, _ in found], kept) for found, kept in looks]
+    hidden = {
+        line
+        for line in lines
+        if any(_within(sum(line) / 2, times) for times, _ in deleted) or codes and _code(*line) in codes
+    }
+    while hidden:
+        staying = [*claimed, *(line for line in _lines(row) if line not in hidden)]
+        shown = [(times, _union([*staying, *kept])) for times, kept in deleted]
+        covered = {line for line in hidden if not any(_rest_is_within(line, around, times) for times, around in shown)}
+        if not covered:
+            break
+        # They stay too, and another line can be said during them.
+        hidden -= covered
+    return hidden
+
+
+def _within(moment: float, times: Iterable[Seconds]) -> bool:
+    return any(low <= moment < high for low, high in times)
+
+
+def _union(spans: Iterable[Seconds]) -> list[Seconds]:
+    whole: list[Seconds] = []
+    for low, high in sorted(spans):
+        if whole and low <= whole[-1][1]:
+            whole[-1] = (whole[-1][0], max(whole[-1][1], high))
+        else:
+            whole.append((low, high))
+    return whole
+
+
+def _rest_is_within(line: Seconds, shown: list[Seconds], deleted: list[Seconds]) -> bool:
+    """Whether the longest part of a line that ``shown`` leaves is in deleted time."""
+    low, high = line
+    near = shown[bisect_left(shown, low, key=itemgetter(1)) : bisect_right(shown, high, key=itemgetter(0))]
+    if low == high:
+        return not near and _within(low, deleted)
+    first, last = max(without([line], near), key=lambda part: part[1] - part[0], default=(low, low))
+    return last - first > min(EDGE_SECONDS, (high - low) / 2) and _within((first + last) / 2, deleted)
+
+
+def _hidden_before(client: Any, uid: str, row: dict, marks: list[dict]) -> Found:
     """The time that an earlier pass hid, by each deletion that nobody has opened since. One whose mark is gone was not
-    opened, as far as anybody knows."""
+    opened, as far as anybody knows. What other recordings show of that time since then changes nothing."""
     spans = row.get(HIDDEN_SPANS) or []
     known = {mark['id']: mark for mark in marks}
     known.update(reads.marks_named(client, uid, [mark_id for mark_id in hidden_by(row) if mark_id not in known]))
@@ -114,20 +179,15 @@ def _hidden_before(client: Any, uid: str, row: dict, marks: list[dict]) -> list[
                 high = min(high, end + RECORDING_START_SKEW_SECONDS)
             if mark.get('late_sound_shown_at') is None and low < high:
                 before.append((low, high, mark))
-    return before
+    return before, []
 
 
 def hides(row: Mapping[str, Any], start: datetime, end: datetime) -> bool:
-    """Whether this line is left out: its middle is in deleted time, and no conversation shows it.
+    """Whether this line is left out (``_hidden``).
 
     Not a line that a deletion cut from this very recording. It is gone already, and still has to cover its copies.
     """
-    if not row.get(DELETED) or _cut(row, start.timestamp(), end.timestamp()):
-        return False
-    middle = start + (end - start) / 2
-    return any(low <= middle < high for low, high in row[DELETED]) and not _shown(
-        middle.timestamp(), _claimed(row) or []
-    )
+    return (start.timestamp(), end.timestamp()) in row.get(HIDDEN, ())
 
 
 def left_out(row: Mapping[str, Any], start: datetime, end: datetime) -> bool:
@@ -148,11 +208,16 @@ def cut_by_owner(row: Mapping[str, Any]) -> list[Any]:
 
 
 def hides_speech(row: Mapping[str, Any]) -> bool:
-    return bool(row.get(DELETED)) and any(hides(row, *_times([line])[0]) for line in _lines(row))
+    return bool(row.get(HIDDEN))
 
 
 def _code(low: float, high: float) -> str:
     return f'{zlib.crc32(f"{low:.3f} {high:.3f}".encode()):08x}'
+
+
+def _codes(row: Mapping[str, Any]) -> set[str]:
+    known = row.get(HIDDEN_LINES) or ''
+    return {known[at : at + 8] for at in range(0, len(known), 8)}
 
 
 def _hidden_lines(row: Mapping[str, Any], now: datetime) -> list[tuple[float, float, datetime | None]]:
@@ -162,8 +227,7 @@ def _hidden_lines(row: Mapping[str, Any], now: datetime) -> list[tuple[float, fl
     codes tell it from a new line in a pause that a stored span has in it. Its own span is the first to end of those it
     touches: no span touches a line that stays longer (``_hidden_time``).
     """
-    known = row.get(HIDDEN_LINES) or ''
-    codes = {known[at : at + 8] for at in range(0, len(known), 8)}
+    codes = _codes(row)
     before = [(_moment(span['start']), _moment(span['end']), utc(span[UNTIL])) for span in row.get(HIDDEN_SPANS) or []]
 
     def ends(low: float, high: float) -> datetime:
@@ -174,10 +238,7 @@ def _hidden_lines(row: Mapping[str, Any], now: datetime) -> list[tuple[float, fl
         last = max((at for at in times if at is not None), default=now.timestamp())
         return max(datetime.fromtimestamp(last, timezone.utc) + TERM, now + LEAST)
 
-    return [
-        (low, high, ends(low, high) if hides(row, *_times([(low, high)])[0]) else None)
-        for low, high in sorted(_lines(row))
-    ]
+    return [(low, high, ends(low, high) if (low, high) in row[HIDDEN] else None) for low, high in sorted(_lines(row))]
 
 
 def _hidden_time(
@@ -330,23 +391,24 @@ def _left_as_it_was(error: Exception) -> None:
 
 
 def _not_shown_yet(row: Mapping[str, Any]) -> list[Seconds]:
-    """The lines that no conversation shows yet, when they can be compared with a deletion or were hidden before."""
+    """The lines that no conversation shows whole, when they can be compared with a deletion or were hidden before."""
     claimed = _claimed(row)
     if (claimed is None or not _known_sound(row)) and not row.get(HIDDEN_SPANS):
         return []
-    return [(low, high) for low, high in _lines(row) if not _shown((low + high) / 2, claimed or [])]
+    shown, always = _union(claimed or []), [(float('-inf'), float('inf'))]
+    return [line for line in _lines(row) if _rest_is_within(line, shown, always)]
 
 
-def _deleted(client: Any, uid: str, row: dict, lines: list[Seconds], marks: list[dict]) -> list[Deletion]:
+def _deleted(client: Any, uid: str, row: dict, lines: list[Seconds], marks: list[dict]) -> Found:
     """The time that each of these deletions took away, as far as it surely is the sound of ``row``."""
     if not marks or _claimed(row) is None or not _known_sound(row):
         # Without a device or a source it may be other sound, and an untrusted clock does not say when it was made.
-        return []
+        return [], []
     before = min(start for mark in marks if (start := start_of(mark)) is not None) - RECORDING_START_SKEW_SECONDS
     rows = reads.rows_between(client, uid, *_times([(before, max(before, *(high for _, high in lines)))])[0])
     if len(rows) >= reads.ROW_PAGE:
         # A conversation that still exists may be missing here. Never take its words away.
-        return []
+        return [], []
     deleted: list[Deletion] = []
     for mark in marks:
         cuts = list(_cuts(mark, rows))
@@ -364,10 +426,9 @@ def _deleted(client: Any, uid: str, row: dict, lines: list[Seconds], marks: list
         until = seconds(mark.get('deleted_at')) or float('inf')
         deleted += [(low - margin, min(high + margin, until), mark) for low, high in times]
     if not deleted:
-        return []
+        return [], []
     gone = {mark['id'] for mark in marks}
-    kept = _kept(client, uid, row, [r for r in rows if r['id'] not in gone])
-    return [(*part, mark) for low, high, mark in deleted for part in without([(low, high)], kept)]
+    return deleted, _kept(client, uid, row, [r for r in rows if r['id'] not in gone])
 
 
 def _of_this_sound(row: dict, mark: dict, cuts: list[tuple[dict, dict]]) -> bool:
@@ -466,18 +527,16 @@ def _claimed(row: Mapping[str, Any]) -> list[Seconds] | None:
     return known if len(known) == len(claims) else None
 
 
-def _shown(moment: float, claimed: list[Seconds]) -> bool:
-    return any(start <= moment <= end for start, end in claimed)
-
-
 def _lines(row: Mapping[str, Any]) -> Iterator[Seconds]:
-    """The recording's lines, but not those a deletion took from this very recording: they are cut already."""
+    """The recording's lines, but not those a deletion took from this very recording: they are cut already. To the
+    microsecond as the builder has them (``outline``)."""
     origin = utc(row.get('started_at')) or utc(row.get('recorded_start'))
     if origin is None:
         return
     for segment in row.get('transcript_segments') or []:
-        low = origin.timestamp() + float(segment.get('start') or 0)
-        high = max(low, origin.timestamp() + float(segment.get('end') or 0))
+        begin = float(segment.get('start') or 0)
+        low = (origin + timedelta(seconds=begin)).timestamp()
+        high = (origin + timedelta(seconds=max(begin, float(segment.get('end') or 0)))).timestamp()
         if str(segment.get('text') or '').strip() and not _cut(row, low, high):
             yield low, high
 
