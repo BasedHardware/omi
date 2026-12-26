@@ -1,6 +1,8 @@
 package listenbatch
 
 import (
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,11 +62,28 @@ func TestBatchMobileRebindsAfterPusherRestart(t *testing.T) {
 	}
 }
 
+type uploadBudget struct {
+	http.RoundTripper
+	remaining atomic.Int64
+}
+
+func (b *uploadBudget) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost {
+		deadline, _ := req.Context().Deadline()
+		b.remaining.CompareAndSwap(0, int64(time.Until(deadline)))
+	}
+	return b.RoundTripper.RoundTrip(req)
+}
+
 func TestBatchMobileStorageHasIndependentBudget(t *testing.T) {
 	m := newMobile(t)
-	m.bucket.afterMedia = func() { time.Sleep(4250 * time.Millisecond) }
+	budget := &uploadBudget{RoundTripper: m.storageClient.Transport}
+	m.storageClient.Transport = budget
 	s := runMobile(t, m.prepare(t))
+	if remaining := time.Duration(budget.remaining.Load()); remaining <= 4*time.Second || remaining > 12*time.Second {
+		t.Fatalf("first upload has %v left, want more than the projection window and at most the storage budget", remaining)
+	}
 	if s.side.Code != 1000 || len(s.sent) != 4 {
-		t.Fatalf("slow storage lost the tail: %v", s.side)
+		t.Fatalf("storage lost the tail: %v", s.side)
 	}
 }

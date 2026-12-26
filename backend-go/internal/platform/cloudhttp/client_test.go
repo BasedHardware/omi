@@ -42,6 +42,7 @@ func TestBounds(t *testing.T) {
 	if _, err = client.Do(t.Context(), Request{Path: "/redirect", Limit: 1024}); !Status(err, http.StatusFound) {
 		t.Fatal(err)
 	}
+	client.timeout = 50 * time.Millisecond
 	if _, err = client.Do(t.Context(), Request{Path: "/wait"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}

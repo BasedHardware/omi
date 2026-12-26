@@ -18,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -203,24 +204,29 @@ func silentSessionWAV() []byte {
 	return wav.Bytes()
 }
 
+var sessionDB, batchDB pgtest.Template
+
+func TestMain(m *testing.M) {
+	defer sessionDB.Close()
+	defer batchDB.Close()
+	m.Run()
+}
+
 func openSessionHTTPTestStores(t *testing.T) (*sessionstore.Store, sessionprivacy.Store, *pgxpool.Pool, *queue.Store) {
 	t.Helper()
 	ctx := t.Context()
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.Clone(t, &sessionDB, func(pool *pgxpool.Pool, q *queue.Store) error {
+		if err := sessionstore.New(pool, q).Migrate(ctx); err != nil {
+			return err
+		}
+		return sessionprivacy.New(pool).Migrate(ctx)
+	})
 	pool, err := pgxpool.New(ctx, h.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	store := sessionstore.New(pool, h.Store)
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	privacy := sessionprivacy.New(pool)
-	if err := privacy.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return store, privacy, pool, h.Store
+	return sessionstore.New(pool, h.Store), sessionprivacy.New(pool), pool, h.Store
 }
 
 func TestSessionAdmissionAppendsToOneHandleAcrossRequests(t *testing.T) {

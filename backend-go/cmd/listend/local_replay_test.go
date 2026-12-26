@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,13 +31,25 @@ import (
 )
 
 type replayClock struct {
-	base  time.Time
-	delta atomic.Int64
-	tick  chan time.Time
+	base                                  time.Time
+	delta                                 atomic.Int64
+	tick, watch, initial, retire, pending chan time.Time
 }
 
 func (c *replayClock) Now() time.Time { return c.base.Add(time.Duration(c.delta.Load())) }
 func (c *replayClock) After(d time.Duration) <-chan time.Time {
+	if d == 7*time.Second && c.pending != nil {
+		return c.pending
+	}
+	if d == 14*time.Second && c.retire != nil {
+		return c.retire
+	}
+	if d == 300*time.Second && c.initial != nil {
+		return c.initial
+	}
+	if d == 30*time.Second && c.watch != nil {
+		return c.watch
+	}
 	if d == 10*time.Second {
 		return c.tick
 	}
@@ -81,6 +94,7 @@ type replayRig struct {
 	wallTime                 *replayClock
 	header                   http.Header
 	url, user, conv, session string
+	providers                sync.WaitGroup
 	mock                     chan *websocket.Conn
 	proxied                  atomic.Int32
 }
@@ -114,7 +128,7 @@ func replayRigFor(t *testing.T, language string) *replayRig {
 	cid := strings.Split(batchPath, "client_conversation_id=")[1]
 	f.user = "users/" + uid
 	f.conv, f.session = f.user+"/conversations/"+cid, f.user+"/recording_sessions/recording"
-	f.set(t, f.user, map[string]any{"data_protection_level": "enhanced", "private_cloud_sync_enabled": true})
+	f.set(t, f.user, map[string]any{"data_protection_level": "enhanced", "private_cloud_sync_enabled": true, "subscription": map[string]any{"plan": "basic", "status": "active"}, "transcription_preferences": map[string]any{"single_language_mode": language == "en"}})
 	f.set(t, f.conv, map[string]any{"live_producer_version": 1, "id": cid, "status": "in_progress", "started_at": policyNow(), "data_protection_level": "enhanced", "client_processing": true})
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		f.proxied.Add(1)
@@ -140,6 +154,8 @@ func replayRigFor(t *testing.T, language string) *replayRig {
 	f.server, s.wall = s, f.wallTime
 	f.header = http.Header{"Authorization": {signedReplay(t, s, project, uid)}, "X-App-Platform": {"iOS"}, "X-Device-Id-Hash": {"abcde012"}}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		f.providers.Add(1)
+		defer f.providers.Done()
 		if req.Header.Get("Authorization") != "" || req.Header.Get("X-Device-Id-Hash") != "" || req.RequestURI != "/" {
 			t.Error("client metadata forwarded")
 		}
@@ -152,6 +168,7 @@ func replayRigFor(t *testing.T, language string) *replayRig {
 	}))
 	t.Cleanup(func() {
 		provider.Close()
+		f.providers.Wait()
 		close(f.mock)
 		for conn := range f.mock {
 			closeQuietly(conn)
@@ -171,7 +188,7 @@ func replayRigFor(t *testing.T, language string) *replayRig {
 	rand.Read(secret[:])
 	s.localLive = &localReplay{store: docstore.Config{Project: project, Emulator: os.Getenv("FIRESTORE_EMULATOR_HOST")},
 		binding: listenlive.Binding{Owner: uid, Recording: "recording", Conversation: cid, Connection: "mobile", Origin: policyNow()},
-		secret:  hex.EncodeToString(secret[:]), device: "ios_abcde012", mock: netip.MustParseAddrPort(provider.Listener.Addr().String())}
+		secret:  hex.EncodeToString(secret[:]), device: "ios_abcde012", peers: [2]replayPeer{{"soniox", netip.MustParseAddrPort(provider.Listener.Addr().String())}}}
 	edge := httptest.NewServer(s.routes(registry))
 	f.url = edge.URL
 	t.Cleanup(func() { s.startDrain(); edge.Close(); s.sessions.Wait() })
@@ -343,16 +360,16 @@ func TestLiveHandlerRejectsBeforeClaim(t *testing.T) {
 	f.localLive.binding.Owner = "wrong"
 	proxy(batchPath, f.header)
 	*f.localLive = original
-	f.localLive.mock = netip.MustParseAddrPort("192.0.2.1:443")
+	f.localLive.peers[0].addr = netip.MustParseAddrPort("192.0.2.1:443")
 	proxy(batchPath, f.header)
 	if len(f.mock) != 0 {
 		t.Fatal("unsupported request dialed provider")
 	}
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://"+original.mock.String(), http.StatusTemporaryRedirect)
+		http.Redirect(w, r, "http://"+original.peers[0].addr.String(), http.StatusTemporaryRedirect)
 	}))
 	defer redirect.Close()
-	f.localLive.mock = netip.MustParseAddrPort(redirect.Listener.Addr().String())
+	f.localLive.peers[0].addr = netip.MustParseAddrPort(redirect.Listener.Addr().String())
 	proxy(batchPath, f.header)
 	if len(f.mock) != 0 {
 		t.Fatal("mock redirect followed")

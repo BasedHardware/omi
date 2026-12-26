@@ -18,12 +18,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -41,19 +39,8 @@ type sessionAudioFixture struct {
 
 func newSessionAudioFixture(t *testing.T) sessionAudioFixture {
 	t.Helper()
-	h := queuetest.Open(t, queuetest.Policy())
-	pool, err := pgxpool.New(t.Context(), h.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	f := sessionAudioFixture{t: t, pool: pool, q: h.Store, s: sessionstore.New(pool, h.Store), mux: http.NewServeMux(), now: time.Now().Truncate(time.Microsecond)}
-	if err := f.s.Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := sessionprivacy.New(pool).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	store, _, pool, q := openSessionHTTPTestStores(t)
+	f := sessionAudioFixture{t: t, pool: pool, q: q, s: store, mux: http.NewServeMux(), now: time.Now().Truncate(time.Microsecond)}
 	sessionHTTP{queue: f.q, store: f.s, clock: clock.Fixed{T: f.now}, secret: []byte(strings.Repeat("s", 32))}.mount(f.mux)
 	return f
 }

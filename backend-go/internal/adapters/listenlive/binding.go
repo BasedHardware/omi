@@ -32,15 +32,19 @@ type Binding struct {
 
 // Replay is driven serially, in wire order. Only a committed tail retains proof.
 type Replay struct {
-	b        Binding
-	store    *docstore.Store
-	codec    crypt.Codec
-	wall     clock.Clock
-	policy   soniox.Policy
-	current  func(time.Time) bool
-	accepted int64
-	tail     proof
-	token    string
+	custom      bool
+	plusWarning bool
+	terms       []string
+	b           Binding
+	store       *docstore.Store
+	codec       crypt.Codec
+	wall        clock.Clock
+	policy      soniox.Policy
+	current     func(time.Time) bool
+	accepted    int64
+	tail        proof
+	token       string
+	browser     *browserCapture
 }
 
 // OpenReplay accepts only the explicit zero policy and a loopback demo database.
@@ -94,7 +98,7 @@ func (r *Replay) privacy(tx *docstore.Tx) error {
 	if err != nil {
 		return err
 	}
-	if user["data_protection_level"] != "enhanced" || user["private_cloud_sync_enabled"] != true || user["migration_status"] != nil {
+	if user["data_protection_level"] != "enhanced" || user["private_cloud_sync_enabled"] != (r.browser == nil || r.browser.archive != nil) || user["migration_status"] != nil {
 		return ErrFenced
 	}
 	hash := sha256.Sum256([]byte(b.Owner))
@@ -245,4 +249,27 @@ func (r *Replay) bind(tx *docstore.Tx, session, conv docstore.Ref, s row, now ti
 		return err
 	}
 	return tx.Update(conv, row{"external_data": row{"recording_session_id": b.Recording}})
+}
+
+// CheckOwner also runs while a silent socket has no writes to fence.
+func (r *Replay) CheckOwner(ctx context.Context) error {
+	marker, err := r.store.ReadDeletionMarker(ctx, r.b.Owner)
+	if err != nil {
+		return err
+	}
+	if docstore.Blocks(marker != nil, marker["wipe_status"]) {
+		return docstore.ErrOwnerDeleting
+	}
+	return nil
+}
+
+// Tombstoned checks the pinned client ID before decoder setup.
+func (r *Replay) Tombstoned(ctx context.Context) (bool, error) {
+	var gone bool
+	err := r.store.FencedRead(ctx, r, r.b.Owner, func(tx *docstore.Tx) error {
+		_, marker, err := read(tx, "users", r.b.Owner, "deleted_conversations", r.b.Conversation)
+		gone = marker != nil
+		return err
+	})
+	return gone, err
 }

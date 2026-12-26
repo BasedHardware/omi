@@ -116,7 +116,7 @@ reversal of an existing producer token is required.
 | Account deletion that starts during an upload erases the generation just created, keeps an earlier one and leaves an unreadable authority to the purge. | `TestAccountDeletionDuringUploadErasesOnlyTheNewGeneration` |
 | Only an active destructive operation blocks a well-formed owner gate. | `TestBatchMobileDeletionGateHistory` |
 | A 1012 restart requires a fresh v2 handshake and rebind before the next PCM. | `TestBatchMobileRebindsAfterPusherRestart` |
-| An upload taking over four seconds can still produce an original receipt. | `TestBatchMobileStorageHasIndependentBudget` |
+| The first upload has more than the four-second projection window, within the twelve-second storage budget. | `TestBatchMobileStorageHasIndependentBudget` |
 
 Run from backend-go with a backend Python 3.11 environment and local emulators.
 

@@ -193,6 +193,9 @@ func (b Binding) dirtyHome(tx *docstore.Tx) error {
 // Append re-reads the binding, lease, privacy and full encrypted state on
 // every attempt. No watched lifecycle field changes, so no Redis epoch bump.
 func (r *Replay) Append(ctx context.Context, id string, word soniox.Segment) (Delta, error) {
+	if r.browser != nil {
+		return r.appendBrowser(ctx, word)
+	}
 	fresh, err := r.word(id, word)
 	if err != nil {
 		return Delta{}, err
@@ -239,5 +242,11 @@ func (r *Replay) Deliver(ctx context.Context, client Client, id string, word son
 	if r.Err() != nil || ctx.Err() != nil {
 		return d, ErrFenced
 	}
-	return d, client.WriteJSON(d.Segments)
+	if err = client.WriteJSON(d.Segments); err != nil || r.browser == nil || len(d.Removed) == 0 {
+		return d, err
+	}
+	if r.Err() != nil || ctx.Err() != nil {
+		return d, ErrFenced
+	}
+	return d, client.WriteJSON(row{"type": "segments_deleted", "segment_ids": d.Removed})
 }

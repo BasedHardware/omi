@@ -12,23 +12,30 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+var sessions pgtest.Template
+
+func TestMain(m *testing.M) {
+	defer sessions.Close()
+	m.Run()
+}
+
 func testStore(t *testing.T) (*Store, *queue.Store) {
 	t.Helper()
-	h := queuetest.Open(t, queuetest.Policy())
+	h := queuetest.Clone(t, &sessions, func(pool *pgxpool.Pool, q *queue.Store) error {
+		return New(pool, q).Migrate(t.Context())
+	})
 	pool, poolErr := pgxpool.New(t.Context(), h.URL)
 	if poolErr != nil {
 		t.Fatal(poolErr)
 	}
 	t.Cleanup(pool.Close)
 	s := New(pool, h.Store)
-	if err := s.Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}

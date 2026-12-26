@@ -28,8 +28,9 @@ import (
 //     inside a call at the deadline keeps its tokens held: never abandoned_at with I/O
 //     outstanding.
 type drainRegistry struct {
-	m   *metrics
-	log *slog.Logger
+	activeCloses, outstandingCloses int
+	m                               *metrics
+	log                             *slog.Logger
 
 	mu     sync.Mutex
 	closed bool
@@ -42,6 +43,8 @@ type drainRegistry struct {
 	// stopDrains is closed when shutdown cancels retained drains; stopAbandons when the
 	// shutdown deadline ends running abandons.
 	stopDrains   chan struct{}
+	stopLearning chan struct{}
+	watching     int
 	stopAbandons chan struct{}
 	slots        chan struct{}
 	// drainWork counts retained drain goroutines; abandonWork counts abandons. abandonWork
@@ -63,7 +66,7 @@ const (
 func newDrainRegistry(m *metrics, log *slog.Logger) *drainRegistry {
 	return &drainRegistry{
 		m: m, log: log, retained: map[*custodySession]chan struct{}{}, held: map[*custodySession]struct{}{},
-		slots: make(chan struct{}, maxAbandoning), stopDrains: make(chan struct{}), stopAbandons: make(chan struct{}),
+		stopLearning: make(chan struct{}), slots: make(chan struct{}, maxAbandoning), stopDrains: make(chan struct{}), stopAbandons: make(chan struct{}),
 	}
 }
 
@@ -186,6 +189,7 @@ func (r *drainRegistry) shutdown(ctx context.Context, grace time.Duration) error
 		return errors.New("pushd custody drains already shut down")
 	}
 	r.closed = true
+	close(r.stopLearning)
 	held := r.held
 	r.held = map[*custodySession]struct{}{}
 	r.mu.Unlock()
@@ -237,5 +241,36 @@ func waitGroup(ctx context.Context, wg *sync.WaitGroup) bool {
 		return true
 	case <-ctx.Done():
 		return false
+	}
+}
+
+// A marker can outlive its socket. Keep only the identifiers and ports, release
+// the custody slot immediately, and stop waiting when shutdown begins.
+func (r *drainRegistry) awaitAudio(ctx context.Context, tokens recordTokens, speaker speakerLearner, uid, cid string, sealedAt float64) {
+	const maxWatching = 128 // pusher_playback_coordinator.MAX_CONVERSATIONS
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || r.watching >= maxWatching {
+		r.m.speakerLearningTasks.WithLabelValues("retry", "dropped").Inc()
+		return
+	}
+	r.watching++
+	r.drainWork.Go(func() {
+		defer func() { r.mu.Lock(); r.watching--; r.mu.Unlock() }()
+		wait, cancel := until(ctx, r.stopLearning)
+		defer cancel()
+		ready, err := tokens.WaitForProjection(wait, uid, cid, sealedAt)
+		if err != nil && wait.Err() == nil {
+			r.log.Warn("pushd projection read failed", "error_type", errorType(err))
+		}
+		if ready && err == nil && wait.Err() == nil {
+			wakeLearning(wait, speaker, uid, cid, r.log)
+		}
+	})
+}
+
+func wakeLearning(ctx context.Context, speaker speakerLearner, uid, cid string, log *slog.Logger) {
+	if err := speaker.ProjectionApplied(ctx, uid, cid); err != nil {
+		log.Warn("pushd speaker retry failed", "error_type", errorType(err))
 	}
 }

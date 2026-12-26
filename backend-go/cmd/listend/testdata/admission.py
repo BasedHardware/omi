@@ -10,6 +10,14 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+def loopback_only(event, args):
+    if event == 'socket.connect':
+        _, addr = args
+        if isinstance(addr, tuple) and addr[0] not in ('127.0.0.1', '::1'):
+            raise OSError('listen recorder requires loopback')
+
+
+sys.addaudithook(loopback_only)
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here.parents[2]), str(here.parents[3] / 'backend')]
 redis_addr = os.environ['REDIS_TEST_ADDR']
@@ -76,8 +84,8 @@ cases = [
 ] + [(mobile + '?sample_rate=7', 'burst', None)] * 4
 
 
-async def observe(origin, path, user, first):
-    headers = {}
+async def observe(origin, path, user, first, *, device=False):
+    headers = {"X-App-Platform": "ios", "X-Device-Id-Hash": "ABCDe012"} if device else {}
     if user:
         token = os.environ['ADMIN_KEY'] + 'uid-test-' + user
         if path.startswith(web):
@@ -189,4 +197,5 @@ async def main():
         await task
 
 
-asyncio.run(main())
+if __name__ == '__main__':
+    asyncio.run(main())

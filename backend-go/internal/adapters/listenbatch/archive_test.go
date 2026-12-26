@@ -126,10 +126,11 @@ func (b *bucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 type mobile struct {
 	fixture
-	svc        Service
-	req        Request
-	bucket     *bucket
-	projection chan pushd.Frame
+	svc           Service
+	req           Request
+	bucket        *bucket
+	storageClient *http.Client
+	projection    chan pushd.Frame
 }
 
 func newMobile(t *testing.T) mobile {
@@ -198,7 +199,7 @@ func mobileFixture(t *testing.T, restart bool) mobile {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return mobile{fixture: f, bucket: b, projection: frames,
+	return mobile{fixture: f, bucket: b, projection: frames, storageClient: gs.Client(),
 		svc: Service{Docs: f.Store, CheckCommitted: func(_ context.Context, uid, id string) (bool, error) {
 			return f.Exists(t, "users/"+uid+"/deleted_conversations/"+id), nil
 		}, Redis: f.redis, Objects: client.Objects, Bucket: "private", Regional: "regional", RegionalPercent: 100, Codec: crypt.New(strings.Repeat("a", 32)), Clock: clock.Fixed{T: now}, Grace: time.Minute, Missed: f.missed, Pusher: *endpoint, Secret: "test-only"},
