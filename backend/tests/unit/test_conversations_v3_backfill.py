@@ -508,6 +508,12 @@ def test_loader_resumes_its_own_run_and_rederive_resets_prior_copies(loader):
     rows = {
         'donor': {**legacy('donor', AT, 100), 'recording': True, 'v3_backfill_run': RUN},
         'other-run': {**legacy('other-run', AT, 100), 'recording': True, 'v3_backfill_run': 'run-0'},
+        'deleted-meanwhile': {
+            **legacy('deleted-meanwhile', AT, 100),
+            'recording': True,
+            'v3_backfill_run': RUN,
+            'v3_owner_deleted': True,
+        },
         'copy': {
             'v3_derived': True,
             'backfilled': True,

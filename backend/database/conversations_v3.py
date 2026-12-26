@@ -2533,19 +2533,20 @@ def commit_projection(
         }
     retired = {cid for cid, patch in retire.items() if patch.get('sync_merged_into')}
 
-    def had(cid):
+    def had(cid) -> set[str]:
         card = existing.get(cid) or {}
-        return set[str]() if card.get('deleted') else set(card.get('v3_recording_ids') or ())
+        return set() if card.get('deleted') else set(card.get('v3_recording_ids') or ())
 
     replaced = (*(remove or ()), *retire, *all_absorbed, *(row['id'] for row in rows if row.get('deleted')))
-    carried = set[str]().union(*map(had, replaced))
+    carried = {rid for cid in replaced for rid in had(cid)}
 
     def joining(batch_rows):
         """The recordings whose words a conversation takes in that had none of them, and replaces none that had."""
-        taken = [
-            set(row.get('v3_recording_ids') or ()) - had(row['id']) for row in batch_rows if not row.get('deleted')
-        ]
-        return sorted((set[str]().union(*taken) - carried) & recordings.keys())
+        taken: set[str] = set()
+        for row in batch_rows:
+            if not row.get('deleted'):
+                taken |= set(row.get('v3_recording_ids') or ()) - had(row['id']) - carried
+        return sorted(taken & recordings.keys())
 
     failure_transitions = {
         r['id']: r.get('v3_process_failed') and not (existing.get(r['id']) or {}).get('v3_process_failed') for r in rows

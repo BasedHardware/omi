@@ -1118,6 +1118,7 @@ def _rotation_rows(successor, rotated=True):
     ('successor', 'now_after', 'continues'),
     [
         ({'status': 'in_progress'}, 200, True),  # still capturing, before the rotation cap
+        ({'status': 'in_progress', 'v3_owner_deleted': True}, 200, False),  # its owner deleted it meanwhile
         ({'status': 'in_progress'}, 150 + 255 + 1, False),  # live past the cap: it has heard no speech
         ({'status': 'processing', 'finished_at': AT + timedelta(seconds=300)}, 600, True),  # sealed, untranscribed
         ({'status': 'processing', 'finished_at': AT + timedelta(seconds=300)}, 300 + 901, False),  # bounded wait

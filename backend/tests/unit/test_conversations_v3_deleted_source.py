@@ -105,12 +105,14 @@ def test_a_conversation_that_has_the_recording_already_goes_on(strict):
     assert policy.OWNER_DELETED not in strict.rows[R]
 
 
-@pytest.mark.parametrize('older', [card(), card(deleted=True)])
-def test_a_deleted_recording_makes_no_second_conversation(deleted, older):
+@pytest.mark.parametrize(
+    'older, planned', [({}, [{}]), (dict(deleted=True), []), (dict(deleted=True), [dict(deleted=True)])]
+)
+def test_a_deleted_recording_makes_no_second_conversation(deleted, older, planned):
     """Whether its first one is still there or went too."""
-    deleted.rows[CARD] = dict(older)
+    deleted.rows[CARD] = card(**older)
     with pytest.raises(Conflict, match='^source_changed$'):
-        commit(deleted, *([] if older.get('deleted') else [card()]), card(id='n'))
+        commit(deleted, *(card(**row) for row in planned), card(id='n'))
     assert NEW not in deleted.rows and deleted.rows[R][policy.OWNER_DELETED] is True
 
 
