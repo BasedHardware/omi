@@ -1,8 +1,28 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+
+const { auth, announce } = vi.hoisted(() => {
+  const listeners = new Set<(user: unknown) => void>()
+  const auth = { currentUser: null as { uid: string } | null }
+  return {
+    // GoogleCalendarSelectionPanel asks Firebase itself.
+    auth: Object.assign(auth, { listeners, onAuthStateChanged: () => () => {} }),
+    announce: () => listeners.forEach((fn) => fn(auth.currentUser))
+  }
+})
+vi.mock('../../../lib/firebase', () => ({
+  auth,
+  onAuthStateChanged: (_: unknown, fn: (user: unknown) => void) => {
+    auth.listeners.add(fn)
+    return () => auth.listeners.delete(fn)
+  }
+}))
+
 import { AdvancedTab } from './AdvancedTab'
+import { reconcileAccountForSignIn } from '../../../lib/authTeardown'
 import { SettingsSearchProvider } from '../SettingsSearchProvider'
+import * as toasts from '../../../lib/toast'
 
 // AdvancedTab drives the shared axios `omiApi` instance directly (not the
 // generated fetch client) — see apiClient.ts. Stub it so the import-batching
@@ -38,7 +58,13 @@ const renderTab = (): void => {
   )
 }
 
-beforeEach(() => {
+const signIn = async (uid: string): Promise<void> => {
+  auth.currentUser = { uid }
+  await reconcileAccountForSignIn(uid)
+}
+
+beforeEach(async () => {
+  await signIn('A')
   omiApiGet.mockReset().mockResolvedValue({ data: [] })
   omiApiPost.mockReset()
   extractMemories.mockReset()
@@ -116,5 +142,72 @@ describe('AdvancedTab memory import batching (C8)', () => {
 
     await waitFor(() => expect(omiApiPost).toHaveBeenCalledTimes(1))
     expect(omiApiPost).not.toHaveBeenCalledWith('/v3/memories', expect.anything())
+  })
+})
+
+describe('AdvancedTab — what was pasted belongs to one account', () => {
+  const dump = (): HTMLTextAreaElement => screen.getByPlaceholderText(/Paste the assistant/)
+  const token = (): HTMLInputElement => screen.getByPlaceholderText(/Notion integration token/)
+  const paste = (value: string): void => void fireEvent.change(dump(), { target: { value } })
+  async function extract(count: number): Promise<HTMLElement> {
+    const items = Array.from({ length: count }, (_, i) => `Fact ${i}`)
+    extractMemories.mockResolvedValue({ memories: items, profile: 'About A' })
+    renderTab()
+    paste('a pasted export')
+    fireEvent.click(screen.getByText('Extract memories'))
+    return screen.findByText(`Import ${count} memories`)
+  }
+
+  it('sends no further part of an import once another account is there', async () => {
+    const button = await extract(250)
+    omiApiPost.mockImplementation(async (_path, _body, o: { __canSend: () => boolean }) => {
+      expect(o.__canSend()).toBe(true)
+      auth.currentUser = { uid: 'B' }
+      expect(o.__canSend()).toBe(false)
+      return { data: { created_count: 100 } }
+    })
+    omiApiGet.mockClear()
+    const toast = vi.spyOn(toasts, 'toast')
+    await act(async () => void fireEvent.click(button))
+    expect(omiApiPost).toHaveBeenCalledTimes(1)
+    expect(omiApiGet).not.toHaveBeenCalled()
+    expect(toast).not.toHaveBeenCalled()
+    toast.mockRestore()
+  })
+
+  it('imports nothing when the other sign-in is not announced yet', async () => {
+    const button = await extract(2)
+    await act(() => signIn('B'))
+    await act(async () => void fireEvent.click(button))
+    expect(omiApiPost).not.toHaveBeenCalled()
+    expect(dump().value).toBe('')
+    expect(screen.queryByText('About A')).toBeNull()
+    // What B pastes is B's.
+    paste('for B')
+    expect(dump().value).toBe('for B')
+  })
+
+  it('empties every field when the account changes', async () => {
+    await extract(2)
+    fireEvent.change(token(), { target: { value: 'secret_a' } })
+    fireEvent.change(screen.getByPlaceholderText('Parent page ID'), { target: { value: 'page' } })
+    auth.currentUser = { uid: 'B' }
+    act(announce)
+    expect(dump().value).toBe('')
+    expect(token().value).toBe('')
+    expect((screen.getByPlaceholderText('Parent page ID') as HTMLInputElement).value).toBe('')
+    expect(screen.queryByText('Import 2 memories')).toBeNull()
+  })
+
+  it('shows nothing of an extraction that ends after the account changed', async () => {
+    let answer = (_: unknown): void => {}
+    extractMemories.mockReturnValue(new Promise((r) => (answer = r)))
+    renderTab()
+    paste('a pasted export')
+    fireEvent.click(screen.getByText('Extract memories'))
+    auth.currentUser = { uid: 'B' }
+    act(announce)
+    await act(async () => answer({ memories: ['Fact of A'], profile: 'About A' }))
+    expect(screen.queryByText(/Fact of A|About A/)).toBeNull()
   })
 })

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import type { ChatMessage, MainChatEvent, MainChatSendArgs } from '../../../shared/types'
 import type { PickedChatFile } from '../../../shared/types'
@@ -26,7 +26,8 @@ const prefMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../lib/firebase', () => ({
-  auth: { currentUser: { getIdToken: async () => 'test-token' } }
+  auth: { currentUser: { uid: 'me', getIdToken: async () => 'test-token' } },
+  onAuthStateChanged: () => () => {}
 }))
 vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('../lib/localAgent', () => ({ gatherLocalContext: async () => '' }))
@@ -54,6 +55,7 @@ vi.mock('../lib/desktopChatMessages', () => ({
 }))
 
 import { useChat } from './useChat'
+import { reconcileAccountForSignIn } from '../lib/authTeardown'
 import { addAttachments, awaitUploadsSettled, clearAttachments } from '../lib/chatAttachments'
 
 // pi_mono kernel harness.
@@ -69,6 +71,7 @@ const automationConfirmRun = vi.fn(async (_plan: unknown) => ({ ok: true, cancel
 // legacy /v2/messages harness (attachment fallthrough).
 let fetchUrls: string[] = []
 
+beforeAll(() => reconcileAccountForSignIn('me'))
 beforeEach(() => {
   vi.clearAllMocks()
   sendArgs = null
@@ -105,7 +108,8 @@ beforeEach(() => {
     automationEnabled: true,
     chatGetEngine: async () => 'pi_mono',
     getLocalConversation: async () => null,
-    insertLocalConversation: async (_c: { messages?: ChatMessage[] }) => {},
+    localDataId: async () => 0,
+    insertLocalConversation: async (_c: { messages?: ChatMessage[] }) => true,
     notifyConversationsChanged: vi.fn(),
     automationTargetWindow: async () => ({ id: 1 }),
     automationSnapshot: async () => ({}),

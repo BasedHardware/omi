@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
 }))
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => h.navigate }))
+vi.mock('../lib/firebase', () => ({ auth: { currentUser: null } }))
 vi.mock('./useRecording', () => ({
   useRecording: () => ({
     state: 'idle',
@@ -56,6 +57,7 @@ beforeEach(() => {
     configurable: true,
     value: {
       onCaptureEvent: () => () => {},
+      localDataId: async () => 0,
       captureCommand: vi.fn()
     }
   })

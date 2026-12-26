@@ -10,6 +10,7 @@
  * a large backlog syncs across multiple user-triggered runs — each row's outbox
  * state persists, which is what makes the whole thing resumable.
  */
+import { captureLocalSave } from '../localSave'
 import { queueForSync } from './outbox'
 import { syncLocalConversation } from './conversationSync'
 import { POST_HISTORY_KEY } from './backfillStorageKey'
@@ -137,12 +138,14 @@ export type BackfillProgress = { total: number; synced: number; failed: number; 
 /**
  * Post as many backfill candidates as the hourly budget allows, serially and
  * paced. Each row first gets its synthesized segments persisted (so a crash or
- * cap mid-run leaves resumable 'pending' rows), then rides the normal outbox.
+ * cap mid-run leaves resumable 'pending' rows), then rides the normal outbox. The
+ * run ends with the session it started in.
  */
 export async function runBackfill(
   locals: LocalConversation[],
   onProgress?: (p: BackfillProgress) => void
 ): Promise<BackfillProgress> {
+  const { save, signedIn } = captureLocalSave()
   const candidates = backfillCandidates(locals)
   const plan = planBackfill(
     candidates.map((c) => c.id),
@@ -158,6 +161,7 @@ export async function runBackfill(
   }
   for (let i = 0; i < plan.postNow.length; i++) {
     if (i > 0) await new Promise((r) => setTimeout(r, BACKFILL_PACE_MS))
+    if (!signedIn()) break
     const c = byId.get(plan.postNow[i])!
     const segments = transcriptToSegments(c.transcript, Math.max(1, (c.endedAt - c.startedAt) / 1000))
     if (segments.length === 0) {
@@ -167,7 +171,7 @@ export async function runBackfill(
     }
     // Persist segments + queue the row BEFORE posting (resumable on crash/cap).
     const queued = queueForSync(c, segments)
-    await window.omi.insertLocalConversation(queued)
+    if (!(await save(queued)) || !signedIn()) break
     recordPost(Date.now())
     const out = await syncLocalConversation(queued)
     if (out?.status === 'done') progress.synced++

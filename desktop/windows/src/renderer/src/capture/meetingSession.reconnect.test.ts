@@ -49,7 +49,7 @@ vi.mock('./liveMicSession', () => ({
 import { MAX_RECONNECT_ATTEMPTS } from './liveRescue'
 import { startMeetingSession } from './meetingSession'
 
-const insertLocalConversation = vi.fn(async (_: { transcript: string }): Promise<void> => {})
+const insertLocalConversation = vi.fn(async (_: { transcript: string }) => true)
 const PAST_LAST_RETRY_MS = 10 * 60_000
 
 const dropped = (code = 1006): Error =>

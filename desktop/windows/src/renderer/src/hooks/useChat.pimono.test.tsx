@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import type {
   ChatMessage,
@@ -15,7 +15,8 @@ import type {
 // C5 generation guards (dismiss mid-stream must not persist/save/unlatch).
 
 vi.mock('../lib/firebase', () => ({
-  auth: { currentUser: { getIdToken: async () => 'test-token' } }
+  auth: { currentUser: { uid: 'me', getIdToken: async () => 'test-token' } },
+  onAuthStateChanged: () => () => {}
 }))
 vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('../lib/localAgent', () => ({ gatherLocalContext: async () => '' }))
@@ -72,6 +73,7 @@ import {
   CHAT_STREAM_TIMEOUT_MS,
   CHAT_STREAM_TIMEOUT_COPY
 } from './useChat'
+import { reconcileAccountForSignIn } from '../lib/authTeardown'
 import { CHAT_BUSY_RETRY_INTERIM } from '../lib/chat/chatRetry'
 import { clearAttachments } from '../lib/chatAttachments'
 
@@ -81,6 +83,7 @@ let sendArgs: MainChatSendArgs | null = null
 let sendResolve: ((r: MainChatResult) => void) | null = null
 const cancelSpy = vi.fn(async () => true)
 
+beforeAll(() => reconcileAccountForSignIn('me'))
 beforeEach(() => {
   vi.clearAllMocks()
   persisted = []
@@ -92,8 +95,10 @@ beforeEach(() => {
     automationEnabled: false,
     chatGetEngine: async () => 'pi_mono',
     getLocalConversation: async () => null,
+    localDataId: async () => 0,
     insertLocalConversation: async (c: { messages?: ChatMessage[] }) => {
       persisted.push(JSON.parse(JSON.stringify(c.messages ?? [])))
+      return true
     },
     notifyConversationsChanged: vi.fn(),
     onMainChatEvent: (cb: (e: MainChatEvent) => void) => {

@@ -712,13 +712,14 @@ export type PickedChatFile = {
 export type OmiBridgeApi = {
   getCaptureSources: () => Promise<CaptureSource[]>
   remapConversationId: (fromId: string, toId: string) => Promise<number>
-  /** A meeting names the local data it started in, and is not saved into any other, and its
-   *  account: rejects unless the local data is known to be that account's. */
+  /** Names the local data the conversation started in, and is not saved into any other (false),
+   *  and its account: rejects unless the local data is known to be that account's. Use
+   *  captureLocalSave. */
   insertLocalConversation: (
     c: LocalConversation,
-    startedIn?: number,
-    owner?: string
-  ) => Promise<void>
+    startedIn: number,
+    owner: string
+  ) => Promise<boolean>
   /** Names the present local data. An account change that clears it starts another one. */
   localDataId: () => Promise<number>
   getLocalConversation: (id: string) => Promise<LocalConversation | null>
@@ -872,17 +873,6 @@ export type OmiBridgeApi = {
    *  resolves true only when the webhook returns `is_setup_completed: true`, false
    *  on any failure. Faithful port of macOS's URLSession isAppSetupCompleted. */
   checkAppSetup: (args: { url: string; uid: string }) => Promise<boolean>
-  // Bulk-delete memories from the main process (survives renderer navigation /
-  // reload; paced + backed-off). Renderer supplies a fresh token and the ids;
-  // the API base is main-owned config and progress streams via
-  // onMemoriesDeleteProgress.
-  memoriesBulkDelete: (args: {
-    token: string
-    ids: string[]
-  }) => Promise<{ deleted: number; failed: number; firstError?: string }>
-  onMemoriesDeleteProgress: (
-    cb: (p: { deleted: number; failed: number; total: number; done: boolean }) => void
-  ) => () => void
   // --- Track 3 (AI user profile) ---
   // The backend owns the synthesized "about the user" profile (generation,
   // cadence, storage). Main is a reader: it caches the last GET for its prompt

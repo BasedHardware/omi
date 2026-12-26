@@ -39,7 +39,6 @@ import { registerAuthHandlers } from './ipc/auth'
 import { registerIntegrationsHandlers } from './ipc/integrations'
 import { registerLocalGraphHandlers } from './ipc/localGraph'
 import { registerUsageHandlers } from './ipc/usage'
-import { registerMemoryCleanupHandlers } from './ipc/memoryCleanup'
 import { startForegroundMonitor } from './usage/foregroundMonitor'
 import {
   registerBarIpc,
@@ -923,7 +922,6 @@ app.whenReady().then(async () => {
   })
   registerIntegrationsHandlers()
   registerUsageHandlers()
-  registerMemoryCleanupHandlers()
   registerRewindHandlers()
   registerScreenHandlers()
   registerChatPrivacyHandlers()

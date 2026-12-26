@@ -78,7 +78,7 @@ const omi: OmiBridgeApi = {
   getCaptureSources: () => ipcRenderer.invoke('capture:getSources'),
   remapConversationId: (fromId: string, toId: string) =>
     ipcRenderer.invoke('db:remapConversationId', fromId, toId),
-  insertLocalConversation: (c: LocalConversation, startedIn?: number, owner?: string) =>
+  insertLocalConversation: (c: LocalConversation, startedIn: number, owner: string) =>
     ipcRenderer.invoke('db:insertLocalConversation', c, startedIn, owner),
   localDataId: () => ipcRenderer.invoke('db:localDataId'),
   getLocalConversation: (id: string) => ipcRenderer.invoke('db:getLocalConversation', id),
@@ -322,18 +322,6 @@ const omi: OmiBridgeApi = {
   // waiting for a natural context switch.
   focusAnalyzeNow: () =>
     ipcRenderer.invoke('focus:analyzeNow') as Promise<{ ok: boolean; reason?: string }>,
-  memoriesBulkDelete: (args: { token: string; ids: string[] }) =>
-    ipcRenderer.invoke('memories:bulkDelete', args),
-  onMemoriesDeleteProgress: (
-    cb: (p: { deleted: number; failed: number; total: number; done: boolean }) => void
-  ) => {
-    const listener = (
-      _e: Electron.IpcRendererEvent,
-      p: { deleted: number; failed: number; total: number; done: boolean }
-    ): void => cb(p)
-    ipcRenderer.on('memories:deleteProgress', listener)
-    return () => ipcRenderer.removeListener('memories:deleteProgress', listener)
-  },
   rewindFrames: (from: number, to: number) => ipcRenderer.invoke('rewind:frames', from, to),
   rewindFramesSampled: (from: number, to: number) =>
     ipcRenderer.invoke('rewind:framesSampled', from, to),

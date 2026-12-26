@@ -1,0 +1,3 @@
+{
+  "changes": ["Signing out now also stops a chat message or file that is still waiting to be sent."]
+}

@@ -54,8 +54,10 @@ let commands: Set<(c: CaptureCommand) => void>
 // The real rule of the main process: saved only into the local data that was named.
 const saved: LocalConversation[] = []
 const insertLocalConversation = vi.fn(
-  async (c: LocalConversation, startedIn?: number, owner?: string): Promise<void> => {
-    if (takesRecording(startedIn, owner)) saved.push(c)
+  async (c: LocalConversation, startedIn: number, owner: string): Promise<boolean> => {
+    const taken = takesRecording(startedIn, owner)
+    if (taken) saved.push(c)
+    return taken
   }
 )
 const localDataId = vi.fn(async () => getLocalDataId())
@@ -280,14 +282,14 @@ describe('what the others said when the session expires', () => {
   })
 
   it('holds the end of the meeting until it is saved', async () => {
-    let written = (): void => {}
+    let written = (_: boolean): void => {}
     insertLocalConversation.mockImplementationOnce(() => new Promise((r) => (written = r)))
     const { session } = await expired()
     const ended = vi.fn()
     void session.stop().then(ended)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(ended).not.toHaveBeenCalled()
-    written()
+    written(true)
     await vi.advanceTimersByTimeAsync(0)
     expect(ended).toHaveBeenCalledOnce()
     expect(insertLocalConversation).toHaveBeenCalledOnce()
@@ -326,6 +328,7 @@ describe('what the others said when the session expires', () => {
     await session.stop()
     expect(insertLocalConversation).toHaveBeenCalledOnce()
     expect(saved).toEqual([])
+    expect(window.omi.notifyConversationsChanged).not.toHaveBeenCalled()
   })
 
   it.each([

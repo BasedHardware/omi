@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import type { ChatMessage, CodingAgentEvent } from '../../../shared/types'
 
@@ -19,10 +19,10 @@ import type { ChatMessage, CodingAgentEvent } from '../../../shared/types'
 const fbAuth = vi.hoisted(
   () =>
     ({
-      currentUser: { getIdToken: async () => 'test-token' }
-    }) as { currentUser: { getIdToken: () => Promise<string> } | null }
+      currentUser: { uid: 'me', getIdToken: async () => 'test-token' }
+    }) as { currentUser: { uid: string; getIdToken: () => Promise<string> } | null }
 )
-vi.mock('../lib/firebase', () => ({ auth: fbAuth }))
+vi.mock('../lib/firebase', () => ({ auth: fbAuth, onAuthStateChanged: () => () => {} }))
 vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('../lib/localAgent', () => ({ gatherLocalContext: async () => '' }))
 vi.mock('../lib/screenContext', () => ({ readCurrentScreen: async () => '' }))
@@ -97,6 +97,7 @@ import {
   CHAT_NOT_READY_INTERIM,
   CHAT_NOT_READY_FINAL
 } from './useChat'
+import { reconcileAccountForSignIn } from '../lib/authTeardown'
 import { CHAT_BUSY_RETRY_INTERIM } from '../lib/chat/chatRetry'
 import {
   addAttachments,
@@ -171,9 +172,10 @@ let agentRunResolve: ((r: { ok: boolean; text?: string; error?: string }) => voi
 const codingAgentCancelSpy = vi.fn(async () => {})
 const voiceHubRecordTurnSpy = vi.fn(async () => ({ recorded: true, duplicate: false }))
 
+beforeAll(() => reconcileAccountForSignIn('me'))
 beforeEach(() => {
   vi.clearAllMocks()
-  fbAuth.currentUser = { getIdToken: async () => 'test-token' } // ready by default
+  fbAuth.currentUser = { uid: 'me', getIdToken: async () => 'test-token' } // ready by default
   streams = []
   signals = []
   bodies = []
@@ -199,9 +201,11 @@ beforeEach(() => {
   ;(window as unknown as { omi: unknown }).omi = {
     automationEnabled: false,
     getLocalConversation: async () => null,
+    localDataId: async () => 0,
     insertLocalConversation: async (c: { messages?: ChatMessage[] }) => {
       // Snapshot the thread as-persisted so later mutations can't rewrite history.
       persisted.push(JSON.parse(JSON.stringify(c.messages ?? [])))
+      return true
     },
     notifyConversationsChanged: vi.fn(),
     // Coding-agent bridge (used only by the agent-task path test).
@@ -1100,7 +1104,7 @@ describe('useChat — first-chat not ready (legacy_sse readiness wait)', () => {
       expect(streams[0]).toBeUndefined()
 
       // Session rehydrates; the next poll tick sees it and the fetch opens.
-      fbAuth.currentUser = { getIdToken: async () => 't' }
+      fbAuth.currentUser = { uid: 'me', getIdToken: async () => 't' }
       await act(async () => {
         for (let k = 0; k < 100 && !streams[0]; k++) await vi.advanceTimersByTimeAsync(300)
         streams[0].push(`done: ${b64(JSON.stringify({ id: 'srv', text: 'hi back' }))}\n\n`)

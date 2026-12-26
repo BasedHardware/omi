@@ -141,8 +141,8 @@ describe('local data a recording belongs to', () => {
   const recording = { id: 'one' } as LocalConversation
   let omi: OmiBridgeApi
   const localDataId = (): Promise<number> => omi.localDataId()
-  const save = (startedIn?: number, owner?: string): Promise<void> =>
-    omi.insertLocalConversation(recording, startedIn, owner)
+  const save = (startedIn?: number, owner?: string): Promise<boolean> =>
+    omi.insertLocalConversation(recording, startedIn as number, owner as string)
   beforeAll(async () => {
     const window = {} as { omi: OmiBridgeApi }
     vi.stubGlobal('window', window)
@@ -156,7 +156,7 @@ describe('local data a recording belongs to', () => {
     h.finishErase.mockReturnValueOnce(new Promise((r) => (open = () => r(false))))
     const opening = setAccount('a')
     const id = await localDataId()
-    await save(id, 'a')
+    expect(await save(id, 'a')).toBe(true)
     open()
     await opening
     await setAccount(null)
@@ -185,7 +185,7 @@ describe('local data a recording belongs to', () => {
     await setAccount('a')
     const id = await localDataId()
     const saveOld = async (): Promise<void> => {
-      await save(id, 'a')
+      expect(await save(id, 'a')).toBe(false)
       expect(h.insert).not.toHaveBeenCalled()
     }
     h.clearAccountData.mockImplementationOnce(async () => {
@@ -203,6 +203,7 @@ describe('local data a recording belongs to', () => {
 
   it('takes it only when both its local data and its account are named', async () => {
     await setAccount('a')
+    await expect(save()).rejects.toThrow('not ready')
     await expect(save(await localDataId())).rejects.toThrow('not ready')
     await expect(save(undefined, 'a')).rejects.toThrow('not ready')
     await expect(save(null as never, 'a')).rejects.toThrow('not ready')
@@ -216,12 +217,6 @@ describe('local data a recording belongs to', () => {
     await wipe('a')
     off()
     expect(h.clearAccountData).toHaveBeenCalledOnce()
-  })
-
-  it('changes nothing for a save that names none', async () => {
-    await wipe('a')
-    await save()
-    expect(h.insert).toHaveBeenCalledExactlyOnceWith(recording)
   })
 
   it('does not change on a refused request', async () => {

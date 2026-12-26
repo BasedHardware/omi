@@ -8,6 +8,7 @@ import { isConversationBoundary, onFinalizeRequest } from '../lib/liveConversati
 import { spokenWordCount, transcriptWordCount } from '../lib/retentionRules'
 import { isInjectedLineId } from '../lib/voice/injectedTranscript'
 import { syncLocalConversation } from '../lib/sync/conversationSync'
+import { captureLocalSave } from '../lib/localSave'
 import { captureLiveStore } from './liveStore'
 import { trackRecordingRecovery } from '../lib/recordingRecovery'
 import {
@@ -175,6 +176,7 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
   // Per-conversation state, reset by startConversation() at each boundary.
   let clientConversationId = crypto.randomUUID()
   let conversationStartedAt = Date.now()
+  let localSave = captureLocalSave()
   let reconnectAttempt = 0
   // When the current socket reached OPEN (null until it does). A drop resets the
   // reconnect budget only if this socket stayed up long enough to count as healthy.
@@ -241,13 +243,13 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
       syncState: 'unconfirmed',
       segments: toSyncSegments(segs)
     }
-    void window.omi
-      .insertLocalConversation(row)
-      .then(() => {
-        window.omi.notifyConversationsChanged?.()
-        return syncLocalConversation(row)
-      })
-      .catch((e) => console.warn('[live-mic] rescue upload failed:', (e as Error).message))
+    const { save, signedIn } = localSave
+    const store = async (): Promise<void> => {
+      if (!(await save(row))) return
+      window.omi.notifyConversationsChanged?.()
+      if (signedIn()) await syncLocalConversation(row)
+    }
+    store().catch((e) => console.warn('[live-mic] rescue upload failed:', (e as Error).message))
   }
 
   // Finalize on the silence timeout or "Save now": end the session (the backend
@@ -402,6 +404,7 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
             if (liveWordCount() >= MIN_WORDS) saveCurrent()
             retainer = createSegmentRetainer()
             conversationStartedAt = Date.now()
+            localSave = captureLocalSave()
           }
         },
         onError: (e) => {
@@ -505,6 +508,7 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
     resumeTimer = null
     clientConversationId = crypto.randomUUID()
     conversationStartedAt = Date.now()
+    localSave = captureLocalSave()
     reconnectAttempt = attemptsUsed
     retainer = createSegmentRetainer()
     connect()

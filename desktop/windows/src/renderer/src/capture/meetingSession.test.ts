@@ -64,7 +64,7 @@ vi.mock('./liveMicSession', () => ({
 
 import { startMeetingSession, formatMeetingTranscript } from './meetingSession'
 
-const insertLocalConversation = vi.fn(async (c: { transcript: string }): Promise<void> => void c)
+const insertLocalConversation = vi.fn(async (_: { transcript: string }) => true)
 const notifyConversationsChanged = vi.fn()
 
 beforeEach(() => {

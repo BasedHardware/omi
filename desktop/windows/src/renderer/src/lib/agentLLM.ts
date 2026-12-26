@@ -17,21 +17,24 @@ type ChatCompletion = { choices?: { message?: { content?: string } }[] }
 // buffer the whole response (axios) and reconstruct the reply text. It's chat-
 // tuned, but parseAutomationPlan tolerates surrounding prose, so a plan embedded
 // in the reply still parses.
-async function callViaMessages(prompt: string): Promise<string> {
-  const res = await omiApi.post(
-    '/v2/messages',
-    { text: prompt },
-    { responseType: 'text', timeout: FALLBACK_TIMEOUT_MS }
-  )
+async function callViaMessages(prompt: string, canSend: () => boolean): Promise<string> {
+  const options = {
+    responseType: 'text' as const,
+    timeout: FALLBACK_TIMEOUT_MS,
+    __canSend: canSend
+  }
+  const res = await omiApi.post('/v2/messages', { text: prompt }, options)
   return parseMessagesSse(String(res.data ?? ''))
 }
 
-export async function callAgentLLM(prompt: string): Promise<string> {
+/** `canSend` is asked before each request, after every wait and before every retry. */
+export async function callAgentLLM(prompt: string, canSend: () => boolean): Promise<string> {
+  const options = { timeout: CALL_TIMEOUT_MS, __canSend: canSend }
   try {
     const res = await desktopApi.post(
       '/v2/chat/completions',
       { model: AGENT_MODEL, stream: false, messages: [{ role: 'user', content: prompt }] },
-      { timeout: CALL_TIMEOUT_MS }
+      options
     )
     return (res.data as ChatCompletion)?.choices?.[0]?.message?.content ?? ''
   } catch (e) {
@@ -41,7 +44,7 @@ export async function callAgentLLM(prompt: string): Promise<string> {
     // errors (e.g. 401 auth) propagate unchanged.
     const status = axios.isAxiosError(e) ? e.response?.status : undefined
     if (status === 429 || (axios.isAxiosError(e) && !e.response)) {
-      return callViaMessages(prompt)
+      return callViaMessages(prompt, canSend)
     }
     throw e
   }

@@ -22,7 +22,11 @@ describe('uploadChatFile', () => {
       ])
     }) as unknown as typeof fetch
 
-    const fc = await uploadChatFile(file, { fetchImpl, getToken: async () => 'tok-123' })
+    const fc = await uploadChatFile(file, {
+      canSend: () => true,
+      fetchImpl,
+      getToken: async () => 'tok-123'
+    })
 
     // The server id (FileChat.id) is what goes into /v2/messages file_ids.
     expect(fc.id).toBe('srv-file-1')
@@ -48,15 +52,40 @@ describe('uploadChatFile', () => {
     const fetchImpl = vi.fn(
       async () => ({ ok: false, status: 500 }) as unknown as Response
     ) as unknown as typeof fetch
-    await expect(uploadChatFile(file, { fetchImpl, getToken: async () => 't' })).rejects.toThrow(
-      'HTTP 500'
-    )
+    await expect(
+      uploadChatFile(file, { canSend: () => true, fetchImpl, getToken: async () => 't' })
+    ).rejects.toThrow('HTTP 500')
   })
 
   it('throws when the response carries no file id', async () => {
     const fetchImpl = vi.fn(async () => okResponse([])) as unknown as typeof fetch
-    await expect(uploadChatFile(file, { fetchImpl, getToken: async () => 't' })).rejects.toThrow(
-      /no file id/
-    )
+    await expect(
+      uploadChatFile(file, { canSend: () => true, fetchImpl, getToken: async () => 't' })
+    ).rejects.toThrow(/no file id/)
+  })
+
+  it('sends nothing when its session ends while the token is fetched', async () => {
+    let open = true
+    const fetchImpl = vi.fn() as unknown as typeof fetch
+    const getToken = async (): Promise<string> => {
+      open = false
+      return 't'
+    }
+    await expect(
+      uploadChatFile(file, { canSend: () => open, fetchImpl, getToken })
+    ).rejects.toThrow('Session ended')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('can be stopped on its way', async () => {
+    const fetchImpl = vi.fn(async () => okResponse([{ id: 'x' }])) as unknown as typeof fetch
+    const { signal } = new AbortController()
+    await uploadChatFile(file, {
+      canSend: () => true,
+      signal,
+      fetchImpl,
+      getToken: async () => 't'
+    })
+    expect(vi.mocked(fetchImpl).mock.calls[0][1]?.signal).toBe(signal)
   })
 })

@@ -17,11 +17,14 @@ beforeEach(() => postSpy.mockClear())
 
 describe('saveDesktopMessage', () => {
   it('posts snake_case and OMITS app_id/session_id for the default shared thread', async () => {
-    const ack = await saveDesktopMessage({
-      text: 'hello',
-      sender: 'human',
-      clientMessageId: 'msg-1'
-    })
+    const ack = await saveDesktopMessage(
+      {
+        text: 'hello',
+        sender: 'human',
+        clientMessageId: 'msg-1'
+      },
+      () => true
+    )
     expect(ack).toEqual({ id: 'srv-1', createdAt: '2026-07-15T00:00:00Z', created: true })
     expect(postSpy).toHaveBeenCalledTimes(1)
     const [url, body] = postSpy.mock.calls[0] as [string, Record<string, unknown>]
@@ -38,14 +41,17 @@ describe('saveDesktopMessage', () => {
   })
 
   it('includes the optionals (snake_case) only when provided', async () => {
-    await saveDesktopMessage({
-      text: 'x',
-      sender: 'ai',
-      appId: 'app-9',
-      sessionId: 'sess-9',
-      metadata: '{"resources":[]}',
-      messageSource: 'realtime_voice'
-    })
+    await saveDesktopMessage(
+      {
+        text: 'x',
+        sender: 'ai',
+        appId: 'app-9',
+        sessionId: 'sess-9',
+        metadata: '{"resources":[]}',
+        messageSource: 'realtime_voice'
+      },
+      () => true
+    )
     const [, body] = postSpy.mock.calls[0] as [string, Record<string, unknown>]
     expect(body).toEqual({
       text: 'x',
@@ -59,6 +65,6 @@ describe('saveDesktopMessage', () => {
 
   it('returns null (never throws) when the POST fails — continuity is best-effort', async () => {
     postSpy.mockRejectedValueOnce(new Error('network'))
-    await expect(saveDesktopMessage({ text: 'x', sender: 'ai' })).resolves.toBeNull()
+    await expect(saveDesktopMessage({ text: 'x', sender: 'ai' }, () => true)).resolves.toBeNull()
   })
 })

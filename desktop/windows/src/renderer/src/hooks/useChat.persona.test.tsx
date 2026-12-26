@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import type {
   ChatMessage,
@@ -19,7 +19,8 @@ import type {
 //     and the human turn still saved EXACTLY once (INV-CHAT-1).
 
 vi.mock('../lib/firebase', () => ({
-  auth: { currentUser: { getIdToken: async () => 'test-token' } }
+  auth: { currentUser: { uid: 'me', getIdToken: async () => 'test-token' } },
+  onAuthStateChanged: () => () => {}
 }))
 vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('../lib/localAgent', () => ({ gatherLocalContext: async () => '' }))
@@ -56,6 +57,7 @@ const getMessagesSpy = vi.fn(async (_q: unknown): Promise<unknown[]> => [])
 vi.mock('../lib/chatSessionsClient', () => ({ getMessages: (q: unknown) => getMessagesSpy(q) }))
 
 import { useChat } from './useChat'
+import { reconcileAccountForSignIn } from '../lib/authTeardown'
 import { clearAttachments } from '../lib/chatAttachments'
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
@@ -69,6 +71,7 @@ const okResult = (requestId: string, text: string): MainChatResult => ({
   terminalStatus: 'succeeded'
 })
 
+beforeAll(() => reconcileAccountForSignIn('me'))
 beforeEach(() => {
   vi.clearAllMocks()
   clearAttachments()
@@ -92,7 +95,8 @@ describe('useChat.selectApp — pi_mono kernel path', () => {
       automationEnabled: false,
       chatGetEngine: async () => 'pi_mono',
       getLocalConversation: async () => null,
-      insertLocalConversation: async () => {},
+      localDataId: async () => 0,
+      insertLocalConversation: async () => true,
       notifyConversationsChanged: vi.fn(),
       onMainChatEvent: (cb: (e: MainChatEvent) => void) => {
         eventCb = cb
@@ -239,7 +243,8 @@ describe('useChat.selectApp — legacy_sse path', () => {
       automationEnabled: false,
       // No chatGetEngine → engineRef stays 'legacy_sse' (the safe default).
       getLocalConversation: async () => null,
-      insertLocalConversation: async (_c: { messages?: ChatMessage[] }) => {},
+      localDataId: async () => 0,
+      insertLocalConversation: async (_c: { messages?: ChatMessage[] }) => true,
       notifyConversationsChanged: vi.fn(),
       codingAgentCancel: vi.fn(async () => {}),
       mainChatCancel: vi.fn(async () => true)

@@ -23,6 +23,10 @@ export type MemoriesResponse = { data: unknown; headers?: Record<string, unknown
 export type FetchMemoriesOptions = {
   /** Route used by the explicit history reader when the caller needs ledger rows. */
   path?: '/v3/memories' | '/v3/memories/ledger-history'
+  /** Stop paging once this memory has been seen (the server has no route for a single one). */
+  untilId?: string
+  /** Asked before every page and every retry: false keeps the request from going out. */
+  canSend?: () => boolean
 }
 
 export const MEMORY_DEVICE_SCOPE_SUPPORTED_HEADER = 'x-omi-memory-device-scope-supported'
@@ -80,7 +84,8 @@ export async function fetchAllMemoriesPaged(
     const params: Record<string, string | number> = { limit: MEMORIES_PAGE_LIMIT }
     if (cursor) params.cursor = cursor
     else params.offset = offset
-    const r = await omiApi.get(path, { params })
+    const config = options.canSend ? { params, __canSend: options.canSend } : { params }
+    const r = await omiApi.get(path, config as object)
     onResponse?.(r)
     const nextCursor = nextMemoryCursor(r)
     const lastTruncated = listTruncatedFromResponse(r)
@@ -93,6 +98,7 @@ export async function fetchAllMemoriesPaged(
         added++
       }
     }
+    if (options.untilId && byId.has(options.untilId)) break
     // A server-side filter may yield an empty physical page while the cursor
     // advances, so keep following an explicit continuation cursor.
     if (nextCursor) {
@@ -137,19 +143,24 @@ export type BatchImportTally = { ok: number; failed: number; firstError?: string
 // MEMORIES_IMPORT_BATCH_SIZE, one request per chunk, sequentially. Replaces the
 // old one-POST-per-memory fan-out (up to hundreds of requests for a large
 // import), which could blow through the per-Authorization rate limit and
-// collaterally 429 unrelated chat/sync/goals calls for the same user.
-export async function postMemoriesBatched(contents: string[]): Promise<BatchImportTally> {
+// collaterally 429 unrelated chat/sync/goals calls for the same user. `canSend` is asked before
+// every chunk and retry: once it is false, the rest is neither sent nor counted.
+export async function postMemoriesBatched(
+  contents: string[],
+  canSend: () => boolean
+): Promise<BatchImportTally> {
   let ok = 0
   let failed = 0
   let firstError: string | undefined
   for (let i = 0; i < contents.length; i += MEMORIES_IMPORT_BATCH_SIZE) {
+    if (!canSend()) break
     const chunk = contents.slice(i, i + MEMORIES_IMPORT_BATCH_SIZE)
     try {
-      const r = await omiApi.post('/v3/memories/batch', {
-        memories: chunk.map((content) => ({ content }))
-      })
+      const body = { memories: chunk.map((content) => ({ content })) }
+      const r = await omiApi.post('/v3/memories/batch', body, { __canSend: canSend } as object)
       ok += r.data?.created_count ?? chunk.length
     } catch (e) {
+      if ((e as { notSent?: boolean }).notSent && !canSend()) break
       const msg =
         (e as { response?: { status?: number; data?: { detail?: string } }; message: string })
           .response?.data?.detail ??
@@ -162,71 +173,83 @@ export async function postMemoriesBatched(contents: string[]): Promise<BatchImpo
   return { ok, failed, firstError }
 }
 
-export type BulkDeleteTally = { deleted: number; failed: number; firstError?: string }
+// `unclear`: a delete was sent, but no answer says whether it worked.
+export type DeleteOutcome = 'deleted' | 'failed' | 'changed' | 'unclear'
+export type BulkDeleteTally = Record<DeleteOutcome, number>
+export type PickedMemory = Pick<Memory, 'id' | 'content'>
 
-// Delete memories by id, paced under the server's 60-per-hour delete cap: one at
-// a time at ~1.1s, waiting out 429s (honoring Retry-After) and retrying the same
-// id rather than failing. 404 = already gone (idempotent). `onResult` fires after
-// each id so the UI can drop the row and show progress. `shouldStop` is
-// rechecked after every wait, rate-limit pauses included. An id cancelled
-// mid-retry counts as neither deleted nor failed and fires no `onResult`,
-// because it still exists.
+// Delete the memories the person picked, one at a time, ~1.1s apart, waiting out 429s
+// (honoring Retry-After). Right before each delete, also after a 429, the memory is looked
+// up again: if it no longer reads the way the person saw it, or is gone, it is left alone
+// and counted as `changed`. If it cannot be looked up, the run ends there. Nothing but a 429
+// is tried again: only that answer proves that the delete did not happen. `onResult` fires
+// after each memory, with its present version when it stays. `shouldStop` is rechecked after
+// every wait and lookup. A memory reached by neither fires no `onResult`: it still exists.
 export async function deleteMemoriesPaced(
-  ids: string[],
-  onResult: (id: string, ok: boolean, tally: { deleted: number; failed: number }) => void,
+  picked: PickedMemory[],
+  onResult: (id: string, outcome: DeleteOutcome, tally: BulkDeleteTally, now?: Memory) => void,
   shouldStop?: () => boolean
-): Promise<BulkDeleteTally> {
-  let deleted = 0
-  let failed = 0
+): Promise<BulkDeleteTally & { firstError?: string }> {
+  const tally: BulkDeleteTally = { deleted: 0, failed: 0, changed: 0, unclear: 0 }
   let firstError: string | undefined
-  for (let i = 0; i < ids.length; i++) {
-    const id = ids[i]
-    if (shouldStop?.()) break
-    let ok = false
-    let stopped = false
-    for (let attempt = 0; attempt < 30; attempt++) {
+  const canSend = (): boolean => !shouldStop?.()
+  for (let i = 0; i < picked.length; i++) {
+    const { id, content } = picked[i]
+    let outcome: DeleteOutcome | undefined
+    let now: Memory | undefined
+    for (let attempt = 0; attempt < 30 && !outcome; attempt++) {
+      if (shouldStop?.()) return { ...tally, firstError }
       try {
-        // __noRetry: this loop owns 429 handling, so the axios interceptor's
-        // short backoff doesn't fight the hourly rate window.
-        await omiApi.delete(`/v3/memories/${id}`, { ...({ __noRetry: true } as object) })
-        ok = true
-        break
+        now = (await fetchAllMemories({ untilId: id, canSend })).find((m) => m.id === id)
       } catch (e) {
-        const resp = (e as { response?: { status?: number; headers?: Record<string, string> } })
-          .response
-        const status = resp?.status
-        if (status === 404) {
-          ok = true // already gone
-          break
+        if (!shouldStop?.()) firstError ??= (e as Error).message
+        return { ...tally, firstError }
+      }
+      if (shouldStop?.()) return { ...tally, firstError }
+      if (!now || now.content !== content) {
+        outcome = 'changed'
+        break
+      }
+      try {
+        // __noRetry: this loop owns the retries, so none is sent without a new lookup.
+        // __canSend: a stop while the request still waits for its token keeps it from going out.
+        const options = { __noRetry: true, __canSend: canSend }
+        await omiApi.delete(`/v3/memories/${id}`, options as object)
+        outcome = 'deleted'
+      } catch (e) {
+        const { response, notSent, message } = e as Error & {
+          response?: { status?: number; headers?: Record<string, string> }
+          notSent?: boolean
         }
-        if (status === 429) {
-          const ra = Number(resp?.headers?.['retry-after'])
+        const status = response?.status
+        if (notSent && shouldStop?.()) return { ...tally, firstError }
+        if (status === 404) {
+          outcome = 'changed' // somebody else deleted it since the lookup
+          now = undefined
+        } else if (status === 429) {
+          const ra = Number(response?.headers?.['retry-after'])
           await waitInterruptible(
             Number.isFinite(ra) && ra > 0 ? ra * 1000 : Math.min(3000 * 1.6 ** attempt, 60_000),
             shouldStop
           )
-          // Without this recheck the pause ends and the retry deletes one more
-          // memory after the user already asked to stop.
-          if (shouldStop?.()) {
-            stopped = true
-            break
-          }
-          continue
+        } else {
+          firstError ??= status ? `HTTP ${status}` : message
+          outcome = notSent || (status && status < 500) ? 'failed' : 'unclear'
         }
-        if (!firstError) firstError = status ? `HTTP ${status}` : (e as Error).message
-        break
       }
     }
-    if (stopped) break // cancelled mid-retry: neither deleted nor failed
-    if (ok) deleted++
-    else failed++
-    onResult(id, ok, { deleted, failed })
+    if (!outcome) {
+      firstError ??= 'HTTP 429'
+      outcome = 'failed'
+    }
+    tally[outcome]++
+    onResult(id, outcome, { ...tally }, now)
     // Only pace before the *next* request. After the last id there is nothing
     // left to space out, so serving this wait would just delay the caller
     // (e.g. Memories.tsx's setDeleting(false) / completion toast) by ~1.1s.
-    if (i < ids.length - 1) {
+    if (i < picked.length - 1) {
       await waitInterruptible(1100, shouldStop) // space out consecutive deletes; Stop skips the wait
     }
   }
-  return { deleted, failed, firstError }
+  return { ...tally, firstError }
 }

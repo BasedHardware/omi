@@ -24,6 +24,7 @@
 // conversation, via either the continuous session or this meeting's mic lane), so
 // saving mic lines here too would duplicate it.
 import { auth, onAuthStateChanged } from '../lib/firebase'
+import { captureLocalSave } from '../lib/localSave'
 import { captureOwner } from '../lib/ownerGuard'
 import {
   LISTEN_CLOSED_ERROR,
@@ -87,7 +88,7 @@ export async function startMeetingSession(args: {
   // The system lane's text exists only here, so an expired session saves it too. The main
   // process decides: it takes the text only into the local data the meeting started in, and
   // only while that is known to be this account's.
-  const localDataId = window.omi.localDataId?.().catch(() => undefined)
+  const { save: saveLocally } = captureLocalSave()
   const store = async (): Promise<void> => {
     const transcript = formatMeetingTranscript(systemLines)
     if (!transcript || (!sameOwner() && auth.currentUser)) return
@@ -98,10 +99,7 @@ export async function startMeetingSession(args: {
       transcript: `Meeting (${args.appName})\n\n${transcript}`,
       createdAt: Date.now()
     }
-    const startedIn = await localDataId
-    if (startedIn === undefined || !startedBy) throw new Error('its account is not known')
-    await window.omi.insertLocalConversation(conversation, startedIn, startedBy)
-    window.omi.notifyConversationsChanged()
+    if (await saveLocally(conversation)) window.omi.notifyConversationsChanged()
   }
   // One save per meeting. Stop waits for one that an expired session has begun.
   let saving: Promise<void> | null = null

@@ -89,8 +89,12 @@ async function postFromSegments(
   return { id }
 }
 
-async function listRecentCloud(pass?: RetryPass): Promise<CloudConversationLite[]> {
-  const config: AxiosRequestConfig & { __maxRetries?: number } = {
+async function listRecentCloud(
+  owner: string | undefined,
+  pass?: RetryPass
+): Promise<CloudConversationLite[]> {
+  const config: AxiosRequestConfig & { __canSend: () => boolean; __maxRetries?: number } = {
+    __canSend: () => auth.currentUser?.uid === owner,
     params: { limit: 30, offset: 0 },
     ...(pass && { __maxRetries: 0 })
   }
@@ -128,11 +132,11 @@ function refusedForSize(c: LocalConversation): boolean {
  * stored row keeps every original segment. */
 async function driveOutbox(
   row: LocalConversation,
+  owner: string | undefined,
   syncState: ConversationSyncState,
   manual: boolean,
   pass?: RetryPass
 ): Promise<SyncOutcome> {
-  const owner = auth.currentUser?.uid
   let ticket: number | null = null
   const original = row.segments ?? []
   const segments = recordingRecoveryEnabled() ? compactSegments(original) : original
@@ -148,7 +152,7 @@ async function driveOutbox(
     },
     {
       post: (req) => postFromSegments(req, owner, ticket, pass),
-      listRecent: () => listRecentCloud(pass),
+      listRecent: () => listRecentCloud(owner, pass),
       persist: (id, patch) =>
         window.omi.updateLocalConversationSync(
           id,
@@ -202,6 +206,8 @@ async function driveConversation(
   pass?: RetryPass
 ): Promise<SyncOutcome | null> {
   if (inFlight.has(id)) return null
+  // Asked before the row is read: it is sent for this account and for no later one.
+  const owner = auth.currentUser?.uid
   inFlight.add(id)
   try {
     const fresh = await window.omi.getLocalConversation(id)
@@ -209,7 +215,7 @@ async function driveConversation(
     const state = fresh.syncState ?? 'local_only'
     // Another window is sending it: reading a row recovers a leftover 'posting'.
     if (state === 'posting') return null
-    return await driveOutbox(fresh, state, manual, pass)
+    return await driveOutbox(fresh, owner, state, manual, pass)
   } finally {
     inFlight.delete(id)
   }
@@ -285,7 +291,9 @@ async function runRetryPass(locals: LocalConversation[], now: number): Promise<b
   const startedAt = Date.now()
   const pass: RetryPass = { outage: null }
   let anyDone = false
+  const owner = auth.currentUser?.uid
   for (const c of [...locals].sort(byRetryOrder)) {
+    if (auth.currentUser?.uid !== owner) break
     if (!isAwaitingSync(c)) continue
     const outOfAttempts = (c.syncAttempts ?? 0) >= MAX_AUTO_SYNC_ATTEMPTS
     const freshAttempts = outOfAttempts && refusedForSize(c)

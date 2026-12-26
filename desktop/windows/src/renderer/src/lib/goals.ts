@@ -5,6 +5,7 @@
 // with the agent LLM and the Omi goals API respectively.
 import { omiApi } from './apiClient'
 import { callAgentLLM } from './agentLLM'
+import { captureSession } from './ownerGuard'
 
 // Build the single-shot prompt that asks the agent to propose ONE measurable
 // goal. When we know which apps the user works with (from the onboarding brain
@@ -12,9 +13,7 @@ import { callAgentLLM } from './agentLLM'
 // generic productivity goal.
 export function buildGoalPrompt(apps: string[]): string {
   const cleaned = apps.map((a) => a.trim()).filter(Boolean)
-  const context = cleaned.length
-    ? `I work with these apps and tools: ${cleaned.join(', ')}. `
-    : ''
+  const context = cleaned.length ? `I work with these apps and tools: ${cleaned.join(', ')}. ` : ''
   return (
     `${context}Suggest ONE specific personal-productivity goal tailored to me. ` +
     `It must be a single sentence and contain a measurable number so progress ` +
@@ -38,7 +37,7 @@ export function parseTargetValue(text: string): number {
 // model occasionally wraps the answer in quotes or adds a trailing period-less
 // fragment; we strip surrounding quotes and collapse whitespace).
 export async function generateGoal(apps: string[]): Promise<string> {
-  const raw = await callAgentLLM(buildGoalPrompt(apps))
+  const raw = await callAgentLLM(buildGoalPrompt(apps), captureSession())
   return raw
     .trim()
     .replace(/^["'`]+|["'`]+$/g, '')

@@ -27,6 +27,9 @@ vi.mock('../../../lib/chatDropFiles', () => ({
   filesToPickedChatFiles: (...a: unknown[]) => filesToPickedChatFiles(...a)
 }))
 
+let sessionOpen = true
+vi.mock('../../../lib/ownerGuard', () => ({ captureSession: () => () => sessionOpen }))
+
 import { HubAskBar } from './HubAskBar'
 
 const att = (over: Partial<PendingAttachment>): PendingAttachment => ({
@@ -56,6 +59,7 @@ const renderBar = (over?: Partial<Props>): void => {
 }
 
 beforeEach(() => {
+  sessionOpen = true
   mockPending = []
   addAttachments.mockReset()
   addAttachments.mockReturnValue({ accepted: [], rejected: [] })
@@ -80,6 +84,26 @@ describe('HubAskBar — attachments', () => {
       expect(addAttachments).toHaveBeenCalledWith([expect.objectContaining({ name: 'a.png' })])
     )
   })
+
+  it.each(['picked', 'dropped'])(
+    'stages nothing when the session ends before the files are read: %s',
+    async (how) => {
+      let answer = (_: unknown): void => {}
+      const files = new Promise((r) => (answer = r))
+      ;(window.omi.openChatFiles as ReturnType<typeof vi.fn>).mockReturnValue(files)
+      filesToPickedChatFiles.mockReturnValue(files)
+      renderBar()
+      if (how === 'picked') fireEvent.click(screen.getByLabelText('Attach files'))
+      else {
+        const file = new File(['x'], 'a.txt')
+        fireEvent.drop(screen.getByTestId('hub-ask-bar'), { dataTransfer: { files: [file] } })
+      }
+      sessionOpen = false
+      answer([{ name: 'a.txt', mimeType: 'text/plain', size: 1, bytes: new Uint8Array([1]) }])
+      await new Promise((r) => setTimeout(r, 0))
+      expect(addAttachments).not.toHaveBeenCalled()
+    }
+  )
 
   it('does not stage anything when the picker is cancelled (empty array)', async () => {
     ;(window.omi.openChatFiles as ReturnType<typeof vi.fn>).mockResolvedValue([])

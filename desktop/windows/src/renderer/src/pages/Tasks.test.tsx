@@ -54,6 +54,10 @@ vi.mock('../lib/apiClient', () => ({
   omiApi: { get: (...args: unknown[]) => getMock(...args) }
 }))
 vi.mock('../lib/toast', () => ({ toast: vi.fn() }))
+vi.mock('../lib/ownerGuard', () => ({
+  captureSession: () => () => true,
+  onAccountChange: () => () => {}
+}))
 
 const rec = (over: Partial<ActionItemRecord>): ActionItemRecord =>
   ({
