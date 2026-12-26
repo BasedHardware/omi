@@ -151,7 +151,7 @@
     }
   ],
   "budget": {
-    "reads": 395,
+    "reads": 449,
     "writes": 111,
     "deletes": 2,
     "noop_writes": 9,
@@ -159,6 +159,6 @@
       "stt": 1,
       "llm": 13
     },
-    "note": "Measured 2026-11-30 at the head that added it (359 reads, 100 writes, 2 delete(s), 9 no-op, 1 STT, 12 LLM; reads and writes capped about +10%). noop_writes is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease at the instant it was claimed (the lab clock does not move inside one event)."
+    "note": "Two replays on 2026-12-26 measured 408 reads. The memory allowance refills on the scenario clock, so lookups 1893 seconds after the first can finish even on a fast host. Keep about 10% headroom. All nine no-ops are v3 lease renewals while the clock is frozen."
   }
 }

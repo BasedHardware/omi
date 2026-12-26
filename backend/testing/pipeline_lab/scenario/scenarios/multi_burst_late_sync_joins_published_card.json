@@ -162,7 +162,7 @@
     }
   ],
   "budget": {
-    "reads": 560,
+    "reads": 642,
     "writes": 126,
     "deletes": 4,
     "noop_writes": 15,
@@ -170,6 +170,6 @@
       "stt": 0,
       "llm": 14
     },
-    "note": "Measured 2026-12-09 at the head that added it (511 reads, 114 writes, 3 deletes, 13 no-op, 0 STT, 13 LLM; caps about +10%). Without multi-burst absorption F2 and F3 become cards of their own."
+    "note": "Two replays on 2026-12-26 measured 584 reads. The memory allowance refills on the scenario clock, so lookups 2040 and 3840 seconds after the first can finish even on a fast host. Keep about 10% headroom. Without multi-burst absorption F2 and F3 become separate cards."
   }
 }

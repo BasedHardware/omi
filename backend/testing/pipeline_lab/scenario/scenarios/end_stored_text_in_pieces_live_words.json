@@ -180,7 +180,7 @@
     }
   ],
   "budget": {
-    "reads": 487,
+    "reads": 552,
     "writes": 139,
     "deletes": 5,
     "noop_writes": 9,
@@ -188,6 +188,6 @@
       "stt": 0,
       "llm": 17
     },
-    "note": "On 2026-12-26, keeping the pending capture visible until its hold expires (#30017) raised sweeps from 0 to 5 and no-op writes from 7 to 9. All 9 are v3 lease renewals at the same frozen clock instant. The no-op cap is exact. Reads varied across repeats, so their cap stays unchanged. The last piece catches up to the final live word and triggers a summary and memory pass over the full transcript."
+    "note": "Two replays on 2026-12-26 measured 502 reads. The memory allowance refills on the scenario clock, so lookups 40 and 100 seconds after the first can finish even on a fast host. Reads have about 10% headroom. Keeping the pending capture visible until its hold expires (#30017) raised sweeps from 0 to 5 and no-op writes from 7 to 9. All 9 are v3 lease renewals at the same frozen clock instant. The no-op cap is exact. The last piece catches up to the final live word and triggers a summary and memory pass over the full transcript."
   }
 }

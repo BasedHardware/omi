@@ -116,7 +116,7 @@
     }
   ],
   "budget": {
-    "reads": 478,
+    "reads": 490,
     "writes": 127,
     "deletes": 4,
     "noop_writes": 13,
@@ -124,6 +124,6 @@
       "stt": 0,
       "llm": 16
     },
-    "note": "Synthetic local run with a separate later talk measured 430 reads, 115 writes, 3 deletes, 11 no-op writes and 14 fake model calls. Three transactional source marker reads move the current replay from 473 to 476 reads, retaining two reads of headroom."
+    "note": "Two replays on 2026-12-26 measured 488 reads. The memory allowance refills on the scenario clock, so lookups 1070 and 3760 seconds after the first can finish even on a fast host. Keep two reads of headroom, including the three transactional source marker reads from #30733."
   }
 }
