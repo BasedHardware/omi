@@ -538,7 +538,7 @@ def test_export_route_leaves_out_text_that_can_come_from_deleted_conversations(f
 
 GONE = ['removed', 'purged', 'erased', 'merged-away', 'merged-twice']
 # Still in the app after losing a part to a deletion: quotes from these are not safe.
-CUT = ['cut', 'beside', 'beside-erased', 'merged-cut', 'merged-cut-twice']
+CUT = ['cut', 'beside', 'beside-erased', 'beside-hidden', 'merged-cut', 'merged-cut-twice']
 # Every conversation the app still has, and whether the file marks rows made from it.
 STAYS = {
     'live': None,
@@ -587,6 +587,15 @@ def _seed_sources(db: _FakeDb, monkeypatch) -> None:
             deleted_spans=[cut],
         ),
         card('old-shared', recording=True, deleted=True, sync_merged_into='shared'),
+        # Its deleted part was in another recording, so it has no cut.
+        card('beside-hidden', v3_recording_ids=['copy']),
+        card(
+            'copy',
+            recording=True,
+            transcript_segments=lines,
+            claims=[{'conversation_id': 'beside-hidden', 'start': NOW, 'end': NOW + timedelta(seconds=5)}],
+            v3_hides_speech=True,
+        ),
     ]
     marked = {row['id'] for row in db.collections['deleted_conversations']}
     monkeypatch.setattr(conversation_disclosure.conversation_tombstones, 'is_deleted', lambda _uid, cid: cid in marked)
