@@ -14,8 +14,9 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 import database.action_items as action_items_db
-from database._client import db
+from database._client import db, get_firestore_client
 from database.action_items_cache import bump_action_items_list_version
+from database.conversation_effect_fence import require_conversation_not_tombstoned
 from database.firestore_index_registry import CANDIDATES_COMPATIBILITY_QUERY
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
@@ -524,8 +525,12 @@ def create_candidate(
     idempotency_key: str,
     account_generation: int,
     now: Optional[datetime] = None,
+    source_conversation_id: Optional[str] = None,
 ) -> CandidateRecord:
-    """Create one Candidate per request, coalescing exact pending or still-active accepted task creates."""
+    """Create one Candidate per request, coalescing exact pending or still-active accepted task creates.
+
+    Refused with ``ConversationEffectFenced`` once ``source_conversation_id`` was deleted.
+    """
 
     if not idempotency_key.strip():
         raise ValueError('idempotency_key is required')
@@ -552,6 +557,8 @@ def create_candidate(
     def apply(write_transaction):
         control_snapshot = _task_control_ref(uid).get(transaction=write_transaction)
         _validate_write_control(control_snapshot, uid=uid, account_generation=account_generation)
+        if source_conversation_id is not None:
+            require_conversation_not_tombstoned(write_transaction, db, uid, source_conversation_id)
 
         alias_snapshot = alias_ref.get(transaction=write_transaction)
         if alias_snapshot.exists:
@@ -740,6 +747,56 @@ def get_candidate(uid: str, candidate_id: str, *, budget: Optional[ListReadBudge
     return parse_snapshot_or_none(CandidateRecord, snapshot)
 
 
+def is_staged_compatibility_candidate(candidate: CandidateRecord) -> bool:
+    return (
+        candidate.subject_kind == CandidateSubjectKind.task
+        and candidate.proposed_action == CandidateAction.create
+        and (
+            candidate.source_surface == 'legacy_staged'
+            or any(
+                evidence.kind.value == 'external' and evidence.id.startswith('legacy-staged-')
+                for evidence in candidate.evidence_refs
+            )
+        )
+    )
+
+
+@invalidate_after_write
+def update_staged_scores(
+    uid: str, scores: dict[str, int], *, account_generation: int, firestore_client=None
+) -> set[str]:
+    """Return recognized public IDs, including immutable terminal Candidates.
+
+    BatchGet has no ordering guarantee. Read control and records in the same
+    transaction and consume the stream before issuing any writes.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user = client.collection('users').document(uid)
+    control = user.collection(TASK_INTELLIGENCE_CONTROL_COLLECTION).document(TASK_INTELLIGENCE_CONTROL_DOCUMENT)
+    collection = user.collection(CANDIDATES_COLLECTION)
+    refs = [control, *(collection.document(key) for key in scores)]
+
+    @firestore.transactional
+    def apply(transaction):
+        snapshots = {snap.reference.path: snap for snap in client.get_all(refs, transaction=transaction)}
+        _validate_write_control(snapshots[control.path], uid=uid, account_generation=account_generation)
+        matched = set()
+        for ref in refs[1:]:
+            candidate = parse_snapshot_or_none(CandidateRecord, snapshots[ref.path])
+            if candidate is None or candidate.account_generation != account_generation:
+                continue
+            if not is_staged_compatibility_candidate(candidate):
+                continue
+            matched.add(ref.id)
+            if candidate.status == CandidateStatus.pending:
+                metadata = candidate.compatibility or CandidateCompatibilityMetadata()
+                updated = metadata.model_copy(update={'relevance_score': scores[ref.id]})
+                transaction.update(ref, {'compatibility': updated.model_dump(mode='python')})
+        return matched
+
+    return apply(client.transaction())
+
+
 @invalidate_after_write
 def update_candidate_compatibility_score(
     uid: str,
@@ -764,18 +821,7 @@ def update_candidate_compatibility_score(
         candidate = parse_snapshot_strict(CandidateRecord, snapshot)
         if candidate.account_generation != account_generation:
             raise CandidateGenerationMismatchError(candidate_id)
-        is_staged_compatibility_candidate = (
-            candidate.subject_kind == CandidateSubjectKind.task
-            and candidate.proposed_action == CandidateAction.create
-            and (
-                candidate.source_surface == 'legacy_staged'
-                or any(
-                    evidence.kind.value == 'external' and evidence.id.startswith('legacy-staged-')
-                    for evidence in candidate.evidence_refs
-                )
-            )
-        )
-        if candidate.status != CandidateStatus.pending or not is_staged_compatibility_candidate:
+        if candidate.status != CandidateStatus.pending or not is_staged_compatibility_candidate(candidate):
             raise CandidateConflictError('Candidate is not an active staged-task compatibility proposal')
         existing = candidate.compatibility or CandidateCompatibilityMetadata()
         compatibility = existing.model_copy(update={'relevance_score': relevance_score})

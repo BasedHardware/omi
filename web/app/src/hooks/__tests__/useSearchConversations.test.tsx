@@ -30,7 +30,7 @@ describe('search retry response replacement', () => {
     await act(async () => result.current.search('planning'));
     expect(result.current.failures).toEqual([failed]);
     const processing = { id: failed.id, status: 'processing' } as Conversation;
-    act(() => result.current.replaceConversation(processing));
+    act(() => result.current.updateConversation(processing.id, processing));
     expect(result.current.results).toEqual([processing]);
     expect(result.current.failures).toEqual([]);
     expect(isConversationProcessing(result.current.results[0])).toBe(true);
@@ -61,7 +61,7 @@ describe('search retry response replacement', () => {
       home_step: 'done',
       status: 'completed',
     } as Conversation;
-    act(() => result.current.replaceConversation(completed));
+    act(() => result.current.updateConversation(completed.id, completed));
     await act(async () => {
       finish(response as never);
       await pending;
@@ -87,11 +87,11 @@ describe('search retry response replacement', () => {
       home_step: 'done',
       status: 'completed',
     } as Conversation;
-    act(() => result.current.replaceConversation(completed));
+    act(() => result.current.updateConversation(completed.id, completed));
     vi.mocked(searchConversations).mockRejectedValueOnce(new Error('offline'));
     await act(async () => result.current.search('planning'));
     expect(result.current.results).toEqual([completed]);
-    act(() => result.current.replaceConversation({ ...completed, id: 'other-query' }));
+    act(() => result.current.updateConversation('other-query', completed));
     expect(result.current.results).toEqual([completed]);
   });
 });
@@ -146,5 +146,33 @@ describe('search ownership', () => {
     expect(result.current.loading).toBe(false);
     await act(async () => second.finish(page('new')));
     expect(result.current.results).toEqual([]);
+  });
+
+  it('finishes a running search when a row of the last one changes', async () => {
+    const { result } = renderHook(useSearchConversations);
+    vi.mocked(searchConversations).mockResolvedValueOnce(page('old'));
+    await act(async () => result.current.search('old'));
+    const second = pending();
+    act(() => {
+      void result.current.search('new');
+    });
+    act(() => result.current.updateConversation('old', { starred: true }));
+    expect(result.current.loading).toBe(true);
+    await act(async () => second.finish(page('new')));
+    expect(result.current.results).toEqual([{ id: 'new' }]);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('keeps a change made while the next page loads', async () => {
+    const { result } = renderHook(useSearchConversations);
+    vi.mocked(searchConversations).mockResolvedValueOnce(page('one'));
+    await act(async () => result.current.search('plan'));
+    const more = pending();
+    act(() => {
+      void result.current.loadMore();
+    });
+    act(() => result.current.updateConversation('two', { starred: true }));
+    await act(async () => more.finish(page('two')));
+    expect(result.current.results).toEqual([{ id: 'one' }, { id: 'two', starred: true }]);
   });
 });

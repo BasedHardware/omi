@@ -3,6 +3,8 @@ package listen
 import (
 	"context"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/rules"
@@ -37,4 +39,23 @@ func TestDrainDuringWriteStopsBeforeNextReadyMessage(t *testing.T) {
 			t.Fatalf("cause=%v writes=%d, want drain after first write", event.Cause, upstream.writes)
 		}
 	}
+}
+
+func TestRestartAckDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		in := make(chan incoming)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			waitRestartAck(t.Context(), clock.System{}, in)
+		}()
+		synctest.Wait()
+		time.Sleep(time.Second)
+		in <- incoming{} // in-flight audio does not extend the deadline
+		<-done
+		if elapsed := time.Since(start); elapsed != 2*time.Second {
+			t.Fatalf("restart wait = %v", elapsed)
+		}
+	})
 }

@@ -106,6 +106,18 @@ export class FocusAssistant implements ProactiveAssistant {
     /* intentionally empty — see above */
   }
 
+  forgetAccount(): void {
+    this.clearPendingWork()
+    this.history = []
+    this.lastStatus = null
+    this.lastNotifiedState = null
+    this.lastAnalyzedApp = null
+    this.lastAnalyzedWindowTitle = null
+    this.cooldownEndsAt = null
+    this.backoffEndsAt = null
+    this.consecutiveErrors = 0
+  }
+
   stop(): void {
     this.stopped = true
   }
@@ -180,12 +192,15 @@ export class FocusAssistant implements ProactiveAssistant {
     let analysis: ScreenAnalysis | null
     try {
       const context = await loadFocusContext(new Date())
+      // The context is read with whatever session is current: never pair it with an older one.
+      if (getSessionEpoch() !== sessionEpoch) return
       const prompt = buildFocusPrompt(context, this.history)
       analysis = await analyzeScreenshot(session, getFocusSystemPrompt(), prompt, imageBase64)
       // A real answer clears the error backoff.
       this.consecutiveErrors = 0
       this.backoffEndsAt = null
     } catch (e) {
+      if (getSessionEpoch() !== sessionEpoch) return
       this.consecutiveErrors++
       this.backoffEndsAt = Date.now() + errorBackoffMs(this.consecutiveErrors)
       console.warn(

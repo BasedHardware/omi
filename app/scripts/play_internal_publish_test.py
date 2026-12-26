@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import play_internal_publish as pub  # noqa: E402
@@ -86,6 +87,15 @@ class MainTests(unittest.TestCase):
             files = {p.name: json.loads(p.read_text()) for p in out_dir.glob("*.json")}
             names = sorted(p.name for p in out_dir.glob("*.json"))
             return rc, stdout.getvalue(), files, names
+
+    def test_build_only_requires_bundle_and_never_publishes_or_records_delivery(self):
+        runner = FakeRunner()
+        with patch.dict(pub.os.environ, OMI_ANDROID_BUILD_ONLY="true"):
+            rc, out, _, names = self.run_main(runner)
+            self.assertEqual((rc, names), (0, []))
+            self.assertNotIn("PLAY_INTERNAL_PUBLISH_MODE=", out)
+            self.assertEqual(self.run_main(runner, bundles=())[0], 1)
+        self.assertEqual(runner.calls, [])
 
     def test_held_publish_writes_only_held_evidence(self):
         rc, out, files, names = self.run_main(FakeRunner((1, HELD_ERROR), (0, "ok")))

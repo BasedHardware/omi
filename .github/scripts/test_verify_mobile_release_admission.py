@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Hermetic fixtures for mobile release admission and aggregate semantics."""
+"""Hermetic fixtures for mobile release admission.
+
+prepare_mobile_patch.py copies this file into phone patch candidates, whose
+mobile-app-checks.yml comes from an older store build. Tests of that workflow
+belong in test_mobile_ci_infra_guards.py, which is not copied.
+"""
 
 from __future__ import annotations
 
@@ -322,64 +327,6 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
             ):
                 self.assertEqual(GUARD.main(), 0)
 
-    def test_workflow_publishes_the_documented_aggregate_contract(self) -> None:
-        import yaml
-
-        workflow = (ROOT / ".github/workflows/mobile-app-checks.yml").read_text(encoding="utf-8")
-        self.assertIn("name: Mobile Release Eligibility", workflow)
-        self.assertIn("if: ${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}", workflow)
-        self.assertIn("success|skipped", workflow)
-        for job_id in (
-            "changes",
-            "generated-files",
-            "analyze-and-test",
-            "journeys-hermetic",
-            "android-compile-smoke",
-            "android-unit-tests",
-            "android-emulator-checks",
-            "ios-compile-check",
-            "dart-tests-kiritimati",
-            "dart-tests-pago-pago",
-        ):
-            self.assertIn(f"      - {job_id}", workflow)
-
-        parsed = yaml.safe_load(workflow)
-        queue_job = parsed["jobs"]["android-emulator-checks-merge-group"]
-        self.assertEqual(queue_job["name"], GUARD.ANDROID_QUEUE_CHECK_NAME)
-        self.assertEqual([step.get("name") for step in queue_job["steps"]].count(GUARD.ANDROID_EMULATOR_STEP), 1)
-        # OTA candidates retain the base workflow and its trigger contract in test_main_push_ci_economy.py.
-        for job_id in (
-            "journeys-hermetic",
-            "android-compile-smoke",
-            "android-unit-tests",
-            "dart-tests-kiritimati",
-            "dart-tests-pago-pago",
-        ):
-            with self.subTest(job_id=job_id):
-                condition = parsed["jobs"][job_id]["if"]
-                self.assertIn("merge_group", condition)
-                self.assertIn("workflow_dispatch", condition)
-        aggregate_env = parsed["jobs"]["mobile-release-eligibility"]["steps"][0]["env"]
-        for key in (
-            "JOURNEYS_EXPECTED",
-            "ANDROID_COMPILE_EXPECTED",
-            "ANDROID_UNIT_EXPECTED",
-            "DART_TIMEZONE_EXPECTED",
-        ):
-            with self.subTest(expected=key):
-                self.assertIn("merge_group", aggregate_env[key])
-                self.assertIn("workflow_dispatch", aggregate_env[key])
-        self.assertIn("workflow_dispatch", parsed["jobs"]["android-emulator-checks"]["if"])
-        self.assertIn("always()", parsed["jobs"]["mobile-release-eligibility"]["if"])
-        self.assertIn("github.event_name == 'schedule'", parsed["jobs"]["post-merge-failure-issues"]["if"])
-        self.assertNotIn("github.event_name == 'push'", parsed["jobs"]["post-merge-failure-issues"]["if"])
-
-        detect_changes = (ROOT / ".github/actions/detect-changes/action.yml").read_text(encoding="utf-8")
-        self.assertIn("MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}", detect_changes)
-        self.assertIn('DIFF_BASE="$MERGE_GROUP_BASE_SHA"', detect_changes)
-        self.assertIn('DIFF_SPEC="$DIFF_BASE..HEAD"', detect_changes)
-        self.assertIn('FILES=$(scripts/changed-files "$DIFF_SPEC")', detect_changes)
-
     def hotfix_proof(self, platform: str = "ios") -> dict[str, object]:
         dispatch = {"event": "workflow_dispatch", "head_branch": "release/ota-3.44.9", "head_repository": REPOSITORY}
         value = proof(
@@ -401,6 +348,25 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
                 GUARD.validate_admission(
                     self.hotfix_proof(platform), sha=SHA, repository=REPOSITORY, platform=platform, patch_base=BASE
                 )
+
+    def test_a_hotfix_aggregate_may_skip_the_far_timezone_suites(self) -> None:
+        results = dict.fromkeys(
+            ("changes", "analyze-and-test", "journeys-hermetic", "android-compile-smoke", "android-unit-tests",
+             "android-emulator-checks"),
+            "success",
+        ) | dict.fromkeys(
+            ("generated-files", "ios-compile-check", "dart-tests-kiritimati", "dart-tests-pago-pago"), "skipped"
+        )
+        for suite, admitted in (("success", True), ("failure", False), ("cancelled", False)):
+            with self.subTest(suite=suite):
+                value = with_nested(
+                    self.hotfix_proof(), "mobile_aggregate", job_results={**results, "analyze-and-test": suite}
+                )
+                if admitted:
+                    GUARD.validate_admission(value, sha=SHA, repository=REPOSITORY, patch_base=BASE)
+                else:
+                    with self.assertRaises(GUARD.MobileReleaseAdmissionError):
+                        GUARD.validate_admission(value, sha=SHA, repository=REPOSITORY, patch_base=BASE)
 
     def test_patch_base_keeps_the_main_proof_for_main_sources(self) -> None:
         # A main source is admitted exactly as before, release proof included.
@@ -566,125 +532,6 @@ class MobileReleaseAdmissionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 5, result.stderr)
             self.assertFalse(published.exists())
 
-    def test_emulator_action_script_cannot_mask_native_failure_with_passing_smoke(self):
-        import yaml
-
-        workflow = yaml.safe_load((ROOT / ".github/workflows/mobile-app-checks.yml").read_text())
-        step = next(
-            step
-            for step in workflow["jobs"]["android-emulator-checks"]["steps"]
-            if "android-emulator-runner@" in step.get("uses", "")
-        )
-        script = step["with"]["script"]
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            python = root / "python3"
-            python.write_text(
-                '#!/bin/sh\nprintf "%s\\n" "$1" >> "$ACCEPTANCE_CALLS"\ncase "$1" in *android_fgs_probe.py) exit "$NATIVE_EXIT";; *) exit "$SMOKE_EXIT";; esac\n'
-            )
-            python.chmod(0o755)
-            for native, smoke in ((5, 0), (0, 5), (0, 0)):
-                calls = root / "calls"
-                calls.unlink(missing_ok=True)
-                env = dict(
-                    os.environ,
-                    PATH=str(root) + os.pathsep + os.environ["PATH"],
-                    ANDROID_HOME="/fixture/sdk",
-                    ACCEPTANCE_CALLS=str(calls),
-                    NATIVE_EXIT=str(native),
-                    SMOKE_EXIT=str(smoke),
-                )
-                result = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True)
-                self.assertEqual(result.returncode == 0, native == smoke == 0, result.stderr)
-                self.assertEqual(len(calls.read_text().splitlines()), 1 if native else 2)
-
-    def test_selected_emulator_failure_or_skip_blocks_actual_aggregate_script(self) -> None:
-        import yaml
-
-        workflow = yaml.safe_load((ROOT / ".github/workflows/mobile-app-checks.yml").read_text())
-        script = workflow["jobs"]["mobile-release-eligibility"]["steps"][0]["run"]
-        environment = dict(
-            os.environ,
-            EVENT_NAME="pull_request",
-            CHANGES_RESULT="success",
-            FULL_CI="true",
-            EMULATOR_EXPECTED="true",
-        )
-        environment.update(
-            GENERATED_EXPECTED="false",
-            JOURNEYS_EXPECTED="false",
-            ANDROID_COMPILE_EXPECTED="false",
-            ANDROID_UNIT_EXPECTED="false",
-            IOS_EXPECTED="false",
-            DART_TIMEZONE_EXPECTED="false",
-        )
-        for name in (
-            "GENERATED_FILES_RESULT",
-            "ANALYZE_AND_TEST_RESULT",
-            "JOURNEYS_RESULT",
-            "ANDROID_COMPILE_RESULT",
-            "ANDROID_UNIT_RESULT",
-            "IOS_COMPILE_RESULT",
-            "DART_TIMEZONE_KIRITIMATI_RESULT",
-            "DART_TIMEZONE_PAGO_PAGO_RESULT",
-        ):
-            environment[name] = "success"
-        environment["DART_TIMEZONE_EXPECTED"] = "false"
-        for result in ("failure", "cancelled", "skipped", "", "success"):
-            with self.subTest(result=result):
-                environment["ANDROID_EMULATOR_RESULT"] = result
-                command = subprocess.run(["bash", "-c", script], env=environment, capture_output=True, text=True)
-                self.assertEqual(command.returncode == 0, result == "success", command.stderr)
-        environment.update(EMULATOR_EXPECTED="false", ANDROID_EMULATOR_RESULT="skipped")
-        self.assertEqual(subprocess.run(["bash", "-c", script], env=environment, capture_output=True).returncode, 0)
-
-    def test_selected_mobile_jobs_cannot_be_skipped_or_fail_in_merge_group_aggregate(self):
-        import yaml
-
-        workflow = yaml.safe_load((ROOT / ".github/workflows/mobile-app-checks.yml").read_text())
-        script = workflow["jobs"]["mobile-release-eligibility"]["steps"][0]["run"]
-        base = dict(
-            os.environ,
-            CHANGES_RESULT="success",
-            FULL_CI="true",
-            DART_EXPECTED="false",
-            GENERATED_EXPECTED="false",
-            JOURNEYS_EXPECTED="false",
-            ANDROID_COMPILE_EXPECTED="false",
-            ANDROID_UNIT_EXPECTED="false",
-            EMULATOR_EXPECTED="false",
-            IOS_EXPECTED="false",
-            DART_TIMEZONE_EXPECTED="false",
-        )
-        result_names = (
-            "GENERATED_FILES_RESULT",
-            "ANALYZE_AND_TEST_RESULT",
-            "JOURNEYS_RESULT",
-            "ANDROID_COMPILE_RESULT",
-            "ANDROID_UNIT_RESULT",
-            "ANDROID_EMULATOR_RESULT",
-            "IOS_COMPILE_RESULT",
-            "DART_TIMEZONE_KIRITIMATI_RESULT",
-            "DART_TIMEZONE_PAGO_PAGO_RESULT",
-        )
-        base.update({name: "success" for name in result_names})
-        selections = (
-            ("GENERATED_EXPECTED", "GENERATED_FILES_RESULT"),
-            ("DART_EXPECTED", "ANALYZE_AND_TEST_RESULT"),
-            ("JOURNEYS_EXPECTED", "JOURNEYS_RESULT"),
-            ("ANDROID_COMPILE_EXPECTED", "ANDROID_COMPILE_RESULT"),
-            ("ANDROID_UNIT_EXPECTED", "ANDROID_UNIT_RESULT"),
-            ("EMULATOR_EXPECTED", "ANDROID_EMULATOR_RESULT"),
-            ("IOS_EXPECTED", "IOS_COMPILE_RESULT"),
-            ("DART_TIMEZONE_EXPECTED", "DART_TIMEZONE_KIRITIMATI_RESULT"),
-            ("DART_TIMEZONE_EXPECTED", "DART_TIMEZONE_PAGO_PAGO_RESULT"),
-        )
-        for expected, result_name in selections:
-            for result in ("failure", "skipped"):
-                with self.subTest(expected=expected, result_name=result_name, result=result):
-                    environment = dict(base, **{expected: "true", result_name: result})
-                    command = subprocess.run(["bash", "-c", script], env=environment, capture_output=True, text=True)
-                    self.assertNotEqual(command.returncode, 0, command.stdout)
 
 
 if __name__ == "__main__":

@@ -15,9 +15,8 @@ from models.announcement import Announcement, TriggerType
 def announcement_modules():
     # SDK/router import belongs to fixture setup, outside the operation CPU budget.
     import database.announcements as ann_db
-    import routers.announcements as ann_router
 
-    return ann_db, ann_router
+    return ann_db
 
 
 def test_malformed_targeting_is_dropped_but_the_announcement_is_kept():
@@ -53,12 +52,12 @@ def test_missing_targeting_and_display_are_none():
     assert ann.display is None
 
 
-def test_general_and_pending_announcements_handle_naive_datetimes_and_doc_id_fallback(announcement_modules):
-    from datetime import datetime, timezone
+def test_pending_announcements_handle_naive_datetimes_and_doc_id_fallback(announcement_modules):
+    from datetime import datetime
     from types import SimpleNamespace
     from unittest.mock import MagicMock, patch
 
-    ann_db, ann_router = announcement_modules
+    ann_db = announcement_modules
 
     docs = [
         SimpleNamespace(
@@ -79,12 +78,6 @@ def test_general_and_pending_announcements_handle_naive_datetimes_and_doc_id_fal
     fake_query.where.return_value = fake_query
     fake_query.stream.return_value = iter(docs)
     fake_db.collection.return_value = fake_query
-
-    with patch.object(ann_db, "db", fake_db):
-        # Naive last_checked_at string via router should be normalized to UTC and not raise TypeError
-        res = ann_router.get_announcements(last_checked_at="2026-09-24T10:00:00")
-        assert len(res) == 1
-        assert res[0].id == "doc-without-body-id"
 
     # When doc.id is in dismissed_ids, get_pending_announcements must suppress it even if body omitted 'id'
     fake_query.stream.return_value = iter(docs)

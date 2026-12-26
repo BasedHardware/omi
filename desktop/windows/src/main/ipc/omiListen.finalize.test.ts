@@ -30,8 +30,9 @@ const h = vi.hoisted(() => {
       arr.push(fn)
       this.listeners.set(ev, arr)
     }
-    send(data: unknown): void {
+    send(data: unknown, cb?: (err?: Error) => void): void {
       this.sent.push(data)
+      cb?.()
     }
     close(): void {
       this.readyState = FakeWebSocket.CLOSED
@@ -64,10 +65,10 @@ vi.mock('electron', () => ({
 import { isListenSessionOwnedBy, registerOmiListenHandlers } from './omiListen'
 
 const ipc = {
-  start: (sessionId: string, ownerId = 1, mode = 'ptt') =>
+  start: (sessionId: string, ownerId = 1, mode = 'ptt', extra = {}) =>
     h.ipcHandlers.get('omi-listen:start')!(
       { sender: { id: ownerId, once: vi.fn() } },
-      { sessionId, token: 'tok', language: 'en', source: 'mic', mode }
+      { sessionId, token: 'tok', language: 'en', source: 'mic', mode, ...extra }
     ),
   feed: (sessionId: string, bytes: number, ownerId = 1) =>
     h.ipcHandlers.get('omi-listen:feed')!(
@@ -230,17 +231,17 @@ describe('conversation reconnect keeps PCM', () => {
     ipc.stop('conv-1')
   })
 
-  it('caps the buffered PCM by dropping the oldest chunk', () => {
-    ipc.start('conv-cap', 1, 'conversation')
+  it('kill switch: caps the buffered PCM at 5s by dropping the oldest chunk', () => {
+    ipc.start('conv-cap', 1, 'conversation', { longReconnectBuffer: false })
     const first = lastWs()
     first.simulateOpen()
     first.simulateClose(1006)
     feedMarked('conv-cap', 1, 80000)
     feedMarked('conv-cap', 2, 80000)
     feedMarked('conv-cap', 3, 80000)
-    ipc.start('conv-cap', 1, 'conversation')
+    ipc.start('conv-cap', 1, 'conversation', { longReconnectBuffer: false })
     lastWs().simulateOpen()
-    expect(markers(lastWs())).toEqual([2, 3])
+    expect(markers(lastWs())).toEqual([2, 3]) // all at once, no pacing
     ipc.stop('conv-cap')
   })
 

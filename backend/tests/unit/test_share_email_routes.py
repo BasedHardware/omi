@@ -47,6 +47,7 @@ def _client() -> TestClient:
 
 @pytest.fixture(autouse=True)
 def _stub_data_layer(monkeypatch):
+    monkeypatch.setattr(conversations_router, 'deleted_ids', lambda uid, ids: set())
     state = {'visibility': 'private', 'redis': set(), 'sent': []}
 
     monkeypatch.setattr(
@@ -552,3 +553,29 @@ def test_failed_dispatch_leaves_nothing_in_the_sent_ledger(monkeypatch, _stub_da
     assert response.status_code == 502
     assert _stub_data_layer['sent'] == []
     assert _stub_data_layer['in_flight'] == []
+
+
+@pytest.mark.parametrize('late', [False, True])
+@pytest.mark.parametrize('unavailable', [False, True])
+def test_share_email_rechecks_visibility_before_delivery(monkeypatch, _stub_data_layer, late, unavailable):
+    state = _stub_data_layer
+    checks = []
+
+    def markers(uid, ids):
+        assert (uid, ids) == (UID, [CONV_ID])
+        checks.append(state['visibility'])
+        if late and len(checks) == 1:
+            return set()
+        if unavailable:
+            raise conversations_router.ConversationMarkersUnavailable()
+        return {CONV_ID}
+
+    monkeypatch.setattr(conversations_router, 'deleted_ids', markers)
+    monkeypatch.setattr(conversations_router.share_email, 'send_summary_email', lambda **kwargs: pytest.fail('sent'))
+    response = _client().post(
+        f'/v1/conversations/{CONV_ID}/share-email', json={'recipient_emails': ['recipient@example.org']}
+    )
+    assert response.status_code == (503 if unavailable else 404)
+    assert checks == (['private', 'shared'] if late else ['private'])
+    assert state['visibility'] == 'private'
+    assert not state['redis'] and not state['sent'] and not state['in_flight']

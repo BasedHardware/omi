@@ -1,4 +1,5 @@
 import { cache } from 'react';
+import { connection } from 'next/server';
 import envConfig from '@/src/constants/envConfig';
 import { Plugin } from '@/src/app/apps/components/types';
 
@@ -6,72 +7,25 @@ import { Plugin } from '@/src/app/apps/components/types';
 let lastSuccessfulResponse: Plugin[] | null = null;
 
 /**
- * Cached fetch utility for approved apps
- * Uses React's cache() for route segment caching
- * Includes runtime caching for rate limit handling
+ * The approved apps, or the last list this server read. With neither it throws, and
+ * `apps/error.tsx` says so: an empty list would show an empty store and call every app
+ * not found.
  */
-export const getApprovedApps = cache(async () => {
-  console.log('Starting getApprovedApps fetch...');
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000); // 15s timeout
-
+export const getApprovedApps = cache(async (): Promise<Plugin[]> => {
   try {
-    console.log('Fetching from API...');
     const response = await fetch(
       `${envConfig.API_URL}/v1/approved-apps?include_reviews=true`,
-      {
-        next: { revalidate: 3600 }, // Reduced to 1 hour
-        signal: controller.signal,
-        headers: {
-          'Accept-Encoding': 'gzip',
-        },
-      },
+      { next: { revalidate: 3600 }, signal: AbortSignal.timeout(15000) },
     );
-
-    clearTimeout(timeoutId);
-    console.log(`API response status: ${response.status}`);
-
-    if (!response.ok) {
-      if (response.status === 429 && lastSuccessfulResponse) {
-        console.log('Rate limit hit, using cached data');
-        return lastSuccessfulResponse;
-      }
-      throw new Error(`Failed to fetch apps: ${response.statusText}`);
-    }
-
-    console.log('Starting response parsing...');
-    // Get response as buffer for more efficient parsing
-    const buffer = await response.arrayBuffer();
-    const decoder = new TextDecoder();
-    const text = decoder.decode(buffer);
-    const plugins = JSON.parse(text) as Plugin[];
-    console.log(`Successfully parsed ${plugins.length} plugins`);
-
-    // Store successful response in memory
-    lastSuccessfulResponse = plugins;
-    return plugins;
+    if (!response.ok) throw new Error(`Approved apps unavailable (${response.status})`);
+    lastSuccessfulResponse = (await response.json()) as Plugin[];
+    return lastSuccessfulResponse;
   } catch (error: unknown) {
-    clearTimeout(timeoutId);
-    const err = error as Error;
-    console.error('Error details:', {
-      name: err.name,
-      message: err.message,
-      stack: err.stack,
-    });
-
-    if (err instanceof Error && err.name === 'AbortError') {
-      console.log('Request timed out, using cached data');
-      return lastSuccessfulResponse ?? [];
-    }
-
-    // Return cached data for any network errors if available
-    if (lastSuccessfulResponse) {
-      console.log('Error occurred, using cached data');
-      return lastSuccessfulResponse;
-    }
-
-    console.log('No cached data available, returning empty array');
-    return [];
+    console.error('Failed to read the approved apps:', error);
+    if (lastSuccessfulResponse) return lastSuccessfulResponse;
+    // A build without the API must not fail, nor bake the failure into a static page.
+    await connection();
+    throw error;
   }
 });
 

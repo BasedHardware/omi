@@ -249,9 +249,9 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     final searchActive = _searchActive(provider);
     return KeyedSubtree(
       key: _searchHeaderKey,
-      // Opaque, because results scroll beneath the header while it is pinned.
+      // Opaque only in search, where results scroll beneath it; at rest the page background shows.
       child: ColoredBox(
-        color: Theme.of(context).scaffoldBackgroundColor,
+        color: searchActive ? Theme.of(context).scaffoldBackgroundColor : Colors.transparent,
         child: Padding(
           // 12 on the trailing side puts the 36pt circles on the 16pt margin the app bar's circles use.
           padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.sm, OmiSpacing.xxs),
@@ -682,6 +682,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
             apiPhase == ApiViewPhase.authenticationRequired;
 
         return Scaffold(
+          // Home's colour wash runs on behind this tab.
+          backgroundColor: OmiColors.isFresh ? Colors.transparent : null,
           body: Stack(
             children: [
               GestureDetector(

@@ -156,11 +156,11 @@ _Decoded _decodeSqlite(String file, String kind, {bool streamRows = false, _Cens
               if (references.length % 100 == 0) pace?.checkpoint();
             }
           });
-          return _Decoded(references, null, invalidRows: invalid);
+          return _Decoded(references, null, authoritative: store.authoritative, invalidRows: invalid);
         }
         final rows = store.allRows();
         return _Decoded([for (final row in rows) _row(row)], null,
-            invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
+            authoritative: store.authoritative, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
       });
     } finally {
       store.dispose();

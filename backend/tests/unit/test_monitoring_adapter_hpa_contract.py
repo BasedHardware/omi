@@ -125,7 +125,7 @@ def test_queue_rules_live_under_adapter_rules_and_keep_both_lanes(environment):
 
 
 @pytest.mark.parametrize(
-    'service', ['parakeet', 'backend-listen', 'pusher', 'vad', 'diarizer', 'nllb-translation', 'batch-pipeline-worker']
+    'service', ['parakeet', 'backend-listen', 'pusher', 'vad', 'diarizer', 'batch-pipeline-worker']
 )
 def test_prod_hpa_consumed_metrics_have_adapter_rules(service):
     helm = shutil.which('helm')
@@ -313,7 +313,6 @@ def _hpa_contract_sources():
         'pusher',
         'vad',
         'diarizer',
-        'nllb-translation',
         'monitoring',
         'batch-pipeline-worker',
     }

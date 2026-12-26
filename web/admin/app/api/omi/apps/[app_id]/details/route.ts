@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { staffAppRow } from "@/lib/app-rows";
 import { getDb } from "@/lib/firebase/admin";
 import { requireScope } from "@/lib/auth";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
@@ -31,7 +32,7 @@ export async function GET(
       );
     }
 
-    const appDetails = appDoc.data();
+    const appDetails = staffAppRow(appDoc.data()!);
     // Potentially transform or select specific fields if needed
     return authResult.json(appDetails, { status: 200 });
   } catch (error: any) {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
 import 'package:omi/services/capture/calendar_capture_gap_monitor.dart';
@@ -370,7 +371,11 @@ class CaptureReplayWorld {
   CalendarCaptureGapMonitor? calendarGapMonitor;
   Future<void> Function(String, bool)? deviceMuteWriter;
   Future<bool?> Function(String)? deviceMuteReader;
+
+  /// The phone's clock since it was switched on, which no change of date moves. Null when it has none.
+  late Duration? Function() bootClock = () => clock.now().difference(defaultStart);
   CaptureWedgeMonitor? captureWedgeMonitor;
+  ConversationLocationCapture? conversationLocationCapture;
 
   bool _disposed = false;
   bool _controllerDisposed = false;
@@ -387,6 +392,7 @@ class CaptureReplayWorld {
     Future<void> Function(String, bool)? deviceMuteWriter,
     Future<bool?> Function(String)? deviceMuteReader,
     CaptureWedgeMonitor? captureWedgeMonitor,
+    ConversationLocationCapture? conversationLocationCapture,
     Future<void> Function(List<Wal>)? phonePersistWals,
   }) async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -402,6 +408,7 @@ class CaptureReplayWorld {
     world.deviceMuteWriter = deviceMuteWriter;
     world.deviceMuteReader = deviceMuteReader;
     world.captureWedgeMonitor = captureWedgeMonitor;
+    world.conversationLocationCapture = conversationLocationCapture;
     world.phonePersistWals = phonePersistWals;
     world.connected = initiallyConnected;
     await world._bootGeneration(initialPrefs: initialPrefs, firstBoot: true);
@@ -529,6 +536,7 @@ class CaptureReplayWorld {
       deviceConnectionLoader: (deviceId) async => await deviceConnectionOverride?.call(deviceId) ?? deviceConnection,
       deviceMuteWriter: deviceMuteWriter,
       deviceMuteReader: deviceMuteReader,
+      bootClock: () => bootClock(),
       omiCallState: omiCall,
       deleteDiscardedConversation: (id) async {
         discardDeletes.add(id);
@@ -548,12 +556,13 @@ class CaptureReplayWorld {
         if (loader != null) return loader(deviceId);
         return (await audioCodecRead?.call(deviceId)) ?? pendantCodec;
       },
-      conversationLocationCapture: ConversationLocationCapture(
-        isLocationServiceEnabled: () async => false,
-        checkPermission: () async => LocationPermission.denied,
-        requestPermission: () async => LocationPermission.denied,
-        now: clock.now,
-      ),
+      conversationLocationCapture: conversationLocationCapture ??
+          ConversationLocationCapture(
+            isLocationServiceEnabled: () async => false,
+            checkPermission: () async => LocationPermission.denied,
+            requestPermission: () async => LocationPermission.denied,
+            now: clock.now,
+          ),
     );
     coordinator = RecordingTransferCoordinator(
       reconcile: () async {
@@ -581,7 +590,7 @@ class CaptureReplayWorld {
     _controllerDisposed = false;
   }
 
-  CaptureController get controller => _controller!;
+  CaptureProvider get controller => _controller!;
 
   void setConnected(bool value) {
     if (connected == value) return;
@@ -685,7 +694,7 @@ class CaptureReplayWorld {
 /// [CaptureController.openConversationSocket]: it returns a REAL
 /// [TranscriptSegmentSocketService] over the scripted transport, mirroring
 /// the pool (start, then null when not connected).
-class _ReplayCaptureController extends CaptureController {
+class _ReplayCaptureController extends CaptureProvider {
   final CaptureReplayWorld world;
 
   _ReplayCaptureController({
@@ -709,6 +718,7 @@ class _ReplayCaptureController extends CaptureController {
     super.calendarGapMonitor,
     super.deviceMuteWriter,
     super.deviceMuteReader,
+    super.bootClock,
     super.captureWedgeMonitor,
     super.bleListeners,
   });

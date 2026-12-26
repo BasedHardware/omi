@@ -14,10 +14,9 @@ extension _CaptureTranscriptSnapshot on CaptureController {
 
     if (segments.isEmpty && !_isLoadingInProgressConversation) {
       _isLoadingInProgressConversation = true;
-      // Product: recording is the tap; location is metadata. Refresh at the
-      // first transcript without relying on the long-lived foreground-task
-      // isolate. Fail-open: do not delay segment processing.
-      unawaited(_conversationLocationCapture.captureAndUpload());
+      // Phone recording starts explicitly. A pendant transcript can arrive
+      // after an automatic reconnect, so only refresh an existing grant.
+      unawaited(_conversationLocationCapture.captureAndUpload(promptIfDenied: _capture.readModel.phoneOwnsCapture));
       try {
         await _loadInProgressConversation();
       } finally {

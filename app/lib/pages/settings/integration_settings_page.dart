@@ -51,7 +51,6 @@ class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
     if (!confirmed || !mounted) return;
 
     final provider = context.read<TaskIntegrationProvider>();
-    final navigator = Navigator.of(context);
     setState(() => _disconnecting = true);
     try {
       await widget.disconnectService();
@@ -75,7 +74,7 @@ class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
       provider.refresh();
       if (!mounted) return;
       OmiFeedback.confirm(context, l10n.disconnectedFrom(widget.appName));
-      navigator.pop();
+      omiPop(context);
     } finally {
       if (mounted) setState(() => _disconnecting = false);
     }

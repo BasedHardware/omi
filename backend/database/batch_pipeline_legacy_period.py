@@ -27,6 +27,8 @@ LEGACY_ENQUEUED_BEFORE = 1796083200.0
 # 2026-01-01T00:00:00Z, a plausibility floor: the batch scheduler did not exist
 # before it, so a smaller clock is synthetic or corrupt and keeps today's checks.
 LEGACY_ENQUEUED_AFTER = 1767225600.0
+# The age at which the enrichment gate and the historical tier also stop calling audio new.
+LATE_SECONDS = 72 * 3600
 REASON = 'legacy_period'
 # The billing month recorded with the legacy admission decision.
 FIELD = 'legacy_usage_period'
@@ -73,6 +75,30 @@ def legacy_period(job: Any) -> str | None:
     """Billing month for a legacy unit while the switch is on; None otherwise (today's behavior)."""
     period = capture_period(job)
     return period if period is not None and enabled() else None
+
+
+def late_period(job: Any, now: float) -> str | None:
+    """The capture month of a unit received over 72 h ago; None for an on-time one.
+
+    An upload that closes late must not spend minutes its owner still has. Billing only:
+    unlike ``legacy_period`` it waives no admission check, so ``SWITCH`` does not apply.
+    """
+    return capture_period(job, enqueued_before=now - LATE_SECONDS)
+
+
+def bill_late(late: dict[str, float], already_intake: float) -> dict[str, float]:
+    """Late units' months, less any ``intake`` speech already billed that no on-time unit accounts for.
+
+    Only a partial whose paid segments are unknown (``paid_on_time``) or were erased since leaves such a gap.
+    It is taken from the earliest months, so the total never changes and nothing is charged twice.
+    """
+    result = dict(late)
+    for period in sorted(period for period in late if period != 'intake'):
+        moved = min(result[period], max(0.0, already_intake - result.get('intake', 0.0)))
+        if moved:
+            result[period] -= moved
+            result['intake'] = result.get('intake', 0.0) + moved
+    return result
 
 
 def stamped_period(job: Any) -> str | None:

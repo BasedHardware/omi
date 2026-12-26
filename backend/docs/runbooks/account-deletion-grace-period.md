@@ -49,6 +49,23 @@ revoked at admission, so a client may need to sign in again before restoring.
 - The worker still acquires the existing destructive-operation gate and
   rechecks legal-hold authority before provider cleanup, owner-prefix sweeps,
   vector removal, or recursive Firestore deletion. Those gates are unchanged.
+- A confirmed active legal hold ends the dispatch with HTTP 200
+  `blocked_legal_hold` and one `Account Deletion Wipe Blocked` event.
+  For rollback, the marker keeps `wipe_status=failed`. A current legal block
+  has `wipe_blocked_class=LegalHoldActive`, `wipe_blocked_operation=legal_hold_authority`,
+  and matching `wipe_blocked_at` and `wipe_failed_at`. A later failure updates
+  `wipe_failed_at` and supersedes that block. The reconciler checks the hold
+  and requeues the same job after release. No marker edit is needed.
+  Unreadable authority prevents erasure and is retried.
+- Owner-prefix sweeps go page by page, 500 names at a time. Before each page, and
+  once a minute inside a slow one, the worker renews its run lock and heartbeat and
+  checks the gate and legal holds again. A refusal ends the attempt: the one delete
+  each worker is running finishes, and no other starts, not even for the next
+  version of the same file. The next attempt continues with the files that are
+  left. A sweep counts as finished only when a new listing is empty.
+- The Omi flag `account_purge_parallel` spreads a page over 16 workers shared by
+  all wipes in a process. Without an active rule, or when the flag store cannot be
+  read, files go one at a time. A running wipe follows a change from its next page.
 
 ## Audio custody audit
 

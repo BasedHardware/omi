@@ -45,6 +45,8 @@ export type TranscriptionHandle = {
    *  running and its PCM is buffered across the gap. `onBackend` fires again on
    *  success; a failure arrives through `onError`. */
   reconnect: () => void
+  /** Whether this session holds audio through a long disconnect (fixed when it opened). */
+  longReconnectBuffer: boolean
 }
 
 function segmentToLine(seg: BackendSegment): TranscriptLine {
@@ -112,7 +114,8 @@ async function startWithOmi(
   onLost: (reason: string) => void,
   mode: TranscriptionMode,
   clientConversationId?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  mayOpen?: () => boolean
 ): Promise<OmiStartOutcome> {
   if (!auth.currentUser) {
     return {
@@ -224,7 +227,8 @@ async function startWithOmi(
         }
       },
       mode,
-      clientConversationId
+      clientConversationId,
+      mayOpen
     )
       .then((h) => {
         // startOmiListen resolves as soon as the WS is *created* — long before
@@ -271,7 +275,8 @@ export async function startTranscription(
   cb: TranscriptionCallbacks,
   mode: TranscriptionMode = 'conversation',
   clientConversationId?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  mayOpen?: () => boolean
 ): Promise<TranscriptionHandle> {
   let active: OmiListenHandle | null = null
 
@@ -287,7 +292,8 @@ export async function startTranscription(
     },
     mode,
     clientConversationId,
-    signal
+    signal,
+    mayOpen
   )
 
   if (!startup.handle) {
@@ -300,6 +306,7 @@ export async function startTranscription(
   active = startup.handle
 
   return {
+    longReconnectBuffer: startup.handle.longReconnectBuffer,
     stop: (): void => {
       try {
         active?.stop()

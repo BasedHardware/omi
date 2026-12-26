@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "A chat message that could not be sent, because of the monthly limit or a file that did not upload, stays in the box."
+  ]
+}

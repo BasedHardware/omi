@@ -11,6 +11,7 @@ import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/home_provider.dart';
@@ -111,6 +112,7 @@ Future<Widget> buildTypedConversationScreen(
   SyncProvider? sync,
   CaptureProvider? captureProvider,
   EpisodeProvider? episodes,
+  ConversationsV3Provider? conversationsV3,
   LocalRecordingsProvider? recordingsProvider,
   ThemeData? theme,
   bool initializePreferences = true,
@@ -153,6 +155,7 @@ Future<Widget> buildTypedConversationScreen(
         ChangeNotifierProvider<DeviceProvider>.value(value: device),
         ChangeNotifierProvider<PhoneCallProvider>.value(value: phone),
         ChangeNotifierProvider<CaptureProvider>.value(value: capture),
+        if (conversationsV3 != null) ChangeNotifierProvider<ConversationsV3Provider>.value(value: conversationsV3),
         if (episodes != null) ChangeNotifierProvider<EpisodeProvider>.value(value: episodes),
         ChangeNotifierProvider<SpeakerTagPromptsProvider>.value(value: speakerTagPrompts),
         ChangeNotifierProvider<SyncProvider>.value(value: sync ?? _InertSyncProvider()),

@@ -22,6 +22,7 @@ class ServiceManager {
   late ISocketService _socket;
   late IWalService _wal;
   static ServiceManager? _instance;
+  static StreamSubscription<void>? _networkChanges;
 
   static ServiceManager _create() {
     ServiceManager sm = ServiceManager();
@@ -61,14 +62,13 @@ class ServiceManager {
 
   IWalService get wal => _wal;
 
+  /// Safe to call again: after a failed attempt it finishes the same instance.
   static Future<void> init() async {
-    if (_instance != null) {
-      throw Exception("Service manager is initiated");
-    }
-    _instance = ServiceManager._create();
+    _instance ??= ServiceManager._create();
     await ConnectivityService().init();
     // Pooled sockets opened on the previous network fail once reused there.
-    ConnectivityService().onNetworkChange.listen((_) => HttpPoolManager.instance.resetConnections());
+    _networkChanges ??=
+        ConnectivityService().onNetworkChange.listen((_) => HttpPoolManager.instance.resetConnections());
   }
 
   Future<void> start() async {

@@ -259,6 +259,37 @@ class SyncTransferForegroundServiceTest {
     }
 
     @Test
+    fun `rejected stop retires the running service using its latest delivered start id`() {
+        checkRejectedStop { throw IllegalStateException("Background service start denied") }
+    }
+
+    @Test
+    fun `unresolved stop retires the running service using its latest delivered start id`() {
+        checkRejectedStop { null }
+    }
+
+    private fun checkRejectedStop(reject: () -> ComponentName?) {
+        val context = RuntimeEnvironment.getApplication()
+        val controller = Robolectric.buildService(SyncTransferForegroundService::class.java).create()
+        val service = controller.get()
+        try {
+            for (id in 7..8) {
+                assertTrue(SyncTransferForegroundService.start(context))
+                service.onStartCommand(shadowOf(context).getNextStartedService(), 0, id)
+            }
+            val lock = ShadowPowerManager.getLatestWakeLock()
+            assertTrue(lock.isHeld)
+            SyncTransferForegroundService.stop(object : ContextWrapper(context) {
+                override fun startService(intent: Intent) = reject()
+            })
+            assertFalse(lock.isHeld)
+            assertEquals(8, shadowOf(service).stopSelfResultId)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun `rejected background stop remains cancelled until the pending start promotes`() {
         val context = RuntimeEnvironment.getApplication()
         assertTrue(SyncTransferForegroundService.start(context))

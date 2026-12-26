@@ -275,7 +275,7 @@ async def test_defer_expiry_cannot_bypass_commit_privacy_fence(monkeypatch):
     fence = Mock(side_effect=[3, BatchPrivacyBlocked('fenced')])
     monkeypatch.setattr(batch_pipeline_store, 'assert_batch_write_allowed', fence)
     store = FirestoreStore('batch_pipeline_dev', firestore_client=client)
-    monkeypatch.setattr(store, 'due', lambda *args: ['record'])
+    monkeypatch.setattr(store, 'due_records', lambda *args, **kwargs: [('record', 1.0)])
 
     async def refuse(*args, **kwargs):
         raise ValueError(BARRIER)

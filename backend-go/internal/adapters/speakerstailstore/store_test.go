@@ -77,6 +77,11 @@ func TestClipAccess(t *testing.T) {
 	if b.svc.played != 1 || b.svc.clips != 3 {
 		t.Fatal("playback binding")
 	}
+	b.put(t, "users/"+b.uid+"/deleted_conversations/c", row{"conversation_id": "c"})
+	b.request(t, 4, "", clipQuery, 404, "")
+	if b.svc.clips != 3 {
+		t.Fatal("a clip was cut from a conversation that no longer exists")
+	}
 }
 
 func TestSettingsInvalidation(t *testing.T) {
@@ -144,6 +149,13 @@ func TestLockedAndDeleted(t *testing.T) {
 	}
 	b.put(t, path, row{"deleted": true})
 	b.request(t, 4, "", clipQuery, 404, "Conversation not found")
+	b.put(t, path, row{"recording": true})
+	b.request(t, 0, rejectBody, clipQuery, 404, "Conversation or speaker not found")
+	b.request(t, 4, "", clipQuery, 404, "Conversation not found")
+	b.request(t, 8, renameBody, clipQuery, 404, "Conversation not found")
+	b.put(t, path, row{"id": "c"})
+	b.put(t, "users/"+b.uid+"/deleted_conversations/c", row{"conversation_id": "c"})
+	b.request(t, 0, rejectBody, clipQuery, 404, "Conversation or speaker not found")
 }
 
 func TestRollback(t *testing.T) {

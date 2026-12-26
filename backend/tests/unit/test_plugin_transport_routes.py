@@ -16,6 +16,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 import routers.apps as apps
 import utils.app_integrations as integrations
 import utils.plugin_backup_audio as backup_audio
+from database import conversation_tombstones
 from testing.plugin_transport_test_keys import config_for
 from utils.plugin_transport import BACKUP_AUDIO, ZAPIER_CONNECTION, PluginTransport
 from utils.plugin_transport_wire import b64encode, decode_base64url, nonce_key, query_digest
@@ -138,7 +139,15 @@ def test_app_http_response_receives_a_fresh_account_bound_launch(config, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(config, monkeypatch):
+@pytest.mark.parametrize('visibility', ['visible', 'removed', 'unavailable'])
+async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(config, monkeypatch, visibility):
+    def check(uid, ids):
+        assert uid == 'user-a' and ids == ['conversation-a']
+        if visibility == 'unavailable':
+            raise integrations.ConversationMarkersUnavailable()
+        return set(ids) if visibility == 'removed' else set()
+
+    monkeypatch.setattr(integrations, 'deleted_ids', check)
     app = MagicMock()
     app.id, app.uid, app.enabled = APP, 'author', True
     app.external_integration.webhook_url = BASE + '/conversation'
@@ -150,7 +159,7 @@ async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(con
     ordinary.id, ordinary.uid, ordinary.enabled = ORDINARY, 'author', True
     ordinary.external_integration.webhook_url = BASE + '/ordinary'
     ordinary.triggers_on_conversation_creation.return_value = True
-    monkeypatch.setattr(integrations, 'get_available_apps', lambda uid: [app, ordinary])
+    monkeypatch.setattr(integrations, 'get_available_apps', lambda uid, **kwargs: [app, ordinary])
     monkeypatch.setattr(integrations, 'account_deletion_blocks_user_work', lambda uid: False)
     monkeypatch.setattr(integrations, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(
@@ -166,9 +175,18 @@ async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(con
     monkeypatch.setattr(integrations, 'record_app_usage', lambda *args, **kwargs: None)
     client = SimpleNamespace(post=AsyncMock(return_value=SimpleNamespace(status_code=202, json=lambda: {})))
     monkeypatch.setattr(integrations, 'get_pinned_delivery_client', lambda: client)
-    await integrations.trigger_external_integrations(
+    delivery = integrations.trigger_external_integrations(
         'user-a', conversation, idempotency_key='durable-key', require_delivery=True
     )
+    if visibility == 'unavailable':
+        with pytest.raises(RuntimeError, match='visibility_unavailable'):
+            await delivery
+        client.post.assert_not_awaited()
+        return
+    await delivery
+    if visibility == 'removed':
+        client.post.assert_not_awaited()
+        return
     sent_by_path = {urlsplit(call.args[0]).path: call.kwargs for call in client.post.call_args_list}
     assert set(sent_by_path) == {'/conversation', '/ordinary'}
     sent = sent_by_path['/conversation']
@@ -188,6 +206,8 @@ async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(con
 
 
 def test_head_and_get_recheck_current_backup_audio_capability(config, monkeypatch):
+    removed = set()
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: cid in removed)
     monkeypatch.setattr(backup_audio, 'enforce_account_deletion_http_access', lambda uid: None)
     monkeypatch.setattr(backup_audio, 'get_available_app_by_id', lambda app, uid: app_record())
     monkeypatch.setattr(backup_audio, 'is_user_app_enabled', lambda uid, app: True)
@@ -205,6 +225,11 @@ def test_head_and_get_recheck_current_backup_audio_capability(config, monkeypatc
         playback.assert_not_called()
         assert client.get(path, headers=headers).json() == {'audio_files': []}
         playback.assert_called_once()
+        removed.add('conversation-a')
+        assert client.head(path, headers=headers).status_code == 404
+        assert client.get(path, headers=headers).status_code == 404
+        playback.assert_called_once()
+        removed.clear()
         _registry(monkeypatch, [ZAPIER_CONNECTION])
         assert client.head(path, headers=headers).status_code == 401
         assert client.get(path, headers=headers).status_code == 401

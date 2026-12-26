@@ -43,6 +43,28 @@ func openTestStore(t *testing.T) Store {
 	return s
 }
 
+func TestPrivacyMigrationBoundsAdvisoryWait(t *testing.T) {
+	s := openTestStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	holder, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if rollbackErr := holder.Rollback(t.Context()); rollbackErr != nil {
+			t.Error(rollbackErr)
+		}
+	}()
+	if _, err = holder.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
+		t.Fatal(err)
+	}
+	err = s.Migrate(ctx)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "55P03" {
+		t.Fatalf("advisory lock: got %v, want lock_not_available", err)
+	}
+}
+
 // A migration that cannot get a table lock gives up quickly, changes nothing and can run again.
 func TestMigrateGivesUpOnABusyTable(t *testing.T) {
 	s := openTestStore(t)

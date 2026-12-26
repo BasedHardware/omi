@@ -291,7 +291,9 @@ def test_entity_pages_projects_chips_and_cache(harness, monkeypatch):
     user.collection('knowledge_edges').document('project-edge').set(
         {'source_id': 'org', 'target_id': 'project', 'label': 'project'}
     )
-    monkeypatch.setattr(entity_pages.users, 'get_person', lambda uid, pid: {'name': 'Sam', 'role': 'Partnerships'})
+    monkeypatch.setattr(
+        entity_pages.users, 'get_person', lambda uid, pid, **kw: {'name': 'Sam', 'role': 'Partnerships'}
+    )
     conversation = {
         'id': 'c',
         'created_at': NOW,
@@ -301,11 +303,13 @@ def test_entity_pages_projects_chips_and_cache(harness, monkeypatch):
         'transcript_segments': [{'person_id': 'p'}],
         'entity_ids': ['org', 'project'],
     }
-    monkeypatch.setattr(entity_pages.conversations, 'get_conversation', lambda uid, cid: conversation)
+    user.collection('conversations').document('c').set(
+        dict(conversation, discarded=False, data_protection_level='standard')
+    )
     monkeypatch.setattr(entity_pages.conversations, 'get_conversations', lambda uid, **k: [conversation])
     from database import memories
 
-    monkeypatch.setattr(memories, 'get_memory_ids_for_conversation', lambda *a: [])
+    monkeypatch.setattr(memories, 'get_memory_ids_for_conversation', lambda *a, **kw: [])
     page = client.get('/v1/entities/org/page')
     assert page.status_code == 200, page.text
     assert page.json()['summary'] is None

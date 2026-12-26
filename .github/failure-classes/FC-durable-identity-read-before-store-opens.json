@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-durable-identity-read-before-store-opens",
+  "family": "state-single-owner",
+  "violated_contract": "A durable identity must be read from an opened store. A read through a wrapper that is not initialized yet returns 'absent', not an error, so the caller re-derives the identity and its write is dropped too. The mobile app computed X-Device-Id-Hash before SharedPreferencesUtil.init on every launch, so the saved value was never used: the identity followed identifierForVendor and Android's Build.ID, and after either changed the server refused every recording begun under the old value.",
+  "canonical_prevention": "Load the identity from the store itself at the point of use, derive it once, pin it, keep it through sign-out, and give every other reader that one value. The test boots with the wrapper uninitialized and changes the platform identifier between launches.",
+  "canonical_prevention_artifact": [
+    "app/test/unit/stable_device_identity_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/utils/platform/platform_manager.dart",
+    "app/lib/services/client_device_service.dart"
+  ],
+  "status": "open"
+}

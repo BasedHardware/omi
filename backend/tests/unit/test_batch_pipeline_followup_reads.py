@@ -7,6 +7,7 @@ import pytest
 
 from config.policy import ProjectionPolicy
 from database.batch_pipeline_store import projection_page
+from utils.batch_pipeline import projection_followup
 from utils.batch_pipeline.projection_followup import ProjectionFollowups
 
 
@@ -151,3 +152,63 @@ def test_released_or_repaired_receipt_behind_cursor_returns_within_one_cycle(mon
     for _ in range(3):
         seen.extend(runner.candidates())
     assert 'synthetic-000' in seen
+
+
+@pytest.mark.parametrize('paged', [True, False])
+@pytest.mark.parametrize('fault', ['read', 'policy', 'permanent', 'deleted', 'sync'])
+def test_candidate_failure_isolated_before_page_advance(monkeypatch, paged, fault):
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_FOLLOWUP_PAGE_ENABLED', str(paged).lower())
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', 'true')
+    rows = {
+        f's{i:03}': {'projection_state': 'ready', 'committed_at': i, 'projection': {'state': 'ready'}}
+        for i in range(150)
+    }
+    now = [0.0]
+    monkeypatch.setattr(projection_followup, '_monotonic', lambda: now[0])
+    runner, _ = scanner(rows)
+    store = runner.projector.store
+    broken = 's030'
+    reads = []
+    checks = []
+    policy = ProjectionPolicy(async_projection=True).to_dict()
+
+    def job(sid):
+        reads.append(sid)
+        if sid == broken:
+            if fault == 'permanent' or reads.count(sid) == 1:
+                if fault == 'policy':
+                    return {'policy_parts': {'projection': 'invalid'}}
+                if fault == 'deleted':
+                    rows.pop(sid)
+                raise TimeoutError('synthetic read failed')
+            if fault == 'sync':
+                return {'policy_parts': {'projection': ProjectionPolicy(async_projection=False).to_dict()}}
+        return {'policy_parts': {'projection': policy}}
+
+    def get(table, sid):
+        checks.append((sid, runner.discovery.after))
+        return job(sid) if table == 'jobs' else rows.get(sid)
+
+    store.ref.side_effect = lambda table, sid: SimpleNamespace(
+        get=lambda: SimpleNamespace(to_dict=lambda: get(table, sid))
+    )
+    store.read.side_effect = lambda sid: (job(sid), rows[sid], None)
+    skipped = projection_followup.OUTCOMES.labels('candidate_skipped')
+    retried = projection_followup.OUTCOMES.labels('candidate_retried')
+    before = skipped._value.get(), retried._value.get()
+    first = runner.candidates()
+    assert checks and all(after is None for _, after in checks)
+    assert set(first) == {f's{i:03}' for i in range(100) if i != 30 or fault in ('read', 'policy')}
+    assert len(first) == len(set(first))
+    assert reads[:100] == [f's{i:03}' for i in range(100)]
+    assert reads.count(broken) == (1 if fault == 'deleted' else 2)
+    assert skipped._value.get() - before[0] == int(fault == 'permanent')
+    assert retried._value.get() - before[1] == 1
+    assert runner.candidates() == [f's{i:03}' for i in range(100, 150)]
+    if fault == 'permanent':
+        assert broken not in runner.candidates()
+        assert reads.count(broken) == 2
+        now[0] += projection_followup.BACKOFF_BASE_SECONDS
+        fault = 'repaired'
+        runner.candidates()  # tail page
+        assert broken in runner.candidates()

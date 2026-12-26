@@ -27,7 +27,12 @@ class DesktopWindowsCIContractTests(unittest.TestCase):
         installed = windows.index(f"run: {launch} -Installed\n")
         self.assertLess(build, unpacked)
         self.assertLess(unpacked, installed)
-        self.assertLess(installed, windows.index("uses: actions/upload-artifact@"))
+        upgrade = windows.index(f"{launch} -Upgrade\n")
+        self.assertLess(installed, upgrade)
+        self.assertLess(upgrade, windows.index("uses: actions/upload-artifact@"))
+        self.assertIn("fetch-depth: 2", windows[:build])
+        self.assertIn("git diff --quiet HEAD^1 HEAD", windows[installed:upgrade])
+        self.assertIn("scripts/check-upgrade-profile.py", windows[installed:upgrade])
         for step in windows.split("- name: "):
             if launch in step:
                 self.assertIn("shell: powershell", step)

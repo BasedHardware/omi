@@ -1,6 +1,7 @@
 """Synthetic transactional meter and small multi-owner simulator regression."""
 
 from copy import deepcopy
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -8,19 +9,73 @@ from google.api_core.exceptions import Aborted, ServiceUnavailable
 
 from testing.pipeline_sim.store import CustomerData, SimStore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
-from utils.batch_pipeline import backlog_release as gate
+from utils.batch_pipeline import backlog_release as gate, backlog_release_checks as checks
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import owner_key
 
-NOW = 100_000.0
+NOW = 1_000_000.0  # Capture 1000 is then older than the historical age.
 METER = 'BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED'
 RELEASE = 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'
+LONG_AGO = NOW - 90 * 86400
+REACH = 30 * 86400  # The shortest a gate document may carry.
+
+
+class Facts:
+    """An account and pieces with nothing against them. A test sets the one fact it is about."""
+
+    def __init__(self, **facts):
+        began = datetime.fromtimestamp(LONG_AGO, timezone.utc)
+        self.account = {'created_at': began, 'first_pairing_seen_at': began}
+        self.is_deleting = self.on_legal_hold = False
+        self.refusals, self.rows, self.first, self.markers, self.cut = {}, [], [], [], {}
+        self.__dict__.update(facts)
+
+    def user(self, uid):
+        return self.account
+
+    def deleting(self, uid):
+        return self.is_deleting
+
+    def legal_hold(self, uid):
+        return self.on_legal_hold
+
+    def account_created(self, uid):
+        raise AssertionError('the account row carries its creation time')
+
+    def input_refusal(self, uri):
+        return self.refusals.get(uri)
+
+    def recordings(self, uid, start, end, limit):
+        return self.rows[:limit]
+
+    def first_recordings(self, uid, limit):
+        return self.first[:limit]
+
+    def deletions(self, uid, limit):
+        return self.markers[:limit]
+
+    def deleted_time(self, job):
+        return self.cut.get(job['segment_id'])
 
 
 @pytest.fixture(autouse=True)
-def switches(monkeypatch):
+def facts(monkeypatch):
+    monkeypatch.setattr(checks, 'LiveFacts', Facts)
+    monkeypatch.setattr(checks, 'DELETION_MARKERS_SINCE', 0.0)  # The test pieces are from 1970.
+    monkeypatch.setattr(gate, 'HINT_SECONDS', 0)  # Each call reads the gate the test has just set.
+
+
+@pytest.fixture(autouse=True)
+def plan_client(monkeypatch):
     for name in (METER, RELEASE):
         monkeypatch.delenv(name, raising=False)
+    gate.paid_owner.cache_clear()
+    client = Mock()
+    monkeypatch.setattr(gate, 'get_data_plane_firestore_client', lambda: client)
+    read = client.collection.return_value.document.return_value.get
+    read.return_value.to_dict.return_value = {'subscription': {'plan': 'plus', 'current_period_end': 4_000_000_000}}
+    yield client
+    gate.paid_owner.cache_clear()
 
 
 def put(store, table, key, row):
@@ -35,19 +90,33 @@ def ready(store, name, *, owner='synthetic', fresh=False, capture=1000):
         capture_at=capture,
         duration_seconds=10,
         protocol_version=1,
+        priority=1,
         merge_pending=True,
         state='result_ready',
         ready_at=NOW,
         fresh_capture=fresh,
         stt_route={'stt_route': 'provider'},
         result={},
+        enqueued_at=LONG_AGO,
+        audio_uri=f'gs://synthetic/owners/audio/{name}.enc#1',
+        # One device each, so that two test pieces of the same minutes are not one recording twice.
+        projection_binding={'client_device_id': name, 'private_cloud_sync_enabled': True},
     )
     put(store, 'jobs', name, row)
+    exclude(store)
 
 
-def opened(store, now=NOW):
+def opened(store, now=NOW, owners=('synthetic',)):
     row = dict(state='open', rate_per_hour=2, reach_seconds=0, window=int(now // 3600), tokens_used=0, updated_at=now)
-    put(store, 'backlog_release', 'gate', row)
+    listed = dict(
+        schema_version=gate.OPEN_VERSION, mode='allowlist_only', owner_keys=[owner_key(owner) for owner in owners]
+    )
+    put(store, 'backlog_release', 'gate', {**row, **listed})
+
+
+def exclude(store, now=NOW, owners=(), pieces=()):
+    row = dict(schema_version=1, owner_keys=list(owners), piece_keys=list(pieces), updated_at=now)
+    put(store, 'backlog_release', checks.EXCLUSIONS, row)
 
 
 def merge(store, now=NOW, owner='synthetic', depth=0):
@@ -70,7 +139,7 @@ def test_rate_fresh_is_free_and_rollover(monkeypatch):
     monkeypatch.setattr(gate, 'REFUSED', refused)
     assert merge(store) is None and tokens(store) == 2
     refused.labels.assert_called_with('rate')
-    ready(store, 'f', fresh=True)
+    ready(store, 'f', fresh=True, capture=NOW - 100)
     get = MemoryTransaction.get
 
     def no_gate(tx, table, key):
@@ -95,7 +164,6 @@ def test_rate_fresh_is_free_and_rollover(monkeypatch):
         ({'updated_at': NOW - 180}, 'stale'),
         ({'state': 'closed'}, 'closed'),
         ({'rate_per_hour': 0}, 'rate'),
-        ({'reach_seconds': 100}, 'reach'),
         ({'rate_per_hour': '2'}, 'closed'),
         ({'rate_per_hour': True}, 'closed'),
         ({'tokens_used': -1}, 'closed'),
@@ -106,11 +174,13 @@ def test_rate_fresh_is_free_and_rollover(monkeypatch):
         ({'updated_at': float('nan')}, 'closed'),
         ({'updated_at': -1.0, 'window': 0}, 'closed'),
         ({'note': 'unknown field'}, 'closed'),
+        # An open gate in the shape of the closed one is an older heartbeat's: no committer here trusts it.
+        ({'schema_version': gate.CLOSED_VERSION}, 'closed'),
     ],
 )
 def test_refusals_and_deploy_safety(fields, reason, monkeypatch):
     store = MemoryStore()
-    ready(store, 'a')
+    ready(store, 'a', capture=NOW - REACH - 11)
     if fields is not None:
         opened(store)
         store.rows['backlog_release', 'gate'].update(fields)
@@ -176,17 +246,13 @@ def test_gate_age_is_judged_when_it_is_read_not_when_the_drain_began(monkeypatch
     assert merge(store)['segment_id'] == 'a'  # With no delay the same gate is still young enough.
 
 
-@pytest.mark.parametrize('reason', ['stale', 'reach'])
 @pytest.mark.parametrize('retry', [False, True])
-def test_gate_read_latency_counts_toward_expiry_on_every_attempt(reason, retry, monkeypatch):
+def test_gate_read_latency_counts_toward_expiry_on_every_attempt(retry, monkeypatch):
     customer = CustomerData()
     customer.add_user('synthetic')
     store = SimStore(customer)
-    ready(store, 'a', capture=NOW - 109)  # Capture ended 99 s ago.
-    opened(store, NOW - 179 if reason == 'stale' else NOW)
-    if reason == 'reach':
-        row = store.rows['backlog_release', 'gate']
-        put(store, 'backlog_release', 'gate', {**row, 'reach_seconds': 100})
+    ready(store, 'a')
+    opened(store, NOW - 179)
     before = deepcopy(store.rows)
     elapsed, reads = [0.0], []
     run = store.run
@@ -221,7 +287,7 @@ def test_gate_read_latency_counts_toward_expiry_on_every_attempt(reason, retry, 
         patch.setattr('utils.batch_pipeline.merge.time', clock)
         patch.setattr(store, 'run', delayed_run)
         assert merge(store) is None
-    refused.labels.assert_called_with(reason)
+    refused.labels.assert_called_with('stale')
     assert len(reads) == (2 if retry else 1)
     assert store.rows == before  # No token, heartbeat, result, job or owner mutation.
     ready(store, 'fresh', fresh=True, capture=NOW)
@@ -240,60 +306,36 @@ def test_window_ahead_of_the_heartbeat_is_closed(monkeypatch):
     refused.labels.assert_called_with('closed')
 
 
-@pytest.mark.parametrize('reach', [0, 100])
-@pytest.mark.parametrize('fields', [{'duration_seconds': None}, {'duration_seconds': -1}, {'duration_seconds': '10'}])
-def test_job_without_valid_times_is_refused(fields, reach, monkeypatch):
-    store = MemoryStore()
-    ready(store, 'a')
-    for name, value in fields.items():
-        if value is None:
-            del store.rows['jobs', 'a'][name]
-        else:
-            store.rows['jobs', 'a'][name] = value
-    opened(store)
-    store.rows['backlog_release', 'gate']['reach_seconds'] = reach
-    before = deepcopy(store.rows)
-    refused = Mock()
-    monkeypatch.setattr(gate, 'REFUSED', refused)
-    assert merge(store) is None and store.rows == before
-    refused.labels.assert_called_with('job')
-
-
-@pytest.mark.parametrize('reach', [0, 100])
-@pytest.mark.parametrize('capture', [None, 'x', True, float('inf')])
-def test_job_without_a_capture_time_gets_no_token(capture, reach):
-    # The ordered queries cannot return a row with no capture time; the gate still refuses one.
-    row = dict(state='open', rate_per_hour=2, reach_seconds=reach, window=0, tokens_used=0, updated_at=NOW)
-    assert (
-        gate.read(
-            Mock(get=Mock(return_value=row)),
-            {'capture_at': NOW - 20, 'duration_seconds': 10},
-            lambda: NOW,
-            'test',
-            store=MemoryStore(),
-        )[1]
-        is None
-    )
-    job = {'duration_seconds': 10} if capture is None else {'capture_at': capture, 'duration_seconds': 10}
-    assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore()) == (None, 'job')
+LISTED = dict(
+    state='open',
+    rate_per_hour=2,
+    window=0,
+    tokens_used=0,
+    updated_at=NOW,
+    schema_version=gate.OPEN_VERSION,
+    mode='allowlist_only',
+    owner_keys=['a' * 64],
+)
 
 
 @pytest.mark.parametrize('release,expected', [('false', False), ('true', True), (None, True)])
 def test_override_and_reach(release, expected, monkeypatch):
-    store = MemoryStore()
-    ready(store, 'a', capture=NOW - 109)  # Capture ended 99 s ago: inside the reach.
-    opened(store)
-    store.rows['backlog_release', 'gate']['reach_seconds'] = 100
+    store, now = MemoryStore(), 4 * NOW
+    ready(store, 'a', capture=now - REACH - 9)  # Capture ended a second inside the reach.
+    opened(store, now)
+    exclude(store, now)
+    store.rows['backlog_release', 'gate']['reach_seconds'] = REACH
     if release is not None:
         monkeypatch.setenv(RELEASE, release)
-    assert bool(merge(store)) is expected
+    assert bool(merge(store, now)) is expected
 
 
-@pytest.mark.parametrize('ended_ago,reason', [(100, None), (100.5, 'reach')])
-def test_reach_boundary_is_inclusive(ended_ago, reason):
-    row = dict(state='open', rate_per_hour=2, reach_seconds=100, window=0, tokens_used=0, updated_at=NOW)
+@pytest.mark.parametrize('ended_ago,beyond', [(REACH, False), (REACH + 0.5, True)])
+def test_reach_boundary_is_inclusive(ended_ago, beyond):
+    row = {**LISTED, 'reach_seconds': REACH}
     job = {'capture_at': NOW - ended_ago - 10, 'duration_seconds': 10}
-    assert gate.read(Mock(get=Mock(return_value=row)), job, lambda: NOW, 'test', store=MemoryStore())[1] == reason
+    assert gate.Gate.parse(row).beyond_reach(job, NOW) is beyond
+    assert gate.Gate.parse({**LISTED, 'reach_seconds': 0}).beyond_reach(job, NOW) is False  # Zero is no limit.
 
 
 def test_uncommittable_fresh_waits_while_backlog_uses_tokens(monkeypatch):
@@ -393,10 +435,10 @@ def test_simulated_flood_preserves_fresh_priority_and_hourly_cap(metered, monkey
     store = SimStore(customer)
     for owner in owners:
         for n in range(8):
-            ready(store, f'{owner}-old-{n}', owner=owner, capture=n)
+            ready(store, f'{owner}-old-{n}', owner=owner, capture=1000 + n)
     for hour in range(2):
         now = NOW + 3600 * hour
-        opened(store, now)
+        opened(store, now, owners)
         released = 0
         for turn in range(2):
             for owner in owners:
@@ -533,7 +575,7 @@ def test_versioned_prepaid_block_preserves_policy_and_heartbeat(monkeypatch):
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     store = FirestoreStore('batch_pipeline_dev', firestore_client=StrictFirestore())
-    writer = HeartbeatAuthority(store, clock=lambda: NOW, config=lambda: WriterConfig(True, 'open', 5000, 0, 'all'))
+    writer = HeartbeatAuthority(store, clock=lambda: NOW, config=lambda: WriterConfig(True, 'open', 5000))
     assert writer.tick()
     original = store.run(lambda tx: tx.get('backlog_release', 'gate'))
     assert take(store, 2) is None
@@ -627,3 +669,206 @@ def test_pause_rollback_still_requires_the_operator_gate(monkeypatch):
     opened(store)
     assert merge(store)['segment_id'] == 'old' and tokens(store) == 1
     count.assert_not_called()
+
+
+@pytest.mark.parametrize('age_gate', ['72', '0'])
+def test_every_released_piece_is_marked(monkeypatch, age_gate):
+    """The mark is what keeps a released piece from a summary, tasks and a push, so no age or setting drops it."""
+    monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', age_gate)
+    store = MemoryStore()
+    ready(store, 'old')
+    ready(store, 'recent', capture=NOW - 3600)
+    opened(store)
+    assert [merge(store)['backlog_release'] for _ in range(2)] == [True, True]
+
+
+@pytest.mark.parametrize('fields', [{}, {'idle_backlog': {'period': '2026-11'}}])
+def test_a_piece_the_gate_did_not_release_is_not_marked(fields):
+    store = MemoryStore()
+    ready(store, 'a')
+    store.rows['jobs', 'a'].update(stt_route=None, capture_time_trust='untrusted', **fields)
+    assert 'backlog_release' not in merge(store)
+
+
+@pytest.mark.parametrize(
+    'subscription',
+    [
+        {'plan': 'basic'},
+        {'plan': 'free'},
+        {'plan': 'plus', 'status': 'trialing', 'current_period_end': 4_000_000_000},
+        {'plan': 'plus', 'trial_end': 4_000_000_000, 'current_period_end': 4_000_000_000},
+        {'plan': 'unknown', 'current_period_end': 4_000_000_000},
+        {'plan': 'plus'},
+        {'plan': 'plus', 'current_period_end': 1},
+        None,
+    ],
+)
+def test_only_a_paid_owner_releases(monkeypatch, plan_client, subscription):
+    read = plan_client.collection.return_value.document.return_value.get
+    if subscription is None:
+        read.side_effect = ServiceUnavailable('synthetic')
+    else:
+        read.return_value.to_dict.return_value = {'subscription': subscription}
+    store = MemoryStore()
+    ready(store, 'a')
+    opened(store)
+    refused = Mock()
+    monkeypatch.setattr(gate, 'REFUSED', refused)
+    before = deepcopy(store.rows)
+    assert merge(store) is None and merge(store) is None and store.rows == before
+    refused.labels.assert_called_with('unpaid')
+    plan_client.collection.assert_called_once_with('users')
+    plan_client.collection.return_value.document.assert_called_once_with('synthetic')
+    read.assert_called_once_with(
+        field_paths=['subscription', 'subscription_promo'], timeout=2.0, retry=None
+    )  # Cached per owner.
+
+
+@pytest.mark.parametrize('fresh_stamp', [False, None])
+def test_legacy_release_holds_free_backlog_but_allows_fresh_upload(monkeypatch, plan_client, fresh_stamp):
+    monkeypatch.setenv(METER, 'false')
+    monkeypatch.setenv(RELEASE, 'true')
+    read = plan_client.collection.return_value.document.return_value.get
+    read.return_value.to_dict.return_value = {'subscription': {'plan': 'basic'}}
+    store = MemoryStore()
+    ready(store, 'old', fresh=fresh_stamp)
+    before = deepcopy(store.rows)
+    assert merge(store) is None and store.rows == before
+    ready(store, 'fresh', fresh=True, capture=NOW)
+    assert merge(store)['segment_id'] == 'fresh'
+    assert store.rows['jobs', 'old'] == before['jobs', 'old']
+    assert ('results', 'old') not in store.rows
+    read.assert_called_once_with(field_paths=['subscription', 'subscription_promo'], timeout=2.0, retry=None)
+
+
+def test_exempt_owners_stay_held_without_a_read(monkeypatch, plan_client):
+    monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'reviewer')
+    assert not any(gate.paid_owner(uid) for uid in ('', 'reviewer', 'omi-release-probe'))
+    plan_client.collection.assert_not_called()
+
+
+def test_live_promotion_and_cancelled_paid_period_still_release(plan_client):
+    snapshot = plan_client.collection.return_value.document.return_value.get.return_value
+    snapshot.to_dict.return_value = {'subscription_promo': {'plan': 'plus', 'expires_at': 4_000_000_000}}
+    assert gate.paid_owner('promotion')
+    snapshot.to_dict.return_value = {
+        'subscription': {'plan': 'plus', 'status': 'inactive', 'current_period_end': 4_000_000_000}
+    }
+    assert gate.paid_owner('cancelled')
+
+
+def test_a_downgrade_mid_drain_holds_the_rest(plan_client):
+    store = MemoryStore()
+    ready(store, 'a')
+    ready(store, 'b', capture=1100)
+    opened(store)
+    assert merge(store)['segment_id'] == 'a'
+    snapshot = plan_client.collection.return_value.document.return_value.get.return_value
+    snapshot.to_dict.return_value = {'subscription': {'plan': 'basic'}}
+    gate.paid_owner.cache_clear()  # The TTL elapsed.
+    assert merge(store) is None
+    assert ('results', 'b') not in store.rows and store.rows['results', 'a']['backlog_release'] is True
+
+
+def test_a_version_without_the_checks_reads_an_open_gate_as_invalid():
+    """The previous version's own rule, word for word: a rollback, or one old committer, releases nothing."""
+    store = MemoryStore()
+    opened(store)
+    row = store.rows['backlog_release', 'gate']
+    assert set(row) == set(gate.FIELDS + gate.POLICY_FIELDS)
+    assert type(row['schema_version']) is int and row['schema_version'] != 2
+    taken = gate.Gate.parse(row).debited(1)  # A refill keeps the shape.
+    assert taken['schema_version'] == gate.OPEN_VERSION and taken['tokens_used'] == 1
+
+
+def test_a_spent_hour_is_refused_before_any_check_is_read(monkeypatch):
+    store = MemoryStore()
+    ready(store, 'a')
+    opened(store)
+    store.rows['backlog_release', 'gate']['tokens_used'] = 2
+    monkeypatch.setattr(gate, 'pick', Mock(side_effect=AssertionError('no check once the hour is spent')))
+    refused = Mock()
+    monkeypatch.setattr(gate, 'REFUSED', refused)
+    assert merge(store) is None
+    refused.labels.assert_called_once_with('rate')
+
+
+def test_a_larger_rate_still_uses_what_was_paid_in_advance():
+    store = MemoryStore()
+    current = counted(store, 5000, 5000)
+    assert current.refusal(owner_key('synthetic'), NOW) is None
+    assert counted(store, 5000, 5001).refusal(owner_key('synthetic'), NOW) == 'rate'
+
+
+class Hinted(MemoryStore):
+    """Counts the read-only transactions."""
+
+    namespace = 'hinted'
+
+    def __init__(self):
+        super().__init__()
+        self.hints = 0
+
+    def run_read_only(self, body, *, deadline=None):
+        self.hints += 1
+        return body(MemoryTransaction(deepcopy(self.rows)))
+
+
+def test_one_shared_read_a_minute_answers_for_every_account_that_is_not_listed(monkeypatch):
+    monkeypatch.setattr(gate, 'HINT_SECONDS', 60)
+    monkeypatch.setattr(gate, '_hints', {})
+    refused = Mock()
+    monkeypatch.setattr(gate, 'REFUSED', refused)
+    store = Hinted()
+    ready(store, 'a')
+    ready(store, 'b', owner='other')
+    opened(store)
+    live = Mock(side_effect=gate.read)
+    monkeypatch.setattr(gate, 'read', live)
+    assert [merge(store, owner='other') for _ in range(3)] == [None] * 3
+    refused.labels.assert_called_with('allowlist')
+    live.assert_not_called()
+    assert merge(store)['segment_id'] == 'a' and live.call_count == 1 and store.hints == 1
+
+
+@pytest.mark.parametrize(
+    'fields,reason', [(None, 'missing'), ({'state': 'closed'}, 'closed'), ({'updated_at': NOW - 180}, 'stale')]
+)
+def test_the_shared_read_gives_the_reason_the_queue_alarm_watches(fields, reason):
+    store = Hinted()
+    if fields is not None:
+        opened(store)
+        store.rows['backlog_release', 'gate'].update(fields)
+    assert gate.hint(store, owner_key('synthetic'), NOW) == reason
+
+
+def test_a_failed_shared_read_leaves_the_decision_to_the_transaction(monkeypatch):
+    store = Hinted()
+    monkeypatch.setattr(store, 'run_read_only', Mock(side_effect=ServiceUnavailable('synthetic')))
+    assert gate.hint(store, owner_key('synthetic'), NOW) is None
+
+
+@pytest.mark.parametrize('trust', [None, 'trusted', 'untrusted'])
+@pytest.mark.parametrize('fresh', [None, False])
+@pytest.mark.parametrize('age', [0, 3600, 72 * 3600 - 1, 72 * 3600, 72 * 3600 + 1, 30 * 86400])
+def test_nothing_unmarked_commits_through_the_gate(trust, fresh, age):
+    store = MemoryStore()
+    ready(store, 'a', fresh=fresh, capture=NOW - age)
+    store.rows['jobs', 'a'].update(capture_time_trust=trust, enqueued_at=NOW - age)
+    opened(store)
+    entry = merge(store)
+    if entry is None:
+        assert tokens(store) == 0 and ('results', 'a') not in store.rows
+    else:
+        assert entry['backlog_release'] is True and tokens(store) == 1
+
+
+def test_a_refused_head_does_not_block_a_newer_upload():
+    store = MemoryStore()
+    ready(store, 'recent', capture=NOW - 3600)
+    store.rows['jobs', 'recent']['enqueued_at'] = NOW - 10
+    opened(store)
+    assert merge(store) is None
+    ready(store, 'upload', fresh=True, capture=NOW - 60)
+    assert merge(store)['segment_id'] == 'upload'
+    assert merge(store) is None and store.rows['jobs', 'recent']['merge_pending'] and tokens(store) == 0

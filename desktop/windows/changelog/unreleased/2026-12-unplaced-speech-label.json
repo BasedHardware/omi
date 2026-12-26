@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Lines that could not be matched to a voice now read \"Speaker\" instead of a made-up speaker number, and naming a speaker no longer renames them too."
+  ]
+}

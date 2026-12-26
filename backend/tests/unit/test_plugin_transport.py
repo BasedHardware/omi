@@ -9,6 +9,7 @@ import jwt
 import pytest
 from fastapi import HTTPException
 
+from database import conversation_tombstones
 from testing.plugin_transport_test_keys import K2, config_for, keyring
 from testing.import_isolation import load_module_fresh, stub_modules
 from utils.plugin_transport import (
@@ -145,7 +146,9 @@ def test_owner_edit_cannot_persist_a_launch_capability(monkeypatch):
 
 
 @pytest.fixture
-def audio_boundary():
+def audio_boundary(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     calls = []
 
     def module(name, **attrs):

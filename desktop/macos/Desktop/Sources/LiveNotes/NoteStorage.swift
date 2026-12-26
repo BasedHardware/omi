@@ -19,6 +19,7 @@ actor NoteStorage {
     guard let databasePool = try await repository.databasePool() else {
       throw LiveNoteError.databaseNotInitialized
     }
+    try RecordingOwnerScope.requireCurrentOwner()
     return databasePool
   }
 
@@ -100,6 +101,22 @@ actor NoteStorage {
     return try await db.read { database in
       try LiveNoteRecord
         .filter(Column("sessionId") == sessionId)
+        .order(Column("timestamp").asc)
+        .fetchAll(database)
+    }
+  }
+
+  /// Notes typed by the user, not generated, while `conversationID` was recording here.
+  func getTypedNotes(conversationID: String) async throws -> [LiveNoteRecord] {
+    let db = try await ensureInitialized()
+
+    return try await db.read { database in
+      try LiveNoteRecord
+        .filter(Column("isAiGenerated") == false)
+        .filter(
+          sql: "sessionId IN (SELECT id FROM transcription_sessions WHERE backendId = ?)",
+          arguments: [conversationID]
+        )
         .order(Column("timestamp").asc)
         .fetchAll(database)
     }

@@ -4,8 +4,7 @@ Replays real or synthetic pipeline inputs through the actual product code, local
 each item stops at and why. A fix ships only after its failing cases replay to the expected outcome.
 
 Stages, in order (`manifest.STAGES`): `capture_upload`, `admission`, `worker`, `projection`, `final_pass`, `titling`,
-`privacy_cache`. Implemented boundaries are `capture_upload`, `admission`, `titling` and
-`privacy_cache`. The others report `not_implemented`, which can never
+`privacy_cache`. All but `final_pass` are implemented. It reports `not_implemented`, which can never
 satisfy an expectation, and a manifest may not expect a stop at an unimplemented stage.
 
 `batch_replay/` remains the projection deploy gate. This package owns per-case stage expectations.
@@ -29,6 +28,57 @@ Contention cases run several real drain loops concurrently; they are synthetic s
 production frequency. Whether retries exhaust depends on scheduling and host load, so
 `admission-drain-contention` usually stops on `FirestoreContentionExhausted` but can admit cleanly. CI
 accepts only those two outcomes for it; repeat it locally before reading a single run as a fix.
+
+## Worker and projection stages
+
+Both stages move one synthetic batch unit through the real `admit`, `Scheduler`, `OrderedMerge`, handback fence,
+`Projector` and `ProjectionFollowups`. A case lists the events; the stage runs them in order on virtual time:
+
+```json
+{"worker": {"events": ["admit", "pull", "expire", "retry", "pull", "complete_first", "complete", "commit"]}}
+```
+
+| Stage | Events | Default |
+|---|---|---|
+| `worker` | `admit`, `pull`, `expire`, `retry`, `fail`, `complete`, `complete_first`, `commit`, `seed_handback`, `seed_competing_receipt`, `handback` | `admit`, `pull`, `complete`, `commit` |
+| `projection` | `persist`, `followup` | both |
+
+`complete_first` is a late answer from a worker whose lease was replaced. The two `seed_` events write state whose real
+writer is workerd or an earlier upload. The other local leaves are the transcript (`cassettes/batch_result.json`), the
+sealed receipt page, and queue, playback and client delivery. If a case selects `projection` alone, the stage first
+commits a unit by the default worker route.
+
+| Reason | Meaning |
+|---|---|
+| `worker:uncommitted:<state>` | The unit is not in the result log. `<state>` is its durable job state |
+| `worker:duplicate_unit` | One upload did not make exactly one unit and one log row. Rows the case seeded do not count |
+| `worker:GoAdmissionRequired:…`, `worker:GoCustodyConflict:…` | Python refused work during a handback, or can never finish it |
+| `projection:assignment_held:<hold reason>` | The receipt is quarantined and only an operator can move it |
+| `projection:text_not_published` | The projector returned without publishing text |
+| `projection:stale_in_progress_orphan` | The recovery page returns this row: text, still in progress, no finalization job |
+
+`"projection": {"observe": true}` runs no unit and classifies the seeded conversation, which is how a live session
+that died looks. These stages are synthetic-only; captured cases still replay through `capture_upload` and `titling`.
+
+## Virtual pendant
+
+`virtual_pendant_chaos.py` interleaves faults across the pendant ring, BLE, the phone's WAL, upload and the worker, and
+reports audio that was deleted or stranded before it reached Home. It needs no emulator.
+
+```bash
+cd backend
+.venv/bin/python -m testing.replay_harness.virtual_pendant_chaos --runs 10000 --shrink
+.venv/bin/python -m pytest testing/replay_harness -q
+```
+
+It runs a **hand-written model** (`virtual_pendant_model.py`), not the C or Dart. A sweep finds holes in the protocol as
+modelled; confirm each one against the cited code before changing a product. Only the live-mark and advance rules are
+checked against the firmware, by compiling `custody.c`.
+
+The losses found so far are in `chaos_findings.py`, each with a shrunk run and citations that resolve to the current
+line. A citation whose code is gone fails the suite: recheck the model, then update or delete the finding.
+[CHAOS_FINDINGS_2026-12-22.md](CHAOS_FINDINGS_2026-12-22.md) explains them. When you fix one, flip its `Rules` default
+in the same PR. Its strict `xfail` then fails until you remove the marker.
 
 ## Replay a service's runtime config
 

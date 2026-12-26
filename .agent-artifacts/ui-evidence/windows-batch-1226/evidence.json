@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-conversations-open-before.png",
+      "platform": "desktop-windows",
+      "description": "350 conversations, page just opened. Before: the header claims 100. Real Electron build on Linux with an invented account and a pretend server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-windows-conversations-open-after.png",
+      "platform": "desktop-windows",
+      "description": "350 conversations, page just opened. After: the header says 100+. Real Electron build on Linux with an invented account and a pretend server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-desktop-windows-conversations-list-end-before.png",
+      "platform": "desktop-windows",
+      "description": "Scrolled to the end. Before: the list stops at conversation 100. Real Electron build on Linux with an invented account and a pretend server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-desktop-windows-conversations-list-end-after.png",
+      "platform": "desktop-windows",
+      "description": "Scrolled to the end. After: all 350 are listed and counted. Real Electron build on Linux with an invented account and a pretend server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-desktop-windows-conversations-page-failed-after.png",
+      "platform": "desktop-windows",
+      "description": "After: an older page failed. The rows stay and Try again is offered. Real Electron build on Linux with an invented account and a pretend server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-desktop-windows-conversations-search-before.png",
+      "platform": "desktop-windows",
+      "description": "Search for the title of conversation 240. Before: nothing found. Real Electron build on Linux with an invented account and a pretend server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-desktop-windows-conversations-search-after.png",
+      "platform": "desktop-windows",
+      "description": "Search for the title of conversation 240. After: found by the server. Real Electron build on Linux with an invented account and a pretend server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-desktop-windows-conversations-search-failed-before.png",
+      "platform": "desktop-windows",
+      "description": "Search while the search route is down. Before: nothing found. Real Electron build on Linux with an invented account and a pretend server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-desktop-windows-conversations-search-failed-after.png",
+      "platform": "desktop-windows",
+      "description": "Search while the search route is down. After: it says it could not search. Real Electron build on Linux with an invented account and a pretend server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-desktop-windows-conversations-search-local-after.png",
+      "platform": "desktop-windows",
+      "description": "After: the search route is down and loaded rows match. Real Electron build on Linux with an invented account and a pretend server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-desktop-windows-unfinished-names.png",
+      "platform": "desktop-windows",
+      "description": "Conversation list, before above after",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "012-desktop-windows-monthly-limit-popup.png",
+      "platform": "desktop-windows",
+      "description": "Popup now shown at the monthly limit with an accepted Deepgram key; before, none",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "013-desktop-windows-monthly-limit-live-view.png",
+      "platform": "desktop-windows",
+      "description": "Live view at the monthly limit, before above after",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "014-desktop-windows-live-note-kept.png",
+      "platform": "desktop-windows",
+      "description": "A note typed before the first words, before above after",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "015-desktop-windows-paid-plan-needed.png",
+      "platform": "desktop-windows",
+      "description": "Conversation that needs a paid plan, before above after",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}

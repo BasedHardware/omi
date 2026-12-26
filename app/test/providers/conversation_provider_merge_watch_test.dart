@@ -91,41 +91,69 @@ void main() {
     });
   });
 
+  test('a known target settles only when every original is confirmed released in one probe', () {
+    fakeAsync((clock) {
+      ApiResult<ServerConversation> second = ApiSuccess(row('b', status: ConversationStatus.merging));
+      final refreshes = <MergeRefreshReason>[];
+      final watch = ConversationMergeWatch(
+          sourceIds: ['a', 'b'],
+          targetId: 'target',
+          fetch: (id) async => id == 'a' ? ApiSuccess(row('a')) : second,
+          isCurrent: () => true,
+          onCompleted: (_) async => fail('released originals are not a merged target'),
+          onRefresh: (reason) async => refreshes.add(reason),
+          interval: const Duration(seconds: 1),
+          limit: const Duration(minutes: 3));
+      clock.elapse(const Duration(seconds: 1));
+      second = const ApiFailure(ApiProblem(ApiProblemKind.transport));
+      clock.elapse(const Duration(seconds: 1));
+      second = missing;
+      clock.elapse(const Duration(seconds: 1));
+      expect(refreshes, isEmpty);
+      second = ApiSuccess(row('b'));
+      clock.elapse(const Duration(seconds: 1));
+      expect(refreshes, [MergeRefreshReason.sourcesReleased]);
+      clock.elapse(const Duration(minutes: 4));
+      expect(refreshes, hasLength(1));
+      watch.cancel();
+    });
+  });
+
   test('old server without target ID refreshes only after every source returns 404', () {
     fakeAsync((clock) {
-      final refreshes = <bool>[];
+      final refreshes = <MergeRefreshReason>[];
       final watch = ConversationMergeWatch(
           sourceIds: ['a', 'b'],
           targetId: null,
           fetch: (_) async => missing,
           isCurrent: () => true,
           onCompleted: (_) async => fail('no target'),
-          onRefresh: (gone) async {
-            refreshes.add(gone);
+          onRefresh: (reason) async {
+            refreshes.add(reason);
           },
           interval: const Duration(seconds: 1),
           limit: const Duration(minutes: 3));
       clock.elapse(const Duration(seconds: 5));
-      expect(refreshes, [true]);
+      expect(refreshes, [MergeRefreshReason.sourcesGone]);
       watch.cancel();
     });
   });
 
   test('deadline cancels probes and requests a nonterminal refresh once', () {
     fakeAsync((clock) {
-      final refreshes = <bool>[];
+      final refreshes = <MergeRefreshReason>[];
       var reads = 0;
       final watch = ConversationMergeWatch(
           sourceIds: ['a', 'b'],
           targetId: 'target',
           fetch: (id) async {
             reads++;
-            return ApiSuccess(row(id));
+            return ApiSuccess(row(id, status: ConversationStatus.processing));
           },
           isCurrent: () => true,
           onCompleted: (_) async => fail('unfinished'),
-          onRefresh: (gone) async {
-            refreshes.add(gone);
+          onRefresh: (reason) async {
+            refreshes.add(reason);
           },
           interval: const Duration(seconds: 1),
           limit: const Duration(seconds: 3));
@@ -133,7 +161,7 @@ void main() {
       final stoppedAt = reads;
       clock.elapse(const Duration(minutes: 2));
       expect(reads, stoppedAt);
-      expect(refreshes, [false]);
+      expect(refreshes, [MergeRefreshReason.inconclusive]);
       watch.cancel();
     });
   });
@@ -182,7 +210,7 @@ void main() {
 
   test('unreadable target never announces success but deadline retains proven source absence', () {
     fakeAsync((clock) {
-      final refreshes = <bool>[];
+      final refreshes = <MergeRefreshReason>[];
       final watch = ConversationMergeWatch(
           sourceIds: ['a', 'b'],
           targetId: 'target',
@@ -191,13 +219,13 @@ void main() {
               : missing,
           isCurrent: () => true,
           onCompleted: (_) async => fail('locked target cannot complete'),
-          onRefresh: (gone) async {
-            refreshes.add(gone);
+          onRefresh: (reason) async {
+            refreshes.add(reason);
           },
           interval: const Duration(seconds: 1),
           limit: const Duration(seconds: 3));
       clock.elapse(const Duration(seconds: 5));
-      expect(refreshes, [true]);
+      expect(refreshes, [MergeRefreshReason.sourcesGone]);
       watch.cancel();
     });
   });
@@ -207,7 +235,7 @@ void main() {
       final watch = ConversationMergeWatch(
           sourceIds: ['a', 'b'],
           targetId: 'target',
-          fetch: (id) async => ApiSuccess(row(id)),
+          fetch: (id) async => ApiSuccess(row(id, status: ConversationStatus.processing)),
           isCurrent: () => true,
           onCompleted: (_) async => fail('unfinished'),
           onRefresh: (_) async => throw StateError('synthetic cache unavailable'),
@@ -242,18 +270,23 @@ void main() {
   for (final status in [ConversationStatus.completed, ConversationStatus.merging]) {
     test('a deadline reports whether the sources were still there and $status', () {
       fakeAsync((clock) {
+        final refreshes = <MergeRefreshReason>[];
         final watch = ConversationMergeWatch(
             sourceIds: ['a', 'b'],
             targetId: null,
             fetch: (id) async => ApiSuccess(row(id, status: status)),
             isCurrent: () => true,
             onCompleted: (_) async => fail('no target'),
-            onRefresh: (_) async {},
+            onRefresh: (reason) async => refreshes.add(reason),
             interval: const Duration(seconds: 1),
             limit: const Duration(seconds: 3),
             recoveryLimit: const Duration(seconds: 3));
-        clock.elapse(const Duration(seconds: 10));
-        expect(watch.sourcesPresentNotMerging, status != ConversationStatus.merging);
+        clock.elapse(const Duration(seconds: 2));
+        expect(refreshes, isEmpty);
+        clock.elapse(const Duration(seconds: 8));
+        expect(refreshes, [
+          status == ConversationStatus.completed ? MergeRefreshReason.sourcesReleased : MergeRefreshReason.inconclusive
+        ]);
         watch.cancel();
       });
     });
@@ -376,6 +409,97 @@ void main() {
       addTearDown(provider.dispose);
       await provider.initiateConversationMerge(conversationIds: ['a', 'b']);
       await until(() => journal().contains('"a"'));
+    });
+
+    test('released originals stay selectable through refresh and restart and can be merged again', () async {
+      PlatformManager.initializeForLocalHarness();
+      var status = ConversationStatus.merging;
+      ServerConversation serverRow(String id) => row(id, status: status);
+      ConversationProvider make() => ConversationProvider(
+            isSignedIn: () => true,
+            mergeConversationFetcher: (id) async => ApiSuccess(serverRow(id)),
+            conversationLifecycleFetcher: (id) async => (item: serverRow(id), ok: true),
+            conversationListFetcher: () async => (items: [serverRow('a'), serverRow('b')], ok: true),
+          );
+      final provider = make()
+        ..conversations = [row('a'), row('b')]
+        ..mergeProbeInterval = const Duration(milliseconds: 5)
+        ..mergeProbeLimit = const Duration(milliseconds: 200)
+        ..mergeRecoveryInterval = const Duration(milliseconds: 20);
+      provider.watchMerge(['a', 'b'], targetId: 'target');
+      await until(() => provider.processingConversations.length == 2); // Entered slow recovery.
+      expect(journal(), contains('"target"'));
+      expect(provider.isConversationEligibleForMerge('a'), isFalse);
+
+      status = ConversationStatus.completed;
+      await until(() => provider.processingConversations.isEmpty);
+      expect(journal(), isNot(contains('"target"')));
+      expect(provider.mergingConversationIds, isEmpty);
+      expect(provider.isConversationEligibleForMerge('a'), isTrue);
+      await provider.fetchConversations();
+      expect(provider.mergingConversationIds, isEmpty);
+      provider.dispose();
+
+      final reopened = make();
+      addTearDown(reopened.dispose);
+      await reopened.fetchConversations();
+      for (final id in ['a', 'b']) {
+        expect(reopened.isConversationMerging(id), isFalse);
+        expect(reopened.isConversationEligibleForMerge(id), isTrue);
+        reopened.toggleConversationSelection(id);
+      }
+      expect(reopened.canMerge, isTrue);
+      reopened.mergeAdmissionOverride = (ids) async => (
+            response: MergeConversationsResponse(
+                status: 'merging', message: '', conversationIds: ids, mergedConversationId: 'retry'),
+            rejected: false,
+          );
+      await reopened.initiateConversationMerge();
+      expect(journal(), contains('"retry"'));
+      expect(reopened.mergingConversationIds, unorderedEquals(['a', 'b']));
+    });
+
+    test('released originals can be selected after a failed list refresh and an offline restart', () async {
+      PlatformManager.initializeForLocalHarness();
+      ServerConversation merging(String id) => row(id, status: ConversationStatus.merging);
+      await SharedPreferencesUtil().cacheConversations([merging('a'), merging('b'), row('other')]);
+      var refreshes = 0;
+      ConversationProvider make() => ConversationProvider(
+            isSignedIn: () => true,
+            mergeConversationFetcher: (id) async => ApiSuccess(row(id)),
+            conversationListFetcher: () async {
+              refreshes++;
+              return (items: <ServerConversation>[], ok: false);
+            },
+          );
+      final provider = make()
+        ..mergeProbeInterval = const Duration(milliseconds: 5)
+        ..conversations = [merging('a')]
+        ..searchedConversations = [merging('a')]
+        ..processingConversations = [merging('b')];
+      provider.watchMerge(['a', 'b'], targetId: 'target');
+      await until(() => refreshes > 0);
+
+      void selectOriginals(ConversationProvider home) {
+        for (final id in ['a', 'b']) {
+          expect(home.isConversationMerging(id), isFalse);
+          expect(home.isConversationEligibleForMerge(id), isTrue);
+          home.toggleConversationSelection(id);
+        }
+        expect(home.canMerge, isTrue);
+      }
+
+      selectOriginals(provider);
+      expect(provider.processingConversations, isEmpty);
+      expect(provider.searchedConversations.single.status, ConversationStatus.completed);
+      expect(journal(), isNot(contains('"target"')));
+      provider.dispose();
+
+      final reopened = make();
+      addTearDown(reopened.dispose);
+      expect(await reopened.fetchConversations(), isFalse);
+      expect(reopened.conversations.map((c) => c.id), unorderedEquals(['a', 'b', 'other']));
+      selectOriginals(reopened);
     });
 
     test('an expired watch without a target whose sources never merged drops its journal row', () async {

@@ -19,6 +19,7 @@ import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/synced_history_pager.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
@@ -41,6 +42,8 @@ import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 
 Widget _buildFaIcon(FaIconData icon, {double size = 18, Color? color}) {
   color ??= OmiColors.textTertiary;
@@ -168,7 +171,7 @@ class WalListItem extends StatelessWidget {
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (
         OmiColors.textSecondary,
-        walsAwaitServerConfirmation(_members) ? l.deviceUploadsWaitingOnServer : l.syncDetailsTranscribing
+        walsAwaitServerConfirmation(_members) ? l.deviceUploadsWaitingOnServer : l.syncSectionUploaded
       );
     }
     if (wal.processing.isPhonePending) return (OmiColors.textTertiary, l.storageOnThisPhone);
@@ -183,7 +186,7 @@ class WalListItem extends StatelessWidget {
       case WalSyncDisplayState.synced:
         return (OmiColors.textTertiary, l.statusProcessed);
       case WalSyncDisplayState.uploaded:
-        return (OmiColors.textSecondary, l.syncDetailsTranscribing);
+        return (OmiColors.textSecondary, l.syncSectionUploaded);
       case WalSyncDisplayState.retrying:
         // No retry starts by itself while automatic upload is off.
         if (uploadOff != null && walWaitsForManualSync(wal)) return (OmiColors.textTertiary, l.syncStatusAutoUploadOff);
@@ -379,7 +382,7 @@ class WalListItem extends StatelessWidget {
   }
 }
 
-enum _UploadedHeading { transcribing, waiting, held, mixed }
+enum _UploadedHeading { uploaded, waiting, held }
 
 class SyncPage extends StatefulWidget {
   const SyncPage({super.key});
@@ -434,17 +437,10 @@ class _SyncPageState extends State<SyncPage> {
   // Recomputed only when the uploaded rows or the stalled snapshot change, not on progress.
   final _uploadedHeading = StalledSnapshotMemo<_UploadedHeading, List<OfflineRecording>>((stalled, list) {
     // Held for the monthly allowance reads "Waiting to process" on its row, ahead of any other label.
-    final held = list.where(offlineRecordingAllowanceHeld).length;
-    if (held == list.length) return _UploadedHeading.held;
-    final waiting = stalled.isEmpty
-        ? 0
-        : list.where((row) => !offlineRecordingAllowanceHeld(row) && offlineRecordingAwaitsServer(row)).length;
-    if (held > 0) return _UploadedHeading.mixed;
-    return waiting == 0
-        ? _UploadedHeading.transcribing
-        : waiting == list.length
-            ? _UploadedHeading.waiting
-            : _UploadedHeading.mixed;
+    if (list.every(offlineRecordingAllowanceHeld)) return _UploadedHeading.held;
+    final allWaiting = stalled.isNotEmpty &&
+        list.every((row) => !offlineRecordingAllowanceHeld(row) && offlineRecordingAwaitsServer(row));
+    return allWaiting ? _UploadedHeading.waiting : _UploadedHeading.uploaded;
   });
   final _synced = _RecordingTab();
   final _failed = _RecordingTab();
@@ -470,6 +466,14 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildSettingsItem({required FaIconData icon, required String title, String? status, VoidCallback? onTap}) {
+    if (MediaQuery.textScalerOf(context).scale(1) >= 1.6) {
+      return OmiSettingsRow(
+        leading: FaIcon(icon, color: OmiColors.textTertiary, size: 18),
+        title: title,
+        value: status,
+        onTap: onTap,
+      );
+    }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -729,11 +733,15 @@ class _SyncPageState extends State<SyncPage> {
       // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(syncProvider.rateLimitReason, l);
       subtitle = syncCooldownHint(syncProvider.rateLimitReason, l, pending: pending);
+      if (syncProvider.rateLimitReason == RateLimitReason.planRefused &&
+          canUpgradePlan(context.read<UsageProvider?>())) {
+        action = statusActionPill(l.upgrade, OmiColors.accent, () => openHeldAudioPlans(context));
+      }
     } else if (audio.hasUploads && !heldOnly) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
       // Audio held for the monthly allowance is waiting, never counted as transcribing.
       title = audio.transcribingSeconds > 0
-          ? '${l.syncDetailsTranscribing} · ${dur(audio.transcribingSeconds)}'
+          ? '${l.syncSectionUploaded} · ${dur(audio.transcribingSeconds)}'
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
     } else if (syncProvider.needsAttentionWalsCount > 0) {
@@ -767,10 +775,10 @@ class _SyncPageState extends State<SyncPage> {
       subtitle = l.heldAudioKeptNotice;
     } else if (syncProvider.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
       title = idleSyncTitle(syncProvider, l, held: _held);
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
 
     return Container(
@@ -904,13 +912,11 @@ class _SyncPageState extends State<SyncPage> {
       final label = switch (section) {
         RecordingSection.phone => l.storageOnThisPhone,
         RecordingSection.device => l.syncStatusOnDevice,
-        // Agrees with its rows: all waiting on the server, all transcribing, all held for the
-        // allowance, or neutral for a mix.
+        // Agrees with its rows: all waiting on the server, all held for the allowance, or uploaded.
         RecordingSection.processing => switch (_uploadedHeading.of(context.read<SyncProvider>().derivedWals, rows)) {
             _UploadedHeading.waiting => l.deviceUploadsWaitingOnServer,
-            _UploadedHeading.transcribing => l.syncDetailsTranscribing,
             _UploadedHeading.held => l.heldAudioWaitingStatus,
-            _UploadedHeading.mixed => l.syncSectionUploaded,
+            _UploadedHeading.uploaded => l.syncSectionUploaded,
           },
         RecordingSection.backups => l.syncDetailsBeingChecked,
       };
