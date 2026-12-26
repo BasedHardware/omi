@@ -61,7 +61,7 @@ deletes expired audio a paying owner could still get back, so deploy the earlier
 **Do not restore seven days until the Go audio backfill has finished.** Until
 Python saves a recording under `chunks/`, which has no delete rule, the staged
 copy is the only one. The backfill must also finish before the first kept copy
-is 14 days old. Finished means both of these:
+reaches the bucket's current Delete age (14 or 21 days). Finished means both of these:
 
 1. `max(omi_go_batch_session_audio_unsaved)` is near 0: it counts the sessions
    that owe a save now.
@@ -69,7 +69,7 @@ is 14 days old. Finished means both of these:
 
 ```sql
 SELECT COALESCE(c.audio_state, 'not saved') AS state, count(*) AS pieces, count(DISTINCT s.session_id) AS recordings,
-       min(c.received_at) + interval '14 days' AS first_expiry
+       min(c.received_at) + interval '14 days' AS first_expiry -- or 21 days: the bucket's current Delete age
 FROM sessions s JOIN session_chunks c USING (uid, session_id)
 WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS NOT NULL
   AND c.state='complete' AND c.result IS NOT NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked', false)
@@ -88,8 +88,8 @@ Start it only after every Python service that can hold the conversation purge
 lease (`backend`, `backend-sync`, `backend-listen`) serves the `session_audio`
 task kind and all `omi-go-session-audio-*` alerts are live.
 
-If the backfill cannot finish in time, extend the 14-day exception in code and
-in the bucket first. Startup refuses a 14-day rule after the exception ends.
+If the backfill cannot finish in time, extend the exception in code and in the
+bucket first. Startup refuses a 14-day or 21-day rule after the exception ends.
 
 ## Development
 

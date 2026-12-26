@@ -166,7 +166,7 @@ gcs_prefixes:
   raw-live/: {"retention_class": "user_data", "notes": "Raw live capture audio retained until user erasure"}
   audio-outbox/: {"retention_class": "user_data", "notes": "Outbox audio retained until user erasure"}
   syncing/: {"retention_class": "user_data", "notes": "Accepted sync staging held until durable custody"}
-  session-staging/: {"retention_class": "internal_ttl:7d", "notes": "Batch session staging scratch (Delete 7d)"}
+  session-staging/: {"retention_class": "internal_ttl:21d", "notes": "Batch session staging scratch (Delete after at most 21d during #29267, 7d after it)"}
   v1/spaces/: {"retention_class": "user_data", "notes": "Space lake content retained until explicit erasure"}
   staging-20261015-v1/: {"retention_class": "internal_ttl:1d", "notes": "Forward cache staging (Delete 1d)"}
   merged-20261015-v1/: {"retention_class": "internal_ttl:3d", "notes": "Forward merged cache (Delete 3d)"}
