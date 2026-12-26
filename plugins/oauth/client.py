@@ -11,10 +11,6 @@ import requests
 
 DEFAULT_TIMEOUT = 10.0
 
-# A single-use OAuth state is short-lived: it is issued when the setup page
-# renders and must be spent before Notion redirects back, within minutes.
-STATE_TOKEN_TTL_SECONDS = 600
-
 
 def _safe_json(resp: requests.Response) -> dict:
     try:
@@ -136,33 +132,38 @@ class NotionClient:
             hashlib.sha256,
         ).hexdigest()
 
-    def issue_state_token(self, uid: str, ttl: int = STATE_TOKEN_TTL_SECONDS) -> str:
-        """Issue a single-use OAuth state bound to ``uid`` that expires after ``ttl`` seconds.
+    @staticmethod
+    def _browser_digest(browser: str) -> str:
+        return hashlib.sha256(browser.encode("utf-8")).hexdigest()
+
+    def issue_state_token(self, uid: str, browser: str, grant: dict, ttl: int) -> str:
+        """Issue a single-use OAuth state bound to ``uid`` and ``browser``, expiring after ``ttl`` seconds.
 
         The state is a random token; the record it names lives server-side and
-        carries the uid, an issue time and the expiry, MAC-protected for
-        integrity. Two issues for the same uid never produce the same state, and
-        the record is consumable exactly once (the store removes it atomically).
+        carries the uid, a digest of the browser's secret, the setup link's
+        ``grant``, an issue time and the expiry, MAC-protected for integrity.
+        Two issues for the same uid never produce the same state, and the record
+        is consumable exactly once (the store removes it atomically).
         """
         import db
 
         token = secrets.token_urlsafe(32)
         record = json.dumps(
-            {"uid": uid, "created_at": int(time.time()), "ttl": ttl},
+            {"uid": uid, "browser": self._browser_digest(browser), "grant": grant, "created_at": int(time.time()), "ttl": ttl},
             sort_keys=True,
             separators=(",", ":"),
         )
         db.store_notion_state_token(token, f"{record}.{self._state_mac(record)}", ttl)
         return token
 
-    def consume_state_token(self, state: str) -> Optional[str]:
-        """Atomically consume a state this server issued, returning its bound uid.
+    def consume_state_token(self, state: str, browser: str) -> Optional[dict]:
+        """Atomically consume a state this server issued, returning its record (``uid`` and ``grant``).
 
         Returns None when the state was never issued here, already consumed,
-        expired (its record aged out of the store), or its record fails the
-        integrity check.
+        expired (its record aged out of the store), issued to another browser,
+        or its record fails the integrity check.
         """
-        if not state:
+        if not state or not browser:
             return None
         import db
 
@@ -178,11 +179,14 @@ class NotionClient:
             record = json.loads(record_json)
         except ValueError:
             return None
-        uid = record.get("uid") if isinstance(record, dict) else None
-        return uid if uid else None
+        if not isinstance(record, dict) or not record.get("uid"):
+            return None
+        if not hmac.compare_digest(str(record.get("browser")), self._browser_digest(browser)):
+            return None
+        return record
 
-    def get_oauth_url(self, uid: str):
-        state = self.issue_state_token(uid)
+    def get_oauth_url(self, uid: str, browser: str, grant: dict, ttl: int):
+        state = self.issue_state_token(uid, browser, grant, ttl)
         return f"{self.auth_url}&state={requests.utils.quote(state, safe='')}"
 
     def get_database(self, database_id: str, access_token: str, timeout: float = DEFAULT_TIMEOUT):

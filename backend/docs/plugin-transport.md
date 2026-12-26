@@ -51,7 +51,7 @@ JWTs use `alg=EdDSA`, `typ=JWT`, and a configured `kid`. Claims include issuer
 
 | Scope | Maximum lifetime | Binding |
 | --- | --- | --- |
-| `setup` | 10 minutes | Account and intended launch URL. Consumed when a session starts or a Zapier setup mutation commits. |
+| `setup` | 10 minutes | Account and intended launch URL. Consumed when a session starts, a Zapier setup mutation commits, or a Notion CRM callback attempts to save. |
 | `status` | 10 minutes | Account and intended status URL. Reusable for polling. |
 | `delivery` | 60 seconds | Account, method, encoded path, ordered query, body digest and `X-Omi-Idempotency-Key` value or its absence. |
 | `audio` | 7 days | Account, app ID and exact `conversation_id`. |
@@ -134,6 +134,18 @@ UID hint. Replacement or disconnect revokes the previous token. A failed
 exchange preserves the prior slot. The backend accepts only signed grants on
 its plugin endpoints.
 
+The Notion CRM setup page and status route on the same service take only links
+signed for the app `notion-crm`, a constant shared with delivery in `plugins/oauth/notion_crm_auth.py`.
+The delivery transition mode never enables unsigned setup. The page ties its
+OAuth state to a host-only cookie, so the redirect URI configured in Notion must
+use the host of the registered setup link. A setup grant saves one connection, and
+everything started from it ends 30 minutes after the link was issued. An unproven
+status request always gets `{"is_setup_completed": true}`, whatever the account,
+because installed apps show any other answer as a broken connection. The exception
+is an unexpired proof signed with a key the service lacks: it gets 503, so the
+backend does not enable the app while the keys are out of step. Follow the
+[rollout and rollback order](#notion-crm-setup-check-rollout-and-rollback).
+
 `OMI_ZAPIER_AUTH_MODE=transition` preserves the legacy Zapier API path for enabled
 accounts without a v2 connection record and counts each fallback with
 `zapier_unsigned_request_count=1`. A supplied malformed, mismatched or revoked
@@ -179,3 +191,48 @@ secrets and pCloud encryption keys. Zapier's opaque connections continue to
 work after the previous transport key is retired.
 
 See [pCloud deployment and persistence](../../plugins/omi-pcloud-app/README.md).
+
+### Notion CRM setup check: rollout and rollback
+
+Use two synthetic accounts, one connected to a test database and one unconnected.
+Keep launch URLs, credentials and payloads out of logs. The backend already signs
+app details, install probes and deliveries for registered apps. The shared
+`plugins` service already understands signed deliveries. No app ID setting is needed.
+
+1. **Check receivers first.** On every serving revision verify the signer’s public
+   key and `kid` in `OMI_PLUGIN_VERIFY_KEYS`, shared Redis and the existing Notion
+   OAuth settings. The registered origin must match the setup step, status,
+   webhook and callback host. Keep delivery in transition during migration.
+   Verify a signed save to the connected account by inspecting the resulting row.
+2. **Register once.** Preserve every other entry in `OMI_PLUGIN_TRANSPORT_JSON`.
+   Add `"notion-crm": {"base_url":"https://<plugins-host>","health_path":"/health"}`
+   with no capabilities. Refresh issuer instances. Verify fresh setup and status
+   links carry separate grants and a signed delivery creates a row without an
+   unsigned event. Drain every unsigned app-detail, enable and OAuth issuer before
+   cutover. Otherwise setup cannot open and an unsigned install probe gets the
+   compatibility answer. Delivery-only issuers can finish migrating in transition.
+3. **Probe the candidate at zero traffic.** On a temporary tag use fresh links,
+   changing only the host. Expect setup 200, unsigned setup 401, signed status
+   false and true respectively for the unconnected and connected accounts.
+   Exercise signed delivery. Finish OAuth only on the registered host.
+4. **Switch setup and callback together.** Route all traffic to the checked
+   revision, retire old tags and drain old requests for the configured timeout.
+   The two versions use separate state namespaces. An interrupted setup must
+   restart from fresh app details. Repeat both status probes and the unsigned
+   refusal. Check enable refuses the unconnected account, then complete setup in
+   one browser, enable and verify one row at the intended destination per account.
+   In dual mode a committed reconnect can log `notion_mirror_deferred`. The next
+   read reconciles the Redis copy. Investigate persistent events before any
+   credential-store rollback.
+5. **Enforce deliveries last.** Once every delivery issuer signs, old instances
+   and retries have drained and the unsigned counter stays at zero with traffic,
+   set `OMI_NOTION_CRM_AUTH_MODE=enforce`. Verify unsigned delivery returns 401
+   and a new signed delivery saves exactly one row.
+
+On failure keep the registry, public keys and stored connections. Restore the
+last revision with these setup checks. If this is the first rollout, prepare a
+fallback that closes setup and callback while keeping protected status and
+delivery. Never expose unchecked setup through a rollback or old tag. If only
+delivery enforcement fails, return delivery to transition on the checked version.
+Repeat the synthetic checks after rollback. Keep every required verification key
+through the rotation window above.
