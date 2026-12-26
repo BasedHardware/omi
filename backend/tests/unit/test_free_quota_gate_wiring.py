@@ -128,12 +128,17 @@ class TestDailySummaryGates:
         request = users_router.CreateDailySummaryRequest(date='2026-08-20')
         with patch.object(users_router, 'enforce_chat_quota', side_effect=_quota_402()) as gate, patch.object(
             users_router, 'notification_db'
-        ) as notif_db:
+        ) as notif_db, patch.object(users_router, 'daily_summaries_db') as summaries_db, patch.object(
+            users_router, 'generate_daily_summary_on_demand'
+        ) as generate:
+            notif_db.get_user_time_zone.return_value = 'UTC'
+            summaries_db.get_daily_summary_by_date.return_value = None
             with pytest.raises(HTTPException) as exc_info:
                 users_router.create_user_daily_summary(request, uid='u1', x_app_platform='macos')
             assert exc_info.value.status_code == 402
             gate.assert_called_once_with('u1', platform='macos')
-            notif_db.get_user_time_zone.assert_not_called()
+            # A stored recap is looked up first (it costs nothing), but nothing is generated.
+            generate.assert_not_called()
 
     def test_regenerate_daily_summary_allowed_proceeds(self):
         import routers.users as users_router

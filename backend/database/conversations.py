@@ -4118,7 +4118,10 @@ def refresh_conversation_after_chat_edit(uid: str, conversation_id: str) -> None
 
 
 def record_batch_enrichment(uid: str, source, source_version, results: dict) -> None:
-    """Commit apps and their replay checkpoint together on the same settled source."""
+    """Commit apps and their replay checkpoint together on the same settled source.
+
+    Without ``source_version`` the content revision and owner epoch that ``source`` names must still be current.
+    """
     from database.conversation_effect_fence import require_active_account, require_conversation_not_tombstoned
 
     client = get_firestore_client()
@@ -4127,20 +4130,38 @@ def record_batch_enrichment(uid: str, source, source_version, results: dict) -> 
     @firestore.transactional
     def commit(transaction):
         require_active_account(transaction, client, uid)
+        if source_version is None:
+            source.validate(transaction, client, uid)
+            transaction.update(ref, results)
+            return
         require_conversation_not_tombstoned(transaction, client, uid, source.conversation_id)
         transaction.update(ref, results, option=firestore.LastUpdateOption(source_version))
 
     commit(client.transaction())
 
 
+def update_unchanged_conversation(
+    uid: str, conversation_id: str, version, patch: dict, *, firestore_client: Any = None
+):
+    """Update exactly the row that was read at ``version`` and return its new version. Reads nothing."""
+    from database.conversation_effect_fence import ConversationEffectSourceChanged
+
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
+    try:
+        return ref.update(patch, option=firestore.LastUpdateOption(version)).update_time
+    except (FailedPrecondition, NotFound) as error:
+        raise ConversationEffectSourceChanged('conversation changed since it was read') from error
+
+
 def record_demand_enrichment_checkpoint(
-    uid: str, conversation_id: str, digest: str, *, firestore_client: Any = None
+    uid: str, conversation_id: str, digest: str, *, firestore_client: Any = None, **marks: Any
 ) -> bool:
     """Blind metadata-only checkpoint. Never recreate a removed conversation."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
     try:
-        ref.update({'demand_enrichment_applied_hash': digest})
+        ref.update({'demand_enrichment_applied_hash': digest, **marks})
     except NotFound:
         return False
     return True

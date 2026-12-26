@@ -1,7 +1,10 @@
+import 'dart:ui';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart' show summaryRetrySlotApplies;
 import 'package:omi/providers/transcription_pending_conversations.dart';
 
@@ -50,6 +53,19 @@ void main() {
       expect(TranscriptionPendingConversations.shows(detail), isTrue);
       expect(summaryRetrySlotApplies(detail), isTrue);
       expect(TranscriptionPendingConversations.ids.value, isEmpty);
+    });
+
+    test('only a recording the server gave up on says so, and promises nothing', () {
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final failed = ServerConversation.fromJson({...heldDetailJson(), 'transcription_wait': 'failed'});
+      expect(TranscriptionPendingConversations.title(l10n, failed), "Couldn't transcribe");
+      expect(TranscriptionPendingConversations.body(l10n, failed), isNull);
+      // Late, or known only from a 409: today's words.
+      for (final late in [heldDetail(), heldDetailOlderServer()]) {
+        expect(TranscriptionPendingConversations.title(l10n, late), 'Not transcribed yet');
+        expect(TranscriptionPendingConversations.body(l10n, late),
+            'The summary will appear once the transcript is ready.');
+      }
     });
 
     test('a settled copy without the field no longer shows the status', () {

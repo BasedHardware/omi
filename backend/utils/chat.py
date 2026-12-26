@@ -33,6 +33,8 @@ from utils.stt.pre_recorded import (
     prerecorded_from_bytes,
     get_prerecorded_service,
 )
+from utils.stt.allowance_session import current as current_allowance_operation
+from utils.stt.credit_lines import is_credit_line
 from utils.stt.parakeet_request_metrics import parakeet_caller
 from utils.stt.outcomes import (
     TranscriptionFailure,
@@ -40,12 +42,22 @@ from utils.stt.outcomes import (
     empty_unexpected_failure,
     failure_from_exception,
 )
-from utils.stt.vad import VADAudioDecodeError, VADProcessingError, linear16_pcm_is_silent, vad_is_empty_strict
+from utils.stt.vad import (
+    VADAudioDecodeError,
+    VADProcessingError,
+    linear16_pcm_is_silent,
+    linear16_speech_seconds,
+    strict_speech_seconds,
+    vad_is_empty_strict,
+)
 from utils.voice_inbox import LeadAgent, hand_off_voice_prompt
 from utils.llm.usage_tracker import set_usage_context, reset_usage_context, Features
 import logging
 
 logger = logging.getLogger(__name__)
+
+# Three windows of the speech check. Nobody can say a subtitle credit or a video sign-off in this.
+CREDIT_LINE_MIN_SPEECH_SECONDS = 0.1
 
 
 def _log_skipped_memory(member, exc) -> None:
@@ -235,6 +247,27 @@ def _transcribe_voice_message_url(
     return text, detected_language
 
 
+def _allowance_open() -> bool:
+    """An earlier call of this request already holds allowance, so this clip must not settle it."""
+    allowance = current_allowance_operation.get()
+    return allowance is not None and allowance.reference is not None
+
+
+def _invented_credit(text: str, speech_seconds: Callable[[], float], *, allowance_was_open: bool) -> bool:
+    """A credit line heard in almost no speech is the recognizer's invention: answer as silence, charge nothing.
+
+    Only text that could not have been said is dropped. The speech check alone never decides this: a real "no"
+    in a loud room can be one window long, exactly like a clatter.
+    """
+    if not is_credit_line(text) or speech_seconds() >= CREDIT_LINE_MIN_SPEECH_SECONDS:
+        return False
+    logger.info('event=voice_message_invented_credit dropped=true')
+    allowance = current_allowance_operation.get()
+    if allowance is not None and not allowance_was_open:
+        allowance.billed(0, daily_ptt=True)
+    return True
+
+
 def transcribe_voice_message_segment(
     path: str,
     uid: str,
@@ -254,9 +287,13 @@ def transcribe_voice_message_segment(
                 return None, detected_language, provider, provider_model
             return None, detected_language
 
-        return _transcribe_voice_message_url(
+        allowance_was_open = _allowance_open()
+        result = _transcribe_voice_message_url(
             url, path, language, detect_language, **({"return_provider": True} if return_provider else {})
         )
+        if _invented_credit(result[0], lambda: strict_speech_seconds(path), allowance_was_open=allowance_was_open):
+            return (None, None, *result[2:])
+        return result
     finally:
         # This worker owns the actual VAD/download/provider lifecycle. If an
         # async caller is cancelled, its executor thread still runs to this
@@ -303,6 +340,7 @@ def transcribe_pcm_bytes(
 
     served_provider = provider
     served_model = stt_model
+    allowance_was_open = _allowance_open()
     try:
         with parakeet_caller('voice_message'):
             result = prerecorded_from_bytes(
@@ -345,6 +383,13 @@ def transcribe_pcm_bytes(
     transcript_segments.clear()
     if len(text) == 0:
         raise empty_unexpected_failure(provider)
+
+    if encoding == 'linear16' and _invented_credit(
+        text,
+        lambda: linear16_speech_seconds(audio_bytes, sample_rate=sample_rate, channels=channels),
+        allowance_was_open=allowance_was_open,
+    ):
+        text, detected_language = None, None
 
     if return_provider:
         return text, detected_language, served_provider, served_model

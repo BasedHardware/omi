@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -860,14 +861,16 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       padding: EdgeInsets.only(top: OmiSpacing.xs, bottom: MediaQuery.paddingOf(context).bottom + 24),
       children: [
         GridView.count(
-          crossAxisCount: 2,
+          // Half a small phone leaves large text one letter of the label.
+          crossAxisCount: isLargeText(context) ? 1 : 2,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           // Explicit, so the nested grid does not also add the bottom safe-area inset above Recent.
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
           mainAxisSpacing: OmiSpacing.xs,
           crossAxisSpacing: OmiSpacing.xs,
-          mainAxisExtent: 56 + MediaQuery.textScalerOf(context).scale(8),
+          // Two footnote lines and some air.
+          mainAxisExtent: math.max(64, 12 + MediaQuery.textScalerOf(context).scale(40)),
           children: tiles,
         ),
         if (_recent.isNotEmpty) ...[
@@ -1121,7 +1124,7 @@ class _Emoji extends StatelessWidget {
       height: 30,
       alignment: Alignment.center,
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.smAll),
-      child: Text(emoji.isEmpty ? '·' : emoji, style: OmiType.subhead),
+      child: Text(emoji.isEmpty ? '·' : emoji, style: OmiType.subhead, textScaler: TextScaler.noScaling),
     );
   }
 }

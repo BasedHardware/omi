@@ -5,6 +5,8 @@ developer ``realtime_transcript`` webhook and enabled realtime (``transcript_pro
 received nothing. Once projection commits a unit part, this module sends that part's newly
 committed segments (the assignment's survivors) to those sinks, at no extra STT cost.
 
+- Mac recordings transcribed on the device reach the server only as a finished upload
+  (``POST /v1/conversations/from-segments``); ``dispatch_uploaded_transcript`` sends those once, whole.
 - Users without a consumer pay two Redis reads (webhook toggle, enabled-app set) and nothing else.
 - Skips: kill switch (``BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED`` via ``config.policy.kill_switch``),
   locked rows or bindings, redrives, captures older than ``MAX_AGE_SECONDS`` (two hours), and
@@ -24,7 +26,8 @@ import atexit
 import logging
 import threading
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, cast
 
 from prometheus_client import Counter
 
@@ -44,6 +47,8 @@ from utils.webhooks import realtime_transcript_webhook
 logger = logging.getLogger(__name__)
 
 MAX_AGE_SECONDS = 7200.0
+# The Mac app names a session this way only when it never had an id for a live socket.
+ON_DEVICE_SESSION_PREFIX = 'macos-local-'
 MAX_IN_FLIGHT = 64
 # Cloud Run kills ten seconds after SIGTERM; earlier shutdown drains spend part of that.
 DRAIN_TIMEOUT_SECONDS = 3.0
@@ -239,6 +244,51 @@ async def drain_batch_realtime_webhooks(timeout: float = DRAIN_TIMEOUT_SECONDS) 
     return await _dispatcher.drain(timeout)
 
 
+def _queue(
+    *,
+    uid: str,
+    conversation_id: str | None,
+    segments: Sequence[Any],
+    segment_id: str,
+    part_index: int,
+    source: str | None,
+    client_kind: ClientKind,
+    submit_fn: Callable[[Callable[[], Awaitable[Any]]], bool] | None,
+) -> str:
+    """Submit one delivery when the owner has a consumer."""
+    has_dev_webhook = bool(user_webhook_status_db(uid, WebhookType.realtime_transcript)) and bool(
+        webhook_url_from_setting(
+            WebhookType.realtime_transcript, get_user_webhook_db(uid, WebhookType.realtime_transcript)
+        )
+    )
+    has_enabled_apps = bool(get_enabled_apps(uid))
+    if not has_dev_webhook and not has_enabled_apps:
+        return _record(BatchRealtimeWebhookOutcome.SKIPPED_NO_CONSUMER)
+
+    client_segments = [transcript_segment_for_client(seg) for seg in segments if isinstance(seg, Mapping)]
+    if not client_segments:
+        return _record(BatchRealtimeWebhookOutcome.SKIPPED_EMPTY)
+
+    def make() -> Awaitable[str]:
+        return _deliver(
+            uid=uid,
+            conversation_id=conversation_id,
+            segments=client_segments,
+            segment_id=segment_id,
+            part_index=part_index,
+            source=source,
+            client_kind=client_kind,
+            has_dev_webhook=has_dev_webhook,
+            has_enabled_apps=has_enabled_apps,
+        )
+
+    if not (submit_fn or _dispatcher.submit)(make):
+        if _dispatcher.closed:
+            return _record(BatchRealtimeWebhookOutcome.DROPPED_SHUTDOWN)
+        return _record(BatchRealtimeWebhookOutcome.DROPPED_FULL)
+    return 'queued'
+
+
 def dispatch_batch_realtime_webhooks(
     binding: Any,
     segment_id: str,
@@ -274,39 +324,55 @@ def dispatch_batch_realtime_webhooks(
         if float(now) - capture_end > MAX_AGE_SECONDS:
             return _record(BatchRealtimeWebhookOutcome.SKIPPED_STALE)
 
-        has_dev_webhook = bool(user_webhook_status_db(uid, WebhookType.realtime_transcript)) and bool(
-            webhook_url_from_setting(
-                WebhookType.realtime_transcript, get_user_webhook_db(uid, WebhookType.realtime_transcript)
-            )
+        return _queue(
+            uid=uid,
+            conversation_id=(receipt or {}).get('conversation_id') or (conversation or {}).get('id'),
+            segments=segments,
+            segment_id=segment_id,
+            part_index=part_index,
+            source=binding.source,
+            client_kind=resolve_client_kind(x_app_platform=binding.client_platform, user_agent=None),
+            submit_fn=submit_fn,
         )
-        has_enabled_apps = bool(get_enabled_apps(uid))
-        if not has_dev_webhook and not has_enabled_apps:
-            return _record(BatchRealtimeWebhookOutcome.SKIPPED_NO_CONSUMER)
-
-        client_segments = [transcript_segment_for_client(seg) for seg in segments if isinstance(seg, Mapping)]
-        if not client_segments:
-            return _record(BatchRealtimeWebhookOutcome.SKIPPED_EMPTY)
-        conversation_id = (receipt or {}).get('conversation_id') or (conversation or {}).get('id')
-        client_kind = resolve_client_kind(x_app_platform=binding.client_platform, user_agent=None)
-
-        def make() -> Awaitable[str]:
-            return _deliver(
-                uid=uid,
-                conversation_id=conversation_id,
-                segments=client_segments,
-                segment_id=segment_id,
-                part_index=part_index,
-                source=binding.source,
-                client_kind=client_kind,
-                has_dev_webhook=has_dev_webhook,
-                has_enabled_apps=has_enabled_apps,
-            )
-
-        if not (submit_fn or _dispatcher.submit)(make):
-            if _dispatcher.closed:
-                return _record(BatchRealtimeWebhookOutcome.DROPPED_SHUTDOWN)
-            return _record(BatchRealtimeWebhookOutcome.DROPPED_FULL)
-        return 'queued'
     except Exception as exc:  # noqa: BLE001 - projection correctness and progress always win
         logger.warning('batch realtime webhook dispatch skipped on error type=%s', type(exc).__name__)
+        return _record(BatchRealtimeWebhookOutcome.ERROR)
+
+
+def dispatch_uploaded_transcript(
+    uid: str,
+    conversation: Any,
+    session_id: str,
+    client_kind: str,
+    *,
+    now: datetime | None = None,
+    submit_fn: Callable[[Callable[[], Awaitable[Any]]], bool] | None = None,
+) -> str:
+    """Queue one delivery of a stored on-device Mac upload's segments; never raises into the upload.
+
+    Only ``ON_DEVICE_SESSION_PREFIX`` proves the words are new. Any other upload can hold words a live socket already
+    delivered: a Mac cloud session keeps its live id, and Windows gives a rescued live session a new one.
+    """
+    try:
+        if not session_id.startswith(ON_DEVICE_SESSION_PREFIX):
+            return 'not_on_device'
+        if not batch_realtime_webhook_dispatch_enabled():
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_DISABLED)
+        if getattr(conversation, 'is_locked', False):
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_LOCKED)
+        ended = conversation.finished_at or conversation.started_at
+        if ((now or datetime.now(timezone.utc)) - ended).total_seconds() > MAX_AGE_SECONDS:
+            return _record(BatchRealtimeWebhookOutcome.SKIPPED_STALE)
+        return _queue(
+            uid=uid,
+            conversation_id=conversation.id,
+            segments=[segment.model_dump() for segment in conversation.transcript_segments],
+            segment_id=f'upload:{conversation.id}',
+            part_index=0,
+            source=conversation.source.value if conversation.source else None,
+            client_kind=cast(ClientKind, client_kind),
+            submit_fn=submit_fn,
+        )
+    except Exception as exc:  # noqa: BLE001 - the stored transcript always wins
+        logger.warning('uploaded transcript webhook dispatch skipped on error type=%s', type(exc).__name__)
         return _record(BatchRealtimeWebhookOutcome.ERROR)
