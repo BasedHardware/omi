@@ -11166,6 +11166,12 @@ class AppLocalizationsLt extends AppLocalizations {
   String get captureStarting => 'Paleidžiama…';
 
   @override
+  String get phoneStorageAlmostFull => 'Telefono atmintis beveik pilna';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Laisva apie 1 GB arba mažiau.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefono atmintis pilna';
 
   @override

@@ -11179,6 +11179,12 @@ class AppLocalizationsKn extends AppLocalizations {
   String get captureStarting => 'ಪ್ರಾರಂಭವಾಗುತ್ತಿದೆ…';
 
   @override
+  String get phoneStorageAlmostFull => 'ಫೋನ್ ಸಂಗ್ರಹಣೆ ಬಹುತೇಕ ತುಂಬಿದೆ';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'ಸುಮಾರು 1 GB ಅಥವಾ ಅದಕ್ಕಿಂತ ಕಡಿಮೆ ಜಾಗ ಖಾಲಿ ಇದೆ.';
+
+  @override
   String get capturePhoneStorageFull => 'ಫೋನ್ ಸಂಗ್ರಹಣೆ ತುಂಬಿದೆ';
 
   @override

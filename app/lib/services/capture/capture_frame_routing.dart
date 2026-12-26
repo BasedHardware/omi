@@ -3,6 +3,11 @@
 part of 'capture_controller.dart';
 
 extension _CaptureFrameRouting on CaptureController {
+  bool get _sendsLive =>
+      _socketRouteCurrent &&
+      _socket?.state == SocketServiceState.connected &&
+      !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal;
+
   @hotPath
   void _consumeCaptureFrames({
     required String deviceId,
@@ -88,6 +93,9 @@ extension _CaptureFrameRouting on CaptureController {
         if (frames.length == 1) positionedFrame = positioned;
         if (phone is LocalWalSyncImpl && !phone.lastFrameAccepted) walAccepted = false;
       }
+      if (!walAccepted && phone is LocalWalSyncImpl && phone.retentionRisk?.reason == 'disk_reserve') {
+        FullPhoneNotice.instance.onSoundRefused(reachesServer: !microphone && _sendsLive, microphone: microphone);
+      }
     }
 
     if (_lockedPark.parked && frames.isNotEmpty) {
@@ -101,9 +109,7 @@ extension _CaptureFrameRouting on CaptureController {
     if (microphone && !walAccepted) throw StateError('Microphone audio could not be journaled');
 
     // Send WS. A local-preview socket may hold the frame until its verdict.
-    if (_socketRouteCurrent &&
-        _socket?.state == SocketServiceState.connected &&
-        !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
+    if (_sendsLive) {
       _localPreview.routePendant(
         HeldPendantFrame(payload, positionedFrame, walAccepted, _now(), packetIndex),
         socketDeclared: _socket?.localPreview == true,

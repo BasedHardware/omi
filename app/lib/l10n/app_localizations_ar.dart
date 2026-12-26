@@ -11077,6 +11077,12 @@ class AppLocalizationsAr extends AppLocalizations {
   String get captureStarting => 'جارٍ البدء…';
 
   @override
+  String get phoneStorageAlmostFull => 'مساحة الهاتف ممتلئة تقريبًا';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'المساحة المتبقية حوالي 1 غيغابايت أو أقل.';
+
+  @override
   String get capturePhoneStorageFull => 'مساحة الهاتف ممتلئة';
 
   @override

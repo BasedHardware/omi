@@ -111,6 +111,7 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
         _lowPhoneStorageSince = low ? _lowPhoneStorageSince ?? _now() : null;
         if (_retentionRisk?.refusesAudio == true) _retentionRisk = null;
         if (changed) _notifyUpdated(admittedGeneration);
+        FullPhoneNotice.instance.onRecordingAccepted(low: low);
       }
     }
     if (blockReason == null) {

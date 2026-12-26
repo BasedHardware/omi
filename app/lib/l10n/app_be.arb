@@ -10852,6 +10852,8 @@
     "captureMicInterruptedDetail": "Званок або іншая праграма заняла мікрафон, таму Omi зараз не чуе. Omi адновіць запіс сам, калі мікрафон вызваліцца. Усё, што запісана да гэтага, захавана.",
     "captureCustomSttUnreachableDetail": "Ваш уласны сэрвіс распазнавання маўлення недаступны. Omi захоўвае аўдыя на гэтым тэлефоне і адправіць яго, калі сэрвіс вернецца. Нічога не страціцца.",
     "captureStarting": "Запуск…",
+    "phoneStorageAlmostFull": "Памяць тэлефона амаль запоўнена",
+    "phoneStorageAlmostFullBody": "Вольна каля 1 ГБ або менш.",
     "capturePhoneStorageFull": "Памяць тэлефона запоўнена",
     "captureStorageAlmostFull": "Памяць амаль запоўнена",
     "participantsSummaryUncounted": "{name} і іншыя",

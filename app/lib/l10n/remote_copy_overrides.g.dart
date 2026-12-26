@@ -3138,6 +3138,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneSetupStep3Title',
     'phoneSpeaker',
     'phoneStorage',
+    'phoneStorageAlmostFull',
+    'phoneStorageAlmostFullBody',
     'phoneStorageDesc',
     'phoneTryAgain',
     'phoneUnmute',
@@ -18386,6 +18388,14 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get phoneStorage => RemoteCopy.active?.text('phoneStorage', localeName) ?? super.phoneStorage;
+
+  @override
+  String get phoneStorageAlmostFull =>
+      RemoteCopy.active?.text('phoneStorageAlmostFull', localeName) ?? super.phoneStorageAlmostFull;
+
+  @override
+  String get phoneStorageAlmostFullBody =>
+      RemoteCopy.active?.text('phoneStorageAlmostFullBody', localeName) ?? super.phoneStorageAlmostFullBody;
 
   @override
   String get phoneStorageDesc => RemoteCopy.active?.text('phoneStorageDesc', localeName) ?? super.phoneStorageDesc;

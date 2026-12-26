@@ -11201,6 +11201,12 @@ class AppLocalizationsRo extends AppLocalizations {
   String get captureStarting => 'Se pornește…';
 
   @override
+  String get phoneStorageAlmostFull => 'Spațiul telefonului e aproape plin';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Este liber aproximativ 1 GB sau mai puțin.';
+
+  @override
   String get capturePhoneStorageFull => 'Spațiul telefonului e plin';
 
   @override

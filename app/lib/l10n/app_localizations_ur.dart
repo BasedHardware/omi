@@ -11160,6 +11160,12 @@ class AppLocalizationsUr extends AppLocalizations {
   String get captureStarting => 'شروع ہو رہا ہے…';
 
   @override
+  String get phoneStorageAlmostFull => 'فون اسٹوریج تقریباً بھر گئی';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'تقریباً 1 GB یا اس سے کم جگہ خالی ہے۔';
+
+  @override
   String get capturePhoneStorageFull => 'فون اسٹوریج بھر گئی';
 
   @override

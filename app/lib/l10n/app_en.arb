@@ -13328,6 +13328,14 @@
     "@captureStarting": {
         "description": "Home live capture card, line 1: the phone microphone recording is starting and audio is not flowing yet."
     },
+    "phoneStorageAlmostFull": "Phone storage almost full",
+    "@phoneStorageAlmostFull": {
+        "description": "Notification title while the app is closed: the phone has little free space left, recordings are still saved."
+    },
+    "phoneStorageAlmostFullBody": "About 1 GB or less is free.",
+    "@phoneStorageAlmostFullBody": {
+        "description": "Notification text under 'Phone storage almost full'."
+    },
     "capturePhoneStorageFull": "Phone storage full",
     "@capturePhoneStorageFull": {
         "description": "Transcribe Later card, line 2 after the timer: recording paused because the phone is out of storage."

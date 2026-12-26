@@ -3515,6 +3515,8 @@
     "captureMicInterruptedDetail": "Обаждане или друго приложение зае микрофона, затова Omi не може да чува в момента. Omi ще продължи сам, когато микрофонът се освободи. Всичко записано дотук е запазено.",
     "captureCustomSttUnreachableDetail": "Вашата собствена услуга за преобразуване на реч в текст е недостъпна. Omi пази аудиото на този телефон и ще го изпрати, когато услугата се върне. Нищо не се губи.",
     "captureStarting": "Стартиране…",
+    "phoneStorageAlmostFull": "Паметта на телефона е почти пълна",
+    "phoneStorageAlmostFullBody": "Свободни са около 1 GB или по-малко.",
     "capturePhoneStorageFull": "Паметта на телефона е пълна",
     "captureStorageAlmostFull": "Паметта е почти пълна",
     "participantsSummaryUncounted": "{name} и други",

@@ -11146,6 +11146,12 @@ class AppLocalizationsNo extends AppLocalizations {
   String get captureStarting => 'Starter…';
 
   @override
+  String get phoneStorageAlmostFull => 'Telefonlagringen er nesten full';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Omtrent 1 GB eller mindre er ledig.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefonlagringen er full';
 
   @override

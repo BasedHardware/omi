@@ -10852,6 +10852,8 @@
     "captureMicInterruptedDetail": "یک تماس یا برنامه دیگر میکروفون را گرفته است، بنابراین Omi اکنون نمی‌شنود. وقتی میکروفون آزاد شود، Omi خودش ادامه می‌دهد. هر آنچه پیش از این ضبط شده محفوظ است.",
     "captureCustomSttUnreachableDetail": "به سرویس سفارشی تبدیل گفتار به متن شما دسترسی نیست. Omi صدا را روی همین تلفن نگه می‌دارد و وقتی سرویس برگشت آن را ارسال می‌کند. چیزی از دست نمی‌رود.",
     "captureStarting": "در حال شروع…",
+    "phoneStorageAlmostFull": "حافظه تلفن تقریباً پر است",
+    "phoneStorageAlmostFullBody": "حدود ۱ گیگابایت یا کمتر فضای خالی باقی مانده است.",
     "capturePhoneStorageFull": "حافظه تلفن پر است",
     "captureStorageAlmostFull": "حافظه تقریباً پر است",
     "participantsSummaryUncounted": "{name} و دیگران",

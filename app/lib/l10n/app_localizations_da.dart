@@ -11133,6 +11133,12 @@ class AppLocalizationsDa extends AppLocalizations {
   String get captureStarting => 'Starter…';
 
   @override
+  String get phoneStorageAlmostFull => 'Telefonens lager er næsten fuldt';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Der er cirka 1 GB eller mindre ledigt.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefonens lager er fuldt';
 
   @override

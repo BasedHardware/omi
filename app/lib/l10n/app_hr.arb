@@ -10852,6 +10852,8 @@
     "captureMicInterruptedDetail": "Poziv ili druga aplikacija preuzela je mikrofon, pa Omi trenutačno ne čuje. Omi će sam nastaviti kad mikrofon bude slobodan. Sve dosad snimljeno je sigurno.",
     "captureCustomSttUnreachableDetail": "Vaša prilagođena usluga pretvorbe govora u tekst nije dostupna. Omi čuva zvuk na ovom telefonu i poslat će ga kad se usluga vrati. Ništa se ne gubi.",
     "captureStarting": "Pokretanje…",
+    "phoneStorageAlmostFull": "Pohrana telefona je gotovo puna",
+    "phoneStorageAlmostFullBody": "Slobodno je oko 1 GB ili manje.",
     "capturePhoneStorageFull": "Pohrana telefona je puna",
     "captureStorageAlmostFull": "Pohrana je gotovo puna",
     "participantsSummaryUncounted": "{name} i drugi",

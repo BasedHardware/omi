@@ -3515,6 +3515,8 @@
     "captureMicInterruptedDetail": "أخذت مكالمة أو تطبيق آخر الميكروفون، لذلك لا يستطيع Omi السماع الآن. سيستأنف Omi تلقائيًا عندما يصبح الميكروفون متاحًا. كل ما سُجّل قبل ذلك محفوظ.",
     "captureCustomSttUnreachableDetail": "تعذّر الوصول إلى خدمة تحويل الكلام إلى نص المخصصة. يحتفظ Omi بالصوت على هذا الهاتف ويرسله عند عودة الخدمة. لن يضيع شيء.",
     "captureStarting": "جارٍ البدء…",
+    "phoneStorageAlmostFull": "مساحة الهاتف ممتلئة تقريبًا",
+    "phoneStorageAlmostFullBody": "المساحة المتبقية حوالي 1 غيغابايت أو أقل.",
     "capturePhoneStorageFull": "مساحة الهاتف ممتلئة",
     "captureStorageAlmostFull": "المساحة ممتلئة تقريبًا",
     "participantsSummaryUncounted": "{name} وآخرون",

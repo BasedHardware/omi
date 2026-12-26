@@ -11157,6 +11157,12 @@ class AppLocalizationsTr extends AppLocalizations {
   String get captureStarting => 'Başlatılıyor…';
 
   @override
+  String get phoneStorageAlmostFull => 'Telefon depolama alanı neredeyse dolu';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Yaklaşık 1 GB veya daha az boş alan var.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefon depolama alanı dolu';
 
   @override

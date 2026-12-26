@@ -11195,6 +11195,12 @@ class AppLocalizationsTe extends AppLocalizations {
   String get captureStarting => 'ప్రారంభమవుతోంది…';
 
   @override
+  String get phoneStorageAlmostFull => 'ఫోన్ స్టోరేజ్ దాదాపు నిండింది';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'సుమారు 1 GB లేదా అంతకంటే తక్కువ స్థలం ఖాళీగా ఉంది.';
+
+  @override
   String get capturePhoneStorageFull => 'ఫోన్ స్టోరేజ్ నిండింది';
 
   @override

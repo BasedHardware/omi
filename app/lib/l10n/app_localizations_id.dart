@@ -11150,6 +11150,12 @@ class AppLocalizationsId extends AppLocalizations {
   String get captureStarting => 'Memulai…';
 
   @override
+  String get phoneStorageAlmostFull => 'Penyimpanan ponsel hampir penuh';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Ruang kosong sekitar 1 GB atau kurang.';
+
+  @override
   String get capturePhoneStorageFull => 'Penyimpanan ponsel penuh';
 
   @override

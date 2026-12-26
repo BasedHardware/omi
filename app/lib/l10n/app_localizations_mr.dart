@@ -11155,6 +11155,12 @@ class AppLocalizationsMr extends AppLocalizations {
   String get captureStarting => 'सुरू होत आहे…';
 
   @override
+  String get phoneStorageAlmostFull => 'फोन स्टोरेज जवळजवळ भरले';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'सुमारे 1 GB किंवा त्यापेक्षा कमी जागा रिकामी आहे.';
+
+  @override
   String get capturePhoneStorageFull => 'फोन स्टोरेज भरले';
 
   @override

@@ -11192,6 +11192,12 @@ class AppLocalizationsHu extends AppLocalizations {
   String get captureStarting => 'Indítás…';
 
   @override
+  String get phoneStorageAlmostFull => 'A telefon tárhelye majdnem megtelt';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Körülbelül 1 GB vagy kevesebb szabad.';
+
+  @override
   String get capturePhoneStorageFull => 'A telefon tárhelye megtelt';
 
   @override

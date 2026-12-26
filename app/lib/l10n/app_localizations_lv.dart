@@ -11175,6 +11175,12 @@ class AppLocalizationsLv extends AppLocalizations {
   String get captureStarting => 'Sāk…';
 
   @override
+  String get phoneStorageAlmostFull => 'Tālruņa krātuve ir gandrīz pilna';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Brīvs ir aptuveni 1 GB vai mazāk.';
+
+  @override
   String get capturePhoneStorageFull => 'Tālruņa krātuve ir pilna';
 
   @override

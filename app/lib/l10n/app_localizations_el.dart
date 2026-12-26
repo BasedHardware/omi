@@ -11222,6 +11222,12 @@ class AppLocalizationsEl extends AppLocalizations {
   String get captureStarting => 'Έναρξη…';
 
   @override
+  String get phoneStorageAlmostFull => 'Ο χώρος του τηλεφώνου σχεδόν γέμισε';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Απομένει περίπου 1 GB ή λιγότερο.';
+
+  @override
   String get capturePhoneStorageFull => 'Ο χώρος του τηλεφώνου γέμισε';
 
   @override

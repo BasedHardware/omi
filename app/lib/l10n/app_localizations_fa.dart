@@ -11141,6 +11141,12 @@ class AppLocalizationsFa extends AppLocalizations {
   String get captureStarting => 'در حال شروع…';
 
   @override
+  String get phoneStorageAlmostFull => 'حافظه تلفن تقریباً پر است';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'حدود ۱ گیگابایت یا کمتر فضای خالی باقی مانده است.';
+
+  @override
   String get capturePhoneStorageFull => 'حافظه تلفن پر است';
 
   @override

@@ -3515,6 +3515,8 @@
     "captureMicInterruptedDetail": "Μια κλήση ή άλλη εφαρμογή πήρε το μικρόφωνο, οπότε το Omi δεν ακούει αυτή τη στιγμή. Το Omi θα συνεχίσει μόνο του όταν ελευθερωθεί το μικρόφωνο. Ό,τι ηχογραφήθηκε πριν είναι ασφαλές.",
     "captureCustomSttUnreachableDetail": "Η προσαρμοσμένη υπηρεσία μετατροπής ομιλίας σε κείμενο δεν είναι προσβάσιμη. Το Omi κρατά τον ήχο σε αυτό το τηλέφωνο και θα τον στείλει όταν επανέλθει η υπηρεσία. Δεν χάνεται τίποτα.",
     "captureStarting": "Έναρξη…",
+    "phoneStorageAlmostFull": "Ο χώρος του τηλεφώνου σχεδόν γέμισε",
+    "phoneStorageAlmostFullBody": "Απομένει περίπου 1 GB ή λιγότερο.",
     "capturePhoneStorageFull": "Ο χώρος του τηλεφώνου γέμισε",
     "captureStorageAlmostFull": "Ο χώρος σχεδόν γέμισε",
     "participantsSummaryUncounted": "{name} και άλλοι",

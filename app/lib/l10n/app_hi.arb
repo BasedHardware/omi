@@ -3515,6 +3515,8 @@
     "captureMicInterruptedDetail": "किसी कॉल या दूसरे ऐप ने माइक्रोफ़ोन ले लिया है, इसलिए Omi अभी सुन नहीं पा रहा। माइक्रोफ़ोन खाली होते ही Omi अपने आप फिर शुरू हो जाएगा। इससे पहले रिकॉर्ड की गई हर चीज़ सुरक्षित है।",
     "captureCustomSttUnreachableDetail": "आपकी कस्टम स्पीच-टू-टेक्स्ट सेवा तक नहीं पहुँचा जा सकता। Omi ऑडियो को इसी फ़ोन पर रखता है और सेवा वापस आने पर भेज देगा। कुछ भी नहीं खोएगा।",
     "captureStarting": "शुरू हो रहा है…",
+    "phoneStorageAlmostFull": "फ़ोन स्टोरेज लगभग भर गया",
+    "phoneStorageAlmostFullBody": "करीब 1 GB या उससे कम जगह खाली है।",
     "capturePhoneStorageFull": "फ़ोन स्टोरेज भर गया",
     "captureStorageAlmostFull": "स्टोरेज लगभग भर गया",
     "participantsSummaryUncounted": "{name} और अन्य",

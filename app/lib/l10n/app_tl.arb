@@ -10852,6 +10852,8 @@
     "captureMicInterruptedDetail": "Kinuha ng isang tawag o ibang app ang mikropono, kaya hindi nakakarinig ang Omi ngayon. Kusang magpapatuloy ang Omi kapag malaya na ang mikropono. Ligtas ang lahat ng na-record bago nito.",
     "captureCustomSttUnreachableDetail": "Hindi maabot ang iyong custom na speech-to-text na serbisyo. Itinatabi ng Omi ang audio sa teleponong ito at ipapadala kapag bumalik ang serbisyo. Walang mawawala.",
     "captureStarting": "Nagsisimula…",
+    "phoneStorageAlmostFull": "Halos puno na ang storage ng telepono",
+    "phoneStorageAlmostFullBody": "Humigit-kumulang 1 GB o mas kaunti ang libre.",
     "capturePhoneStorageFull": "Puno na ang storage ng telepono",
     "captureStorageAlmostFull": "Halos puno na ang storage",
     "participantsSummaryUncounted": "{name} at iba pa",

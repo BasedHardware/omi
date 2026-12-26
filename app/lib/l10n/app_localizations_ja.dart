@@ -10975,6 +10975,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get captureStarting => '開始中…';
 
   @override
+  String get phoneStorageAlmostFull => '端末の空き容量わずか';
+
+  @override
+  String get phoneStorageAlmostFullBody => '空き容量は約1GB以下です。';
+
+  @override
   String get capturePhoneStorageFull => '端末の空き容量なし';
 
   @override

@@ -3515,6 +3515,8 @@
     "captureMicInterruptedDetail": "มีสายโทรเข้าหรือแอปอื่นใช้ไมโครโฟนอยู่ Omi จึงยังไม่ได้ยินในตอนนี้ Omi จะกลับมาทำงานเองเมื่อไมโครโฟนว่าง ทุกอย่างที่บันทึกไว้ก่อนหน้านี้ปลอดภัย",
     "captureCustomSttUnreachableDetail": "ไม่สามารถเชื่อมต่อบริการแปลงเสียงเป็นข้อความที่คุณกำหนดเองได้ Omi จะเก็บเสียงไว้ในโทรศัพท์เครื่องนี้และส่งเมื่อบริการกลับมา ไม่มีอะไรสูญหาย",
     "captureStarting": "กำลังเริ่ม…",
+    "phoneStorageAlmostFull": "พื้นที่โทรศัพท์ใกล้เต็ม",
+    "phoneStorageAlmostFullBody": "เหลือพื้นที่ว่างประมาณ 1 GB หรือน้อยกว่า",
     "capturePhoneStorageFull": "พื้นที่โทรศัพท์เต็ม",
     "captureStorageAlmostFull": "พื้นที่ใกล้เต็ม",
     "participantsSummaryUncounted": "{name} และคนอื่นๆ",

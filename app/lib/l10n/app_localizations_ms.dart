@@ -11168,6 +11168,12 @@ class AppLocalizationsMs extends AppLocalizations {
   String get captureStarting => 'Memulakan…';
 
   @override
+  String get phoneStorageAlmostFull => 'Storan telefon hampir penuh';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Ruang kosong kira-kira 1 GB atau kurang.';
+
+  @override
   String get capturePhoneStorageFull => 'Storan telefon penuh';
 
   @override

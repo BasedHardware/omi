@@ -3550,6 +3550,8 @@
     "captureMicInterruptedDetail": "Un appel ou une autre app utilise le micro, Omi ne peut donc pas écouter pour le moment. Omi reprendra tout seul dès que le micro sera libre. Tout ce qui a été enregistré avant est en sécurité.",
     "captureCustomSttUnreachableDetail": "Votre service de reconnaissance vocale personnalisé est injoignable. Omi garde l'audio sur ce téléphone et l'enverra quand le service sera de retour. Rien n'est perdu.",
     "captureStarting": "Démarrage…",
+    "phoneStorageAlmostFull": "Stockage du téléphone presque plein",
+    "phoneStorageAlmostFullBody": "Il reste environ 1 Go libre ou moins.",
     "capturePhoneStorageFull": "Stockage du téléphone plein",
     "captureStorageAlmostFull": "Stockage presque plein",
     "participantsSummaryUncounted": "{name} et d'autres",

@@ -10852,6 +10852,8 @@
     "captureMicInterruptedDetail": "کسی کال یا دوسری ایپ نے مائیکروفون لے لیا ہے، اس لیے Omi ابھی سن نہیں سکتا۔ مائیکروفون خالی ہوتے ہی Omi خود دوبارہ شروع ہو جائے گا۔ اس سے پہلے ریکارڈ ہونے والی ہر چیز محفوظ ہے۔",
     "captureCustomSttUnreachableDetail": "آپ کی کسٹم اسپیچ ٹو ٹیکسٹ سروس تک رسائی نہیں ہو رہی۔ Omi آڈیو اسی فون پر رکھتا ہے اور سروس واپس آنے پر بھیج دے گا۔ کچھ ضائع نہیں ہوگا۔",
     "captureStarting": "شروع ہو رہا ہے…",
+    "phoneStorageAlmostFull": "فون اسٹوریج تقریباً بھر گئی",
+    "phoneStorageAlmostFullBody": "تقریباً 1 GB یا اس سے کم جگہ خالی ہے۔",
     "capturePhoneStorageFull": "فون اسٹوریج بھر گئی",
     "captureStorageAlmostFull": "اسٹوریج تقریباً بھر گئی",
     "participantsSummaryUncounted": "{name} اور دیگر",

@@ -11243,6 +11243,12 @@ class AppLocalizationsTl extends AppLocalizations {
   String get captureStarting => 'Nagsisimula…';
 
   @override
+  String get phoneStorageAlmostFull => 'Halos puno na ang storage ng telepono';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Humigit-kumulang 1 GB o mas kaunti ang libre.';
+
+  @override
   String get capturePhoneStorageFull => 'Puno na ang storage ng telepono';
 
   @override

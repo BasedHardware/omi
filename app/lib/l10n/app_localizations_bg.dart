@@ -11187,6 +11187,12 @@ class AppLocalizationsBg extends AppLocalizations {
   String get captureStarting => 'Стартиране…';
 
   @override
+  String get phoneStorageAlmostFull => 'Паметта на телефона е почти пълна';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Свободни са около 1 GB или по-малко.';
+
+  @override
   String get capturePhoneStorageFull => 'Паметта на телефона е пълна';
 
   @override

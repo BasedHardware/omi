@@ -3515,6 +3515,8 @@
     "captureMicInterruptedDetail": "Een gesprek of andere app gebruikt de microfoon, dus Omi kan nu niet luisteren. Omi gaat vanzelf verder zodra de microfoon vrij is. Alles wat eerder is opgenomen, is veilig.",
     "captureCustomSttUnreachableDetail": "Je eigen spraak-naar-tekstdienst is niet bereikbaar. Omi bewaart de audio op deze telefoon en verstuurt die zodra de dienst terug is. Er gaat niets verloren.",
     "captureStarting": "Starten…",
+    "phoneStorageAlmostFull": "Telefoonopslag bijna vol",
+    "phoneStorageAlmostFullBody": "Er is ongeveer 1 GB of minder vrij.",
     "capturePhoneStorageFull": "Telefoonopslag vol",
     "captureStorageAlmostFull": "Opslag bijna vol",
     "participantsSummaryUncounted": "{name} en anderen",

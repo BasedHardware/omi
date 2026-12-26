@@ -23,6 +23,7 @@ import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
+import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/pages/home/item_list_sheet.dart';
 import 'package:omi/pages/memories/page.dart';
 import 'package:omi/pages/memories/widgets/memory_edit_sheet.dart';
@@ -36,6 +37,7 @@ import 'package:omi/services/siri_integration.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/ui/feedback/omi_feedback.dart';
 import 'package:omi/ui/feedback/omi_missing_target.dart';
@@ -217,6 +219,8 @@ Future<bool> openHomeDeepLink(
         return false;
       }
       unawaited(routeToPage(context, const LiveEpisodePage(initialTab: LiveEpisodeTab.transcript)));
+    case 'offline-sync':
+      openOfflineSyncDetails(context, context.read<SyncProvider>(), phoneLocal: true);
     case 'conversations':
       context.read<HomeProvider>().setIndex(HomeProvider.homeTab);
     case 'action-items':

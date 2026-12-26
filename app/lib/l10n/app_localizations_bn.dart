@@ -11147,6 +11147,12 @@ class AppLocalizationsBn extends AppLocalizations {
   String get captureStarting => 'শুরু হচ্ছে…';
 
   @override
+  String get phoneStorageAlmostFull => 'ফোনের স্টোরেজ প্রায় পূর্ণ';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'প্রায় 1 GB বা তার কম জায়গা খালি আছে।';
+
+  @override
   String get capturePhoneStorageFull => 'ফোনের স্টোরেজ পূর্ণ';
 
   @override

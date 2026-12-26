@@ -2,6 +2,7 @@
 // Producers hand finished files to addExternalWal and never upload, poll or
 // delete audio on their own (CUSTODY.md). Server-held replay stages transcripts
 // separately. Accepted account deletion must purge both stores.
+import 'package:omi/services/notifications/full_phone_notice.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';

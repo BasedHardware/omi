@@ -11141,6 +11141,12 @@ class AppLocalizationsEt extends AppLocalizations {
   String get captureStarting => 'Käivitamine…';
 
   @override
+  String get phoneStorageAlmostFull => 'Telefoni mälu on peaaegu täis';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Vaba on umbes 1 GB või vähem.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefoni mälu on täis';
 
   @override

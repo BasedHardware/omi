@@ -11089,6 +11089,12 @@ class AppLocalizationsTh extends AppLocalizations {
   String get captureStarting => 'กำลังเริ่ม…';
 
   @override
+  String get phoneStorageAlmostFull => 'พื้นที่โทรศัพท์ใกล้เต็ม';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'เหลือพื้นที่ว่างประมาณ 1 GB หรือน้อยกว่า';
+
+  @override
   String get capturePhoneStorageFull => 'พื้นที่โทรศัพท์เต็ม';
 
   @override

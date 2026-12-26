@@ -10852,6 +10852,8 @@
     "captureMicInterruptedDetail": "একটি কল বা অন্য অ্যাপ মাইক্রোফোন নিয়েছে, তাই Omi এখন শুনতে পাচ্ছে না। মাইক্রোফোন খালি হলে Omi নিজে থেকেই আবার শুরু করবে। এর আগে যা রেকর্ড হয়েছে তা নিরাপদ।",
     "captureCustomSttUnreachableDetail": "আপনার কাস্টম স্পিচ-টু-টেক্সট পরিষেবায় পৌঁছানো যাচ্ছে না। Omi অডিও এই ফোনে রাখছে এবং পরিষেবা ফিরে এলে পাঠাবে। কিছুই হারাবে না।",
     "captureStarting": "শুরু হচ্ছে…",
+    "phoneStorageAlmostFull": "ফোনের স্টোরেজ প্রায় পূর্ণ",
+    "phoneStorageAlmostFullBody": "প্রায় 1 GB বা তার কম জায়গা খালি আছে।",
     "capturePhoneStorageFull": "ফোনের স্টোরেজ পূর্ণ",
     "captureStorageAlmostFull": "স্টোরেজ প্রায় পূর্ণ",
     "participantsSummaryUncounted": "{name} ও অন্যরা",

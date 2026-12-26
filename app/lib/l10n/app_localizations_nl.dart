@@ -11177,6 +11177,12 @@ class AppLocalizationsNl extends AppLocalizations {
   String get captureStarting => 'Starten…';
 
   @override
+  String get phoneStorageAlmostFull => 'Telefoonopslag bijna vol';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Er is ongeveer 1 GB of minder vrij.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefoonopslag vol';
 
   @override

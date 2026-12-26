@@ -11145,6 +11145,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get captureStarting => 'Đang bắt đầu…';
 
   @override
+  String get phoneStorageAlmostFull => 'Bộ nhớ điện thoại gần đầy';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Còn trống khoảng 1 GB hoặc ít hơn.';
+
+  @override
   String get capturePhoneStorageFull => 'Bộ nhớ điện thoại đầy';
 
   @override

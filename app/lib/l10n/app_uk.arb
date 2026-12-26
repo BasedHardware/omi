@@ -3515,6 +3515,8 @@
     "captureMicInterruptedDetail": "Дзвінок або інша програма зайняли мікрофон, тому Omi зараз не чує. Omi продовжить сам, коли мікрофон звільниться. Усе, що записано до цього, збережено.",
     "captureCustomSttUnreachableDetail": "Ваш власний сервіс розпізнавання мовлення недоступний. Omi зберігає аудіо на цьому телефоні й надішле його, коли сервіс запрацює. Нічого не втратиться.",
     "captureStarting": "Запуск…",
+    "phoneStorageAlmostFull": "Пам’ять телефона майже заповнена",
+    "phoneStorageAlmostFullBody": "Вільно близько 1 ГБ або менше.",
     "capturePhoneStorageFull": "Пам’ять телефона заповнена",
     "captureStorageAlmostFull": "Пам’ять майже заповнена",
     "participantsSummaryUncounted": "{name} та інші",

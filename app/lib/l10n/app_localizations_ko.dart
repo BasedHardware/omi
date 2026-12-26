@@ -10978,6 +10978,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get captureStarting => '시작하는 중…';
 
   @override
+  String get phoneStorageAlmostFull => '휴대폰 저장 공간 거의 참';
+
+  @override
+  String get phoneStorageAlmostFullBody => '남은 공간이 약 1GB 이하입니다.';
+
+  @override
   String get capturePhoneStorageFull => '휴대폰 저장 공간 부족';
 
   @override

@@ -11206,6 +11206,12 @@ class AppLocalizationsIt extends AppLocalizations {
   String get captureStarting => 'Avvio…';
 
   @override
+  String get phoneStorageAlmostFull => 'Memoria del telefono quasi piena';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'È libero circa 1 GB o meno.';
+
+  @override
   String get capturePhoneStorageFull => 'Memoria del telefono piena';
 
   @override

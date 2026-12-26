@@ -3515,6 +3515,8 @@
     "captureMicInterruptedDetail": "Một cuộc gọi hoặc ứng dụng khác đang dùng micrô nên Omi hiện không nghe được. Omi sẽ tự tiếp tục khi micrô rảnh. Mọi thứ đã ghi trước đó vẫn an toàn.",
     "captureCustomSttUnreachableDetail": "Không thể kết nối dịch vụ chuyển giọng nói thành văn bản tùy chỉnh của bạn. Omi giữ âm thanh trên điện thoại này và sẽ gửi khi dịch vụ hoạt động trở lại. Không có gì bị mất.",
     "captureStarting": "Đang bắt đầu…",
+    "phoneStorageAlmostFull": "Bộ nhớ điện thoại gần đầy",
+    "phoneStorageAlmostFullBody": "Còn trống khoảng 1 GB hoặc ít hơn.",
     "capturePhoneStorageFull": "Bộ nhớ điện thoại đầy",
     "captureStorageAlmostFull": "Bộ nhớ gần đầy",
     "participantsSummaryUncounted": "{name} và những người khác",

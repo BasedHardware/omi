@@ -3515,6 +3515,8 @@
     "captureMicInterruptedDetail": "En samtale eller en annen app tok mikrofonen, så Omi kan ikke høre akkurat nå. Omi fortsetter av seg selv når mikrofonen er ledig. Alt som ble tatt opp før dette, er trygt.",
     "captureCustomSttUnreachableDetail": "Din egen tale-til-tekst-tjeneste kan ikke nås. Omi beholder lyden på denne telefonen og sender den når tjenesten er tilbake. Ingenting går tapt.",
     "captureStarting": "Starter…",
+    "phoneStorageAlmostFull": "Telefonlagringen er nesten full",
+    "phoneStorageAlmostFullBody": "Omtrent 1 GB eller mindre er ledig.",
     "capturePhoneStorageFull": "Telefonlagringen er full",
     "captureStorageAlmostFull": "Lagringen er nesten full",
     "participantsSummaryUncounted": "{name} og andre",

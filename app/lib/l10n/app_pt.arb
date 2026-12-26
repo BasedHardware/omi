@@ -3550,6 +3550,8 @@
     "captureMicInterruptedDetail": "Uma chamada ou outro app pegou o microfone, então o Omi não consegue ouvir agora. O Omi retoma sozinho quando o microfone ficar livre. Tudo o que foi gravado antes está seguro.",
     "captureCustomSttUnreachableDetail": "Não foi possível acessar seu serviço personalizado de fala para texto. O Omi guarda o áudio neste telefone e o envia quando o serviço voltar. Nada é perdido.",
     "captureStarting": "Iniciando…",
+    "phoneStorageAlmostFull": "Armazenamento do telefone quase cheio",
+    "phoneStorageAlmostFullBody": "Resta cerca de 1 GB livre ou menos.",
     "capturePhoneStorageFull": "Armazenamento do telefone cheio",
     "captureStorageAlmostFull": "Armazenamento quase cheio",
     "participantsSummaryUncounted": "{name} e outros",

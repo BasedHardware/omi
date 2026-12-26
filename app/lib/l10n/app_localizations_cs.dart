@@ -11148,6 +11148,12 @@ class AppLocalizationsCs extends AppLocalizations {
   String get captureStarting => 'Spouštění…';
 
   @override
+  String get phoneStorageAlmostFull => 'Úložiště telefonu je téměř plné';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Volný je přibližně 1 GB nebo méně.';
+
+  @override
   String get capturePhoneStorageFull => 'Úložiště telefonu je plné';
 
   @override

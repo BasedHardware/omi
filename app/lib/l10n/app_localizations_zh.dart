@@ -10954,6 +10954,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get captureStarting => '正在启动…';
 
   @override
+  String get phoneStorageAlmostFull => '手机存储空间即将用完';
+
+  @override
+  String get phoneStorageAlmostFullBody => '可用空间约为 1 GB 或更少。';
+
+  @override
   String get capturePhoneStorageFull => '手机存储空间已满';
 
   @override

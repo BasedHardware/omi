@@ -11148,6 +11148,12 @@ class AppLocalizationsFi extends AppLocalizations {
   String get captureStarting => 'Käynnistetään…';
 
   @override
+  String get phoneStorageAlmostFull => 'Puhelimen tallennustila melkein täynnä';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Vapaana on noin 1 Gt tai vähemmän.';
+
+  @override
   String get capturePhoneStorageFull => 'Puhelimen tallennustila täynnä';
 
   @override

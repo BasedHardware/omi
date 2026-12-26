@@ -11238,6 +11238,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get captureStarting => 'Startet…';
 
   @override
+  String get phoneStorageAlmostFull => 'Telefonspeicher fast voll';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Etwa 1 GB oder weniger ist frei.';
+
+  @override
   String get capturePhoneStorageFull => 'Telefonspeicher voll';
 
   @override

@@ -20349,6 +20349,18 @@ abstract class AppLocalizations {
   /// **'Starting…'**
   String get captureStarting;
 
+  /// Notification title while the app is closed: the phone has little free space left, recordings are still saved.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone storage almost full'**
+  String get phoneStorageAlmostFull;
+
+  /// Notification text under 'Phone storage almost full'.
+  ///
+  /// In en, this message translates to:
+  /// **'About 1 GB or less is free.'**
+  String get phoneStorageAlmostFullBody;
+
   /// Transcribe Later card, line 2 after the timer: recording paused because the phone is out of storage.
   ///
   /// In en, this message translates to:

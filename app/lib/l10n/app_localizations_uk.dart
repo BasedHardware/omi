@@ -11169,6 +11169,12 @@ class AppLocalizationsUk extends AppLocalizations {
   String get captureStarting => 'Запуск…';
 
   @override
+  String get phoneStorageAlmostFull => 'Пам’ять телефона майже заповнена';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Вільно близько 1 ГБ або менше.';
+
+  @override
   String get capturePhoneStorageFull => 'Пам’ять телефона заповнена';
 
   @override

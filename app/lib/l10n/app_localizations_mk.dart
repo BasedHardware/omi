@@ -11202,6 +11202,12 @@ class AppLocalizationsMk extends AppLocalizations {
   String get captureStarting => 'Се стартува…';
 
   @override
+  String get phoneStorageAlmostFull => 'Меморијата на телефонот е речиси полна';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Слободни се околу 1 GB или помалку.';
+
+  @override
   String get capturePhoneStorageFull => 'Меморијата на телефонот е полна';
 
   @override

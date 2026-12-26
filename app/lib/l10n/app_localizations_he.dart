@@ -11060,6 +11060,12 @@ class AppLocalizationsHe extends AppLocalizations {
   String get captureStarting => 'מתחיל…';
 
   @override
+  String get phoneStorageAlmostFull => 'אחסון הטלפון כמעט מלא';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'נותר מקום פנוי של כ-1 GB או פחות.';
+
+  @override
   String get capturePhoneStorageFull => 'אחסון הטלפון מלא';
 
   @override

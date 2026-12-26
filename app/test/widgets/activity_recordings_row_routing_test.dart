@@ -16,12 +16,14 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/sync_page.dart';
+import 'package:omi/pages/home/home_deep_links.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/notifications/full_phone_notice.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -268,6 +270,20 @@ void main() {
     testWidgets('$layout: a connected pendant opens Sync with mixed work', (tester) async {
       await _openActivity(tester, _Sync([_pendant(), _phone()]), multi: multi, connected: true);
       await _tapRow(tester);
+      _expectOpened(multi);
+    });
+  }
+
+  for (final multi in [true, false]) {
+    testWidgets('a full phone notice opens the recordings waiting on the phone (multi-file: $multi)', (tester) async {
+      await _openActivity(tester, _Sync([_phone(), _pendant()]), multi: multi);
+      final opened = await openHomeDeepLink(
+        tester.element(find.byKey(_row)),
+        HomeDeepLink.parse(FullPhoneNotice.route)!,
+        openSettings: () async {},
+      );
+      await tester.pumpAndSettle();
+      expect(opened, isTrue);
       _expectOpened(multi);
     });
   }

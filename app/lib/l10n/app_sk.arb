@@ -3515,6 +3515,8 @@
     "captureMicInterruptedDetail": "Hovor alebo iná aplikácia prevzala mikrofón, takže Omi teraz nepočuje. Omi bude pokračovať sám, keď sa mikrofón uvoľní. Všetko nahraté predtým je v bezpečí.",
     "captureCustomSttUnreachableDetail": "Vaša vlastná služba prevodu reči na text nie je dostupná. Omi uchováva zvuk v tomto telefóne a odošle ho, keď bude služba opäť k dispozícii. Nič sa nestratí.",
     "captureStarting": "Spúšťa sa…",
+    "phoneStorageAlmostFull": "Úložisko telefónu je takmer plné",
+    "phoneStorageAlmostFullBody": "Voľný je približne 1 GB alebo menej.",
     "capturePhoneStorageFull": "Úložisko telefónu je plné",
     "captureStorageAlmostFull": "Úložisko je takmer plné",
     "participantsSummaryUncounted": "{name} a ďalší",

@@ -11173,6 +11173,12 @@ class AppLocalizationsSl extends AppLocalizations {
   String get captureStarting => 'Zaganjanje…';
 
   @override
+  String get phoneStorageAlmostFull => 'Pomnilnik telefona je skoraj poln';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Prostega je približno 1 GB ali manj.';
+
+  @override
   String get capturePhoneStorageFull => 'Pomnilnik telefona je poln';
 
   @override

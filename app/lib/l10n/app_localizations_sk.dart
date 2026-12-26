@@ -11138,6 +11138,12 @@ class AppLocalizationsSk extends AppLocalizations {
   String get captureStarting => 'Spúšťa sa…';
 
   @override
+  String get phoneStorageAlmostFull => 'Úložisko telefónu je takmer plné';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Voľný je približne 1 GB alebo menej.';
+
+  @override
   String get capturePhoneStorageFull => 'Úložisko telefónu je plné';
 
   @override

@@ -11182,6 +11182,12 @@ class AppLocalizationsHr extends AppLocalizations {
   String get captureStarting => 'Pokretanje…';
 
   @override
+  String get phoneStorageAlmostFull => 'Pohrana telefona je gotovo puna';
+
+  @override
+  String get phoneStorageAlmostFullBody => 'Slobodno je oko 1 GB ili manje.';
+
+  @override
   String get capturePhoneStorageFull => 'Pohrana telefona je puna';
 
   @override
