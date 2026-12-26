@@ -312,7 +312,7 @@ func (s SessionWriter) readBoundSession(tx *docstore.Tx, ref docstore.Ref, row s
 	kind, _ := row.Kind.Normalize()
 	follows := merged(stored) && kind != session.NativeRecord
 	if !found || (truthy(stored["deleted"]) && !follows) || value[string](stored, sessionBinding) != row.ID {
-		return nil, session.ErrDeleted
+		return nil, lostSession(row, found, stored)
 	}
 	return stored, nil
 }
@@ -388,6 +388,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	case stored["recording"] != true:
 		completeFirstText(fields, row, stored, s.Clock.Now())
 		rules.RearmSummary(stored, fields, s.Clock.Now())
+		announceNewWords(fields, stored, value[[]any](logical, transcriptField), wireSegments)
 	case len(segments) > 0 || row.Live:
 		rules.PublishSessionV3(fields, stored, !row.Live, s.Clock.Now())
 	}

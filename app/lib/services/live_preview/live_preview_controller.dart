@@ -540,6 +540,10 @@ class LivePreviewController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The same capture goes on under a new session. Capture still reads as recording, so a screen that
+  /// shows live words would never ask again: it keeps its recogniser and lines.
+  void rollCapture() => _screenAdmitted ? revoke() : endCapture();
+
   /// The capture ended (stop, account change, dispose): the record replaces the
   /// preview through the conversation list's normal refresh, so drop it all.
   void endCapture() {

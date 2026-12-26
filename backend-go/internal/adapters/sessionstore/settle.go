@@ -152,7 +152,7 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 // only at its own revision. Silence and repeated failure reports carry no text.
 const matchingSettlement = `state=$4 AND
     (CASE WHEN $5 THEN result IS NOT NULL AND result_revision >= 1
-          ELSE result IS NULL AND result_revision IS NULL AND speech_seconds=0 END)`
+          ELSE result IS NULL AND (result_revision IS NULL OR kind='native_record') AND speech_seconds=0 END)`
 
 // keepNoAudio is true for a chunk whose audio must go once it is transcribed: its owner has cloud sync off.
 const keepNoAudio = `(c.object_uri IS NOT NULL AND EXISTS (SELECT FROM session_owner_privacy o WHERE o.uid=c.uid AND o.purge_staging))`
@@ -169,7 +169,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
-        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)`
+        ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),(c.kind='native_record' OR c.result IS NOT NULL)`
 
 // settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
 func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
@@ -178,10 +178,10 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 		state = session.Failed
 	}
 	var sid string
-	var byok, ordinary, fresh, counted, dated bool
+	var byok, ordinary, fresh, counted, dated, publish bool
 	var due bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
@@ -210,7 +210,8 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 			}
 		}
 	}
-	if result.Payload != nil && !result.Failed {
+	// Native silence replaces provisional text and can complete a sealed Finish.
+	if publish && !result.Failed {
 		// Flush takes the same session lock. Record which side of that flush
 		// this result belongs to, even when chunks settle concurrently.
 		_, err = tx.Exec(ctx, `WITH advanced AS (

@@ -14,7 +14,7 @@ enum CaptureLaunchContext {
     case wake
     case other
   }
-  static let launchedAt = Date()
+  nonisolated static let launchedAt = Date()
   static var kind: Kind = .other
   static var updateAttemptID: String?
   static var defaultInputAtLaunch = AudioCaptureService.currentDefaultInputDeviceID()

@@ -199,8 +199,9 @@ SEARCH_CONVERSATIONS_OUTPUT: Dict[str, Any] = {
     'unmatched_query_words': {
         'type': 'array',
         'items': {'type': 'string'},
-        'description': 'Query words that no returned conversation contains in its title, overview or transcript. If the '
-        'question depends on one, confirm the match or search again with a different word',
+        'description': 'Query words that no returned conversation contains in its title, overview or transcript, named '
+        'only when half or more of the words are missing or a missing one is a name. If the question depends on one, '
+        'confirm the match or search again with a different word',
     },
 }
 KEYWORD_QUERY = (

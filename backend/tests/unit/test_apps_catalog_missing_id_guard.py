@@ -59,6 +59,7 @@ def _unreachable_db():
 
 def _patch_public_set(monkeypatch, records, *, from_cache):
     """Serve `records` from Redis or from Firestore, never both, so each branch is proven alone."""
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [dict(r) for r in records if r.get('id') in ids])
     monkeypatch.setattr(apps_utils, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_db, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_db, 'set_public_approved_apps_cache', lambda *a, **kw: None)
@@ -70,7 +71,7 @@ def _patch_public_set(monkeypatch, records, *, from_cache):
         monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', lambda: [dict(r) for r in records])
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {})
     monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda ids: {})
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda _uid: False)
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda _uid, *, fresh: False)
 
 
 def _catalog(monkeypatch, records, *, from_cache=False):
@@ -151,6 +152,7 @@ def test_invalidate_approved_apps_cache_clears_raw_and_review_memory_cache_keys(
 def test_available_apps_deduplicates_tester_and_owner_unapproved_app(monkeypatch):
     _patch_public_set(monkeypatch, [_valid_app('public-1')], from_cache=True)
     unapproved_owned = {**_valid_app('unapproved-1'), 'approved': False, 'private': False, 'uid': 'uid-1'}
+    monkeypatch.setattr(apps_utils, 'current_app_records', lambda ids: [_valid_app('public-1'), unapproved_owned])
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: True)
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [dict(unapproved_owned)])
@@ -187,7 +189,7 @@ def test_marketplace_hides_apps_owned_by_pending_deletion_accounts(monkeypatch, 
     ]
     blocked = {'pending-owner'}
     _patch_public_set(monkeypatch, records, from_cache=from_cache)
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: uid in blocked)
+    monkeypatch.setattr(apps_utils, 'active_creator_ids', lambda owners: owners - blocked)
     if listing == 'browse':
         apps = apps_utils.get_approved_available_apps()
     else:
@@ -208,7 +210,7 @@ def test_marketplace_hides_apps_when_creator_deletion_authority_is_unavailable(m
         from_cache=True,
     )
 
-    def unavailable(_uid):
+    def unavailable(_uid, *, fresh):
         raise RuntimeError('synthetic marker outage')
 
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', unavailable)
@@ -216,11 +218,9 @@ def test_marketplace_hides_apps_when_creator_deletion_authority_is_unavailable(m
     assert apps_utils.get_approved_available_apps() == []
 
 
-def test_app_detail_cache_is_fenced_by_creator_deletion(monkeypatch):
-    monkeypatch.setattr(
-        apps_utils, 'get_app_cache_by_id', lambda _app_id: {**_valid_app('creator-app'), 'uid': 'creator'}
-    )
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: uid == 'creator')
+def test_app_detail_is_fenced_by_creator_deletion(monkeypatch):
+    monkeypatch.setattr(apps_utils, 'get_app_by_id_db', lambda _app_id: {**_valid_app('creator-app'), 'uid': 'creator'})
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid, *, fresh: uid == 'creator')
 
     assert apps_utils.get_available_app_by_id('creator-app', 'viewer') is None
 
@@ -228,10 +228,8 @@ def test_app_detail_cache_is_fenced_by_creator_deletion(monkeypatch):
 def test_fresh_app_lookup_uses_current_record(monkeypatch):
     app = _valid_app('app-1')
     records = {}
-    monkeypatch.setattr(apps_utils, 'get_app_cache_by_id', lambda _app_id: app)
     monkeypatch.setattr(apps_utils, 'get_app_by_id_db', records.get)
-    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda _uid: False)
-    monkeypatch.setattr(apps_utils, 'set_app_cache_by_id', lambda *_args: pytest.fail('fresh lookup wrote the cache'))
+    monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda _uid, *, fresh: False)
 
     assert apps_utils.get_available_app_by_id('app-1', 'viewer', fresh=True) is None
     records['app-1'] = app

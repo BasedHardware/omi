@@ -5,6 +5,7 @@ import hashlib
 
 from config.capture_retention import RETAINED_AT
 from config.record_audio import record_identity
+from config.record_partial import rearmed_run
 from database.record_repair_hold import suppress_transition
 from database.record_recovery_gate import publication_ready, WAITING_STATE
 from database.batch_pipeline_privacy import assert_batch_write_allowed
@@ -111,10 +112,7 @@ def prepare_recovery(client, tx, uid, cid, row, revision, now):
     if partial_run:
         if not isinstance(partial_run, dict):
             raise ValueError('partial recovery run must be a mapping')
-        run = dict(partial_run)
-        run.pop('retired_at', None)
-        run.update(next_inventory_at=now, inventory_changed_at=now, complete=True, fingerprint='')
-        job['partial_run'] = run
+        job['partial_run'] = rearmed_run(partial_run, now)
     # Copy a recorded admission snapshot. Pre-policy reservations use the
     # canonical first-writer fallback and persist it on this obligation in the
     # same transaction; a later append never re-resolves its policy.

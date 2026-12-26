@@ -412,6 +412,7 @@ class LocalPreviewAdmission {
   void end({
     void Function(HeldPendantFrame frame)? send,
     bool Function(List<HeldPendantFrame> frames)? preserveForAccountChange,
+    bool sameCapture = false,
   }) {
     _cancelDeadline();
     _socketSend = null;
@@ -433,7 +434,7 @@ class LocalPreviewAdmission {
     _reportedFallback = false;
     _verdictPendingSince = null;
     _held.clear();
-    preview?.endCapture();
+    sameCapture ? preview?.rollCapture() : preview?.endCapture();
   }
 
   /// Copies of WAL-accepted frames this router kept off the socket after a
