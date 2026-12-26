@@ -75,6 +75,8 @@ func (s sessionGPU) undeliver(ctx context.Context, packed []sessionstore.Lease, 
 // stored fields stopped the pull.
 func (s sessionGPU) deliver(ctx context.Context, packed []sessionstore.Lease) (leases []batchLeaseWire, unreadable session.IdempotencyKey, err error) {
 	leases = make([]batchLeaseWire, 0, len(packed))
+	var retry []sessionstore.Lease
+	var journalErr error
 	for _, held := range packed {
 		chunk := held.Chunk
 		var meta session.Metadata
@@ -86,7 +88,9 @@ func (s sessionGPU) deliver(ctx context.Context, packed []sessionstore.Lease) (l
 			continue
 		}
 		if checkErr != nil {
-			return nil, "", checkErr
+			retry = append(retry, held)
+			journalErr = checkErr
+			continue
 		}
 		if meta.EngineEpoch < 1 {
 			meta.EngineEpoch = 1
@@ -99,6 +103,14 @@ func (s sessionGPU) deliver(ctx context.Context, packed []sessionstore.Lease) (l
 		lease := batch.ExternalLease{Key: key, JobKey: job.Key, Token: held.Token, Attempt: held.Attempt, LeasedUntil: held.Until}
 		leases = append(leases, wireBatchLease(batch.ComputeLease{Lease: lease, Unit: sessionUnit(chunk, key, meta),
 			Operation: queue.OperationID(job.Key, "session-transcribe")}))
+	}
+	if len(retry) > 0 {
+		if len(leases) == 0 {
+			return nil, "", journalErr // Pull gives the whole claim back.
+		}
+		if err := s.undeliver(ctx, retry, ""); err != nil && s.logger != nil {
+			s.logger.Warn("could not return all deferred journal recordings")
+		}
 	}
 	return leases, "", nil
 }

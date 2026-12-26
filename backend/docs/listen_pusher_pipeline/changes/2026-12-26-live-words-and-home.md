@@ -42,7 +42,8 @@ later caller read "someone else holds it" until the claim timed out.
   speaker question answers 503, not 409, so the app keeps the card. See
   [Speakers](../speakers.md).
 - **Journal recordings on the GPU route.** A pull that fails after its claim gives every reservation back with its
-  attempt. Only a recording whose stored fields cannot be read stays charged.
+  attempt. If a journal check fails, the worker still gets the other recordings and only the affected reservation
+  goes back. Only a recording whose stored fields cannot be read stays charged.
 
 ## Home rows for Go Batch uploads
 

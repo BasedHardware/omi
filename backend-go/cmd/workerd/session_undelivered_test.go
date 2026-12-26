@@ -136,3 +136,30 @@ func TestARecordingIsGivenBackOnceWhenTheReplyIsLost(t *testing.T) {
 		t.Fatalf("%s with %d attempts, want pending with 2", state, attempts)
 	}
 }
+
+func TestAnUnreadableJournalOnlyReturnsItsOwnRecording(t *testing.T) {
+	store, _, pool, q := openSessionHTTPTestStores(t)
+	gpu := sessionGPU{store: store, queue: q, lease: time.Minute, maxAttempts: 5}
+	seedVendorWork(t, &gpu, []session.Route{session.GPU, session.GPU, session.GPU})
+	// Only the middle recording needs the unavailable journal reader.
+	store.Plans = nil
+	if _, err := pool.Exec(t.Context(), `UPDATE session_chunks SET metadata=metadata||'{"journal_generation":1}' WHERE capture_start_s=101`); err != nil {
+		t.Fatal(err)
+	}
+	leases, err := gpu.Pull(t.Context(), batch.PullRequest{Limit: 3, BackfillSlots: 3, MaxItemSeconds: 10})
+	if err != nil || len(leases) != 2 {
+		t.Fatalf("delivered %d recordings, want 2: %v", len(leases), err)
+	}
+	for _, lease := range leases {
+		if lease.Item.CaptureAt == 101 {
+			t.Fatal("delivered the recording with an unreadable journal")
+		}
+	}
+	var rows string
+	if err := pool.QueryRow(t.Context(), `SELECT string_agg(state||' '||attempts,', ' ORDER BY capture_start_s) FROM session_chunks`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != "reserved 1, pending 0, reserved 1" {
+		t.Fatalf("after a partial pull: %s", rows)
+	}
+}
