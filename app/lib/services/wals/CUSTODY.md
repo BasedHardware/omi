@@ -262,10 +262,13 @@ always loads every row. `wal_working_set.dart` owns it.
 - **Row keys.** Each row keeps its `walRowKey`, rebuilt only when an identity field changes; the
   working-set load and cold reads build it on the SQLite worker. The shadow-key set is rebuilt
   only when a row joins, leaves or changes.
-- **Readers.** Local playback falls back to SQLite for rows stamped with the conversation or
-  overlapping its window. Offline Sync lists cold rows in pages of 100 below the working set, loaded
-  when the list end becomes visible, with totals and Manage Storage amounts from one summary pass
-  off the UI isolate (`SyncedHistoryPager`).
+- **Readers.** The read-only worker returns Offline Sync history and eligible playback files
+  in detached, read-only pages of at most 100, ordered by descending start and row key. Playback
+  combines all pages for the signed-in account before choosing a device and checking coverage.
+  Grouped totals and Manage Storage amounts share one cursor pass. The paced census worker
+  streams all owners' rows into reference metadata on its own read-only snapshot, keeping its
+  cancellation and directory fences. A cached true for `wal_worker_mutations_off` restores the
+  previous list reads as well as cleanup. Neither path admits history pages into custody.
 
 ## Synced retention policy
 

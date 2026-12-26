@@ -37,7 +37,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
         if (!owners.contains(wal.ownerUid)) walStoredFileKey(wal.fileBasename),
     };
     return WalFileManager.purgeDeletedBatchJournals(owners,
-        worker: _workerCleanup,
+        worker: _useSqliteWorker,
         mayDelete: (name) =>
             _isCurrent(generation) &&
             revision == _retentionRevision &&
@@ -169,7 +169,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   Future<Set<Wal>> _purgeRows(List<Wal> doomed, int generation, bool Function(Wal) owned,
       {bool accountPurge = false, LiveWalPurgeSnapshot? snapshot}) async {
     if (doomed.isEmpty) return const {};
-    if (_workerCleanup) {
+    if (_useSqliteWorker) {
       return _cleanupRows(doomed, generation,
           eligible: owned, purge: true, checkPending: accountPurge, snapshot: snapshot);
     }

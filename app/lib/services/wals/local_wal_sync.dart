@@ -42,6 +42,9 @@ import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/wal_ring_position.dart';
 import 'wal_active_slices.dart';
 import 'wal_index_inventory.dart';
+import 'wal_worker_mode.dart';
+import 'wal_history_summary.dart';
+import 'package:omi/services/playback/local_conversation_audio.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 import 'package:omi/utils/free_disk_space.dart';
@@ -484,32 +487,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       _coldHistoryPage(after, limit);
 
   @override
-  Future<T> coldHistorySummary<T>(T Function(List<Wal> rows) summarize) async {
-    final before = _coldBefore;
-    final result = before == null
-        ? null
-        : await WalFileManager.summarizeColdRows(WalColdQuery(owners: _sessionOwners), summarize,
-            exclude: _coldShadowKeys(before));
-    return result ?? summarize(const []);
-  }
-
-  /// The signed-in account's cold rows that could hold [conversation]'s audio:
-  /// stamped with it, or overlapping its window. Read-only: never tracked.
-  Future<List<Wal>> coldPlaybackCandidates(String conversationId, String ownerUid,
-      {required int startSeconds, required int endSeconds}) async {
-    final before = _coldBefore;
-    if (before == null) return const [];
-    final read = await WalFileManager.readColdRows(
-      WalColdQuery(
-        owners: [ownerUid],
-        storage: WalStorage.disk.name,
-        conversationId: conversationId,
-        overlap: (start: startSeconds, end: endSeconds),
-      ),
-      exclude: _coldShadowKeys(before),
-    );
-    return [for (final (_, wal) in read.rows) wal];
-  }
+  Future<ColdHistorySummary> coldHistorySummary() => _coldHistorySummary();
 
   /// Manage Storage reads the cold rows a clear of [scope] targets into the
   /// ledger first, so its targets, deletes and read-back see all of them.
@@ -554,8 +532,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final owner = wal.ownerUid;
     if (_deletedOwners.contains(owner)) return false;
     // Native migration must resolve receipt ownership before any reader/drain sees it.
-    final batch = wal.filePath?.split('/').last.startsWith('audio_omibatch') ?? false;
-    if (batch && (owner == null || owner.isEmpty || owner == 'legacy')) return false;
+    if (walNeedsBatchOwner(wal)) return false;
     return (owner ?? _ownerlessOwnerUid()) == _currentWalOwnerUid() || owner == 'legacy';
   }
 
@@ -746,6 +723,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   final bool Function()? _playbackCopyEnabledOverride;
   final bool Function()? _retentionV2OffOverride;
   final bool Function()? _workerMutationsOff;
+  bool get _useSqliteWorker => WalFileManager.sqliteIndexActive && walWorkerEnabled(_workerMutationsOff);
   final Future<bool?> Function()? _existingRetentionOff;
   final Future<String?> Function(String? filePath)? _playbackCopyPathOverride;
   final Future<void> Function(String path, List<int> bytes)? _playbackCopyWriteOverride;
@@ -2791,7 +2769,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final sizes = HashMap<Wal, int>.identity();
     if (estimatedKept > policy.capBytes * 0.8 || lowDisk) {
       // Use real sizes for recent and speech-protected audio when approaching a storage limit.
-      if (_workerCleanup && _walFileLengthOverride == null) {
+      if (_useSqliteWorker && _walFileLengthOverride == null) {
         sizes.addAll(await _probeCopies(keptByAge, generation));
         if (!_isCurrent(generation)) return 0;
       } else {
@@ -2862,7 +2840,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     await _refreshWatchCoverageFor(doomed);
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
-    if (_workerCleanup) {
+    if (_useSqliteWorker) {
       final removed = await _cleanupRows(doomed, generation, eligible: stillDeletable);
       if (removed.isEmpty) return (removed: 0, bytes: 0);
       if (onRemoved != null) removed.forEach(onRemoved);
@@ -3114,7 +3092,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     if (!allowed()) return 0;
     final documents = (await getApplicationDocumentsDirectory()).path;
     final sqlite = WalFileManager.sqliteIndexActive;
-    final worker = _workerCleanup;
+    final worker = _useSqliteWorker;
     final selection = sqlite
         ? await WalFileManager.retainedCopies(now - LocalAudioRetention.defaultDays * Duration.secondsPerDay)
         : null;

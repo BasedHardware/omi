@@ -539,6 +539,39 @@ class WalSqliteStore {
         [coldBefore]));
   }
 
+  /// Consume each payload inside the statement lifetime. Census and totals need
+  /// one consistent snapshot, but neither needs a list of every payload.
+  T withPayloads<T>(
+    T Function(Iterable<(String, Map<String, dynamic>)>) read, {
+    int? coldBefore,
+    String where = '',
+    List<Object?> args = const [],
+    Iterable<String> exclude = const [],
+    bool keys = false,
+  }) {
+    final (notExcluded, excludeArgs) = _notExcluded(exclude);
+    final columns = keys ? 'row_key, payload_json' : 'payload_json';
+    final statement = _db.prepare(coldBefore == null
+        ? 'SELECT payload_json FROM wals ORDER BY seq'
+        : 'SELECT $columns FROM wals WHERE resident=0 AND timer_start < ?$notExcluded'
+            "${where.isEmpty ? '' : ' AND ($where)'} ORDER BY timer_start DESC, row_key DESC");
+    try {
+      final cursor = statement.selectCursor([if (coldBefore != null) coldBefore, ...excludeArgs, ...args]);
+      Iterable<(String, Map<String, dynamic>)> payloads() sync* {
+        while (cursor.moveNext()) {
+          yield (
+            keys ? cursor.current['row_key'] as String : '',
+            jsonDecode(cursor.current['payload_json'] as String) as Map<String, dynamic>
+          );
+        }
+      }
+
+      return read(payloads());
+    } finally {
+      statement.dispose();
+    }
+  }
+
   /// Cold rows (non-resident, started before [coldBefore]) matching [where],
   /// newest first, with their row keys. [where] and [args] are fixed SQL
   /// fragments built by [WalColdQuery]; nothing here interpolates row data.
