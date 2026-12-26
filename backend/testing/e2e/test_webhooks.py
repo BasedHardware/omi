@@ -1,6 +1,7 @@
 """Developer webhook route and delivery coverage."""
 
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -182,6 +183,7 @@ def test_dev_webhook_failure_fallback_only_reports_disable_transition(monkeypatc
     [
         'visible',
         'recording',
+        'retry_success',
         'first_read',
         'delayed',
         'no_status',
@@ -264,7 +266,11 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
     monkeypatch.setattr(webhooks, '_get_dev_webhook_retry_delays', lambda: (0.0,))
     monkeypatch.setattr(webhooks, 'send_webhook_notification', MagicMock())
     monkeypatch.setattr(apps, 'send_app_notification_async', AsyncMock())
+    # Only the middle segment overlaps [4, 5). A cut still suppresses the whole batch.
+    size = 3 if change in ('recording', 'retry_success', 'partial', 'cut_pending') else 1
+    segments = [{'id': f'seg-{i}', 'text': 'synthetic', 'start': i, 'end': i + 1} for i in range(3, 3 + size)]
     requests = []
+    batch_sizes = []
 
     class Slot:
         async def __aenter__(self):
@@ -284,6 +290,9 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
 
     async def respond(request):
         requests.append(request.headers['host'])
+        batch_sizes.append(len(json.loads(request.content)['segments']))
+        if change == 'retry_success' and requests[-1] == 'webhook.test' and requests.count('webhook.test') == 1:
+            return httpx.Response(503)
         if change == 'retry' and request.headers['host'] == 'webhook.test':
             card.update({'deleted': True})
             return httpx.Response(503)
@@ -307,7 +316,7 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
                 uid='123',
                 conversation_id='card',
                 session_id='session',
-                segments=[{'id': 'seg', 'text': 'synthetic', 'start': 0, 'end': 1}],
+                segments=segments,
                 segment_id='segment',
                 part_index=0,
                 source='omi',
@@ -344,11 +353,23 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
     finally:
         marker.delete()
     assert writes == []
-    if change in ('visible', 'delayed', 'first_read', 'cut_pending', 'claimed'):
-        outcome = {'cut_pending': 'hidden', 'claimed': 'deleted'}.get(change, 'delivered')
-        assert counts() - before == {('app', outcome): 1, ('developer', outcome): 1}
+    assert batch_sizes == [size] * len(requests)
+    if change in (
+        'visible',
+        'recording',
+        'retry_success',
+        'delayed',
+        'first_read',
+        'partial',
+        'cut_pending',
+        'claimed',
+    ):
+        outcome = {'partial': 'hidden', 'cut_pending': 'hidden', 'claimed': 'deleted'}.get(change, 'delivered')
+        assert counts() - before == {('app', outcome): size, ('developer', outcome): size}
     if change in ('visible', 'recording', 'first_read', 'delayed', 'no_status'):
         assert sorted(requests) == ['app.test', 'webhook.test']
+    elif change == 'retry_success':
+        assert sorted(requests) == ['app.test', 'webhook.test', 'webhook.test']
     elif change == 'retry':
         assert requests.count('webhook.test') == 1
     elif change in ('reply', 'reject', 'transport'):

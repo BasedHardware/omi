@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"maps"
 	"math"
@@ -306,6 +307,34 @@ func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 		value(m.webhookAttempts.WithLabelValues("audio_bytes", "unsafe")) != 1 ||
 		value(m.webhookDeliveries.WithLabelValues("audio_bytes", "rejected")) != 1 {
 		t.Fatal("developer webhooks were not wired to their ports")
+	}
+
+	// A cut through only the middle segment suppresses the entire queued batch.
+	for key, setting := range map[string]string{
+		webhookkeys.EnumStatusKey(uid, webhookkeys.RealtimeTranscript):  "true",
+		webhookkeys.EnumSettingKey(uid, webhookkeys.RealtimeTranscript): "http://127.0.0.1:9/hook",
+	} {
+		if _, err := redis.Do(t.Context(), "SET", key, setting, "EX", "300"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := bench.Raw.Doc("users/"+uid+"/conversations/card").Set(t.Context(), map[string]any{
+		"recording": true, "status": "in_progress", "deleted_spans": []any{map[string]any{"start": 4, "end": 5}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	item := pushd.TranscriptItem{MemoryID: "card", Segments: []json.RawMessage{
+		[]byte(`{"start":3,"end":4}`), []byte(`{"start":4,"end":5}`), []byte(`{"start":5,"end":6}`),
+	}}
+	if err := s.transcripts[sinkTranscriptWebhook].Transcript(t.Context(), uid, "ios", item); err != nil {
+		t.Fatal(err)
+	}
+	if got := value(m.fragments.WithLabelValues("developer", "cancelled")); got != 3 {
+		t.Fatalf("suppressed fragments = %v, want 3", got)
+	}
+	if value(m.fragments.WithLabelValues("developer", "delivered")) != 0 ||
+		value(m.webhookAttempts.WithLabelValues("realtime_transcript", "unsafe")) != 0 {
+		t.Fatal("partially cut batch reached the transport")
 	}
 }
 

@@ -68,6 +68,21 @@ func TestTranscriptPostsTheClientProjectionWithUIDAndNotifiesALongMessage(t *tes
 	}
 }
 
+func TestTranscriptCountsEverySegmentOnceAfterRetry(t *testing.T) {
+	t.Parallel()
+	e := newEndpoint(t, "", http.StatusServiceUnavailable, http.StatusOK)
+	b := open(t, e.server.Client().Transport, Config{})
+	b.configure(t, RealtimeTranscript, "true", e.server.URL+"/hook")
+	item := segments(`{"start":3,"end":4}`, `{"start":4,"end":5}`, `{"start":5,"end":6}`)
+	if err := b.hooks.Transcript(t.Context(), b.uid, "ios", item); err != nil {
+		t.Fatal(err)
+	}
+	_, outcomes, _ := b.rec.snapshot()
+	if n := len(e.requests()); n != 2 || !slices.Equal(outcomes, []Outcome{Delivered}) || b.rec.fragments != 3 {
+		t.Fatalf("attempts %d, outcomes %v, fragments %d", n, outcomes, b.rec.fragments)
+	}
+}
+
 func TestNothingIsSentUnlessTheWebhookIsToggledOnWithAURL(t *testing.T) {
 	t.Parallel()
 	e := newEndpoint(t, "", http.StatusOK)
