@@ -333,3 +333,35 @@ func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
 		t.Fatalf("published %v and reserved %v, want 30 and 32", used, got)
 	}
 }
+
+func TestSilentGPUHandoverReleasesHeldAudio(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	s.Plans.Clock = clock.System{}
+	claim := &session.AllowanceClaim{Seconds: 600, Period: thisMonth()}
+	admitWithMetadata(t, s, "free", 1000, 600, `{}`, claim)
+	admitWithMetadata(t, s, "free", 5000, 300, `{}`, claim)
+	if held := chunkSeconds(t, s, "free", true); held != 300 {
+		t.Fatalf("held before handover = %v, want 300", held)
+	}
+	ctx := t.Context()
+	leases, err := s.Claim(ctx, session.GPU, 1, 7200, time.Minute)
+	if err != nil || len(leases) != 1 {
+		t.Fatalf("claim = %v, %v", leases, err)
+	}
+	key, token := leases[0].Chunk.Key, leases[0].Reservation()
+	if err := s.queue.Tenant(ctx, "free", func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		if ok, err := s.Authorize(ctx, a, key, token); err != nil || !ok {
+			t.Fatalf("authorize = %t, %v", ok, err)
+		}
+		if ok, err := s.HandoverGPU(ctx, a, key, token, DefaultMaxAttempts, true, nil); err != nil || !ok {
+			t.Fatalf("handover = %t, %v", ok, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if held, reserved := chunkSeconds(t, s, "free", true), reservedSeconds(t, s, "free", grantKey+claim.Period); held != 0 || reserved != 300 {
+		t.Fatalf("held %v, reserved %v; want 0 and 300", held, reserved)
+	}
+}
