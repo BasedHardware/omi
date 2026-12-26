@@ -140,10 +140,12 @@ def test_a_check_without_a_bound_list_is_counted(monkeypatch):
     assert server_text.READS.labels('unbound')._value.get() == before + 2
 
 
-async def test_live_words_end_when_the_owner_is_listed(listing):
+@pytest.mark.parametrize('fallback', [False, True])
+async def test_live_words_end_when_the_owner_is_listed(listing, fallback):
     listing(LISTED)
     websocket = SimpleNamespace(receive=AsyncMock(side_effect=AssertionError('sound was read')), close=AsyncMock())
     session = live_words.LiveWordsSession(websocket, LISTED, 'device', 'pcm16', 'en')
+    session.fallback_mode = fallback
     session._dial = Mock()
     await session.run()
     assert websocket.close.await_args.kwargs == {'code': 1008, 'reason': 'server_text_off'}
