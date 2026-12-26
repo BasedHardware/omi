@@ -2187,11 +2187,8 @@ def _dead_letter_finalization_job(
                 registered = register(transaction, {**conversation, 'id': conversation_id})
                 if registered and conversation.get('recording') and conversation_updates is not None:
                     # Settled as an ordinary Finish: a failed recording would close the cards its words belong to.
-                    conversation_updates = conversation_updates | {
-                        'finalization_status': 'completed',
-                        'summary_retryable': False,
-                    }
-                    attention = None
+                    settled = {'finalization_status': 'completed', 'summary_retryable': False}
+                    conversation_updates, attention = conversation_updates | settled, None
             except BatchPrivacyBlocked:
                 pass  # A refusal is terminal. Never retry a denied registration.
         if attention is not None and conversation_updates is not None:
