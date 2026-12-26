@@ -1536,9 +1536,9 @@ async def test_summary_holder_stores_before_releasing_lease_and_detail_sees_resu
     )
     original = writers.store_summary
 
-    def persist(*args):
+    def persist(*args, **kwargs):
         assert leases.acquire('synthetic', 'summary-c', firestore_client=strict) is None
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(writers, 'store_summary', persist)
     token = await summary.prepare('synthetic', row)
@@ -1547,6 +1547,15 @@ async def test_summary_holder_stores_before_releasing_lease_and_detail_sees_resu
     assert strict.rows[cid]['structured']['sections'][0]['body_markdown'] == 'Full notes.'
     assert strict.rows[cid]['summary_covers_through'] == AT
     assert leases.acquire('synthetic', 'summary-c', firestore_client=strict) is not None
+
+
+@pytest.mark.parametrize('field', ['transcript_segments', 'sync_content_revision', 'v3_clean_of_deletions'])
+def test_summary_input_compares_missing_fields_by_presence(field):
+    assert writers._same_summary_input({}, {})
+    assert writers._same_summary_input({field: 1}, {field: 1, 'updated_at': AT})
+    assert not writers._same_summary_input({field: 1}, {field: 2})
+    assert not writers._same_summary_input({}, {field: None})
+    assert not writers._same_summary_input({field: None}, {})
 
 
 def test_on_open_projection_keeps_background_pending_obligation(strict):

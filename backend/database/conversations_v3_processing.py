@@ -211,7 +211,18 @@ def admit_native_summary(uid, cid, token, revision, *, firestore_client=None):
     return result
 
 
-def store_summary(uid, cid, token, revision, structured, covers, *, live_input=None, firestore_client=None):
+def _same_summary_input(before: dict, current: dict) -> bool:
+    """A rewrite can change the ciphertext without changing the transcript."""
+    missing = object()
+    return all(
+        before.get(key, missing) == current.get(key, missing)
+        for key in ('transcript_segments', 'sync_content_revision', 'v3_clean_of_deletions')
+    )
+
+
+def store_summary(
+    uid, cid, token, revision, structured, covers, *, summary_input=None, live_input=None, firestore_client=None
+):
     client = firestore_client or store.get_firestore_client()
     ref, held = store.user_conversations(client, uid).document(cid), leases.lease_ref(client, uid, 'summary-' + cid)
     live_cache = None
@@ -268,7 +279,9 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
             return False
         if snapshot.update_time != revision:
-            raise Conflict('summary_source_changed')
+            decoded = store.decode_row(uid, snapshot) if summary_input is not None else None
+            if decoded is None or not _same_summary_input(summary_input, decoded):
+                raise Conflict('summary_source_changed')
         end_repair = conversations.end_record_repair(uid, current)
         if end_repair is None:
             raise Conflict('summary_transcript_pending')
