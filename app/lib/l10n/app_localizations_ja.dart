@@ -3183,6 +3183,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get public => '公開';
 
   @override
+  String get transcriptEditLimitReached => 'この文字起こしは編集回数の上限に達しました。変更は保存されませんでした。';
+
+  @override
   String get failedToSaveCheckConnection => '保存に失敗しました。接続を確認してください。';
 
   @override
@@ -12927,7 +12930,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get firstCaptureDescription => '最初の会話をどのように記録するか選択してください。';
 
   @override
-  String get firstCaptureOmi => 'Omi を持っています';
+  String get firstCaptureOmi => 'Omiを持っています';
 
   @override
   String get firstCapturePhone => 'このスマートフォン';
@@ -13077,10 +13080,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omiで通話を録音しましょう';
+
+  @override
   String get paywallTrialHeadline => '無料トライアルの仕組みはこちら。';
 
   @override
-  String get paywallTrialSlideSummariesTitle => '無制限の要約、永久保存';
+  String get paywallTrialSlideSummariesTitle => '無制限の要約、Proならいつでも閲覧可能';
 
   @override
   String get paywallTrialSlideSummariesBody => 'すべての会話が次のステップを含む簡潔な要約になり、見落としがなくなります。';
@@ -13348,6 +13354,30 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Omiをタップして接続します。';
+
+  @override
+  String get waitingRoomTitle => '始めるにはOmiが必要です';
+
+  @override
+  String get waitingRoomBody => '身につける小さなペンダントです。会話を要約とタスクに変えます。';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omiをお届け中です';
+
+  @override
+  String get waitingRoomOrderedBody => '届いたらここに戻って接続してください。1分ほどで終わります。';
+
+  @override
+  String get waitingRoomArrived => 'Omiが届きました';
+
+  @override
+  String get waitingRoomStepOrdered => '注文済み';
+
+  @override
+  String get waitingRoomTrackOrder => '注文を追跡';
+
+  @override
+  String get waitingRoomTrackOrderDetail => '注文時のメールアドレスでサインインしてください';
 
   @override
   String get onboardingNoOmiYet => 'まだOmiをお持ちでないですか？';
@@ -15827,6 +15857,39 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => '安全に保存済み · 処理は一時停止中';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '以前のメモ$count件',
+      one: '以前のメモ1件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30日以上前 · 削除されていません';
+
+  @override
+  String get olderNotesTitle => '30日より前のメモ';
+
+  @override
+  String get olderNotesPlan => '無料プランでは過去30日間のメモが表示されます。Proならそれより前のメモも再び表示されます。';
+
+  @override
+  String get freeHistoryNoticeTitle => '以前のメモの表示にはProが必要になります';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$dateから、無料プランでは過去$days日間のメモが表示されます。それより前のメモは非表示になりますが、削除はされません。Proならすべて再び表示されます。設定の「$page」からいつでもすべてエクスポートできます。';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return '何も削除されていません。設定の「$page」からすべてエクスポートできます。';
+  }
+
+  @override
   String get homeTakingLonger => '通常より時間がかかっています';
 
   @override
@@ -17679,4 +17742,210 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Omiをお持ちでない方はこちら';
+
+  @override
+  String get freshKickerPrivacy => 'プライバシー';
+
+  @override
+  String get freshDataEncrypted => '暗号化';
+
+  @override
+  String get freshDataEncryptedDetail => '転送中も保存中も保護';
+
+  @override
+  String get freshDataOpenSource => 'オープンソース';
+
+  @override
+  String get freshDataOpenSourceDetail => '誰でも動作を確認できます';
+
+  @override
+  String get freshDataDelete => 'いつでも削除可能';
+
+  @override
+  String get freshDataDeleteDetail => '個別の会話も、すべてのデータも';
+
+  @override
+  String get freshKickerImportant => '重要';
+
+  @override
+  String get freshPermissionsTitle => '通知と位置情報をオンにしましょう';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhoneでそれぞれ許可を求められます。';
+
+  @override
+  String get freshPermissionsNotePhone => 'スマートフォンでそれぞれ許可を求められます。';
+
+  @override
+  String get freshSampleNotification => 'Samとの会話：フォローアップ3件';
+
+  @override
+  String get freshSamplePlace => 'Samとコーヒー';
+
+  @override
+  String get freshSamplePlaceDetail => 'ダウンタウン · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => '通知がオフです';
+
+  @override
+  String get freshNotificationsOffBody => '要約やタスクができても、お知らせが届きません。';
+
+  @override
+  String get freshLocationOffTitle => '位置情報がオフです';
+
+  @override
+  String get freshLocationOffBody => '会話に場所が表示されません。';
+
+  @override
+  String get freshTurnOnInSettings => '設定でオンにする';
+
+  @override
+  String get freshContinueWithout => '許可せずに続ける';
+
+  @override
+  String get freshMoreLanguages => 'その他の言語';
+
+  @override
+  String get freshRedLightReady => '赤いランプは接続の準備ができた合図です。';
+
+  @override
+  String get freshKickerTour => 'ツアー';
+
+  @override
+  String get freshTourBody => '実際に触って覚える簡単なツアーです。約2分で終わります。';
+
+  @override
+  String get freshKickerAsk => '質問';
+
+  @override
+  String get freshAskTitle => 'Omiが質問に答えます';
+
+  @override
+  String get freshOneShortPress => '短く1回押す';
+
+  @override
+  String get freshAskOutLoud => '何でも声に出して質問';
+
+  @override
+  String get freshPressAgain => '話し終わったらもう一度ボタンを押します';
+
+  @override
+  String get freshVoiceOffDetail => '回答は画面にのみ表示';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'あなたの耳だけに届きます';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'ヘッドフォンがないときはスマートフォンのスピーカーを使用';
+
+  @override
+  String get freshKickerPower => '電源';
+
+  @override
+  String get freshTurnOffTitle => 'Omiの電源の切り方を覚えましょう';
+
+  @override
+  String get freshTurnOffDetail => 'ランプが消え、Omiの電源が切れます';
+
+  @override
+  String get freshTurnOnTitle => 'Omiの電源の入れ方を覚えましょう';
+
+  @override
+  String get freshTurnOnPress => 'ボタンを1回押します';
+
+  @override
+  String get freshTurnOnDetail => 'Omiが振動し、録音を再開します';
+
+  @override
+  String get freshLightBlue => '青';
+
+  @override
+  String get freshLightRed => '赤';
+
+  @override
+  String get freshLightNone => '消灯';
+
+  @override
+  String get freshLightReady => '接続の準備完了';
+
+  @override
+  String get freshDoubleTapTitle => 'ダブルタップの動作を選択';
+
+  @override
+  String get freshMuteDetail => 'プライバシーを守りたいときに録音を一時停止';
+
+  @override
+  String get freshEndDetail => '会話を保存して新しい会話を開始';
+
+  @override
+  String get freshStarDetail => '重要な会話としてマーク';
+
+  @override
+  String get freshAskSummary => '押して、話して、もう一度押す';
+
+  @override
+  String get freshVoiceAnswers => '音声での回答';
+
+  @override
+  String get freshHoldButton => 'ボタンを長押し';
+
+  @override
+  String get freshReplay => 'このツアーは設定からいつでも見直せます。';
+
+  @override
+  String get freshKickerFirstRecording => '初めての録音';
+
+  @override
+  String get freshWorkTitle => 'どんな仕事をしていますか？';
+
+  @override
+  String get freshWorkFounder => '創業者';
+
+  @override
+  String get freshWorkManager => 'マネージャー';
+
+  @override
+  String get freshWorkEngineer => 'エンジニア';
+
+  @override
+  String get freshWhyTitle => 'Omiを選んだ理由は？';
+
+  @override
+  String get freshChooseAny => '複数選択可';
+
+  @override
+  String get freshWhyMeetings => '会議';
+
+  @override
+  String get freshWhyStudying => '勉強';
+
+  @override
+  String get freshKickerOneQuestion => '1つだけ質問';
+
+  @override
+  String get freshKickerAiTools => 'AIツール';
+
+  @override
+  String get freshAiToolsTitle => 'あなたのAIに耳を';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return '$appを接続';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'あと少しです';
+
+  @override
+  String get freshUseOnMac => 'MacでOmiを使う';
+
+  @override
+  String get freshWhileYouWait => 'お待ちの間に';
+
+  @override
+  String get freshTrialReminder => 'トライアルが終わる前にお知らせします。';
 }

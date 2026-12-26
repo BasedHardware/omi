@@ -321,10 +321,12 @@ class HomeProvider extends ChangeNotifier {
 
         // Show language dialog after a short delay to ensure UI is ready. Not during onboarding:
         // it has its own language step, and the required sheet would cover whichever step a
-        // relaunch resumed on, consent included (#20788).
+        // relaunch resumed on, consent included (#20788). A returning person on a new install is
+        // past onboarding but still has to agree first.
         Future.delayed(const Duration(milliseconds: 500), () {
           if (generation == _sessionGeneration &&
               SharedPreferencesUtil().onboardingCompleted &&
+              SharedPreferencesUtil().aiConsentGiven &&
               globalNavigatorKey.currentContext != null) {
             showLanguageDialogIfNeeded(globalNavigatorKey.currentContext!);
           }

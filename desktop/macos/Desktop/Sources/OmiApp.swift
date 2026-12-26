@@ -100,6 +100,8 @@ class AuthState: ObservableObject {
     guard sessionPhase != phase else { return }
     sessionPhase = phase
     NSLog("OMI AUTH: session phase -> %@", String(describing: phase))
+    // The account may have been deleted on another device.
+    if phase == .needsReauth { AnalyticsManager.shared.forgetPerson() }
   }
 
   /// Get the user's Firebase UID from UserDefaults (fallback when Firebase SDK auth fails)

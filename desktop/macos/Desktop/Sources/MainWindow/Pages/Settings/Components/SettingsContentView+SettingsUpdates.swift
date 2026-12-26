@@ -187,10 +187,7 @@ extension SettingsContentView {
           throw AuthError.notSignedIn
         }
         try await APIClient.shared.deleteAccount()
-        // The backend has durably admitted deletion. Persist the cleanup owner
-        // before any local transition so a crash/relaunch cannot restore this
-        // accepted account and migrate its local Rewind data into a new UID.
-        UserDefaults.standard.set(deletionOwner, forKey: .acceptedAccountDeletionOwnerId)
+        AuthService.shared.recordAcceptedAccountDeletion(ownerID: deletionOwner)
         await MainActor.run {
           appState.stopTranscription()
           ProactiveAssistantsPlugin.shared.stopMonitoring(reason: .accountDeleted)
