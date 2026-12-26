@@ -24,8 +24,12 @@ def _to_utc(dt: datetime) -> datetime:
 class StoreMeetingRequest(BaseModel):
     """Request to store/update a calendar meeting"""
 
-    calendar_event_id: str = Field(min_length=1, description="External calendar system ID (macOS/Google/Outlook event ID)")
-    calendar_source: str = Field(min_length=1, description="Source: 'macos_calendar', 'google_calendar', 'outlook_calendar'")
+    calendar_event_id: str = Field(
+        min_length=1, description="External calendar system ID (macOS/Google/Outlook event ID)"
+    )
+    calendar_source: str = Field(
+        min_length=1, description="Source: 'macos_calendar', 'google_calendar', 'outlook_calendar'"
+    )
     title: str = Field(description="Meeting title")
     start_time: datetime = Field(description="Meeting start time")
     end_time: datetime = Field(description="Meeting end time")
@@ -120,6 +124,20 @@ class ReconcileDeviceMeetingsRequest(BaseModel):
     window_start: datetime
     window_end: datetime
     live_event_ids: List[str] = Field(default_factory=list, max_length=5000)
+
+    @field_validator('calendar_source', mode='before')
+    @classmethod
+    def strip_calendar_source(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator('live_event_ids', mode='before')
+    @classmethod
+    def strip_live_event_ids(cls, value):
+        # Stored event ids are stripped at write time; a padded live id must
+        # still match, or reconcile would tombstone a meeting the device has.
+        if isinstance(value, list):
+            return [item.strip() if isinstance(item, str) else item for item in value]
+        return value
 
 
 class ReconcileDeviceMeetingsResponse(BaseModel):
