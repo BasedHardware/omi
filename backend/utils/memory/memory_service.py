@@ -20,6 +20,7 @@ from typing import (
     Literal,
     NoReturn,
     Optional,
+    Sequence,
     Set,
     Tuple,
     cast,
@@ -38,7 +39,6 @@ from database.conversation_markers import ConversationMarkersUnavailable, has_ma
 from database.conversation_sources import (
     deletions_carried_out,
     memory_conversation_ids,
-    names_a_document,
     visible_records,
 )
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
@@ -678,6 +678,30 @@ class HistoricalMemoryRecord:
     # False when the row is an index stub (id + sort timestamps only). Merge
     # and suppression use stubs; the mixed list hydrates only the emitted page.
     hydrated: bool = True
+    # The API model normalizes memory_id and ignores evidence.conversation_id.
+    historical_sources: frozenset[str] = frozenset()
+
+
+def _inactive_sources(raw: Dict[str, Any]) -> frozenset[str]:
+    """Read source identities before API normalization. Unknown evidence stops a destructive scan."""
+    sources = []
+    legacy = raw.get('memory_id')
+    if legacy is not None and legacy != raw.get('id'):
+        sources.append(legacy)
+    evidence = raw.get('evidence')
+    if evidence is not None:
+        if not isinstance(evidence, list):
+            raise MemoryBackingStoreUnavailable("Historical evidence unavailable", stream="historical")
+        for entry in evidence:
+            if not isinstance(entry, dict):
+                raise MemoryBackingStoreUnavailable("Historical evidence unavailable", stream="historical")
+            if entry.get('conversation_id') is not None:
+                sources.append(entry['conversation_id'])
+            if entry.get('source_type') == 'conversation' and entry.get('source_id') is not None:
+                sources.append(entry['source_id'])
+    if not all(isinstance(key, str) for key in sources):
+        raise MemoryBackingStoreUnavailable("Historical evidence unavailable", stream="historical")
+    return frozenset(sources)
 
 
 def _memory_word_matcher(query: str) -> Optional[Callable[[str], bool]]:
@@ -1016,7 +1040,14 @@ class HistoricalMemoryAdapter:
             decrypted = memories_db.prepare_memory_for_read(raw, uid) or raw
             decrypted = dict(decrypted)
             decrypted['id'] = raw.get('id')
+            sources: frozenset[str] = frozenset()
+            if include_inactive and (raw.get('user_review') is False or raw.get('invalid_at') is not None):
+                sources = _inactive_sources(decrypted)
+                # Old evidence need not have a modern evidence_id. The scan only uses the links.
+                decrypted.pop('evidence', None)
             record = self._adapt(uid, decrypted, include_locked_content=include_locked_content)
+            if record is not None and sources:
+                record = replace(record, historical_sources=sources)
             if record is None or not self.matches_device(record, device_scope_request):
                 slots.append((None, scan_cursor))
             else:
@@ -4686,13 +4717,13 @@ class MemoryService:
                 record, conversation_id, cascade_sources
             ):
                 continue
-            if not cascade_sources or memory.edited or memory.manually_added:
+            if not cascade_sources or memory.edited or memory.manually_added or memory.category == 'manual':
                 protected.add(memory.id)
                 continue
             others[memory.id] = {
                 source
                 for source in memory_source_index.conversation_sources(record)
-                if source not in cascade_sources and names_a_document(source)
+                if source != conversation_id and source not in cascade_sources
             }
         if not others:
             return protected
@@ -4712,6 +4743,8 @@ class MemoryService:
         claim_destructive_gate: bool = True,
         cascade_sources: frozenset[str] = frozenset(),
     ) -> Optional[Dict[str, Any]]:
+        if cascade_sources and not claim_destructive_gate:
+            raise ValueError("A conversation cascade requires the account gate")
         coalesce = firestore_read_levers.lever_enabled('ledger_purge_coalesce', uid)
         deferred_ids: List[str] = []
         if coalesce:
@@ -4737,14 +4770,38 @@ class MemoryService:
         # target instead of deleting both source and target memories.
         if on_authoritative_commit is not None:
             on_authoritative_commit()
+        self._finish_retraction(
+            uid, conversation_id, cascade_sources, result=result, deferred_ids=deferred_ids, coalesce=coalesce
+        )
+        return result
+
+    @_legal_hold_gated_deletion
+    def retract_inactive_conversation_memories(
+        self, uid: str, conversation_id: str, cascade_sources: frozenset[str]
+    ) -> None:
+        """Finish a developer cascade after the audio gate, without repeating the canonical commit."""
+        self._finish_retraction(uid, conversation_id, cascade_sources, inactive_only=True)
+
+    def _finish_retraction(
+        self,
+        uid: str,
+        conversation_id: str,
+        cascade_sources: frozenset[str],
+        *,
+        result: Optional[Dict[str, Any]] = None,
+        deferred_ids: Sequence[str] = (),
+        coalesce: bool = False,
+        inactive_only: bool = False,
+    ) -> None:
         left_alone: set[str] = set()
 
         def scan() -> List[HistoricalMemoryRecord]:
-            records = self._keep_person_history(
-                uid,
-                conversation_id,
-                self.history.all_live(uid, include_inactive=True),
-            )
+            records = self.history.all_live(uid, include_inactive=True)
+            if inactive_only:
+                # Index the full scan even though this pass owns only inactive rows.
+                left_alone.update(r.memory.id for r in records if not memory_source_index.inactive(r))
+            else:
+                records = self._keep_person_history(uid, conversation_id, records)
             left_alone.update(
                 self._inactive_rows_to_leave(uid, conversation_id, records, cascade_sources=cascade_sources)
             )
@@ -4764,14 +4821,14 @@ class MemoryService:
         old_copies = {
             memory_id
             for memory_id in historical_ids
-            if read_canonical_memory_item(uid, memory_id, db_client=self.db_client) is not None
+            if read_canonical_memory_item(uid, memory_id, db_client=self.db_client, include_inactive=True) is not None
         }
         retracted_ids = list(dict.fromkeys(list(result.get("retracted_memory_ids") or []) if result else []))
         all_ids = list(
             dict.fromkeys(retracted_ids + [memory_id for memory_id in historical_ids if memory_id not in old_copies])
         )
         if coalesce:
-            all_ids = list(dict.fromkeys(all_ids + deferred_ids))
+            all_ids = list(dict.fromkeys([*all_ids, *deferred_ids]))
         if all_ids:
             # Historical suppression must commit before the authoritative fence
             # advances. A suppression failure leaves the callback unfired so
@@ -4813,10 +4870,12 @@ class MemoryService:
                     reason="conversation_memory_retraction",
                     preserve_source_replacement_receipts=True,
                 )
-        if historical_ids and cascade_sources:
-            self._invalidate_prompt_cache(uid)
-        for memory_id in historical_ids:
-            HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client, required=True)
+        try:
+            for memory_id in historical_ids:
+                HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client, required=True)
+        finally:
+            if historical_ids and cascade_sources:
+                self._invalidate_prompt_cache(uid)
         _delete_historical_privacy_overrides(uid, all_ids, db_client=self.db_client)
         if retracted_ids:
             try:
@@ -4833,7 +4892,6 @@ class MemoryService:
                     status_code=503,
                     detail="Conversation memory replacement receipt cleanup unavailable",
                 ) from exc
-        return result
 
     def replace_conversation_memories(
         self,

@@ -89,6 +89,8 @@ def deletions_carried_out(uid: str, ids: set[str], *, client=None) -> set[str]:
     An id without a record is not one of them, nor is a record that a merge wrote (its words live on in
     another conversation) or that still waits on a legal hold.
     """
+    if not uid or not names_a_document(uid):
+        raise ConversationMarkersUnavailable("Invalid owner")
     keys = sorted(filter(names_a_document, ids))
     deleted: set[str] = set()
     if not keys:
@@ -99,7 +101,7 @@ def deletions_carried_out(uid: str, ids: set[str], *, client=None) -> set[str]:
         for start in range(0, len(keys), 100):
             markers = client.get_all(
                 [user.collection('deleted_conversations').document(key) for key in keys[start : start + 100]],
-                field_paths=['sync_merged_into', 'kept_by_merge', 'legal_hold_deferred', 'memory_cascade'],
+                field_paths=['sync_merged_into', 'kept_by_merge', 'legal_hold_deferred'],
                 timeout=BATCH_READ_SECONDS,
                 retry=FIRESTORE_NO_RETRY,
             )
@@ -110,18 +112,17 @@ def deletions_carried_out(uid: str, ids: set[str], *, client=None) -> set[str]:
                 marker = doc.to_dict() or {}
                 if any(marker.get(key) for key in ('sync_merged_into', 'kept_by_merge', 'legal_hold_deferred')):
                     continue
-                # A developer cascade hides its source under the memory gate. The audio phase
-                # removes the raw row later, possibly after a second cascade has taken the gate.
-                if marker.get('memory_cascade') is True:
-                    deleted.add(doc.id)
-                else:
-                    candidates.append(user.collection('conversations').document(doc.id))
-            # For older or unqualified markers, require confirmation from the row itself.
+                candidates.append(user.collection('conversations').document(doc.id))
+            # A marker alone proves intent. Until the raw row is gone or retired it still backs shared rows.
             if candidates:
                 for row in client.get_all(
-                    candidates, field_paths=['deleted'], timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY
+                    candidates,
+                    field_paths=['deleted', 'sync_merged_into'],
+                    timeout=BATCH_READ_SECONDS,
+                    retry=FIRESTORE_NO_RETRY,
                 ):
-                    if not row.exists or (row.to_dict() or {}).get('deleted') is True:
+                    data = row.to_dict() or {}
+                    if not row.exists or (data.get('deleted') is True and not data.get('sync_merged_into')):
                         deleted.add(row.id)
     except Exception as exc:
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc

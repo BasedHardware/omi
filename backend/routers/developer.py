@@ -2864,20 +2864,14 @@ def delete_conversation_endpoint(
                     peer_kinds=frozenset({'audio_conversation_deletion'}),
                 ):
                     cascade_sources = conversation_tombstones.record_deletion(
-                        uid, conversation_id, expected_exists=True, memory_cascade=True
+                        uid, conversation_id, expected_exists=True
                     )
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                     if not retraction_can_be_skipped(
-                        uid,
-                        conversation_id,
-                        memory_service=memory_service,
-                        db_client=db_client,
-                        cascade_sources=cascade_sources,
+                        uid, conversation_id, memory_service=memory_service, db_client=db_client
                     ):
                         try:
-                            memory_service.retract_conversation_memories(
-                                uid, conversation_id, cascade_sources=cascade_sources
-                            )
+                            memory_service.retract_conversation_memories(uid, conversation_id)
                         except ConversationReplacementConflictError as error:
                             logger.exception('event=conversation_delete outcome=retraction_conflict')
                             raise HTTPException(
@@ -2923,12 +2917,21 @@ def delete_conversation_endpoint(
                 # because Firestore does not cascade and the GCS objects have no other cleanup.
                 delete_conversation_screen_frames(uid, conversation_id)
 
-            # Deletes the conversation doc itself (and any sync-merge sources) as its
-            # default deleter, alongside photo/frame-request GCS evidence. Kept inside
-            # the gate-exception handler so retained sync-donor retraction conflicts map
-            # to retryable 409 rather than 500.
+            # Decide the last source only after audio succeeds. Keep the same gate until the
+            # parent and its joined sources are gone, so two overlapping cascades serialize here.
             try:
-                delete_conversation_and_frame_evidence(uid, conversation_id)
+                if cascade:
+                    with destructive_operation_gate(
+                        uid,
+                        kind='explicit_memory_deletion',
+                        firestore_client=db_client,
+                        wait_seconds=20.0,
+                        peer_kinds=frozenset({'audio_conversation_deletion'}),
+                    ):
+                        memory_service.retract_inactive_conversation_memories(uid, conversation_id, cascade_sources)
+                        delete_conversation_and_frame_evidence(uid, conversation_id)
+                else:
+                    delete_conversation_and_frame_evidence(uid, conversation_id)
             except object_lake.LakeFetchError as error:
                 raise HTTPException(
                     status_code=503, detail='Conversation storage deletion is busy, please retry'

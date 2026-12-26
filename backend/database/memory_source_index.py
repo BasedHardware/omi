@@ -179,6 +179,7 @@ def store(uid: str, observed: Snapshot, conversation_ids: Iterable[str], *, fire
 
 def conversation_sources(record: Any) -> Iterator[str]:
     """Every conversation id ``names`` can match for this historical record."""
+    yield from getattr(record, 'historical_sources', ())
     if isinstance(record.memory.conversation_id, str):
         yield record.memory.conversation_id
     for evidence in record.memory.evidence:
@@ -188,10 +189,7 @@ def conversation_sources(record: Any) -> Iterator[str]:
 
 def names(record: Any, conversation_id: str) -> bool:
     """Whether this historical record cites the conversation."""
-    return record.memory.conversation_id == conversation_id or any(
-        evidence.source_type == "conversation" and evidence.source_id == conversation_id
-        for evidence in record.memory.evidence
-    )
+    return conversation_id in conversation_sources(record)
 
 
 def inactive(record: Any) -> bool:

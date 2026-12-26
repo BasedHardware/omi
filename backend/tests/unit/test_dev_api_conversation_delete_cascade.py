@@ -510,6 +510,15 @@ def test_dev_delete_cascade_retracts_only_deleted_conversation_memory(monkeypatc
             gate_events.append(('exit', kind))
             active_gate.pop()
 
+    db.docs[f'users/{UID}/conversations/conv-a']['sync_merged_from'] = ['joined']
+
+    def finish(uid, cid, sources):
+        assert sources == {'conv-a', 'joined'}
+        assert active_gate == [(UID, 'explicit_memory_deletion')]
+        assert gate_events[-2] == ('exit', 'audio_conversation_deletion')
+        assert f'users/{uid}/conversations/{cid}' in db.docs
+
+    monkeypatch.setattr(MemoryService, 'retract_inactive_conversation_memories', staticmethod(finish))
     _bind_attrs(monkeypatch, [('database.legal_holds.destructive_operation_gate', track_gate)])
     assert stored_active_facts() == [FACT_A, FACT_B]
 
@@ -529,6 +538,8 @@ def test_dev_delete_cascade_retracts_only_deleted_conversation_memory(monkeypatc
         ('exit', 'explicit_memory_deletion'),
         ('enter', 'audio_conversation_deletion'),
         ('exit', 'audio_conversation_deletion'),
+        ('enter', 'explicit_memory_deletion'),
+        ('exit', 'explicit_memory_deletion'),
     ]
 
 
@@ -649,7 +660,7 @@ def test_dev_delete_cascade_hold_between_gates_and_retry_after_release(monkeypat
 
     assert first.status_code == 409
     assert first.json()['detail'] == 'account_gate_busy'
-    assert db.docs[f'users/{UID}/deleted_conversations/conv-a']['memory_cascade'] is True
+    assert 'memory_cascade' not in db.docs[f'users/{UID}/deleted_conversations/conv-a']
     assert stored_active_facts() == [FACT_B]
     assert f'users/{UID}/conversations/conv-a' in db.docs
     mock_audio.assert_not_called()
@@ -717,8 +728,8 @@ def test_dev_delete_cascade_conflict_returns_503_before_media_or_doc_delete(monk
 
     assert resp.status_code == 503
     assert resp.json()['detail'] == 'Conversation memory retraction is busy, please retry'
-    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True, memory_cascade=True)
-    mock_retract.assert_called_once_with(UID, 'conv-1', cascade_sources=frozenset({'conv-1', 'joined'}))
+    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True)
+    mock_retract.assert_called_once_with(UID, 'conv-1')
     mock_audio.assert_not_called()
     mock_frames.assert_not_called()
     mock_evidence.assert_not_called()
@@ -801,6 +812,7 @@ def test_dev_delete_cascade_skips_retraction_when_scope_empty(monkeypatch):
             ('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock()),
             ('services.conversation_frame_evidence.delete_conversation_and_frame_evidence', mock_evidence),
             ('utils.memory.retraction_scope.retraction_can_be_skipped', lambda *a, **kw: True),
+            (MemoryService, 'retract_inactive_conversation_memories', MagicMock()),
             (MemoryService, 'retract_conversation_memories', mock_retract),
             (dev_routes.vector_db, 'delete_vector', MagicMock()),
             (dev_routes.vector_db, 'delete_transcript_chunk_vectors', MagicMock()),
@@ -812,6 +824,6 @@ def test_dev_delete_cascade_skips_retraction_when_scope_empty(monkeypatch):
 
     assert resp.status_code == 200
     assert resp.json() == {'success': True}
-    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True, memory_cascade=True)
+    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True)
     mock_retract.assert_not_called()
     mock_evidence.assert_called_once_with(UID, 'conv-1')

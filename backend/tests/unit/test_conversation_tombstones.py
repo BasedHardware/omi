@@ -197,6 +197,15 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert not tombstones.is_deleted('other-user', 'c')
 
 
+@pytest.mark.parametrize('expected_exists', [True, False])
+@pytest.mark.parametrize('donors', ['not-a-list', [None], [''], ['parts/wrong'], ['..']])
+def test_invalid_joined_sources_refused_before_writing_a_marker(store, expected_exists, donors):
+    store.rows['users/u/conversations/c']['sync_merged_from'] = donors
+    with pytest.raises(tombstones.ConversationDeleteTargetChanged):
+        tombstones.record_deletion('u', 'c', expected_exists=expected_exists)
+    assert 'users/u/deleted_conversations/c' not in store.rows
+
+
 def test_merge_donor_is_distinguishable_from_an_owner_deletion_on_retry(store):
     tombstones.record_deletion('u', 'c', kept_by_merge=True)
     tombstones.record_deletion('u', 'c')

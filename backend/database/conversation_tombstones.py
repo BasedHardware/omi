@@ -459,7 +459,6 @@ def record_deletion(
     *,
     expected_exists: bool = False,
     kept_by_merge: bool = False,
-    memory_cascade: bool = False,
 ) -> frozenset[str]:
     """Tombstone the row and return the source ids from the snapshot that committed the deletion."""
     from config.go_batch import workerd_url
@@ -484,14 +483,27 @@ def record_deletion(
 
     uncut = None
     row = {} if expected_exists or deferred is not None else conversation_ref.get().to_dict() or {}
-    if expected_exists or deferred is not None or memory_cascade or _is_card(row):
+
+    def source_ids(snapshot):
+        donors = snapshot.get('sync_merged_from')
+        if donors is None:
+            return frozenset({conversation_id})
+        from database.conversation_sources import names_a_document
+
+        if not isinstance(donors, list) or not all(isinstance(key, str) and names_a_document(key) for key in donors):
+            raise ConversationDeleteTargetChanged(conversation_id)
+        return frozenset({conversation_id, *donors})
+
+    sources = source_ids(row)
+    if expected_exists or deferred is not None or _is_card(row):
 
         def body(transaction, write_recordings):
-            nonlocal row
+            nonlocal sources
             row_snapshot = conversation_ref.get(transaction=transaction)
             row = row_snapshot.to_dict() or {}
             if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
                 raise ConversationDeleteTargetChanged(conversation_id)
+            sources = source_ids(row)
             tombstone = tombstone_ref.get(transaction=transaction)
             # A merged source is on the list of the conversation it merged into.
             owes_audio = deferred is not None and not row.get('sync_merged_into')
@@ -504,12 +516,7 @@ def record_deletion(
             held = _is_card(row) and _held(transaction, db, uid)
             recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
             if not tombstone.exists:
-                marker = _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge)
-                if memory_cascade:
-                    marker['memory_cascade'] = True
-                transaction.create(tombstone_ref, marker)
-            elif memory_cascade and not (tombstone.to_dict() or {}).get('memory_cascade'):
-                transaction.set(tombstone_ref, {'memory_cascade': True}, merge=True)
+                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge))
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
             for reference, fields in obligations:
@@ -552,7 +559,4 @@ def record_deletion(
         from database.batch_pipeline_purge import purge_batch_owner
 
         purge_batch_owner(uid, conversation_id=conversation_id)
-    donors = row.get('sync_merged_from') or []
-    if not isinstance(donors, list) or not all(isinstance(key, str) and key for key in donors):
-        raise ConversationDeleteTargetChanged(conversation_id)
-    return frozenset({conversation_id, *donors})
+    return sources
