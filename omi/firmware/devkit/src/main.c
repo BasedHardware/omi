@@ -7,6 +7,7 @@
 #include "config.h"
 #include "led.h"
 #include "mic.h"
+#include "notify_cache.h"
 #include "sdcard.h"
 #include "speaker.h"
 #include "storage.h"
@@ -239,6 +240,15 @@ int main(void)
     if (err) {
         LOG_ERR("Failed to initialize storage (err %d)", err);
     }
+
+#ifdef CONFIG_OMI_ENABLE_NOTIFICATION_CACHE
+    LOG_PRINTK("\n");
+    LOG_INF("Initializing notification cache...\n");
+    err = notify_cache_init();
+    if (err) {
+        LOG_ERR("Failed to initialize notification cache (err %d)", err);
+    }
+#endif
 #endif
 
     // Enable haptic

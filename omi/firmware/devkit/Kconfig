@@ -55,4 +55,13 @@ config OMI_ENABLE_HAPTIC
         "Enable the haptic support."
     default n
 
+config OMI_ENABLE_NOTIFICATION_CACHE
+    bool "Notification audio cache"
+    depends on OMI_ENABLE_OFFLINE_STORAGE
+    depends on OMI_ENABLE_SPEAKER
+    help
+        "Cache pre-rendered notification audio clips on SD card for offline playback.
+         Clips are stored in /notify with metadata, expiry, and a playback queue."
+    default n
+
 endmenu
