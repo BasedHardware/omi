@@ -86,18 +86,24 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
   }
 
   Widget _buildFilteredAppsSlivers() {
-    return Selector<AppProvider, List<App>>(
-      selector: (context, provider) => provider.filteredApps,
-      builder: (context, filteredApps, child) {
+    return Selector<AppProvider, (List<App>, bool)>(
+      selector: (context, provider) => (provider.filteredApps, provider.searchFailed),
+      builder: (context, state, child) {
+        final (filteredApps, searchFailed) = state;
         if (filteredApps.isEmpty) {
           return SliverPadding(
             padding: EdgeInsets.only(top: MediaQuery.sizeOf(context).height * 0.3),
             sliver: SliverToBoxAdapter(
-              child: OmiEmptyState(
-                icon: Icons.search_off,
-                title: context.l10n.noAppsFound,
-                message: context.l10n.tryAdjustingSearch,
-              ),
+              child: searchFailed
+                  ? OmiErrorState(
+                      message: context.l10n.checkConnectionTryAgain,
+                      onRetry: context.read<AppProvider>().performServerSearch,
+                    )
+                  : OmiEmptyState(
+                      icon: Icons.search_off,
+                      title: context.l10n.noAppsFound,
+                      message: context.l10n.tryAdjustingSearch,
+                    ),
             ),
           );
         }

@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/goals.dart';
 import 'package:omi/backend/http/api/messages.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/gen/action_items_folders_wire.g.dart' as wire;
 import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/backend/schema/message.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/chat/widgets/ai_message.dart';
 import 'package:omi/providers/action_items_provider.dart';
@@ -15,6 +19,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/goals_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/providers/message_provider.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 
 /// Records the single task-mutation path instead of hitting the network.
 class _RecordingActionItemsProvider extends ActionItemsProvider {
@@ -79,11 +84,24 @@ class _StubMemoriesProvider extends MemoriesProvider {
 }
 
 class _StubGoalsProvider extends GoalsProvider {
+  _StubGoalsProvider() : super(goalsFetcher: _noGoals);
+
+  static Future<List<Goal>?> _noGoals() async => const [];
+
   @override
   bool get isLoading => false;
 }
 
 void main() {
+  setUp(() async {
+    PlatformManager.initializeForLocalHarness();
+    // Cards whose item is not loaded ask the server: a dead loopback port answers with a failure.
+    Env.overrideApiBaseUrl('http://127.0.0.1:9/');
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+  });
+  tearDown(Env.clearApiBaseUrlOverrideForTesting);
+
   ActionItemWithMetadata task({required String id, bool completed = false}) {
     return wire.GeneratedActionItemResponse(id: id, description: 'Send the launch email', completed: completed);
   }
@@ -180,6 +198,7 @@ void main() {
       message: messageWithBlocks(),
       tasks: [task(id: 'task-1')],
     );
+    await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('chat-block-taskCard-block-task')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-taskCard-block-task-toggle')), findsOneWidget);
@@ -190,8 +209,7 @@ void main() {
     expect(find.byKey(const Key('chat-block-captureLink-block-capture-open')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-conversationLink-block-conversation')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-conversationLink-block-conversation-open')), findsOneWidget);
-    expect(find.byKey(const Key('chat-block-memoryLink-block-memory-unresolved')), findsOneWidget);
-    expect(find.byKey(const Key('chat-block-memoryLink-block-memory-retry')), findsOneWidget);
+    expect(find.byKey(const Key('chat-block-memoryLink-block-memory-open')), findsOneWidget);
     expect(find.byKey(const Key('chat-block-questionCard-block-question')), findsOneWidget);
 
     // Message text is preserved beside the components.
@@ -202,11 +220,23 @@ void main() {
     expect(find.text('Send the launch email'), findsOneWidget);
   });
 
-  testWidgets('an unresolved task shows the unavailable state', (tester) async {
+  testWidgets('a task the server could not be asked about offers another try, never "gone"', (tester) async {
     await pumpBlocks(tester, message: messageWithBlocks());
+    await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('chat-block-taskCard-block-task-unavailable')), findsOneWidget);
+    expect(find.byKey(const Key('chat-block-taskCard-block-task-retry')), findsOneWidget);
+    expect(find.byKey(const Key('chat-block-taskCard-block-task-unavailable')), findsNothing);
     expect(find.byKey(const Key('chat-block-taskCard-block-task-toggle')), findsNothing);
+
+    // A retry shows refresh; a card that opens something shows the arrow.
+    for (final (button, icon) in [
+      ('taskCard-block-task-retry', Icons.refresh),
+      ('memoryLink-block-memory-open', Icons.chevron_right),
+      ('captureLink-block-capture-open', Icons.chevron_right),
+    ]) {
+      final shown = find.descendant(of: find.byKey(Key('chat-block-$button')), matching: find.byType(Icon));
+      expect(tester.widgetList<Icon>(shown).last.icon, icon, reason: button);
+    }
   });
 
   testWidgets('tapping the task checkbox toggles it through the tasks provider', (tester) async {

@@ -282,6 +282,9 @@ func (p Ports) sample(ctx context.Context, c call, in input) (output, error) {
 	if filename == "" || filename == "." || filename == ".." {
 		return output{}, Refuse(404, "Sample not found")
 	}
+	if sampleID, sent := query(in, "sample_id"); sent && sampleID != filename {
+		return output{}, Refuse(409, "Sample list changed")
+	}
 	if err = p.Storage.Speech(ctx, c, id, filename); err != nil {
 		return output{}, err
 	}

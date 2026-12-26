@@ -174,27 +174,23 @@ class RecentChangeRow extends StatelessWidget {
         onTap: onOpen,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.xs, OmiSpacing.xs),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  latest.title,
-                  style: OmiType.subhead.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: undone ? OmiColors.textSecondary : null,
-                    decoration: undone ? TextDecoration.lineThrough : null,
-                  ),
-                ),
+          child: OmiActionRow(
+            gap: 0,
+            action: OmiButton.tertiary(
+              key: ValueKey('recent_change_toggle_${latest.changeId}'),
+              label: undone ? l10n.redo : (multiple && group.active.length > 1 ? l10n.reviewChangeUndoAll : l10n.undo),
+              size: OmiButtonSize.compact,
+              isLoading: busy,
+              onPressed: busy ? null : onToggleAll,
+            ),
+            child: Text(
+              latest.title,
+              style: OmiType.subhead.copyWith(
+                fontWeight: FontWeight.w600,
+                color: undone ? OmiColors.textSecondary : null,
+                decoration: undone ? TextDecoration.lineThrough : null,
               ),
-              OmiButton.tertiary(
-                key: ValueKey('recent_change_toggle_${latest.changeId}'),
-                label:
-                    undone ? l10n.redo : (multiple && group.active.length > 1 ? l10n.reviewChangeUndoAll : l10n.undo),
-                size: OmiButtonSize.compact,
-                isLoading: busy,
-                onPressed: busy ? null : onToggleAll,
-              ),
-            ],
+            ),
           ),
         ),
       ),

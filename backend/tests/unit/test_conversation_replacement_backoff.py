@@ -320,3 +320,88 @@ def test_unknown_empty_set_intent_is_rejected():
         replace_conversation_sourced_memories(
             UID, CONVERSATION_ID, [], db_client=_extraction_db(), empty_set_intent="oops"
         )
+
+
+def _payload(content: str) -> dict:
+    return _sample_memory_payload(uid=UID, conversation_id=CONVERSATION_ID, content=content)
+
+
+def _reprocess(db, *contents: str) -> dict:
+    return replace_conversation_sourced_memories(
+        UID, CONVERSATION_ID, [_payload(content) for content in contents], db_client=db, empty_set_intent="extraction"
+    )
+
+
+def _active_content(db) -> list[str]:
+    prefix = f"users/{UID}/memory_items/"
+    return sorted(
+        row["content"]
+        for path, row in db.docs.items()
+        if path.startswith(prefix) and row["status"] == MemoryItemStatus.active.value
+    )
+
+
+@pytest.fixture
+def _no_projection_purge(monkeypatch):
+    canonical_adapter = importlib.import_module("utils.memory.canonical_memory_adapter")
+    monkeypatch.setattr(canonical_adapter, "purge_canonical_memory_projections", lambda *a, **k: None)
+    return canonical_adapter
+
+
+def test_reprocess_keeps_the_memory_the_user_corrected(_no_projection_purge):
+    db = _extraction_db()
+    _reprocess(db, "Partner is named Ann", "User enjoys hiking")
+    corrected_id = _payload("Partner is named Ann")["id"]
+    _no_projection_purge.update_canonical_memory_content(UID, corrected_id, "Partner is named Anna", db_client=db)
+
+    # The model repeats its old sentence, repeats the correction, and finds one new fact.
+    result = _reprocess(db, "Partner is named Ann", "partner is named  Anna", "User enjoys running")
+
+    assert _active_content(db) == ["Partner is named Anna", "User enjoys running"]
+    corrected = db.docs[f"users/{UID}/memory_items/{corrected_id}"]
+    assert corrected["user_asserted"] is True
+    assert corrected["promotion"]["user_review"] is True
+    assert result["committed_memory_ids"] == [_payload("User enjoys running")["id"]]
+    assert result["skipped_memory_ids"] == sorted([corrected_id, _payload("partner is named  Anna")["id"]])
+
+
+def test_reprocess_keeps_a_memory_marked_wrong_rejected(_no_projection_purge):
+    db = _extraction_db()
+    _reprocess(db, "User lives in Oslo")
+    rejected_id = _payload("User lives in Oslo")["id"]
+    _no_projection_purge.update_canonical_memory_review(UID, rejected_id, False, db_client=db)
+
+    for contents in (("User lives in Oslo",), ("User lives in Oslo", "User enjoys running")):
+        _reprocess(db, *contents)
+        assert db.docs[f"users/{UID}/memory_items/{rejected_id}"]["promotion"]["user_review"] is False
+    assert _active_content(db) == ["User enjoys running", "User lives in Oslo"]
+
+
+def test_deleting_the_conversation_still_removes_corrected_memories(_no_projection_purge):
+    db = _extraction_db()
+    _reprocess(db, "Partner is named Ann")
+    corrected_id = _payload("Partner is named Ann")["id"]
+    _no_projection_purge.update_canonical_memory_content(UID, corrected_id, "Partner is named Anna", db_client=db)
+
+    result = replace_conversation_sourced_memories(UID, CONVERSATION_ID, [], db_client=db, claim_destructive_gate=False)
+
+    assert result["retracted_memory_ids"] == [corrected_id]
+    assert _active_content(db) == []
+
+
+def test_reprocess_leaves_a_deleted_memory_deleted_and_saves_the_rest(_no_projection_purge):
+    from database.memory_apply_store import privacy_deletion_receipt_id
+
+    db = _extraction_db()
+    deleted_id = _payload("User lives in Oslo")["id"]
+    receipt_id = privacy_deletion_receipt_id(UID, deleted_id)
+    db.docs[f"users/{UID}/memory_deletion_receipts/{receipt_id}"] = {"uid": UID, "receipt_id": receipt_id}
+
+    result = _reprocess(db, "User lives in Oslo", "User enjoys running")
+
+    assert _active_content(db) == ["User enjoys running"]
+    assert result["skipped_memory_ids"] == [deleted_id]
+
+    # Nothing but the deleted fact: the rows already there stay.
+    assert _reprocess(db, "User lives in Oslo")["retracted_memory_ids"] == []
+    assert _active_content(db) == ["User enjoys running"]

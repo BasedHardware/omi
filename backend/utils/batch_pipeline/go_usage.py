@@ -4,7 +4,7 @@ Go keeps one monotonic receipt per owner and month (``/internal/batch/session-us
 debits the difference from a per-month cursor, in one transaction with the hourly and monthly
 usage it feeds, so the fair-use limits, the usage screen and the free-minutes check see Go's
 work exactly once however often, and however concurrently, it runs. Audio Python already
-debits (journals, cap holds, Records) and BYOK are never in Go's number.
+debits (cap holds, Records) and BYOK are never in Go's number.
 
 The same step feeds the Redis fair-use meter, which Go never writes: fresh speech as
 ``sync_fresh`` (live enforcement reads it) and the rest as ``sync_backfill``. Only the current
