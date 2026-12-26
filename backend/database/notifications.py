@@ -473,14 +473,14 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
     if not refused:
         return 0
 
-    tokens = list(refused)
+    # Build stripped-key map to sanitize, deduplicate, and avoid KeyError on padded keys
+    codes = {k.strip(): v for k, v in refused.items() if k and k.strip()}
+    if not codes:
+        return 0
+
+    valid_tokens = list(codes)
     removed = 0
     fresh_since = datetime.now(timezone.utc) - FRESH_TOKEN_GRACE
-
-    # Deduplicate and sanitize tokens
-    valid_tokens = list(dict.fromkeys(t.strip() for t in tokens if t and t.strip()))
-    if not valid_tokens:
-        return
 
     # Firestore IN queries support up to 30 items
     chunk_size = 30
@@ -498,23 +498,24 @@ def remove_bulk_tokens(refused: Mapping[str, str]) -> int:
             for doc in query.stream():
                 data = _typed_doc(doc)
                 created_at = data.get('created_at')
-                if refused[data['token']] in _NOT_REGISTERED_CODES and created_at and created_at > fresh_since:
+                if codes[data['token']] in _NOT_REGISTERED_CODES and created_at and created_at > fresh_since:
                     platform = doc.id.split('_', 1)[0]
                     logger.warning('fresh push token kept platform=%s', platform if platform in _PLATFORMS else 'other')
                     continue
                 batch.delete(doc.reference)
                 count += 1
-                removed += 1
 
                 # Firestore batch limit is 500 operations
                 if count >= 500:
                     batch.commit()
+                    removed += count
                     batch = db.batch()
                     count = 0
 
             # Commit remaining deletes
             if count > 0:
                 batch.commit()
+                removed += count
         except Exception as e:
             logger.warning('Failed to process bulk token removal chunk: %s', type(e).__name__)
 

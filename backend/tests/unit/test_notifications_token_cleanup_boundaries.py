@@ -46,17 +46,45 @@ def test_remove_bulk_tokens_deduplication_and_batch_commit():
     fake_client.batch.return_value = batch
 
     doc1 = MagicMock()
+    doc1.id = "ios_1"
+    doc1.to_dict.return_value = {"token": "token-1"}
     doc2 = MagicMock()
+    doc2.id = "android_2"
+    doc2.to_dict.return_value = {"token": "token-2"}
     query = fake_client.collection_group.return_value.where.return_value
     query.stream.return_value = [doc1, doc2]
 
     with patch.object(notifications_db, "db", fake_client):
-        tokens = ["token-1", " token-1 ", "token-2", "", "   ", None]
-        notifications_db.remove_bulk_tokens(tokens)
+        refused = {
+            "token-1": "NOT_FOUND",
+            " token-1 ": "NOT_FOUND",
+            "token-2": "INVALID_REGISTRATION_TOKEN",
+            "": "X",
+            "   ": "X",
+        }
+        removed = notifications_db.remove_bulk_tokens(refused)
 
+        assert removed == 2
         fake_client.collection_group.assert_called_with("fcm_tokens")
         assert batch.delete.call_count == 2
         batch.commit.assert_called_once()
+
+
+def test_remove_bulk_tokens_empty_returns_zero_and_commit_failure_counts_zero():
+    fake_client = MagicMock()
+    batch = MagicMock()
+    batch.commit.side_effect = RuntimeError("commit failed")
+    fake_client.batch.return_value = batch
+
+    doc1 = MagicMock()
+    doc1.id = "ios_1"
+    doc1.to_dict.return_value = {"token": "abc"}
+    query = fake_client.collection_group.return_value.where.return_value
+    query.stream.return_value = [doc1]
+
+    with patch.object(notifications_db, "db", fake_client):
+        assert notifications_db.remove_bulk_tokens({"": "X", "  ": "Y"}) == 0
+        assert notifications_db.remove_bulk_tokens({" abc": "NOT_FOUND"}) == 0
 
 
 def test_token_removal_exception_logging_safe(caplog):
