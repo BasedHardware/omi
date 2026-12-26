@@ -56,7 +56,7 @@ func (s *Store) DetailBody(ctx context.Context, call apix.Call, q conversations.
 	err = classify(err)
 	if r, ok := errors.AsType[refusal](err); ok {
 		// The snapshot has closed. Only Python can reacquire the enrichment lease or ask
-		// Firebase Auth when the account was created.
+		// Firebase Auth when the account was created. A status poll never owes enrichment.
 		if q.CanForwardDetail && slices.Contains(forwardedReasons(), r.reason) {
 			s.list.metrics.forwarded(r)
 			return nil, apix.ErrForwardDetail

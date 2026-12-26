@@ -583,7 +583,8 @@ BigQuery sink, same window). Each URL goes through (i) the wave's rule, simulate
   (`X-App-Platform` `ios`/`android`, sent on every app request); no guard here covers that yet.
 - **P2's guards:** `GET /v1/conversations/count` and `/hidden-noise-counts` with `status_poll`
   present go to Python. P2's template also matches those literal segments, and apid serves its
-  own count handlers there, which differ from Python's.
+  own count handlers there, which differ from Python's. A request with `X-Omi-Apid-Fallback: 1`
+  goes to Python too: it is a poll Go handed over (`pairing_unknown`).
 - **Units and env:** P1 and P2 add no unit of their own. The cumulative allowlist contract,
   though, makes their install carry everything before them, including `synchttp-receipts-wait`
   and its Cloud SQL env. Their install therefore follows receipts-wait's own approved install. Their env pins apid's conversation settings to the serving backend's, read at `ro-prod` 2026-12-15T12:32-12:43Z (`test_wave_plan.py` `PROD_BACKEND`), and the `conversation-reads` precondition re-reads them at every stage. The chart now accepts those names.
@@ -607,8 +608,8 @@ paid-lock repair and the deferred enrichment lease. Require sampled zero refusal
 both `detail paid_lock_heal` and `detail enrichment_owed`. Missing or positive
 counts hold D1.
 
-For a bare GET only, once a gated, read-only snapshot finds enrichment due or an
-account only Firebase Auth can date (`pairing_unknown`), apid
+Once a gated, read-only snapshot finds enrichment due (bare GET only) or an account only
+Firebase Auth can date (`pairing_unknown`, bare GET or exact `status_poll=1`), apid
 forwards once to the pinned HTTPS API host with the fallback header. Python checks
 the original credential and deletion state again, reads the current row and owns
 all writes. This costs a second read path on those requests. The header grants

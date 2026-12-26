@@ -60,6 +60,9 @@ func ShellReasons() []Reason {
 	}
 }
 
+// ForwardableDetailQuery admits the bare detail GET and the exact status poll to a handoff.
+func ForwardableDetailQuery(raw string) bool { return raw == "" || raw == "status_poll=1" }
+
 // ErrForwardDetail requests one handoff after an admitted read that only Python can answer.
 // Only the detail route with CanForwardDetail may return it.
 var ErrForwardDetail = errors.New("apid: forward detail")

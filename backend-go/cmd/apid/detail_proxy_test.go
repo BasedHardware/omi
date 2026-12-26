@@ -75,25 +75,33 @@ func detailUnit(t *testing.T) (apix.Unit, *prometheus.Registry) {
 	return u, reg
 }
 
-// Only Firebase Auth dates this account, and only Python asks it: the plain read is Python's
-// answer, a 404 included, and the status poll stays a refusal the phone retries.
+// Only Firebase Auth dates this account, and only Python asks it: the plain read and the status
+// poll are Python's answer, a 404 included. A poll with more in its query, or one that already
+// came from Go, stays a refusal the phone retries.
 func TestDetailFallbackUndatedAccount(t *testing.T) {
 	u, reg := detailUnit(t)
 	deps := apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}
 	auth := apitest.Bearer(detailOwner)
 	for _, code := range []int{200, 404} {
 		deps.DetailFallback = detailProxyForTest(t, func(r *http.Request) (*http.Response, error) {
-			return incumbentReply(code, r.URL.Path), nil
+			return incumbentReply(code, r.URL.RequestURI()), nil
 		})
 		h := apitest.Open(t, u, deps).Handler()
-		if got := readDetail(h, "undated", auth, nil); got.Code != code || got.Body.String() != "/v1/conversations/undated" {
-			t.Errorf("plain read: got %d %s, want Python's %d", got.Code, got.Body, code)
+		for _, path := range []string{"undated", "undated?status_poll=1"} {
+			if got := readDetail(h, path, auth, nil); got.Code != code || got.Body.String() != "/v1/conversations/"+path {
+				t.Errorf("%s: got %d %s, want Python's %d", path, got.Code, got.Body, code)
+			}
+			if got := readDetail(h, path, auth, http.Header{conversations.DetailFallbackHeader: {"1"}}); got.Code != 503 {
+				t.Errorf("%s from Go: got %d want 503", path, got.Code)
+			}
 		}
-		if got := readDetail(h, "undated?status_poll=1", auth, nil); got.Code != 503 {
-			t.Errorf("status poll: got %d want 503", got.Code)
+		for _, query := range []string{"?status_poll=1&source=omi", "?status_poll=1&include_discarded=false"} {
+			if got := readDetail(h, "undated"+query, auth, nil); got.Code != 503 {
+				t.Errorf("%s: got %d want 503", query, got.Code)
+			}
 		}
 	}
-	checkDetailMetrics(t, reg, "pairing_unknown", 2)
+	checkDetailMetrics(t, reg, "pairing_unknown", 4)
 }
 
 func TestDetailFallbackBurst(t *testing.T) {
