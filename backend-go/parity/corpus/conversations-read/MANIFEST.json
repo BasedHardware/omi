@@ -818,7 +818,7 @@
     }
   ],
   "python": {
-    "commit": "6f37901f7c5accc07199ac69014fb2cdbdec9d1c",
+    "commit": "afe2a5c3df28ff54c1a0493d5effe96404a441da",
     "recorder": "port-goldens/1"
   },
   "python_sources": {
