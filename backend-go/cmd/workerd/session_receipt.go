@@ -102,9 +102,6 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 		return spans, nil
 	}
 	upload := func() error {
-		if err := s.checkClaim(ctx, wire, proof); err != nil {
-			return err
-		}
 		if len(input) == 0 {
 			receipt.Handle = session.UploadHandle(details.Keys)
 			return s.confirmReplayPage(ctx, uid, details, receipt.Handle)

@@ -82,7 +82,6 @@ class Upload:
         self._capture = None
         self._owner = uid.encode()
         self._file = TemporaryFile()
-        self._journal = {}
         self._chunks: list[tuple[str, int]] = []
 
     def add(self, audio, capture_at, route, metadata):
@@ -119,9 +118,6 @@ class Upload:
             encoded = _json_bytes({'v3': True}) if facts.get('v3') else None
         self._capture = encoded
 
-    def bind_journal(self, bucket, claim):
-        self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
-
     def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False, grant=None):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
@@ -147,7 +143,6 @@ class Upload:
         wire = {'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys}
         if content_id is not None:
             wire['content_id'] = content_id
-        wire.update(self._journal)
         if record is not None:
             # Native Record funding comes from the validated claim, not sync request keys.
             byok = record.get('byok') is True

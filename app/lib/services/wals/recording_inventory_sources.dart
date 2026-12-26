@@ -158,9 +158,7 @@ _Decoded _decodeSqlite(String file, String kind) {
 
 String? _kind(String name) {
   if (name == WalSqliteStore.fileName) return 'sqlite_index';
-  // PendantJournalStore stores both active and STORED packets inline as
-  // BLOBs, never by .bin path. Its database and SQLite companions are
-  // custody, not audio. Fence them if they share a scanned directory.
+  // Protect any legacy inline audio and SQLite companions from orphan reclaim.
   if (name == 'omi-pendant-v1.sqlite' ||
       name.startsWith('omi-pendant-v1.sqlite-') ||
       // SQLite readers themselves update -shm. Only the database and

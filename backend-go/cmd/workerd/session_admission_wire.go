@@ -15,14 +15,12 @@ type sessionAudioWire struct {
 }
 
 type sessionAdmissionWire struct {
-	JournalClaim  string                   `json:"journal_claim,omitempty"`
-	JournalBucket string                   `json:"journal_bucket,omitempty"`
-	Version       int                      `json:"version"`
-	Files         int                      `json:"total_files"`
-	Lane          string                   `json:"lane"`
-	ContentID     string                   `json:"content_id,omitempty"`
-	Keys          []session.IdempotencyKey `json:"chunk_keys"`
-	Chunks        []sessionAudioWire       `json:"chunks"`
+	Version   int                      `json:"version"`
+	Files     int                      `json:"total_files"`
+	Lane      string                   `json:"lane"`
+	ContentID string                   `json:"content_id,omitempty"`
+	Keys      []session.IdempotencyKey `json:"chunk_keys"`
+	Chunks    []sessionAudioWire       `json:"chunks"`
 	sessionRecordWire
 }
 

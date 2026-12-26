@@ -18,7 +18,6 @@ const sessionBinding = "sync_batch_session_id"
 
 // SessionWriter publishes session conversations with document and privacy fences.
 type SessionWriter struct {
-	CheckJournal       func(*docstore.Tx, string, int64) error
 	Docs               *docstore.Store
 	Codec              crypt.Codec
 	Clock              clock.Clock
@@ -104,8 +103,8 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 	version, err := s.txVersion(ctx, a, path, func(tx *docstore.Tx) error {
 		attempts++
 		target = session.Conversation{}
-		if fenceErr := s.journal(tx, row, path); fenceErr != nil {
-			return fenceErr
+		if row.Metadata.JournalGeneration != nil {
+			return session.ErrInvalid
 		}
 		if deletionErr := s.checkNeverDeleted(tx, path, row); deletionErr != nil {
 			return deletionErr

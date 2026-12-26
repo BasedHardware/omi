@@ -22,7 +22,6 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/models/user_usage.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
-import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show PendantStopQuestionAnsweredReason;
@@ -369,7 +368,6 @@ Future<bool> deletePermissionAndRecordings() async {
   if (response.statusCode != 200) return false;
   final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   if (data.status != 'ok' || !current()) return false;
-  await PendantJournal.instance.erase(session.ownerUid, pendingOnly: false, authorized: current);
   return true;
 }
 

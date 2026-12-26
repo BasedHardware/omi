@@ -130,7 +130,10 @@ func (s *Store) checkedReopenable(ctx context.Context, a queue.Admitting, key se
 	if err != nil {
 		return nil, err
 	}
-	return generation, s.JournalOpen(ctx, a, generation)
+	if generation != nil {
+		return nil, session.ErrInvalid
+	}
+	return nil, nil
 }
 
 // ReopenableUpload reports whether any chunk of an upload may be reopened. Its
