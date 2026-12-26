@@ -2184,3 +2184,10 @@ async def test_reconcile_writes_when_equality_fallback_telemetry_raises(owner, s
     warning.assert_called_once_with('v3 reconcile telemetry failed exception_type=%s', 'OSError')
     assert outcome == 'committed'
     assert conversations(strict) != before
+
+
+@pytest.mark.parametrize('created,most', [(False, 224), (True, 149)])
+def test_an_undo_group_counts_the_index_retry_of_every_row(created, most):
+    """Fewer than 450 writes: a row and its retry, and the removal marker of a created one."""
+    entries = [{'id': f'c{i}', 'created': created} for i in range(most + 1)]
+    assert rederive_store.undo_group_fits(entries[:most]) and not rederive_store.undo_group_fits(entries)

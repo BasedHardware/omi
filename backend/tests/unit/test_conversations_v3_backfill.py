@@ -1649,11 +1649,13 @@ async def test_slow_notes_admission_spends_one_backfill_retry(direct, strict, mo
 
 
 def test_an_oversized_undo_group_is_refused_whole(strict):
-    # Reads per copy are three (row, tombstone, notes lease): 167 copies plus 2 exceed 500.
-    with pytest.raises(store.Conflict, match='undo_group_too_large'):
-        store.undo_backfill_group(
-            'synthetic', 'token', [], [f'c{i}' for i in range(167)], run_id=RUN, firestore_client=strict
-        )
+    # Each copy costs four: its row, tombstone, notes lease and search-index retry. 125 copies plus 2 exceed 500.
+    for copies, refused in ((124, False), (125, True)):
+        with pytest.raises(store.Conflict) as caught:
+            store.undo_backfill_group(
+                'synthetic', 'stale-token', [], [f'c{i}' for i in range(copies)], run_id=RUN, firestore_client=strict
+            )
+        assert ('undo_group_too_large' in str(caught.value)) is refused
 
 
 @pytest.mark.asyncio
