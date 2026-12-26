@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/pages/apps/widgets/omi_web_page.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -147,4 +148,21 @@ Future<bool> openOmiShop(BuildContext context, {required String source}) async {
   // The store closed itself on a post-purchase page: the payment went through.
   if (context.mounted) OmiFeedback.info(context, context.l10n.shopOrderPlacedCheckEmail);
   return true;
+}
+
+/// Get Omi from the onboarding waiting room; same result as [openOmiShop]. iPhone opens the browser: the
+/// store runs ad pixels, and loaded inside the app they would be tracking without Apple's permission
+/// prompt. The browser cannot report an order, so the reader marks it in the waiting room.
+Future<bool> openWaitingRoomShop(BuildContext context, {Future<bool> Function(Uri)? launcher}) async {
+  const source = 'onboarding_waiting_room';
+  if (defaultTargetPlatform != TargetPlatform.iOS) return openOmiShop(context, source: source);
+  PlatformManager.instance.analytics.getOmiDeviceClicked();
+  PlatformManager.instance.analytics.track('Omi Shop Opened', properties: {'source': source});
+  final launch = launcher ?? (url) => launchUrl(url, mode: LaunchMode.externalApplication);
+  var opened = false;
+  try {
+    opened = await launch(omiShopUrl(source));
+  } catch (_) {} // omi-ux-allow: silent-catch -- reported just below, with a launch that returned false
+  if (!opened && context.mounted) OmiFeedback.error(context, context.l10n.couldNotLoadPage);
+  return false;
 }
