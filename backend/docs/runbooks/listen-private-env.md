@@ -1,8 +1,7 @@
 # Private backend-listen env (Secret Manager)
 
 Private listen env values are the uid-bearing STT cap fallback cohort
-`STT_CAP_DISPATCH_COHORT` and media/noise digest serve list
-`MEDIA_NOISE_MODE_SERVE_UID_SHA256S`, plus `STT_CAP_DISPATCH_ENFORCEMENT`, which
+`STT_CAP_DISPATCH_COHORT`, plus `STT_CAP_DISPATCH_ENFORCEMENT`, which
 stays private by ruling (lead2 4e5e71/45689e, b2cf73) so that a code deploy can
 never change it. Their **names** live in Git; their **values** live only in
 Secret Manager.
@@ -58,8 +57,7 @@ reads yet, and a roll must never apply it unannounced. Finish step 3 first.
 An **empty** value is not a supported state. The guard reports it as
 `missing-from-secret` and refuses every listen deploy until it is non-empty. To
 stop STT cap admission, set `STT_CAP_DISPATCH_ENFORCEMENT` to `false`, not an
-empty cohort. To stop serving the media/noise list, set
-`MEDIA_NOISE_MODE_SERVE_PERCENT` to `0` in the chart. To retire a name, remove it
+empty cohort. To retire a name, remove it
 through a reviewed PR (below).
 
 ## Add or remove a private name

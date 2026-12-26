@@ -113,7 +113,6 @@ def _admission_spies(monkeypatch, pc):
 
 
 def test_extract_memories_skips_noise_before_the_paid_call(monkeypatch, pc):
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'off')
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'off')
     service, inner = _admission_spies(monkeypatch, pc)
     conversation = _existing_desktop('noise-row')
@@ -124,7 +123,6 @@ def test_extract_memories_skips_noise_before_the_paid_call(monkeypatch, pc):
 
 
 def test_extract_memories_skips_short_owner_speech(monkeypatch, pc):
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'off')
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'off')
     _, inner = _admission_spies(monkeypatch, pc)
     conversation = _existing_desktop('short-row')
@@ -134,7 +132,6 @@ def test_extract_memories_skips_short_owner_speech(monkeypatch, pc):
 
 
 def test_extract_memories_still_extracts_non_noise_rows(monkeypatch, pc):
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'off')
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'off')
     _, inner = _admission_spies(monkeypatch, pc)
     conversation = _existing_desktop('real-row')
@@ -198,7 +195,6 @@ def test_unreadable_account_age_keeps_the_normal_floor(monkeypatch):
 
 
 def test_extract_memories_reaches_the_model_on_the_first_day(monkeypatch, pc):
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'off')
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', 'off')
     _, inner = _admission_spies(monkeypatch, pc)
     conversation = _existing_desktop('first-recording')

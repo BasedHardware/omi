@@ -94,9 +94,8 @@ from utils.conversations.empty_structure_minimum import (
     apply_empty_structure_minimum,
     recovery_minimum_would_drop_metadata,
 )
-from utils.conversations.relevance import content_minimum
 from utils.conversations.relevance_salience import finish_home_salience
-from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
+from utils.conversations.relevance_content import exclude_from_derived
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
 from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
 from utils.llm.finalization_notes_operation import notes_input_revision, notes_operation_active
@@ -428,22 +427,6 @@ def _get_structured_steps(
         def occasion_reason():
             return occasion_retention(uid, conversation, conversation_id)
 
-        media_minimum = (
-            None
-            if full_v3_notes or is_release_probe_uid(uid)
-            else content_minimum(uid, conversation, user_kept=user_kept)
-        )
-        if media_minimum is not None:
-            hidden = noise_hidden_from_home(
-                uid,
-                conversation,
-                user_kept=user_kept,
-                client_supports_discarded=getattr(conversation, 'client_platform', None) in ('ios', 'android'),
-            )
-            hidden = hidden and not occasion_reason()
-            if relevance_observer is not None:
-                relevance_observer(RelevanceDecision('discard' if hidden else 'keep', 'rule', 'content_kind', trigger))
-            return media_minimum, hidden
         require_request_budget()
         task_intelligence_capture = not live_recap and _proposes_task_candidates(conversation)
         tz = notification_db.get_user_time_zone(uid)
@@ -3371,8 +3354,6 @@ def _process_conversation_steps(
             payload['sync_relevance'] = 'keep'
         if restores_discarded:
             payload['discarded'] = True
-    if serving_for('MEDIA_NOISE_MODE', uid):
-        payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True if content_excluded else None
     from config.sync_reprocess import dedupe_enabled
     from utils.conversations.llm_input_dedupe import NOTES_HASH, NOTES_OUTPUT_HASH, L1_HASH, output_fingerprint
 

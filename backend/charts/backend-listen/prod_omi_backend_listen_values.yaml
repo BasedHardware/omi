@@ -111,7 +111,6 @@ privateSecretEnv:
   keys:
     - STT_CAP_DISPATCH_ENFORCEMENT
     - STT_CAP_DISPATCH_COHORT
-    - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
 
 env:
   - name: CONVERSATIONS_V3_WAKE_COALESCE
@@ -239,12 +238,6 @@ env:
     value: "true"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
-  # Media/noise classifier: live shadow/0 (folded 2026-11-18, unchanged). The digest serve list is
-  # private: see privateSecretEnv above.
-  - name: MEDIA_NOISE_MODE
-    value: "off"
-  - name: MEDIA_NOISE_MODE_SERVE_PERCENT
-    value: "0"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED
     value: "false"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS

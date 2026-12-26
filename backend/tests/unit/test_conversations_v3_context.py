@@ -16,7 +16,6 @@ from tests.unit.test_conversations_v3_stream import real_notes_seam
 
 @pytest.fixture
 def context_notes_seam(real_notes_seam, monkeypatch):
-    monkeypatch.setattr(process, 'content_minimum', lambda *a, **k: None)
     monkeypatch.setattr(process, 'quiet_minimum', lambda *a, **k: None)
     return real_notes_seam
 

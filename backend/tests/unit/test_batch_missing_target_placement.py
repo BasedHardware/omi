@@ -39,7 +39,6 @@ from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.held_terminal import OPERATOR_INTENTS
 from utils.batch_pipeline.projection_park import PARK_REASON_FIELD
 from utils.batch_pipeline.scheduler import owner_key
-from utils.conversations.relevance_content import FLAG as MEDIA_NOISE
 from utils.sync.assignment_errors import SyncAssignmentConflict
 
 OWNER = 'synthetic-owner'
@@ -1338,15 +1337,14 @@ def test_a_record_origin_member_counts_no_words(monkeypatch):
 
 @pytest.mark.parametrize('serving, placed', [(True, False), (False, True)])
 def test_a_member_counts_only_the_words_its_row_would_receive(monkeypatch, serving, placed):
-    """A has 149 words; its neighbour's only word is a silence marker. Where sync admission drops the marker, the
+    """A has 149 words; its neighbour's only word is a repeat loop. Where sync admission drops the loop, the
     neighbour brings nothing and A stays a scrap; where admission keeps it, the row would hold it, and A lands with
     150."""
     lane = build_lane(monkeypatch, [('a', CAPTURE_AT, 10.0, 149), ('marker', CAPTURE_AT + 15, 10.0, 1)])
-    lane.payloads['gs://synthetic/result-marker']['words'] = [{'word': '[silence]', 'timestamp': [1.0, 2.0]}]
+    lane.payloads['gs://synthetic/result-marker']['words'] = [{'word': ' '.join([LOOP] * 3), 'timestamp': [1.0, 2.0]}]
+    monkeypatch.setenv('CONVERSATIONS_V3_QUALITY_GUARDS', 'false')
     lane.held('a', 'marker')
-    if serving:
-        monkeypatch.setenv(MEDIA_NOISE, 'shadow')
-        monkeypatch.setenv(MEDIA_NOISE + '_SERVE_PERCENT', '100')
+    monkeypatch.setenv('CONVERSATIONS_V3_QUALITY_GUARDS', str(serving).lower())
     admit(monkeypatch)
     assert lane.release(unit='a')
     lane.assign('a')
@@ -1365,9 +1363,8 @@ def test_a_member_admission_empties_never_bridges(monkeypatch):
         ('b', CAPTURE_AT + 140, 10.0, 100),
     ]
     lane = build_lane(monkeypatch, units)
-    lane.payloads['gs://synthetic/result-marker']['words'] = [{'word': '[silence]', 'timestamp': [1.0, 2.0]}]
-    monkeypatch.setenv(MEDIA_NOISE, 'shadow')
-    monkeypatch.setenv(MEDIA_NOISE + '_SERVE_PERCENT', '100')
+    lane.payloads['gs://synthetic/result-marker']['words'] = [{'word': ' '.join([LOOP] * 3), 'timestamp': [1.0, 2.0]}]
+    monkeypatch.setenv('CONVERSATIONS_V3_QUALITY_GUARDS', 'true')
     admit(monkeypatch)
     lane.assign('a')
     assert_held(lane, 'placement_scrap', unit='a')
@@ -1394,9 +1391,7 @@ def voiced(sentences, seconds=2.0):
 @pytest.mark.parametrize(
     'case, expected',
     [
-        ('marker_served', []),
-        ('marker_shadow', [1]),
-        ('marker_off', [1]),
+        ('marker', [1]),
         # One sentence from three voices: the third is the run the quality guards drop. No turn covers it, so only the
         # unit's own label policy keeps it a segment of its own.
         ('repeated_run', [10]),
@@ -1407,12 +1402,8 @@ def test_a_member_is_counted_as_build_incoming_builds_it(monkeypatch, case, expe
     """Its span and words equal those ``build_incoming`` gives the row it would start."""
     lane = build_lane(monkeypatch, [('m', CAPTURE_AT, 10.0, 5), ('u', CAPTURE_AT + 20, 10.0)])
     payload = lane.payloads['gs://synthetic/result-m']
-    if case.startswith('marker'):
+    if case == 'marker':
         payload['words'] = [{'word': '[silence]', 'timestamp': [1.0, 2.0]}]
-        if case != 'marker_off':
-            monkeypatch.setenv(MEDIA_NOISE, 'shadow')
-        if case == 'marker_served':
-            monkeypatch.setenv(MEDIA_NOISE + '_SERVE_PERCENT', '100')
     elif case == 'repeated_run':
         monkeypatch.setenv('CONVERSATIONS_V3_QUALITY_GUARDS', 'true')
         job = lane.client.rows[lane.job_key]

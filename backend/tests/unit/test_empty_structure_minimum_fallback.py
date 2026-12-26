@@ -345,7 +345,6 @@ def test_recovery_guard_replaces_only_a_placeholder_title(pc, monkeypatch, title
     monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda *_: 'UTC')
     monkeypatch.setattr(pc, 'resolve_output_language', lambda *a, **kw: 'en')
     monkeypatch.setattr(pc, 'selected_summary_app', lambda *a, **kw: False)
-    monkeypatch.setattr(pc, 'content_minimum', lambda *a, **kw: None)
     monkeypatch.setattr(pc, 'quiet_minimum', lambda *a, **kw: None)
     monkeypatch.setattr(pc, 'occasion_retention', lambda *a, **kw: None)
     monkeypatch.setattr(pc, 'conversation_transcripts_for_llm', lambda *a: (transcript, transcript, {}))

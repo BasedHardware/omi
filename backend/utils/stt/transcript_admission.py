@@ -1,7 +1,7 @@
 """One deterministic hallucination admission policy for live and sync transcripts.
 
 Audit receipts contain rule/version, source and a hash of the segment identity and
-span, never text, account identity, or speaker identity. Shadow changes no segment.
+span, never text, account identity, or speaker identity.
 """
 
 from __future__ import annotations
@@ -15,10 +15,8 @@ from dataclasses import dataclass
 from typing import Any, Literal, Sequence, TypeVar
 
 from config.conversations_v3 import quality_guards_enabled
-from config.refactor_modes import serving_for, shadow_or_serve
 from utils.conversations.admission import NON_OWNER_STATUSES
-from utils.conversations.relevance_content import FLAG, value
-from utils.conversations.relevance_media_metrics import observe
+from utils.conversations.relevance_content import value
 from utils.conversations.v3.pre_filter import REPEAT_MIN_WORDS
 from utils.conversations.v3.word_floor import text_word_count
 
@@ -38,7 +36,7 @@ _RECOVERY_CREDIT = re.compile(
     re.I,
 )
 _SENTENCES = re.compile(r'[.!?。！？]+')
-# Repeat rules CONVERSATIONS_V3_QUALITY_GUARDS (default on) serves for any script, whatever MEDIA_NOISE_MODE says.
+# Repeat rules CONVERSATIONS_V3_QUALITY_GUARDS (default on) serves for any script.
 REPEAT_RULES = frozenset({'repeated_sentence', 'repeated_sentence_run'})
 
 
@@ -130,17 +128,14 @@ def filter_admission(
     projected: bool = False,
     strict_spans=(),
 ) -> tuple[list[T], list[AdmissionReceipt]]:
-    media_noise = shadow_or_serve(FLAG)
-    guards = _quality_guards()
-    if not media_noise and not guards:
+    if not _quality_guards():
         return list(segments), []
-    serve = media_noise and serving_for(FLAG, uid)
     state = state if state is not None else AdmissionState()
     admitted, receipts = [], []
     for segment in segments:
         repeated = state.repeated(segment)
         rule = hallucination_rule(segment) or ('repeated_sentence_run' if repeated else None)
-        guarded = guards and rule in REPEAT_RULES
+        guarded = rule in REPEAT_RULES
         if projected:
             text = ' '.join(unicodedata.normalize('NFKC', str(value(segment, 'text') or '')).split())
             credit = rule == 'subtitle_credit' or bool(_RECOVERY_CREDIT.fullmatch(text))
@@ -150,34 +145,27 @@ def filter_admission(
                 start, end = value(segment, 'start'), value(segment, 'end')
                 # True only when the segment lies completely outside every strict-VAD speech span.
                 outside_strict_speech = (
-                    guards
-                    and strict_spans
+                    strict_spans
                     and not value(segment, 'is_user')
                     and end > start
                     and all(end <= span['start'] or start >= span['end'] for span in strict_spans)
                 )
                 rule = 'recovery_subtitle_credit' if outside_strict_speech else None
-                guarded = bool(outside_strict_speech and not media_noise)
+                guarded = bool(outside_strict_speech)
 
-        if rule is None or not (media_noise or guarded):
+        if rule is None or not guarded:
             admitted.append(segment)
             continue
         identity = ':'.join(str(value(segment, name, '')) for name in ('id', 'start', 'end'))
-        dropped = serve or guarded
-        receipt = AdmissionReceipt(hashlib.sha256(f'{origin}:{identity}'.encode()).hexdigest(), rule, origin, dropped)
+        receipt = AdmissionReceipt(hashlib.sha256(f'{origin}:{identity}'.encode()).hexdigest(), rule, origin, True)
         receipts.append(receipt)
-        if not dropped:
-            admitted.append(segment)
-        else:
-            logger.info(
-                'event=transcript_admission version=%s origin=%s rule=%s dropped=true receipt=%s',
-                VERSION,
-                origin,
-                rule,
-                receipt.fingerprint,
-            )
-    if media_noise:
-        observe(f'admission_{origin}', 'disagree' if receipts else 'agree')
+        logger.info(
+            'event=transcript_admission version=%s origin=%s rule=%s dropped=true receipt=%s',
+            VERSION,
+            origin,
+            rule,
+            receipt.fingerprint,
+        )
     return admitted, receipts
 
 

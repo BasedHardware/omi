@@ -23,7 +23,6 @@ from models.conversation_emoji import CATEGORY_EMOJI, DEFAULT_EMOJI, NEUTRAL_EMO
 from models.conversation_enums import CategoryEnum
 from models.structured import Structured
 from models.structured_extraction import AgentNotesSubmission, RichStructuredExtraction, StructuredExtraction
-from utils.conversations import relevance_media
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.llm.notes_output import NotesOutput
 
@@ -70,18 +69,6 @@ def test_short_clip_quiet_minimum_never_persists_the_brain(monkeypatch):
         transcript_segments=[SimpleNamespace(text='one word')], started_at=None, photos=[], language='en'
     )
     minimum = notes_short_clip.quiet_minimum('synthetic-account', conversation, tz='UTC')
-    assert minimum is not None
-    assert minimum.emoji == NEUTRAL_EMOJI
-
-
-def test_media_minimum_never_persists_the_brain(monkeypatch):
-    monkeypatch.setattr(
-        relevance_media,
-        'classify_for_processing',
-        lambda *_a, **_k: SimpleNamespace(content_kind='media', title='Screen time'),
-    )
-    monkeypatch.setattr(relevance_media, 'serving_for', lambda *_a, **_k: True)
-    minimum = relevance_media.minimum_for_processing('synthetic-account', SimpleNamespace())
     assert minimum is not None
     assert minimum.emoji == NEUTRAL_EMOJI
 

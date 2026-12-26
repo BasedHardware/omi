@@ -42,7 +42,7 @@ START = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
 
 @pytest.fixture(autouse=True)
 def default_switches(monkeypatch):
-    for name in (*SWITCHES, v3_config.SETTLE_OLDER_OWNERS_ENV, relevance_content.FLAG):
+    for name in (*SWITCHES, v3_config.SETTLE_OLDER_OWNERS_ENV):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -156,7 +156,7 @@ def test_l1_gate_holds_with_episode_composer_reuse_off(monkeypatch, fields):
     assert l1_admission.skip_reason(row) is None
 
 
-def test_eligible_conversations_gate_holds_with_media_noise_mode_unset(monkeypatch):
+def test_eligible_conversations_gate_holds(monkeypatch):
     rows = [
         card(kind='media'),
         card(kind='background'),
@@ -504,7 +504,6 @@ def test_repeat_collapse_across_segments_never_touches_owner_speech():
 
 def test_stt_admission_never_drops_unresolved_ascii_loops(monkeypatch):
     # Sync sets is_user False on every word before diarization: an unresolved segment may be the owner speaking.
-    monkeypatch.setenv(relevance_content.FLAG, 'off')
     unresolved = segment('Thanks for watching today. Thanks for watching today. Thanks for watching today.')
     assert transcript_admission.hallucination_rule(unresolved) is None
     assert transcript_admission.filter_admission('', [unresolved], origin='sync') == ([unresolved], [])
@@ -521,7 +520,6 @@ def test_stt_admission_never_drops_unresolved_ascii_loops(monkeypatch):
 
 
 def test_stt_admission_drops_ascii_loops_on_non_owner_speech(monkeypatch):
-    monkeypatch.setenv(relevance_content.FLAG, 'off')
     looped = segment(
         'Thanks for watching today. Thanks for watching today. Thanks for watching today.', status='not_user'
     )
@@ -531,7 +529,7 @@ def test_stt_admission_drops_ascii_loops_on_non_owner_speech(monkeypatch):
     owner = {**looped, 'is_user': True}
     assert transcript_admission.admit_segments('', [owner], origin='live') == [owner]
     silence = segment('[silence]')
-    assert transcript_admission.admit_segments('', [silence], origin='live') == [silence]  # media-noise mode owns it
+    assert transcript_admission.admit_segments('', [silence], origin='live') == [silence]
     off(monkeypatch, v3_config.QUALITY_GUARDS_ENV)
     assert transcript_admission.hallucination_rule(looped) is None
     assert transcript_admission.filter_admission('', [looped], origin='live') == ([looped], [])

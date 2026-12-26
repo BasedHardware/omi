@@ -78,7 +78,6 @@ def test_confident_and_manual_owner_are_retained_without_synthesized_or_conflict
 
 
 def test_public_memory_boundary_filters_before_extraction_and_preserves_original(monkeypatch, pc):
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'off')
     conversation = _existing_desktop('owner-memory')
     owner = segment('owner', 0, owner=True, status='user')
     unknown = segment('unknown', 1)
@@ -105,7 +104,6 @@ def test_public_memory_boundary_filters_before_extraction_and_preserves_original
 
 
 def test_no_confident_owner_skips_provider_and_source_replacement(monkeypatch, pc):
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'off')
     conversation = _existing_desktop('no-owner-memory')
     conversation.transcript_segments = [segment('unknown', 0, owner=True)]
     service = MagicMock()
@@ -124,7 +122,6 @@ def test_no_confident_owner_skips_provider_and_source_replacement(monkeypatch, p
 @pytest.mark.parametrize('mode', ['off', 'shadow'])
 def test_non_serving_accounts_keep_legacy_memory_input_until_the_aligned_ramp(monkeypatch, pc, mode):
     monkeypatch.setenv('SPEAKER_EVIDENCE_MODE', mode)
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'off')
     conversation = _existing_desktop('outside-owner-pilot')
     conversation.transcript_segments = [segment('legacy', 0, owner=True)]
     service = MagicMock()

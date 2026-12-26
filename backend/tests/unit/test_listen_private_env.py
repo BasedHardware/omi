@@ -18,7 +18,6 @@ HELPER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(HELPER)
 
 COHORT = "uid:SentinelCohort0123456789"
-DIGEST = "f" * 64
 SECRET_NAME = "prod-omi-backend-listen-private-env"
 
 
@@ -131,7 +130,6 @@ def cluster(monkeypatch):
 def literal_live():
     return {
         "STT_CAP_DISPATCH_COHORT": {"value": COHORT},
-        "MEDIA_NOISE_MODE_SERVE_UID_SHA256S": {"value": DIGEST},
         "STT_CAP_DISPATCH_ENFORCEMENT": {"value": "true"},
     }
 
@@ -140,7 +138,6 @@ def full_secret(**changes):
     secret = {
         "STT_CAP_DISPATCH_ENFORCEMENT": "true",
         "STT_CAP_DISPATCH_COHORT": COHORT,
-        "MEDIA_NOISE_MODE_SERVE_UID_SHA256S": DIGEST,
     }
     secret.update(changes)
     return secret
@@ -153,7 +150,7 @@ def ref(key):
 def guard(capsys, timeout="5"):
     rc = HELPER.main(["guard", "--values-file", str(PROD_VALUES), "--timeout", timeout])
     out = capsys.readouterr()
-    assert COHORT not in out.out + out.err and DIGEST not in out.out + out.err
+    assert COHORT not in out.out + out.err
     return rc, out.out, out.err
 
 
@@ -161,7 +158,7 @@ def test_prod_chart_declares_the_private_names():
     values = yaml.safe_load(PROD_VALUES.read_text())
     assert HELPER.declared(values) == (
         SECRET_NAME,
-        ["STT_CAP_DISPATCH_ENFORCEMENT", "STT_CAP_DISPATCH_COHORT", "MEDIA_NOISE_MODE_SERVE_UID_SHA256S"],
+        ["STT_CAP_DISPATCH_ENFORCEMENT", "STT_CAP_DISPATCH_COHORT"],
     )
 
 
@@ -170,7 +167,7 @@ def test_guard_passes_when_secret_matches_live_literals(cluster, capsys):
     rc, out, _ = guard(capsys)
     assert rc == 0
     assert "key=STT_CAP_DISPATCH_COHORT effect=same" in out
-    assert "key=MEDIA_NOISE_MODE_SERVE_UID_SHA256S effect=same" in out
+    assert "key=STT_CAP_DISPATCH_ENFORCEMENT effect=same" in out
 
 
 def test_guard_refuses_a_changed_or_missing_value_before_any_roll(cluster, capsys):
@@ -178,7 +175,7 @@ def test_guard_refuses_a_changed_or_missing_value_before_any_roll(cluster, capsy
     rc, out, err = guard(capsys)
     assert rc == 2
     assert "key=STT_CAP_DISPATCH_COHORT effect=changed" in out
-    assert "key=MEDIA_NOISE_MODE_SERVE_UID_SHA256S effect=missing-from-secret" in out
+    assert "key=STT_CAP_DISPATCH_ENFORCEMENT effect=missing-from-secret" in out
     assert "nothing deployed" in err
 
 
@@ -236,7 +233,7 @@ def migrate(capsys, monkeypatch, secret_yaml):
     monkeypatch.setenv("LISTEN_PRIVATE_VALUES_YAML", secret_yaml)
     rc = HELPER.main(["migrate", "--values-file", str(PROD_VALUES), "--project", "synthetic-project"])
     out = capsys.readouterr()
-    assert COHORT not in out.out + out.err and DIGEST not in out.out + out.err
+    assert COHORT not in out.out + out.err
     import os
 
     assert "LISTEN_PRIVATE_VALUES_YAML" not in os.environ
@@ -245,9 +242,6 @@ def migrate(capsys, monkeypatch, secret_yaml):
 
 def full_overlay(**changes):
     env = {
-        "MEDIA_NOISE_MODE": "off",
-        "MEDIA_NOISE_MODE_SERVE_PERCENT": "0",
-        "MEDIA_NOISE_MODE_SERVE_UID_SHA256S": DIGEST,
         "STT_CAP_DISPATCH_COHORT": COHORT,
         "STT_CAP_DISPATCH_ENFORCEMENT": "true",
         "STT_CAP_DISPATCH_LANES": "live",
@@ -263,15 +257,9 @@ def test_migrate_writes_only_the_declared_private_names(cluster, capsys, monkeyp
     assert fake.written == {
         "STT_CAP_DISPATCH_ENFORCEMENT": "true",
         "STT_CAP_DISPATCH_COHORT": COHORT,
-        "MEDIA_NOISE_MODE_SERVE_UID_SHA256S": DIGEST,
     }
     assert "new Secret Manager version added" in out
-    for key in (
-        "MEDIA_NOISE_MODE",
-        "MEDIA_NOISE_MODE_SERVE_PERCENT",
-        "STT_CAP_DISPATCH_LANES",
-    ):
-        assert f"key={key} effect=public-same" in out
+    assert "key=STT_CAP_DISPATCH_LANES effect=public-same" in out
     assert "key=STT_CAP_DISPATCH_COHORT effect=source-same" in out
 
 
@@ -283,7 +271,7 @@ def test_migrate_writes_only_the_declared_private_names(cluster, capsys, monkeyp
         (full_overlay(STT_CAP_DISPATCH_COHORT=""), "key=STT_CAP_DISPATCH_COHORT effect=missing-from-source"),
         (
             private_yaml(STT_CAP_DISPATCH_COHORT=COHORT),
-            "key=MEDIA_NOISE_MODE_SERVE_UID_SHA256S effect=missing-from-source",
+            "key=STT_CAP_DISPATCH_ENFORCEMENT effect=missing-from-source",
         ),
     ],
 )
@@ -350,4 +338,4 @@ def test_guard_checks_every_serving_replicaset_not_only_the_template(cluster, ca
     rc, out, _ = guard(capsys)
     assert rc == 2
     assert "key=STT_CAP_DISPATCH_COHORT effect=changed+same" in out
-    assert "key=MEDIA_NOISE_MODE_SERVE_UID_SHA256S effect=same" in out
+    assert "key=STT_CAP_DISPATCH_ENFORCEMENT effect=same" in out

@@ -6,7 +6,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from config import refactor_modes
 from utils.other import notifications as notif
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -80,29 +79,6 @@ def test_pending_stub_during_locked_delivery_retry_never_pushes(producer, monkey
     with pytest.raises(RuntimeError, match='still locked'):
         notif._send_summary_notification(('synthetic-owner', [], 'UTC', END, True, True))
     sent.assert_not_called()
-
-
-def test_media_dependency_delegates_to_v2_and_preserves_rollback(monkeypatch):
-    monkeypatch.setenv('CONVERSATIONS_R20261026_02_V3_GATE', 'off')  # MEDIA_NOISE_MODE alone; the gate blocks always
-    from utils.conversations import media_consumers
-
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'shadow')
-    calls = []
-
-    def policy(uid, row, **kwargs):
-        calls.append(kwargs['consumer'])
-        return row.get('content_kind') == 'media' and refactor_modes.serving_for('MEDIA_NOISE_MODE', uid)
-
-    monkeypatch.setattr(media_consumers, '_policy', lambda: policy)
-    rows = [{'content_kind': 'media'}, {'content_kind': 'conversation'}]
-    assert media_consumers.eligible_conversations('synthetic-owner', rows) == rows
-    assert calls == ['daily_summary', 'daily_summary']
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'off')  # Explicit rollback preserves legacy output without shadow calls.
-    assert media_consumers.eligible_conversations('synthetic-owner', rows) == rows
-    assert calls == ['daily_summary', 'daily_summary']
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'serve')
-    assert media_consumers.eligible_conversations('synthetic-owner', rows) == rows[1:]
-    assert calls == ['daily_summary'] * 4
 
 
 def test_earlier_pending_stub_is_completed_in_place(producer):

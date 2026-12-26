@@ -12,18 +12,7 @@ SHADOW = getattr(REGISTRY, '_names_to_collectors', {}).get(_NAME) or Counter(
 )
 _CHECKS = frozenset(
     (
-        'classification',
-        'conversation',
-        'media',
-        'noise',
-        'admission_live',
-        'admission_sync',
-        'notes',
-        'daily_summary',
         'memories',
-        'recap',
-        'action_items',
-        'boundary_write',
         'owner_memory_source',
         'owner_memory_segments',
     )

@@ -1,7 +1,6 @@
 """Applied V2 consumer seams: real processing, durable replay, recap and restore."""
 
 from contextlib import nullcontext
-from datetime import timedelta
 from unittest.mock import MagicMock, AsyncMock
 
 import pytest
@@ -14,18 +13,13 @@ from tests.unit.test_process_conversation_free_tier_branch import (
     _load_finalizer,
     _inline_run_blocking,
 )
-from models.speaker_evidence import SpeakerEvidence, VoiceCluster
 
 
-@pytest.mark.parametrize('kind', ['media', 'noise'])
 @pytest.mark.parametrize('post_persist_failure', [False, True])
-def test_classification_persists_minimum_and_restore_clears_marker(monkeypatch, pc, kind, post_persist_failure):
-    from utils.conversations import relevance_media as media
-
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'serve')
+def test_restore_persists_the_keep_choice_and_clears_the_terminal_marker(monkeypatch, pc, post_persist_failure):
     monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
     actual_structured = pc._get_structured
-    spies = _spy_managed_effects(monkeypatch, pc)
+    _spy_managed_effects(monkeypatch, pc)
     monkeypatch.setattr(pc, 'should_defer_desktop_processing', lambda _: False)
     pc.get_conversation_notes.reset_mock()
     monkeypatch.setattr(pc, '_get_structured', actual_structured)
@@ -33,49 +27,10 @@ def test_classification_persists_minimum_and_restore_clears_marker(monkeypatch, 
     conversation = _existing_desktop('media-fixture')
     conversation.transcript_segments[0].is_user = False
     conversation.transcript_segments[0].text = ' '.join(f'w{i}' for i in range(3))
-    ev = SpeakerEvidence(
-        status='resolved',
-        policy_version='synthetic',
-        clusters=[VoiceCluster(id='v0', segment_ids=[conversation.transcript_segments[0].id], speech_seconds=1)],
-    )
-    monkeypatch.setattr(media, '_speaker_evidence', lambda *_: ev)
-    monkeypatch.setattr(media, '_boundaries', lambda *_: [])
-    monkeypatch.setattr(media, '_record_boundaries', lambda *_: None)
-    start = conversation.started_at
-    monkeypatch.setattr(
-        media,
-        '_screen_rows',
-        lambda *_: (
-            [
-                dict(timestamp=start + timedelta(seconds=n), appName='Chrome', windowTitle='Synthetic - YouTube')
-                for n in range(0, 300, 30)
-            ]
-            if kind == 'media'
-            else []
-        ),
-    )
     payloads = _capture_all_persists(monkeypatch, pc)
-    dispositions, bundles = [], []
-    pc.process_conversation(
-        'synthetic',
-        'en',
-        conversation,
-        trigger=pc.ProcessingTrigger.CAPTURE_END,
-        defer_derived_effects=True,
-        derived_effects_disposition_observer=dispositions.append,
-        derived_effects_observer=bundles.append,
-    )
-    assert conversation.content_kind == kind
-    assert conversation.structured.title_provenance == 'server_minimum'
-    assert payloads[-1][pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is True
-    assert payloads[-1].get('sync_relevance_user_kept') is not True
-    assert dispositions[-1] is pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
-    assert bundles == []
-    pc.get_conversation_notes.assert_not_called()
-    spies['extract_memories'].assert_not_called()
-
-    # A restore is an explicit keep choice. Reprocessing must clear both the
-    # exclusion and the durable terminal marker before derived fanout resumes.
+    bundles = []
+    # A restore is an explicit keep choice. Reprocessing must clear
+    # the durable terminal marker before derived fanout resumes.
     from utils.conversations import llm_input_dedupe
 
     monkeypatch.setattr(pc, 'quiet_minimum', lambda *a, **k: None)
@@ -101,7 +56,6 @@ def test_classification_persists_minimum_and_restore_clears_marker(monkeypatch, 
             defer_derived_effects=True,
             derived_effects_observer=bundles.append,
         )
-    assert conversation.content_kind == 'conversation'
     assert payloads[-1][pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is None
     # A failure after the canonical write must not expose a row whose explicit
     # keep choice can be lost on retry or relevance reassessment.
@@ -155,7 +109,6 @@ async def test_completed_media_replay_does_not_run_derived_effects(monkeypatch, 
 def test_memory_and_action_item_public_boundaries_skip_excluded(monkeypatch, pc, kind):
     from types import SimpleNamespace
 
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'serve')
     monkeypatch.setattr(pc, '_extract_memories', MagicMock(side_effect=AssertionError('memory formation escaped')))
     conversation = SimpleNamespace(content_kind=kind, structured=None)
     assert pc.extract_memories('synthetic', conversation) is None

@@ -1,13 +1,11 @@
 """Synthetic calendar instructions survive compute thinning, not event adjudication."""
 
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
 from models.speaker_evidence import SpeakerCandidate, SpeakerEvidence, VoiceCluster
 from models.structured import Structured
-from utils.conversations.relevance_content import classify_content
 from utils.conversations.relevance_rules import deterministic_relevance, has_explicit_keep_instruction
 from utils.conversations.relevance_salience import minimum_is_background
 from utils.llm.notes_short_clip import quiet_minimum
@@ -110,7 +108,6 @@ def test_new_calendar_guard_does_not_fuse_speakers_or_turns():
 
 
 def unowned_media_minimum(text):
-    start = datetime(2026, 11, 11, tzinfo=timezone.utc)
     rows = [SimpleNamespace(id='synthetic-segment', text=text, start=0.0, end=2.0, is_user=False)]
     evidence = SpeakerEvidence(
         status='resolved',
@@ -126,21 +123,15 @@ def unowned_media_minimum(text):
     )
     conversation = SimpleNamespace(transcript_segments=rows, content_kind='media')
     minimum = Structured(title='Synthetic minimum', title_provenance='server_minimum')
-    return start, rows, evidence, conversation, minimum
+    return evidence, conversation, minimum
 
 
 @pytest.mark.parametrize('text', REQUESTS)
 def test_same_instruction_contract_precedes_content_and_minimum_salience(monkeypatch, text):
-    start, rows, evidence, conversation, minimum = unowned_media_minimum(text)
-    decision = classify_content(rows, started_at=start, finished_at=start + timedelta(seconds=2), evidence=evidence)
-    assert decision.content_kind == 'conversation' and decision.reason == 'protected'
+    evidence, conversation, minimum = unowned_media_minimum(text)
     assert not minimum_is_background(conversation, minimum, evidence)
     monkeypatch.setenv('EXPLICIT_CALENDAR_REQUEST_KEEP', 'false')
     assert minimum_is_background(conversation, minimum, evidence)
-    assert (
-        classify_content(rows, started_at=start, finished_at=start + timedelta(seconds=2), evidence=evidence).reason
-        != 'protected'
-    )
 
 
 @pytest.mark.parametrize('switch', ['true', 'false'])
@@ -184,9 +175,5 @@ def test_negated_calendar_forms_preserve_floor_and_later_unprotected_policy(monk
     assert not has_explicit_keep_instruction(text)
     assert floor.overview == '' and floor.action_items == [] and floor.events == []
     assert deterministic_relevance([text], speech_seconds=2.0)[0] is None
-    start, rows, evidence, conversation, minimum = unowned_media_minimum(text)
-    assert (
-        classify_content(rows, started_at=start, finished_at=start + timedelta(seconds=2), evidence=evidence).reason
-        != 'protected'
-    )
+    evidence, conversation, minimum = unowned_media_minimum(text)
     assert minimum_is_background(conversation, minimum, evidence)

@@ -234,26 +234,6 @@ async def test_short_on_open_does_not_store_empty_outline_as_fresh(monkeypatch):
     assert 'summary_covers_through' not in row
 
 
-def test_v3_short_path_obeys_content_minimum(monkeypatch):
-    from models.conversation import Conversation
-
-    minimum = Structured(title='Noise minimum')
-    monkeypatch.setattr(process, 'is_release_probe_uid', lambda uid: False)
-    monkeypatch.setattr(process, 'content_minimum', lambda *a, **kw: minimum)
-    monkeypatch.setattr(process, 'noise_hidden_from_home', lambda *a, **kw: False)
-    monkeypatch.setattr(process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('noise bought tasks'))
-    row = Conversation(
-        id='c',
-        created_at=AT,
-        started_at=AT,
-        finished_at=AT,
-        v3_derived=True,
-        structured={},
-        transcript_segments=[{'text': 'noise ' * 350, 'start': 0, 'end': 10, 'is_user': True}],
-    )
-    assert process._get_structured('u', 'en', row)[0].title == 'Noise minimum'
-
-
 @pytest.mark.parametrize(
     'words,covered,expect_short',
     [(19, False, False), (20, False, True), (149, False, True), (150, True, False), (599, True, False)],
@@ -262,7 +242,6 @@ def test_v3_short_path_obeys_content_minimum(monkeypatch):
 def test_short_threshold_and_covered_summary(monkeypatch, word, words, covered, expect_short):
     from models.conversation import Conversation
 
-    monkeypatch.setattr(process, 'content_minimum', lambda *a, **kw: None)
     monkeypatch.setattr(process, 'quiet_minimum', lambda *a, **kw: None)
     monkeypatch.setattr(process.notification_db, 'get_user_time_zone', lambda *a: 'UTC')
     monkeypatch.setattr(process, 'resolve_output_language', lambda *a: 'en')
@@ -477,7 +456,6 @@ def real_notes_seam(monkeypatch):
 
     called = []
     monkeypatch.setattr(process, 'is_release_probe_uid', lambda *a: False)
-    monkeypatch.setattr(process, 'content_minimum', lambda *a, **k: pytest.fail('intent took content minimum'))
     monkeypatch.setattr(process, 'quiet_minimum', lambda *a, **k: pytest.fail('intent took quiet minimum'))
     monkeypatch.setattr(
         process.v3_service.models, 'short_tasks', lambda *a, **kw: pytest.fail('intent took short path')

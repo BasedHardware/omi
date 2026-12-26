@@ -192,7 +192,6 @@ def test_create_invalid_candidate_is_not_saved_and_real_storage_retry_generates(
     import utils.other.notifications as notifications
     from database.redis_db import get_generic_cache
 
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'off')
     monkeypatch.setattr(notifications, 'require_generated_compute', lambda *a, **k: None)
     monkeypatch.setattr(notifications, 'generated_compute_allowed', lambda *a, **k: True)
     monkeypatch.setattr(notifications, 'memories_learned_payload', lambda *a, **k: [])

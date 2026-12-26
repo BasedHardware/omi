@@ -2,7 +2,7 @@
 
 A card that Home hides, or whose kind or content kind is media, background, bystander or noise, never reaches the
 life graph: memories, action items, short tasks, summary eligibility, L1 admission and the daily summary or recap
-all ask ``excluded_by_r20261026_02``. It is independent of ``MEDIA_NOISE_MODE``. It never touches the card's audio
+all ask ``excluded_by_r20261026_02``. It never touches the card's audio
 or transcript and never sets ``discarded``. ``CONVERSATIONS_R20261026_02_V3_GATE=off`` admits everything again.
 
 ``CONVERSATIONS_V3_QUALITY_GUARDS`` (default on) adds the zero-owner guard for personal extraction and the

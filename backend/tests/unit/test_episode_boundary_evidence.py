@@ -184,8 +184,6 @@ def test_saved_context_cannot_rewind_an_authoritative_calendar_reschedule(store)
     [('fixture-owner-39', True), ('fixture-owner-0', False)],
 )
 def test_shared_relevance_input_keeps_the_production_sample(store, monkeypatch, uid, stored):
-    from utils.conversations import relevance_media
-
     evidence = signal(ended_at=NOW + timedelta(minutes=20), meeting_link='https://meet.google.com/abc-defg-hij')
     assert boundary_store.record(uid, [evidence], firestore_client=store) == int(stored)
-    assert relevance_media._boundaries(uid) == ([evidence] if stored else [])
+    assert boundary_store.load(uid, list(boundary_store.windows(uid))) == ([evidence] if stored else [])

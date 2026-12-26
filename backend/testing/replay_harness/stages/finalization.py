@@ -59,7 +59,6 @@ def return_sites(function):
             else ast.unparse(node.value) if node.value else ''
         )
         label = {
-            'media_minimum, hidden': 'content_minimum',
             'minimum, decision.discard': 'minimum_length',
             'Structured(), False': 'recovery_undecoded',
             'Structured(), True': 'recovery_rule_discard',

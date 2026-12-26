@@ -108,12 +108,6 @@ overlay:
           secret:
             name: prod-omi-backend-listen-private-env
             key: STT_CAP_DISPATCH_COHORT
-        MEDIA_NOISE_MODE_SERVE_UID_SHA256S:
-          secret:
-            name: prod-omi-backend-listen-private-env
-            key: MEDIA_NOISE_MODE_SERVE_UID_SHA256S
-        MEDIA_NOISE_MODE: {value: 'off', category: rollout}
-        MEDIA_NOISE_MODE_SERVE_PERCENT: {value: '0', category: rollout}
         NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
         # Pinned false on listen (SCA-3516): the listen roll preserves live behaviour; activation is its own one-key step.
         BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED: {value: 'false', category: ops_kill}

@@ -315,10 +315,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             # off at startup pending their scoped admission. Listen keeps its bindings.
             "BATCH_READY_COUNT_CAP_ENABLED",
             "DELETION_MARKER_FOUND_CACHE",
-            # 2026-11-18 listen chart fold of values listen already served (privateEnv overlay /
-            # lead2 f9bdc4). They equal the code defaults, so pusher, which leaves them unset, behaves the same.
-            "MEDIA_NOISE_MODE",
-            "MEDIA_NOISE_MODE_SERVE_PERCENT",
             # Prod holds CPU projection off; pusher never constructs Projector.
             "BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED",
             # Legacy allowance-period behavior is consumed by backend-listen's batch RPCs; pusher does not mount them.

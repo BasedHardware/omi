@@ -47,12 +47,8 @@ def test_provenance_cannot_be_overridden_by_projection():
     assert rows[0]['conversation_id'] == 'conversation-1'
 
 
-def test_media_suppression_skips_extracted_items(monkeypatch):
-    from utils.conversations import media_consumers
-
-    monkeypatch.setattr(media_consumers, '_policy', lambda: lambda *_a, **_k: True)
+def test_media_suppression_skips_extracted_items():
     conversation = SimpleNamespace(id='conversation-1', content_kind='media')
-    monkeypatch.setenv('MEDIA_NOISE_MODE', 'serve')
     assert (
         extraction.action_items_for_write('synthetic-owner', conversation, datetime.now(timezone.utc), lambda *_: {})
         == []

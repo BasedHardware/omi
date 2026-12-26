@@ -176,7 +176,6 @@ def test_each_raw_path_merges_before_full_notes_and_delegates_one_parent_refresh
 def test_real_structuring_gate_runs_relevance_before_merge_and_no_notes_for_donor(world, monkeypatch, discard):
     pc = process_module
     order = []
-    monkeypatch.setattr(pc, 'content_minimum', lambda *a, **kw: None)
     monkeypatch.setattr(pc, 'quiet_minimum', lambda *a, **kw: None)
     monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda _: 'UTC')
     monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda _: 'en')
@@ -214,7 +213,6 @@ def test_a_conversation_whose_parent_was_deleted_gets_its_own_notes(world, monke
     pc = process_module
     mark_deleted(world, 'p')
     for name, value in {
-        'content_minimum': None,
         'quiet_minimum': None,
         'conversation_transcripts_for_llm': ('speech', 'speech', {}),
         '_proposes_task_candidates': False,
