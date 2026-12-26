@@ -17,5 +17,6 @@ An index write now also reads the deletion mark, so it cannot put back a convers
 `omi_conversation_typesense_index_waiting` is the number of rows still owed.
 
 No flag, index or new collection. Entries left behind before this change are not touched: only a new commit
-writes a row. The Go writers that delete or merge are not serving and must write the same row before they do.
+writes a row. The Go writers that delete or merge (`finalizationdocs`, `devtailstore`, `convwritestore`) are not serving and must
+write the same row before they do.
 See `tests/unit/test_search_index_retry.py`.

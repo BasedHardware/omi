@@ -18,6 +18,7 @@ from database import conversations_v3 as v3
 from database import legal_holds
 from database import privacy_check_metrics as metrics
 from database import recording_cuts as cuts
+from database import search_index_retry
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: F401
     _drain_erasures,
@@ -118,12 +119,21 @@ def _assert_cut(plane):
     assert not row.get(cuts.SEND_BLOCKED)
 
 
+def _index_retry(plane, cid='gone'):
+    """The one retry row of the search index, which has to be of this conversation."""
+    rows = plane.client.collection(search_index_retry.COLLECTION).stream()
+    [row] = [row for row in rows if search_index_retry.DUE_FIELD in row.to_dict()]
+    assert (row.get(search_index_retry.OWNER_FIELD), row.get('conversation_id')) == (plane.uid, cid)
+    return row
+
+
 def _assert_untouched(plane):
     assert not _mark(plane).exists
     assert not _rows(plane).document('gone').get().to_dict().get('deleted')
     row = _recording(plane).to_dict()
     assert 'deleted_spans' not in row and cuts.SEND_BLOCKED not in row and len(row['claims']) == 2
     assert not jobs.erasure_job_ref(plane.client, plane.uid, 'gone').get().exists
+    assert not list(plane.client.collection(search_index_retry.COLLECTION).stream())
 
 
 def test_a_delete_cuts_the_recording_in_the_commit_of_its_mark(cards):
@@ -643,6 +653,43 @@ def test_a_live_card_is_blocked_only_up_to_what_it_held(cards):
     ref = _rows(cards).document('rec')
     ref.update({'transcript_segments': [{'id': 'later', 'start': 70, 'end': 75}], 'finished_at': _at(75)})
     _assert_blocked(cards)
+
+
+@pytest.mark.parametrize('kind', ['card', 'plain', 'merged', 'full', 'held', 'held_without_erasure'])
+@pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
+def test_the_index_retry_is_in_the_commit_of_the_mark(monkeypatch, cards, path, kind):
+    """A crash after the delete must not leave the title in the search index without a row that clears it."""
+    cid, options = 'gone', {}
+    if kind == 'plain':
+        cid = 'plain'
+        _rows(cards).document(cid).set({'id': cid, 'status': 'completed'})
+    elif kind == 'merged':
+        _rows(cards).document(cid).update({'deleted': True, 'sync_merged_into': 'kept'})
+    elif kind == 'full':
+        _fill(monkeypatch, cards)
+    elif kind.startswith('held'):
+        _hold(cards)
+        if path is tombstones.accept_deletion:
+            options = {'legal_hold_deferred': True, 'arm_erasure': kind == 'held'}
+    if kind == 'full' and path is tombstones.record_deletion:
+        with pytest.raises(tombstones.RecordingCutOwed):
+            path(cards.uid, cid)
+    else:
+        path(cards.uid, cid, **options)
+    mark = _mark(cards, cid)
+    assert mark.exists and _index_retry(cards, cid).update_time == mark.update_time
+
+
+@pytest.mark.parametrize('cid', ['gone', 'plain'])
+@pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
+def test_a_repeated_delete_owes_the_index_again(cards, path, cid):
+    _rows(cards).document('plain').set({'id': 'plain', 'status': 'completed'})
+    path(cards.uid, cid)
+    first = _mark(cards, cid).get('deleted_at')
+    _index_retry(cards, cid).reference.delete()  # A pass settled it.
+    path(cards.uid, cid)
+    _index_retry(cards, cid)
+    assert _mark(cards, cid).get('deleted_at') == first
 
 
 @pytest.mark.parametrize('path', [tombstones.accept_deletion, tombstones.record_deletion])
