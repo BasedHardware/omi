@@ -27,6 +27,9 @@ def delivery(monkeypatch):
     client.post = AsyncMock(return_value=httpx.Response(200))
     monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: client)
     monkeypatch.setattr(webhooks.asyncio, 'sleep', AsyncMock())
+    monkeypatch.setattr("utils.conversations.transcript_delivery.allowed", lambda *_: True)
+    monkeypatch.setattr("utils.conversations.transcript_delivery.account_allowed", lambda *_: True)
+    monkeypatch.setattr("utils.conversations.transcript_delivery.summary_allowed", lambda *_: True)
     monkeypatch.setattr(webhooks, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', MagicMock())
     monkeypatch.setattr(webhooks, 'user_webhook_status_db', MagicMock(return_value=True))
@@ -214,7 +217,7 @@ async def _deliver(kind):
     elif kind == WebhookType.realtime_transcript:
         await webhooks.realtime_transcript_webhook('uid', [{'text': 'hello'}])
     elif kind == WebhookType.audio_bytes:
-        await webhooks.send_audio_bytes_developer_webhook('uid', 8000, bytearray(b'\x00\x00'))
+        await webhooks.send_audio_bytes_developer_webhook('uid', 8000, bytearray(b'\x00\x00'), 'card')
     else:
         await webhooks.button_event_webhook(
             'uid', button_event='single', device_id='device', event_id='event', timestamp='2026-10-03T00:00:00Z'
@@ -409,5 +412,17 @@ async def test_source_removed_before_retry_or_queue_is_never_delivered(delivery,
     await webhooks.conversation_created_webhook('owner', MagicMock(id='card', is_locked=False))
     assert checks == [('owner', ['card'])] * (1 if circuit_open else 2)
     assert client.post.await_count == (0 if circuit_open else 1)
+    webhooks.enqueue_dev_webhook_dlq.assert_not_called()
+    webhooks.record_dev_webhook_failure.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_hidden_conversation_is_not_delivered_even_without_a_marker(delivery, monkeypatch):
+    client, _, _ = delivery
+    check = MagicMock(return_value=False)
+    monkeypatch.setattr(webhooks.transcript_delivery, 'allowed', check)
+    await webhooks.conversation_created_webhook('owner', MagicMock(id='card', is_locked=False))
+    check.assert_called_once_with('owner', 'card')
+    client.post.assert_not_awaited()
     webhooks.enqueue_dev_webhook_dlq.assert_not_called()
     webhooks.record_dev_webhook_failure.assert_not_called()

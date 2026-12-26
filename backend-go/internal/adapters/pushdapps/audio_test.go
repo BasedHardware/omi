@@ -34,7 +34,7 @@ func TestAudioPostsRawPCMWithOwnerAndRateHeadersAndAccepts202(t *testing.T) {
 			return audioReply(r, http.StatusAccepted, `{"outcome":"accepted"}`), nil
 		}),
 	)
-	err := audio.Audio(t.Context(), "uid-1", pushd.AudioItem{Kind: pushd.AudioApp, SampleRate: 16000, Data: []byte{1, 2, 3}})
+	err := audio.Audio(t.Context(), "uid-1", pushd.AudioItem{ConversationID: "card", Kind: pushd.AudioApp, SampleRate: 16000, Data: []byte{1, 2, 3}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestAudioPostsRawPCMWithOwnerAndRateHeadersAndAccepts202(t *testing.T) {
 	}
 	for header, want := range map[string]string{
 		"Authorization": "Bearer dedicated-oidc", "Content-Type": "application/octet-stream",
-		audioUIDHeader: "uid-1", audioSampleRateHeader: "16000",
+		"X-Pushd-Conversation-Id": "Y2FyZA==", audioUIDHeader: "uid-1", audioSampleRateHeader: "16000",
 	} {
 		if v := got.Header.Get(header); v != want {
 			t.Errorf("%s = %q, want %q", header, v, want)
@@ -65,7 +65,7 @@ func TestAudioNon202IsAnErrorAfterExactlyOneRequest(t *testing.T) {
 				return audioReply(r, status, `{"outcome":"accepted"}`), nil
 			}),
 		)
-		err := audio.Audio(t.Context(), "uid-1", pushd.AudioItem{Kind: pushd.AudioApp, SampleRate: 8000, Data: []byte{1}})
+		err := audio.Audio(t.Context(), "uid-1", pushd.AudioItem{ConversationID: "card", Kind: pushd.AudioApp, SampleRate: 8000, Data: []byte{1}})
 		if err == nil || calls != 1 {
 			t.Errorf("status %d: err=%v calls=%d, want an error after one request and no retry", status, err, calls)
 		}
@@ -86,11 +86,12 @@ func TestAudioRefusesInvalidBatchesBeforeSending(t *testing.T) {
 		uid  string
 		item pushd.AudioItem
 	}{
-		"no uid":     {"", pushd.AudioItem{SampleRate: 8000, Data: []byte{1}}},
-		"no rate":    {"uid-1", pushd.AudioItem{Data: []byte{1}}},
-		"high rate":  {"uid-1", pushd.AudioItem{SampleRate: pushd.MaxSampleRate + 1, Data: []byte{1}}},
-		"no audio":   {"uid-1", pushd.AudioItem{SampleRate: 8000}},
-		"over limit": {"uid-1", pushd.AudioItem{SampleRate: 8000, Data: make([]byte, maxRequestBodyBytes+1)}},
+		"no recording": {"uid-1", pushd.AudioItem{SampleRate: 8000, Data: []byte{1}}},
+		"no uid":       {"", pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: []byte{1}}},
+		"no rate":      {"uid-1", pushd.AudioItem{ConversationID: "card", Data: []byte{1}}},
+		"high rate":    {"uid-1", pushd.AudioItem{ConversationID: "card", SampleRate: pushd.MaxSampleRate + 1, Data: []byte{1}}},
+		"no audio":     {"uid-1", pushd.AudioItem{ConversationID: "card", SampleRate: 8000}},
+		"over limit":   {"uid-1", pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: make([]byte, maxRequestBodyBytes+1)}},
 	} {
 		if err := audio.Audio(t.Context(), call.uid, call.item); err == nil {
 			t.Errorf("%s: accepted", name)

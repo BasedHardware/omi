@@ -253,7 +253,7 @@ async def test_optional_queue_full_drops_oldest_without_stalling_capture(app_soc
     entered, release = asyncio.Event(), asyncio.Event()
     processed = []
 
-    async def blocked_app(uid, rate, data):
+    async def blocked_app(uid, rate, data, conversation_id):
         processed.append(bytes(data))
         entered.set()
         await release.wait()
@@ -310,3 +310,26 @@ async def test_failed_receiver_closes_before_drain(app_socket, monkeypatch):
     socket = FailedSocket()
     await asyncio.wait_for(pusher._websocket_util_trigger(socket, UID, 8000), 5)
     assert socket.close_code == 1011 and order == ['close', 'drain']
+
+
+@pytest.mark.asyncio
+async def test_optional_audio_preserves_source_across_switch(app_socket, monkeypatch):
+    monkeypatch.setattr(pusher, 'is_audio_bytes_app_enabled', lambda uid: True)
+    monkeypatch.setattr(pusher, 'get_audio_bytes_webhook_seconds', lambda uid: 5)
+    chunks = []
+
+    async def receive(uid, rate, data, conversation_id):
+        chunks.append((conversation_id, bytes(data)))
+
+    monkeypatch.setattr(pusher, 'trigger_realtime_audio_bytes', receive)
+    monkeypatch.setattr(pusher, 'send_audio_bytes_developer_webhook', receive)
+    frames = []
+    expected = []
+    for i, key in enumerate((None, 'one', 'two')):
+        if key:
+            frames.append(struct.pack('<I', 103) + key.encode())
+        data = tone(320, i + 1)
+        frames.append(struct.pack('<Id', 101, 1000 + i) + data)
+        expected.extend([(key, data)] * 2)
+    await asyncio.wait_for(pusher._websocket_util_trigger(FakeWebSocket(frames), UID, 8000), 5)
+    assert chunks == expected

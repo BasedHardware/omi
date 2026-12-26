@@ -102,6 +102,8 @@ render "${serve[@]}" --set resources.limits.memory=1Gi --set maxSessions=32 >/de
 serve+=(--set maxSessions=13)
 custody="$(render "${serve[@]}" --set firestoreServiceAccount=reader@example.com)"
 grep -qF '{name: PUSHD_CUSTODY, value: "live"}' <<<"$custody"
+grep -qF '{name: OMI_FLAGS_FIRESTORE_PROJECT, value: "based-hardware"}' <<<"$custody"
+grep -qF '{name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"}' <<<"$custody"
 grep -Fxq 'kind: PodMonitor' <<<"$custody"
 grep -Fq 'release: prod-omi-kube-prometheus-stack' <<<"$custody"
 grep -Fq 'regex: omi_live_audio_unreceipted_sessions_total' <<<"$custody"

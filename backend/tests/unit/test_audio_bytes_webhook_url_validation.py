@@ -149,7 +149,7 @@ def test_send_audio_bytes_developer_webhook_delivers_query_and_ipv6_urls(monkeyp
         sample_rate = 16000
         pcm_data = bytearray(b'\x00\x00' * sample_rate)
 
-        await webhooks.send_audio_bytes_developer_webhook('u1', sample_rate, pcm_data)
+        await webhooks.send_audio_bytes_developer_webhook('u1', sample_rate, pcm_data, 'card')
 
         assert post_mock.await_count == 1
         call_args = post_mock.await_args
@@ -173,7 +173,7 @@ def test_send_audio_bytes_developer_webhook_rejects_malformed_url(monkeypatch):
         post_mock = AsyncMock()
         monkeypatch.setattr(webhooks, '_post_dev_webhook', post_mock)
 
-        await webhooks.send_audio_bytes_developer_webhook('u1', 16000, bytearray(b'\x00\x00' * 16000))
+        await webhooks.send_audio_bytes_developer_webhook('u1', 16000, bytearray(b'\x00\x00' * 16000), 'card')
         post_mock.assert_not_awaited()
 
     import asyncio

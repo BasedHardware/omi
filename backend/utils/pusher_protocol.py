@@ -223,6 +223,7 @@ class TranscriptQueueItem(TypedDict):
 
 
 class AudioBytesQueueItem(TypedDict):
+    conversation_id: Optional[str]
     type: str
     sample_rate: int
     data: bytearray

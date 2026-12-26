@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from database.redis_db import get_enabled_apps
 from database.chat import add_integration_chat_message
+from utils.delivery_guard import PerAttempt
 from utils.admin_key import has_valid_admin_key
 from utils.app_account_access import require_account_open_to_apps
 from utils.apps import (
@@ -141,6 +142,7 @@ def send_app_notification_to_user(
     if app.id not in user_enabled:
         raise HTTPException(status_code=403, detail='User does not have this app installed')
     require_account_open_to_apps(uid, 'User does not have this app installed')
+    from utils.conversations import transcript_delivery
 
     message = cast(str, data['message'])
 
@@ -164,9 +166,14 @@ def send_app_notification_to_user(
         source='api.v1.integration',
         policy=NotificationPolicy.EXTERNAL_APP_HOURLY,
         push=push,
+        before_send=PerAttempt(lambda: transcript_delivery.account_allowed(uid)),
     )
     outcome = dispatch_notification(intent)
     if outcome.rate_limit is None:
+        if outcome.status == NotificationDispatchStatus.SUPPRESSED:
+            if outcome.reason == 'deletion_authority_unavailable':
+                raise HTTPException(status_code=503, detail='Temporarily unavailable. Try again shortly.')
+            raise HTTPException(status_code=403, detail='User does not have this app installed')
         raise RuntimeError('external app notification dispatch did not return rate-limit metadata')
     headers = outcome.rate_limit.headers()
 

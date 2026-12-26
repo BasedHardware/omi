@@ -68,6 +68,21 @@ func TestTranscriptPostsTheClientProjectionWithUIDAndNotifiesALongMessage(t *tes
 	}
 }
 
+func TestTranscriptCountsEverySegmentOnceAfterRetry(t *testing.T) {
+	t.Parallel()
+	e := newEndpoint(t, "", http.StatusServiceUnavailable, http.StatusOK)
+	b := open(t, e.server.Client().Transport, Config{})
+	b.configure(t, RealtimeTranscript, "true", e.server.URL+"/hook")
+	item := segments(`{"start":3,"end":4}`, `{"start":4,"end":5}`, `{"start":5,"end":6}`)
+	if err := b.hooks.Transcript(t.Context(), b.uid, "ios", item); err != nil {
+		t.Fatal(err)
+	}
+	_, outcomes, _ := b.rec.snapshot()
+	if n := len(e.requests()); n != 2 || !slices.Equal(outcomes, []Outcome{Delivered}) || b.rec.fragments != 3 {
+		t.Fatalf("attempts %d, outcomes %v, fragments %d", n, outcomes, b.rec.fragments)
+	}
+}
+
 func TestNothingIsSentUnlessTheWebhookIsToggledOnWithAURL(t *testing.T) {
 	t.Parallel()
 	e := newEndpoint(t, "", http.StatusOK)
@@ -80,7 +95,7 @@ func TestNothingIsSentUnlessTheWebhookIsToggledOnWithAURL(t *testing.T) {
 		if err := b.hooks.Transcript(t.Context(), b.uid, "ios", segments(`{}`)); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{SampleRate: 8000, Data: make([]byte, 10)}); err != nil {
+		if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: make([]byte, 10)}); err != nil {
 			t.Fatal(err)
 		}
 		if _, outcomes, _ := b.rec.snapshot(); !slices.Equal(outcomes, []Outcome{NotConfigured, NotConfigured}) {
@@ -103,6 +118,9 @@ func TestRetriesFollowPythonsScheduleAndADeterministic4xxIsFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := e.requests()
+	if b.rec.fragments != 1 {
+		t.Fatalf("expected one terminal fragment after retries, got %d", b.rec.fragments)
+	}
 	if len(got) != 4 || got[0].key != got[3].key ||
 		!slices.Equal(b.clock.asked(), []time.Duration{time.Second, 5 * time.Second, 30 * time.Second}) {
 		t.Fatalf("attempts %d, waits %v", len(got), b.clock.asked())
@@ -134,7 +152,7 @@ func TestAudioPostsOneSecondChunksWithSampleRateAndStopsAtTheFirstFailure(t *tes
 	e := newEndpoint(t, "", http.StatusOK)
 	b := open(t, e.server.Client().Transport, Config{})
 	b.configure(t, AudioBytes, "true", " "+e.server.URL+"/audio?sample_rate=1 ,3")
-	if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{SampleRate: 16000, Data: make([]byte, 80000)}); err != nil {
+	if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{ConversationID: "card", SampleRate: 16000, Data: make([]byte, 80000)}); err != nil {
 		t.Fatal(err)
 	}
 	got := e.requests()
@@ -145,7 +163,7 @@ func TestAudioPostsOneSecondChunksWithSampleRateAndStopsAtTheFirstFailure(t *tes
 	failing := newEndpoint(t, "", http.StatusOK, http.StatusNotFound)
 	b2 := open(t, failing.server.Client().Transport, Config{})
 	b2.configure(t, AudioBytes, "true", failing.server.URL+",5")
-	if err := b2.hooks.Audio(t.Context(), b2.uid, pushd.AudioItem{SampleRate: 8000, Data: make([]byte, 48000)}); err != nil {
+	if err := b2.hooks.Audio(t.Context(), b2.uid, pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: make([]byte, 48000)}); err != nil {
 		t.Fatal(err)
 	}
 	letters := b2.deadLetters(t)
@@ -177,7 +195,7 @@ func TestAudioRefusesWhatPythonsFieldAndURLChecksRefuse(t *testing.T) {
 		}
 		b.uid = uid
 		b.configure(t, AudioBytes, "true", tc.setting)
-		if err := b.hooks.Audio(t.Context(), uid, pushd.AudioItem{SampleRate: tc.rate, Data: make([]byte, 4)}); err != nil {
+		if err := b.hooks.Audio(t.Context(), uid, pushd.AudioItem{ConversationID: "card", SampleRate: tc.rate, Data: make([]byte, 4)}); err != nil {
 			t.Fatal(err)
 		}
 		if _, outcomes, _ := b.rec.snapshot(); !slices.Equal(outcomes, []Outcome{InvalidInput}) {
@@ -262,7 +280,7 @@ func TestAudioDeliveriesForOneUserAreSerialized(t *testing.T) {
 	var group sync.WaitGroup
 	for range 4 {
 		group.Go(func() {
-			if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{SampleRate: 8000, Data: make([]byte, 16000)}); err != nil {
+			if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: make([]byte, 16000)}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -417,5 +435,57 @@ func TestAnUnresolvableHostIsASynthetic400WithoutRetry(t *testing.T) {
 	if calls.Load() != 1 || len(b.clock.asked()) != 0 || len(letters) != 1 || letters[0]["status_code"] != float64(400) ||
 		!slices.Equal(attempts, []string{"unsafe"}) || !slices.Equal(outcomes, []Outcome{Rejected}) {
 		t.Fatalf("calls %d waits %v letters %v attempts %v outcomes %v", calls.Load(), b.clock.asked(), letters, attempts, outcomes)
+	}
+}
+
+func TestSourceChangesDuringWebhook(t *testing.T) {
+	for _, status := range []int{0, 200, 403, 503} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			current := true
+			posts := 0
+			check := func(_ context.Context, uid string, hook Webhook, id string) bool {
+				if uid == "" || hook != RealtimeTranscript || id != "card" {
+					t.Fatal("missing delivery identity")
+				}
+				return current
+			}
+			e := newEndpoint(t, `{"message":"synthetic reply"}`, status)
+			b := open(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				posts++
+				current = false
+				if status == 0 {
+					return nil, errors.New("interrupted")
+				}
+				return e.server.Client().Transport.RoundTrip(req)
+			}), Config{Source: check})
+			b.configure(t, RealtimeTranscript, "true", e.server.URL)
+			item := segments(`{"text":"test"}`)
+			item.MemoryID = "card"
+			for range 2 {
+				if err := b.hooks.Transcript(t.Context(), b.uid, "ios", item); err != nil {
+					t.Fatal(err)
+				}
+			}
+			notes, _, _ := b.rec.snapshot()
+			if posts != 1 || len(notes) != 0 || len(b.health(t)) != 0 || len(b.deadLetters(t)) != 0 || len(b.clock.asked()) != 0 {
+				t.Fatalf("unexpected settlement or repeat, posts=%d notes=%d", posts, len(notes))
+			}
+		})
+	}
+}
+
+func TestAudioRechecksBeforeEachChunk(t *testing.T) {
+	e := newEndpoint(t, "", 200)
+	checks := 0
+	b := open(t, e.server.Client().Transport, Config{Source: func(_ context.Context, _ string, hook Webhook, id string) bool {
+		checks++
+		return hook == AudioBytes && id == "card" && checks <= 2
+	}})
+	b.configure(t, AudioBytes, "true", e.server.URL+"/audio,2")
+	if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: make([]byte, 32000)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(e.requests()); got != 1 || len(b.deadLetters(t)) > 0 {
+		t.Fatalf("posts=%d", got)
 	}
 }

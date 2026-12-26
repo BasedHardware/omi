@@ -12,7 +12,11 @@ from datetime import datetime, timedelta, timezone
 
 from database import conversations as conversations_db, conversations_v3_processing as writers
 from models.finalization_owner import python_owns_finalization
-from utils.app_integrations import ExternalIntegrationFanoutError, trigger_external_integrations
+from utils.app_integrations import (
+    ExternalIntegrationFanoutError,
+    IntegrationSourcePending,
+    trigger_external_integrations,
+)
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.v3 import metrics, pass_budget, policy
 from utils.conversations.v3.triggers import enqueue
@@ -35,6 +39,9 @@ async def deliver(uid):
     for cid in ids:
         pass_budget.checkpoint()
         attempt = await run_blocking(db_executor, writers.claim_created, uid, cid)
+        if attempt == 0:
+            retry = True
+            continue
         if not attempt:
             continue
         try:
@@ -47,6 +54,8 @@ async def deliver(uid):
             data.setdefault('id', cid)
             if not python_owns_finalization(data):
                 continue
+            if policy.created_waiting(data):
+                raise IntegrationSourcePending('Source still pending')
             if not policy.created_eligible(data):
                 # Re-checked on the payload actually sent: a row that turned private, hidden, locked or
                 # deleted after the claim must never reach an external integration.
@@ -55,13 +64,20 @@ async def deliver(uid):
                 )
                 metrics.CREATED_DELIVERIES.labels('dropped').inc()
                 continue
-            await trigger_external_integrations(
+            final = attempt - int(data.get('v3_created_deferrals') or 0) >= writers.CREATED_MAX_ATTEMPTS
+            result = await trigger_external_integrations(
                 uid,
                 deserialize_conversation(data),
                 idempotency_key=idempotency_key(cid),
                 require_delivery=True,
-                last_delivery_attempt=attempt >= writers.CREATED_MAX_ATTEMPTS,
+                last_delivery_attempt=final,
             )
+            if result is None:
+                await run_blocking(
+                    db_executor, writers.finish_created, uid, cid, attempt, delivered=False, withheld=True
+                )
+                metrics.CREATED_DELIVERIES.labels('dropped').inc()
+                continue
         except Exception as error:
             # The marker stays owed; the claim is released for a later wake, never a tight loop.
             metrics.CREATED_DELIVERIES.labels('retry').inc()
@@ -70,12 +86,19 @@ async def deliver(uid):
                 attempt,
                 type(error).__name__ if not isinstance(error, ExternalIntegrationFanoutError) else 'fanout',
             )
-            await run_blocking(db_executor, writers.finish_created, uid, cid, attempt, delivered=False)
+            await run_blocking(
+                db_executor,
+                writers.finish_created,
+                uid,
+                cid,
+                attempt,
+                delivered=False,
+                deferred=isinstance(error, IntegrationSourcePending),
+            )
             retry = True
             continue
         await run_blocking(db_executor, writers.finish_created, uid, cid, attempt, delivered=True)
         # The final attempt drops per-app failures itself, so it is counted apart from a clean delivery.
-        final = attempt >= writers.CREATED_MAX_ATTEMPTS
         metrics.CREATED_DELIVERIES.labels('final_attempt' if final else 'delivered').inc()
         delivered += 1
     if len(ids) >= writers.CREATED_PAGE:

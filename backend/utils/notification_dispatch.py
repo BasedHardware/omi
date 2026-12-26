@@ -77,6 +77,7 @@ class NotificationIntent:
         source: str,
         policy: NotificationPolicy = NotificationPolicy.DIRECT,
         push: bool = True,
+        before_send: Optional[Callable[[], bool]] = None,
     ) -> 'NotificationIntent':
         navigate_to = '/chat/omi' if target == 'main' else f'/chat/{app_id}'
         notification_message = NotificationMessage(
@@ -93,6 +94,7 @@ class NotificationIntent:
             body=message,
             source=source,
             kind=NotificationKind.APP_INTEGRATION,
+            before_send=before_send,
             policy=policy,
             data=NotificationMessage.get_message_as_dict(notification_message),
             app_id=app_id,
@@ -156,10 +158,19 @@ def _default_sync_delivery(
     return send_notification_result(user_id, title, body, data, before_send=before_send)
 
 
-async def _default_async_delivery(user_id: str, title: str, body: str, data: Optional[dict[str, Any]]) -> Optional[int]:
+async def _default_async_delivery(
+    user_id: str,
+    title: str,
+    body: str,
+    data: Optional[dict[str, Any]],
+    *,
+    before_send: Optional[Callable[[], bool]] = None,
+) -> Optional[int]:
     from utils.notifications import send_notification_async
 
-    return await send_notification_async(user_id, title, body, data)
+    if before_send is None:
+        return await send_notification_async(user_id, title, body, data)
+    return await send_notification_async(user_id, title, body, data, before_send=before_send)
 
 
 class NotificationDispatcher:
@@ -294,8 +305,6 @@ class NotificationDispatcher:
         )
 
     async def dispatch_async(self, intent: NotificationIntent) -> NotificationDispatchOutcome:
-        if intent.before_send is not None:
-            raise ValueError('before_send is honoured by sync dispatch only')
         deletion_outcome = self._deletion_outcome(intent)
         if deletion_outcome is not None:
             return deletion_outcome
@@ -306,7 +315,10 @@ class NotificationDispatcher:
             return self._not_pushed(policy_outcome)
 
         try:
-            delivered = await self._async_delivery(intent.user_id, intent.title, intent.body, dict(intent.data))
+            kwargs = {'before_send': intent.before_send} if intent.before_send is not None else {}
+            delivered = await self._async_delivery(
+                intent.user_id, intent.title, intent.body, dict(intent.data), **kwargs
+            )
         except Exception:
             logger.exception(
                 'notification delivery failed uid=%s kind=%s source=%s',

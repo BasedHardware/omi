@@ -109,6 +109,9 @@ func (s *Session) Handle(f Frame, now time.Time) Action {
 		return Action{}
 	case OpConversationID:
 		from := s.conversationID
+		if from != f.ConversationID {
+			s.FlushAudio()
+		}
 		s.conversationID = f.ConversationID
 		s.generation++
 		s.hasLastEnd = false
@@ -183,11 +186,11 @@ func (s *Session) audio(a Audio) Action {
 		s.webhookBuffer = s.extend(s.webhookBuffer, pcm, QueueWebhookBuffer)
 	}
 	if s.settings.AudioApps && len(s.appBuffer) >= FlushBytes(s.sampleRate, AppTriggerSeconds) {
-		s.Audio.enqueue(AudioItem{Kind: AudioApp, SampleRate: s.sampleRate, Data: s.appBuffer})
+		s.Audio.enqueue(AudioItem{ConversationID: s.conversationID, Kind: AudioApp, SampleRate: s.sampleRate, Data: s.appBuffer})
 		s.appBuffer = nil
 	}
 	if s.settings.WebhookSeconds != nil && len(s.webhookBuffer) >= FlushBytes(s.sampleRate, *s.settings.WebhookSeconds) {
-		s.Audio.enqueue(AudioItem{Kind: AudioWebhook, SampleRate: s.sampleRate, Data: s.webhookBuffer})
+		s.Audio.enqueue(AudioItem{ConversationID: s.conversationID, Kind: AudioWebhook, SampleRate: s.sampleRate, Data: s.webhookBuffer})
 		s.webhookBuffer = nil
 	}
 	if s.settings.PrivateCloudSync {
@@ -235,10 +238,10 @@ func (s *Session) extend(buffer, pcm []byte, name string) []byte {
 // than a full interval. The receive loop has returned; the audio consumer has not stopped.
 func (s *Session) FlushAudio() {
 	if len(s.appBuffer) > 0 {
-		s.Audio.enqueue(AudioItem{Kind: AudioApp, SampleRate: s.sampleRate, Data: s.appBuffer})
+		s.Audio.enqueue(AudioItem{ConversationID: s.conversationID, Kind: AudioApp, SampleRate: s.sampleRate, Data: s.appBuffer})
 	}
 	if len(s.webhookBuffer) > 0 {
-		s.Audio.enqueue(AudioItem{Kind: AudioWebhook, SampleRate: s.sampleRate, Data: s.webhookBuffer})
+		s.Audio.enqueue(AudioItem{ConversationID: s.conversationID, Kind: AudioWebhook, SampleRate: s.sampleRate, Data: s.webhookBuffer})
 	}
 	s.appBuffer, s.webhookBuffer = nil, nil
 }

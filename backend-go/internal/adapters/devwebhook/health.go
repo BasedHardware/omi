@@ -82,13 +82,13 @@ func (w *Webhooks) recordFailure(ctx context.Context, uid string, hook Webhook, 
 
 // disable is _handle_dev_webhook_disable for a crossed threshold: toggle the webhook off in
 // Redis, then tell the user.
-func (w *Webhooks) disable(ctx context.Context, uid string, hook Webhook) error {
+func (w *Webhooks) disable(ctx context.Context, uid string, hook Webhook, current func(context.Context) bool) error {
 	if _, err := w.redis.Do(ctx, "SET", webhookStatusKey(uid, hook), "false"); err != nil {
 		return err
 	}
-	return w.notify.Notify(ctx, uid, "Developer Webhook Auto-Disabled",
+	return w.notify.NotifyIfCurrent(ctx, uid, "Developer Webhook Auto-Disabled",
 		"Your "+string(hook)+" webhook has been auto-disabled after "+strconv.Itoa(failureThreshold)+
-			" consecutive failures. Please fix your endpoint and re-enable it from developer settings.")
+			" consecutive failures. Please fix your endpoint and re-enable it from developer settings.", current)
 }
 
 // deadLetter is enqueue_dev_webhook_dlq: the newest 100 failed deliveries per uid, kept

@@ -22,6 +22,7 @@ HEADERS = {
     'authorization': 'Bearer pushd-token',
     'content-type': 'application/octet-stream',
     'x-pushd-uid': 'uid-1',
+    'x-pushd-conversation-id': 'Y2FyZA==',
     'x-pushd-sample-rate': '16000',
 }
 
@@ -35,8 +36,8 @@ def harness(monkeypatch):
     monkeypatch.setattr(pushd_route, '_audio_slots', threading.BoundedSemaphore(2))
     triggered, scheduled, verified = [], [], []
 
-    async def trigger(uid, sample_rate, data):
-        triggered.append((uid, sample_rate, bytes(data)))
+    async def trigger(uid, sample_rate, data, conversation_id):
+        triggered.append((uid, sample_rate, conversation_id, bytes(data)))
 
     def verify(request, *, audience, invoker_sa, log_failure):
         verified.append((audience, invoker_sa))
@@ -94,7 +95,7 @@ def test_authorized_batch_returns_202_and_calls_trigger_realtime_audio_bytes(har
     assert response.status_code == 202
     assert response.json() == {'outcome': 'accepted'}
     run_scheduled()
-    assert triggered == [('uid-1', 16000, b'\x01\x02\x03\x04')]
+    assert triggered == [('uid-1', 16000, 'card', b'\x01\x02\x03\x04')]
     # The worker released its slot: both slots are free again.
     assert pushd_route._audio_slots.acquire(blocking=False)
     assert pushd_route._audio_slots.acquire(blocking=False)
@@ -128,7 +129,7 @@ def test_full_process_sheds_with_503_and_a_failed_trigger_frees_its_slot(harness
     assert client.post(ROUTE, content=b'\x02', headers=HEADERS).status_code == 202
     assert client.post(ROUTE, content=b'\x03', headers=HEADERS).status_code == 503
 
-    async def failing(uid, sample_rate, data):
+    async def failing(uid, sample_rate, data, conversation_id):
         raise RuntimeError('app delivery failed')
 
     monkeypatch.setattr(pushd_route, 'trigger_realtime_audio_bytes', failing)
@@ -136,3 +137,14 @@ def test_full_process_sheds_with_503_and_a_failed_trigger_frees_its_slot(harness
     assert client.post(ROUTE, content=b'\x04', headers=HEADERS).status_code == 202
     run_scheduled()
     assert triggered == []
+
+
+@pytest.mark.parametrize('encoded', ['', 'Lw==', 'invalid!', '/w=='])
+def test_audio_requires_recording(harness, encoded, monkeypatch):
+    enable(monkeypatch)
+    client, triggered, _, run_scheduled = harness
+    headers = dict(HEADERS)
+    headers['x-pushd-conversation-id'] = encoded
+    assert client.post(ROUTE, headers=headers, content=b'pcm').status_code == 400
+    run_scheduled()
+    assert not triggered

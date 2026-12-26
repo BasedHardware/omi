@@ -45,6 +45,7 @@ type adapterConfig struct {
 	speakerTasks            pushdlearn.Config
 	redis                   redisx.Config
 	firestore               docstore.Config
+	flagStore               docstore.Config
 	// privateBucket and encryptionSecret are read only when PUSHD_CUSTODY=live.
 	privateBucket    string
 	regionalBucket   string
@@ -121,6 +122,9 @@ func readAdapterConfig(lookup lookupEnv, mode string, maxSessions int) (adapterC
 	// endpoint twice, and Python owns custody, so a shadow pod never writes audio.
 	if err := a.checkServeOnly("PUSHD_DEV_WEBHOOKS", a.devWebhooks, adapterShadow, mode,
 		"delivers to users' endpoints"); err != nil {
+		return adapterConfig{}, err
+	}
+	if err := a.readFlagStore(lookup); err != nil {
 		return adapterConfig{}, err
 	}
 	if err := a.readAppIntegrations(lookup, mode); err != nil {
@@ -294,5 +298,21 @@ func (a *adapterConfig) readCustody(lookup lookupEnv) error {
 		return err
 	}
 	a.record = record
+	return nil
+}
+
+func (a *adapterConfig) readFlagStore(lookup lookupEnv) error {
+	if a.devWebhooks != adapterLive {
+		return nil
+	}
+	project, _ := lookup("OMI_FLAGS_FIRESTORE_PROJECT")
+	database, _ := lookup("OMI_FLAGS_FIRESTORE_DATABASE")
+	if project == "" && a.firestore.Project != prodFirestoreProject {
+		return nil
+	}
+	if !projectID.MatchString(project) || (project == prodFirestoreProject && database != "omi-flags") || (a.firestore.Emulator != "" && !strings.HasPrefix(project, "demo-")) || project != a.firestore.Project {
+		return errors.New("invalid Omi flag store for live webhooks")
+	}
+	a.flagStore = docstore.Config{Project: project, Database: database, Emulator: a.firestore.Emulator}
 	return nil
 }

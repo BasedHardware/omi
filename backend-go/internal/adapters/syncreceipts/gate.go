@@ -38,8 +38,12 @@ func (g Gate) FreshPayload(ctx context.Context, c apix.Call, key string, maxAge 
 	if g.Snapshot == nil || uid == "" || !rolloutHash.Available() {
 		return "", false
 	}
-	snapshot := g.Snapshot(ctx, c)
-	if snapshot.Age > maxAge {
+	return WorkerPayload(g.Snapshot(ctx, c), uid, key, maxAge)
+}
+
+// WorkerPayload evaluates the same age and account rules for a background delivery.
+func WorkerPayload(snapshot rules.FlagSnapshot, uid, key string, maxAge time.Duration) (string, bool) {
+	if uid == "" || !rolloutHash.Available() || snapshot.Age > maxAge {
 		return "", false
 	}
 	resolved := resolve(snapshot, uid, key)

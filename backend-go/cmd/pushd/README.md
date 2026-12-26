@@ -151,7 +151,12 @@ Scope: the developer realtime transcript and audio-bytes webhooks, only when
 `PUSHD_MODE=serve` and `PUSHD_DEV_WEBHOOKS=live`. Shadow mode sends neither webhook.
 
 - **Reads, per delivery** (Python reads the same, uncached): Redis `GET` of the toggle, and
-  when on, `GET` of the URL setting. No Firestore.
+  when on, `GET` of the URL setting. Each attempt reads the owner, recording and any
+  backing rows in one Firestore snapshot. Audio queued across a switch keeps the original
+  recording ID. A batch with no recording ID stays local.
+- **History rule**. Serve mode reads the same flag store as the API. Before routing a cohort,
+  verify that the runtime identity can read the configured `OMI_FLAGS_FIRESTORE_PROJECT`
+  and `OMI_FLAGS_FIRESTORE_DATABASE` and that backend-sync accepts the recording header.
 - **Writes** (all Redis, all Python's existing keys and shapes; no new key):
   `dev_webhook_health:{uid}:{type}` — `HSET`+`EXPIRE 7d` on success, the unchanged
   `_DEV_RECORD_FAILURE_LUA` via `EVAL` on failure; `users:{uid}:developer:webhook_status:{type}`
@@ -163,7 +168,8 @@ Scope: the developer realtime transcript and audio-bytes webhooks, only when
   user from Python to pushd moves the delivery; it never doubles it, because live delivery
   is refused in shadow mode.
 - **Cost per unit**: per delivered transcript batch, 2 Redis reads and 2 Redis writes; per
-  failed one, 2 reads, 1 `EVAL` and 3 DLQ writes. No Firestore reads or writes. Egress is the
+  failed one, 2 reads, 1 `EVAL` and 3 DLQ writes. Track source reads per attempt with
+  `omi_pushd_firestore_reads_total` and the `source_` operations. Egress is the
   payload Python already sends. Production number that proves it: the per-session
   `omi_pushd_dev_webhook_attempts_total` against Python's delivery logs for the same cohort
   at canary, before any ramp.
@@ -173,8 +179,8 @@ Scope: the developer realtime transcript and audio-bytes webhooks, only when
   Python already runs 35 independent pods with the same property. Health counting is atomic in
   Redis (the Lua script), so pods share one failure count and one disable transition. The
   Idempotency-Key is per delivery, not durable: a pod that dies mid-retry loses the delivery,
-  as Python's does. No write is fenced by the account deletion marker — the same as Python;
-  the DLQ entry expires in 7 days and the health hash in 7 days.
+  as Python's does. The sender checks the source again before recording the outcome.
+  The DLQ entry and health hash expire in 7 days.
 - **Rollback**: route the cohort back to Python at listen (the canary kill switch). Setting
   `PUSHD_DEV_WEBHOOKS=shadow` makes `serve` refuse to start. Nothing pushd writes needs
   cleanup: every key is Python's, with Python's TTLs.

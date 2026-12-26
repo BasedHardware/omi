@@ -43,7 +43,10 @@ type metrics struct {
 	firestoreReads       *prometheus.CounterVec
 	firestoreWrites      *prometheus.CounterVec
 	portSeconds          *prometheus.HistogramVec
+	sourceChecks         *prometheus.CounterVec
+	sourceSeconds        *prometheus.HistogramVec
 	webhookDeliveries    *prometheus.CounterVec
+	fragments            *prometheus.CounterVec
 	webhookAttempts      *prometheus.CounterVec
 	fcmNotifications     *prometheus.CounterVec
 	fcmDevices           *prometheus.CounterVec
@@ -103,6 +106,15 @@ func newMetrics() *metrics {
 			Name: "omi_pushd_port_seconds", Help: "Production adapter call latency by port and result.",
 			Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60},
 		}, []string{"port", "result"}),
+		sourceChecks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_client_journey_source_checks_total", Help: "Fresh delivery checks by result, including retries.",
+		}, []string{"scope", "outcome"}),
+		sourceSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "omi_client_journey_source_check_seconds", Help: "Time to decide one delivery check including retry.",
+		}, []string{"scope"}),
+		fragments: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_live_transcript_fragments_total", Help: "Transcript segments by final destination outcome.",
+		}, []string{"destination", "outcome"}),
 		webhookDeliveries: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "omi_pushd_dev_webhook_deliveries_total", Help: "Developer webhook deliveries by webhook and outcome.",
 		}, []string{"webhook", "outcome"}),
@@ -121,9 +133,14 @@ func newMetrics() *metrics {
 		}, []string{"code"}),
 	}
 	m.registry.MustRegister(m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.finalizationRequests,
-		m.settingsReads, m.firestoreReads, m.firestoreWrites, m.portSeconds, m.webhookDeliveries, m.webhookAttempts, m.fcmNotifications, m.fcmDevices, m.speakerLearningTasks,
+		m.settingsReads, m.firestoreReads, m.firestoreWrites, m.portSeconds, m.sourceChecks, m.sourceSeconds, m.webhookDeliveries, m.fragments, m.webhookAttempts, m.fcmNotifications, m.fcmDevices, m.speakerLearningTasks,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	m.registerCustody()
+	m.initSeries()
+	return m
+}
+
+func (m *metrics) initSeries() {
 	for _, q := range []string{pushd.QueueTranscript, pushd.QueueSpeaker, pushd.QueueAudioBytes,
 		pushd.QueueAppBuffer, pushd.QueueWebhookBuffer} {
 		m.drops.WithLabelValues(q)
@@ -134,7 +151,6 @@ func newMetrics() *metrics {
 			m.finalizationRequests.WithLabelValues(route, byok)
 		}
 	}
-	return m
 }
 
 // registerCustody adds the private-cloud custody metrics (custody_session.go,

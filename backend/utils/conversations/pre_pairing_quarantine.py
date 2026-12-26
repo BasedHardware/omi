@@ -124,6 +124,26 @@ def earliest_pendant_paired_at(user_data: Mapping[str, Any]) -> datetime | None:
     return min(candidates) if candidates else None
 
 
+def pairing_anchor_from_snapshot(user_data, recordings, device_key) -> datetime | None:
+    """Resolve from the current account snapshot without a second client or Auth lookup."""
+    if isinstance(user_data, Mapping):
+        candidates = _candidate_device_keys(recordings, device_key)
+        if candidates:
+            device_anchor = _device_paired_at(user_data, candidates)
+            if device_anchor is not None:
+                return device_anchor
+        earliest_pair = earliest_pendant_paired_at(user_data)
+        if earliest_pair is not None:
+            return earliest_pair
+        first_pairing_seen = utc_datetime(user_data.get('first_pairing_seen_at'))
+        if first_pairing_seen is not None:
+            return first_pairing_seen
+        account_created = utc_datetime(user_data.get('created_at'))
+        if account_created is not None:
+            return account_created
+    return None
+
+
 def resolve_pairing_anchor(
     uid: str,
     *,
@@ -147,21 +167,9 @@ def resolve_pairing_anchor(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     snapshot = budgeted_document_get(client.collection('users').document(uid), budget)
     user_data = snapshot.to_dict() if getattr(snapshot, 'exists', False) else None
-    if isinstance(user_data, Mapping):
-        candidates = _candidate_device_keys(recordings, device_key)
-        if candidates:
-            device_anchor = _device_paired_at(user_data, candidates)
-            if device_anchor is not None:
-                return device_anchor
-        earliest_pair = earliest_pendant_paired_at(user_data)
-        if earliest_pair is not None:
-            return earliest_pair
-        first_pairing_seen = utc_datetime(user_data.get('first_pairing_seen_at'))
-        if first_pairing_seen is not None:
-            return first_pairing_seen
-        account_created = utc_datetime(user_data.get('created_at'))
-        if account_created is not None:
-            return account_created
+    anchor = pairing_anchor_from_snapshot(user_data, recordings, device_key)
+    if anchor is not None:
+        return anchor
 
     from database import sync_capture_clock
 

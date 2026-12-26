@@ -150,6 +150,8 @@ def _realtime_app(webhook_path: str):
 
 
 def _wire_realtime(monkeypatch, app):
+    monkeypatch.setattr(integrations.transcript_delivery, "allowed", lambda *_: True)
+    monkeypatch.setattr(integrations.transcript_delivery, "account_allowed", lambda *_: True)
     monkeypatch.setattr(integrations, 'get_available_apps', lambda uid, enabled_only=True: [app])
     monkeypatch.setattr(integrations, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(
@@ -185,7 +187,7 @@ async def test_realtime_transcript_webhook_is_signed(registered, monkeypatch):
 async def test_realtime_audio_webhook_is_signed_over_raw_bytes(registered, monkeypatch):
     client = _wire_realtime(monkeypatch, _realtime_app('/audio'))
 
-    await integrations._async_trigger_realtime_audio_bytes('user-a', 16000, bytearray(b'\x01\x02\x03'))
+    await integrations._async_trigger_realtime_audio_bytes('user-a', 16000, bytearray(b'\x01\x02\x03'), 'card')
 
     sent = client.post.call_args.kwargs
     claims = registered.decode(sent['headers'][HEADER], 'delivery')
@@ -203,7 +205,7 @@ async def test_realtime_webhook_off_the_registered_origin_is_a_config_error(regi
     monkeypatch.setattr(integrations, 'transcript_segment_for_client', lambda segment: segment)
 
     await integrations._async_trigger_realtime_integrations('user-a', [{'text': 'hi'}], None)
-    await integrations._async_trigger_realtime_audio_bytes('user-a', 16000, bytearray(b'\x01'))
+    await integrations._async_trigger_realtime_audio_bytes('user-a', 16000, bytearray(b'\x01'), 'card')
 
     assert client.post.call_count == 0
     assert failures.call_count == 0

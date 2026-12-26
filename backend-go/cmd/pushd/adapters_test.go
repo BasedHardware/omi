@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"maps"
 	"math"
@@ -72,6 +73,8 @@ func TestServeRequiresLiveAdaptersAndSufficientMemory(t *testing.T) {
 	}
 	// D1 leaves projection refresh to the rebuild job and playback reads.
 	base["FIRESTORE_PROJECT"] = prodFirestoreProject
+	base["OMI_FLAGS_FIRESTORE_PROJECT"] = prodFirestoreProject
+	base["OMI_FLAGS_FIRESTORE_DATABASE"] = "omi-flags"
 	base["FIRESTORE_DATABASE_ID"] = "omi-uc1"
 	base["PUSHD_MAX_SESSIONS"] = "13"
 	cfg, err := readConfig(liveEnv(base))
@@ -299,13 +302,44 @@ func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 	if err := s.transcripts[sinkTranscriptWebhook].Transcript(t.Context(), uid, "ios", pushd.TranscriptItem{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.audio[pushd.AudioWebhook].Audio(t.Context(), uid, pushd.AudioItem{SampleRate: 8000, Data: []byte{1, 2}}); err != nil {
+	if _, err := bench.Raw.Doc("users/"+uid+"/conversations/card").Set(t.Context(), map[string]any{"status": "in_progress", "recording": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.audio[pushd.AudioWebhook].Audio(t.Context(), uid, pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: []byte{1, 2}}); err != nil {
 		t.Fatal(err)
 	}
 	if value(m.webhookDeliveries.WithLabelValues("realtime_transcript", "not_configured")) != 1 ||
 		value(m.webhookAttempts.WithLabelValues("audio_bytes", "unsafe")) != 1 ||
 		value(m.webhookDeliveries.WithLabelValues("audio_bytes", "rejected")) != 1 {
 		t.Fatal("developer webhooks were not wired to their ports")
+	}
+
+	// A cut through only the middle segment suppresses the entire queued batch.
+	for key, setting := range map[string]string{
+		webhookkeys.EnumStatusKey(uid, webhookkeys.RealtimeTranscript):  "true",
+		webhookkeys.EnumSettingKey(uid, webhookkeys.RealtimeTranscript): "http://127.0.0.1:9/hook",
+	} {
+		if _, err := redis.Do(t.Context(), "SET", key, setting, "EX", "300"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := bench.Raw.Doc("users/"+uid+"/conversations/card").Set(t.Context(), map[string]any{
+		"recording": true, "status": "in_progress", "deleted_spans": []any{map[string]any{"start": 4, "end": 5}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	item := pushd.TranscriptItem{MemoryID: "card", Segments: []json.RawMessage{
+		[]byte(`{"start":3,"end":4}`), []byte(`{"start":4,"end":5}`), []byte(`{"start":5,"end":6}`),
+	}}
+	if err := s.transcripts[sinkTranscriptWebhook].Transcript(t.Context(), uid, "ios", item); err != nil {
+		t.Fatal(err)
+	}
+	if got := value(m.fragments.WithLabelValues("developer", "cancelled")); got != 3 {
+		t.Fatalf("suppressed fragments = %v, want 3", got)
+	}
+	if value(m.fragments.WithLabelValues("developer", "delivered")) != 0 ||
+		value(m.webhookAttempts.WithLabelValues("realtime_transcript", "unsafe")) != 0 {
+		t.Fatal("partially cut batch reached the transport")
 	}
 }
 
@@ -354,10 +388,10 @@ func TestLiveFCMIsWiredAndMeasured(t *testing.T) {
 			t.Error(closeErr)
 		}
 	}()
-	if err := sender.Notify(t.Context(), "u1", "Webhook says", "**hi** there"); err != nil {
+	if err := sender.NotifyIfCurrent(t.Context(), "u1", "Webhook says", "**hi** there", func(context.Context) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
-	if err := sender.Notify(t.Context(), "nobody", "Webhook says", "hello"); err != nil {
+	if err := sender.NotifyIfCurrent(t.Context(), "nobody", "Webhook says", "hello", func(context.Context) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -384,5 +418,29 @@ func TestLiveRedisTLSFollowsPythonEnv(t *testing.T) {
 	base["REDIS_DB_TLS"] = "2"
 	if _, err = readConfig(liveEnv(base)); err == nil || !strings.Contains(err.Error(), "REDIS_DB_TLS") {
 		t.Fatalf("unknown REDIS_DB_TLS: %v", err)
+	}
+}
+
+func TestServeHistoryStore(t *testing.T) {
+	for _, tc := range []struct {
+		name, project, database string
+		valid                   bool
+	}{
+		{"no store", "", "", false},
+		{"unrelated project", "demo-project", "omi-flags", false},
+		{"default database", prodFirestoreProject, "", false},
+		{"history rules", prodFirestoreProject, "omi-flags", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := adapterConfig{devWebhooks: adapterLive}
+			cfg.firestore.Project = prodFirestoreProject
+			err := cfg.readFlagStore(env(map[string]string{"OMI_FLAGS_FIRESTORE_PROJECT": tc.project, "OMI_FLAGS_FIRESTORE_DATABASE": tc.database}))
+			if (err == nil) != tc.valid {
+				t.Fatalf("flag store error = %v", err)
+			}
+			if tc.valid && (cfg.flagStore.Project != tc.project || cfg.flagStore.Database != tc.database) {
+				t.Fatal("serve worker lacks history rules")
+			}
+		})
 	}
 }

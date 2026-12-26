@@ -8,6 +8,8 @@ routes share one gate and one dedicated pushd caller identity.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import os
@@ -275,13 +277,26 @@ async def run_realtime_integrations(
     return outcome
 
 
-async def _run_audio_bytes(uid: str, sample_rate: int, data: bytearray) -> None:
+async def _run_audio_bytes(uid: str, sample_rate: int, data: bytearray, conversation_id: str) -> None:
     try:
-        await trigger_realtime_audio_bytes(uid, sample_rate, data)
+        await trigger_realtime_audio_bytes(uid, sample_rate, data, conversation_id)
     except Exception as exc:
         logger.warning('pushd audio-bytes apps failed error_type=%s', type(exc).__name__)
     finally:
         _audio_slots.release()
+
+
+def _audio_recording(request: Request) -> str:
+    encoded = request.headers.get('x-pushd-conversation-id', '')
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        conversation_id = raw.decode('utf-8')
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request') from exc
+    # Bound the wire field here. The delivery snapshot validates the document and its owner.
+    if not raw or len(raw) > 1500 or '/' in conversation_id:
+        raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request')
+    return conversation_id
 
 
 def _audio_sample_rate(request: Request) -> int:
@@ -301,7 +316,7 @@ async def run_realtime_audio_bytes(
 ):
     """Accept one batched audio-bytes item from pushd and run trigger_realtime_audio_bytes.
 
-    The body is the raw PCM the Python pusher hands the same function; the owner and
+    The body is the raw PCM the Python pusher hands the same function; the owner, recording and
     sample rate travel in headers so they stay out of request logs. Delivery is best
     effort, as in the Python pusher: pushd makes one attempt and never retries, and
     trigger_realtime_audio_bytes keeps its own account-deletion check.
@@ -311,6 +326,7 @@ async def run_realtime_audio_bytes(
     uid = request.headers.get(AUDIO_UID_HEADER, '').strip()
     if not uid or len(uid) > 128:
         raise HTTPException(status_code=400, detail='invalid pushd audio-bytes request')
+    conversation_id = _audio_recording(request)
     sample_rate = _audio_sample_rate(request)
     raw = await _read_bounded_body(request)
     if not raw:
@@ -320,7 +336,7 @@ async def run_realtime_audio_bytes(
         raise HTTPException(status_code=503, detail='queue_timeout')
     try:
         start_background_task(
-            _run_audio_bytes(uid, sample_rate, bytearray(raw)),
+            _run_audio_bytes(uid, sample_rate, bytearray(raw), conversation_id),
             name='pushd_realtime_audio_bytes',
         )
     except Exception as exc:

@@ -46,17 +46,29 @@ func (c *waitClock) asked() []time.Duration {
 type note struct{ uid, title, body string }
 
 type recorder struct {
-	mu       sync.Mutex
-	notes    []note
-	outcomes []Outcome
-	attempts []string
+	mu        sync.Mutex
+	notes     []note
+	outcomes  []Outcome
+	fragments int
+	attempts  []string
 }
 
-func (r *recorder) Notify(_ context.Context, uid, title, body string) error {
+func syntheticSource(context.Context, string, Webhook, string) bool { return true }
+
+func (r *recorder) NotifyIfCurrent(ctx context.Context, uid, title, body string, current func(context.Context) bool) error {
+	if !current(ctx) {
+		return nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.notes = append(r.notes, note{uid, title, body})
 	return nil
+}
+
+func (r *recorder) Fragments(_ Outcome, count int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fragments += count
 }
 
 func (r *recorder) Delivery(_ Webhook, o Outcome) {
@@ -134,6 +146,9 @@ func open(t *testing.T, rt http.RoundTripper, cfg Config) bench {
 	redis := redistest.Open(t, os.Getenv)
 	c := &waitClock{now: time.Date(2026, 12, 9, 10, 0, 0, 123456000, time.UTC)}
 	rec := &recorder{}
+	if cfg.Source == nil {
+		cfg.Source = syntheticSource
+	}
 	var hooks *Webhooks
 	var err error
 	if rt == nil {

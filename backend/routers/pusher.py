@@ -316,7 +316,7 @@ async def _dispatch_transcript_item(
 
     await asyncio.gather(
         run('integrations', trigger_realtime_integrations(uid, segments, memory_id, client_kind=client_kind)),
-        run('webhook', realtime_transcript_webhook(uid, segments, client_kind=client_kind)),
+        run('webhook', realtime_transcript_webhook(uid, segments, conversation_id=memory_id, client_kind=client_kind)),
     )
 
 
@@ -1412,9 +1412,13 @@ async def _run_websocket_util_trigger(
             for item in batch:
                 try:
                     if item['type'] == 'app':
-                        await trigger_realtime_audio_bytes(uid, item['sample_rate'], item['data'])
+                        await trigger_realtime_audio_bytes(
+                            uid, item['sample_rate'], item['data'], item['conversation_id']
+                        )
                     elif item['type'] == 'webhook':
-                        await send_audio_bytes_developer_webhook(uid, item['sample_rate'], item['data'])
+                        await send_audio_bytes_developer_webhook(
+                            uid, item['sample_rate'], item['data'], item['conversation_id']
+                        )
                 except Exception as e:
                     logger.error(f"Error processing audio bytes: {e} {uid}")
                 finally:
@@ -1651,17 +1655,25 @@ async def _run_websocket_util_trigger(
             private_cloud_chunk_start_time = None
             private_cloud_window_opened_at = None
 
+        async def flush_optional_audio() -> None:
+            nonlocal trigger_audiobuffer, audiobuffer
+            for kind, data in (('app', trigger_audiobuffer), ('webhook', audiobuffer)):
+                if data:
+                    await enqueue_audio_bytes(
+                        {
+                            'type': kind,
+                            'sample_rate': sample_rate,
+                            'data': data,
+                            'conversation_id': current_conversation_id,
+                        }
+                    )
+                    audio_bytes_event.set()
+            trigger_audiobuffer, audiobuffer = bytearray(), bytearray()
+
         async def finish_receive() -> None:
             nonlocal inline_finish_conversation, websocket_active, websocket_close_code
             nonlocal application_failed, durable_tail_has_receipt
-            # The end of the recording is shorter than a full interval; send it before the consumer drains.
-            leftovers: List[AudioBytesQueueItem] = [
-                {'type': 'app', 'sample_rate': sample_rate, 'data': trigger_audiobuffer.copy()},
-                {'type': 'webhook', 'sample_rate': sample_rate, 'data': audiobuffer.copy()},
-            ]
-            for leftover in leftovers:
-                if leftover['data']:
-                    await enqueue_audio_bytes(leftover)
+            await flush_optional_audio()
             # Shutdown is the final commit opportunity. The client can replay an unacknowledged tail.
             if len(private_cloud_sync_buffer) > 0:
                 logger.info(f"Flushed final private cloud buffer: {len(private_cloud_sync_buffer)} bytes {uid}")
@@ -1787,6 +1799,8 @@ async def _run_websocket_util_trigger(
             # Conversation ID
             if header_type == 103:
                 new_conversation_id = bytes(data[4:]).decode("utf-8")
+                if new_conversation_id != current_conversation_id:
+                    await flush_optional_audio()
                 # Flush the private cloud buffer before switching. When no
                 # conversation id was set yet, durable custody may still hold
                 # pre-ID audio: it commits under 'unlinked' here rather than
@@ -2115,6 +2129,7 @@ async def _run_websocket_util_trigger(
                         {
                             'type': 'app',
                             'sample_rate': sample_rate,
+                            'conversation_id': current_conversation_id,
                             'data': trigger_audiobuffer.copy(),
                         },
                     )
@@ -2129,6 +2144,7 @@ async def _run_websocket_util_trigger(
                         {
                             'type': 'webhook',
                             'sample_rate': sample_rate,
+                            'conversation_id': current_conversation_id,
                             'data': audiobuffer.copy(),
                         },
                     )
