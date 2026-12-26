@@ -706,8 +706,8 @@ def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
 
 def get_persona_for_viewer(username: str, uid: str) -> Optional[Dict[str, Any]]:
     """The stored persona with this username, if this person may open it. Never return its prompt to them."""
-    persona = get_persona_by_username_db(username)
-    return persona if persona and app_for_viewer(persona, uid) and _app_is_available(persona, uid) else None
+    app = app_for_viewer(persona := get_persona_by_username_db(username), uid)
+    return persona if app and get_available_app_by_id(app.id, uid, fresh=True) else None
 
 
 def get_public_unapproved_apps(uid: str) -> List[Dict[str, Any]]:

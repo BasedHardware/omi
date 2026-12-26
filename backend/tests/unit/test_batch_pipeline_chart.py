@@ -483,6 +483,28 @@ def render_prod(*extra):
     )
 
 
+def test_chart_source_commit_only_adds_workload_and_pod_annotations():
+    source = '1' * 40
+    key = 'omi.ai/chart-source-commit'
+    original = render_prod()
+    stamped = render_prod('--set-string', f'chartSourceCommit={source}')
+    assert original.returncode == stamped.returncode == 0, stamped.stderr
+    docs = list(yaml.safe_load_all(stamped.stdout))
+    names = set()
+    for doc in docs:
+        if not doc or doc['kind'] not in ('Deployment', 'CronJob'):
+            continue
+        names.add(doc['metadata']['name'])
+        job = doc['spec'].get('jobTemplate', doc)
+        for obj in (doc, job['spec']['template']):
+            metadata = obj['metadata']
+            assert metadata['annotations'].pop(key) == source
+            if not metadata['annotations']:
+                del metadata['annotations']
+    assert {'synthetic-worker', 'synthetic-worker-t4', 'record-seal-worker', 'record-seal-repair'} <= names
+    assert docs == list(yaml.safe_load_all(original.stdout))
+
+
 def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
 

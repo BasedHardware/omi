@@ -75,8 +75,11 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
         for fix in fixes:
             pair = (fix + "^1", fix)
             changes = git("diff", "--raw", "-z", "--no-renames", *pair).split(b"\0")
+            files = list(zip(changes[::2], changes[1::2]))
+            # Flutter regenerates each locale from its ARB. Carry both from this fix.
+            written = {path for header, path in files if header.split()[1] == b"100644"}
             has_code = False
-            for header, path in zip(changes[::2], changes[1::2]):
+            for header, path in files:
                 before, after = header.lstrip(b":").split()[:2]
                 if {before, after} - {b"100644", b"000000"}:
                     raise ValueError(f"Unexpected file mode for {path!r}")
@@ -84,6 +87,10 @@ def prepare(base: str, fixes: list[str], *, create_branch: bool = False) -> dict
                     continue
                 if path.startswith(b"app/lib/") and path.endswith(b".dart"):
                     has_code = True
+                elif locale := re.fullmatch(rb"app/lib/l10n/app_([a-z]{2,3})\.arb", path):
+                    generated = b"app/lib/l10n/app_localizations_" + locale[1] + b".dart"
+                    if path not in written or generated not in written:
+                        raise ValueError(f"Cannot isolate {fix}: expected {path!r} and {generated!r} together")
                 elif path.startswith((b"app/test/", b"app/integration_test/")) and path.endswith(b".dart"):
                     continue
                 elif path.startswith((b"app/changelog/unreleased/", b".github/failure-classes/")) and path.endswith(

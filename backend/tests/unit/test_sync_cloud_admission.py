@@ -23,11 +23,15 @@ from utils.transcription_allowance import TranscriptionAllowance
         ('1', 'usage_invalid', 503),
     ],
 )
-def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, phone, reason, status):
+@pytest.mark.parametrize('scope', ['named', 'full'])
+def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, phone, reason, status, scope):
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
-    from tests.unit.cloud_admission_enrollment import enroll_everyone_named
+    from tests.unit.cloud_admission_enrollment import enroll_everyone_named, enroll_full
+    from utils.observability import stt_cap_dispatch
 
-    enroll_everyone_named(monkeypatch)
+    (enroll_everyone_named if scope == 'named' else enroll_full)(monkeypatch)
+    metric = Mock()
+    monkeypatch.setattr(stt_cap_dispatch, 'CLOUD_ADMISSION_REFUSALS', metric)
     resolve = Mock(return_value=TranscriptionAllowance('on_device', 0, reason))
     monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
     begin, stage, archive = AsyncMock(), Mock(), Mock()
@@ -52,6 +56,10 @@ def test_refusal_precedes_staging_and_custody(client, monkeypatch, tmp_path, pho
     else:
         assert int(response.headers['Retry-After']) > 0
         assert response.json() == {'code': 'allowance_unavailable'}
+    if status != 503:
+        metric.labels.assert_called_once_with(
+            reason=reason, answer='kept_on_device' if status == 202 else '429', scope=scope
+        )
     resolve.assert_called_once()
     begin.assert_not_called()
     stage.assert_not_called()
@@ -269,12 +277,13 @@ def test_a_gated_upload_never_reaches_go_batch_admission(client, monkeypatch, sc
     wire.assert_not_called()
 
 
-def test_percentage_user_inside_the_pairing_window_is_funded_and_unlocked(client, monkeypatch):
+@pytest.mark.parametrize('scope', ['percent', 'full'])
+def test_user_inside_the_pairing_window_is_funded_and_unlocked(client, monkeypatch, scope):
     """The gate's window answer is the edge's decision: Go is told funded, and nothing is locked."""
-    from tests.unit.cloud_admission_enrollment import enroll_percent
+    from tests.unit.cloud_admission_enrollment import enroll_full, enroll_percent
 
     monkeypatch.setenv('CLOUD_ADMISSION_GATE_ENABLED', 'true')
-    enroll_percent(monkeypatch, 100)
+    (enroll_full if scope == 'full' else enroll_percent)(monkeypatch, 100)
     resolve = Mock(return_value=TranscriptionAllowance('managed', None, 'first_pairing_window', limit_seconds=18000))
     monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
     monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=SimpleNamespace(plan='basic')))
@@ -364,15 +373,32 @@ def test_the_upload_scope_is_read_off_the_event_loop(client, monkeypatch):
     assert seen == [('synthetic-uid', True)]
 
 
-async def test_the_listen_rule_is_read_off_the_event_loop(monkeypatch):
+@pytest.mark.parametrize('scope', ['named', 'full', None])
+async def test_the_listen_rule_is_read_off_the_event_loop(monkeypatch, scope):
     from utils import listen_session_bootstrap as bootstrap
 
     seen = []
-    monkeypatch.setattr(bootstrap, 'cloud_admission_enabled', _off_loop(True, seen))
+    record = Mock()
+    monkeypatch.setattr(bootstrap, 'record_cloud_admission_refusal', record)
+    monkeypatch.setattr(bootstrap, 'cloud_admission_upload_scope', _off_loop(scope, seen))
     monkeypatch.setattr(bootstrap, 'has_transcription_credits', lambda uid, source=None: False)
     monkeypatch.setattr(bootstrap.user_db, 'is_exists_user', lambda uid: True)
     monkeypatch.setattr(bootstrap, 'get_user_transcription_preferences', lambda uid: {})
     monkeypatch.setattr(bootstrap, 'FAIR_USE_ENABLED', False)
     base = await bootstrap.load_listen_connect_base('uid', source='omi', use_custom_stt=False)
     assert base.user_has_credits is False
-    assert seen == [('uid',)]
+    assert seen == [('uid', False)]
+    if scope is None:
+        record.assert_not_called()
+    else:
+        record.assert_called_once_with('unknown', 'listen_refused', scope)
+
+
+@pytest.mark.parametrize('plan,status', [('plus', 'active'), ('unlimited', 'active'), ('unlimited', 'trialing')])
+def test_full_skips_free_gate_for_paid_and_trial_users(monkeypatch, plan, status):
+    subscription = SimpleNamespace(plan=plan, status=status)
+    monkeypatch.setattr(sync.users_db, 'get_user_valid_subscription', Mock(return_value=subscription))
+    resolve = Mock()
+    monkeypatch.setattr(sync, 'resolve_transcription_allowance', resolve)
+    assert sync._enrolled_upload_allowance('u', 'full') is None
+    resolve.assert_not_called()

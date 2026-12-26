@@ -191,7 +191,7 @@ from utils.other.request_deadline import (
     reset_request_deadline,
     set_request_deadline,
 )
-from utils.other.storage import get_conversation_recording_if_exists
+from utils.other.storage import conversation_recording_exists
 from utils.app_integrations import trigger_external_integrations
 from utils.request_validation import NonNegativeOffset, PositiveLimit
 from utils.journey_metrics_contract import resolve_client_kind
@@ -1558,8 +1558,8 @@ def _within_list_page_deadline(fn, deadline, *, executor):
         "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with "
         "home_list_transcript_evidence and no transcript_segments. "
         "Omitted transcript_segments means the transcript is unknown or unloaded. "
-        "Large accounts can outrun the request budget; such responses return a partial "
-        "newest-first array with the X-Omi-List-Truncated: true header instead of a 504 (#11831)."
+        "Pages up to 50 rows can return a partial newest-first array with X-Omi-List-Truncated: true. "
+        "For larger pages, exhausting the read budget returns 429 with Retry-After. Retry the same offset or cursor."
     ),
 )
 def get_conversations(
@@ -1721,6 +1721,17 @@ def get_conversations(
     def rewind_prepared(count):
         del prepared[-count:]
 
+    def large_page_retry() -> HTTPException:
+        # The released 100-row indexer backs off and retries this exact page
+        # once on 429. A short success would let it prune unseen conversations.
+        budget.observe('truncated')
+        logger.info(
+            'conversation_list_retry limit=%d cursor=%s docs=%d', limit, cursor is not None, budget.docs_scanned
+        )
+        return HTTPException(
+            status_code=429, detail='Conversation list read budget exhausted', headers={'Retry-After': '2'}
+        )
+
     trace = list_telemetry.HomeReads(budget) if default_home and not cursor and not offset else None
 
     def record_unavailable():
@@ -1756,6 +1767,8 @@ def get_conversations(
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
         if trace is not None and isinstance(error, ListReadBudgetExhausted):
             trace.stop_waiting('read')
+        if limit > 50 and (isinstance(error, ListReadBudgetExhausted) or error.budget_or_timeout):
+            raise large_page_retry() from error
         # The worker can still be running. Only on_prepared checkpoints have
         # passed visibility and preparation, including during a lean refill.
         scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
@@ -1789,6 +1802,10 @@ def get_conversations(
         page_result = dict(scanned[-1][1], has_more=True) if scanned else {'storage_rows': 0, 'has_more': True}
         show_held = default_home and read_mode == 'legacy'
 
+    if limit > 50 and budget.truncated:
+        # The collector can stop at a checkpoint without raising. Do not
+        # spend the finish window healing or projecting a rejected prefix.
+        raise large_page_retry()
     read_done = time.monotonic()
     if home_cutoff_at is not None:
         home_visibility_index.record_page(
@@ -1852,6 +1869,8 @@ def get_conversations(
     except ListReadBudgetExhausted as error:
         if trace is not None:
             trace.stop_waiting('finish')
+        if limit > 50:
+            raise large_page_retry() from error
         compact_marker_prefix = False
         budget.mark_exhausted(error.reason)
         record_fallback(
@@ -1872,8 +1891,10 @@ def get_conversations(
     # Some released clients replace their local index on a short page.
     # A late marker query cannot invalidate a prepared compact Home prefix
     # that finished redaction and can resume at its last verified checkpoint.
+    if limit > 50 and budget.truncated:
+        raise large_page_retry()
     if budget is not None and (
-        (budget.truncated and (limit > 50 or (budget.used_deadline_queries and not compact_marker_prefix)))
+        (budget.truncated and budget.used_deadline_queries and not compact_marker_prefix)
         or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
     ):
         raise unavailable()
@@ -2917,7 +2938,7 @@ def _delete_conversation_under_gate(
 )
 def conversation_has_audio_recording(conversation_id: str, uid: str = Depends(auth.get_current_user_uid)):
     _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
-    return {'has_recording': get_conversation_recording_if_exists(uid, conversation_id) is not None}
+    return {'has_recording': conversation_recording_exists(uid, conversation_id)}
 
 
 @router.patch(

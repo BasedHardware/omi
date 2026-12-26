@@ -228,7 +228,11 @@ def _upgrade(
 ) -> None:
     argv = ["helm", "upgrade", "--install", release, chart, "--namespace", namespace]
     if reuse_values:
+        # Transitional drain steps must keep the live fallback pod template unchanged.
         argv.append("--reuse-values")
+    else:
+        source = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], text=True).strip()
+        argv.extend(("--set-string", f"chartSourceCommit={source}"))
     for value_file in values:
         argv.extend(("--values", value_file))
     for key, value in sets:

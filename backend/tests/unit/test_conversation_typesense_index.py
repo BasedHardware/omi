@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 import json
 import re
 
@@ -655,6 +655,12 @@ class TestConversationWriteWiring:
         db.collection.return_value.document.return_value.get.return_value = _Snapshot({})
         db.collection.return_value.document.return_value.collection.return_value.document.return_value = (
             conversation_ref
+        )
+        # The conversation was not deleted: persisting reads an absent deletion marker.
+        absent = MagicMock()
+        absent.document.return_value.get.return_value = _Snapshot(None)
+        db.collection.return_value.document.return_value.collection.side_effect = lambda name: (
+            absent if name == "deleted_conversations" else DEFAULT
         )
         db.transaction.return_value = _Transaction()
         monkeypatch.setattr(conversations_db, "db", db)

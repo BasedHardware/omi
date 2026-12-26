@@ -70,6 +70,7 @@ def _build_fakes() -> dict[str, ModuleType]:
     client_mod = make_database_client_stub()
     client_mod.document_id_from_seed = lambda seed: 'seed-id'
     client_mod.run_transactional = MagicMock()
+    client_mod.is_retryable_firestore_transaction_error = lambda _exc: False
     add('database._client', client_mod)
     vector_db = add('database.vector_db', AutoMockModule('database.vector_db'))
     for attr in (

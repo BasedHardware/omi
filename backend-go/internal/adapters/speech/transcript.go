@@ -69,7 +69,7 @@ func parseReply(body []byte, fallback string) (Transcript, error) {
 		}
 		out.Utterances = append(out.Utterances, Utterance{
 			Text: text, Start: utt.Start / 1000, End: (utt.Start + utt.Duration) / 1000,
-			Speaker: fmt.Sprintf("SPEAKER_%02d", speaker-1),
+			Speaker: fmt.Sprintf("SPEAKER_%02d", speaker-1), Language: utt.Language,
 		})
 		hasLong = hasLong || len(strings.Fields(text)) >= 3
 	}

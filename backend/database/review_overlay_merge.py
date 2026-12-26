@@ -85,6 +85,9 @@ def transfer(
                 raise store.ReviewConflict('Merge source unavailable')
             if source.get('transcript_corrections_moved_to'):
                 raise store.ReviewConflict('Correction anchors already moved by another merge')
+            if owner.collection('deleted_conversations').document(source_id).get(transaction=tx).exists:
+                # Deleted after the merge read it. The merge rolls back, and its text does not live on in the target.
+                raise store.ReviewConflict('Merge source deleted')
             sources.append(source_ref)
             source_rows[source_id] = source
             captured = decode_transcript_segments_verified(
