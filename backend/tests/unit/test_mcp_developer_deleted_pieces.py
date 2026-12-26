@@ -16,7 +16,7 @@ from routers import developer, mcp as rest, mcp_sse
 from tests.unit.test_integration_deleted_pieces import SHAPES, SPEECH, _add, _at, _claim, _install, _source
 from tests.unit.test_integration_deleted_pieces import _cut as _cut_card
 from tests.unit.test_recording_reader_visibility import AT, UID, _Snapshot, store as _store  # noqa: F401
-from utils.conversations import media_disclosure
+from utils.conversations import media_disclosure, render
 from utils.conversations.media_disclosure import project_card
 from utils.mcp_server.errors import ToolExecutionError, stable_error_code
 from utils.mcp_server.handlers import conversations as handlers
@@ -117,13 +117,17 @@ def store(_store, monkeypatch):  # noqa: F811
     monkeypatch.setattr(_store, 'get_all', point_reads)
     monkeypatch.setenv('ENCRYPTION_SECRET', 'synthetic-test-secret-that-is-long-enough')
     ids = lambda *args, **kwargs: [cid for cid, row in _store._rows.items() if not row.get('recording')]
-    monkeypatch.setattr(handlers, 'keyword_search_conversation_ids', ids)
-    monkeypatch.setattr(handlers, 'pinecone_enabled', lambda: False)
-    monkeypatch.setattr(developer, 'search_conversations', lambda *a, **kw: dict(items=[dict(id=cid) for cid in ids()]))
-    monkeypatch.setattr(developer, 'qa_rag', lambda uid, question, context, **kwargs: context)
-    monkeypatch.setattr(developer, 'check_conversation_transcript_read_limit', lambda *args, **kwargs: None)
-    monkeypatch.setattr('utils.conversations.render.get_user_name', lambda *args, **kwargs: 'Owner')
-    monkeypatch.setattr('utils.conversations.render.users_db.get_people_by_ids', lambda *args, **kwargs: [])
+    outside = {
+        (handlers, 'keyword_search_conversation_ids'): ids,
+        (handlers, 'pinecone_enabled'): lambda: False,
+        (developer, 'search_conversations'): lambda *a, **kw: dict(items=[dict(id=cid) for cid in ids()]),
+        (developer, 'qa_rag'): lambda uid, question, context, **kwargs: context,
+        (developer, 'check_conversation_transcript_read_limit'): lambda *args, **kwargs: None,
+        (render, 'get_user_name'): lambda *args, **kwargs: 'Owner',
+        (render.users_db, 'get_people_by_ids'): lambda *args, **kwargs: [],
+    }
+    for (module, name), stand_in in outside.items():
+        monkeypatch.setattr(module, name, stand_in)
     return _store
 
 
