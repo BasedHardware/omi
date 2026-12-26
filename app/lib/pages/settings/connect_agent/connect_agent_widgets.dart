@@ -76,7 +76,8 @@ String? agentRowSubtitle(
   bool leadAgentEnabled = false,
 }) {
   final l10n = context.l10n;
-  final key = connections.keyFor(agent);
+  final isLead = connections.leadAgent == agent;
+  final key = isLead ? connections.leadAgentKey : connections.keyFor(agent);
   if (key == null) return null;
   final lastUsed = key.lastUsedAt;
   if (lastUsed == null) return l10n.connectAgentWaitingToConnect;
@@ -84,11 +85,12 @@ String? agentRowSubtitle(
     final inbox = key.voiceInbox;
     final ready = inbox?.ready ?? false;
     final webhook = ready && inbox?.mode == McpVoiceInbox.webhook;
-    if (connections.leadAgent != agent) {
+    if (!isLead) {
       if (!ready) return l10n.connected;
       // Every locale keeps the word Webhook and the middle dot, as in leadAgentStatusWebhook.
       return webhook ? '${l10n.leadAgentStatusVoiceReady} · Webhook' : l10n.leadAgentStatusVoiceReady;
     }
+    if (!ready) return l10n.pendantButtonNeedsSetup;
     if (webhook) return l10n.leadAgentStatusWebhook;
     return inbox?.listening == true ? l10n.leadAgentStatusListening : l10n.leadAgentStatusQueuing;
   }
