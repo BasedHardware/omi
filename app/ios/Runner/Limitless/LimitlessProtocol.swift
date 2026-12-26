@@ -25,6 +25,8 @@ enum LimitlessProtocol {
         let session: Int?
         let timestampMs: Int64
         let opusFrames: [Data]
+        /// The raw page when it holds audio we could not read, else nil.
+        var unreadable: Data?
     }
 
     struct StorageState {
@@ -243,16 +245,16 @@ enum LimitlessProtocol {
 
         guard let pageData = flashPageData, !pageData.isEmpty else { return nil }
         let frames = extractOpusFramesFromFlashPage(pageData)
-        // Dart parity: an audio page that yielded zero frames is a parse failure and
-        // is never surfaced — ACKing past it would delete audio we failed to extract.
+        // Dart parity: an audio page that yielded zero frames surfaces as unreadable, so the
+        // drain asks for it again instead of ACKing past audio we failed to extract.
         // Diagnostic pages (no audio subfields) surface with zero frames so the drain
         // can advance past them.
-        if frames.isEmpty, hasAudioSubfields(pageData) { return nil }
         return FlashPage(
             index: index,
             session: session,
             timestampMs: parseFlashPageTimestampMs(pageData),
-            opusFrames: frames
+            opusFrames: frames,
+            unreadable: frames.isEmpty && hasAudioSubfields(pageData) ? pageData : nil
         )
     }
 
