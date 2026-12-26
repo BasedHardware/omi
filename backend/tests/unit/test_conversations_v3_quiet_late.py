@@ -175,25 +175,6 @@ async def test_a_card_announced_before_it_was_hidden_is_left_as_it_is(strict, mo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('repair', [None, {'generation': 1, 'applied_generation': 0}])
-async def test_a_card_rewritten_for_the_person_keeps_its_tasks_and_is_not_announced(
-    strict, monkeypatch, repair  # noqa: F811
-):
-    """The quiet mark would also stop the tasks the person asked for."""
-    monkeypatch.setattr(store, 'outline_attempt', lambda *args, **kwargs: True)  # three passes read the same words
-    card = await shown_later(strict, monkeypatch, READY, NOW, repair=repair, v3_created_withheld=True)
-    if repair:
-        ended = {'generation': 1, 'applied_generation': 1, 'applied_at': READY}
-        strict.rows[path('old')].update(v3_pending=True, v3_pending_since=READY, record_audio_partial=ended)
-        strict.rows[path(card['id'])].update(v3_notes_written=False)
-        await run(strict, monkeypatch, NOW + timedelta(minutes=10))
-        card = finished(strict, 'old')
-        assert card['v3_process_pending'] is True
-    assert card['v3_created_withheld'] is True and not card.get('v3_quiet_repair')
-    assert not card.get('v3_created_pending') and not policy.created_eligible({**card, 'status': 'completed'})
-
-
-@pytest.mark.asyncio
 async def test_fresh_words_in_an_old_talk_are_announced(strict, monkeypatch):  # noqa: F811
     """The talk is three days old, its text is an hour old: the phone was late, so the person has not seen it."""
     card = await shown_later(strict, monkeypatch, NOW, NOW + timedelta(hours=1))

@@ -391,13 +391,8 @@ def test_the_servers_own_end_of_the_sound_counts_and_an_upload_without_a_landing
     assert quiet_server.sound_stored_at(joined) == END
 
 
-def test_a_backfill_a_card_rewritten_for_the_person_and_one_without_server_sound_are_left_alone():
-    sound = kept('a', T0, NOW)
-    for extra, source in (
-        ({'backfilled': True}, sound),
-        ({'v3_created_withheld': True}, sound),
-        ({}, {'v3_speech_landed_at': READY}),
-    ):
+def test_a_backfill_and_a_card_without_server_sound_are_left_alone():
+    for extra, source in (({'backfilled': True}, kept('a', T0, NOW)), ({}, {'v3_speech_landed_at': READY})):
         row = {'finished_at': END, 'v3_recording_ids': ['a'], **extra}
         quiet_server.mark(row, {'a': source}, NOW)
         assert 'v3_quiet_repair' not in row

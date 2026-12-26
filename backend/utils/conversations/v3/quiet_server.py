@@ -112,8 +112,8 @@ def announce_new_words(result):
 
 def mark(row, recordings, now):
     """Mark a card this pass sends to its notes, or shows for the first time, when the server is over a day late."""
-    if row.get('backfilled') or row.get('v3_created_withheld'):
-        return  # History never owes a delivery. A card whose notes the person asked for again owes none and keeps its tasks.
+    if row.get('backfilled'):
+        return  # History never owes a delivery.
     sources = [recordings[rid] for rid in row['v3_recording_ids'] if rid in recordings]
     stored = [sound_stored_at(source) for source in sources]
     if not any(stored):
