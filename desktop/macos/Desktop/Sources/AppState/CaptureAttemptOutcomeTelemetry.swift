@@ -146,7 +146,7 @@ struct CaptureAttemptOutcomeState {
     }
     switch finalizationReason {
     case .userStop, .finishAndContinue, .meetingStarted, .meetingEnded, .maxDurationRotation,
-      .recordingDisabled, .systemSleep, .appTerminated, .settingsChange:
+      .recordingDisabled, .systemSleep, .appTerminated, .sessionEnded, .settingsChange:
       return firstAudioFrame ? .completed : .cancelled
     case .crashRecovery, .retry:
       return .pending

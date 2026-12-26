@@ -53,7 +53,7 @@ import pytest
 
 from config import reliability_experiments
 from database import _client
-from database import conversations as conversations_db, conversations_v3 as store
+from database import conversations as conversations_db, conversations_v3 as store, pipeline_ledger
 from testing.pipeline_lab.stack.runtime_env import overlay_from_runtime_env
 from utils import cloud_tasks
 from utils.conversations import process_conversation
@@ -388,9 +388,22 @@ def view(account):
             account.names[cid] = base if not taken[base] else f'{base}#{taken[base] + 1}'
         account.ids.setdefault(account.names[cid], set()).add(cid)
 
+    run_epoch = account.run.timestamp()
+    run_epoch_us = int(run_epoch * 1_000_000)
+    account_owner_key = pipeline_ledger.owner_key(account.uid)
+
     def plain(value, where=''):
         if isinstance(value, datetime):
             return value.isoformat() if value < account.run else OPAQUE
+        if isinstance(value, float) and value >= run_epoch:
+            return OPAQUE
+        if (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and where.endswith('.revision')
+            and value >= run_epoch_us
+        ):
+            return OPAQUE
         if isinstance(value, dict):
             # ``_v3_*`` keys are the decoder's own bookkeeping, not stored fields.
             return {
@@ -403,6 +416,8 @@ def view(account):
         if isinstance(value, bytes):
             return f'<{len(value)} bytes>'
         if isinstance(value, str):
+            if value == account_owner_key:
+                return '<account_key>'
             if TOKEN.fullmatch(value):
                 # A random version stamp: what two accounts can share is how often it changed here.
                 seen = account.stamps.setdefault(where, [])
@@ -562,9 +577,12 @@ async def test_the_third_visit_is_the_one_place_the_accounts_part(world):
         # No stand-in title reaches a conversation, and what was on Home before keeps its title and overview.
         assert not any(FIRST_WORDS in str(title) for title, _ in after[arm].values())
         assert {name: after[arm][name] for name in before[arm]} == before[arm]
-    # The accounts part only on conversations cut from the late pieces that arrived after the fallback.
+    # With CONVERSATIONS_V3_OUTLINE_TAIL_BLEED_GUARD on, late pieces F/G/H no longer inherit chapter 2's
+    # outline title (which starts inside A), so stored titles may even stay identical; any divergence stays
+    # strictly outside conversations that were already on Home, while the outline prompts still diverge.
     parted = {name for name in after['on'] if after['on'][name] != after['off'][name]}
-    assert parted and parted.isdisjoint(before['on'])
+    assert set(world.off.context) != set(world.on.context)
+    assert parted.isdisjoint(before['on'])
 
 
 async def test_naming_a_speaker_rearms_a_recording_and_nothing_stored_differs(world):
@@ -687,8 +705,11 @@ async def test_a_model_that_answers_a_repeat_differently(world):
     await step()
     assert len(world.on.prompts) < len(world.off.prompts)
     assert not repeats(world.on)
-    # The words part only on the conversations cut from the late pieces, each outlined after a repeat.
+    # The drifting repeat still sends different Preceding-conversation context on off vs on; with
+    # CONVERSATIONS_V3_OUTLINE_TAIL_BLEED_GUARD on, chapter 2's title (starting inside A) no longer bleeds
+    # onto the late pieces, so any title divergence stays within those pieces (or is eliminated altogether).
     off, on = world.titles(world.off), world.titles(world.on)
     parted = {name for name in on if on[name] != off[name]}
     pieces = {name for name in on if 1490 <= world.seconds_into_a(name) <= 1620}
-    assert parted and parted <= pieces
+    assert set(world.off.context) != set(world.on.context)
+    assert parted <= pieces

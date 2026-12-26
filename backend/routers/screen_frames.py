@@ -77,6 +77,12 @@ def _get_owned_conversation(uid: str, conversation_id: str) -> Dict[str, Any]:
     conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     if conversation is None or conversations_db.is_soft_deleted(conversation):
         raise HTTPException(status_code=404, detail="Conversation not found")
+    try:
+        exists = not conversation_tombstones.is_deleted(uid, conversation_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Conversation temporarily unavailable") from exc
+    if not exists:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     return conversation
 
 

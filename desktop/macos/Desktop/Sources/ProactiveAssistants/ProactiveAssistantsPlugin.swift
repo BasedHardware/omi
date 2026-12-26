@@ -614,22 +614,16 @@ public class ProactiveAssistantsPlugin: NSObject {
     windowMonitor?.stop()
     windowMonitor = nil
 
-    if let task = taskAssistant {
-      Task {
-        await task.stop()
-      }
-    }
+    let running: [(any ProactiveAssistant)?] = [taskAssistant, memoryAssistant, suggestionAssistant]
+    for case let assistant? in running { Task { await assistant.stop() } }
     Task { await TaskDeduplicationService.shared.stop() }
     Task { await TaskPromotionService.shared.stop() }
-    if let memory = memoryAssistant {
-      Task {
-        await memory.stop()
-      }
-    }
+    AssistantCoordinator.shared.reset()
     _ = RewindShutdownFlush.flush(timeout: 5, context: "ProactiveAssistantsPlugin")
 
     taskAssistant = nil
     memoryAssistant = nil
+    suggestionAssistant = nil
     screenCaptureService = nil
 
     isMonitoring = false
@@ -882,17 +876,32 @@ public class ProactiveAssistantsPlugin: NSObject {
       _hasScreenRecordingPermission = permissionGranted
       if !permissionGranted {
         log("ProactiveAssistantsPlugin: Screen recording permission revoked — stopping monitoring")
-        // Send user-visible notification about lost permission
         sendEvent(type: "permissionLost", data: ["permission": "screenRecording"])
-        stopMonitoring(reason: .permissionRevoked)
+        stopForLostPermission(ownerID: RuntimeOwnerIdentity.currentOwnerId())
         return
       }
     }
 
+    // Idle first: a local read, while the gates below query the window server. Two exemptions compose:
+    // media playback exempts HID idleness at every level (a movie viewer types nothing
+    // for an hour but is still watching — MediaPlaybackIdlePolicy), and Maximum
+    // notification level additionally extends the window to 300s for HID-idle WITHOUT
+    // media (reading a static feed). Calmer levels keep the 60s threshold.
+    let idleThreshold = SuggestionPacing.captureIdleThreshold(
+      frequencyLevel: NotificationService.currentFrequencyLevel(),
+      base: captureTrigger.idleThreshold
+    )
+    let idleSeconds = mediaPlaybackDetector.effectiveIdleSeconds(
+      hidIdleSeconds: systemIdleSeconds(),
+      threshold: idleThreshold)
+    if idleSeconds >= idleThreshold {
+      logCaptureGate("idle")
+      return
+    }
+
     // The two `NSWorkspace` reads stay here: they are main-thread API and cost nothing measurable.
-    // The two window-server scans they feed do not — see `ProactiveCaptureSystemProbe`, which takes
-    // both off the main actor in one hop so this once-a-second tick stops blocking the run loop for
-    // longer than a frame.
+    // The window-server scan they feed does — see `ProactiveCaptureSystemProbe`, which takes it off
+    // the main actor so this once-a-second tick stops blocking the run loop for longer than a frame.
     let dockIsFrontmost =
       NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.dock"
     let screenshotAppFrontmost = isScreenshotAppFrontmost()
@@ -921,22 +930,6 @@ public class ProactiveAssistantsPlugin: NSObject {
       return
     }
 
-    // Cheap early exits before resolving the active window. Two exemptions compose:
-    // media playback exempts HID idleness at every level (a movie viewer types nothing
-    // for an hour but is still watching — MediaPlaybackIdlePolicy), and Maximum
-    // notification level additionally extends the window to 300s for HID-idle WITHOUT
-    // media (reading a static feed). Calmer levels keep the 60s threshold.
-    let idleThreshold = SuggestionPacing.captureIdleThreshold(
-      frequencyLevel: NotificationService.currentFrequencyLevel(),
-      base: captureTrigger.idleThreshold
-    )
-    let idleSeconds = mediaPlaybackDetector.effectiveIdleSeconds(
-      hidIdleSeconds: systemIdleSeconds(),
-      threshold: idleThreshold)
-    if idleSeconds >= idleThreshold {
-      logCaptureGate("idle")
-      return
-    }
     if let currentApp = currentApp, RewindSettings.shared.isAppExcluded(currentApp) {
       logCaptureGate("excluded_app")
       return
@@ -944,6 +937,7 @@ public class ProactiveAssistantsPlugin: NSObject {
 
     // Get current window info (use real app name, not cached)
     let (realAppName, windowTitle, windowID) = await WindowMonitor.getActiveWindowInfoAsync()
+    guard self.screenCaptureService === screenCaptureService else { return }
     guard !ScreenCaptureTargetPolicy.shouldWaitForUserWindow(appName: realAppName) else {
       logCaptureGate("waiting_for_user_window")
       return
@@ -1140,6 +1134,8 @@ public class ProactiveAssistantsPlugin: NSObject {
         let fullHash = await Task.detached(priority: .userInitiated) {
           RewindOCRService.previewScaleDHash(of: cgImage)
         }.value
+        // Monitoring ended while this frame was being taken, so nothing follows it any more.
+        guard self.screenCaptureService === screenCaptureService else { return }
         captureTrigger.markCaptured(
           app: appName, windowTitle: currentWindowTitle, at: captureTime, frameHash: fullHash)
 
@@ -1204,6 +1200,7 @@ public class ProactiveAssistantsPlugin: NSObject {
       // whatever is currently active, which may differ from the earlier resolution.
       var resolvedApp = appName
       let (freshApp, freshTitle, _) = await WindowMonitor.getActiveWindowInfoAsync()
+      guard self.screenCaptureService === screenCaptureService else { return }
       if let freshApp = freshApp {
         resolvedApp = freshApp
         currentWindowTitle = freshTitle
@@ -1668,24 +1665,23 @@ public class ProactiveAssistantsPlugin: NSObject {
       }
 
       log("ProactiveAssistantsPlugin: Screen recording permission lost (confirmed by second test)")
+      self.stopForLostPermission(ownerID: ownerID)
+    }
+  }
 
-      // Post notification for AppState to update UI
-      NotificationCenter.default.post(name: .screenCapturePermissionLost, object: nil)
-
-      // Stop monitoring since we can't capture
-      self.stopMonitoring(reason: .permissionRevoked)
-
-      // Send user notification
-      if let ownerID {
-        NotificationService.shared.sendNotification(
-          ownerID: ownerID,
-          title: "Screen Recording Permission Required",
-          message:
-            "omi needs screen recording permission to continue monitoring. Please re-enable it in System Settings.",
-          deliverSystemBanner: true,
-          respectFrequency: false
-        )
-      }
+  /// Stop capturing and say why: update the app's own status and notify the user.
+  private func stopForLostPermission(ownerID: String?) {
+    NotificationCenter.default.post(name: .screenCapturePermissionLost, object: nil)
+    stopMonitoring(reason: .permissionRevoked)
+    if let ownerID {
+      NotificationService.shared.sendNotification(
+        ownerID: ownerID,
+        title: "Screen Recording Permission Required",
+        message:
+          "omi needs screen recording permission to continue monitoring. Please re-enable it in System Settings.",
+        deliverSystemBanner: true,
+        respectFrequency: false
+      )
     }
   }
 

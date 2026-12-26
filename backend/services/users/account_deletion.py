@@ -39,7 +39,8 @@ from database.account_deletion_operational_holds import OperationalStorageHoldBl
 from database.account_deletion_plugin_holdback import (
     PluginHoldbackMarkerMissingError,
     PluginHoldbackReadError,
-    read_preserved_plugin_app_ids,
+    log_plugin_holdback_unavailable,
+    resolve_preserved_plugin_app_ids_for_account,
 )
 from database import go_queue_erase as go_erase_db
 from database.guarded_scan import GuardedScan
@@ -505,11 +506,21 @@ def background_wipe_user_data(
         # Journal erasure inside the wipe reuses this gate instead of colliding with it.
         wipe_gate_scope.enter_context(account_wipe_gate(uid, deletion_gate_token))
         # Fail closed before transitioning the deletion marker, cancelling billing,
-        # removing Auth, or erasing any data if the creator-app holdback list cannot
-        # be read or validated.
+        # removing Auth, or erasing any data if the creator-app holdback lists
+        # (per-account marker or global restricted store) cannot be read or validated.
         current_operation = 'plugin_holdback_read'
-        raw_preserved: Any = read_preserved_plugin_app_ids(uid, require_marker=True)
+        raw_preserved: Any = resolve_preserved_plugin_app_ids_for_account(
+            uid,
+            require_marker=True,
+            log_on_error=True,
+        )
         if type(raw_preserved) is not frozenset:
+            log_plugin_holdback_unavailable(
+                reason='holdback_unavailable',
+                source='wipe',
+                uid=uid,
+                error_type='TypeError',
+            )
             raise PluginHoldbackReadError('plugin holdback reader returned unexpected type')
         preserved_plugin_app_ids: frozenset[str] = cast(frozenset[str], raw_preserved)
         # Transition to ``running`` so the reconciler can distinguish a

@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 from config.batch_pipeline_backlog_release import PREFIX, WriterConfig
-from utils.batch_pipeline.backlog_release import Gate
+from utils.batch_pipeline.backlog_release import OPEN_VERSION, Gate
 
 ROOT = Path(__file__).resolve().parents[3]
 LEGACY = 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'
@@ -47,11 +47,11 @@ def test_prod_manifest_scopes_backlog_release_writer_to_integration_only(monkeyp
         found = {key for key in env if key.startswith(PREFIX) or key == LEGACY}
         assert found == EXPECTED_INTEGRATION_KEYS, (name, sorted(found))
         assert env['BATCH_PIPELINE_BACKLOG_RELEASE_WRITER']['value'] == 'enabled'
-        assert env['BATCH_PIPELINE_BACKLOG_RELEASE_STATE']['value'] in ('open', 'closed')
-        # SCA-10452: the gate opens only for listed owners, at no more than 1,000 metered pieces an hour.
+        # Closed, and an opened gate would still name its accounts and stay slow.
+        assert env['BATCH_PIPELINE_BACKLOG_RELEASE_STATE']['value'] == 'closed'
         assert env['BATCH_PIPELINE_BACKLOG_RELEASE_MODE']['value'] == 'allowlist_only'
         assert env['BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS']['value'] == '0'
-        assert 0 < int(env['BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR']['value']) <= 1000
+        assert int(env['BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR']['value']) <= 100
         assert LIVE_ONLY_OWNER_KEYS not in env
 
     # Private owner digests stay out of runtime_env.yaml and are carried by name in live_only.yaml.
@@ -101,7 +101,7 @@ def test_prod_gate_releases_nothing_until_release_sets_owner_keys_live(monkeypat
             window=0,
             tokens_used=0,
             updated_at=1000.0,
-            schema_version=2,
+            schema_version=OPEN_VERSION,
             mode=config.mode,
             owner_keys=config.owner_keys,
         )

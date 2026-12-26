@@ -327,17 +327,6 @@ def new_buyer_single_plan_enabled() -> bool:
     return os.getenv(NEW_BUYER_SINGLE_PLAN_ENV, 'true').strip().lower() not in _NEW_BUYER_SINGLE_PLAN_OFF_VALUES
 
 
-def is_desktop_platform(platform: Optional[str]) -> bool:
-    """True for the X-App-Platform values desktop plan rules key off.
-
-    Anything that is not a real platform string (missing header, FastAPI's
-    Header default under direct invocation) is not desktop.
-    """
-    if not isinstance(platform, str):
-        return False
-    return platform.lower() in DESKTOP_PLATFORMS
-
-
 def new_buyer_single_plan_applies(current_plan: PlanType) -> bool:
     """True when a caller with no current paid subscription gets only Omi Pro.
 
@@ -1208,11 +1197,6 @@ def _target_price_is_unlimited_v2(target_price_id: Optional[str]) -> bool:
         return False
 
 
-# Closed label surfaces for omi_new_buyer_checkout_rejected_total. `reason`:
-# `non_omi_pro_price` — a checkout for a retired plan was rejected. `plan` is
-# the target price's plan id or `unknown`. Never widen these with a uid, price
-# id, or error text.
-NEW_BUYER_CHECKOUT_REJECT_REASONS = ('non_omi_pro_price',)
 NEW_BUYER_CHECKOUT_REJECT_PLANS = tuple(sorted({plan.value for plan in PlanType} | {'unknown'}))
 
 
@@ -1484,7 +1468,6 @@ def get_monthly_usage_for_subscription(uid: str, *, ready_only: bool = False) ->
 
 TRANSCRIPTION_MODE_MANAGED = 'managed'
 TRANSCRIPTION_MODE_ON_DEVICE = 'on_device'
-TRANSCRIPTION_MODE_BLOCKED = 'blocked'
 # Sentinel for "the caller did not pass one; read it" — distinct from None,
 # which is a real answer (no valid subscription).
 _UNRESOLVED: Any = object()
