@@ -3240,6 +3240,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get public => 'Публичен';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Достигнат е лимитът за редакции на този транскрипт. Промяната ви не беше запазена.';
+
+  @override
   String get failedToSaveCheckConnection => 'Неуспешно запазване. Проверете връзката си.';
 
   @override
@@ -18293,4 +18297,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Ще ви напомним, преди пробният ви период да изтече.';
+
+  @override
+  String get doubleTapAskOmi => 'Попитай Omi (единичното докосване е изключено)';
 }

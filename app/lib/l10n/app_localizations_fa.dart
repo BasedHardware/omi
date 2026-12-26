@@ -3236,6 +3236,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get public => 'عمومی';
 
   @override
+  String get transcriptEditLimitReached => 'این رونوشت به سقف تعداد ویرایش‌ها رسیده است. تغییر شما ذخیره نشد.';
+
+  @override
   String get failedToSaveCheckConnection => 'ذخیره ناموفق بود. لطفا اتصال خود را بررسی کنید.';
 
   @override
@@ -18223,4 +18226,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'پیش از پایان دورهٔ آزمایشی به شما یادآوری می‌کنیم.';
+
+  @override
+  String get doubleTapAskOmi => 'از Omi بپرسید (ضربه تکی غیرفعال)';
 }

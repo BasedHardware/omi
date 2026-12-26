@@ -3258,6 +3258,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Naabot na ng transcript na ito ang limitasyon sa pag-edit. Hindi na-save ang iyong pagbabago.';
+
+  @override
   String get failedToSaveCheckConnection => 'Nabigong mag-save. Pakisuri ang iyong koneksyon.';
 
   @override
@@ -18383,4 +18387,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Paaalalahanan ka namin bago matapos ang trial mo.';
+
+  @override
+  String get doubleTapAskOmi => 'Magtanong kay Omi (naka-off ang isang tap)';
 }

@@ -990,6 +990,7 @@
     "whatWouldYouLikeToRemember": "Què vols recordar?",
     "category": "Categoria",
     "public": "Públic",
+    "transcriptEditLimitReached": "Aquesta transcripció ha arribat al límit d'edicions. El canvi no s'ha desat.",
     "failedToSaveCheckConnection": "Error en desar. Comprova la connexió.",
     "createMemory": "Crear memòria",
     "deleteMemoryConfirmation": "Vols eliminar aquest record? Això no es pot desfer.",
@@ -5440,5 +5441,6 @@
     "freshKickerAlmostThere": "Ja gairebé hi som",
     "freshUseOnMac": "Fes servir Omi al Mac",
     "freshWhileYouWait": "Mentre esperes",
-    "freshTrialReminder": "T'ho recordarem abans que acabi la prova."
+    "freshTrialReminder": "T'ho recordarem abans que acabi la prova.",
+    "doubleTapAskOmi": "Pregunta a Omi (toc únic desactivat)"
 }

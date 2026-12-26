@@ -348,6 +348,7 @@ def test_a_stalled_index_gets_one_attempt_from_every_keyword_reader(monkeypatch,
 
 
 def test_a_memory_index_outage_is_not_waited_out_twice(monkeypatch, recall_on):
+    monkeypatch.setenv('TYPESENSE_HOST', 'index.invalid')
     client = MagicMock()
     client.multi_search.perform.side_effect = TimeoutError('timed out')
     _serve(monkeypatch, client)

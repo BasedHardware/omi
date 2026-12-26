@@ -3259,6 +3259,10 @@ class AppLocalizationsTa extends AppLocalizations {
   String get public => 'பொது';
 
   @override
+  String get transcriptEditLimitReached =>
+      'இந்த மொழிபெயர்ப்பு அதன் திருத்த வரம்பை எட்டியுள்ளது. உங்கள் மாற்றம் சேமிக்கப்படவில்லை.';
+
+  @override
   String get failedToSaveCheckConnection => 'சேமிக்க முடியவில்லை. உங்கள் இணைப்பை சரிபார்க்கவும்.';
 
   @override
@@ -18384,4 +18388,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'உங்கள் சோதனைக் காலம் முடிவதற்கு முன் நினைவூட்டுவோம்.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi-யிடம் கேள் (ஒற்றைத் தட்டல் முடக்கம்)';
 }

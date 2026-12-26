@@ -1064,6 +1064,8 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             recovery_dsn,
             ('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
             ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
+            # Erases deleted accounts from PostHog; only the service that runs the wipe holds it.
+            ('POSTHOG_PERSON_ERASE_API_KEY', 'POSTHOG_PERSON_ERASE_API_KEY', '1'),
         }
         | batch_step0,
         ('services', 'backend-sync-backfill'): {settle_older, locked_owners, recovery_dsn} | batch_step0,
@@ -1986,3 +1988,15 @@ def test_prod_import_jobs_tasks_queue_binds_on_backend_and_integration(monkeypat
                 assert service['env'][key] == {'value': value, 'category': 'reliability'}, (name, key)
         else:
             assert actual == {}, name
+
+
+@pytest.mark.parametrize('stage', ['dev', 'prod'])
+@pytest.mark.parametrize('service', ['backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'])
+def test_cloud_run_services_name_the_private_archive_bucket(stage, service):
+    """Recordings are saved, read and erased here, so no service may depend on a code default."""
+    env = _MANIFEST['environments'][stage]['cloud_run']['services'][service]['env']
+    live_only = Path(__file__).resolve().parents[2] / 'deploy/ops/live_only.yaml'
+    carried = yaml.safe_load(live_only.read_text())['prod']['manifest']
+    if stage == 'prod' and service in carried['BUCKET_PRIVATE_CLOUD_SYNC']:
+        return  # omi-deployer carries the serving revision's value.
+    assert env['BUCKET_PRIVATE_CLOUD_SYNC']['value'] == 'omi-private-cloud-sync'

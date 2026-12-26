@@ -3242,6 +3242,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get public => 'Công khai';
 
   @override
+  String get transcriptEditLimitReached => 'Bản ghi này đã đạt giới hạn chỉnh sửa. Thay đổi của bạn chưa được lưu.';
+
+  @override
   String get failedToSaveCheckConnection => 'Lưu thất bại. Vui lòng kiểm tra kết nối của bạn.';
 
   @override
@@ -18229,4 +18232,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Chúng tôi sẽ nhắc bạn trước khi thời gian dùng thử kết thúc.';
+
+  @override
+  String get doubleTapAskOmi => 'Hỏi Omi (đã tắt thao tác chạm một lần)';
 }

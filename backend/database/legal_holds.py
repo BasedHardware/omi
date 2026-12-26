@@ -9,6 +9,7 @@ outcome is known. User-facing routes never write either authority document.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import random
 import time
@@ -25,7 +26,11 @@ from google.cloud.firestore_v1 import transactional
 
 from database import rpc_deadline
 from database.account_deletion_marker import account_deletion_firestore_client
-from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from database.account_deletion_policy import (
+    account_deletion_blocks_access,
+    account_deletion_marker_blocks_access,
+    normalize_account_deletion_status,
+)
 from database.fsr_read_cache import cache_writer
 from database import privacy_check_metrics as metrics
 from database import live_privacy_lease
@@ -189,8 +194,8 @@ def _gate_blocks(gate: dict[str, Any] | None, now: datetime, *, kind: str | None
         # stale bound ever transfers authority; only settlement clears it.
         if age_seconds >= GATE_STALE_AFTER_SECONDS:
             logger.error(
-                "event=destructive_gate_remote_unresolved uid=%s kind=%s age_seconds=%d",
-                gate["uid"],
+                "event=destructive_gate_remote_unresolved owner_hash=%s kind=%s age_seconds=%d",
+                hashlib.sha256(gate["uid"].encode()).hexdigest()[:12],
                 gate["kind"],
                 int(age_seconds),
             )
@@ -764,6 +769,36 @@ def same_kind_gate_running(
         kind,
         *peer_kinds,
     }
+
+
+def wait_out_running_erase(uid: str, *, until: float, firestore_client: Any | None = None) -> bool:
+    """Wait until the erase that refused a person's own write lets go; False when the refusal stands.
+
+    ``until`` is on the ``rpc_deadline`` clock. Reads take no lock, so waiting never delays the
+    erase's own release. An account wipe or an unreadable gate is never waited for.
+    """
+
+    client = account_deletion_firestore_client(firestore_client=firestore_client)
+    waits = 0
+    while (remaining := until - rpc_deadline.now()) > 0:
+        try:
+            marker = _document(client, f"account_deletions/{uid}").get()
+        except Exception:  # noqa: BLE001 - the caller answers with its own refusal
+            return False
+        if account_deletion_marker_blocks_access(
+            marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get("wipe_status")
+        ):
+            return False
+        kind = _blocking_gate_kind(client, uid)
+        if kind in {"", "account_deletion"}:
+            return False
+        if kind is None:
+            logger.info("account write waited for a running erase waits=%d", waits)
+            _gate_wait_sleep(min(_gate_wait_jitter(), remaining))
+            return True
+        _gate_wait_sleep(min(_GATE_WAIT_BACKOFF_SECONDS[min(waits, len(_GATE_WAIT_BACKOFF_SECONDS) - 1)], remaining))
+        waits += 1
+    return False
 
 
 def gate_busy_with_peer(

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Čo by ste si chceli zapamätať?",
     "category": "Kategória",
     "public": "Verejná",
+    "transcriptEditLimitReached": "Tento prepis dosiahol limit úprav. Vaša zmena nebola uložená.",
     "failedToSaveCheckConnection": "Uloženie zlyhalo. Skontrolujte pripojenie.",
     "createMemory": "Vytvoriť pamäť",
     "deleteMemoryConfirmation": "Odstrániť túto spomienku? Túto akciu nie je možné vrátiť späť.",
@@ -5440,5 +5441,6 @@
     "freshKickerAlmostThere": "Už len kúsok",
     "freshUseOnMac": "Používajte Omi na Macu",
     "freshWhileYouWait": "Kým čakáte",
-    "freshTrialReminder": "Pripomenieme vám to skôr, než sa skúšobné obdobie skončí."
+    "freshTrialReminder": "Pripomenieme vám to skôr, než sa skúšobné obdobie skončí.",
+    "doubleTapAskOmi": "Spýtať sa Omi (jedno ťuknutie vypnuté)"
 }

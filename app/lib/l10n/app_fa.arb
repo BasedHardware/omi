@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "این رونوشت به سقف تعداد ویرایش‌ها رسیده است. تغییر شما ذخیره نشد.",
     "failedToSaveCheckConnection": "ذخیره ناموفق بود. لطفا اتصال خود را بررسی کنید.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -12914,5 +12915,6 @@
     "freshKickerAlmostThere": "تقریباً تمام شد",
     "freshUseOnMac": "استفاده از Omi در Mac",
     "freshWhileYouWait": "تا وقتی منتظرید",
-    "freshTrialReminder": "پیش از پایان دورهٔ آزمایشی به شما یادآوری می‌کنیم."
+    "freshTrialReminder": "پیش از پایان دورهٔ آزمایشی به شما یادآوری می‌کنیم.",
+    "doubleTapAskOmi": "از Omi بپرسید (ضربه تکی غیرفعال)"
 }

@@ -3178,6 +3178,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get public => '公开';
 
   @override
+  String get transcriptEditLimitReached => '此文字记录已达到编辑次数上限。您的更改未保存。';
+
+  @override
   String get failedToSaveCheckConnection => '保存失败。请检查您的连接。';
 
   @override
@@ -17915,4 +17918,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get freshTrialReminder => '我们会在试用结束前提醒您。';
+
+  @override
+  String get doubleTapAskOmi => '询问 Omi（单击已关闭）';
 }

@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Овој препис го достигна ограничувањето за измени. Вашата промена не е зачувана.",
     "failedToSaveCheckConnection": "Неуспешно зачување. Молиме провери твоја врска.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -12914,5 +12915,6 @@
     "freshKickerAlmostThere": "Уште малку",
     "freshUseOnMac": "Користете Omi на вашиот Mac",
     "freshWhileYouWait": "Додека чекате",
-    "freshTrialReminder": "Ќе ве потсетиме пред да заврши пробниот период."
+    "freshTrialReminder": "Ќе ве потсетиме пред да заврши пробниот период.",
+    "doubleTapAskOmi": "Прашај Omi (еден допир исклучен)"
 }
