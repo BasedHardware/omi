@@ -45,6 +45,8 @@ FAST_TIER_SUPPORT_PATTERNS = (
     # backend-import-purity and backend-module-isolation legacy allowlists.
     "/backend/tests/.import_time_side_effects_legacy",
     "/backend/tests/.module_stub_legacy_allowlist",
+    # real-clock-budget matches the changed test files against its allowlist.
+    "/backend/tests/unit/real_clock_budget_allowlist.txt",
     # deployment-secret-boundary reads current bindings from these on disk.
     "/backend/deploy/runtime_env.yaml",
     "/backend/charts/*/*_values.yaml",
