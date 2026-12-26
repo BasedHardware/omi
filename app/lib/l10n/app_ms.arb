@@ -232,7 +232,6 @@
     "providingSubtitle": "Tugas dan nota, ditangkap secara automatik.",
     "remembering": "Mengingati",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Urus / batalkan pelan",
     "managePlan": "Urus Pelan",
     "cancelAtPeriodEnd": "Pelan anda akan dibatalkan pada {date}.",
     "basicPlan": "Pelan Percuma",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL ditolak",
     "pendantButtonTestStatus": "Webhook mengembalikan {code}",
     "pendantButtonTestRateLimited": "Terlalu banyak ujian. Tunggu seminit dan cuba lagi.",
-    "pendantButtonTestFailed": "Tidak dapat menghantar ujian. Cuba lagi."
+    "pendantButtonTestFailed": "Tidak dapat menghantar ujian. Cuba lagi.",
+    "updatePaymentMethod": "Update payment method"
 }

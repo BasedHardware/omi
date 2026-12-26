@@ -921,7 +921,6 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
-    "manageCancelPlan": "Pamahalaan / kanselahin ang plan",
     "managePlan": "Pamahalaan ang Plan",
     "@managePlan": {
         "description": "Manage plan button"
@@ -12958,5 +12957,6 @@
     "pendantButtonTestUrlRejected": "Tinanggihan ang Webhook URL",
     "pendantButtonTestStatus": "Nagbalik ang Webhook ng {code}",
     "pendantButtonTestRateLimited": "Masyadong maraming test. Maghintay ng isang minuto at subukan ulit.",
-    "pendantButtonTestFailed": "Hindi naipadala ang test. Subukan ulit."
+    "pendantButtonTestFailed": "Hindi naipadala ang test. Subukan ulit.",
+    "updatePaymentMethod": "Update payment method"
 }

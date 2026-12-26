@@ -232,7 +232,6 @@
     "providingSubtitle": "Uppgifter och anteckningar, automatiskt fångade.",
     "remembering": "Kommer ihåg",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Hantera / säg upp abonnemang",
     "managePlan": "Hantera plan",
     "cancelAtPeriodEnd": "Din plan kommer att avbrytas den {date}.",
     "basicPlan": "Gratisplan",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL:n avslogs",
     "pendantButtonTestStatus": "Webhook returnerade {code}",
     "pendantButtonTestRateLimited": "För många tester. Vänta en minut och försök igen.",
-    "pendantButtonTestFailed": "Det gick inte att skicka testet. Försök igen."
+    "pendantButtonTestFailed": "Det gick inte att skicka testet. Försök igen.",
+    "updatePaymentMethod": "Update payment method"
 }

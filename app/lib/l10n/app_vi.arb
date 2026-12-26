@@ -232,7 +232,6 @@
     "providingSubtitle": "Nhiệm vụ và ghi chú, được ghi lại tự động.",
     "remembering": "Ghi nhớ",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Quản lý / hủy gói",
     "managePlan": "Quản lý gói",
     "cancelAtPeriodEnd": "Gói của bạn sẽ bị hủy vào {date}.",
     "basicPlan": "Gói miễn phí",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "URL Webhook bị từ chối",
     "pendantButtonTestStatus": "Webhook trả về {code}",
     "pendantButtonTestRateLimited": "Quá nhiều lần thử. Hãy đợi một phút rồi thử lại.",
-    "pendantButtonTestFailed": "Không gửi được tin nhắn thử. Hãy thử lại."
+    "pendantButtonTestFailed": "Không gửi được tin nhắn thử. Hãy thử lại.",
+    "updatePaymentMethod": "Update payment method"
 }

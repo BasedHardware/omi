@@ -234,7 +234,6 @@
     "providingSubtitle": "Aufgaben und Notizen, automatisch erfasst.",
     "remembering": "Erinnern",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Abo verwalten / kündigen",
     "managePlan": "Plan verwalten",
     "cancelAtPeriodEnd": "Ihr Plan endet am {date}.",
     "basicPlan": "Kostenloser Plan",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL abgelehnt",
     "pendantButtonTestStatus": "Webhook hat {code} zurückgegeben",
     "pendantButtonTestRateLimited": "Zu viele Tests. Warte eine Minute und versuch es erneut.",
-    "pendantButtonTestFailed": "Test konnte nicht gesendet werden. Versuch es erneut."
+    "pendantButtonTestFailed": "Test konnte nicht gesendet werden. Versuch es erneut.",
+    "updatePaymentMethod": "Update payment method"
 }

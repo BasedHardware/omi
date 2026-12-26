@@ -456,6 +456,7 @@ class UsageProvider with ChangeNotifier {
   bool _isUsageLoading = false;
   bool _isSubscriptionLoading = false;
   bool _isPaymentLoading = false;
+  bool get isPaymentLoading => _isPaymentLoading;
   bool get isLoading => _isUsageLoading || _isSubscriptionLoading || _isPaymentLoading;
 
   String? _error;

@@ -759,9 +759,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
-  String get manageCancelPlan => 'Quản lý / hủy gói';
-
-  @override
   String get managePlan => 'Quản lý gói';
 
   @override
@@ -18400,4 +18397,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Không gửi được tin nhắn thử. Hãy thử lại.';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
 }

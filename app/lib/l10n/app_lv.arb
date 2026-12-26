@@ -232,7 +232,6 @@
     "providingSubtitle": "Uzdevumi un piezīmes, kas automātiski fiksēti.",
     "remembering": "Atceras",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Pārvaldīt / atcelt plānu",
     "managePlan": "Pārvaldīt plānu",
     "cancelAtPeriodEnd": "Jūsu plāns tiks atcelts {date}.",
     "basicPlan": "Bezmaksas plāns",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL noraidīts",
     "pendantButtonTestStatus": "Webhook atgrieza {code}",
     "pendantButtonTestRateLimited": "Pārāk daudz testu. Uzgaidiet minūti un mēģiniet vēlreiz.",
-    "pendantButtonTestFailed": "Neizdevās nosūtīt testu. Mēģiniet vēlreiz."
+    "pendantButtonTestFailed": "Neizdevās nosūtīt testu. Mēģiniet vēlreiz.",
+    "updatePaymentMethod": "Update payment method"
 }

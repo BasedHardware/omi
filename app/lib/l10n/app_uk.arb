@@ -232,7 +232,6 @@
     "providingSubtitle": "Завдання та нотатки, зафіксовані автоматично.",
     "remembering": "Запам'ятовування",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Керування / скасування підписки",
     "managePlan": "Керувати планом",
     "cancelAtPeriodEnd": "Ваш план буде скасовано {date}.",
     "basicPlan": "Безкоштовний план",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL відхилено",
     "pendantButtonTestStatus": "Webhook повернув {code}",
     "pendantButtonTestRateLimited": "Занадто багато тестів. Зачекайте хвилину та спробуйте ще раз.",
-    "pendantButtonTestFailed": "Не вдалося надіслати тест. Спробуйте ще раз."
+    "pendantButtonTestFailed": "Не вдалося надіслати тест. Спробуйте ще раз.",
+    "updatePaymentMethod": "Update payment method"
 }

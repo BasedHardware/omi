@@ -232,7 +232,6 @@
     "providingSubtitle": "Oppgaver og notater, registrert automatisk.",
     "remembering": "Husker",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Administrer / si opp abonnement",
     "managePlan": "Administrer abonnement",
     "cancelAtPeriodEnd": "Abonnementet ditt vil kanselleres {date}.",
     "basicPlan": "Gratis abonnement",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL-en ble avvist",
     "pendantButtonTestStatus": "Webhook returnerte {code}",
     "pendantButtonTestRateLimited": "For mange tester. Vent ett minutt og prøv igjen.",
-    "pendantButtonTestFailed": "Kunne ikke sende testen. Prøv igjen."
+    "pendantButtonTestFailed": "Kunne ikke sende testen. Prøv igjen.",
+    "updatePaymentMethod": "Update payment method"
 }

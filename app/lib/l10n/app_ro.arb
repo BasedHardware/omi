@@ -232,7 +232,6 @@
     "providingSubtitle": "Sarcini și notițe, capturate automat.",
     "remembering": "Memorare",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Gestionează / anulează planul",
     "managePlan": "Gestionează planul",
     "cancelAtPeriodEnd": "Planul tău se va anula pe {date}.",
     "basicPlan": "Plan gratuit",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Adresa URL a webhook-ului a fost respinsă",
     "pendantButtonTestStatus": "Webhook-ul a returnat {code}",
     "pendantButtonTestRateLimited": "Prea multe teste. Așteaptă un minut și încearcă din nou.",
-    "pendantButtonTestFailed": "Nu s-a putut trimite testul. Încearcă din nou."
+    "pendantButtonTestFailed": "Nu s-a putut trimite testul. Încearcă din nou.",
+    "updatePaymentMethod": "Update payment method"
 }

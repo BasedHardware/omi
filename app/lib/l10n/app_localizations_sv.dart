@@ -758,9 +758,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
-  String get manageCancelPlan => 'Hantera / säg upp abonnemang';
-
-  @override
   String get managePlan => 'Hantera plan';
 
   @override
@@ -18421,4 +18418,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Det gick inte att skicka testet. Försök igen.';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
 }

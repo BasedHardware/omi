@@ -753,9 +753,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
-  String get manageCancelPlan => 'จัดการ / ยกเลิกแพ็กเกจ';
-
-  @override
   String get managePlan => 'จัดการแผน';
 
   @override
@@ -18311,4 +18308,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'ส่งการทดสอบไม่สำเร็จ กรุณาลองอีกครั้ง';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
 }

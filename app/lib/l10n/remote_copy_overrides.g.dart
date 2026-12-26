@@ -2210,7 +2210,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'makePrivate',
     'makePublic',
     'manageApp',
-    'manageCancelPlan',
     'managePaymentMethod',
     'managePeople',
     'managePlan',
@@ -4319,6 +4318,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'updatePayPal',
     'updatePayPalAccountDetails',
     'updatePayPalDetails',
+    'updatePaymentMethod',
     'updateRequiredMessage',
     'updateRequiredTitle',
     'updateReview',
@@ -14548,9 +14548,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get manageApp => RemoteCopy.active?.text('manageApp', localeName) ?? super.manageApp;
 
   @override
-  String get manageCancelPlan => RemoteCopy.active?.text('manageCancelPlan', localeName) ?? super.manageCancelPlan;
-
-  @override
   String get managePaymentMethod =>
       RemoteCopy.active?.text('managePaymentMethod', localeName) ?? super.managePaymentMethod;
 
@@ -23287,6 +23284,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get updatePayPalDetails =>
       RemoteCopy.active?.text('updatePayPalDetails', localeName) ?? super.updatePayPalDetails;
+
+  @override
+  String get updatePaymentMethod =>
+      RemoteCopy.active?.text('updatePaymentMethod', localeName) ?? super.updatePaymentMethod;
 
   @override
   String updateReadyToast(String version) =>

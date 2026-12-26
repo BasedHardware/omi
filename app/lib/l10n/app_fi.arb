@@ -232,7 +232,6 @@
     "providingSubtitle": "Tehtävät ja muistiinpanot automaattisesti tallennettu.",
     "remembering": "Muistaminen",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Hallitse / peru tilaus",
     "managePlan": "Hallitse pakettia",
     "cancelAtPeriodEnd": "Pakettisi peruuntuu {date}.",
     "basicPlan": "Ilmaispaketti",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL hylättiin",
     "pendantButtonTestStatus": "Webhook palautti {code}",
     "pendantButtonTestRateLimited": "Liian monta testausta. Odota minuutti ja yritä uudelleen.",
-    "pendantButtonTestFailed": "Testin lähettäminen epäonnistui. Yritä uudelleen."
+    "pendantButtonTestFailed": "Testin lähettäminen epäonnistui. Yritä uudelleen.",
+    "updatePaymentMethod": "Update payment method"
 }

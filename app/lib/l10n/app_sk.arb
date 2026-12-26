@@ -232,7 +232,6 @@
     "providingSubtitle": "Úlohy a poznámky, zachytené automaticky.",
     "remembering": "Pamätanie",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Spravovať / zrušiť plán",
     "managePlan": "Spravovať plán",
     "cancelAtPeriodEnd": "Váš plán bude zrušený {date}.",
     "basicPlan": "Bezplatný plán",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL bola odmietnutá",
     "pendantButtonTestStatus": "Webhook vrátil {code}",
     "pendantButtonTestRateLimited": "Priveľa testov. Počkajte minútu a skúste to znova.",
-    "pendantButtonTestFailed": "Test sa nepodarilo odoslať. Skúste to znova."
+    "pendantButtonTestFailed": "Test sa nepodarilo odoslať. Skúste to znova.",
+    "updatePaymentMethod": "Update payment method"
 }

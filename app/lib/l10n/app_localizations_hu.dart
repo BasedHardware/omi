@@ -760,9 +760,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
-  String get manageCancelPlan => 'Csomag kezelése / lemondása';
-
-  @override
   String get managePlan => 'Csomag kezelése';
 
   @override
@@ -18472,4 +18469,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'A tesztet nem sikerült elküldeni. Próbáld újra.';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
 }

@@ -1149,7 +1149,6 @@
     "manageApp": "Valdyti programėlę",
     "managePaymentMethod": "Tvarkyti mokėjimo būdą",
     "managePeople": "Valdyti žmones",
-    "manageCancelPlan": "Tvarkyti / atšaukti planą",
     "managePlan": "Valdyti planą",
     "manageYourApp": "Tvarkykite savo programėlę",
     "manual": "Rankinis",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL atmestas",
     "pendantButtonTestStatus": "Webhook grąžino {code}",
     "pendantButtonTestRateLimited": "Per daug testų. Palaukite minutę ir bandykite dar kartą.",
-    "pendantButtonTestFailed": "Nepavyko išsiųsti testo. Bandykite dar kartą."
+    "pendantButtonTestFailed": "Nepavyko išsiųsti testo. Bandykite dar kartą.",
+    "updatePaymentMethod": "Update payment method"
 }

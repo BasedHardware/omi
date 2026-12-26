@@ -921,7 +921,6 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
-    "manageCancelPlan": "প্ল্যান পরিচালনা / বাতিল করুন",
     "managePlan": "প্ল্যান পরিচালনা করুন",
     "@managePlan": {
         "description": "Manage plan button"
@@ -12958,5 +12957,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL প্রত্যাখ্যাত হয়েছে",
     "pendantButtonTestStatus": "Webhook {code} কোড ফেরত দিয়েছে",
     "pendantButtonTestRateLimited": "অনেক বেশি টেস্ট। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।",
-    "pendantButtonTestFailed": "টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।"
+    "pendantButtonTestFailed": "টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।",
+    "updatePaymentMethod": "Update payment method"
 }

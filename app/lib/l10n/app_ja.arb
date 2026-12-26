@@ -233,7 +233,6 @@
     "providingSubtitle": "タスクとメモを自動でキャプチャ。",
     "remembering": "記憶",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "プランの管理 / 解約",
     "managePlan": "プランの管理",
     "cancelAtPeriodEnd": "プランは{date}にキャンセルされます。",
     "basicPlan": "無料プラン",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URLが拒否されました",
     "pendantButtonTestStatus": "Webhookが{code}を返しました",
     "pendantButtonTestRateLimited": "テストが多すぎます。1分待ってからもう一度お試しください。",
-    "pendantButtonTestFailed": "テストを送信できませんでした。もう一度お試しください。"
+    "pendantButtonTestFailed": "テストを送信できませんでした。もう一度お試しください。",
+    "updatePaymentMethod": "Update payment method"
 }

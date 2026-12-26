@@ -232,7 +232,6 @@
     "providingSubtitle": "Tasques i notes, capturades automàticament.",
     "remembering": "Recordant",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Gestiona / cancel·la el pla",
     "managePlan": "Gestionar pla",
     "cancelAtPeriodEnd": "El vostre pla es cancel·larà el {date}.",
     "basicPlan": "Pla gratuït",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "S'ha rebutjat l'URL del webhook",
     "pendantButtonTestStatus": "El webhook ha retornat {code}",
     "pendantButtonTestRateLimited": "Massa proves. Espereu un minut i torneu-ho a provar.",
-    "pendantButtonTestFailed": "No s'ha pogut enviar la prova. Torneu-ho a provar."
+    "pendantButtonTestFailed": "No s'ha pogut enviar la prova. Torneu-ho a provar.",
+    "updatePaymentMethod": "Update payment method"
 }

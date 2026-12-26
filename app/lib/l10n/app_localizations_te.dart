@@ -758,9 +758,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
-  String get manageCancelPlan => 'ప్లాన్ నిర్వహించండి / రద్దు చేయండి';
-
-  @override
   String get managePlan => 'ప్లాన్‌ను నిర్వహించండి';
 
   @override
@@ -18472,4 +18469,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'పరీక్షను పంపడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
 }

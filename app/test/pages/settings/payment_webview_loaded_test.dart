@@ -136,8 +136,8 @@ void main() {
 
   group('Plan & Usage', () {
     const url = 'https://billing.stripe.com/p/session/test';
-    const label = 'Manage / Cancel Plan';
-    final manage = find.byKey(const Key('manage_cancel_plan'));
+    final manage = find.byKey(const Key('manage_subscription'));
+    final updateCard = find.byKey(const Key('update_payment_method'));
     UserSubscriptionResponse plan({
       PlanType tier = PlanType.unlimitedV2,
       String? id = 'sub_test',
@@ -146,6 +146,7 @@ void main() {
       bool prepaid = false,
       bool trial = false,
       bool overdue = false,
+      String kind = PaymentIssue.renewalDeclined,
       bool visible = true,
     }) =>
         UserSubscriptionResponse(
@@ -158,7 +159,7 @@ void main() {
             provider: play ? 'play' : null,
             prepaid: prepaid,
           ),
-          paymentIssue: overdue ? const PaymentIssue(status: 'past_due', plan: PlanType.unlimitedV2) : null,
+          paymentIssue: overdue ? PaymentIssue(status: 'past_due', plan: PlanType.unlimitedV2, kind: kind) : null,
           playBilling: playSetup
               ? const PlayBillingConfig(
                   productId: 'omi_pro',
@@ -203,34 +204,67 @@ void main() {
       return provider;
     }
 
-    for (final state in ['active', 'trialing', 'past_due']) {
+    // Stripe's trialing is stored as the paid plan. A lapsed plan reads as Free with no invoice left to pay.
+    for (final state in ['active', 'trialing', 'lapsed', 'past_due']) {
       testWidgets('$state opens Stripe directly and refreshes on return', (tester) async {
+        final paid = state == 'active' || state == 'trialing';
+        final overdue = state == 'past_due';
         final response = plan(
-          tier: state == 'active' ? PlanType.unlimitedV2 : PlanType.basic,
+          tier: paid ? PlanType.unlimitedV2 : PlanType.basic,
           trial: state == 'trialing',
-          overdue: state == 'past_due',
+          overdue: overdue,
         );
         var refreshes = 0;
         await show(tester, response, refresh: () {
           refreshes++;
           return response;
         });
-        expect(find.text(label), findsOneWidget);
+        final action = overdue ? updateCard : manage;
+        final label = overdue ? 'Update payment method' : 'Manage subscription';
+        expect(find.descendant(of: action, matching: find.text(label)), findsOneWidget);
+        expect(overdue ? manage : updateCard, findsNothing);
+        expect(find.textContaining('Cancel'), findsNothing);
+        expect(find.text('Plans'), paid ? findsOneWidget : findsNothing);
+        expect(find.text('Upgrade'), state == 'lapsed' ? findsOneWidget : findsNothing);
+        expect(find.text('Your card was declined'), overdue ? findsOneWidget : findsNothing);
+        expect(find.text('Update it to get Omi Pro back'), overdue ? findsOneWidget : findsNothing);
+        if (state == 'lapsed') {
+          expect(tester.getTopLeft(manage).dy, greaterThan(tester.getBottomLeft(find.text('Upgrade')).dy));
+        }
         await captureRenderFrame(tester, 'plan-$state');
-        await tester.tap(manage);
+        await tester.tap(action);
         await settleRenderFrames(tester, frames: 12);
         expect(webView.requests, [Uri.parse(url)]);
+        expect(find.text(overdue ? 'Manage Payment Method' : 'Manage subscription'), findsOneWidget);
         webView.navigation.finished(url);
         await tester.tap(find.descendant(of: find.byType(PaymentWebViewPage), matching: find.byTooltip('Back')));
         await settleRenderFrames(tester, frames: 12);
         expect(refreshes, 1);
-        expect(manage, findsOneWidget);
+        expect(action, findsOneWidget);
       });
     }
+
+    testWidgets('a declined first charge after a trial says the plan did not start', (tester) async {
+      await show(tester, plan(tier: PlanType.basic, overdue: true, kind: PaymentIssue.trialChargeDeclined));
+      expect(find.text('Your Omi plan did not start. Update your card to turn it on.'), findsOneWidget);
+      expect(updateCard, findsOneWidget);
+      expect(find.text('Upgrade'), findsNothing);
+    });
+
+    testWidgets('a paid declined invoice restores the plan card', (tester) async {
+      final usage = await show(tester, plan(tier: PlanType.basic, overdue: true));
+      usage.debugSetSubscription(plan());
+      await tester.pump();
+      expect(updateCard, findsNothing);
+      expect(find.text('Your card was declined'), findsNothing);
+      expect(manage, findsOneWidget);
+    });
 
     testWidgets('Stripe on a Play build still opens its own portal', (tester) async {
       final usage = await show(tester, plan(tier: PlanType.basic, overdue: true, playSetup: true));
       expect(usage.buysThroughPlay, isTrue);
+      expect(updateCard, findsNothing);
+      expect(find.text('Your card was declined'), findsNothing);
       await tester.tap(manage);
       await settleRenderFrames(tester, frames: 12);
       expect(webView.requests, [Uri.parse(url)]);
@@ -242,6 +276,15 @@ void main() {
       await show(tester, plan());
       expect(manage, findsNothing);
       expect(find.text('Manage Plan'), findsOneWidget);
+    });
+
+    testWidgets('rollback restores the prior card after a declined charge', (tester) async {
+      StripePlanPortalGate.readFlag = (key) => key == 'mobile-stripe-plan-portal-off';
+      addTearDown(() => StripePlanPortalGate.readFlag = null);
+      await show(tester, plan(tier: PlanType.basic, overdue: true));
+      expect(updateCard, findsNothing);
+      expect(manage, findsNothing);
+      expect(find.text('Upgrade'), findsOneWidget);
     });
 
     testWidgets('Play, prepaid, grants, hidden plans and free accounts do not route to Stripe', (tester) async {
@@ -258,19 +301,20 @@ void main() {
         usage.debugSetSubscription(other);
         await tester.pump();
         expect(manage, findsNothing);
+        expect(updateCard, findsNothing);
       }
       expect(find.text('Upgrade'), findsOneWidget);
     });
 
     testWidgets('no usage yet, request fails, retry gets a fresh session', (tester) async {
       var attempts = 0;
-      await show(tester, plan(tier: PlanType.basic), withUsage: false, request: () async {
+      await show(tester, plan(tier: PlanType.basic, overdue: true), withUsage: false, request: () async {
         if (++attempts == 1) throw Exception('offline');
         return {'url': url};
       });
-      await tester.tap(manage);
+      await tester.tap(updateCard);
       await settleRenderFrames(tester, frames: 12);
-      expect(find.text(label), findsOneWidget);
+      expect(updateCard, findsOneWidget);
       expect(find.text('Could not open payment settings. Please try again.'), findsOneWidget);
       await captureRenderFrame(tester, 'plan-retry');
       await tester.tap(find.text('Try Again'));

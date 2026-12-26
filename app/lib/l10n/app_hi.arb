@@ -234,7 +234,6 @@
     "providingSubtitle": "स्वचालित रूप से कैप्चर किए गए कार्य और नोट्स।",
     "remembering": "याद रख रहा है",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "प्लान मैनेज / रद्द करें",
     "managePlan": "योजना प्रबंधित करें",
     "cancelAtPeriodEnd": "आपकी योजना {date} को समाप्त हो रही है।",
     "basicPlan": "निःशुल्क योजना",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL अस्वीकार किया गया",
     "pendantButtonTestStatus": "Webhook ने {code} लौटाया",
     "pendantButtonTestRateLimited": "बहुत ज़्यादा टेस्ट। एक मिनट प्रतीक्षा करें और फिर से प्रयास करें।",
-    "pendantButtonTestFailed": "टेस्ट नहीं भेजा जा सका। फिर से प्रयास करें।"
+    "pendantButtonTestFailed": "टेस्ट नहीं भेजा जा सका। फिर से प्रयास करें।",
+    "updatePaymentMethod": "Update payment method"
 }

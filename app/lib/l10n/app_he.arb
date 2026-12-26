@@ -921,7 +921,6 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
-    "manageCancelPlan": "ניהול / ביטול המינוי",
     "managePlan": "נהל תוכנית",
     "@managePlan": {
         "description": "Manage plan button"
@@ -12958,5 +12957,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL נדחתה",
     "pendantButtonTestStatus": "Webhook החזיר {code}",
     "pendantButtonTestRateLimited": "יותר מדי בדיקות. המתן דקה ונסה שוב.",
-    "pendantButtonTestFailed": "לא ניתן היה לשלוח את הבדיקה. נסה שוב."
+    "pendantButtonTestFailed": "לא ניתן היה לשלוח את הבדיקה. נסה שוב.",
+    "updatePaymentMethod": "Update payment method"
 }

@@ -232,7 +232,6 @@
     "providingSubtitle": "งานและบันทึก จับได้โดยอัตโนมัติ",
     "remembering": "การจดจำ",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "จัดการ / ยกเลิกแพ็กเกจ",
     "managePlan": "จัดการแผน",
     "cancelAtPeriodEnd": "แผนของคุณจะยกเลิกในวันที่ {date}",
     "basicPlan": "แผนฟรี",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL ถูกปฏิเสธ",
     "pendantButtonTestStatus": "Webhook คืนค่า {code}",
     "pendantButtonTestRateLimited": "ทดสอบบ่อยเกินไป รอหนึ่งนาทีแล้วลองอีกครั้ง",
-    "pendantButtonTestFailed": "ส่งการทดสอบไม่สำเร็จ กรุณาลองอีกครั้ง"
+    "pendantButtonTestFailed": "ส่งการทดสอบไม่สำเร็จ กรุณาลองอีกครั้ง",
+    "updatePaymentMethod": "Update payment method"
 }

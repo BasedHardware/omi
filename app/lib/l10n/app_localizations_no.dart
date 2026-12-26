@@ -757,9 +757,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
-  String get manageCancelPlan => 'Administrer / si opp abonnement';
-
-  @override
   String get managePlan => 'Administrer abonnement';
 
   @override
@@ -18398,4 +18395,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Kunne ikke sende testen. Prøv igjen.';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
 }

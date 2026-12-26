@@ -756,9 +756,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
-  String get manageCancelPlan => 'Spravovat / zrušit tarif';
-
-  @override
   String get managePlan => 'Spravovat plán';
 
   @override
@@ -18393,4 +18390,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Test se nepodařilo odeslat. Zkuste to znovu.';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
 }

@@ -232,7 +232,6 @@
     "providingSubtitle": "Задачи и заметки, фиксируемые автоматически.",
     "remembering": "Запоминание",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Управление / отмена подписки",
     "managePlan": "Управление тарифом",
     "cancelAtPeriodEnd": "Ваш тариф будет отменён {date}.",
     "basicPlan": "Бесплатный тариф",
@@ -5519,5 +5518,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL отклонён",
     "pendantButtonTestStatus": "Webhook вернул {code}",
     "pendantButtonTestRateLimited": "Слишком много тестов. Подождите минуту и попробуйте снова.",
-    "pendantButtonTestFailed": "Не удалось отправить тест. Попробуйте снова."
+    "pendantButtonTestFailed": "Не удалось отправить тест. Попробуйте снова.",
+    "updatePaymentMethod": "Update payment method"
 }

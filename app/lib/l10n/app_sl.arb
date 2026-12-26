@@ -921,7 +921,6 @@
     "@unlimitedPlan": {
         "description": "Unlimited plan name"
     },
-    "manageCancelPlan": "Upravljaj / prekliči paket",
     "managePlan": "Upravljajte načrt",
     "@managePlan": {
         "description": "Manage plan button"
@@ -12958,5 +12957,6 @@
     "pendantButtonTestUrlRejected": "Zavrnjen URL webhooka",
     "pendantButtonTestStatus": "Webhook je vrnil {code}",
     "pendantButtonTestRateLimited": "Preveč testov. Počakajte minuto in poskusite znova.",
-    "pendantButtonTestFailed": "Pošiljanje testa ni uspelo. Poskusite znova."
+    "pendantButtonTestFailed": "Pošiljanje testa ni uspelo. Poskusite znova.",
+    "updatePaymentMethod": "Update payment method"
 }

@@ -743,9 +743,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
-  String get manageCancelPlan => '管理 / 取消套餐';
-
-  @override
   String get managePlan => '管理套餐';
 
   @override
@@ -18075,4 +18072,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => '无法发送测试。请重试。';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
 }

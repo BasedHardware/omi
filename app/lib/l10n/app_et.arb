@@ -232,7 +232,6 @@
     "providingSubtitle": "Ülesanded ja märkmed, automaatselt salvestatud.",
     "remembering": "Meelde jätmine",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Halda / tühista pakett",
     "managePlan": "Halda plaani",
     "cancelAtPeriodEnd": "Teie plaan tühistatakse {date}.",
     "basicPlan": "Tasuta plaan",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhooki URL lükati tagasi",
     "pendantButtonTestStatus": "Webhook tagastas {code}",
     "pendantButtonTestRateLimited": "Liiga palju teste. Oodake minut ja proovige uuesti.",
-    "pendantButtonTestFailed": "Testi ei õnnestunud saata. Proovige uuesti."
+    "pendantButtonTestFailed": "Testi ei õnnestunud saata. Proovige uuesti.",
+    "updatePaymentMethod": "Update payment method"
 }

@@ -232,7 +232,6 @@
     "providingSubtitle": "Tâches et notes, capturées automatiquement.",
     "remembering": "Mémorisation",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Gérer / résilier l’abonnement",
     "managePlan": "Gérer le forfait",
     "cancelAtPeriodEnd": "Votre forfait sera annulé le {date}.",
     "basicPlan": "Forfait gratuit",
@@ -5519,5 +5518,6 @@
     "pendantButtonTestUrlRejected": "URL du webhook rejetée",
     "pendantButtonTestStatus": "Le webhook a renvoyé {code}",
     "pendantButtonTestRateLimited": "Trop de tests. Attendez une minute et réessayez.",
-    "pendantButtonTestFailed": "Impossible d'envoyer le test. Réessayez."
+    "pendantButtonTestFailed": "Impossible d'envoyer le test. Réessayez.",
+    "updatePaymentMethod": "Update payment method"
 }

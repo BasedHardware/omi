@@ -754,9 +754,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get unlimitedPlan => 'Omi Pro';
 
   @override
-  String get manageCancelPlan => 'Hallitse / peru tilaus';
-
-  @override
   String get managePlan => 'Hallitse pakettia';
 
   @override
@@ -18417,4 +18414,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Testin lähettäminen epäonnistui. Yritä uudelleen.';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
 }

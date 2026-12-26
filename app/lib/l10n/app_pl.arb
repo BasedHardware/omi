@@ -232,7 +232,6 @@
     "providingSubtitle": "Zadania i notatki automatycznie zarejestrowane.",
     "remembering": "Zapamiętywanie",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Zarządzaj / anuluj plan",
     "managePlan": "Zarządzaj planem",
     "cancelAtPeriodEnd": "Twój plan zostanie anulowany {date}.",
     "basicPlan": "Plan darmowy",
@@ -5519,5 +5518,6 @@
     "pendantButtonTestUrlRejected": "Adres URL webhooka został odrzucony",
     "pendantButtonTestStatus": "Webhook zwrócił {code}",
     "pendantButtonTestRateLimited": "Za dużo testów. Odczekaj minutę i spróbuj ponownie.",
-    "pendantButtonTestFailed": "Nie udało się wysłać testu. Spróbuj ponownie."
+    "pendantButtonTestFailed": "Nie udało się wysłać testu. Spróbuj ponownie.",
+    "updatePaymentMethod": "Update payment method"
 }

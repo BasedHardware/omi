@@ -232,7 +232,6 @@
     "providingSubtitle": "المهام والملاحظات الملتقطة تلقائياً.",
     "remembering": "التذكر",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "إدارة الخطة / إلغاؤها",
     "managePlan": "إدارة الخطة",
     "cancelAtPeriodEnd": "ستنتهي خطتك في {date}.",
     "basicPlan": "خطة مجانية",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "تم رفض Webhook URL",
     "pendantButtonTestStatus": "أعاد Webhook الرمز {code}",
     "pendantButtonTestRateLimited": "عدد الاختبارات كبير جدًا. انتظر دقيقة وحاول مرة أخرى.",
-    "pendantButtonTestFailed": "تعذّر إرسال الاختبار. حاول مرة أخرى."
+    "pendantButtonTestFailed": "تعذّر إرسال الاختبار. حاول مرة أخرى.",
+    "updatePaymentMethod": "Update payment method"
 }

@@ -232,7 +232,6 @@
     "providingSubtitle": "Attività e note, acquisite automaticamente.",
     "remembering": "Ricordare",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Gestisci / annulla piano",
     "managePlan": "Gestisci Piano",
     "cancelAtPeriodEnd": "Il tuo piano sarà annullato il {date}.",
     "basicPlan": "Piano Gratuito",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "URL webhook rifiutato",
     "pendantButtonTestStatus": "Il webhook ha restituito {code}",
     "pendantButtonTestRateLimited": "Troppi test. Attendi un minuto e riprova.",
-    "pendantButtonTestFailed": "Impossibile inviare il test. Riprova."
+    "pendantButtonTestFailed": "Impossibile inviare il test. Riprova.",
+    "updatePaymentMethod": "Update payment method"
 }

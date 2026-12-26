@@ -1641,12 +1641,6 @@ abstract class AppLocalizations {
   /// **'Omi Pro'**
   String get unlimitedPlan;
 
-  /// Open the Stripe billing portal for the current plan, including during a trial or after a missed payment.
-  ///
-  /// In en, this message translates to:
-  /// **'Manage / Cancel Plan'**
-  String get manageCancelPlan;
-
   /// Manage plan button
   ///
   /// In en, this message translates to:
@@ -32102,6 +32096,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t send the test. Try again.'**
   String get pendantButtonTestFailed;
+
+  /// Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid.
+  ///
+  /// In en, this message translates to:
+  /// **'Update payment method'**
+  String get updatePaymentMethod;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

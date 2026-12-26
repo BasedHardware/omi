@@ -232,7 +232,6 @@
     "providingSubtitle": "Taken en notities, automatisch vastgelegd.",
     "remembering": "Onthouden",
     "unlimitedPlan": "Omi Pro",
-    "manageCancelPlan": "Abonnement beheren / opzeggen",
     "managePlan": "Abonnement beheren",
     "cancelAtPeriodEnd": "Je abonnement wordt geannuleerd op {date}.",
     "basicPlan": "Gratis abonnement",
@@ -5484,5 +5483,6 @@
     "pendantButtonTestUrlRejected": "Webhook-URL geweigerd",
     "pendantButtonTestStatus": "Webhook gaf {code} terug",
     "pendantButtonTestRateLimited": "Te veel tests. Wacht een minuut en probeer het opnieuw.",
-    "pendantButtonTestFailed": "Kon de test niet versturen. Probeer het opnieuw."
+    "pendantButtonTestFailed": "Kon de test niet versturen. Probeer het opnieuw.",
+    "updatePaymentMethod": "Update payment method"
 }
