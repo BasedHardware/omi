@@ -14,6 +14,7 @@ ROWS = f'users/{UID}/conversations'
 MARKERS = f'users/{UID}/deleted_conversations'
 SOURCES = {
     'conversation_refs': [{'id': 'source'}],
+    'earlier_recap_refs': [{'id': 'source'}],
     'highlights': [{'topic': 'A talk', 'conversation_ids': ['live', 'source']}],
     'action_items': [{'description': 'Call', 'source_conversation_id': 'source'}],
     'decisions_made': [{'decision': 'Go', 'conversation_id': 'source'}],

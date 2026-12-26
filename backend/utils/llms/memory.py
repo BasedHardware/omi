@@ -1,5 +1,5 @@
 import threading
-from typing import Any, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 from cachetools import TTLCache
 
@@ -39,8 +39,11 @@ def clear_prompt_data_cache(uid: Optional[str] = None) -> None:
             _prompt_data_cache.pop(uid, None)
 
 
-def get_prompt_memories(uid: str) -> Tuple[Any, str]:
-    user_name, baseline_memories, user_made_memories, generated_memories = get_prompt_data(uid)
+def get_prompt_memories(
+    uid: str, *, usable: Callable[[List[MemoryDB]], List[MemoryDB]] = lambda memories: memories
+) -> Tuple[Any, str]:
+    user_name, *groups = get_prompt_data(uid)
+    baseline_memories, user_made_memories, generated_memories = (usable(group) for group in groups)
     all_memories = baseline_memories + user_made_memories + generated_memories
     ledger_memories = [memory for memory in all_memories if memory.ledger_schema_version == LEDGER_SCHEMA_VERSION]
     if ledger_memories:

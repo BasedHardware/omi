@@ -425,7 +425,7 @@ class TestSendSummaryNotificationWiresSummaryJson:
         with open(path, encoding='utf-8') as f:
             src = f.read()
 
-        assert 'day_summary_webhook(uid, str(summary_data), summary_data)' in src, (
+        assert 'day_summary_webhook(uid, str(without_bookkeeping(summary_data)), summary_data)' in src, (
             "_send_summary_notification must pass summary_data (dict) as the summary_json arg of day_summary_webhook "
             "so receivers get a real JSON object alongside the legacy repr string."
         )

@@ -1355,7 +1355,11 @@ def get_developer_daily_summary(
             raise HTTPException(
                 404, detail='Daily summary not found', headers={'X-Omi-List-Cache': 'negative; max-age=10'}
             )
-        summary = daily_summaries_db.get_daily_summary(auth.uid, summary_id)
+        try:
+            summary = daily_summaries_db.get_daily_summary(auth.uid, summary_id)
+        except ConversationMarkersUnavailable:
+            status = 503
+            raise HTTPException(status_code=503, detail='Daily recap data is temporarily unavailable') from None
         if summary is None and negative_key:
             polling_cache.remember_missing(external_lists._redis(), negative_key)
         if not summary:

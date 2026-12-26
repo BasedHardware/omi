@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
+from models.daily_summary import without_bookkeeping
 from utils.mcp_data import action_item_source
 
 
@@ -61,7 +62,7 @@ def screen_observation_by_hour(rows: list[dict], start: datetime, end: datetime)
 
 def summary_read_payload(row: dict) -> dict:
     """Keep stored totals while declaring review/subset coverage on legacy rows."""
-    result = dict(row)
+    result = without_bookkeeping(row)
     stats = dict(row.get('stats') or {})
     learned = list(row.get('memories_learned') or [])
     actions = list(row.get('action_items') or [])

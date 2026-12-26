@@ -53,6 +53,8 @@ from utils.other.auto_monthly_pushes import PASS_TIMEOUT_SECONDS as AUTO_MONTHLY
 from utils.other.auto_monthly_pushes import run_auto_monthly_pushes
 from utils.webhooks import day_summary_webhook
 import database.daily_summaries as daily_summaries_db
+from database.recap_sources import refuse_deleted, summary_is_whole
+from models.daily_summary import without_bookkeeping
 from utils.other import recap_window
 import logging
 
@@ -265,6 +267,7 @@ def _generate_and_store_daily_summary(
         # Validate before any write. A saved invalid candidate would satisfy the
         # by-date idempotency guard and prevent the user's next attempt from generating.
         require_daily_summary(summary_data, uid=uid, operation='legacy_generation_candidate')
+        refuse_deleted(uid, summary_data)
         summary_data = finish_legacy_stub(existing_summary, summary_data)
         summary_data['coverage_basis'] = recap_window.COVERAGE_BASIS
         if current:
@@ -273,13 +276,10 @@ def _generate_and_store_daily_summary(
             summary_id = existing_summary['id']
             # Preserve the existing deep link and completed-delivery marker on refresh.
             # Content refresh must not send the same day's push again.
-            summary_data.update(
-                {
-                    key: existing_summary[key]
-                    for key in ('visibility', 'notification_delivery_completed')
-                    if key in existing_summary
-                }
-            )
+            if 'notification_delivery_completed' in existing_summary:
+                summary_data['notification_delivery_completed'] = existing_summary['notification_delivery_completed']
+            if 'visibility' in existing_summary:
+                summary_data['visibility'] = daily_summaries_db.visibility_of_a_new_text(uid, existing_summary)
             daily_summaries_db.update_daily_summary(uid, summary_id, summary_data)
         else:
             summary_id = daily_summaries_db.create_daily_summary(uid, summary_data)
@@ -868,7 +868,13 @@ def _deliver_current_day_summary(uid, date_str: str, summary_data: dict, tokens)
 
     if tokens:
         delivered = send_notification_result(
-            uid, daily_summary_title, summary_body, NotificationMessage.get_message_as_dict(ai_message), tokens=tokens
+            uid,
+            daily_summary_title,
+            summary_body,
+            NotificationMessage.get_message_as_dict(ai_message),
+            tokens=tokens,
+            # A source deleted since the recap was written: send nothing. The retry writes the day again without it.
+            before_send=lambda: summary_is_whole(uid, summary_data),
         )
         if delivered == 0:
             raise RuntimeError('daily summary push delivered to no devices')
@@ -909,7 +915,7 @@ def _deliver_day_summary_webhook(uid, summary_data: dict) -> None:
     try:
         asyncio.run(
             asyncio.wait_for(
-                day_summary_webhook(uid, str(summary_data), summary_data),
+                day_summary_webhook(uid, str(without_bookkeeping(summary_data)), summary_data),
                 timeout=DAILY_SUMMARY_WEBHOOK_BUDGET_SECONDS,
             )
         )

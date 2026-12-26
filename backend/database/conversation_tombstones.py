@@ -25,6 +25,7 @@ from database import recording_cuts
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
+_MAX_MERGED_SOURCES = 500
 # What a card's row says about the recordings it was cut from.
 CARD_FIELDS = (
     'finished_at',
@@ -96,7 +97,10 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
 
 
 def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
-    """Keep the start bound for lost device matches, without copying donor IDs or content."""
+    """Keep the start bound for lost device matches and what the conversation was merged from. No content.
+
+    A merge removes its sources, so after this deletion nothing else ties their ids to it.
+    """
     marker = {
         'conversation_id': conversation_id,
         'deleted_at': now,
@@ -108,7 +112,19 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     external = row.get('external_data')
     if row.get('sync_merged_from') or (isinstance(external, dict) and external.get('merge_metadata')):
         marker['has_merged_sources'] = True
+    if sources := merged_sources(row):
+        marker['merged_source_ids'] = sources
     return marker
+
+
+def merged_sources(row: dict) -> List[str]:
+    """Every conversation whose words this one took over, as far as its row lists them."""
+    external = row.get('external_data')
+    merge = external.get('merge_metadata') if isinstance(external, dict) else None
+    merge = merge if isinstance(merge, dict) else {}
+    lists = (merge.get('source_conversation_ids'), merge.get('earlier_source_ids'), row.get('sync_merged_from'))
+    named = [key for ids in lists if isinstance(ids, list) for key in ids if isinstance(key, str) and key]
+    return list(dict.fromkeys(named))[:_MAX_MERGED_SOURCES]
 
 
 def _tombstone_payload(conversation_id: str, row: dict) -> dict:

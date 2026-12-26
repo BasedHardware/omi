@@ -83,12 +83,13 @@ func mergedInto(tx docstore.TenantReadTx, ids []string) (merged []string, gone b
 	return merged, false, nil
 }
 
-// recapSources lists each conversation a recap names once, from the fields _summary_sources
+// recapSources lists each conversation a recap names once, from the fields summary_sources
 // (backend/database/conversation_sources.py) reads, private ones included.
 func recapSources(row record) []string {
 	var ids []string
 	for _, source := range []struct{ list, field string }{
 		{"conversation_refs", "id"},
+		{"earlier_recap_refs", "id"},
 		{"highlights", "conversation_ids"},
 		{"action_items", "source_conversation_id"},
 		{"unresolved_questions", "conversation_id"},

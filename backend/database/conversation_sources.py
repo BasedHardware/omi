@@ -5,10 +5,14 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
+from google.api_core.exceptions import GoogleAPICallError, RetryError
+
+from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
 
 T = TypeVar('T')
+# The conversations behind the earlier recaps a recap was written from.
+EARLIER_RECAP_REFS = 'earlier_recap_refs'
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
 _TOOL_IDS = re.compile(
@@ -120,9 +124,10 @@ def memory_conversation_ids(row):
                 yield from _evidence_sources(evidence)
 
 
-def _summary_sources(row):
+def summary_sources(row):
     for field in (
         'conversation_refs',
+        EARLIER_RECAP_REFS,
         'highlights',
         'action_items',
         'unresolved_questions',
@@ -133,7 +138,7 @@ def _summary_sources(row):
         for item in row.get(field) or ():
             if not isinstance(item, Mapping):
                 continue
-            if field == 'conversation_refs':
+            if field in ('conversation_refs', EARLIER_RECAP_REFS):
                 yield item.get('id')
             elif field == 'highlights':
                 values = item.get('conversation_ids')
@@ -145,10 +150,9 @@ def _summary_sources(row):
                 yield item.get('conversation_id')
 
 
-def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: bool = False) -> list[T]:
+def visible_records(uid: str, rows: list[T], *, client, budget=None) -> list[T]:
     """Keep unlinked rows. Suppress only records with a known removed source."""
-    sources = _summary_sources if summaries else memory_conversation_ids
-    refs = [{cid for cid in sources(row) if isinstance(cid, str) and cid} for row in rows]
+    refs = [{cid for cid in memory_conversation_ids(row) if isinstance(cid, str) and cid} for row in rows]
     ids = set().union(*refs)
     if not ids:
         return rows
@@ -204,9 +208,14 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
         seen |= ids
         merged_into = set()
         refs = [conversations.document(key) for key in ids]
-        rows = client.get_all(
-            refs, field_paths=['deleted', 'sync_merged_into'], timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY
+        rows = list(
+            client.get_all(
+                refs, field_paths=['deleted', 'sync_merged_into'], timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY
+            )
         )
+        if {doc.id for doc in rows} != ids:
+            # An answer that leaves one out does not say that it is there.
+            raise ConversationMarkersUnavailable('Conversation visibility unavailable')
         for doc in rows:
             row = (doc.to_dict() if doc.exists else None) or {}
             if row.get('sync_merged_into'):
@@ -220,8 +229,11 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
 
 def shared_summary_source_gone(uid: str, row: dict, *, client) -> bool:
     """A recap mixes every source in its text, so one that is gone closes the public link."""
-    named = {key for key in _summary_sources(row) if isinstance(key, str) and names_a_document(key)}
-    return _source_removed(uid, named, set(), client=client)
+    named = {key for key in summary_sources(row) if isinstance(key, str) and names_a_document(key)}
+    try:
+        return _source_removed(uid, named, set(), client=client)
+    except (GoogleAPICallError, RetryError) as exc:
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 
 
 def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False, budget=None) -> set[str]:

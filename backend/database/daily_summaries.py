@@ -38,7 +38,8 @@ from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_stream_iter
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
-from database.conversation_sources import shared_summary_source_gone, visible_records
+from database.conversation_sources import shared_summary_source_gone
+from database.recap_sources import one_page, visible_summaries
 from database.live_account_writes import set_for_account
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined, utc_datetime
 import logging
@@ -167,13 +168,14 @@ def get_daily_summary(
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
             if public:
                 return None if shared_summary_source_gone(uid, raw, client=db) else cast(Dict[str, Any], raw)
-            if for_delete or visible_records(uid, [raw], client=db, summaries=True):
+            if for_delete:
                 return cast(Dict[str, Any], raw)
+            return next(iter(visible_summaries(uid, [raw], client=db)), None)
     return None
 
 
 def get_daily_summary_by_date(
-    uid: str, date: str, *, read_budget: Optional[ListReadBudget] = None
+    uid: str, date: str, *, read_budget: Optional[ListReadBudget] = None, or_part: bool = False, page: Any = None
 ) -> Optional[Dict[str, Any]]:
     """
     Get a daily summary by date (YYYY-MM-DD format).
@@ -182,19 +184,21 @@ def get_daily_summary_by_date(
         uid: User ID
         date: Date string in YYYY-MM-DD format
         read_budget: Shared allowance for the date query and source verification.
+        or_part: To show it: if the day has no finished whole recap, one without its deleted parts.
+            A caller that would send it, or skip writing the day, leaves this out
+        page: From ``one_page`` when a caller reads several days
 
     Returns:
         Summary data dict or None if not found
     """
     user_ref = db.collection('users').document(uid)
-    query = user_ref.collection(DAILY_SUMMARIES_COLLECTION).where(filter=FieldFilter('date', '==', date)).limit(5)
-
-    for doc in budgeted_stream_iter(query, read_budget):
-        raw: object = doc.to_dict()
-        if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
-            if visible_records(uid, [raw], client=db, summaries=True, budget=read_budget):
-                return cast(Dict[str, Any], raw)
-    return None
+    query = user_ref.collection(DAILY_SUMMARIES_COLLECTION).where(filter=FieldFilter('date', '==', date)).limit(25)
+    stored = [doc.to_dict() for doc in budgeted_stream_iter(query, read_budget)]
+    rows = [row for row in stored if isinstance(row, dict) and not _is_hidden_daily_summary(row)]
+    shown = visible_summaries(uid, rows, client=db, budget=read_budget, page=page)
+    whole = [row for row in shown if any(row is raw for raw in rows)]
+    parts = [row for row in shown if not any(row is raw for raw in rows)]
+    return next(iter((parts if or_part else []) + whole), None)
 
 
 def get_daily_summaries(
@@ -239,15 +243,19 @@ def get_daily_summaries(
     stream = budgeted_stream_iter(query, read_budget)
     skipped = 0
     pending: List[Dict[str, Any]] = []
+    page = one_page()
 
     def append_visible() -> None:
         nonlocal skipped
-        for item in visible_records(uid, pending, client=db, budget=read_budget, summaries=True):
+        for item in visible_summaries(uid, pending, client=db, budget=read_budget, page=page):
             if skipped < offset:
                 skipped += 1
-            else:
+            elif len(summaries) < limit:
                 summaries.append(item)
         pending.clear()
+
+    def page_read() -> bool:
+        return len(pending) >= min(25, offset - skipped + limit - len(summaries))
 
     try:
         for doc in stream:
@@ -259,11 +267,12 @@ def get_daily_summaries(
                 continue
             if record_filter is not None and not record_filter(row):
                 continue
-            pending.append(row)
-            if len(pending) >= min(25, offset - skipped + limit - len(summaries)):
+            # A whole recap replaces an incomplete one of its day, so a page never cuts a day in two.
+            if pending and page_read() and row.get('date') != pending[-1].get('date'):
                 append_visible()
                 if len(summaries) >= limit:
                     break
+            pending.append(row)
         if pending:
             append_visible()
     finally:
@@ -278,7 +287,7 @@ def get_daily_summaries(
 def without_deleted_days(uid: str, summaries: List[Dict[str, Any]], *, client: Any = None) -> List[Dict[str, Any]]:
     """Leave out recaps that don't list their conversations when one of that day was deleted later.
 
-    A recap with ``conversation_refs`` is checked against its own list by ``visible_records``.
+    A recap with ``conversation_refs`` is checked against its own list by ``visible_summaries``.
     An older one names only some of its conversations or none, so the day decides.
     A failed read raises: the caller must not use the recaps unchecked.
     """
@@ -323,6 +332,13 @@ def _may_have_covered(summary: Mapping[str, Any], record: Mapping[str, Any]) -> 
     # Recaps before June 23 2026 chose their conversations by ``created_at``.
     first, end = day - timedelta(hours=14), day + timedelta(hours=36)
     return any(time and first <= time < end for time in (started, utc_datetime(record.get('created_at'))))
+
+
+def visibility_of_a_new_text(uid: str, stored: Mapping[str, Any]) -> Any:
+    """Sharing survives a new text, but a link that a gone source closed stays closed until a new tap on Share."""
+    if stored['visibility'] == 'shared' and not get_daily_summary(uid, stored['id'], public=True):
+        return 'private'
+    return stored['visibility']
 
 
 def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]) -> None:

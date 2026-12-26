@@ -1,0 +1,245 @@
+"""A synthetic account with a daily recap, in every state a source conversation of it can be in."""
+
+import os
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import firestore
+
+from database import _client
+from routers import developer, users
+from utils.mcp_server.handlers import other as mcp
+from utils.retrieval.tools import daily_recap_tools
+
+DAY = '2026-12-20'
+# What a recap says about the conversation that is still there, and about the one that is gone.
+KEPT, GONE = 'Synthetic kept', 'Synthetic gone'
+MERGED_BY_HAND = {'external_data': {'merge_metadata': {'source_conversation_ids': ['source']}}}
+
+
+MERGED_EARLIER = {
+    'external_data': {'merge_metadata': {'source_conversation_ids': ['hop'], 'earlier_source_ids': ['source']}}
+}
+
+
+def merge_job(**changes):
+    """The job of a merge by hand. Jobs of all accounts are in one collection."""
+    job = {
+        'uid': 'synthetic-owner',
+        'kind': 'conversation_merge',
+        'phase': 'source_cleanup',
+        'status': 'completed',
+        'conversation_ids': ['source', 'another'],
+        'merge_target_id': 'other',
+        **changes,
+    }
+    return {'/conversation_finalization_jobs/merge': job}
+
+
+def merged_times(hops):
+    """The source was merged this many times, one after another. The last conversation is there."""
+    names = ['source', *(f'hop-{n}' for n in range(1, hops)), 'last']
+    pairs = zip(names, names[1:])
+    merged = {f'conversations/{name}': {'deleted': True, 'sync_merged_into': into} for name, into in pairs}
+    return {**merged, 'conversations/last': {}}
+
+
+DELETED = {
+    'marker': {'conversations/source': {}, 'deleted_conversations/source': {}},
+    'merged into a deleted one': {
+        'conversations/source': {'deleted': True, 'sync_merged_into': 'other'},
+        'conversations/other': {},
+        'deleted_conversations/other': {},
+    },
+    'merged by hand into a deleted one': {'conversations/other': MERGED_BY_HAND, 'deleted_conversations/other': {}},
+    'merged by hand twice into a deleted one': {
+        'conversations/other': MERGED_EARLIER,
+        'deleted_conversations/other': {},
+    },
+    'merged by hand into a deleted one that is removed': {
+        'deleted_conversations/other': {'merged_source_ids': ['source']}
+    },
+    'merged by hand into a deleted one that only the job names': {**merge_job(), 'deleted_conversations/other': {}},
+    'merged by hand, its clean-up gave up, then deleted': {
+        **merge_job(status='dead_letter'),
+        'deleted_conversations/other': {},
+    },
+    'merged by the server into a deleted one': {
+        'deleted_conversations/source': {'sync_merged_into': 'other'},
+        'deleted_conversations/other': {},
+    },
+    'merged by the server into a missing one': {'deleted_conversations/source': {'sync_merged_into': 'other'}},
+    'merged by the server in a circle': {
+        'deleted_conversations/source': {'sync_merged_into': 'other'},
+        'deleted_conversations/other': {'sync_merged_into': 'source'},
+    },
+    'deleted after a merge into a hidden one': {
+        'deleted_conversations/source': {'sync_merged_into': 'other'},
+        'conversations/other': {'deleted': True},
+    },
+}
+MISSING = {
+    'record missing': {},
+    'record hidden': {'conversations/source': {'deleted': True}},
+    'merged into a missing one': {'conversations/source': {'deleted': True, 'sync_merged_into': 'other'}},
+    'merged in a circle': {
+        'conversations/source': {'deleted': True, 'sync_merged_into': 'other'},
+        'conversations/other': {'deleted': True, 'sync_merged_into': 'source'},
+    },
+    'merged into itself': {'conversations/source': {'deleted': True, 'sync_merged_into': 'source'}},
+    'merged too many times to follow': merged_times(17),
+    'merged into nothing that can be read': {'conversations/source': {'deleted': True, 'sync_merged_into': 'a/b'}},
+    'merged by hand and undone': {**merge_job(phase='rolled_back'), 'deleted_conversations/other': {}},
+    'merged by hand, not finished': {
+        **merge_job(phase='survivor_commit', status='leased'),
+        'deleted_conversations/other': {},
+    },
+    'merged by hand in another account': {**merge_job(uid='someone-else'), 'deleted_conversations/other': {}},
+    'another job names it': {**merge_job(kind='finalize'), 'deleted_conversations/other': {}},
+    # From before a second merge kept the list of the first: nothing leads to the words any more.
+    'merged by hand twice, long ago': {
+        'conversations/other': {'external_data': {'merge_metadata': {'source_conversation_ids': ['hop']}}}
+    },
+    'only in another account': {'!conversations/source': {}},
+}
+THERE = {
+    'merged as often as a merge is followed': merged_times(16),
+    'stored': {'conversations/source': {}},
+    'merged': {'conversations/source': {'deleted': True, 'sync_merged_into': 'other'}, 'conversations/other': {}},
+    'merged by hand': {'conversations/other': MERGED_BY_HAND},
+    'merged by hand twice': {'conversations/other': MERGED_EARLIER},
+    'merged by hand, only the job names it': {**merge_job(), 'conversations/other': {}},
+    'merged by the server': {
+        'deleted_conversations/source': {'sync_merged_into': 'other'},
+        'conversations/other': {},
+    },
+    'merged in every way, one after another': {
+        'conversations/hop-1': {'deleted': True, 'sync_merged_into': 'hop-2', **MERGED_BY_HAND},
+        'deleted_conversations/hop-2': {'sync_merged_into': 'other'},
+        'conversations/other': {},
+    },
+}
+STATES = {**DELETED, **MISSING, **THERE}
+# In these states a recap is shown without the parts of the source.
+HIDDEN = DELETED
+
+
+def entries(text, *sources):
+    """One entry per list of a recap, all from these conversations."""
+    one = {'conversation_id': sources[0]}
+    return {
+        'highlights': [{'topic': text, 'summary': text, 'conversation_ids': list(sources)}],
+        'action_items': [{'description': text, 'source_conversation_id': sources[0]}],
+        'unresolved_questions': [{'question': text, **one}],
+        'decisions_made': [{'decision': text, **one}],
+        'knowledge_nuggets': [{'insight': text, **one}],
+        'locations': [{'latitude': 0.0, 'longitude': 0.0, 'address': text, **one}],
+        'conversation_refs': [{'id': sources[0], 'title': text, 'duration_seconds': 600}],
+    }
+
+
+LIVE, OTHER = entries(KEPT, 'live'), entries(GONE, 'source', 'live')
+MIXED = {
+    **{field: LIVE[field] + OTHER[field] for field in LIVE},
+    'headline': GONE,
+    'overview': GONE,
+    'day_emoji': '🎯',
+    'memories_learned': [{'memory_id': 'memory', 'content': GONE}],
+    'stats': {'total_conversations': 2, 'memories_created': 1, 'action_items_count': 2, 'watching_minutes': 7},
+    'a_field_added_later': GONE,
+}
+
+
+class Account:
+    def __init__(self, client, uid):
+        self.client, self.uid = client, uid
+        self.user = client.collection('users').document(uid)
+
+    def put(self, rows):
+        for path, row in rows.items():
+            if path[0] == '/':
+                self.client.document(path[1:]).set(row)
+                continue
+            owner = self.client.collection('users').document('someone-else') if path[0] == '!' else self.user
+            collection, key = path.lstrip('!').split('/')
+            owner.collection(collection).document(key).set({'id': key, **row})
+
+    def recap(self, key='recap', date=DAY, **fields):
+        row = {
+            'id': key,
+            'date': date,
+            'visibility': 'shared',
+            'created_at': f'{date}T20:00:00+00:00',
+            **(fields or MIXED),
+        }
+        self.user.collection('daily_summaries').document(key).set(row)
+        return row
+
+
+def _wait_for_a_slow_emulator(client):
+    """The 2 s read limits are for production. On a busy test machine they would answer for the code."""
+    api = client._firestore_api
+    for name in ('run_query', 'batch_get_documents'):
+        read = getattr(api, name)
+        setattr(api, name, lambda *args, _read=read, **kwargs: _read(*args, **{**kwargs, 'timeout': 30}))
+
+
+@pytest.fixture
+def account(monkeypatch):
+    if not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith(('127.0.0.1:', 'localhost:')):
+        pytest.skip('loopback emulator required; no cloud fallback')
+    client = firestore.Client(project=f'demo-recap-{uuid4().hex[:8]}', credentials=AnonymousCredentials())
+    _wait_for_a_slow_emulator(client)
+    monkeypatch.setattr(_client, '_firestore_client', client)
+    monkeypatch.setattr(_client, '_data_plane_firestore_client', client)
+    owner = Account(client, 'synthetic-owner')
+    owner.user.set({'time_zone': 'UTC'})
+    owner.put({'conversations/live': {}})
+    monkeypatch.setattr(users, 'get_daily_summary_uid', lambda _key: owner.uid)
+    monkeypatch.setattr(users, 'store_daily_summary_to_uid', MagicMock())
+    monkeypatch.setattr(users, 'remove_daily_summary_to_uid', MagicMock())
+    monkeypatch.setattr(users, 'enforce_chat_quota', MagicMock())
+    monkeypatch.setattr(developer.polling_cache, 'negative_key', lambda *a: None)
+    monkeypatch.setattr(developer, '_audit_developer_read', MagicMock())
+    monkeypatch.setattr(developer, 'redact_developer_summaries', lambda rows, *a: rows)
+    monkeypatch.setattr(mcp, '_mcp_can_read_memories', lambda _auth: False)
+    return owner
+
+
+@pytest.fixture
+def http(account):
+    app = FastAPI()
+    app.include_router(users.router)
+    app.include_router(developer.router)
+    key = SimpleNamespace(uid=account.uid, scopes=[], app_id=None, key_id=None)
+    app.dependency_overrides[users.auth.get_current_user_uid] = lambda: account.uid
+    app.dependency_overrides[developer.get_auth_with_conversations_read] = lambda: key
+    app.dependency_overrides[developer.get_auth_with_conversation_detail_read] = lambda: key
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def chat(account):
+    return daily_recap_tools.get_daily_recaps_tool.func(
+        start_date=DAY, end_date=DAY, config={'configurable': {'user_id': account.uid}}
+    )
+
+
+def reads(account, http):
+    """What each path that shows the owner a recap answers."""
+    get = lambda path: http.get(path).text
+    return {
+        'list': get('/v1/users/daily-summaries'),
+        'detail': get('/v1/users/daily-summaries/recap'),
+        'search': get('/v1/users/daily-summaries/search?query=synthetic'),
+        'create': http.post('/v1/users/daily-summaries', json={'date': DAY}).text,
+        'developer list': get('/v1/dev/user/daily-summaries'),
+        'developer detail': get('/v1/dev/user/daily-summaries/recap'),
+        'mcp by day': str(mcp.get_daily_summaries(account.uid, {'start_date': DAY, 'end_date': DAY})),
+        'mcp page': str(mcp.get_daily_summaries(account.uid, {})),
+        'chat': chat(account),
+    }

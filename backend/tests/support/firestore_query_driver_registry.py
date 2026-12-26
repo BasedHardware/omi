@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from tests.support.firestore_query_drivers import (
+    CLIENT,
     FROZEN_LATER,
     FROZEN_NOW,
     FROZEN_TODAY,
@@ -193,6 +194,13 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.recap_sources.gone_conversations': 'fc86646118fc2bad0f7fbb0a540eded20184003abf2c16f255fb45f3c4d589ba',
+    'database.recap_sources.visible_summaries': 'fe5515b621d2c24da1cfeba6c31b3f3dd010127761d6260d149ef0c1661742f4',
+    'database.recap_sources.usable_memories': '1bcd7727063082e0c6945dfb544933fbe9ec4baedc0002dd8dcc8c133004c757',
+    'database.recap_sources.refuse_deleted': '4942b6bcc9c77f45400fb65d4984d488bc2a7bc80ce9290c775ea6acceb276aa',
+    'database.recap_sources._follow_merges': '006bd33a65a820b1fa85555f55b79394ca8d8125d54ac2c070d8c41995793f36',
+    'database.recap_sources._merged_away': '64579b96e259c314379079b1666f57939b9212be8ce9eee86dc342ae37efcbba',
+    'database.recap_sources.summary_is_whole': '9e87dcd28874975b524e5850698757fed150f85d7232f2edb48a7b3a80e37755',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'd1d14405daa7062aac632a2369ff147c9c6928e75e5f752524044a226eea15a9',
@@ -1807,6 +1815,43 @@ _add(
     )
 )
 _add(
+    DriverEntry(
+        'database.recap_sources.check_sources',
+        base={'uid': UID, 'ids': {f'conv-{i}' for i in range(31)}, 'client': CLIENT},
+        neutrals={
+            'budget': (None, 'timeout and accounting only'),
+            'page': (None, 'remembers a failed read; no query effect'),
+        },
+        # An account without a deletion marker reads nothing more.
+        patchers=(lambda client: unittest.mock.patch('database.recap_sources.has_markers', return_value=True),),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.recap_sources._listed_by',
+        covered_by=('database.recap_sources.check_sources',),
+        reason='looks up merges by hand of sources that are not stored, at most 30 per query',
+    )
+)
+for _key, _reason in {
+    'gone_conversations': 'only filters the answer of the source check',
+    'visible_summaries': 'its only query is that of check_sources',
+    'usable_memories': 'its only query is that of check_sources',
+    'summary_is_whole': 'its only query is that of check_sources',
+    'refuse_deleted': 'its only query is that of check_sources',
+    '_follow_merges': 'reads documents by id; its queries are those of _listed_by',
+    '_merged_away': 'its queries are those of _listed_by',
+}.items():
+    _add(
+        CoveredByEntry(
+            f'database.recap_sources.{_key}',
+            covered_by=('database.recap_sources.check_sources',),
+            reason=_reason,
+            expect_observed=False,
+            body_digest=BODY_DIGEST[f'database.recap_sources.{_key}'],
+        )
+    )
+_add(
     CoveredByEntry(
         'database.conversations._collect_visible_conversation_page',
         covered_by=(
@@ -2244,7 +2289,11 @@ _add(
     DriverEntry(
         'database.daily_summaries.get_daily_summary_by_date',
         base={'uid': UID, 'date': '2026-01-01'},
-        neutrals={'read_budget': _BUDGET},
+        neutrals={
+            'read_budget': _BUDGET,
+            'or_part': (bool, 'chooses among the rows after the read; no server filter/order or index effect'),
+            'page': (None, 'remembers a failed source check; no server filter/order or index effect'),
+        },
     )
 )
 _add(

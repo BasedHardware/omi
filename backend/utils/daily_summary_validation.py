@@ -7,6 +7,7 @@ from typing import Any
 from pydantic_core import PydanticSerializationError
 
 import database.daily_summaries as summaries_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.read_boundary import MalformedDocError, parse_payload_strict
 from models.daily_summary import DailySummaryResponse
 from utils.observability.fallback import record_fallback
@@ -103,10 +104,10 @@ def read_daily_summary_page(
             record_filter=readable,
             read_budget=budget,
         )
-    except ListReadBudgetExhausted:
+    except (ListReadBudgetExhausted, ConversationMarkersUnavailable):
         budget.observe('unavailable')
         # A partial page would make released clients stop loading, hiding valid older recaps.
-        raise DailySummaryUnavailable('Daily recap read budget exhausted') from None
+        raise DailySummaryUnavailable('Daily recap data is temporarily unavailable') from None
     budget.observe('complete')
     valid = validate_daily_summaries(rows, uid=uid, operation='list')
     if invalid:

@@ -222,6 +222,16 @@ def memories_learned_for_summary(
         page.extend(rows)
         if len(rows) < scan_limit:
             break
+    wanted = frozenset(cid for cid in conversation_ids if cid)
+    try:
+        from database.recap_sources import usable_memories  # local: imports Firestore
+
+        page = usable_memories(
+            uid, [m for m in page if _from_day(m, conversation_ids=wanted, start=window_start, end=window_end)]
+        )
+    except Exception as error:  # noqa: BLE001 - a fact whose sources are unknown is not shown
+        _report_read_failure(error)
+        return []
     return select_memories_learned(
         page,
         conversation_ids=conversation_ids,
