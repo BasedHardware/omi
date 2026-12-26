@@ -498,6 +498,12 @@ class PureStreamingSttSocket implements IPureSocket {
 
   WebSocketChannel? _channel;
 
+  // A close is reported once per connection; an older channel's late onDone must not
+  // close the connection that replaced it.
+  int _connection = 0;
+  bool _closeReported = false;
+  bool _closingByClient = false;
+
   final StreamingSttConfig config;
 
   PureSocketStatus _status = PureSocketStatus.notConnected;
@@ -528,6 +534,9 @@ class PureStreamingSttSocket implements IPureSocket {
 
     CustomSttLogService.instance.info(config.serviceId, 'Connecting...');
     _status = PureSocketStatus.connecting;
+    final connection = ++_connection;
+    _closeReported = false;
+    _closingByClient = false;
 
     try {
       _channel = _channelFactory(config.url, config.headers);
@@ -538,10 +547,15 @@ class PureStreamingSttSocket implements IPureSocket {
       DebugLogManager.logEvent('streaming_stt_connected', {'service_id': config.serviceId, 'url': config.url});
       onConnected();
 
-      _channel!.stream.listen(
+      final channel = _channel!;
+      channel.stream.listen(
         _handleMessage,
-        onError: (err, trace) => onError(err, trace),
-        onDone: () => onClosed(_channel?.closeCode),
+        onError: (err, trace) {
+          if (connection == _connection) onError(err, trace);
+        },
+        onDone: () {
+          if (connection == _connection) onClosed(channel.closeCode);
+        },
         cancelOnError: true,
       );
 
@@ -713,13 +727,17 @@ class PureStreamingSttSocket implements IPureSocket {
 
   @override
   Future disconnect() async {
+    final connection = _connection;
+    final channel = _channel;
     _keepAliveTimer?.cancel();
+    _closingByClient = true;
     sendCloseSignal();
 
     // Give time for final results
     await Future.delayed(const Duration(milliseconds: 500));
 
-    _channel?.sink.close();
+    channel?.sink.close();
+    if (connection != _connection) return;
     _status = PureSocketStatus.disconnected;
     CustomSttLogService.instance.info(config.serviceId, 'Disconnected');
     onClosed();
@@ -749,7 +767,13 @@ class PureStreamingSttSocket implements IPureSocket {
   void onClosed([int? closeCode]) {
     _status = PureSocketStatus.disconnected;
     _keepAliveTimer?.cancel();
-    CustomSttLogService.instance.warning(config.serviceId, 'Closed with code: $closeCode');
+    if (_closeReported) return;
+    _closeReported = true;
+    if (_closingByClient) {
+      CustomSttLogService.instance.info(config.serviceId, 'Closed by client (code: $closeCode)');
+    } else {
+      CustomSttLogService.instance.warning(config.serviceId, 'Closed with code: $closeCode');
+    }
     DebugLogManager.logEvent('streaming_stt_closed', {'service_id': config.serviceId, 'close_code': closeCode ?? -1});
     _listener?.onClosed(closeCode);
   }
