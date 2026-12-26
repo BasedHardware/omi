@@ -637,4 +637,29 @@ void main() {
       expect(connection.lastChargingStatus, isNull);
     });
   });
+
+  test('a failed features read is asked again, and a reconnect asks anew', () async {
+    final transport = _InfoTransport(features: OmiFeatures.captureMute | OmiFeatures.ledDimming);
+    final connection = _connection(transport);
+    transport.featureReadFailures = 100;
+    transport._states.add(DeviceTransportState.connected);
+    await Future<void>.delayed(Duration.zero);
+    expect(await connection.getFeatures(), 0);
+    expect(await connection.getCaptureMuted(), isNull);
+
+    transport.featureReadFailures = 0;
+    expect((await connection.getFeatures()) & OmiFeatures.ledDimming, isNot(0));
+    expect(await connection.getCaptureMuted(), isTrue);
+
+    final cached = transport.featureReads;
+    await connection.getFeatures();
+    expect(transport.featureReads, cached, reason: 'a real answer is kept while connected');
+
+    transport._states.add(DeviceTransportState.disconnected);
+    transport._states.add(DeviceTransportState.connected);
+    await Future<void>.delayed(Duration.zero);
+    final beforeReread = transport.featureReads;
+    await connection.getFeatures();
+    expect(transport.featureReads, greaterThan(beforeReread));
+  });
 }

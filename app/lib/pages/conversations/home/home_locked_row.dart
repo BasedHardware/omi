@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
+import 'package:omi/pages/held_audio/processing_backlog_view.dart';
 import 'package:omi/pages/home/widgets/plan_choice_row.dart';
 import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -15,7 +16,8 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 
 /// Everything a day holds over the plan's limit, as one row: locked conversations and held audio
-/// together. A build that sells no plan says the recordings are kept.
+/// together. A build that sells no plan says the recordings are kept. A reader who already pays confirms
+/// processing here, as in Activity, or reads that the month's limit is used up.
 class HomeLockedRowView extends StatefulWidget {
   const HomeLockedRowView({super.key, required this.row});
 
@@ -45,9 +47,14 @@ class _HomeLockedRowViewState extends State<HomeLockedRowView> {
     if (_opening) return;
     _opening = true;
     try {
+      final usage = context.read<UsageProvider?>();
+      if (ProcessingBacklogChoiceCard.hasContent(usage) || paidLimitUsed(usage?.subscription)) {
+        await confirmProcessingBacklog(context);
+        return;
+      }
       // The adjacent plan choice still offers phone transcription. Keep card recovery
       // for a declined first charge instead of starting another purchase.
-      if (PlanChoice.of(context.read<UsageProvider?>())?.trialChargeDeclined == true) {
+      if (PlanChoice.of(usage)?.trialChargeDeclined == true) {
         await FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_audio');
       } else {
         await openHeldAudioPlansAsync(context);
@@ -61,15 +68,29 @@ class _HomeLockedRowViewState extends State<HomeLockedRowView> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final plans = context.select<UsageProvider?, bool>((u) => u?.showSubscriptionUI == true);
+    final (waitingChoice, limitUsed) = context.select<UsageProvider?, (bool, bool)>(
+      (u) => (ProcessingBacklogChoiceCard.hasContent(u), paidLimitUsed(u?.subscription)),
+    );
+    final paid = waitingChoice || limitUsed;
     final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.6;
     return HomeRowShell(
       key: Key('home_locked_${widget.row.day.toIso8601String()}'),
       tile: HomeRowTile(child: Icon(Icons.lock_outline_rounded, size: 20, color: OmiColors.textSecondary)),
       title: l10n.homeLockedTitle(widget.row.count),
-      subtitle: plans ? l10n.homeLockedSubtitle : l10n.homeLockedSubtitleNoPlans,
-      trailing: plans ? HomeRowAction(label: l10n.unlock, onPressed: () => unawaited(_open())) : null,
-      onTap: plans ? () => unawaited(_open()) : null,
-      actionTrailing: plans,
+      subtitle: limitUsed
+          ? l10n.processingLimitReached
+          : waitingChoice
+              ? l10n.homeLockedProcess
+              : plans
+                  ? l10n.homeLockedSubtitle
+                  : l10n.homeLockedSubtitleNoPlans,
+      trailing: paid
+          ? HomeRowShell.chevron()
+          : plans
+              ? HomeRowAction(label: l10n.unlock, onPressed: () => unawaited(_open()))
+              : null,
+      onTap: paid || plans ? () => unawaited(_open()) : null,
+      actionTrailing: plans && !paid,
       // Next to Unlock at medium scales keep two lines; at AX5 HomeRowShell stacks Unlock cleanly below.
       titleMaxLines: largeText ? null : 2,
       subtitleMaxLines: largeText ? null : 2,

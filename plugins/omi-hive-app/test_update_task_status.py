@@ -274,6 +274,23 @@ class TestHiveUpdateTaskStatus(unittest.TestCase):
         self.assertNotIn("connection reset", res.error)
 
 
+class SpokenStatusTests(unittest.TestCase):
+    def test_a_task_that_is_not_done_is_never_completed(self):
+        expected = {
+            "completed": ("done", "Complete", "finished", "completed"),
+            "todo": ("incomplete", "not done", "not completed", "undone", "isn't finished", "unfinished", "not started"),
+            "in progress": ("in progress",),
+        }
+        for status, spoken_words in expected.items():
+            for spoken in spoken_words:
+                with self.subTest(spoken=spoken), patch.object(main, "is_connected", return_value=True), patch.object(
+                    main, "hive_rest_request", return_value={"_id": "act_1"}
+                ) as mock_rest:
+                    req = FakeRequest({"uid": "u1", "task_id": "act_1", "status": spoken})
+                    asyncio.run(main.tool_hive_update_task_status(req))
+                    mock_rest.assert_called_once_with("u1", "PUT", "actions/act_1", data={"status": status})
+
+
 class ErrorPayloadShapeTests(unittest.TestCase):
     """A 2xx body can carry any shape under "errors"; only a real error may fail the call."""
 

@@ -54,6 +54,9 @@ const (
 // convwire.Encode. A card with a part cut out goes to the wire as cut.
 func (s *Store) DetailBody(ctx context.Context, call apix.Call, q conversations.DetailRead) (json.RawMessage, error) {
 	body, err := s.detailBody(ctx, call, q)
+	if errors.Is(err, apix.ErrForwardDetail) {
+		return nil, err
+	}
 	err = classify(err)
 	if r, ok := errors.AsType[refusal](err); ok {
 		// The snapshot has closed. Only Python can reacquire the enrichment lease or ask
@@ -92,7 +95,42 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 	if err != nil {
 		return nil, detailAnswer(err)
 	}
+	if q.CanForwardDetail && mayRepeatSync(row) {
+		return nil, apix.ErrForwardDetail
+	}
 	return convwire.Encode(readmodel.Served(row))
+}
+
+// mayRepeatSync reports a stored row whose device-sync lines sit beside live lines. Python hides what the copy
+// repeats (utils/conversations/v3/sync_repeats.py as_served), so it answers where the handoff is on; without the
+// handoff Go serves the row as stored. Scopes are as_served's own test for a row it may change.
+func mayRepeatSync(row readmodel.Row) bool {
+	if derived, ok := row["v3_derived"].(bool); ok && derived {
+		return false
+	}
+	segments, ok := row["transcript_segments"].([]any)
+	if !ok {
+		return false
+	}
+	synced, live := false, false
+	for _, item := range segments {
+		segment, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		scope, ok := segment["speaker_id_scope"].(string)
+		if !ok {
+			scope = "" // a line without a scope is a live line
+		}
+		switch {
+		case strings.HasPrefix(scope, "sync:"),
+			strings.HasPrefix(scope, "final:batch:") && !strings.HasPrefix(scope, "final:batch:conversation:"):
+			synced = true
+		case !strings.HasPrefix(scope, "legacy-conversation:"):
+			live = true
+		}
+	}
+	return synced && live
 }
 
 // historyRule is the free-history rule for one request.

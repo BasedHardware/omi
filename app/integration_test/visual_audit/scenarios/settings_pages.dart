@@ -167,7 +167,7 @@ final settingsPagesScenarios = <AuditScenario>[
     page: 'lib/pages/settings/integration_settings_page.dart (IntegrationSettingsPage)',
     state: 'A connected Asana integration with no extra settings',
     run: (a) async {
-      await a.pump(IntegrationSettingsPage(appName: 'Asana', appKey: 'asana', disconnectService: () async {}));
+      await a.pump(IntegrationSettingsPage(appName: 'Asana', appKey: 'asana', disconnectService: () async => true));
       await a.shot('Open the Asana integration settings page');
     },
   ),
