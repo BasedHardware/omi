@@ -19,6 +19,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences_quarantine.dart';
+import 'package:omi/backend/recording_choices.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -35,6 +36,7 @@ import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart' show deletedAccountUidsKey;
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart' show WalCoverageFileStore;
+import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
@@ -154,6 +156,7 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
     await OwnProviderPeriods._load(_instance);
+    await AnalyticsChoice.load(_preferences!);
     await _migrateAppearanceDefault();
     await _migratePendantReconnectNudgeCap(_preferences!);
     _mirrorNativeAuthToken = mirrorNativeAuthToken ?? Platform.isAndroid;
@@ -1197,10 +1200,6 @@ class SharedPreferencesUtil {
 
   setGptCompletionCache(String key, String value) => saveString('gptCompletionCache:$key', value);
 
-  bool get optInAnalytics => getBool('optInAnalytics');
-
-  set optInAnalytics(bool value) => saveBool('optInAnalytics', value);
-
   bool get optInEmotionalFeedback => getBool('optInEmotionalFeedback');
 
   set optInEmotionalFeedback(bool value) => saveBool('optInEmotionalFeedback', value);
@@ -2134,7 +2133,8 @@ class SharedPreferencesUtil {
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
     // The reconnect display cap also belongs to this installation across accounts, and so do the
-    // periods whose recordings must not upload by themselves.
+    // periods whose recordings must not upload by themselves and the analytics choice: "off" stays
+    // off, also for the next account, until someone turns it on.
     final kept = {
       ...keep,
       ownerStampPendingKey,
@@ -2143,9 +2143,10 @@ class SharedPreferencesUtil {
       OwnProviderPeriods.key,
       OwnProviderPeriods.phoneKey,
       RawAudioChoice.offUidsKey,
-      _pendantReconnectNudgeLastShownKey
+      _pendantReconnectNudgeLastShownKey,
+      AnalyticsChoice.key,
     };
-    for (final key in prefs.getKeys().difference(kept)) {
+    for (final key in prefs.getKeys().difference(kept).difference(await recordingChoicesToKeep())) {
       if (isRecordingWaitsKey(key)) continue;
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);

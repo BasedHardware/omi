@@ -2,10 +2,12 @@
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import logging
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
-from google.api_core.exceptions import AlreadyExists, FailedPrecondition
+from google.api_core.exceptions import AlreadyExists, DeadlineExceeded, FailedPrecondition, ServiceUnavailable
 
 from google.cloud import firestore  # noqa: F401  # warm the CAS path's lazy import outside the call budget
 
@@ -169,9 +171,47 @@ def test_not_due_and_defer_mint_new_wakes(box):
     assert fresh != token and box.woken[-1] == fresh
     assert box.outbox.claim_key(ROW, token, 1800, now=600.0) is Outcome.STALE
     claim = box.outbox.claim_key(ROW, fresh, 1800, now=600.0)
-    new = box.outbox.defer(claim, 700.0, 'not_due', now=600.0)
+    with (
+        patch.object(box.outbox, '_wake', wraps=box.outbox._wake) as wake,
+        patch('database.outbox_provider_stt.record_fallback') as fallback,
+    ):
+        new = box.outbox.defer(claim, 700.0, 'not_due', now=600.0)
+        wake.assert_called_once_with(row(box))
+        fallback.assert_not_called()
     assert new and new != fresh and box.woken[-1] == new and row(box)['lease_token'] is None
     assert box.outbox.defer(claim, 800.0, 'not_due', now=600.0) is None  # stale lease
+
+
+@pytest.mark.parametrize('error', [DeadlineExceeded, ServiceUnavailable])
+def test_defer_returns_committed_token_and_sweep_recovers_failed_wake(box, caplog, error):
+    token = enqueue(box).wake_token
+    claim = box.outbox.claim_key(ROW, token, 1800, now=100.0)
+    with (
+        patch.object(box.outbox, '_wake', side_effect=error('sensitive details')),
+        patch('utils.observability.fallback.OMI_FALLBACK_TOTAL') as counter,
+    ):
+        new = box.outbox.defer(claim, 200.0, 'not_due', now=101.0)
+
+    counter.labels.assert_called_once_with(
+        component='stt_prerecorded',
+        from_mode='dispatch',
+        to_mode='sweeper',
+        reason='enqueue_failed',
+        outcome='degraded',
+    )
+    counter.labels.return_value.inc.assert_called_once_with()
+    assert new and new != token and new == row(box)['task_token']
+    assert row(box)['due_at'] == 200.0
+    assert row(box)['lease_token'] is None
+    assert (
+        'database.outbox_provider_stt',
+        logging.WARNING,
+        f'event=provider_stt_outbox action=wake outcome=error exception_type={error.__name__}',
+    ) in caplog.record_tuples
+    assert 'sensitive details' not in caplog.text
+
+    assert box.outbox.sweep(now=101.0 + REWAKE_AFTER_SECONDS).rewoken == 1
+    assert box.woken == [token, row(box)['task_token']]
 
 
 def test_release_keeps_the_wake_for_the_queue_retry(box):

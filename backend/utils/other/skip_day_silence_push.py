@@ -91,7 +91,7 @@ from config.plan_catalog import PAID_PLAN_IDS
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import utils.other.retention_push_config as push_config
 import utils.other.retention_push_rule as push_rule
-from utils import omi_flags
+from utils import mass_sends, omi_flags
 from utils.executors import db_executor, run_blocking
 from utils.notification_dispatch import NotificationIntent, NotificationKind, dispatch_notification
 from utils.product_telemetry import emit_product_event, get_server_posthog_client
@@ -817,6 +817,12 @@ async def run_skip_day_silence_push(now: Optional[datetime] = None) -> Optional[
                 in_hour.append(uid)
             else:
                 outcomes[refusal] += 1
+        if in_hour:
+            skip = await run_blocking(db_executor, mass_sends.skips)
+            complete = complete and skip is not mass_sends.everyone
+            if left_out := sum(map(skip, in_hour)):
+                outcomes['mass_send_skipped'] = left_out
+            in_hour = [uid for uid in in_hour if not skip(uid)]
         in_hour.sort(key=lambda uid: _tick_order(uid, now))
     start = 0
     while start < len(in_hour):

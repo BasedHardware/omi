@@ -985,6 +985,7 @@ def test_projection_sync_converges_keyword_graph_and_review_side_effects():
         ["mem-1"],
         reason="memory_outbox_projection_deleted",
         db_client=db,
+        keep_live=True,
     )
 
 

@@ -12,7 +12,7 @@ from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from config.conversations_v3 import multipart_backfill_bound, multipart_transcript_write_enabled
+from config.conversations_v3 import multipart_backfill_bound
 from database import transcript_multipart
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
@@ -34,6 +34,10 @@ MAX_MARKERS_PER_SWEEP = 8
 MAX_PARTS_PER_MARKER = 32
 GRACE = timedelta(minutes=2)
 _PART_ID = re.compile(r'[0-9a-f]{64}')
+
+
+class TranscriptRetirementQueueFull(transcript_multipart.InvalidMultipartTranscript):
+    """One more edit would queue more than MAX_QUEUED_PARTS superseded parts."""
 
 
 def live_ids(value: Any, *, cid: str | None = None) -> frozenset[str]:
@@ -97,7 +101,7 @@ def plan_marker(transaction, card, retiring: frozenset[str]):
     snapshot = marker.get(transaction=transaction, retry=None)
     prior = _queued(snapshot.to_dict() or {}) if snapshot.exists else {}
     if len(prior.keys() | retiring) > MAX_QUEUED_PARTS:
-        raise transcript_multipart.InvalidMultipartTranscript('transcript retirement queue is full')
+        raise TranscriptRetirementQueueFull('transcript retirement queue is full')
     retained = {key: stamp for key, stamp in prior.items() if key not in retiring}
     oldest = min(retained.values()) if retained else firestore.SERVER_TIMESTAMP
     # Every re-retirement gets a new server commit timestamp even if the ID is in the marker.
@@ -136,12 +140,15 @@ def plan_replacement(
     deletion=None,
     preserve_unchanged=False,
 ) -> Replacement | None:
-    """Plan a direct edit with the same manifest and retirement fence as v3 publication."""
+    """Plan a direct edit with the same manifest and retirement fence as v3 publication.
+
+    CONVERSATIONS_V3_MULTIPART_WRITES is not asked: it only stops new promotions. Go stores a transcript in
+    parts from its own setting, and the owner must be able to edit it, and processing to finish it, here.
+    """
     old = prior.get('transcript_segments')
     if not transcript_multipart.is_multipart(old) or 'transcript_segments' not in payload:
         return None
-    enabled = multipart_transcript_write_enabled(uid)
-    if multipart_backfill_bound(prior) or not (enabled or preserve_unchanged):
+    if multipart_backfill_bound(prior):
         raise transcript_multipart.InvalidMultipartTranscript('multipart transcript edit unavailable')
     previous = live_ids(old, cid=card.id)
     if prior.get(TRACKED_FIELD) != live_fingerprint(previous):
@@ -161,8 +168,6 @@ def plan_replacement(
         payload.pop('transcript_segments')
         payload.pop('transcript_segments_compressed', None)
         return None
-    if not enabled:
-        raise transcript_multipart.InvalidMultipartTranscript('multipart transcript edit unavailable')
     marker = account_deletion_document(uid, firestore_client=firestore_client)
     if deletion is None:
         deletion = marker.get(transaction=tx)

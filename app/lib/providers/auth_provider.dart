@@ -23,6 +23,7 @@ import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -51,7 +52,10 @@ Future<ProviderLinkResult?> completeProviderLinkAndMigrate({
 }
 
 class AuthenticationProvider extends BaseProvider {
-  FirebaseAuth get _auth => FirebaseAuth.instance;
+  FirebaseAuth get _auth => firebaseAuth;
+
+  @visibleForTesting
+  FirebaseAuth get firebaseAuth => FirebaseAuth.instance;
 
   User? _user;
   User? get user => _user;
@@ -140,22 +144,33 @@ class AuthenticationProvider extends BaseProvider {
   Future<ApiResult<AccountDeletionStatus>> _readDeletionStatusForOwner(String? uid) async {
     if (uid == null || uid.isEmpty) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     final prefs = SharedPreferencesUtil();
-    final result = await readAccountDeletionForSignIn(
-      allowCachedOfflineAccount: canUseCachedAccountOffline(
-        uid: uid,
-        startupUid: _startupUid,
-        pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(uid) ? uid : '',
-        onboardingCompleted: prefs.onboardingCompleted,
+    final auth = AuthService.instance;
+    final result = await readForSettledSession(
+      read: () => requestDeletionStatus(
+        allowCachedOfflineAccount: canUseCachedAccountOffline(
+          uid: uid,
+          startupUid: _startupUid,
+          pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(uid) ? uid : '',
+          onboardingCompleted: prefs.onboardingCompleted,
+        ),
       ),
+      session: () => auth.captureSessionSnapshot(expectedUid: uid),
+      isCurrent: auth.isSessionSnapshotCurrent,
     );
     if (_auth.currentUser?.uid != uid) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
       final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
       final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
       if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
+      await settleDeletedAccount(uid, data.standing);
     }
     return result;
   }
+
+  /// One question to the server. Tests stand in for it here.
+  @visibleForTesting
+  Future<ApiResult<AccountDeletionStatus>> requestDeletionStatus({required bool allowCachedOfflineAccount}) =>
+      readAccountDeletionForSignIn(allowCachedOfflineAccount: allowCachedOfflineAccount);
 
   /// The email and given name to cache for [uid]. Firebase often has no display name (Sign in with Apple
   /// shares it only once) or email, so a missing value keeps what the same account already saved; a

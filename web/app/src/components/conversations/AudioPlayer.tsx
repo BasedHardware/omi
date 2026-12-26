@@ -99,8 +99,9 @@ export const AudioPlayer = forwardRef<AudioPlayerRef, AudioPlayerProps>(
           // that used to time out on long conversations.
           const fileId = firstFile.id || '0';
           const deadline = Date.now() + 90_000;
+          let pending = false;
           while (Date.now() < deadline && !controller.signal.aborted) {
-            const { files, pollAfterMs } = await getConversationAudioUrlsWithPoll(
+            const { files, pollAfterMs, failed } = await getConversationAudioUrlsWithPoll(
               conversationId,
               controller.signal,
             );
@@ -109,15 +110,9 @@ export const AudioPlayer = forwardRef<AudioPlayerRef, AudioPlayerProps>(
             const info =
               files.find((f) => f.id === fileId) ??
               (refreshing ? files.find((f) => f.id === 'conversation') : files[0]);
-            if (info?.status === 'unavailable') {
+            const noAudio = !failed && files.length === 0 && pollAfterMs === null;
+            if (info?.status === 'unavailable' || noAudio) {
               setError(UNAVAILABLE);
-              setIsLoading(false);
-              return;
-            }
-            // An empty refresh can also mean a network failure. Only keep
-            // polling a manual retry when the server reports pending work.
-            if (refreshing && !info?.signed_url && info?.status !== 'pending') {
-              setError('Failed to load audio');
               setIsLoading(false);
               return;
             }
@@ -127,10 +122,19 @@ export const AudioPlayer = forwardRef<AudioPlayerRef, AudioPlayerProps>(
               setIsLoading(false);
               return;
             }
+            // An empty list with a poll hint also means pending work.
+            pending =
+              info?.status === 'pending' || (files.length === 0 && pollAfterMs !== null);
+            // Only the first load keeps polling through a failed request.
+            if (!pending && (refreshing || !failed)) break;
             await new Promise((resolve) => setTimeout(resolve, pollAfterMs ?? 3000));
           }
           if (!controller.signal.aborted) {
-            setError('Audio is still processing — try again shortly');
+            setError(
+              pending
+                ? 'Audio is still processing — try again shortly'
+                : 'Failed to load audio',
+            );
             setIsLoading(false);
           }
         } catch (err) {

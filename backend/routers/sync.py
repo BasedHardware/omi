@@ -201,6 +201,7 @@ from utils.sync import playback as sync_playback
 from utils.sync.input_limits import BackfillInputLimitExceeded, validate_backfill_uploads, validate_backfill_paths
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
+from utils.batch_pipeline import early_session_conflict
 from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.batch_pipeline.record_wal_rollover import strict_s1
 from utils.batch_pipeline import record_wal_unsigned
@@ -288,7 +289,7 @@ from utils.sync.lanes import CaptureTimeTrust, SyncLane, classify_sync_lane
 from utils.sync import legacy_dark, stage as sync_stage
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
-from utils.sync import batch_census, cap_hold_redrive, stuck_people
+from utils.sync import batch_census, cap_hold_redrive, stuck_people, waiting_uploads
 
 logger = logging.getLogger(__name__)
 
@@ -306,10 +307,8 @@ SESSION_CLAIM_TRAILING_SLACK_SECONDS = 60.0
 
 
 def _enrolled_upload_allowance(uid: str, scope: str, byok_request: bool = False):
-    """The enforced allowance for an enrolled upload, or None to continue with today's behaviour.
-
-    Only a free (basic) plan is refused. A paid plan, an unknown plan or a lookup failure for a
-    percentage user falls through, so no enrolment ever adds a new refusal or 503 for them.
+    """Paid plans fall through. Named and full enforce free or missing subscriptions.
+    The phone-first canary also falls through on unknown plans and lookup errors.
     """
     try:
         subscription = users_db.get_user_valid_subscription(uid, provision=False)
@@ -1116,15 +1115,10 @@ async def sync_local_files_v2(
         pass
 
     if not lane_decision.automatic_recovery_allowed and repair_identity is None:
-        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-        return JSONResponse(
-            status_code=422,
-            content={
-                'code': 'backfill_lookback_exceeded',
-                'detail': 'Recording is older than the automatic recovery window; local audio was not consumed',
-                'lane': lane_decision.lane.value,
-            },
-        )
+        past_limit = await run_blocking(db_executor, waiting_uploads.past_limit, uid, filenames, lane_decision)
+        if past_limit is not None:
+            future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+            return past_limit
     if fresh_refused:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
         return await _fair_use_restriction_response(
@@ -1148,7 +1142,9 @@ async def sync_local_files_v2(
         if upload_scope is not None
         else None
     )
-    if gate is not None and (not gate.managed or upload_scope == 'named' or gate.reason == FIRST_PAIRING_WINDOW_REASON):
+    if gate is not None and (
+        not gate.managed or upload_scope in ('named', 'full') or gate.reason == FIRST_PAIRING_WINDOW_REASON
+    ):
         should_lock = False
         allowance = gate
         has_credits = allowance.managed
@@ -1232,6 +1228,26 @@ async def sync_local_files_v2(
     source = detect_source_from_filenames([f.filename for f in files])
 
     byok_enabled = has_byok_keys()
+
+    # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
+    refusal = await early_session_conflict.refusal(
+        qualifies=repair_identity is None
+        and manifest_claims is None
+        and x_omi_wal_coverage_recovery is None
+        and not (recovery_hint or end_id or byok_enabled),
+        uid=uid,
+        conversation_id=conversation_id,
+        recording_session_id=recording_session_id,
+        source=source.value,
+        client_device_id=client_device_context.client_device_id,
+        names=filenames,
+        evidence_header=x_omi_capture_evidence,
+        capture_claims=capture_claims,
+        resolve_policy=resolve_batch_policy,
+        trailing_slack=SESSION_CLAIM_TRAILING_SLACK_SECONDS,
+    )
+    if refusal is not None:
+        return refusal
 
     # Create job_id early so we have it for the directory
     job_id = str(_uuid.uuid4())

@@ -314,7 +314,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   int _previousSearchResultIndex = -1;
 
   Color _getSpeakerBubbleColor(bool isUser, int speakerId, Person? person) {
-    if (OmiColors.active == OmiPalette.light) {
+    if (OmiColors.isLight) {
       if (isUser) return OmiColors.surface2;
       // Keep anonymous speaker bubbles quiet on the light canvas. Known
       // speakers use a pale tint of their speaker colour so their bubbles remain
@@ -1667,9 +1667,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   }
 
   Widget _buildSegmentFooter(TranscriptSegment data, bool isUser) {
-    final color = isUser
-        ? OmiColors.textSecondary
-        : (OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textTertiary);
+    final color =
+        isUser ? OmiColors.textSecondary : (OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textTertiary);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [

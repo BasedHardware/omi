@@ -146,7 +146,7 @@ def test_pl420_budget_frees_http_slot_without_cancelling_the_settlement_owner(ob
             ),
         )
         try:
-            response = await route.run_enrichment_task(request_for(queued), _retry_count=0)
+            response = await route.run_enrichment_task(request_for(queued), retry_count=0)
             assert response.status_code == 409
             assert json.loads(response.body) == {'status': 'retry', 'reason': 'dependency_warming'}
             assert len(tasks) == 1 and not tasks[0].cancelled()
