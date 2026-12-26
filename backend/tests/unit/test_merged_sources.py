@@ -809,3 +809,11 @@ def test_terminal_and_unrelated_jobs_do_not_decide_a_source(world):
             'conversation_ids': ['d'],
         }
     assert merged_sources.claim('u', 's', ['d']) == ['d']
+
+
+def test_merge_cleanup_passes_on_a_long_chain(world):
+    chain = {f'd{i}': into(f'd{i + 1}') for i in range(go_conversation_purge.MAX_MERGE_HOPS + 1)}
+    db = world(s={'sync_merged_from': ['d0']}, **chain)
+    before = counted('passed_on', 'hop_limit')
+    assert merged_sources.claim('u', 's', ['d0'], merging=True) == []
+    assert mark_of('d0') not in db.rows and counted('passed_on', 'hop_limit') == before + 1

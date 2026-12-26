@@ -40,6 +40,7 @@ SOURCES = Counter(
 SOURCES.labels('kept', 'moved')
 SOURCES.labels('waiting', 'held_merge')
 SOURCES.labels('waiting', 'hop_limit')
+SOURCES.labels('passed_on', 'hop_limit')
 for _outcome in ('erased', 'listed', 'passed_on', 'waiting'):
     for _reason in BROKEN:
         SOURCES.labels(_outcome, _reason)
@@ -149,7 +150,12 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
         row, own = read(source), ref.get(transaction=tx)
         with_this = (own.to_dict() or {}).get(ERASED_WITH) == conversation_id
         row = row or moved_by_its_mark(own)
-        end, reason = follow_merge(source, row, read, stop=conversation_id)
+        try:
+            end, reason = follow_merge(source, row, read, stop=conversation_id)
+        except tombstones.MergeDepthExceeded:
+            if merging:
+                return 'passed_on', 'hop_limit'
+            raise
         if end not in (None, conversation_id):
             return 'kept', 'moved'
         if with_this:
