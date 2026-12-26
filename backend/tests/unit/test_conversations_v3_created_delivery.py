@@ -1,6 +1,7 @@
 """Conversation-created delivery for v3-derived rows: armed once, delivered once, never for hidden work."""
 
 from contextlib import nullcontext
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ import yaml
 from database import conversations_v3 as store, conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
-from utils.conversations.v3 import created, outline, planner, processing, service
+from utils.conversations.v3 import Conflict, created, outline, planner, processing, service
 from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.other.request_deadline import RequestDeadlineExceeded
@@ -588,10 +589,15 @@ def test_on_open_notes_arm_a_completed_visible_row(strict, monkeypatch):
     )
     strict.rows[C] = derived(tile_state='failed', v3_process_failed=True, structured={})
     token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
-    assert writers.store_summary('synthetic', 'c', token, 1, {'title': 'Plan'}, AT, firestore_client=strict) is True
+    before = deepcopy(strict.rows[C])
+    with pytest.raises(Conflict, match='summary_empty'):
+        writers.store_summary('synthetic', 'c', token, 1, {'title': 'Plan'}, AT, firestore_client=strict)
+    assert strict.rows[C] == before
+    notes = {'title': 'Plan', 'overview': 'Actual notes'}
+    assert writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict) is True
     assert strict.rows[C]['v3_created_pending'] is True and strict.rows[C]['v3_notes_written'] is True
     strict.rows[C].update(v3_created_pending=False, v3_created_delivered_at=AT)
-    assert writers.store_summary('synthetic', 'c', token, 1, {'title': 'Plan'}, AT, firestore_client=strict) is False
+    assert writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict) is False
 
 
 def test_notes_written_on_open_keep_the_users_own_summary(strict, monkeypatch):

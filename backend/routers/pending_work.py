@@ -5,6 +5,7 @@ from utils.conversations import recording_retry
 from utils.conversations.layer import read_product as read_product_conversation
 from utils.conversations.media_disclosure import refuse_deleted_text
 
+from contextlib import contextmanager
 import hashlib
 import logging
 from typing import Any, Optional
@@ -73,6 +74,19 @@ def _operation_response(operation: dict[str, Any]) -> dict[str, Any]:
     return {'operation_id': operation['operation_id'], 'state': operation['state']}
 
 
+@contextmanager
+def _retry_deadline():
+    # Reuse the caller's budget when the sweep already set one.
+    deadline = (
+        None if request_deadline_absolute() is not None else set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
+    )
+    try:
+        yield
+    finally:
+        if deadline is not None:
+            reset_request_deadline(deadline)
+
+
 def run_claimed_retry(
     uid: str,
     item_id: str | None,
@@ -90,6 +104,8 @@ def run_claimed_retry(
     """
     from routers.conversations import execute_reprocess, read_card
     from database import conversations as conversations_db
+    from database.conversations_v3_fence import summary_source
+    from utils.conversations.v3 import Conflict
     from utils.conversations.factory import deserialize_conversation
 
     try:
@@ -102,17 +118,24 @@ def run_claimed_retry(
             store.finish(uid, operation, 'succeeded', item_id)
             operation['state'] = 'succeeded'
             return
+        if raw.get('has_transcript_corrections'):
+            from database.conversations_v3_processing import summary_projection_ready
+
+            if not summary_projection_ready(raw):
+                if not automatic:
+                    from utils.llm.gateway_error_contract import retryable_processing_response
+
+                    raise retryable_processing_response('transcript_edits_unavailable')
+                store.finish(uid, operation, 'failed', item_id)
+                operation['state'] = 'failed'
+                return
         conversation = deserialize_conversation(raw)
         card = read_card(uid, conversation.id, raw)
         if card.view is None or card.holds_deleted or not store.owns_live_claim(uid, operation):
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
             return
-        # The same synchronous budget as a user's Reprocess, unless the caller already set a tighter one.
-        deadline = (
-            None if request_deadline_absolute() is not None else set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
-        )
-        try:
+        with _retry_deadline(), summary_source(uid, conversation.id, raw):
             result = execute_reprocess(
                 uid,
                 conversation.id,
@@ -127,12 +150,23 @@ def run_claimed_retry(
                 automatic_retry=automatic,
                 before_persist=refuse_deleted_text(uid, conversation.id, raw),
             )
-        finally:
-            if deadline is not None:
-                reset_request_deadline(deadline)
         state = 'failed' if not result.structured.overview else 'succeeded'
-    except Exception:
+    except Exception as error:
         store.finish(uid, operation, 'failed', item_id)
+        stage = (
+            {
+                'summary_edit_changed': 'reprocess_input_changed',
+                'summary_owner_cleared': 'reprocess_input_changed',
+                'summary_edit_unavailable': 'transcript_edits_unavailable',
+                'summary_empty': 'summary_empty',
+            }.get(str(error))
+            if isinstance(error, Conflict)
+            else None
+        )
+        if stage:
+            logging.getLogger(__name__).warning('event=summary_retry_refused stage=%s', stage)
+            operation['state'] = 'failed'
+            return
         raise
     store.finish(uid, operation, state, item_id)
     operation['state'] = state

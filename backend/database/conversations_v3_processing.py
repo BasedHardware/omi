@@ -1,6 +1,6 @@
 """Conversation summary persistence and content-scoped retry fences."""
 
-from database import conversations_v3_leases as leases, summary_auto_retry_arm
+from database import conversations_v3_leases as leases, summary_attempts, summary_auto_retry_arm
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversations_v3_fence import permits_native_source, wake_repairs
 from utils.conversations.v3.finish_stamp import (
@@ -11,12 +11,14 @@ from utils.conversations.v3.finish_stamp import (
 from utils.conversations.v3.live import FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD, finish_stamp_sample
 from utils.conversations.v3 import metrics
 
+from copy import deepcopy
 import hashlib
 import json
 import logging
 import math
 import time
 from datetime import datetime, timedelta, timezone
+from google.api_core.exceptions import Aborted
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from database import conversation_headroom, conversations, conversations_v3 as store, redis_db
@@ -31,6 +33,7 @@ from database.conversation_effect_fence import (
     require_conversation_not_tombstoned,
 )
 from database.conversation_processing_result import cleared_native_visibility
+from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
@@ -211,14 +214,95 @@ def admit_native_summary(uid, cid, token, revision, *, firestore_client=None):
     return result
 
 
-def store_summary(uid, cid, token, revision, structured, covers, *, live_input=None, firestore_client=None):
+def summary_projection_ready(row):
+    # The display reader removes original_text on fallback. Never summarize that fallback.
+    if not row.get('has_transcript_corrections'):
+        return True
+    segments = row.get('transcript_segments')
+    return bool(segments) and all('original_text' in segment for segment in segments)
+
+
+def check_summary_edits(uid, cid, current, before, tx, client):
+    # Older editors removed sections without stamping user_overview. Check the raw row,
+    # before model defaults can turn a missing sections field into an empty list.
+    if summary_delivery.unmarked_owner_overview(current):
+        raise Conflict('summary_source_changed')
+    # An unlocked preview or a cached worker draft may already contain the owner's
+    # previous text. Reject that draft even when the replacement is an empty string.
+    if before:
+        prior, stored = before.get('structured') or {}, current.get('structured') or {}
+        for field in ('title', 'overview'):
+            key = 'user_' + field
+            if (current.get(key) or '').strip():
+                continue
+            if (before.get(key) or '').strip() or (
+                not (stored.get(field) or '').strip()
+                and (
+                    bool((prior.get(field) or '').strip())
+                    or (field not in prior and field in stored and key in current)
+                )
+            ):
+                raise Conflict('summary_owner_cleared')
+    if not current.get('has_transcript_corrections'):
+        if before and before.get('has_transcript_corrections'):
+            raise Conflict('summary_edit_changed')
+        return
+    if not before:
+        raise Conflict('summary_source_changed')
+    if not summary_projection_ready(before):
+        raise Conflict('summary_source_changed')
+
+    from database import review_store
+    from utils.agent_capabilities.transcripts import apply_entries, load_entries, originals
+
+    segments = before.get('transcript_segments') or []
+    overlay = current.get('transcript_correction_overlay')
+    try:
+        # A legacy edit can change without touching the conversation's update time.
+        edits = (
+            load_entries(uid, cid, firestore_client=client, transaction=tx)
+            if overlay is None
+            else review_store.require_doc(uid, overlay)['source']
+        )
+        projected = apply_entries(originals(segments), edits)
+    except Aborted:
+        raise  # Firestore retries the transaction on contention.
+    except Exception as error:
+        # A failed read or decode isn't a model failure. Never arm a retry on fallback speech.
+        raise Conflict('summary_edit_unavailable') from error
+    if projected != segments:
+        raise Conflict('summary_edit_changed')
+
+
+def _same_summary_input(before: dict, current: dict) -> bool:
+    """A rewrite can change the ciphertext without changing the transcript."""
+    missing = object()
+    return all(
+        before.get(key, missing) == current.get(key, missing)
+        for key in ('transcript_segments', 'sync_content_revision', 'v3_clean_of_deletions')
+    )
+
+
+def store_summary(
+    uid,
+    cid,
+    token,
+    revision,
+    structured,
+    covers,
+    *,
+    summary_input=None,
+    live_input=None,
+    committed=None,
+    firestore_client=None,
+):
     client = firestore_client or store.get_firestore_client()
     ref, held = store.user_conversations(client, uid).document(cid), leases.lease_ref(client, uid, 'summary-' + cid)
     live_cache = None
-    patch = {}
+    draft = {}
+    if not present(structured):
+        raise Conflict('summary_empty')
     if live_input is not None:
-        if not present(structured):
-            raise Conflict('summary_empty')
         live_cache = {
             'input': _live_summary_fingerprint(live_input),
             **({'recording_count': len(live_input['v3_recording_ids'])} if live_input.get('v3_recording_ids') else {}),
@@ -227,8 +311,12 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             'ciphertext': encrypt(json.dumps(structured, default=str), uid),
         }
     else:
-        patch = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- reuse the authoritative encryption codec
-            {'structured': structured}, uid, 'enhanced', allow_offload=False
+        draft = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- reuse the authoritative encryption codec
+            # Generated notes always carry sections, even when only an overview was produced.
+            {'structured': {'sections': [], **structured}},
+            uid,
+            'enhanced',
+            allow_offload=False,
         )
     settle_enabled = terminal_settled.serving(uid)
     first_notes = {}
@@ -259,6 +347,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             or lease['until'] <= datetime.now(timezone.utc)
         ):
             raise Conflict('summary_source_changed')
+        if conversation_tombstoned(tx, client, uid, cid):
+            raise Conflict('summary_source_changed')
         if live_input is not None:
             if not policy.live_summary_target(current) or (
                 snapshot.update_time != revision
@@ -267,13 +357,38 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 raise Conflict('summary_source_changed')
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
             return False
-        if snapshot.update_time != revision:
+        check_summary_edits(uid, cid, current, summary_input, tx, client)
+        if current.get('home_hidden') or current.get('discarded') or current.get('sync_merged_into'):
             raise Conflict('summary_source_changed')
+        if snapshot.update_time != revision:
+            if summary_input is None:
+                raise Conflict('summary_source_changed')
+            decoded = store.decode_row(uid, snapshot)
+            if decoded is None or not _same_summary_input(summary_input, decoded):
+                raise Conflict('summary_source_changed')
         end_repair = conversations.end_record_repair(uid, current)
         if end_repair is None:
             raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
+        # The owner can edit these lists while notes are being generated, including clearing the last item.
+        # Contention may run persist again after the owner clears an override.
+        patch = deepcopy(draft)
+        stored = current.get('structured') or {}
+        original = (summary_input or {}).get('structured') or {}
+        # Accepting a task adds its link without advancing the list's edit revision.
+        if (
+            current.get(ACTION_ITEMS_EDIT_REVISION)
+            or (summary_input is not None and stored.get('action_items') != original.get('action_items'))
+            or any(isinstance(item, dict) and item.get('target_task_id') for item in stored.get('action_items') or [])
+        ):
+            patch['structured']['action_items'] = stored.get('action_items', [])
+        if (
+            current.get(EVENTS_EDIT_REVISION)
+            or conversations.has_created_calendar_events(stored)
+            or (summary_input is not None and stored.get('events') != original.get('events'))
+        ):
+            patch['structured']['events'] = stored.get('events', [])
         if current.get('user_overview'):
             # The user's own summary stands alone: shared pages show sections first.
             patch['structured'].update(overview=current['user_overview'], sections=[])
@@ -286,6 +401,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 overview=patch['structured'].get('overview') or '',
             )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
+        if owner_title := conversations.effective_user_title(current.get('user_title')):
+            patch['structured']['title'] = owner_title
         # The scoped reconcile may time out while its outline is still running.
         # A successful scoped reconcile can also have locked the card before notes are written.
         # Finish either explicit Open path here while retaining any other owed processing.
@@ -301,9 +418,21 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             and (was_unlocked or (current.get('v3_open_locked') and current.get('status') == 'processing'))
             else {}
         )
+        if (
+            current.get('v3_derived')
+            and current.get('status') == 'processing'
+            and not open_lock
+            and not current.get('v3_process_pending')
+            and not current.get('v3_backfill_process_pending')
+            and not current.get('summary_due_at')
+            and not policy.awaiting_end_transcript(current)
+        ):
+            open_lock['status'] = 'completed'
         terminal_settled.stamp(current, open_lock, now=datetime.now(timezone.utc), enabled=settle_enabled)
         settled = current.get('v3_derived') and (bool(open_lock) or current.get('status') != 'in_progress')
-        has_notes = present(structured)
+        has_notes = present(patch['structured'])
+        if not has_notes:
+            raise Conflict('summary_empty')
         visibility_receipt = policy.native_manual_notes_receipt(current) if settled and has_notes else None
         clearing = cleared_native_visibility(current, has_notes=has_notes)
         if settled and not current.get('v3_notes_written'):
@@ -334,6 +463,7 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             **open_lock,
             **end_repair,
             'summary_covers_through': covers,
+            **({'v3_process_attempts': 0} if current.get('v3_process_attempts') else {}),
             **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
             **(
                 {'title_locked': True}
@@ -348,13 +478,17 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         }
         conversation_headroom.make_space(tx, ref, uid, current, changes)
         tx.update(ref, changes)
-        return armed
+        return armed, patch['structured']
 
     with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
         armed = run_preloaded_transaction_with_contention_retry(client, persist)
     wake_repairs(uid, repairs)
     if armed is _STALE_NATIVE_SOURCE:
         raise Conflict('summary_source_changed')
+    if live_input is None:
+        armed, saved = armed
+        if committed is not None:
+            committed.update(saved)
     if 'stored' in telemetry:
         metrics.safe_metric(lambda: metrics.observe_server_to_summary(telemetry['stored'], datetime.now(timezone.utc)))
     if 'shown' in telemetry:
@@ -1026,6 +1160,16 @@ def finish_memory(uid, cid, attempt, content_hash, *, extracted, fenced=False, f
     return run_preloaded_transaction_with_contention_retry(client, finish, fenced)
 
 
+def _ready_note_fields(pending):
+    return {
+        'tile_state': 'done',
+        'summary_retryable': False,
+        'v3_process_pending': pending,
+        'v3_process_failed': False,
+        'v3_process_failure_reason': None,
+    }
+
+
 def processing_hash(row):
     return hashlib.sha256(
         json.dumps(
@@ -1046,7 +1190,7 @@ def processing_hash(row):
 
 
 class _Terminal:
-    """Falsy outcome: the row's processing obligation is already terminally failed.
+    """Falsy outcome: no more processing is owed on this input.
 
     Falsy so a caller that only asks "did this pass begin?" still stops, while the push path can
     tell a settled terminal row from an unavailable one and acknowledge it instead of raising.
@@ -1060,27 +1204,8 @@ TERMINAL = _Terminal()
 
 
 def acquire_open_summary(uid, cid, *, firestore_client=None):
-    """Hand off a preemptible notes pass and refund its attempt in the same transaction."""
-
-    def refund(client, tx):
-        ref = store.user_conversations(client, uid).document(cid)
-        row = (
-            ref.get(
-                transaction=tx,
-                field_paths=[
-                    'v3_process_pending',
-                    'v3_process_attempts',
-                    'deleted',
-                    'is_locked',
-                    'finalization_engine',
-                    'finalization_owner_epoch',
-                ],
-            ).to_dict()
-            or {}
-        )
-        _refund_processing_attempt(tx, ref, row)
-
-    return leases.acquire(uid, 'summary-' + cid, promote_llm=True, on_promote=refund, firestore_client=firestore_client)
+    """Take over a background call without refunding work that may already be paid."""
+    return leases.acquire(uid, 'summary-' + cid, promote_llm=True, firestore_client=firestore_client)
 
 
 def _refund_processing_attempt(tx, ref, row):
@@ -1099,7 +1224,7 @@ def refund_processing_attempt(uid, row, token, *, firestore_client=None):
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(row['id'])
     held = leases.lease_ref(client, uid, 'summary-' + row['id'])
-    fingerprint = processing_hash(row)
+    fingerprint = summary_attempts.fingerprint(row)
 
     @firestore.transactional
     def refund(tx):
@@ -1107,13 +1232,24 @@ def refund_processing_attempt(uid, row, token, *, firestore_client=None):
         lease = held.get(transaction=tx).to_dict() or {}
         if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
             raise Conflict('lease_lost')
-        if current.get('v3_process_fingerprint') == fingerprint:
+        if current.get('v3_process_speech_fingerprint') == fingerprint:
             _refund_processing_attempt(tx, ref, current)
 
     run_preloaded_transaction_with_contention_retry(client, refund)
 
 
-def begin_processing(uid, row, token, *, force=False, backfill_prior=None, firestore_client=None):
+def begin_processing(
+    uid,
+    row,
+    token,
+    *,
+    force=False,
+    opening=None,
+    automatic=False,
+    rewrite=False,
+    backfill_prior=None,
+    firestore_client=None,
+):
     """Claim one processing pass: True when it began, TERMINAL when the row is exhausted or marked deleted.
 
     False means the row cannot be processed right now (missing, deleted or locked). The budget
@@ -1124,7 +1260,8 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(row['id'])
     held = leases.lease_ref(client, uid, 'summary-' + row['id'])
-    fingerprint = processing_hash(row)
+    fingerprint = summary_attempts.fingerprint(row)
+    legacy = processing_hash(row)
 
     repairs = []
     failed_row = {}
@@ -1133,7 +1270,10 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
     def begin(tx):
         repairs.clear()
         failed_row.clear()
-        current = ref.get(transaction=tx).to_dict() or {}
+        snapshot = ref.get(transaction=tx)
+        current = snapshot.to_dict() or {}
+        if opening is not None and snapshot.update_time != opening:
+            raise Conflict('summary_source_changed')
         lease = held.get(transaction=tx).to_dict() or {}
         if lease.get('token') != token or lease.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= datetime.now(
             timezone.utc
@@ -1141,6 +1281,20 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
             return False
+        if rewrite:
+            # A language rewrite is another paid request under the same lease. Never start
+            # a new pass or overwrite a reservation for different speech.
+            require_active_account(tx, client, uid)
+            count = current.get('v3_process_attempts') or 0
+            if (
+                current.get('v3_process_speech_fingerprint') != fingerprint
+                or not 0 < count < summary_attempts.LIMIT
+                or summary_delivery.unmarked_owner_overview(current)
+                or conversation_tombstoned(tx, client, uid, row['id'])
+            ):
+                return False
+            tx.update(ref, {'v3_process_attempts': count + 1})
+            return True
         if conversation_tombstoned(tx, client, uid, row['id']):
             tx.update(ref, {'v3_process_pending': False, 'tile_state': 'done', 'summary_retryable': False})
             return 'terminal'
@@ -1155,25 +1309,36 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             return False
         if (
             not force
+            and opening is None
             and not current.get('v3_backfill_process_pending')
             and not policy.processing_due(current, datetime.now(timezone.utc))
         ):
             return False
         if conversations.end_record_repair(uid, current) is None:
             return False
-        attempts = (
-            current.get('v3_process_attempts', 0)
-            if not force and current.get('v3_process_fingerprint') == fingerprint
-            else 0
-        )
-        if attempts >= 2:
+        attempts = summary_attempts.used(current, fingerprint)
+        manual = force and not automatic
+        if summary_delivery.unmarked_owner_overview(current) or (not manual and attempts >= summary_attempts.LIMIT):
+            if present(current.get('structured') or {}):
+                if (
+                    current.get('tile_state') != 'done'
+                    or current.get('v3_process_pending')
+                    or current.get('summary_retryable')
+                ):
+                    tx.update(ref, {'status': 'completed', **_ready_note_fields(False)})
+                return 'terminal'
             exhausted = failure_patch(retryable=bool(row.get('transcript_segments')), reason='attempts_exhausted')
-            tx.update(ref, exhausted)
+            if any(current.get(field) != value for field, value in exhausted.items()):
+                tx.update(ref, exhausted)
             failed_row.update({'id': row['id'], 'backfilled': current.get('backfilled'), **exhausted})
             return 'failed' if not current.get('v3_process_failed') else 'terminal'
+        charge = {} if manual else summary_attempts.charge(fingerprint, attempts, legacy=legacy)
+        if opening is not None:
+            # Charge before dispatch without changing the card or scheduling a worker.
+            tx.update(ref, charge)
+            return True
         patch = {
-            'v3_process_fingerprint': fingerprint,
-            'v3_process_attempts': attempts + 1,
+            **charge,
             **({'v3_unopened': False} if current.get('v3_unopened') else {}),
             **({'v3_process_retry_after': None} if current.get('v3_process_retry_after') else {}),
             'v3_process_failed': False,
@@ -1194,7 +1359,7 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
     wake_repairs(uid, repairs)
     if result == 'failed':
         metrics.safe_metric(lambda: metrics.terminal_failure('attempts_exhausted'))
-        summary_auto_retry_arm.arm_after_commit(uid, failed_row, firestore_client=client)
+        metrics.safe_metric(lambda: summary_delivery.SETTLED_UNSUMMARIZED.labels(_lane(row), 'failed').inc())
     if result in ('failed', 'terminal'):
         return TERMINAL
     return result is True
@@ -1211,7 +1376,18 @@ def failure_patch(*, retryable=True, reason='processing'):
     }
 
 
-def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=True, firestore_client=None):
+def fail_processing(
+    uid,
+    cid,
+    token,
+    revision,
+    *,
+    content_hash=None,
+    retryable=True,
+    firestore_client=None,
+    edit_refused=False,
+    orphan_revision=None,
+):
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(cid)
     held = leases.lease_ref(client, uid, 'summary-' + cid)
@@ -1227,6 +1403,8 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
         armed_row.clear()
         repairs.clear()
         snapshot = ref.get(transaction=tx)
+        if orphan_revision is not None and snapshot.update_time != orphan_revision:
+            return False
         row = snapshot.to_dict() or {}
         lease = held.get(transaction=tx).to_dict() or {}
         if lease.get('token') != token or not lease.get('until') or lease['until'] <= datetime.now(timezone.utc):
@@ -1241,11 +1419,30 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
         if row.get('sync_content_revision') != revision:
             if not content_hash or processing_hash(store.decode_row(uid, snapshot)) != content_hash:
                 raise Conflict('processing_source_changed')
-        patch = failure_patch(retryable=retryable)
+        # A lost commit acknowledgement can mean that the new note already won.
+        # Inspect the durable note, not a historical flag or the pre-call snapshot.
+        pending = bool(
+            edit_refused
+            and row.get('v3_process_pending')
+            and (row.get('v3_process_attempts') or 0) < summary_attempts.LIMIT
+        )
+        if present(row.get('structured') or {}):
+            if (
+                row.get('tile_state') != 'done'
+                or row.get('v3_process_pending') != pending
+                or row.get('summary_retryable')
+            ):
+                tx.update(ref, {'status': 'completed', **_ready_note_fields(pending)})
+            return False if pending else TERMINAL
+        if edit_refused and pending:
+            return False
+        reason = (
+            'attempts_exhausted' if (row.get('v3_process_attempts') or 0) >= summary_attempts.LIMIT else 'processing'
+        )
+        patch = failure_patch(retryable=retryable, reason=reason)
         tx.update(ref, terminal_settled.stamp(row, patch, now=datetime.now(timezone.utc), enabled=settle_enabled))
         armed_row.update({'id': cid, 'backfilled': row.get('backfilled'), **patch})
-        if not row.get('v3_notes_written'):
-            failed_row.update(row)
+        failed_row.update(row)
         return not row.get('v3_process_failed')
 
     with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
@@ -1255,12 +1452,13 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
         raise Conflict('processing_source_changed')
     if changed and armed_row:
         # A failed retry re-arms too; the sweep's per-input marker refuses a second attempt.
-        summary_auto_retry_arm.arm_after_commit(uid, armed_row, firestore_client=client)
+        if not edit_refused and (failed_row.get('v3_process_attempts') or 0) < summary_attempts.LIMIT:
+            summary_auto_retry_arm.arm_after_commit(uid, armed_row, firestore_client=client)
     if changed:
-        metrics.safe_metric(lambda: metrics.terminal_failure('processing'))
+        metrics.safe_metric(lambda: metrics.terminal_failure(armed_row['v3_process_failure_reason']))
         if failed_row:
             metrics.safe_metric(lambda: summary_delivery.SETTLED_UNSUMMARIZED.labels(_lane(failed_row), 'failed').inc())
-    return changed
+    return TERMINAL if edit_refused and armed_row else changed
 
 
 def park_backfill_processing(uid, cid, token, prior, *, firestore_client=None):

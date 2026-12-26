@@ -16,7 +16,7 @@ from typing import Any
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
-from database import processing_attention as attention
+from database import processing_attention as attention, summary_attempts
 from database._client import get_firestore_client
 from database.summary_auto_retry_arm import DUE, QUEUE, TERMINAL_V3_REASONS, settle_delay
 from models.finalization_owner import python_owns_finalization
@@ -152,10 +152,15 @@ def claim_in_transaction(
         reason = 'skipped_byok'  # Background work has no BYOK credentials and never substitutes Omi keys.
     if reason:
         return settle(reason)
-    if attempt_key is None or expected_generation != attention.generation(row):
+    if attempt_key is None or expected_generation is None or expected_generation != attention.generation(row):
         # The input changed after the product read; look again after the settle delay.
         return settle('deferred_changed', now + settle_delay())
-    if queue.get('attempted_key') == attempt_key:
+    previous = queue.get('attempted_key') or ''
+    source = attempt_key.removeprefix(expected_generation + '|')
+    attempts = summary_attempts.used(row, source)
+    if attempts >= summary_attempts.LIMIT or summary_attempts.already_claimed(
+        previous, expected_generation, attempt_key
+    ):
         return settle('skipped_already_attempted')
     day = day_key(now)
     global_count = int(spent.get('count') or 0) if spent.get('day') == day else 0
@@ -176,6 +181,9 @@ def claim_in_transaction(
     if not owned:
         # A user retry or reprocess holds the live lease; its outcome decides first.
         return settle('deferred_busy', now + settle_delay())
+    # V3 reserves under its writer lease. Older cards have no such worker.
+    if not row.get('v3_derived'):
+        transaction.update(conv_ref, summary_attempts.charge(source, attempts))
     for method, args, kwargs in writes:
         getattr(transaction, method)(*args, **kwargs)
     transaction.update(

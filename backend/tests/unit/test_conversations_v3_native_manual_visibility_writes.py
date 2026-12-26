@@ -1,5 +1,7 @@
 """Native visibility receipts are written atomically with usable notes."""
 
+from contextlib import nullcontext
+from copy import deepcopy
 from datetime import timedelta
 
 import pytest
@@ -8,7 +10,7 @@ from database import conversations as db, conversations_v3_leases as leases, con
 from tests.unit.test_conversations_v3_native_manual_planner import NOW, entry, group, line, recording
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
 from utils.conversations import lifecycle
-from utils.conversations.v3 import planner, policy
+from utils.conversations.v3 import Conflict, planner, policy
 
 UID = 'synthetic'
 RAW = ('users', UID, 'conversations', 'r')
@@ -37,19 +39,22 @@ def test_on_open_notes_stamp_visibility_only_with_a_body(strict, overview):
         )
     strict.rows[path] = derived
     token = leases.acquire(UID, 'summary-' + derived['id'], firestore_client=strict)
-    writers.store_summary(
-        UID,
-        derived['id'],
-        token,
-        1,
-        {'title': 'Title', 'overview': overview},
-        END,
-        firestore_client=strict,
-    )
+    before = deepcopy(strict.rows[path])
+    with nullcontext() if overview else pytest.raises(Conflict, match='summary_empty'):
+        writers.store_summary(
+            UID,
+            derived['id'],
+            token,
+            1,
+            {'title': 'Title', 'overview': overview},
+            END,
+            firestore_client=strict,
+        )
     saved = strict.rows[path]
-    assert (saved.get(policy.NATIVE_MANUAL_NOTES_VISIBILITY) is not None) == bool(overview)
-    if not overview:
-        assert not saved['v3_notes_written'] and saved['summary_covers_through'] is None
+    if overview:
+        assert saved[policy.NATIVE_MANUAL_NOTES_VISIBILITY] == policy.native_manual_notes_receipt(derived)
+    else:
+        assert saved == before
 
 
 @pytest.mark.parametrize('overview', ['Actual notes', ''])

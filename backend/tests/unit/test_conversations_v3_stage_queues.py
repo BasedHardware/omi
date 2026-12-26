@@ -1555,7 +1555,8 @@ async def test_reconcile_yields_between_summaries_and_retries_only_remaining_wor
 
 
 @pytest.mark.asyncio
-async def test_summary_budget_yield_refunds_the_attempt_and_the_next_delivery_settles(monkeypatch, request_, strict):
+@pytest.mark.parametrize('started', [False, True])
+async def test_summary_budget_yield_refunds_only_before_dispatch(monkeypatch, request_, strict, started):
     off(monkeypatch)
     monkeypatch.delenv('CONVERSATIONS_V3_PASS_BUDGET', raising=False)
     row = owed_row()
@@ -1571,6 +1572,8 @@ async def test_summary_budget_yield_refunds_the_attempt_and_the_next_delivery_se
         nonlocal now
         assert strict.rows[key]['v3_process_attempts'] == 2
         if now == 0.0:
+            if started:
+                service.models.mark_summary_dispatch()
             now += pass_budget.PASS_SECONDS
             asyncio.run(service.models.within_notes_admission(AsyncMock()))
         strict.rows[key]['status'] = 'completed'
@@ -1582,6 +1585,11 @@ async def test_summary_budget_yield_refunds_the_attempt_and_the_next_delivery_se
     yielded = await route.reconcile(body, request_, _retry=0)
     assert yielded.status_code == 409 and b'policy_defer' in yielded.body
     assert strict.rows[key]['v3_process_pending']
+    if started:
+        assert strict.rows[key]['v3_process_attempts'] == 2
+        assert await route.reconcile(body, request_, _retry=1) == {'outcome': 'done'}
+        assert strict.rows[key]['v3_process_failed'] and not strict.rows[key]['v3_process_pending']
+        return
     assert strict.rows[key]['v3_process_attempts'] == 1
 
     assert await route.reconcile(body, request_, _retry=1) == {'outcome': 'done'}

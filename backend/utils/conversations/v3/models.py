@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from threading import Event
 from time import monotonic
 from typing import Any, Awaitable, Callable, TypeVar
 from zoneinfo import ZoneInfo
@@ -124,6 +125,26 @@ class SectionEvents(BaseCallbackHandler):
             if isinstance(row, dict) and isinstance(row.get('body_markdown'), str) and row.get('heading'):
                 self.sent.add(index)
                 self.emit('## ' + row['heading'] + '\n\n' + row['body_markdown'])
+
+
+# A mutable marker also follows a copied context into the model coroutine.
+_summary_started: ContextVar[Event | None] = ContextVar('v3_summary_started', default=None)
+
+
+@contextmanager
+def track_summary_dispatch():
+    started = Event()
+    token = _summary_started.set(started)
+    try:
+        yield started
+    finally:
+        _summary_started.reset(token)
+
+
+def mark_summary_dispatch():
+    started = _summary_started.get()
+    if started is not None:
+        started.set()
 
 
 _notes_mode: ContextVar[
@@ -257,6 +278,31 @@ def _summary_window(closed_at):
     )
 
 
+_charged_summary: ContextVar[tuple[str, dict, str] | None] = ContextVar('charged_summary', default=None)
+
+
+@contextmanager
+def charged_summary(uid, row, token):
+    scope = _charged_summary.set((uid, row, token))
+    try:
+        yield
+    finally:
+        _charged_summary.reset(scope)
+
+
+async def admit_language_rewrite():
+    charge = _charged_summary.get()
+    if charge is None:
+        return True
+    from database import conversations_v3_processing as writers
+
+    return await run_blocking(db_executor, writers.begin_processing, *charge, rewrite=True) is True
+
+
+def require_notes_admission(uid, feature):
+    require_current_generated_compute(feature, uid=uid, provider='openai', allow_byok=False)
+
+
 def notes_client(*, stream=True):
     """``stream=False``: a call whose sections are not sent to the reader as they are written."""
     mode = _notes_mode.get()
@@ -265,7 +311,7 @@ def notes_client(*, stream=True):
     uid, foreground, events, backfilled, _ = mode
     events = events if stream else None
     feature = 'conversation_v3_summary_open' if foreground else 'conversation_v3_summary'
-    require_current_generated_compute(feature, uid=uid, provider='openai', allow_byok=False)
+    require_notes_admission(uid, feature)
     if backfilled:
         timeout = BACKFILL_NOTES_REQUEST_TIMEOUT_SECONDS
     elif foreground:
@@ -289,6 +335,7 @@ def notes_client(*, stream=True):
 @asynccontextmanager
 async def summary_model_attempt():
     """Let an explicit open replace only the lease held by a background model call."""
+    mark_summary_dispatch()
     mode = _notes_mode.get()
     if mode is None:
         yield
