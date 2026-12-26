@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -9,6 +10,7 @@ import pytest
 from fastapi import HTTPException
 
 from routers import knowledge_graph as kg_router
+from utils.llm import knowledge_graph as kg
 from utils.llm.knowledge_graph import ExtractedEdge, ExtractedNode, KnowledgeGraphExtraction
 
 UID = 'uid-kg-extract'
@@ -55,6 +57,39 @@ async def test_extract_knowledge_graph_returns_client_graph_without_persisting(m
     assert calls['kwargs']['strict_parse'] is True
     # Client ids are owner-scoped, so the uid must reach the id derivation.
     assert calls['client_graph_uid'] == UID
+
+
+@pytest.mark.parametrize('include_existing', [True, False])
+async def test_extract_uses_only_request_text_for_entities(monkeypatch, include_existing):
+    stored = [
+        {'id': key, 'label': f'Stored-{key}', 'aliases': [f'Alias-{key}'], 'memory_ids': [key]}
+        for key in ('rejected', 'invalidated', 'live')
+    ]
+    read_nodes = MagicMock(return_value=stored)
+    model = MagicMock()
+    model.invoke.return_value = SimpleNamespace(
+        content='{"nodes":[{"label":"June","aliases":["J"]},{"label":"tea"}],'
+        '"edges":[{"source_label":"J","target_label":"tea","label":"likes"}]}'
+    )
+    monkeypatch.setattr(kg.kg_db, 'get_knowledge_nodes', read_nodes)
+    monkeypatch.setattr(kg, 'track_usage', lambda *args: nullcontext())
+    monkeypatch.setattr(kg, 'get_llm', lambda feature: model)
+
+    body = kg_router.ExtractKnowledgeGraphRequest(
+        text='June (J) likes tea.', user_name='Sample', include_existing=include_existing
+    )
+    graph = await kg_router.extract_knowledge_graph(body, uid=UID)
+
+    model.invoke.assert_called_once()
+    prompt = model.invoke.call_args.args[0]
+    assert body.text in prompt
+    for node in stored:
+        assert node['label'] not in prompt
+        assert node['aliases'][0] not in prompt
+    read_nodes.assert_not_called()
+    assert graph.nodes[0]['aliases'] == ['J']
+    assert graph.edges[0]['source_id'] == kg.client_node_id(UID, 'June')
+    assert graph.edges[0]['target_id'] == kg.client_node_id(UID, 'tea')
 
 
 async def test_extract_knowledge_graph_fails_closed_when_extractor_returns_none(monkeypatch):

@@ -26,17 +26,19 @@ class UsageStatTile extends StatelessWidget {
                     Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
                     const SizedBox(width: 6),
                     Expanded(
-                        child: Text(label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: OmiType.footnote
-                                .copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500))),
+                        child: FittedBox(
+                            alignment: AlignmentDirectional.centerStart,
+                            fit: BoxFit.scaleDown,
+                            child: Text(label,
+                                maxLines: 1,
+                                style: OmiType.footnote
+                                    .copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500)))),
                   ]),
                   const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
                     child: FittedBox(
-                        alignment: Alignment.centerLeft,
+                        alignment: AlignmentDirectional.centerStart,
                         fit: BoxFit.scaleDown,
                         child: Text(value, maxLines: 1, softWrap: false, style: OmiType.title1)),
                   ),

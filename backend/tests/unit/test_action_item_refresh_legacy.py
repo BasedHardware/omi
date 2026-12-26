@@ -1,11 +1,24 @@
 """Full legacy writer traces with refresh enabled/disabled versus the original call boundary."""
 
+from datetime import datetime
+
 import pytest
 
 from tests.unit import test_action_item_identity_reprocess as legacy
 from utils.conversations import process_conversation as pc
 from utils.conversations.action_item_refresh import preserve
 from utils.conversations.processing_trigger import ProcessingTrigger as Trigger
+
+
+def _scrub(value):
+    """Wall-clock stamps differ between two runs; everything else must not."""
+    if isinstance(value, datetime):
+        return value if value == legacy.DUE else 'now'
+    if isinstance(value, dict):
+        return {key: _scrub(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_scrub(item) for item in value)
+    return value
 
 
 @pytest.mark.parametrize(
@@ -37,8 +50,6 @@ def test_full_writer_effects_equal_legacy(monkeypatch, trigger, flag, first):
                 legacy._conversation('conv-1', [legacy._item(legacy.BUDGET, legacy.DUE), legacy._item(legacy.VENUE)]),
                 trigger,
             )
-            return legacy._scrub(
-                (world.events, world.reminders, world.external, world.creates, world.store.docs, world.store.events)
-            )
+            return _scrub((world.events, world.reminders, world.external, world.store.docs, world.store.events))
 
     assert trace(True) == trace(False)

@@ -12,7 +12,6 @@ import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/user_provider.dart';
-import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
@@ -66,11 +65,6 @@ class _UnhashableBytes extends ListBase<int> {
 
   @override
   void operator []=(int index, int value) => throw UnsupportedError('read only');
-}
-
-class _NoJournal extends PendantJournal {
-  @override
-  Future<bool> hasReplayWork(String owner) async => false;
 }
 
 void main() {
@@ -205,10 +199,8 @@ void main() {
     final shared = SyncUploadGate.instance;
     var confirmed = false;
     var saved = false;
-    final provider = UserProvider(
-        pendantJournal: _NoJournal(),
-        privateCloudSyncFetcher: () async => saved,
-        privateCloudSyncSetter: (_) async => confirmed);
+    final provider =
+        UserProvider(privateCloudSyncFetcher: () async => saved, privateCloudSyncSetter: (_) async => confirmed);
     addTearDown(provider.dispose);
     await provider.loadPrivateCloudSyncStatus();
     expect(shared.isRecordingWaiting(filePath: file.path), isTrue);
@@ -480,7 +472,7 @@ void main() {
   test('a stale sync setting cannot re-enable after A to B to A', () async {
     await expectLater(upload(), rejected);
     final fetched = Completer<bool>();
-    final provider = UserProvider(pendantJournal: _NoJournal(), privateCloudSyncFetcher: () => fetched.future);
+    final provider = UserProvider(privateCloudSyncFetcher: () => fetched.future);
     addTearDown(provider.dispose);
     final loading = provider.loadPrivateCloudSyncStatus();
     final prefs = SharedPreferencesUtil();

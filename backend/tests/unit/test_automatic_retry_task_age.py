@@ -21,7 +21,6 @@ def retry(writer, monkeypatch):  # noqa: F811
     monkeypatch.delenv(CREATION_AGE_GUARD_ENV)  # The writer fixture turns the rule off.
     due = {'id': 't1', 'description': 'Send the budget', 'completed': False, 'due_at': RECENT}
     monkeypatch.setattr(pc.action_items_db, 'get_action_items_by_ids', lambda uid, ids: [due])
-    monkeypatch.setattr(pc, 'replaceable', lambda *a: None)
     monkeypatch.setattr(pc, '_get_structured', lambda *a, **k: (MagicMock(), False))
     monkeypatch.setattr(pc.lifecycle_service, 'persist_processed_conversation', lambda *a, **k: True)
     for name in ('trigger_conversation_apps', '_extract_memories', 'update_goal_progress', 'record_usage'):
@@ -68,9 +67,9 @@ def test_only_an_automatic_retry_leaves_an_old_conversations_tasks_alone(retry, 
 
 
 def test_quiet_retry_makes_no_tasks_and_sends_nothing_then_user_retry_does_both(retry, monkeypatch):
-    create = pc.action_items_db.create_action_items_batch
+    write = pc.action_item_refresh_db.replace
     commit = MagicMock()
-    monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', commit)
+    monkeypatch.setattr(pc.action_item_refresh_db, 'replace', commit)
     monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, fn, *args, **kwargs: fn(*args, **kwargs))
     monkeypatch.setattr(pc, 'save_structured_vector', MagicMock())
     assert retry(RECENT, True, quiet=True) == (0, 0, 0)
@@ -78,7 +77,7 @@ def test_quiet_retry_makes_no_tasks_and_sends_nothing_then_user_retry_does_both(
     pc.save_structured_vector.assert_called_once()
     pc.trigger_conversation_apps.assert_not_called()
     pc.sync_action_item_reminder.assert_not_called()
-    monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', create)
+    monkeypatch.setattr(pc.action_item_refresh_db, 'replace', write)
     assert retry(RECENT, False, quiet=True) == (1, 1, 1)
     pc.trigger_conversation_apps.assert_called_once()
 

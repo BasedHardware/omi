@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
 
+import 'package:omi/pages/paywall/held_account_button.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
@@ -41,6 +42,7 @@ class SuperwallPaywallPage extends StatefulWidget {
     this.prepare,
     this.decline,
     this.hold,
+    this.onSignOut,
     this.loadTimeout = const Duration(seconds: 8),
     this.mayPresent,
   });
@@ -86,6 +88,9 @@ class SuperwallPaywallPage extends StatefulWidget {
   /// the paywall, whose own one stays hidden for this presentation.
   final ValueListenable<bool>? hold;
 
+  /// Signs the reader out from a held paywall, whose "Account" control ([HeldAccountButton]) needs it.
+  final Future<void> Function()? onSignOut;
+
   /// Test seam: replaces [showDecline] for the yearly checkout the reader left.
   final Future<bool> Function(BuildContext context, String source)? decline;
 
@@ -119,8 +124,7 @@ class SuperwallPaywallPage extends StatefulWidget {
     const placement = SuperwallService.checkoutAbandonedPlacement;
     if (!await SuperwallService.wouldPresent(placement, {'source': source, 'interval': 'year'})) return false;
     if (!context.mounted) return false;
-    final result =
-        await routeToPage(context, SuperwallPaywallPage(source: source, placement: placement), fullWindow: true);
+    final result = await routeOverSuperwall(context, SuperwallPaywallPage(source: source, placement: placement));
     return result == true;
   }
 
@@ -401,6 +405,17 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     }
   }
 
+  /// Busy meanwhile: no purchase starts on an account that is leaving.
+  Future<void> _signOut() async {
+    if (_busy || _closed || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onSignOut!();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Widget _embedded(SuperwallPaywallCallbacks callbacks) {
     final custom = widget.paywall;
     if (custom != null) return custom(callbacks);
@@ -454,10 +469,11 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
           children: [
             if (_offer != null) _embedded(callbacks),
             // Released while open: the paywall was registered without a close control.
+            // The paywall mirrors its header in right-to-left languages, with Restore across from this corner.
             if (_presented && _openedHard && !_held && !_busy)
-              Positioned(
+              PositionedDirectional(
                 top: MediaQuery.paddingOf(context).top + 8,
-                right: 12,
+                end: 12,
                 child: Material(
                   color: Colors.white,
                   shape: const CircleBorder(),
@@ -468,6 +484,20 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
                     onPressed: () => _onFinished(SuperwallPaywallFinish.declined),
                     constraints: const BoxConstraints.tightFor(width: 44, height: 44),
                     icon: const Icon(Icons.close, color: Colors.black, size: 20),
+                  ),
+                ),
+              ),
+            // A paywall that opened soft keeps its own close control in this corner, even if the hold comes back.
+            if (_presented && _openedHard && _held && !_busy && widget.onSignOut != null)
+              PositionedDirectional(
+                top: MediaQuery.paddingOf(context).top + 8,
+                end: 12,
+                child: ConstrainedBox(
+                  // Large text stops short of the paywall's centered "Omi Pro", about 80 wide.
+                  constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width / 2 - 12 - 40),
+                  child: HeldAccountButton(
+                    onSignOut: _signOut,
+                    onAction: (action) => _emitAction(action, SuperwallPaywallActionOutcome.none),
                   ),
                 ),
               ),

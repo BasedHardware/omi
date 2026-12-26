@@ -22,7 +22,6 @@ DRIVERS: dict[str, DriverEntry] = {}
 COVERED_BY: dict[str, CoveredByEntry] = {}
 SKIPS: dict[str, SkipEntry] = {}
 BODY_DIGEST = {
-    'utils.batch_pipeline.pendant_journal_routes.routes': 'c85d3af266fc406317ebc319d1851c89c7d5a101690b2e9ad257530f6502768c',
     'routers.fleet_telemetry.read_summary': '3152b3a9ec2e644280e6b176d02ed8174772586d713f314944dd5e305d0942d6',
     'routers.speaker_learning_tasks._read_payload': 'c4a13d32770bee296676edb8c8266b8d540850d2451db80cfc1fa985acdefb98',
     'parakeet.stream_handler._NemoRNNTStreamingDecoder.decode_pcm': '37cecadaf2adcc0650d318d4ac7adb316dade33610927e6ac663f9d386c9edd6',
@@ -391,6 +390,7 @@ _driver(
     neutrals={
         'limit': LIMIT,
         'device_scope_request': (None, 'post-read visibility only'),
+        'include_own_sensitive': (False, 'post-read visibility only'),
         'now': NOW,
         'as_of': (None, 'internal scan-time override; does not select a history view'),
         'budget': BUDGET,
@@ -525,7 +525,6 @@ COVERED_BY['utils.memory.canonical_graph._build_canonical_graph_items_query'] = 
     body_digest=BODY_DIGEST['utils.memory.canonical_graph._build_canonical_graph_items_query'],
 )
 for key, reason in {
-    'utils.batch_pipeline.pendant_journal_routes.routes': 'Request.stream reads HTTP request bytes in the upload adapter',
     'routers.fleet_telemetry.read_summary': 'AST false positive: Request.stream reads the incoming fleet HTTP body',
     'routers.speaker_learning_tasks._read_payload': 'AST false positive: Request.stream reads the bounded Cloud Tasks HTTP body',
     'parakeet.stream_handler._NemoRNNTStreamingDecoder.decode_pcm': 'AST false positive: torch.where selects tensor elements, not a Firestore query',

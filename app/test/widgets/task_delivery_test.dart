@@ -166,6 +166,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('saving a new task again after a lost answer resends the same key, edited text a new one',
+      (tester) async {
+    final keys = <String?>[];
+    final provider = ActionItemsProvider(createActionItemRequest: (
+        {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async {
+      keys.add(idempotencyKey);
+      return null;
+    });
+    addTearDown(provider.dispose);
+    await pump(
+        tester,
+        provider,
+        Builder(
+            builder: (context) =>
+                TextButton(onPressed: () => showActionItemFormSheet(context), child: const Text('Create'))));
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    for (final text in ['Write notes', 'Write notes', 'Write more notes']) {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('task_save_button')));
+      await tester.pumpAndSettle();
+    }
+    expect(keys, hasLength(3));
+    expect(keys.first, isNotNull);
+    expect(keys[1], keys[0]);
+    expect(keys[2], isNot(keys[0]));
+  });
+
   for (final failFirst in [false, true]) {
     testWidgets('Projects creates a first task once, retry project: $failFirst', (tester) async {
       final fixture = TaskDeliveryFixture();
