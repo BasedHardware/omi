@@ -22,6 +22,7 @@ import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/onboarding/find_device/found_devices.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
@@ -35,6 +36,8 @@ import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../helpers/render_shells.dart';
@@ -219,6 +222,19 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+class _Events implements AnalyticsAdapter {
+  final events = <(String, Map<String, Object>)>[];
+
+  @override
+  bool get isInitialized => true;
+  @override
+  Future<void> init() async {}
+  @override
+  void track({required String eventName, Map<String, Object>? properties}) => events.add((eventName, properties ?? {}));
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   @override
   Future<void> refresh({bool force = false}) async {}
@@ -275,6 +291,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'reader'});
     await SharedPreferencesUtil.init();
+    AppleWatchFlutterBridge.resetForTesting();
     phone = _Phone();
     capture = _Capture();
     devices = _Devices()..bindProviders(capture, _Recordings());
@@ -761,7 +778,7 @@ void main() {
         await tapWatch(tester);
         await settleRenderFrames(tester, frames: 25);
         expectWatchStreamed(connected);
-        void sound() => phone.watchSays(tester, 'onAudioChunk', [Uint8List(8), 1, false, 16000.0]);
+        void sound([int piece = 511]) => phone.watchSays(tester, 'onAudioChunk', [Uint8List(8), piece, false, 16000.0]);
         Future<int> heardWhen(void Function() happens) async {
           final heard = <List<int>>[];
           final stream = _service
@@ -792,14 +809,138 @@ void main() {
         await tester.runAsync(() => devices.dropLinkOfPreviousAccount());
         await tester.runAsync(() => _service.ensureConnection(_watchId, force: true));
         await settleRenderFrames(tester, frames: 25);
-        expect(await heardWhen(sound), 0, reason: 'recorded for another account');
+        expect(await heardWhen(sound), 0, reason: 'from before the sign-in');
         expect(phone.calls, isNot(contains('stopRecording')));
         expect(phone.calls, isNot(contains('startRecording')));
 
         phone.watchSays(tester, 'onRecordingStarted');
-        expect(await heardWhen(sound), 1, reason: 'its own recording');
+        expect(await heardWhen(sound), 0, reason: 'left over from the recording before');
+        expect(await heardWhen(() => sound(0)), 1, reason: 'its own recording');
+        expect(await heardWhen(() => sound(512)), 0, reason: 'left over from the recording before');
+        expect(await heardWhen(() => sound(0)), 0, reason: 'left over from the recording before');
+        expect(await heardWhen(() => sound(1)), 1);
+        expect(await heardWhen(() => sound(15)), 1, reason: 'after a short gap');
+
+        phone.watchSays(tester, 'onRecordingStarted');
+        expect(await heardWhen(() => sound(16)), 0, reason: 'left over from the recording before');
+        expect(await heardWhen(() => sound(0)), 1, reason: 'its next recording');
       });
     }
+
+    watchTest('sound left over from an older recording is not heard after the app was closed', (tester) async {
+      final heard = <WatchRecording>[];
+      Future<void> says(String method, [List<Object?>? args]) async {
+        AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
+        phone.watchSays(tester, method, args);
+        await tester.pump();
+        heard.add(AppleWatchFlutterBridge.recording.value);
+      }
+
+      await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      await tester.runAsync(clearPreferencesForSignOut);
+      SharedPreferencesUtil().uid = 'next';
+      AppleWatchFlutterBridge.resetForTesting();
+      await says('onAudioChunk', [Uint8List(8), 40, false, 16000.0]);
+      await says('onRecordingStarted');
+      await says('onAudioChunk', [Uint8List(8), 41, false, 16000.0]);
+      await says('onAudioChunk', [Uint8List(8), 0, false, 16000.0]);
+      expect(heard, [
+        WatchRecording.unknown,
+        WatchRecording.started,
+        WatchRecording.unknown,
+        WatchRecording.running,
+      ]);
+    });
+
+    for (final omi in [null, 'near', 'far']) {
+      for (final fails in [false, true]) {
+        watchTest(
+            'a tapped Watch counts as paired ${fails ? 'not when it fails' : 'once, as a Watch'}'
+            '${omi == null ? '' : ', with an Omi $omi'}', (tester) async {
+          final sent = _Events();
+          await tester.runAsync(() async {
+            AnalyticsManager.configure(sent);
+            await AnalyticsManager.init();
+            AnalyticsManager().identify();
+          });
+          addTearDown(AnalyticsManager.resetForTesting);
+          Future<List<Object?>> paired() async {
+            await tester.runAsync(() => AnalyticsManager.flushPending(force: true));
+            return [
+              for (final (name, properties) in sent.events)
+                if (name == 'Device Paired') properties['type'],
+            ];
+          }
+
+          if (omi != null) await haveOmi(tester, near: omi == 'near');
+          final before = await paired();
+          expect(before, isNot(contains('appleWatch')));
+          if (fails) phone.answer = _Answer.nothing;
+          await pumpConnectPage(tester);
+          await tapWatch(tester);
+          await settleRenderFrames(tester, frames: 60);
+          if (fails) await waitUntilLetGo(tester);
+          await settleLetGo(tester);
+          expect(await paired(), [...before, if (!fails) 'appleWatch']);
+
+          if (fails) phone.answer = _Answer.started;
+          await tapWatch(tester);
+          await settleRenderFrames(tester, frames: 60);
+          await settleLetGo(tester);
+          expect(await paired(), [...before, 'appleWatch'], reason: 'once');
+        });
+      }
+    }
+
+    watchTest('a linked Watch the app does not stream is linked anew by the next tap', (tester) async {
+      await tester.runAsync(() => SharedPreferencesUtil().btDeviceSet(_watchDevice));
+      phone
+        ..answer = _Answer.nothing
+        ..install(tester);
+      await restart(tester);
+      expect(devices.connectedDevice?.id, _watchId);
+      // The stream ended, the link stayed.
+      capture.recordingState = RecordingState.stop;
+      expect(devices.capturedDeviceId, isNull);
+
+      final connected = await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      await waitUntilLetGo(tester);
+      expect(connected, isEmpty);
+      expect(devices.isConnected, isFalse);
+
+      phone.answer = _Answer.started;
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 25);
+      expect(connected, [DeviceType.appleWatch]);
+      expect(devices.capturedDeviceId, _watchId);
+    });
+
+    watchTest('a phone recording that began on the microphone page leaves a linked Watch linked', (tester) async {
+      await tester.runAsync(() => SharedPreferencesUtil().btDeviceSet(_watchDevice));
+      phone.install(tester);
+      await restart(tester);
+      phone
+        ..mic = false
+        ..calls.clear();
+      await pumpConnectPage(tester);
+      await tapWatch(tester);
+      await settleRenderFrames(tester, frames: 10);
+      capture.phoneRecording(true);
+      addTearDown(() => capture.phoneRecording(false));
+      phone.mic = true;
+      await tester.tap(find.text(_l10n.grantPermissionButton));
+      await settleRenderFrames(tester);
+      await tester.tap(find.text(_l10n.continueButton));
+      await settleRenderFrames(tester, frames: 25);
+      await settleLetGo(tester);
+      expect(find.text(_l10n.recordingWithYourPhone), findsOneWidget);
+      expect(devices.connectedDevice?.id, _watchId);
+      expect(phone.calls, isNot(contains('startRecording')));
+    });
 
     for (final after in ['signing in as the same person', 'nothing']) {
       watchTest('the live sound of a recording goes on after $after', (tester) async {

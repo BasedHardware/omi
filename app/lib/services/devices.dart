@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:collection/collection.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
@@ -360,6 +362,7 @@ class DeviceService {
 
   void start() {
     _status = DeviceServiceStatus.ready;
+    if (defaultTargetPlatform == TargetPlatform.iOS) WatchTransport.listen();
 
     // TODO: Start watchdog to discover automatically, re-connect automatically
   }

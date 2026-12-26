@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -14,7 +16,28 @@ class AppleWatchFlutterBridge implements WatchRecorderFlutterAPI {
   static final recording = ValueNotifier(WatchRecording.unknown);
 
   /// Who was signed in when the Watch began its recording: its live sound is theirs, as its file is.
+  /// Kept on the phone too: sound the Watch could not send yet may come after the app was closed.
   static String? _recordedFor;
+  static const recordedForKey = 'watchRecordedFor';
+
+  /// The number of the next piece of sound of the recording that began last. Each recording counts from 0, so a
+  /// piece out of turn is left over from an older one. Null while every piece is taken.
+  static int? _nextPiece;
+
+  /// Pieces of 1.5 seconds that may be missing in between.
+  static const _missingPieces = 20;
+
+  static String? get _lastRecordedFor {
+    if (_recordedFor == null) {
+      final stored = SharedPreferencesUtil().getString(recordedForKey);
+      if (stored.isNotEmpty) _recordedFor = stored;
+    }
+    return _recordedFor;
+  }
+
+  /// As in an app that was just opened.
+  @visibleForTesting
+  static void resetForTesting() => _recordedFor = _nextPiece = null;
 
   /// Ends what the Watch records at sign-out. Only in reach: the iPhone would hold the stop for later, where it
   /// could end a recording of the next account.
@@ -50,14 +73,22 @@ class AppleWatchFlutterBridge implements WatchRecorderFlutterAPI {
 
   @override
   void onAudioChunk(Uint8List audioChunk, int chunkIndex, bool isLast, double sampleRate) {
-    if (_recordedFor != null && _recordedFor != SharedPreferencesUtil().uid) return;
+    if ((_lastRecordedFor ?? SharedPreferencesUtil().uid) != SharedPreferencesUtil().uid) return;
+    final next = _nextPiece;
+    if (next != null) {
+      if (chunkIndex < next || chunkIndex > (next == 0 ? 0 : next + _missingPieces)) return;
+      _nextPiece = chunkIndex + 1;
+    }
     if (recording.value == WatchRecording.unknown) recording.value = WatchRecording.running;
     onChunk?.call(audioChunk, chunkIndex, isLast, sampleRate);
   }
 
   @override
   void onRecordingStarted() {
-    _recordedFor = SharedPreferencesUtil().uid;
+    final uid = SharedPreferencesUtil().uid;
+    if (_nextPiece != null || (_lastRecordedFor ?? uid) != uid) _nextPiece = 0;
+    _recordedFor = uid;
+    if (uid.isNotEmpty) unawaited(SharedPreferencesUtil().saveString(recordedForKey, uid));
     recording.value = WatchRecording.started;
     onRecordingStartedCb?.call();
   }

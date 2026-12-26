@@ -93,7 +93,10 @@ Future<bool> _connectWatch(BuildContext context, BtDevice device, OnboardingProv
     if (allowed != true) return false;
   }
 
-  final linkedBefore = devices.connectedDevice?.id == device.id && SharedPreferencesUtil().btDevice.id == device.id;
+  // A phone recording may have begun on the pages before.
+  _requireFreeCapture(devices);
+  // Only one the app streams: a link without its sound is made anew.
+  final linkedBefore = devices.capturedDeviceId == device.id && SharedPreferencesUtil().btDevice.id == device.id;
   AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
   devices.tryDevice(device.id);
   try {
