@@ -32,13 +32,17 @@ vi.mock('../lib/screenContext', () => ({
 vi.mock('../lib/actionPlanner', () => ({
   looksLikeAction: () => !!wait.plan,
   looksLikeRawPlan: () => false,
-  planActions: async () => {
+  planActions: async (_: string, deps: { callLLM: (prompt: string) => Promise<string> }) => {
     planned()
+    await deps.callLLM('plan')
     await wait.plan?.()
     return { ok: true, plan: {} }
   }
 }))
-vi.mock('../lib/agentLLM', () => ({ callAgentLLM: vi.fn() }))
+const askPlanner = vi.fn(async (_prompt: string, _canSend: () => boolean) => '')
+vi.mock('../lib/agentLLM', () => ({
+  callAgentLLM: (prompt: string, canSend: () => boolean) => askPlanner(prompt, canSend)
+}))
 vi.mock('../lib/agentTask', () => ({
   detectAgentTask: detect,
   resolveTaskCwd: async () => {
@@ -54,8 +58,10 @@ vi.mock('../lib/preferences', () => ({
   clearUserScopedPreferences: vi.fn(),
   resetOnboarding: vi.fn()
 }))
-const save = vi.fn(async (_: unknown) => null)
-vi.mock('../lib/desktopChatMessages', () => ({ saveDesktopMessage: (r: unknown) => save(r) }))
+const save = vi.fn(async (_: unknown, _canSend: () => boolean) => null)
+vi.mock('../lib/desktopChatMessages', () => ({
+  saveDesktopMessage: (r: unknown, canSend: () => boolean) => save(r, canSend)
+}))
 vi.mock('../lib/chatQuotaGate', () => ({
   createChatQuotaGate: () => ({
     check: async () => {
@@ -69,6 +75,7 @@ vi.mock('../lib/chatQuotaGate', () => ({
 import { useChat } from './useChat'
 import { addAttachments, clearAttachments, getPendingAttachments } from '../lib/chatAttachments'
 import { reconcileAccountForSignIn } from '../lib/authTeardown'
+import { endSessions } from '../lib/ownerGuard'
 
 const user = (uid: string): User => ({ uid, getIdToken: async () => `token-${uid}` })
 const announce = (): void => listeners.forEach((fn) => fn(auth.currentUser))
@@ -84,6 +91,8 @@ const claude = [{ id: 'claude', connected: true, displayName: 'Claude' }]
 let sent: { authorization: string; text: string }[] = []
 let status = 200
 let engine = 'legacy_sse'
+let chatEvent = (_: unknown): void => {}
+let cardEvent = (_: unknown): void => {}
 const omi = {
   automationEnabled: true,
   automationTargetWindow: async () => null,
@@ -92,8 +101,15 @@ const omi = {
   getLocalConversation: vi.fn(async (): Promise<unknown> => null),
   insertLocalConversation: vi.fn(async (_: unknown) => {}),
   notifyConversationsChanged: vi.fn(),
-  onMainChatEvent: () => () => {},
-  mainChatSend: vi.fn(async () => ({ ok: true, text: 'Answer' })),
+  onMainChatEvent: (fn: typeof chatEvent) => {
+    chatEvent = fn
+    return () => {}
+  },
+  onAgentCardEvent: (fn: typeof cardEvent) => {
+    cardEvent = fn
+    return () => {}
+  },
+  mainChatSend: vi.fn(async (_: { requestId: string }) => ({ ok: true, text: 'Answer' })),
   mainChatCancel: vi.fn(async () => true),
   codingAgentList: vi.fn(async (): Promise<unknown> => []),
   onCodingAgentEvent: () => () => {},
@@ -236,7 +252,10 @@ describe('useChat and the session', () => {
     const chat = await open()
     act(() => chat.current.switchThread('thread-1'))
     expect(chat.current.currentThreadId).toBe('thread-1')
-    await act(() => next('two'))
+    await act(async () => {
+      auth.currentUser = null
+      announce()
+    })
     expect(chat.current.currentThreadId).toBeNull()
   })
 
@@ -289,6 +308,128 @@ describe('useChat and the session', () => {
     act(() => chat.current.recordVoiceTurn('said', 'answered'))
     expect(omi.voiceHubRecordTurn).not.toHaveBeenCalled()
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it('sends and records nothing while nobody is signed in any more', async () => {
+    const chat = await open()
+    await act(async () => {
+      auth.currentUser = null
+      announce()
+    })
+    omi.insertLocalConversation.mockClear()
+    const onRefused = vi.fn()
+    await act(async () => {
+      await chat.current.send('typed after', { onRefused })
+      chat.current.recordVoiceTurn('said', 'answered')
+      await next('two')
+    })
+    expect(onRefused).toHaveBeenCalled()
+    nothingLeft()
+    expect(save).not.toHaveBeenCalled()
+    expect(omi.voiceHubRecordTurn).not.toHaveBeenCalled()
+    expect(omi.insertLocalConversation).not.toHaveBeenCalled()
+    expect(chat.current.history).toEqual([])
+  })
+
+  it('sends what was typed during the start only for the sign-in of this device', async () => {
+    vi.useFakeTimers()
+    auth.currentUser = null
+    announce()
+    const chat = await open()
+    await act(async () => {
+      const done = chat.current.send('first')
+      await vi.advanceTimersByTimeAsync(400)
+      await next('two')
+      await vi.advanceTimersByTimeAsync(3_000)
+      await done
+    })
+    nothingLeft()
+    expect(chat.current.history).toEqual([])
+  })
+
+  it.each(['planner', 'typed', 'voice'])(
+    'lets no request leave after its session: %s',
+    async (which) => {
+      engine = 'pi_mono'
+      const chat = await open()
+      if (which === 'planner') wait.plan = async () => {}
+      await act(async () => {
+        if (which === 'voice') chat.current.recordVoiceTurn('said', 'answered')
+        else await chat.current.send('hello')
+      })
+      const checks = [...askPlanner.mock.calls, ...save.mock.calls].map((c) => c[1])
+      expect(checks).toHaveLength(which === 'planner' ? 1 : 2)
+      expect(checks.map((canSend) => canSend())).not.toContain(false)
+      auth.currentUser = user('two') // not announced yet
+      expect(checks.map((canSend) => canSend())).not.toContain(true)
+    }
+  )
+
+  it('opens the next session in a thread of its own', async () => {
+    const chat = await open()
+    await act(() => chat.current.send('hello'))
+    const first = omi.insertLocalConversation.mock.calls[0][0] as { id: string }
+    await act(() => next('two'))
+    omi.insertLocalConversation.mockClear()
+    await act(() => chat.current.send('again'))
+    const second = omi.insertLocalConversation.mock.calls[0][0] as { id: string }
+    expect(second.id).not.toBe(first.id)
+  })
+
+  it('shows its thread again when a sign-out failed', async () => {
+    omi.getLocalConversation.mockResolvedValue({ messages: [{ role: 'user', content: 'stored' }] })
+    const chat = await open()
+    let over = (): void => {}
+    await act(async () => void (over = endSessions()))
+    expect(chat.current.history).toEqual([])
+    await act(async () => over())
+    expect(chat.current.history.map((m) => m.content)).toEqual(['stored'])
+  })
+
+  it.each(['before', 'after'])(
+    'starts once this device is ready, when it opened %s the sign-in',
+    async (when) => {
+      let chat = when === 'before' ? await open() : null
+      await act(async () => {
+        auth.currentUser = user('two')
+        announce()
+      })
+      chat ??= await open()
+      const opened = chat
+      await act(() => opened.current.send('too early'))
+      nothingLeft()
+      await act(() => reconcileAccountForSignIn('two'))
+      await act(() => opened.current.send('hello'))
+      expect(sent.map((s) => s.authorization)).toEqual(['Bearer token-two'])
+    }
+  )
+
+  it('changes no thread and shows no card after its session', async () => {
+    const chat = await open()
+    await act(() => chat.current.send('hello'))
+    const { id } = omi.insertLocalConversation.mock.calls[0][0] as { id: string }
+    auth.currentUser = user('two') // not announced yet
+    act(() => {
+      chat.current.switchThread('thread-1')
+      chat.current.selectApp('app-1')
+      cardEvent({ chatId: id, id: 'card', blocks: [{ id: 'b' }] })
+    })
+    expect(chat.current.currentThreadId).toBeNull()
+    expect(chat.current.selectedAppId).toBeNull()
+    expect(chat.current.history).toHaveLength(2)
+  })
+
+  it('cancels an answer that is accepted only after it was dismissed', async () => {
+    engine = 'pi_mono'
+    const chat = await open()
+    omi.mainChatSend.mockImplementationOnce(async ({ requestId }) => {
+      chat.current.reset()
+      chatEvent({ type: 'accepted', requestId, runId: 'run-1' })
+      return { ok: true, text: 'late' }
+    })
+    await act(() => chat.current.send('hello'))
+    expect(omi.mainChatCancel).toHaveBeenCalledWith('run-1')
+    expect(chat.current.history).toEqual([])
   })
 
   it('gives the text back while the next session is still being set up', async () => {

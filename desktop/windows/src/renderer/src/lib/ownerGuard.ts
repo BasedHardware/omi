@@ -90,15 +90,28 @@ export function captureSession(): () => boolean {
 }
 
 /**
- * For a whole part of the signed-in app, such as the chat. It can open before the saved
- * sign-in is restored: the first session it sees is then its own.
+ * The same for a part of the app that can open before the saved sign-in is restored. Until
+ * then it waits for the account this device is set up for, and for no other: anybody else, a
+ * sign-out, or a device without an account ends it for good.
  */
 export function captureFirstSession(): () => boolean {
+  if (auth.currentUser) return captureSession()
   watchAccount()
-  let session = auth.currentUser ? captureSession() : null
+  const saved = localStorage.getItem(LAST_UID_KEY)
+  const start = accountChanges
+  const restoring = (): boolean => {
+    if (!saved || signingOut || localStorage.getItem(LAST_UID_KEY) !== saved) return false
+    const uid = auth.currentUser?.uid
+    return uid ? uid === saved && accountChanges <= start + 1 : accountChanges === start
+  }
+  let session: (() => boolean) | null = null
   return () => {
-    if (!session && auth.currentUser) session = captureSession()
-    return session ? session() : !signingOut
+    if (!session) {
+      if (!restoring()) session = () => false
+      else if (accountChanges === start || !accountReady(saved!)) return true
+      else session = captureSession()
+    }
+    return session()
   }
 }
 

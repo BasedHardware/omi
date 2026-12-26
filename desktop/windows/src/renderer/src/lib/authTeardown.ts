@@ -18,6 +18,7 @@ import { resetMemoriesCache } from './memoriesCache'
 import { resetGoalsCache } from './goalsCache'
 import { resetKnowledgeGraphCache } from './knowledgeGraphCache'
 import { resetTasksCache } from './tasksCache'
+import { clearOnboardingGraph } from './onboardingGraph'
 
 // Standalone user-scoped localStorage keys (the device-prefs blob and sidebar
 // collapse state are machine-scoped and NOT listed here).
@@ -99,6 +100,7 @@ export async function teardownUserData(
   resetGoalsCache()
   resetKnowledgeGraphCache()
   resetTasksCache()
+  clearOnboardingGraph()
   // 4. Per-uid cold-start snapshots (persistentCache): the last-known page data
   //    mirrored to localStorage so surfaces render instantly on the next launch.
   //    Keys are already uid-scoped, but purge them all so a second account on this

@@ -23,6 +23,7 @@ vi.mock('../lib/knowledgeGraphClient', () => ({
 
 import { useKnowledgeGraph } from './useKnowledgeGraph'
 import { reconcileAccountForSignIn, teardownUserData } from '../lib/authTeardown'
+import { addUserNode, getOnboardingGraph } from '../lib/onboardingGraph'
 import { cache } from '../lib/knowledgeGraphCache'
 
 const graphOf = (id: string): KnowledgeGraph => ({
@@ -161,4 +162,13 @@ describe('useKnowledgeGraph and the session', () => {
       vi.useRealTimers()
     }
   })
+})
+
+it('forgets the map drawn during the set-up with the other local data', async () => {
+  const omi = { localGraphUpsert: async () => graphOf('user') }
+  ;(window as unknown as { omi: unknown }).omi = omi
+  await addUserNode('Name')
+  expect(getOnboardingGraph().nodes).toHaveLength(1)
+  await teardownUserData('one', 'sign-out')
+  expect(getOnboardingGraph().nodes).toEqual([])
 })

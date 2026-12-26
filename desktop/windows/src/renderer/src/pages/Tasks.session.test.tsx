@@ -43,6 +43,7 @@ async function nextSession(uid: string): Promise<void> {
 }
 const open = vi.fn()
 const omi = {
+  tasksReconcile: vi.fn(async () => {}),
   tasksListIncomplete: open,
   tasksListCompleted: async () => [],
   tasksCreate: vi.fn(async () => {}),
@@ -112,6 +113,55 @@ describe('Tasks and the session', () => {
     act(announce)
     expect(screen.queryByText('first list')).toBeNull()
     expect(cache.items).toBeNull()
+  })
+
+  it('reads nothing while nobody is signed in', async () => {
+    open.mockResolvedValue([row('first list')])
+    show()
+    await screen.findByText('first list')
+    open.mockClear()
+    auth.currentUser = null
+    await act(async () => announce())
+    expect(open).not.toHaveBeenCalled()
+    expect(cache.items).toBeNull()
+    expect(screen.queryByText('first list')).toBeNull()
+  })
+
+  it('reads the list once this device is ready, when it opened before that', async () => {
+    open.mockResolvedValue([row('first list')])
+    auth.currentUser = { uid: 'two' }
+    show()
+    await act(async () => {})
+    expect(open).not.toHaveBeenCalled()
+    await act(() => reconcileAccountForSignIn('two'))
+    expect(await screen.findByText('first list')).not.toBeNull()
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+  })
+
+  it('reads nothing more after it was closed', async () => {
+    const page = show()
+    await waitFor(() => expect(open).toHaveBeenCalled())
+    page.unmount()
+    open.mockClear()
+    await act(() => nextSession('two'))
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('refreshes only within its session, and can do so again in the next one', async () => {
+    open.mockResolvedValue([row('first list')])
+    show()
+    await screen.findByText('first list')
+    const refresh = (): boolean => fireEvent.click(screen.getByTitle('Refresh'))
+    auth.currentUser = { uid: 'two' } // not announced yet
+    refresh()
+    expect(omi.tasksReconcile).not.toHaveBeenCalled()
+    auth.currentUser = { uid: 'one' }
+    omi.tasksReconcile.mockReturnValueOnce(never())
+    refresh()
+    expect(omi.tasksReconcile).toHaveBeenCalledTimes(1)
+    await act(() => nextSession('two'))
+    await act(async () => void refresh())
+    expect(omi.tasksReconcile).toHaveBeenCalledTimes(2)
   })
 
   it('keeps no titles that arrive after their session', async () => {

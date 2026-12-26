@@ -26,6 +26,9 @@ vi.mock('../../lib/voice/voiceController', () => ({
   speakText: (text: string) => speakSpy(text)
 }))
 
+let sessionOpen = true
+vi.mock('../../lib/ownerGuard', () => ({ captureSession: () => () => sessionOpen }))
+
 import { ChatBridgeHost } from './ChatBridgeHost'
 import { planChatPublish } from './chatPublishSchedule'
 import { onUsageLimit, dismissUsageLimit, type UsageLimitReason } from '../../lib/usageLimit'
@@ -37,6 +40,7 @@ let published: BarChatState[]
 
 beforeEach(() => {
   vi.clearAllMocks()
+  sessionOpen = true
   barSendCb = null
   reqStateCb = null
   usageLimitCb = null
@@ -93,6 +97,31 @@ describe('ChatBridgeHost', () => {
     await settle()
     expect(sendSpy).toHaveBeenCalledWith('spoken while busy', { fromVoice: true })
   })
+
+  it.each(['its session ends', 'the app closes'])(
+    'sends no waiting message, and stops waiting, once %s',
+    async (how) => {
+      vi.useFakeTimers()
+      try {
+        chat = { ...chat, sending: true, agentActive: true } // would wait for minutes
+        const { rerender, unmount } = render(<ChatBridgeHost />)
+        barSendCb?.({ text: 'first', fromVoice: true })
+        barSendCb?.({ text: 'second', fromVoice: true })
+        await act(async () => void (await vi.advanceTimersByTimeAsync(200)))
+        if (how === 'the app closes') unmount()
+        else {
+          sessionOpen = false
+          chat = { ...chat, sending: false, agentActive: false }
+          rerender(<ChatBridgeHost />)
+        }
+        await act(async () => void (await vi.advanceTimersByTimeAsync(200)))
+        expect(sendSpy).not.toHaveBeenCalled()
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
 
   it('publishes the projected state to the bar on mount (idle)', () => {
     render(<ChatBridgeHost />)

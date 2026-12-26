@@ -77,7 +77,7 @@ export function useKnowledgeGraph(): {
       if (cancelled || !sameOwner()) return
       try {
         if (!cache.loaded) {
-          const g = await fetchKnowledgeGraph()
+          const g = await fetchKnowledgeGraph(sameOwner)
           if (cancelled || !sameOwner()) return
           cache.graph = g
           cache.error = null
@@ -122,12 +122,12 @@ export function useKnowledgeGraph(): {
     setRebuilding(true)
     setError(null)
     try {
-      await rebuildKnowledgeGraph()
+      await rebuildKnowledgeGraph(sameOwner)
       if (!sameOwner()) return
       const hadGraph = (cache.graph?.nodes.length ?? 0) > 0
       const poll = async (): Promise<KnowledgeGraph> => {
         if (!sameOwner()) throw new Error('Session ended')
-        return fetchKnowledgeGraph()
+        return fetchKnowledgeGraph(sameOwner)
       }
       const g = await pollRebuiltGraph(poll, hadGraph)
       if (!sameOwner()) return
@@ -158,7 +158,7 @@ export function useKnowledgeGraph(): {
     const sameOwner = captureSession()
     if (!sameOwner()) return
     try {
-      const g = await fetchKnowledgeGraph()
+      const g = await fetchKnowledgeGraph(sameOwner)
       if (!sameOwner()) return
       cache.graph = g
       cache.error = null
