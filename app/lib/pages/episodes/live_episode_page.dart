@@ -119,11 +119,12 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
   /// re-reads it itself; its title lands here when the server names it.
   Timer? _v3Refresh;
   Timer? _fallbackRefresh;
-  LivePreviewController? _preview;
+  AppLifecycleListener? _fallbackLifecycle;
+  bool _fallbackActive = false;
 
   // The capture poll stops after the first segment. Fetch later batch finals while this page is visible.
   void _syncFallbackRefresh() {
-    if (_preview?.vendorFallbackActive != true) {
+    if (!_fallbackActive || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
       _fallbackRefresh?.cancel();
       _fallbackRefresh = null;
     } else if (_fallbackRefresh == null && !_released) {
@@ -133,7 +134,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
   }
 
   void _refreshFinals() {
-    if (_released || !mounted || _preview?.vendorFallbackActive != true) return;
+    if (_released || !mounted || !_fallbackActive) return;
     if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
         ModalRoute.isCurrentOf(context) != true) {
       return;
@@ -172,7 +173,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     _tick?.cancel();
     _v3Refresh?.cancel();
     _fallbackRefresh?.cancel();
-    _preview?.removeListener(_syncFallbackRefresh);
+    _fallbackLifecycle?.dispose();
     _episodes?.unwatch();
     ListenClientState.instance.capturePageClosed();
   }
@@ -184,9 +185,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     final transcriptFirst = widget.initialTab == LiveEpisodeTab.transcript || ExperimentalDesign.enabled;
     _tabs = TabController(length: 2, vsync: this, initialIndex: transcriptFirst ? 1 : 0);
     ListenClientState.instance.capturePageOpened();
-    _preview = context.read<CaptureProvider>().livePreview;
-    _preview?.addListener(_syncFallbackRefresh);
-    _syncFallbackRefresh();
+    _fallbackLifecycle = AppLifecycleListener(onStateChange: (_) => _syncFallbackRefresh());
     _episodes = context.read<EpisodeProvider?>();
     _episodes?.watch();
     // The running length and "updated N min ago" move on their own.
@@ -397,6 +396,11 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
   Widget build(BuildContext context) => FooterGlassGroup(child: _page(context));
 
   Widget _page(BuildContext context) {
+    final fallback = context.select<CaptureProvider, bool>((c) => c.livePreview?.vendorFallbackActive == true);
+    if (_fallbackActive != fallback) {
+      _fallbackActive = fallback;
+      _syncFallbackRefresh();
+    }
     final design = ExperimentalDesign.of(context);
     if (_handedOver == null && design && !_finishing && _held == null) {
       final live = context.select<ConversationsV3Provider?, ServerConversation?>(shownLive);

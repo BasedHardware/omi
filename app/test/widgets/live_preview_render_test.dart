@@ -444,19 +444,21 @@ void main() {
       await tester.pump(const Duration(seconds: 15));
       expect(capture.refreshes, 2);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(capture.refreshes, 3);
       final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
       unawaited(navigator.push<void>(MaterialPageRoute(builder: (_) => const SizedBox.shrink())));
       await tester.pump();
       await tester.pump(const Duration(seconds: 15));
-      expect(capture.refreshes, 2);
+      expect(capture.refreshes, 3);
       navigator.pop();
       await tester.pump();
       await tester.pump(const Duration(seconds: 15));
-      expect(capture.refreshes, 3);
+      expect(capture.refreshes, 4);
       await tester.pumpWidget(const SizedBox.shrink());
       preview.endCapture();
       await tester.pump(const Duration(seconds: 15));
-      expect(capture.refreshes, 3);
+      expect(capture.refreshes, 4);
     });
   }
 
