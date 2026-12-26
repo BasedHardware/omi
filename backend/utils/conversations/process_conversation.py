@@ -175,7 +175,7 @@ from utils.conversations.projection_payload import (
     omit_null_processing_state,
     strip_client_processing,
 )
-from utils.conversations import demand_processing
+from utils.conversations import demand_processing, task_dates
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.subjects import infer_subject_from_segments
 from utils.conversations.owner_attribution import (
@@ -2369,11 +2369,14 @@ def _write_action_items(
         # A retry of a rewrite delivers again what an interrupted attempt committed, so an attempt that
         # fails at the vectors queues nothing. A retry of a capture finds its marker consumed.
         rewritten = bool(result.removed or result.kept or len(result.live) > len(result.created))
-        _deliver_written_action_items(uid, conversation, result, after_vectors=rewritten and not finalization_job_id)
+        ask = not rewritten and trigger not in (ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.MERGE)
+        _deliver_written_action_items(
+            uid, conversation, result, after_vectors=rewritten and not finalization_job_id, ask=ask
+        )
 
 
 def _deliver_written_action_items(
-    uid: str, conversation: Conversation, result: Rewrite, *, after_vectors: bool
+    uid: str, conversation: Conversation, result: Rewrite, *, after_vectors: bool, ask: bool = False
 ) -> None:
     action_item_ids = [row['id'] for row in result.live]
     logger.info(f"Saved {len(result.created)} action items for conversation {conversation.id}")
@@ -2391,10 +2394,12 @@ def _deliver_written_action_items(
             },
         )
 
+    asking = ask and bool(task_dates.undated(conversation, result.live))
+    already_due = {row['id'] for row in result.live if asking and row.get('due_at')}
     try:
         if deleted_after_wait(uid, conversation.id):
             return
-        saved_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
+        saved_items = [] if asking else action_items_db.get_action_items_by_ids(uid, action_item_ids)
     except Exception:
         # Tasks are already committed. Defer reminders rather than guessing from
         # extraction state or turning this derived read into a processing failure.
@@ -2407,7 +2412,8 @@ def _deliver_written_action_items(
             outcome='degraded',
         )
         saved_items = []
-    for action_item in saved_items:
+
+    def remind(action_item):
         if action_item.get('due_at') and not late_reminder_passed(conversation.id, action_item['due_at']):
             send_action_item_data_message(
                 user_id=uid,
@@ -2419,21 +2425,35 @@ def _deliver_written_action_items(
                 deleted=bool(action_item.get('deleted')),
             )
 
-    @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
-    def _run_auto_sync():
-        # An old conversation keeps its tasks in Omi only.
-        if skip_old_export('process_conversation', conversation.id, conversation_ended_at(conversation), result.live):
-            return
-        if may_send_tasks(uid, conversation.id):
-            asyncio.run(auto_sync_action_items_batch(uid, result.live))
+    for action_item in saved_items:
+        remind(action_item)
 
+    @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
+    def _run_auto_sync(items=None, dated=()):
+        items = result.live if items is None else items
+        export = not skip_old_export(
+            'process_conversation', conversation.id, conversation_ended_at(conversation), items
+        )
+        if not (export or dated or already_due) or not may_send_tasks(uid, conversation.id):
+            return
+        if export:
+            asyncio.run(auto_sync_action_items_batch(uid, items))
+        for row in items:
+            if row['id'] in dated or row['id'] in already_due:
+                remind(row)
+
+    def _date_then_sync():
+        # The date transaction checks the deletion marker before asking. Delivery checks it again.
+        task_dates.ask_then(uid, conversation, result.live, _run_auto_sync)
+
+    job = _date_then_sync if asking else _run_auto_sync
     if not after_vectors:
-        submit_with_context(postprocess_executor, _run_auto_sync)
+        submit_with_context(postprocess_executor, job)
     upsert_action_item_vectors_batch(
         uid, [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
     )
     if after_vectors:
-        submit_with_context(postprocess_executor, _run_auto_sync)
+        submit_with_context(postprocess_executor, job)
 
 
 def _conversation_people(uid: str, conversation: Conversation) -> list[Person]:
