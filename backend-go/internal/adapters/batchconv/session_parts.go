@@ -19,6 +19,12 @@ const (
 	partsDocumentBudget = 900 << 10
 )
 
+// ErrPartsPreparation marks a local encoding or validation failure before a write.
+var ErrPartsPreparation = errors.New("batchconv: could not prepare transcript parts")
+
+// ErrPartsBudget marks a local document or transaction budget check before a write.
+var ErrPartsBudget = errors.New("batchconv: transcript parts over local budget")
+
 // ErrPartsUnavailable refuses a write to a conversation whose transcript is in parts when
 // this writer may not rewrite them: the switch is off, the row is excluded, or its parts
 // cannot be verified. The stored transcript stays readable and the write is retried.
@@ -111,7 +117,7 @@ func (s SessionWriter) partition(owner, cid string, stored map[string]any, prior
 		// One part is left: it is stored inline again and every previous part retires.
 		write = &transcriptparts.Write{Blobs: map[string][]byte{}}
 	case err != nil:
-		return nil, errors.Join(err, &docstore.DocumentSizeError{})
+		return nil, errors.Join(ErrPartsPreparation, err, &docstore.DocumentSizeError{})
 	default:
 		fields[transcriptField] = write.Manifest
 	}
@@ -122,7 +128,7 @@ func (s SessionWriter) partition(owner, cid string, stored map[string]any, prior
 		written += len(blob)
 	}
 	if oversized(owner, cid, stored, fields) || written > transcriptparts.MaxWriteBytes {
-		return nil, &docstore.DocumentSizeError{}
+		return nil, errors.Join(ErrPartsBudget, &docstore.DocumentSizeError{})
 	}
 	var marker map[string]any
 	if retiring := transcriptparts.Retiring(before, write.Live); len(retiring) != 0 {

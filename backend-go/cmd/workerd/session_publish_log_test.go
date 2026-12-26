@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -73,4 +75,16 @@ func TestPublicationSizeCacheCountsDistinctSessions(t *testing.T) {
 	check(now, "other", "false", 0)
 	check(now, "native_record", "true", 1)
 	check(now.Add(publicationForget+publicationRetryMax+time.Second), "native_record", "true", 0)
+}
+
+func TestPublicationLocalLimitsAreNotFirestoreRejections(t *testing.T) {
+	for marker, limit := range map[error]string{batchconv.ErrPartsPreparation: "multipart_prepare", batchconv.ErrPartsBudget: "multipart_budget"} {
+		var out bytes.Buffer
+		p := recordPublisher{logger: slog.New(slog.NewTextHandler(&out, nil))}
+		p.logFailure(&sessionstore.FlushError{Err: errors.Join(marker, fmt.Errorf("private path"), &docstore.DocumentSizeError{})})
+		line := out.String()
+		if !strings.Contains(line, "cause=size") || !strings.Contains(line, "size_limit="+limit) || strings.Contains(line, "document_1048576") || strings.Contains(line, "private") {
+			t.Fatal(line)
+		}
+	}
 }

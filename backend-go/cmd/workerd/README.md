@@ -506,9 +506,11 @@ by cause. A failed flush also logs its session kind, protection level and
 `never_flushed` (no session revision acknowledged yet). A live conversation can
 already have text even then. The level comes from the session and can differ
 from the current document. Handoffs and erased or absent sessions are excluded. Neither counter
-measures distinct owners or proves that objects remain in storage. `size` is a
-Firestore document or field size rejection. The log distinguishes the two with
-`size_limit=document_1048576` or `size_limit=field_1048487`. Each failed attempt also logs
+measures distinct owners or proves that objects remain in storage. The existing
+`size` cause covers Firestore limits (`size_limit=document_1048576` and
+`size_limit=field_1048487`) and local checks before any write
+(`multipart_prepare` for encoding or validation and `multipart_budget` for a
+document or transaction budget). Each failed attempt also logs
 `go_batch_publication_failed` with its cause, the chunks and stored result bytes
 it read, and how many revisions the conversation lags, never an identifier or
 text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
