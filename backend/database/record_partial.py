@@ -1,6 +1,6 @@
 """Partial finish and serial continuation; no complete-seal authority."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from google.cloud import firestore
 from prometheus_client import Counter
@@ -14,6 +14,7 @@ from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
 from database.record_producer_marker import pushd_marker_patch
+from database.sync_content_documents import LEDGER_RETENTION_DAYS
 from utils.batch_pipeline.record_producer_proof import producer_tokens_dead, leases_would_release
 from database import record_token_lease_metrics as lease_metrics
 from config import record_seal_rules as lease
@@ -52,6 +53,20 @@ def continuation_refusal(store, pending):
         return None
 
     return store.run(read)
+
+
+def renew_page_receipt(store, uid, content, now):
+    """Keep the receipt of an unfinished page. Delivery of the page's units needs it, so it may not expire first."""
+
+    def commit(tx):
+        ledger = tx.get('content', f'{uid}/{content}')
+        if not ledger or ledger.get('status') == 'completed' or not config.receipt_expiring(ledger, now):
+            return False
+        ledger['expires_at'] = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS)
+        tx.put('content', f'{uid}/{content}', ledger)
+        return True
+
+    return store.run(commit)
 
 
 def finish_partial(store, path, *, reason, proof, now, register=None, preview=False, retry_aged=False):
