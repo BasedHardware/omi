@@ -1,5 +1,5 @@
 # LIFECYCLE: permanent
-"""A display stream that is closed while it reopens never ends the recording it belongs to.
+"""A display stream that is closed while it reopens does not end the recording it belongs to.
 
 The receive loop waits for an idle-closed display stream to reopen. The stream's own once-a-second check
 can close it during that wait, which cancels the reopen. These tests run the real receive loop, the real
@@ -12,10 +12,14 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from fastapi import WebSocketException
+
 from config import reliability_experiments
+from routers import transcribe
 from routers.listen import watched_stream as module
 from routers.listen.receiver import ListenReceiver
 from tests.unit.test_listen_preview_batch_custody import receiving
+from utils.listen_pusher_session import ListenPusherSession, ListenPusherSessionConfig, ListenPusherSessionDeps
 from utils.stt.soniox_idle import IdleSonioxSocket
 
 FIRST, SECOND = b'\x01\x00' * 160, b'\x02\x00' * 160
@@ -87,12 +91,15 @@ class Session:
         await self.watched.opening
         assert self.watched.socket is self.socket
 
-    async def start(self):
+    async def reopen(self):
         await self.open()
         self.socket._idle_since = 1.0  # The provider connection was closed during a quiet stretch.
         self.receive = asyncio.create_task(self.receiver.receive_data())
         self.messages.put_nowait({'bytes': FIRST})
         await asyncio.wait_for(self.reopening.wait(), timeout=2)
+
+    async def start(self):
+        await self.reopen()
         self.messages.put_nowait({'bytes': SECOND})
         self.messages.put_nowait({'type': 'websocket.disconnect', 'code': 1000})
 
@@ -129,6 +136,7 @@ async def test_a_stream_closed_while_it_reopens_does_not_end_the_recording(sessi
     assert session.archived == [FIRST, SECOND]
     assert session.host.state.close_code == 1000
     session.successor.send.assert_not_called()
+    assert session.watched.failures == 1  # The cancelled send is not counted as delivered.
 
 
 async def test_ending_the_receiver_while_the_stream_reopens_still_ends_it(session):
@@ -172,3 +180,122 @@ async def test_a_session_that_ends_while_the_stream_is_closing_still_closes_the_
     assert session.check.cancelled()
     provider._ws.close.assert_awaited_once()
     assert session.watched.retired == []
+
+
+async def test_streams_are_closed_one_at_a_time_and_an_interrupted_one_again(monkeypatch):
+    watched = module.WatchedStream(Mock())
+    entered, calls = asyncio.Event(), []
+
+    async def abort(socket, timeout):
+        calls.append(socket)
+        if len(calls) == 1:
+            entered.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(module, 'abort_replay_socket', abort)
+    watched.retired.append('first')
+    interrupted = asyncio.create_task(watched.drain())
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    watched.retired.append('second')
+    waiting = asyncio.create_task(watched.drain())
+    await asyncio.sleep(0.01)
+    assert calls == ['first']
+    interrupted.cancel()
+    await asyncio.wait_for(asyncio.gather(interrupted, waiting, return_exceptions=True), timeout=2)
+    assert interrupted.cancelled() and not watched.retired
+    assert sorted(calls) == ['first', 'first', 'second']
+
+
+class Relay:
+    """The real session relay in front of a pusher socket that keeps what it gets."""
+
+    def __init__(self, session):
+        sent = self.sent = []
+
+        async def send(data):
+            sent.append(bytes(data))
+
+        self.session = ListenPusherSession(
+            ListenPusherSessionConfig('synthetic-owner', 'synthetic', 16000, False, 'en', True, 256, 2**20, 10, 10),
+            ListenPusherSessionDeps(
+                lambda: 'synthetic-conversation',
+                lambda: True,
+                asyncio.Event(),
+                dict,
+                lambda _: None,
+                AsyncMock(),
+            ),
+        )
+        self.session.pusher_ws, self.session.pusher_connected = SimpleNamespace(send=send), True
+        session.host.audio_bytes_send = self.session.audio_bytes_send
+
+    async def pcm(self):
+        await self.session._audio_bytes_flush()
+        return b''.join(data[12:] for data in self.sent if data[0] == 101)
+
+
+@pytest.mark.parametrize('timeline', [True, False])
+@pytest.mark.parametrize('page_report_expired', [True, False])
+@pytest.mark.parametrize('code, recording_goes_on', [(4005, False), (1013, True)])
+async def test_a_refused_account_passes_nothing_on_while_the_phone_has_not_closed_yet(
+    monkeypatch, timeline, page_report_expired, code, recording_goes_on
+):
+    """1013: the check is unavailable. That is no refusal, and the sound that still arrives is kept."""
+    session = Session(monkeypatch)
+    relay = Relay(session)
+    request, recheck = session.host.request, asyncio.Event()
+    request.owner_persistence_blocked, request.owner_access_refused = asyncio.Event(), asyncio.Event()
+    session.receiver.capture_timeline_v2 = session.receiver.capture_timeline_spans = False
+    closing, phone_answers = asyncio.Event(), asyncio.Event()
+    if not timeline:
+        session.receiver.capture_timeline = None
+        session.host.state.audio_ring_buffer = None
+
+    async def close(**_):
+        closing.set()
+        await phone_answers.wait()
+        session.messages.put_nowait({'type': 'websocket.disconnect', 'code': code})
+
+    async def refuse(*_):
+        raise WebSocketException(code=code)
+
+    request.websocket.close = close
+    monkeypatch.setattr(transcribe, '_wait_for_account_deletion_recheck', recheck.wait)
+    monkeypatch.setattr(transcribe, 'run_blocking', refuse)
+    await session.reopen()  # FIRST is archived and waits for the display stream.
+    watcher = asyncio.create_task(transcribe._watch_account_deletion(request))
+    if page_report_expired:
+        session.watched.reported_at -= module.STALE_REPORT_SECONDS + 1
+    recheck.set()
+    await asyncio.wait_for(closing.wait(), timeout=2)
+    for _ in range(20):
+        session.messages.put_nowait({'bytes': SECOND})
+    while not session.messages.empty() and not session.receive.done():
+        await asyncio.sleep(0.005)
+    assert not session.receive.done()
+    phone_answers.set()
+    await asyncio.wait_for(asyncio.gather(session.receive, watcher), timeout=2)
+    assert session.host.state.close_code == code
+    kept = [FIRST] + [SECOND] * 20
+    assert session.archived == (kept if recording_goes_on else [FIRST])
+    assert await relay.pcm() == (b''.join(kept) if recording_goes_on else b'')
+    session.successor.send.assert_not_called()
+    await session.finish()
+
+
+async def test_a_frame_that_waited_for_its_conversation_is_not_archived_once_the_account_is_refused(monkeypatch):
+    session = Session(monkeypatch)
+    state, request = session.host.state, session.host.request
+    request.owner_access_refused = asyncio.Event()
+
+    async def successor(**_):
+        state.current_conversation_id = 'synthetic-successor'
+        request.owner_access_refused.set()
+
+    session.receiver._end_checkpoint_owner = state.current_conversation_id = 'synthetic-ended'
+    session.host.conversations = SimpleNamespace(create_new_in_progress_conversation=successor)
+    session.messages.put_nowait({'bytes': FIRST})
+    session.messages.put_nowait({'type': 'websocket.disconnect', 'code': 4005})
+    await asyncio.wait_for(session.receiver.receive_data(), timeout=2)
+    assert state.current_conversation_id == 'synthetic-successor'
+    assert session.archived == []

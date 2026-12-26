@@ -14,5 +14,10 @@ an open one closes with the next sound or the next check. Lines not yet handed t
 does not reach what was handed over before: sound in the provider queue can go out until the stream is closed, and a
 line that is being sent still arrives.
 
+Once the check has refused the account (`owner_access_refused`), the receive loop takes no more sound from the phone
+while the close is on its way: no frame is archived or passed to the pusher and its audio webhook, also not one that
+was waiting for the display stream or for its conversation. When the check itself is unavailable (close code 1013) the
+account is not refused, and what still arrives is kept as before.
+
 If the session ends while the check is closing the stream, the end of the stream's own task closes it. Before, the
 stream was no longer listed at that point and its provider connection stayed open.

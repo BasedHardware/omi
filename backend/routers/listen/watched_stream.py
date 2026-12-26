@@ -85,7 +85,8 @@ def _uid(receiver: Any) -> str | None:
 
 
 def _owner_blocked(host: Any) -> bool:
-    """The account's deletion is being enforced: from here on nothing of it goes to the provider or the phone."""
+    """The account's deletion is being enforced, or its state cannot be read. No stream opens and no new sound or line is
+    taken for one. Sound already queued for the provider and a line already being sent are not called back."""
     blocked = getattr(host.request, 'owner_persistence_blocked', None)
     return blocked is not None and blocked.is_set()
 

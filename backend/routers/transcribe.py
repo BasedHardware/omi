@@ -47,6 +47,8 @@ async def _watch_account_deletion(request: ListenRequest) -> None:
         try:
             await run_blocking(db_executor, auth.enforce_account_deletion_ws_access, request.uid)
         except WebSocketException as error:
+            if error.code != 1013:  # 1013: the check is unavailable, which is no refusal.
+                request.owner_access_refused.set()
             request.owner_persistence_blocked.set()
             try:
                 await request.websocket.close(code=error.code, reason=error.reason)
