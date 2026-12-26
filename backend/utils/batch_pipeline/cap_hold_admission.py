@@ -14,7 +14,7 @@ processed path) is not eligible; it finishes on the legacy path during ``drainin
 This module imports nothing from ``utils.sync.legacy_segment_core`` (C11 keeps the neutral helpers elsewhere).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import logging
 from pathlib import Path
@@ -189,22 +189,29 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
             decode=decoder,
         )
         if _live_lane_owns(response):
-            start = capture_at - (meta.get('early_capture_offset') or 0.0)
+            file = held_live_gap.HeldFile(
+                uid,
+                target,
+                content_id,
+                path,
+                capture_at - (meta.get('early_capture_offset') or 0.0),
+                meta.get('channel'),
+            )
             on_go = _branch(response) == 'go_record_target'
 
-            async def admit(decode):
+            async def admit(decode, still_allowed):
                 # Without a device Go starts a new conversation. With one it would look for the recording that
-                # covers these minutes and add the words to the live lane's own. Intake still refuses the file
-                # when the person deleted that recording.
+                # covers these minutes and add the words to the live lane's own. Intake refuses the file when the
+                # person deleted that recording, and ``still_allowed`` asks once more right before it is sent.
                 return await intake.accept_upload(
-                    **upload,
+                    **{**upload, 'backfill': replace(upload['backfill'], still_allowed=still_allowed)},
                     conversation_id=None,
                     client_device_id=None,
                     intake_context={**context, 'capture_source_conversation_id': target},
                     decode=decode,
                 )
 
-            taken = await held_live_gap.stand_alone(uid, target, content_id, path, start, decoder, on_go, admit)
+            taken = await held_live_gap.stand_alone(file, decoder, on_go, admit)
             response = taken or response
     finally:
         await run_blocking(storage_executor, directory.cleanup)

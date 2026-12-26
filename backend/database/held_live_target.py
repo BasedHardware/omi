@@ -1,9 +1,16 @@
 """The live conversation a held file belongs to: only its state, times and stored-audio spans, never its words."""
 
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from google.cloud import firestore
+
 from config.capture_retention import RETAINED_AT
 from database import conversation_tombstones, legal_holds
-from database._client import get_firestore_client
+from database._client import get_firestore_client, run_transactional
 
+# Minutes of held files that already left as their own recording. The hold's row is erased once Go has the words.
+TAKEN = 'held_minutes_taken'
 FIELDS = (
     'record_lane_owner',
     'status',
@@ -21,14 +28,24 @@ FIELDS = (
     'record_upload_revision',
     'audio_files',
     RETAINED_AT,
+    'deleted_spans',
+    'send_blocked_spans',
+    'v3_audio_purge_pending',
+    'v3_audio_erased',
+    'pre_pairing_quarantined',
+    'record_wal_handoff_present',
+    TAKEN,
 )
 
 
-def read(uid: str, conversation_id: str, *, firestore_client=None) -> dict | None:
+def _ref(client: Any, uid: str, conversation_id: str) -> Any:
+    return client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+
+def read(uid: str, conversation_id: str, *, firestore_client=None, transaction=None) -> dict | None:
     """None when it is gone. A deletion marker counts as gone even while the row still exists."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
-    snapshot = ref.get(field_paths=FIELDS)
+    snapshot = _ref(client, uid, conversation_id).get(field_paths=FIELDS, transaction=transaction)
     if not snapshot.exists or conversation_tombstones.is_deleted(uid, conversation_id):
         return None
     return snapshot.to_dict() or {}
@@ -37,3 +54,20 @@ def read(uid: str, conversation_id: str, *, firestore_client=None) -> dict | Non
 def on_legal_hold(uid: str) -> bool:
     hold = legal_holds.read_legal_hold(uid)
     return hold is not None and hold['active'] is True
+
+
+def take(uid: str, conversation_id: str, entry: Mapping[str, Any], allowed: Callable[[dict], bool]) -> bool:
+    """Note ``entry`` on the conversation if ``allowed`` still says yes to its row. A deletion in between wins."""
+    client = get_firestore_client()
+
+    @firestore.transactional
+    def commit(tx: Any) -> bool:
+        with legal_holds.external_write_fence(uid, firestore_client=client, transaction=tx):
+            row = read(uid, conversation_id, firestore_client=client, transaction=tx)
+            if row is None or not allowed(row):
+                return False
+            others = [taken for taken in row.get(TAKEN) or [] if taken['content_id'] != entry['content_id']]
+            tx.update(_ref(client, uid, conversation_id), {TAKEN: [*others, dict(entry)]})
+            return True
+
+    return run_transactional(client, commit)

@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from config.capture_retention import RETAINED_AT
 from database import held_live_target, processing_backlog as store
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_processing_backlog_reservation import (  # noqa: F401
     GO_HANDLE,
     HOUR,
@@ -24,7 +25,7 @@ from tests.unit.test_processing_backlog_reservation import (  # noqa: F401
     reservation,
     worker_reservation,
 )
-from utils.batch_pipeline import cap_hold_admission, held_live_gap as gap, intake
+from utils.batch_pipeline import cap_hold_admission, go_session_intake, held_live_gap as gap, intake
 from utils.batch_pipeline.audio import RATE
 from utils.observability import held_content
 from utils.observability.reasons import HeldLiveGapOutcome as Verdict
@@ -83,6 +84,13 @@ def test_only_a_file_the_lane_lacks_is_missing(spans, expected):
         ({'processing_deferred': True}, Verdict.ON_HOLD),
         ({'sync_processing_hold': {'reason': 'x'}}, Verdict.ON_HOLD),
         ({RETAINED_AT: None}, Verdict.ON_HOLD),
+        ({'pre_pairing_quarantined': True}, Verdict.ON_HOLD),
+        # One conversation cut from the recording was deleted. The recording itself stays for the others.
+        ({'deleted_spans': [{'conversation_id': 'card'}]}, Verdict.GONE),
+        ({'send_blocked_spans': [{'conversation_id': 'card'}]}, Verdict.GONE),
+        ({'v3_audio_purge_pending': True}, Verdict.GONE),
+        ({'v3_audio_erased': True}, Verdict.GONE),
+        ({'record_wal_handoff_present': True}, Verdict.UNPROVEN),
         ({'discarded': True}, Verdict.UNPROVEN),
         ({'record_audio_partial': {'version': 1}}, Verdict.UNPROVEN),
         ({'record_upload_failed': True}, Verdict.UNPROVEN),
@@ -98,16 +106,23 @@ def test_a_recording_that_is_open_deleted_on_hold_or_unclear_never_qualifies(fie
     assert verdict(target(FAR), legal_hold=True) is Verdict.ON_HOLD
 
 
+def path(conversation_id):
+    return ('users', UID, 'conversations', conversation_id)
+
+
 def test_a_deletion_marker_counts_as_gone_although_the_row_still_exists(monkeypatch):
-    client = Mock()
-    client.collection().document().collection().document().get.return_value = SimpleNamespace(
-        exists=True, to_dict=lambda: target(FAR)
-    )
+    client = StrictFirestore({path('conversation'): target(FAR)})
     marked = Mock(return_value=True)
     monkeypatch.setattr(held_live_target.conversation_tombstones, 'is_deleted', marked)
     assert held_live_target.read(UID, 'conversation', firestore_client=client) is None
     marked.return_value = False
     assert held_live_target.read(UID, 'conversation', firestore_client=client)['status'] == 'completed'
+
+
+def test_only_an_active_legal_hold_counts(monkeypatch):
+    for hold, expected in ((None, False), ({'active': False}, False), ({'active': True}, True)):
+        monkeypatch.setattr(held_live_target.legal_holds, 'read_legal_hold', lambda uid: hold)
+        assert held_live_target.on_legal_hold(UID) is expected
 
 
 def write_wav(path, seconds=SECONDS):
@@ -157,16 +172,32 @@ def release(intake_wait_release, monkeypatch):  # noqa: F811
         hold,
         'metadata',
         lambda uid, row: dict(
-            origin='live', source='omi', timestamp=START, target_conversation_id=row['name'], client_device_id='phone'
+            dict(
+                origin='live',
+                source='omi',
+                timestamp=START,
+                target_conversation_id=row['name'],
+                client_device_id='phone',
+            ),
+            **r.meta.get(row['name'], {}),
         ),
     )
-    r.target = target(FAR)
-    monkeypatch.setattr(held_live_target, 'read', lambda uid, cid: r.target if cid == 'newest' else 1 / 0)
-    r.legal = {'hold': False}
-    monkeypatch.setattr(held_live_target, 'on_legal_hold', lambda uid: r.legal['hold'])
+    # The real reads, so a field missing from the list is missing here too.
+    r.target = r.h.client.rows[path('newest')] = target(FAR)
+    monkeypatch.setattr(held_live_target, 'get_firestore_client', lambda: r.h.client)
+    r.deleted = set()
+    monkeypatch.setattr(held_live_target.conversation_tombstones, 'is_deleted', lambda uid, cid: cid in r.deleted)
+    r.legal = {'active': False}
+    monkeypatch.setattr(held_live_target.legal_holds, 'read_legal_hold', lambda uid: r.legal)
+    r.meta = {}
     r.receipt = {'found': False}
-    monkeypatch.setattr(gap.go_backfill, 'receipt', lambda uid, content_id: r.receipt)
+    newest = cap_hold_admission.held_content_id(UID, 'newest')
+    monkeypatch.setattr(
+        gap.go_backfill, 'receipt', lambda uid, content_id: r.receipt if content_id == newest else {'found': False}
+    )
     r.uploads, r.answer = [], {}
+    r.while_prepared = lambda: None
+    monkeypatch.setattr(intake.go_backfill.Backfill, 'enabled', lambda self, uid: self.pinned_hold)
     real = intake.admit_session_upload
 
     async def admit(uid, *args, **kwargs):
@@ -174,12 +205,17 @@ def release(intake_wait_release, monkeypatch):  # noqa: F811
             return await real(uid, *args, **kwargs)
         seed = next(a for a in args if hasattr(a, 'capture_source_conversation_id'))
         decode = next(a for a in args if callable(a))
+        seconds = seconds_in(decode(3600))
+        r.while_prepared()
+        still_allowed = kwargs['backfill'].still_allowed
+        if still_allowed and not still_allowed():
+            return intake.sync_unavailable_response('go_submit_not_sent')
         r.uploads.append(
             SimpleNamespace(
                 conversation=seed.conversation_id,
                 source=seed.capture_source_conversation_id,
                 content=kwargs['content_id'],
-                seconds=seconds_in(decode(3600)),
+                seconds=seconds,
                 args=args,
             )
         )
@@ -245,7 +281,8 @@ async def test_switched_off_every_file_is_only_counted(release, monkeypatch, cha
 
 
 async def test_a_missing_file_becomes_its_own_recording_and_is_paid_once(release):
-    release.target = target(((0, 10),))
+    release.target.update(target(((0, 10),)))
+    before = held_content.LIVE_GAP_ADMITTED._value.get()
     await release.sweep(10 * MINUTE)
     alone, ordinary = release.uploads
     assert (alone.conversation, alone.source) == (None, 'newest') and 'phone' not in alone.args
@@ -255,7 +292,7 @@ async def test_a_missing_file_becomes_its_own_recording_and_is_paid_once(release
     assert release.newest['state'] == 'batch_admitted' and release.newest['batch_job_id'] == HANDLE
     # 3 units for this file and 2 for the next, each taken once.
     assert release.choice['remaining'] == 15.0 and release.choice['release_day_units'] == 6.0
-    assert counted() == {'missing': 1}
+    assert counted() == {'missing': 1} and held_content.LIVE_GAP_ADMITTED._value.get() == before + 1
 
 
 @pytest.mark.parametrize(
@@ -264,6 +301,20 @@ async def test_a_missing_file_becomes_its_own_recording_and_is_paid_once(release
         (dict(status='in_progress'), 'not_closed'),
         (dict(deleted=True), 'gone'),
         (dict(is_locked=True), 'on_hold'),
+        (dict(processing_deferred=True), 'on_hold'),
+        (dict(sync_processing_hold={'reason': 'x'}), 'on_hold'),
+        (dict(pre_pairing_quarantined=True), 'on_hold'),
+        ({RETAINED_AT: None}, 'on_hold'),
+        (dict(deleted_spans=[{'conversation_id': 'card'}]), 'gone'),
+        (dict(send_blocked_spans=[{'conversation_id': 'card'}]), 'gone'),
+        (dict(v3_audio_purge_pending=True), 'gone'),
+        (dict(v3_audio_erased=True), 'gone'),
+        (dict(sync_merged_into='other'), 'gone'),
+        (dict(discarded=True), 'unproven'),
+        (dict(record_audio_partial={'version': 1}), 'unproven'),
+        (dict(record_upload_failed=True), 'unproven'),
+        (dict(record_wal_handoff_present=True), 'unproven'),
+        (dict(record_upload_sessions={'pod': True}), 'not_closed'),
         (dict(audio_files=target(((0, 50),))['audio_files']), 'partly'),
         (dict(audio_files=target(((0, 99),))['audio_files']), 'covered'),
         (dict(audio_files=[]), 'unproven'),
@@ -277,7 +328,7 @@ async def test_every_other_file_is_still_passed_over(release, change, outcome):
 
 
 async def test_an_account_on_legal_hold_is_left_alone(release):
-    release.legal['hold'] = True
+    release.legal['active'] = True
     await release.sweep(10 * MINUTE)
     assert counted() == {'on_hold': 1} and release.newest['state'] == 'held'
 
@@ -319,6 +370,80 @@ async def test_a_conversation_deleted_just_before_the_hand_over_is_refused(relea
     assert release.newest['state'] == 'held' and release.choice['remaining'] == 18.0
 
 
+@pytest.mark.parametrize(
+    'change',
+    (
+        lambda r: r.deleted.add('newest'),
+        lambda r: r.target.update(deleted=True),
+        lambda r: r.target.update(send_blocked_spans=[{'conversation_id': 'card'}]),
+        lambda r: r.target.update(is_locked=True),
+        lambda r: r.legal.update(active=True),
+        lambda r: r.target.update(target(((0, 100),))),
+        lambda r: r.target.update(target(((0, 10),))),  # still mostly missing, but the audio was cut for less
+    ),
+)
+async def test_what_changes_while_the_audio_is_prepared_still_counts(release, change):
+    release.while_prepared = lambda: change(release)
+    await release.sweep()
+    assert release.uploads == [] and release.newest['state'] == 'held'
+    assert held_live_target.TAKEN not in release.target
+
+
+async def test_after_a_deletion_in_between_the_release_passes_the_file_over(release):
+    release.while_prepared = lambda: release.deleted.add('newest')
+    await release.sweep(10 * MINUTE)
+    assert [u.conversation for u in release.uploads] == ['live'] and release.newest['state'] == 'held'
+    assert release.choice['remaining'] == 18.0
+
+
+async def test_a_second_copy_of_the_same_minutes_is_passed_over(release):
+    """The server held the live sound itself, and the phone uploaded the same minutes."""
+    release.live_owned.add('live')
+    release.meta['live'] = dict(timestamp=START + 0.4, target_conversation_id='newest')
+    await release.sweep(10 * MINUTE)
+    assert [u.content for u in release.uploads] == [cap_hold_admission.held_content_id(UID, 'newest')]
+    assert release.older['state'] == 'held' and release.choice['remaining'] == 17.0
+    assert counted() == {'missing': 1, 'covered': 1}
+
+
+@pytest.mark.parametrize(
+    'second', (dict(timestamp=START + SECONDS), dict(timestamp=START, channel=1)), ids=('next minutes', 'other channel')
+)
+async def test_other_sound_of_the_same_recording_comes_in_whole(release, second):
+    release.live_owned.add('live')
+    release.meta.update(newest=dict(channel=0), live=dict(target_conversation_id='newest', **second))
+    await release.sweep(10 * MINUTE)
+    assert [u.source for u in release.uploads] == ['newest', 'newest']
+    assert [u.seconds for u in release.uploads] == [[*range(1, 101)]] * 2
+    assert len(release.target[held_live_target.TAKEN]) == 2
+
+
+async def test_a_file_is_not_its_own_second_copy(release):
+    release.answer['response'] = JSONResponse(status_code=503, content={'code': 'lost'})
+    await release.sweep()
+    assert release.newest['state'] == 'held' and len(release.target[held_live_target.TAKEN]) == 1
+    release.answer.clear()
+    await release.sweep(10 * MINUTE)
+    assert release.newest['state'] == 'batch_admitted' and len(release.target[held_live_target.TAKEN]) == 1
+
+
+async def test_the_offset_of_the_first_minutes_is_taken_off_before_comparing(release):
+    release.meta['newest'] = dict(early_capture_offset=50.0, timestamp=START + 50)
+    release.target.update(target(((0, 10),)))
+    await release.sweep(10 * MINUTE)
+    assert release.uploads[0].seconds == [*range(12, 101)]
+
+
+@pytest.mark.parametrize('allowed', (True, False))
+def test_the_last_question_is_asked_right_before_the_request(monkeypatch, allowed):
+    monkeypatch.setattr(go_session_intake, 'session_cohort_contains', lambda uid, **_: True)
+    monkeypatch.setattr(gap.go_backfill.Backfill, 'enabled', lambda self, uid: True)
+    upload = Mock()
+    backfill = gap.go_backfill.Backfill('a' * 64, still_allowed=lambda: allowed)
+    go_session_intake._submit_admitted(UID, upload, 1, 'backfill', {'backfill': backfill})
+    assert upload.submit.called is allowed
+
+
 async def test_a_file_other_lanes_already_have_is_passed_over_and_not_retried(release, monkeypatch):
     real = intake.admit_session_upload
 
@@ -339,6 +464,7 @@ async def test_off_go_the_file_is_counted_and_never_admitted(release):
     release.unsure['on'] = True
     await release.sweep(MINUTE)
     assert counted() == {'missing': 1} and release.uploads == [] and release.newest['state'] == 'held'
+    assert None not in release.asked  # nor offered to intake a second time
 
 
 async def test_a_passed_over_file_is_asked_again_after_the_next_choice(release, monkeypatch):

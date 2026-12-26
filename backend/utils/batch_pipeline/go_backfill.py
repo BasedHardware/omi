@@ -1,5 +1,6 @@
 """Server-owned backfill evidence. Never constructed from upload context."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
@@ -21,6 +22,8 @@ class Backfill:
     release: str = ''
     generation: int | None = None
     pinned_hold: bool = False
+    # Asked in the thread that sends, right before the request. False: do not send, ask everything again later.
+    still_allowed: Callable[[], bool] | None = None
 
     def enabled(self, uid):
         return (

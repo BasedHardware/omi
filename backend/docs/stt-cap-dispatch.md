@@ -549,17 +549,22 @@ Nobody transcribes such a hold later, so its words exist only if the live lane s
 |---|---|---|
 | `missing` | closed for an hour, and the lane has under 20% of the file | admitted as its own recording, on Go only |
 | `partly` | the lane has 20% to under 80% | passed over |
-| `covered` | the lane has 80% or more | passed over |
+| `covered` | the lane, or another held file already taken in, has 80% or more | passed over |
 | `not_closed` | still recording, uploading or just finished | passed over |
-| `gone` | deleted or merged into another conversation | passed over |
-| `on_hold` | locked, deferred, retained, or the account is on legal hold | passed over |
-| `unproven` | partial or discarded recording, no stored spans, or a failed read | passed over |
+| `gone` | deleted, merged into another conversation, or a conversation cut from it was deleted | passed over |
+| `on_hold` | locked, deferred, retained, hidden as from before the first pairing, or the account is on legal hold | passed over |
+| `unproven` | partial or discarded recording, phone files accepted but not placed yet, no stored spans, or a failed read | passed over |
 
 `HELD_LIVE_GAP_ADMIT=off` passes every file over again. `part="lost"` is the seconds the lane lacks.
 
 An admitted file keeps its content id and its reservation, so a repeat finds the first receipt. Minutes the lane has,
 plus one second on each side, are cut out before the upload, so they are neither written nor charged twice. The file
 goes in without a device: with one, Go would add its words to the live lane's own recording.
+
+Right before the request to Go the same question is asked again, in one transaction that also notes the file's minutes
+on the live conversation (`held_minutes_taken`). If the answer changed while the audio was prepared, nothing is sent and
+the next visit judges the file afresh. The note is what keeps a second held copy of the same minutes out: the first
+hold's row is erased once Go has its words.
 
 Nothing erases a passed-over hold by age. It is judged again when the owner's next choice starts: a tap, an upgrade,
 or the month's roll of a release that is still running. A release that ended does not start again by itself.
