@@ -776,7 +776,7 @@ are reported. Empty receipt directories do not trigger an index-reference scan.
 A listed deleted account can be restored: on this phone, on another one or by support. So a listed
 account that is signed in again keeps its recordings at launch (`readErasableAccountUids`), and the
 server's deletion status settles it (`settleDeletedAccount`, whenever `AuthenticationProvider` reads
-the status: at launch, at sign-in and after a restore):
+the status: at launch, or later when the launch got no answer, at sign-in and after a restore):
 
 | Server's answer | What the phone does |
 |---|---|
