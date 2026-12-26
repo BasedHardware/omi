@@ -185,8 +185,9 @@ func (c closeAttempt) sealDrained(ctx context.Context, cid string) bool {
 			c.drains.awaitAudio(ctx, c.tokens, c.speaker, c.uid, cid, projection.SealedAt)
 		}
 	}
-	// Never retire a replacement producer that arrived during Seal or its wake.
-	if c.checked[cid] {
+	// Never retire a producer, or a recording a 103 returned to, that arrived during Seal or its wake.
+	// The next audio registers a fresh token, which reopens the record, and a later close seals it again.
+	if c.checked[cid] || (c.live != nil && !c.closeReady(cid)) {
 		return false
 	}
 	if outcome == sealProducerPending {

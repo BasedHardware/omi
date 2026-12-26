@@ -97,3 +97,62 @@ func TestResumeSupersedesRollover(t *testing.T) {
 		})
 	}
 }
+
+// sealedThenResumed returns to the recording after the seal committed and before its reply.
+type sealedThenResumed struct {
+	recordTokens
+	resume func()
+}
+
+func (r *sealedThenResumed) Seal(ctx context.Context, uid, cid string) (sealOutcome, pushdrecord.Projection, error) {
+	outcome, projection, err := r.recordTokens.Seal(ctx, uid, cid)
+	if r.resume != nil {
+		r.resume()
+		r.resume = nil
+	}
+	return outcome, projection, err
+}
+
+// A 103 alone starts no producer, so the seal it races stands. The audio after it must still get a
+// fresh token, be stored, and be sealed by its own close.
+func TestResumeWithoutAudioDuringSeal(t *testing.T) {
+	ctx := t.Context()
+	f := newCustodyFixture()
+	d := f.session(newMetrics())
+	c := &connection{custody: d}
+	bind := func(to string) {
+		c.act(ctx, pushd.Action{Kind: pushd.ActConversation, Switch: pushd.ConversationSwitch{From: d.conversation, To: to}})
+	}
+	audio := func() {
+		if err := d.audio(ctx, pushd.CustodyRun{ConversationID: "a", PCM: seconds(1)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bind("a")
+	audio()
+	first := d.minted["a"]
+	bind("b")
+	d.tokens = &sealedThenResumed{recordTokens: d.tokens, resume: func() {
+		c.custodyMu.Lock()
+		defer c.custodyMu.Unlock()
+		bind("a")
+	}}
+	c.scanCloses(ctx)
+	if c.closeScan != nil {
+		c.closeScan.Stop()
+		c.closeScan = nil
+	}
+	if d.conversation != "a" || f.j.count("seal:a") != 1 {
+		t.Fatalf("expected a resume during the first seal: %q", f.j.all())
+	}
+	audio()
+	second := d.minted["a"]
+	if second == "" || second == first || !d.registered["a"] {
+		t.Fatalf("resumed audio has no fresh producer: %q", f.j.all())
+	}
+	d.tail(ctx)
+	d.drain(ctx)
+	if f.j.count("commit:a") != 2 || f.j.count("clear:a:"+second) != 1 || f.j.count("seal:a") != 2 || f.tokens.token("a") != "" {
+		t.Fatalf("final drain: %q", f.j.all())
+	}
+}
