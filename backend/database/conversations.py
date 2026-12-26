@@ -3793,8 +3793,7 @@ def get_mcp_conversations_by_id(
             if revision is None:
                 data.pop('transcript_segments')
         if expected_transcript_revision is not None and expected_transcript_revision != (revision or ''):
-            # The handler still checks current visibility and access before it returns restart.
-            data.pop('transcript_segments', None)
+            data.pop('transcript_segments', None)  # Current visibility still applies before a cursor restart.
         data['id'] = doc.id
         conversations_by_id[doc.id] = data
     try:
@@ -3804,6 +3803,7 @@ def get_mcp_conversations_by_id(
             client=client,
             budget=budget,
             read_deadline=deadline if include_transcript else None,
+            card_prefilter=True,
         )
         if include_transcript and conversations_by_id:
             deadline.remaining()

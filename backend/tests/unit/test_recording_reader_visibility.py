@@ -18,7 +18,7 @@ from google.api_core.exceptions import ServiceUnavailable
 from database import _client, conversation_tombstones, conversations_v3, redis_db, sync_capture_clock, vector_db
 from models.conversation import SearchRequest
 from routers import conversations as routes, integration, screen_frames, sync
-from tests.unit.test_mcp_conversation_cards_dream_duplicates import UID, _Client, _Snapshot
+from tests.unit.test_mcp_conversation_cards_dream_duplicates import UID, _Client, _Snapshot, _marker_query
 from utils.conversations import media_disclosure, pre_pairing_quarantine as policy, retry_unreadable, shared_chat
 from utils.llm.gateway_error_contract import RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
 from utils.mcp_server.handlers import conversations as mcp
@@ -65,7 +65,10 @@ class _ReaderStore(_Client):
         if name == 'account_deletions':
             return SimpleNamespace(document=lambda uid: self._document(uid, name))
         if name == 'deleted_conversations':
-            return SimpleNamespace(document=lambda cid: self._document(cid, name))
+            return SimpleNamespace(
+                document=lambda cid: self._document(cid, name),
+                where=lambda filter: _marker_query(filter, self.tombstones),
+            )
         return super().collection(name)
 
     def _document(self, cid, collection='conversations'):

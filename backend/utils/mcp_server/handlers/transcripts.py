@@ -27,7 +27,7 @@ from utils.mcp_server.helpers import public_transcript_timing
 from utils.mcp_server.payloads import tool_response_serialized_chars
 from utils.memory.product_authorization import ProductAuthorizationContext
 from utils.observability.fallback import record_fallback
-from utils.other.list_budget import ListReadBudget
+from database.conversation_markers import McpReadBudget
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ def search_transcripts(
         entries: List[tuple] = [(row, None)]
         exhausted, unreadable = True, 0
     else:
-        budget = ListReadBudget.for_request(
+        budget = McpReadBudget.for_request(
             None,
             route='mcp_transcript_search',
             seconds=search_views.TRANSCRIPT_SCAN_SECONDS,

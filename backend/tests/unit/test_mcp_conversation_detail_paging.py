@@ -10,6 +10,7 @@ import jsonschema
 import pytest
 import yaml
 from database import conversation_recorded_time
+from database.conversation_markers import McpReadBudget
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -104,7 +105,9 @@ def test_walk_1200_segments_once_with_one_existing_read_per_page(stored, output_
         expected = {'include_transcript': True, 'include_discarded': False, 'extra_field_paths': None}
         if index:
             expected['expected_transcript_revision'] = ''
-        assert call.kwargs == expected
+        assert isinstance(call.kwargs['budget'], McpReadBudget)
+        assert call.kwargs == {**expected, 'budget': call.kwargs['budget']}
+    assert len({call.kwargs['budget'] for call in fetch.call_args_list}) == len(pages)
 
 
 def test_char_budget_keeps_whole_segments_when_possible(stored):

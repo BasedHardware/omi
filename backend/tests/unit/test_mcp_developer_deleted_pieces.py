@@ -83,6 +83,10 @@ class _Rows:
             'in': lambda a, b: a in [ref.id for ref in b],
         }
         filters = self._state['filters']
+        if self._name == 'deleted_conversations':
+            for path, op, refs in filters:
+                if path == '__name__' and op == 'in':
+                    self._store.fail_if_broken(ref.id for ref in refs)
         rows = [{'__name__': row['id'], **row} for row in self._read()]
         rows = [row for row in rows if all(test[op](row.get(path), value) for path, op, value in filters)]
         order, after = self._state['order'] or (('__name__', False),), self._state['after']
@@ -396,7 +400,8 @@ def test_list_checks_each_recording_and_its_marker_in_one_batch_per_page(store, 
         return store.points[:], store.queries[:]
 
     without, ours = cost(lambda uid, rows, **kwargs: rows), cost(counted)
-    assert sum(ours[0]) - sum(without[0]) == 2 * sum(pages)
+    # Hosted tools read recording documents, then query their markers with neighboring claims.
+    assert sum(ours[0]) - sum(without[0]) == (1 if name.startswith('tool_') else 2) * sum(pages)
     assert len(ours[1]) == len(without[1]) + len(pages)
 
 
@@ -768,3 +773,102 @@ def test_rest_transcripts_keep_current_app_results_for_an_uncut_card(store, read
     apps = [dict(app_id='example', content='kept')]
     _add(store, 'card', apps_results=apps)
     assert read('mcp_lines').cards['card']['apps_results'] == apps
+
+
+@pytest.mark.parametrize('count', [20, 50])
+def test_hosted_page_deduplicates_card_recording_and_neighbor_checks(store, monkeypatch, count):
+    store._rows.clear()
+    for i in range(count):
+        _add(store, f'c{i}', minutes=i, sources=[f's{i}', f's{i}'])
+        _source(store, f's{i}', [_claim(f'c{i}'), _claim('shared', 11, 12)])['discarded'] = True
+    queries = []
+    stream = _Rows.stream
+
+    def capture(self, **kwargs):
+        if self._name == 'deleted_conversations':
+            ((path, op, refs),) = self._state['filters']
+            assert path == '__name__' and op == 'in' and 0 < len(refs) <= 30
+            queries.append([ref.id for ref in refs])
+        return stream(self, **kwargs)
+
+    monkeypatch.setattr(_Rows, 'stream', capture)
+    result = mcp_sse.execute_tool(UID, 'get_conversations', dict(limit=count, include_hidden=True))
+    assert len(result['conversations']) == count
+    requested = [key for group in queries for key in group]
+    assert len(requested) == len(set(requested))
+    assert set(requested) >= {'shared', *(f'c{i}' for i in range(count)), *(f's{i}' for i in range(count))}
+    assert len(queries) <= 5
+    assert sum(store.points) == count
+
+
+def test_incomplete_recording_batch_refuses_every_card(store, monkeypatch):
+    _add(store, 'card', sources=['source', 'second'])
+    _source(store, 'source', [_claim('card')])
+    _source(store, 'second', [_claim('card')])
+    get_all = store.get_all
+
+    def incomplete(refs, **kwargs):
+        rows = get_all(refs, **kwargs)
+        return rows[:-1] if any(ref.id == 'source' for ref in refs) else rows
+
+    monkeypatch.setattr(store, 'get_all', incomplete)
+    with pytest.raises(ToolExecutionError) as result:
+        mcp_sse.execute_tool(UID, 'get_conversation_by_id', {'conversation_id': 'card'})
+    assert result.value.http_status == 503
+
+
+def test_marker_result_expires_with_the_snapshot_and_owner():
+    from database.conversation_markers import McpReadBudget
+
+    budget = McpReadBudget.for_request(None, route='mcp')
+    budget.remember_cards('other', ['other-card'], set())
+    budget.remember_cards(UID, ['card', 'hidden'], {'hidden'})
+    assert budget.take_cards(UID) == {'card': False, 'hidden': True}
+    assert budget.take_cards(UID) == {}
+    assert budget.take_cards('other') == {}
+
+
+def test_short_transcripts_share_followup_batches(store, monkeypatch):
+    store._rows.clear()
+    for i in range(20):
+        _add(store, f'card{i}', minutes=i, sources=[f'source{i}'])
+        _source(store, f'source{i}', [_claim(f'card{i}')])['discarded'] = True
+    batches = []
+    read_batch = handlers.conversations_db.get_mcp_conversations_by_id
+
+    def capture(uid, ids, **kw):
+        batches.append((len(ids), kw['budget']))
+        return read_batch(uid, ids, **kw)
+
+    monkeypatch.setattr(handlers.conversations_db, 'get_mcp_conversations_by_id', capture)
+    result = mcp_sse.execute_tool(
+        UID, 'get_conversations', dict(limit=20, include_transcript=True, include_hidden=True)
+    )
+    assert len(result['conversations']) == 20
+    assert [size for size, _ in batches] == [5, 8, 7]
+    assert all(budget is batches[0][1] for _, budget in batches)
+    assert sum(max(1, count) for name, count in store.queries if name == 'deleted_conversations') <= 9
+
+
+def test_final_marker_response_cannot_outlive_shared_deadline(store, monkeypatch):
+    from database.conversation_markers import McpReadBudget
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    now = [0.0]
+    budget = McpReadBudget(deadline_monotonic=1.0, clock=lambda: now[0])
+    row = _add(store, 'card', sources=['source'])
+    _source(store, 'source', [_claim('card'), _claim('neighbor', 11, 12)])
+    original = _Rows.stream
+    calls = []
+
+    def delayed(self, **kwargs):
+        calls.append(kwargs['timeout'])
+        result = original(self, **kwargs)
+        now[0] += 1.1
+        return result
+
+    monkeypatch.setattr(_Rows, 'stream', delayed)
+    with pytest.raises(ListReadBudgetExhausted) as error:
+        media_disclosure.visible_cards(UID, [row], owner=True, budget=budget)
+    assert error.value.reason == 'deadline'
+    assert len(calls) == 1 and 0 < calls[0] <= 1

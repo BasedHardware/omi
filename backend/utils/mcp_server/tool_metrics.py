@@ -12,6 +12,7 @@ Every label is bounded: ``tool`` is allowlisted to the registry (else
 import logging
 from typing import Any, Mapping, Optional
 
+from google.api_core.exceptions import DeadlineExceeded, TooManyRequests
 from prometheus_client import REGISTRY, Counter, Histogram
 
 from utils.mcp_analytics import mcp_client_family, mcp_tool_enum
@@ -65,6 +66,12 @@ MCP_TOOL_CALLS_TOTAL: Counter = _registered(
         ['tool', 'client', 'outcome', 'error_category'],
     ),
 )
+MCP_TOOL_INTERNAL_TOTAL: Counter = _registered(
+    'omi_mcp_tool_internal_total',
+    Counter,
+    ['reason'],
+    lambda: Counter('omi_mcp_tool_internal', 'Hosted MCP internal failures by bounded reason', ['reason']),
+)
 MCP_TOOL_DURATION_SECONDS: Histogram = _registered(
     'omi_mcp_tool_duration_seconds',
     Histogram,
@@ -110,6 +117,32 @@ MCP_MEMORY_WINDOW_END_TOTAL: Counter = _registered(
 )
 
 
+def _internal_reason(error: BaseException | None) -> str:
+    from database.conversation_markers import MarkerReadUnavailable
+    from database.transcript_multipart import MultipartReadExpired
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    # A failed lookup can wrap a more specific deadline or budget refusal.
+    reason = 'other'
+    for _ in range(10):
+        if error is None:
+            break
+        if (
+            isinstance(error, TooManyRequests)
+            or getattr(error, 'http_status', None) == 429
+            or getattr(error, 'status_code', None) == 429
+        ):
+            return '429'
+        if isinstance(error, ListReadBudgetExhausted):
+            return 'deadline' if error.reason == 'deadline' else 'budget'
+        if isinstance(error, (DeadlineExceeded, TimeoutError, MultipartReadExpired)):
+            return 'deadline'
+        if isinstance(error, MarkerReadUnavailable):
+            reason = 'marker_read'
+        error = error.__cause__
+    return reason
+
+
 def record_tool_call(
     tool_name: Any,
     *,
@@ -118,6 +151,7 @@ def record_tool_call(
     outcome: str,
     error_category: str,
     duration_ms: float,
+    error: BaseException | None = None,
 ) -> None:
     try:
         tool = mcp_tool_enum(tool_name)
@@ -127,6 +161,8 @@ def record_tool_call(
             outcome if outcome in _OUTCOMES else 'error',
             error_category if error_category in _ERROR_CATEGORIES else 'internal',
         ).inc()
+        if outcome == 'error' and error_category == 'internal':
+            MCP_TOOL_INTERNAL_TOTAL.labels(_internal_reason(error)).inc()
         if duration_ms > 0:
             # Argument and envelope failures never reached a handler; they would drag latency toward zero.
             MCP_TOOL_DURATION_SECONDS.labels(tool).observe(float(duration_ms) / 1_000)

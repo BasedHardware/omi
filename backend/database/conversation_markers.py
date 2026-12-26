@@ -32,11 +32,30 @@ def _marker_timeout(budget: ListReadBudget | None, *, standard_tail: bool = Fals
     return timeout
 
 
+class McpReadBudget(ListReadBudget):
+    """Carry the card prefilter to its projection once, never to a subsequent hydration."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._cards: dict[tuple[str, str], bool] = {}
+
+    def remember_cards(self, uid: str, keys: list[str], deleted: set[str]) -> None:
+        self._cards.update({(uid, key): key in deleted for key in keys})
+
+    def take_cards(self, uid: str) -> dict[str, bool]:
+        cards, self._cards = self._cards, {}
+        return {key: marked for (owner, key), marked in cards.items() if uid == owner}
+
+
 class InvalidConversationReference(ConversationMarkersUnavailable):
     """A stored reference cannot name a conversation. Asking again gives the same answer."""
 
 
-class PartialMarkerCheck(ConversationMarkersUnavailable):
+class MarkerReadUnavailable(ConversationMarkersUnavailable):
+    """A deletion-marker lookup failed, as distinct from an unreadable source."""
+
+
+class PartialMarkerCheck(MarkerReadUnavailable):
     """Only IDs in fully checked batches have a known deletion status."""
 
     def __init__(self, checked: set[str], deleted: set[str]):
@@ -95,6 +114,7 @@ def deleted_ids(
     batch_get: bool = False,
     read_deadline=None,
     timeout_limit: float = 2.0,
+    card_prefilter: bool = False,
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
@@ -131,10 +151,15 @@ def deleted_ids(
         # Skip the extra probe, without switching to a slower point-read stream.
         probe = False
         grouped = True
+    mcp = isinstance(budget, McpReadBudget)
+    if mcp:
+        # A document-name query bills hits (one read minimum), not every missing marker.
+        probe = False
+        grouped = len(keys) > (2 if card_prefilter else 1)
     deleted: set[str] = set()
     start = 0
     while start < len(keys):
-        for attempt in range(2):
+        for attempt in range(1 if mcp and not card_prefilter else 2):
             # An expired transcript parent cannot authorize even a retry.
             limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
             try:
@@ -166,6 +191,8 @@ def deleted_ids(
                 if grouped:
                     query = markers.where(filter=FieldFilter('__name__', 'in', refs)).select([])
                     hits = list(query.stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))
+                    if mcp and any(hit.exists is not True for hit in hits):
+                        raise MarkerReadUnavailable()
                     found = {hit.id for hit in hits}
                     if len(found) != len(hits) or not found.issubset(batch):
                         raise ConversationMarkersUnavailable()
@@ -185,6 +212,10 @@ def deleted_ids(
             except Exception as exc:
                 if read_deadline is not None:
                     read_deadline.remaining()
+                if mcp and (attempt or not card_prefilter or isinstance(exc, ListReadBudgetExhausted)):
+                    if isinstance(exc, ListReadBudgetExhausted):
+                        raise
+                    raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
                 if attempt or isinstance(exc, ListReadBudgetExhausted):
                     if start and budget is not None:
                         raise PartialMarkerCheck(set(keys[:start]), deleted) from exc
@@ -206,6 +237,10 @@ def deleted_ids(
                         reason='timeout',
                         outcome='degraded',
                     )
+    if isinstance(budget, McpReadBudget):
+        budget.check()
+        if card_prefilter:
+            budget.remember_cards(uid, keys, deleted)
     if budget is not None:
         budget.visibility_pending = False
     return deleted
