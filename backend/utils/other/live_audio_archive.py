@@ -569,7 +569,7 @@ class LiveAudioArchive:
             end=pack.end,
             server_batch=getattr(self.host, 'server_batch_only', False) is True,
         ):
-            raise RuntimeError('stored capture owner unavailable')
+            raise RuntimeError('desktop batch capture owner unavailable')
 
     def _move(self, error: Exception, stage: str) -> None:
         self._refusal = self._moving = error
