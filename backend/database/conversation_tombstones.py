@@ -303,7 +303,8 @@ def accept_deletion(
         if owed.exists:
             # The acceptance owes a full cascade. An earlier response-time audio purge cannot settle it.
             owed_fields['audio_purge_revision'] = None
-            del owed_fields['accepted_at']  # a repeat does not make what is owed any younger
+            if 'accepted_at' in (owed.to_dict() or {}):
+                del owed_fields['accepted_at']
             transaction.update(obligation_ref, owed_fields)  # generation/attempts/lease survive a re-accept
         else:
             transaction.set(obligation_ref, owed_fields)

@@ -778,3 +778,36 @@ def test_a_delete_waits_for_a_held_merge_without_showing_the_conversation_again(
         merge_job.update({'status': 'completed', 'phase': end})
     assert _drain_erasures(monkeypatch, route) == ['erased']
     assert not row.get().exists and not owed.get().exists and mark.get().exists
+
+
+def test_a_verified_shorter_redirect_allows_the_waiting_delete_to_finish(plane, route, monkeypatch):
+    from database.go_conversation_purge import MAX_MERGE_HOPS
+    from tests.integration.test_conversation_batch_purge_emulator import _drain_erasures
+
+    monkeypatch.setattr('database._client.db', plane.client)
+    row = _row(plane, CID)
+    row.set({'id': CID, 'status': 'completed', 'sync_merged_from': ['d0']})
+    chain = [f'd{i}' for i in range(MAX_MERGE_HOPS + 1)] + [OTHER]
+    for source, dest in zip(chain, chain[1:]):
+        _row(plane, source).set({'deleted': True, 'sync_merged_into': dest})
+    _row(plane, OTHER).set({'sync_merged_from': ['d0']})
+    with TestClient(route.app) as client:
+        assert client.delete(f'/v1/conversations/{CID}?cascade=true').status_code == 204
+    owed = conversation_batch_purge_jobs.erasure_job_ref(plane.client, plane.uid, CID)
+    with pytest.raises(conversation_tombstones.MergeDepthExceeded):
+        _drain_erasures(monkeypatch, route)
+    assert owed.get().to_dict()['last_outcome'] == 'hop_limit'
+
+    @firestore.transactional
+    def shorten(tx):
+        for source, dest in zip(chain, chain[1:]):
+            source_row = _row(plane, source).get(transaction=tx).to_dict()
+            assert source_row['deleted'] and source_row['sync_merged_into'] == dest
+            assert not merged_sources._open_merge(plane.client, plane.uid, source, tx)
+        owner = _row(plane, OTHER).get(transaction=tx).to_dict()
+        assert not owner.get('deleted') and 'd0' in owner['sync_merged_from']
+        tx.update(_row(plane, 'd0'), {'sync_merged_into': OTHER})
+
+    shorten(plane.client.transaction())
+    assert _drain_erasures(monkeypatch, route) == ['erased']
+    assert not owed.get().exists and not row.get().exists and _row(plane, 'd0').get().exists

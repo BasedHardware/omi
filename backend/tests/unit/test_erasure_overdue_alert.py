@@ -164,7 +164,7 @@ def test_the_alert_reads_what_every_possible_dispatcher_exports():
     expr = rule['data'][0]['model']['expr']
     assert f'{METRIC}{{result=~"overdue|error"}}[30m]' in expr
     # One pass a minute, so one late job passes this by itself.
-    assert rule['data'][1]['model']['expression'] == '$A > 10' and rule['for'] == '15m'
+    assert rule['data'][2]['model']['expression'] == '$A > 10' and rule['for'] == '15m'
     for values in ('backend-listen/prod_omi_backend_listen_values.yaml', 'pusher/prod_omi_pusher_values.yaml'):
         assert METRIC in (CHARTS / values).read_text()
 
@@ -207,3 +207,18 @@ def test_overdue_scan_names_a_held_merge(plane):  # noqa: F811
     rule = _rule('alerts/backend-sync.json')
     assert 'sum by (reason)' in rule['data'][0]['model']['expr']
     assert 'waiting for a held merge' in rule['annotations']['summary'].lower()
+
+
+def test_mixed_overdue_jobs_count_each_reason_and_use_a_general_summary(plane):
+    from database.privacy_check_metrics import ERASURE_PASSES
+
+    counters = [ERASURE_PASSES.labels('overdue', reason)._value for reason in ('held_merge', 'hop_limit', 'other')]
+    before = [counter.get() for counter in counters]
+    for i, outcome in enumerate(('held_merge', 'hop_limit', 'failed', 'busy', 'held')):
+        since = _owe(plane, job=str(i), last_outcome=outcome)
+    observe_erasures_overdue(_Queue(plane, FULL), since + ERASURE_OVERDUE)
+    assert [counter.get() - value for counter, value in zip(counters, before)] == [1, 1, 2]
+    rule = _rule('alerts/backend-sync.json')
+    assert 'reason!="held_merge"' in rule['data'][1]['model']['expr']
+    assert 'eq $values.B.Value 0.0' in rule['annotations']['summary']
+    assert 'hop_limit' in rule['annotations']['summary']

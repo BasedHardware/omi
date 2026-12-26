@@ -212,7 +212,7 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
                 broken = 'held_merge'
             SOURCES.labels('waiting', broken).inc()
             logger.info('event=conversation_merge_source outcome=waiting reason=%s', broken)
-            if isinstance(error, tombstones.HeldMerge):
+            if isinstance(error, (tombstones.HeldMerge, tombstones.MergeDepthExceeded)):
                 raise
             raise tombstones.SourcesUndecided(conversation_id) from error
         if answer is not None:

@@ -2062,6 +2062,26 @@
         }
       },
       {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_sync_conversation_erasure_passes_total{result=~\"overdue|error\",reason!=\"held_merge\"}[30m])) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B"
+        }
+      },
+      {
         "refId": "C",
         "queryType": "",
         "relativeTimeRange": {
@@ -2130,7 +2150,7 @@
     "for": "15m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "The erasure runner has not finished a delete for three hours, or the check itself fails. {{ if eq $labels.reason \"held_merge\" }}Waiting for a held merge.{{ else }}Check the recording cut and the erasure runner.{{ end }}",
+      "summary": "The erasure runner has not finished a delete for three hours, or the check itself fails. {{ if eq $labels.reason \"hop_limit\" }}Check the merge redirect chain (hop_limit).{{ else if and (eq $labels.reason \"held_merge\") (eq $values.B.Value 0.0) }}Waiting for a held merge.{{ else }}Check the recording cut and the erasure runner.{{ end }}",
       "threshold": "sum by (reason) (increase(omi_sync_conversation_erasure_passes_total{result=~overdue|error}[30m])) > 10, for 15m. The queue is scanned once a minute. A runner starts within 15 minutes of a delete and tries again every 10, so three hours is about 16 failed tries",
       "user_impact": "The conversation is hidden, but its words and audio may still be stored. The audio of other cards of the same recording may not play.",
       "scope": "gmp-cloud-run omi_sync_conversation_erasure_passes_total from the Python service that holds the conversation purge lease. Reads conversation_erasure_jobs, for deletes of any day.",

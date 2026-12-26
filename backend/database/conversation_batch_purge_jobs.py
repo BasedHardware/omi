@@ -474,7 +474,16 @@ def finish_run(
 
     ``release_batch`` completes the job alone: its batch was not covered, so those jobs fall due again.
     """
-    if outcome not in {'completed', 'held', 'held_merge', 'failed', 'checkpointed', 'busy', 'artifact_pending'}:
+    if outcome not in {
+        'completed',
+        'held',
+        'held_merge',
+        'hop_limit',
+        'failed',
+        'checkpointed',
+        'busy',
+        'artifact_pending',
+    }:
         if collection != COLLECTION or outcome != TRANSACTION_TOO_BIG:
             raise ValueError('invalid purge outcome')
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -1006,7 +1015,7 @@ def run_erasure_job(
     when it cannot. The cascade is idempotent, so a duplicate or superseded run
     only repeats finished steps behind the same gate. Raises on a retryable failure.
     """
-    from database.conversation_tombstones import HeldMerge, source_list
+    from database.conversation_tombstones import HeldMerge, MergeDepthExceeded, source_list
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
     claim, row, token = begin_run(job, generation, firestore_client=client, collection=ERASURE_COLLECTION)
@@ -1058,6 +1067,9 @@ def run_erasure_job(
         # Stays hidden (tombstone + deleted row) and retained; rechecked hourly.
         finish('held')
         return 'held'
+    except MergeDepthExceeded:
+        finish('hop_limit')
+        raise
     except HeldMerge:
         finish('held_merge')
         raise

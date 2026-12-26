@@ -184,19 +184,20 @@ def observe_session_audio_scan_failure() -> None:
 
 ERASURE_PASSES = Counter(
     'omi_sync_conversation_erasure_passes_total',
-    'Dispatcher scans of the erasures that deletes owe: overdue if one is old, held if a legal hold stops all old ones',
+    'Overdue erasure jobs by reason, or scans that are clear, held or failed',
     ['result', 'reason'],
 )
 for _result in ('clear', 'overdue', 'held', 'error'):
     ERASURE_PASSES.labels(_result, 'other')
 ERASURE_PASSES.labels('overdue', 'held_merge')
+ERASURE_PASSES.labels('overdue', 'hop_limit')
 # A runner starts within 15 minutes of a delete and tries again every 10. After three hours about 16 tries have failed.
 ERASURE_OVERDUE = timedelta(hours=3)
 _ERASURE_SCAN = 200
 
 
 def observe_erasures_overdue(collection, now) -> None:
-    """Count one scan. Age runs from ``accepted_at``, when the delete first owed the erasure or the cut."""
+    """Count each overdue job by reason, or one scan if none is overdue. Age runs from ``accepted_at``, when the delete first owed the erasure or the cut."""
     from google.cloud.firestore_v1.base_query import FieldFilter
 
     result, reason = 'error', 'other'
@@ -205,12 +206,14 @@ def observe_erasures_overdue(collection, now) -> None:
         rows = list(
             collection.where(filter=old).order_by('accepted_at').limit(_ERASURE_SCAN).stream(timeout=5, retry=None)
         )
-        outcomes = {(row.to_dict() or {}).get('last_outcome') for row in rows}
-        if 'held_merge' in outcomes:
-            result, reason = 'overdue', 'held_merge'
-        elif outcomes - {'held'}:
-            result = 'overdue'
-        elif len(rows) < _ERASURE_SCAN:  # Held ones that fill the scan could hide another.
+        outcomes = [(row.to_dict() or {}).get('last_outcome') for row in rows]
+        overdue = [outcome for outcome in outcomes if outcome != 'held']
+        if overdue:
+            for outcome in overdue:
+                reason = outcome if outcome in ('held_merge', 'hop_limit') else 'other'
+                ERASURE_PASSES.labels('overdue', reason).inc()
+            return
+        if len(rows) < _ERASURE_SCAN:  # Held ones that fill the scan could hide another.
             result = 'held' if rows else 'clear'
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch
         logger.warning('conversation erasure check unavailable error_type=%s', type(error).__name__)
