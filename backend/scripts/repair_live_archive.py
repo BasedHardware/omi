@@ -770,6 +770,7 @@ class Recording:
                 gaps = [dict(start=a / RATE, end=b / RATE) for a, b, _, _ in parts]
                 self.cards(mod, row, gaps, plan=True)
                 return 'append_if_speech'
+            require(core.server_text_allowed(self.db, uid), 'server_text_off')
             audio = prepare(mod, storage, uid, rid, parts)
             self.commit('claim', {rid: {MARK: {'state': 'claimed', 'token': secrets.token_hex(16)}}})
             row = self.refresh_stage()

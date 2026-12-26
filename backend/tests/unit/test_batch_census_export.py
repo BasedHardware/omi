@@ -1038,7 +1038,11 @@ def test_allowance_parked_jobs_and_policy_refusals_remain_distinct_stocks():
     assert parked.clock == 'enqueued_at'
     assert refused.filters == (
         ('compute_decision.outcome', '==', 'held'),
-        ('compute_decision.reason', 'in', ('allowance_exhausted', 'allowance_unavailable', 'budget_exhausted')),
+        (
+            'compute_decision.reason',
+            'in',
+            ('allowance_exhausted', 'allowance_unavailable', 'budget_exhausted', 'server_text_off'),
+        ),
     )
     assert refused.clock == 'compute_decision.at'
     assert parked.age_alarm_seconds is None

@@ -421,11 +421,14 @@ class LiveConversationController:
         ):
             return False
         # A batch-only socket needs durable custody. Reconnecting allows live STT admission.
+        await self.reconnect_for_capture_policy()
+        return True
+
+    async def reconnect_for_capture_policy(self) -> None:
         logger.warning('event=listen_batch_reconnect code=1013 reason=capture_policy_changed')
         self.host.state.close_code = 1013
         self.host.state.active = False
         await self.host.request.websocket.close(code=1013, reason='Capture policy changed; reconnect')
-        return True
 
     async def _resume_continuation(self, pointer: dict[str, str]) -> bool | None:
         """Return True on adoption, False to roll over, or None when the socket closes."""
