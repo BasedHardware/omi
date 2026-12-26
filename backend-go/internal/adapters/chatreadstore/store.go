@@ -57,6 +57,9 @@ func (s Snapshot) History(app, session string, limit, offset int) ([]Row, bool, 
 	if err != nil {
 		return nil, false, err
 	}
+	if err := s.dropDeleted(rows); err != nil {
+		return nil, false, err
+	}
 	for _, pair := range [][2]string{{"memories", "conversations"}, {"files", "files"}} {
 		if err := s.attach(rows, pair[0], pair[1]); err != nil {
 			return nil, false, err
@@ -126,6 +129,43 @@ func (s Snapshot) visible(q Query, limit, offset int) ([]Row, error) {
 		page, err = page.Next(q.Limit)
 	}
 	return nil, err
+}
+
+// dropDeleted takes out the links to conversations the owner has deleted, as Python's
+// filter_chat_sources does. The message stays. A marker that cannot be read fails the page.
+func (s Snapshot) dropDeleted(rows []Row) error {
+	known := map[string]bool{}
+	for _, row := range rows {
+		ids := optional[[]any](row["memories_id"])
+		kept := make([]any, 0, len(ids))
+		for _, id := range ids {
+			gone, err := s.deleted(known, id)
+			if err != nil {
+				return err
+			}
+			if !gone {
+				kept = append(kept, id)
+			}
+		}
+		if len(kept) != len(ids) {
+			row["memories_id"] = kept
+		}
+	}
+	return nil
+}
+
+func (s Snapshot) deleted(known map[string]bool, raw any) (bool, error) {
+	id, ok := raw.(string)
+	if !ok || !segment(id) {
+		return false, nil
+	}
+	gone, seen := known[id]
+	if seen {
+		return gone, nil
+	}
+	gone, err := s.Get([]string{"deleted_conversations", id}, &struct{}{})
+	known[id] = gone
+	return gone, err
 }
 
 func (s Snapshot) attach(rows []Row, key, collection string) error {

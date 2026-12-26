@@ -7,3 +7,5 @@
 | Public screenshot signing requires the owner setting and shareable conversation. Deletion removes its frame document. | `TestScreenshotSettingsAndSharedAudienceGateSigning` |
 | Owner activity lists preserve extra desktop fields. | `TestActivityListPreservesDesktopFields` |
 | Hash the supplied target before normalizing persisted metadata. | `TestDedupeUsesOriginalTargetBeforeNormalization` |
+| A conversation with a deletion marker, under its document id or its stored id, has no frames, photos or shared screenshots, and takes no changes. | `TestDeletedConversationHasNoFrames`, `TestDeletedConversationHasNoPhotoAndNoSharedFrames` |
+| A marker that cannot be read gives an error, not an answer. | `TestUnreadMarkerIsNotAnAnswer` |

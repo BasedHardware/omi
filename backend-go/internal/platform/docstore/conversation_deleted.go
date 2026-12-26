@@ -1,6 +1,24 @@
 package docstore
 
-import "time"
+import (
+	"strings"
+	"time"
+)
+
+// maxDocumentID is Firestore's limit in bytes.
+const maxDocumentID = 1500
+
+// ConversationMarkerIDs lists the ids a deletion marker of this conversation can have: its document
+// id, and a stored id that differs. A stored id no document can have names no marker, and asking
+// for it would fail the read.
+func ConversationMarkerIDs(id string, row map[string]any) []string {
+	stored, ok := row["id"].(string)
+	reserved := len(stored) >= 4 && strings.HasPrefix(stored, "__") && strings.HasSuffix(stored, "__")
+	if !ok || stored == id || reserved || len(stored) > maxDocumentID || !validSegment(stored) {
+		return []string{id}
+	}
+	return []string{id, stored}
+}
 
 // ConversationTombstone retains only the timing and merge evidence needed
 // to rule out a deleted recording when an upload lost its original binding.
