@@ -322,9 +322,9 @@
       "owner": "Goal: Pipeline / SCA-10978",
       "unit": "one claim of an extra late-words notes run",
       "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 22000,
+      "reads_per_day_budget": 16000,
       "basis": "planning-bound",
-      "source": "backend/database/late_notes_budget.py take: one UTC-day counter document read in each claim of a rebuild that Go's late words ask for on finished notes, and one write per run taken, capped at GO_LATE_NOTES_DAILY_LIMIT (2200). A claim past the limit reads once and waits for the next day. 22000/day bounds ten claims per allowed run, contention retries included.",
+      "source": "backend/database/late_notes_budget.py take: one UTC-day counter document read in each claim of a rebuild that Go's late words ask for on finished notes, and one write per run taken, capped at GO_LATE_NOTES_DAILY_LIMIT (1600). A claim past the limit reads once and waits for the next day. 16000/day bounds ten claims per allowed run, contention retries included.",
       "reviewed": "2026-12-24",
       "retention": "Kept: one document of two small fields per UTC day, at most 366 a year, with no owner, conversation or text."
     },

@@ -22,7 +22,7 @@ extension _MicrophoneCapture on CaptureController {
     unawaited(_dispatchLogged(PhoneStopRequested(reason: reason, userStop: true, sessionKey: sessionKey)));
   }
 
-  String _microphoneRestoreKey(String owner) => 'captureMicrophonePriorPolicy:$owner';
+  String _microphoneRestoreKey(String owner) => CapturePolicy.beforePhoneRecordingKey(owner);
 
   Future<void> _writeMicrophoneRestore(bool muted) async {
     final uid = _preferences.uid;

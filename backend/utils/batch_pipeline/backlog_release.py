@@ -215,6 +215,8 @@ def read(tx, job: dict, now: Callable[[], float], source: str, *, store) -> tupl
         reason = gate.refusal(job, now())
         if reason:
             return None, reason
+    if not _transcript_only(job, observed_at):
+        return None, 'recent'  # A release does no model work, so this waits until the age rule covers it.
     if not paid_owner(job.get('owner_id', '')):
         return None, 'unpaid'
     return gate, None
@@ -321,25 +323,30 @@ def spend(tx, gate: Gate, pick: Callable[[int], int] = random.randrange) -> str 
     return None
 
 
+def _transcript_only(job: dict, now: float) -> bool:
+    """An untrusted clock proves no age, so it needs an explicit non-fresh admission stamp."""
+    if job.get('capture_time_trust') == historical_tier.UNTRUSTED:
+        return job.get('fresh_capture') is False
+    return historical_tier.applies(job.get('capture_at'), None, now)
+
+
 def mark(entry: dict, owner: dict, job: dict, gate: Gate | None, now: float) -> None:
     """Stamp speech the closed gate held, which gets a transcript and no model work.
 
-    Held means queued before the owner's release first started; a later upload is a new recording. A
-    recording with a trusted capture time is stamped only once the historical age rule covers it, so a
-    recent one keeps its summary. An untrusted clock requires an explicit non-fresh admission stamp.
+    Everything the gate releases is marked: ``read`` refused the rest. Of the pieces that commit without a
+    token behind a released head, only those queued before the owner's release first started are, and a
+    recent one keeps its summary.
     """
     if gate is not None:
         owner.setdefault('backlog_release_started_at', now)
-    elif job.get('idle_backlog'):  # Parked by the allowance, not by this gate.
+        entry['backlog_release'] = True
+        return
+    if job.get('idle_backlog'):  # Parked by the allowance, not by this gate.
         return
     if job.get('enqueued_at', 0) >= owner.get('backlog_release_started_at', 0):
         return
-    if job.get('capture_time_trust') == 'untrusted':
-        if job.get('fresh_capture') is not False:
-            return
-    elif not historical_tier.applies(job.get('capture_at'), None, now):
-        return
-    entry['backlog_release'] = True
+    if _transcript_only(job, now):
+        entry['backlog_release'] = True
 
 
 def projection_refusal(tx, owner: dict, depth: int, *, owner_key: str, owner_id: str) -> str | None:
