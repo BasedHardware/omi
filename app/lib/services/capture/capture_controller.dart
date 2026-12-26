@@ -1697,7 +1697,7 @@ class CaptureController extends ChangeNotifier
 
   bool _deviceIdentityStale(int? revision) => revision != null && _deviceIdentityRevision != revision;
 
-  void _rollCaptureSession(String identity) {
+  void _rollCaptureSession(String identity, {bool sameCapture = false}) {
     if (!_captureControllerDisposed) _lockedPark.unpark('session_changed');
     _releaseEndBarrier();
     _unansweredEndAt = null;
@@ -1710,7 +1710,7 @@ class CaptureController extends ChangeNotifier
     _captureSttRevision = null;
     _mobileStandardBatch?.authorize(false);
     if (activeRecordingId case final id?) onMobileBatchCaptureEnded?.call(id);
-    _localPreview.end(send: _openSocketSender);
+    _localPreview.end(send: _openSocketSender, sameCapture: sameCapture);
     _captureEvidenceIdentity.reset();
     // A pending retry carries the session token it was scheduled for. Retire
     // it with that session, but keep attempt history and the shared cooldown so
@@ -1756,7 +1756,10 @@ class CaptureController extends ChangeNotifier
     final next = _recordingDevicePreservingNormalizedType(device);
     Logger.debug('connected device changed from ${_recordingDevice?.id} to ${next?.id}');
     // A BLE identity update does not change an active phone microphone session.
-    if (!_capture.readModel.phoneOwnsCapture) _rollCaptureSession(next?.id ?? 'none');
+    // Every connect updates the Omi once more after recording started, when its details are read.
+    final sameCapture =
+        next != null && next.id == _sessionRecordingDevice?.id && recordingState == RecordingState.deviceRecord;
+    if (!_capture.readModel.phoneOwnsCapture) _rollCaptureSession(next?.id ?? 'none', sameCapture: sameCapture);
     _deviceIdentityRevision++;
     _recordingDevice = next;
     _syncContinuityWatch();

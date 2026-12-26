@@ -1,28 +1,21 @@
 package stagedtaskstore_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/status"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/stagedtaskstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
@@ -353,20 +346,10 @@ func TestCandidatesFromStagedTasksHideOnEveryRoute(t *testing.T) {
 }
 
 func TestCandidatesFailWhenAMarkerCannotBeRead(t *testing.T) {
-	host := os.Getenv(docstoretest.HostEnv)
 	b := openSources(t)
 	b.candidate(t, "live", 1, nil, "live")
 	b.seed(t, "users/"+sourceOwner+"/staged_tasks/live", map[string]any{"description": "Fixture", "conversation_id": "live"})
-	project := strings.Split(b.raw.Raw.Doc("users/x").Path, "/")[1]
-	docs, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: refuseMarkers(t, host)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := docs.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	docs := b.raw.Refusing(t, codes.PermissionDenied, "/deleted_conversations/", "/staged_tasks/unreadable")
 	handler := b.serve(t, docs)
 	// The conversation of this one is named only by its old row, which cannot be read either.
 	b.candidate(t, "old", 2, map[string]any{"source_surface": "legacy_staged", "evidence_refs": []any{
@@ -381,79 +364,4 @@ func TestCandidatesFailWhenAMarkerCannotBeRead(t *testing.T) {
 	// The same proxy serves a page that needs no marker.
 	b.get(t, handler, "/v1/candidates/control", http.StatusOK, 0)
 	b.get(t, handler, "/v1/candidates/missing", http.StatusNotFound, 0)
-}
-
-// frame passes one gRPC message through the proxy as bytes.
-type frame struct{}
-
-func (frame) Name() string { return "proto" }
-
-func (frame) Marshal(value any) ([]byte, error) {
-	data, ok := value.(*[]byte)
-	if !ok {
-		return nil, errors.New("not a frame")
-	}
-	return *data, nil
-}
-
-func (frame) Unmarshal(data []byte, value any) error {
-	target, ok := value.(*[]byte)
-	if !ok {
-		return errors.New("not a frame")
-	}
-	*target = bytes.Clone(data)
-	return nil
-}
-
-// forward relays one call to upstream, unless it reads a conversation deletion marker or the staged task "unreadable".
-func forward(upstream *grpc.ClientConn) grpc.StreamHandler {
-	return func(_ any, client grpc.ServerStream) error {
-		method, _ := grpc.MethodFromServerStream(client)
-		var request []byte
-		if err := client.RecvMsg(&request); err != nil {
-			return err
-		}
-		if bytes.Contains(request, []byte("/deleted_conversations/")) || bytes.Contains(request, []byte("/staged_tasks/unreadable")) {
-			return status.Error(codes.PermissionDenied, "fixture refusal")
-		}
-		call, err := upstream.NewStream(client.Context(), &grpc.StreamDesc{ServerStreams: true}, method)
-		if err != nil {
-			return err
-		}
-		err = errors.Join(call.SendMsg(&request), call.CloseSend())
-		for err == nil {
-			var reply []byte
-			if err = call.RecvMsg(&reply); err == nil {
-				err = client.SendMsg(&reply)
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		return err
-	}
-}
-
-// refuseMarkers serves the emulator at host with forward and returns its address.
-func refuseMarkers(t *testing.T, host string) string {
-	t.Helper()
-	upstream, err := grpc.NewClient(host, grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.ForceCodec(frame{})))
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := grpc.NewServer(grpc.ForceServerCodec(frame{}), grpc.UnknownServiceHandler(forward(upstream)))
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
-	t.Cleanup(func() {
-		server.Stop()
-		if err := errors.Join(<-done, upstream.Close()); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			t.Error(err)
-		}
-	})
-	return listener.Addr().String()
 }
