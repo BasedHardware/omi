@@ -129,6 +129,10 @@ def test_the_wipe_removes_the_users_review_of_another_creators_app(monkeypatch, 
     assert ("plugins_data", "app-other", "reviews", UID) not in firestore.docs
     assert ("plugins_data", "app-other", "reviews", OTHER) in firestore.docs
     assert json.loads(fake.get("plugins:app-other:reviews")) == {OTHER: {"uid": OTHER, "score": 5}}
+    erased = "plugins:app-other:reviews:erased"
+    assert fake.smembers(erased) == {UID.encode()}
+    assert fake.ttl(erased) == -1
+    assert not fake.exists("plugins:app-unreviewed:reviews:erased")
     # Dream's unrelated reviews subcollection is not this kind of review.
     assert ("dream_users", UID, "reviews", "r1") in firestore.docs
     # Redis before Firestore, so a failed Redis call retries while Firestore still lists the app.

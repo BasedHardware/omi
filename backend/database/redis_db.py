@@ -384,14 +384,12 @@ redis.call('SET', KEYS[1], cjson.encode(reviews), 'EX', ARGV[3])
 return 1
 """)
 
-# A wipe fences rebuilds of the app's review set for this long: a reader that read Firestore
-# before the wipe deleted a review must not cache that snapshot after it. A rebuild is one
-# read and one SET, so the fence only needs to outlast that.
+# Suppress rebuilds during a wipe. The non-expiring erased set also protects late fills.
 APP_REVIEWS_ERASURE_FENCE_SECONDS = 10 * 60
 
-# Account erasure: drop one reviewer and fence rebuilds. A missing key stays missing; an
-# emptied map is deleted.
+# Record erasure even on a miss, then drop the reviewer and delete an emptied map.
 _REMOVE_APP_REVIEW_UID_LUA = r.register_script("""
+redis.call('SADD', KEYS[3], ARGV[1])
 redis.call('SET', KEYS[2], '1', 'EX', ARGV[3])
 local raw = redis.call('GET', KEYS[1])
 if not raw then
@@ -412,15 +410,16 @@ return 1
 """)
 
 
-# A rebuild stores a Firestore snapshot only while no wipe fence is up and no writer got there first.
+# Reject the entire stale snapshot so the next miss reloads the complete, ordered set.
 _FILL_APP_REVIEWS_LUA = r.register_script("""
-if redis.call('EXISTS', KEYS[2]) == 1 then
-    return 0
+if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then return 0 end
+if redis.call('EXISTS', KEYS[3]) == 1 then
+    for uid in pairs(cjson.decode(ARGV[1])) do
+        if redis.call('SISMEMBER', KEYS[3], uid) == 1 then return 0 end
+    end
 end
-if redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2], 'NX') then
-    return 1
-end
-return 0
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+return 1
 """)
 
 
@@ -428,8 +427,9 @@ def _app_reviews_key(app_id: str) -> str:
     return f'plugins:{app_id}:reviews'
 
 
-def _app_reviews_fence_key(app_id: str) -> str:
-    return f'plugins:{app_id}:reviews:erasing'
+def _app_review_script_keys(app_id: str) -> List[str]:
+    key = _app_reviews_key(app_id)
+    return [key, f'{key}:erasing', f'{key}:erased']
 
 
 def set_app_review_cache(app_id: str, uid: str, data: Dict[str, Any]) -> int:
@@ -446,13 +446,13 @@ def set_app_review_cache(app_id: str, uid: str, data: Dict[str, Any]) -> int:
 
 
 def fill_app_reviews_cache(app_id: str, reviews: Dict[str, Any]) -> bool:
-    """Store a full Firestore snapshot unless a writer got there first or a wipe fence is up. True when stored."""
-    keys = [_app_reviews_key(app_id), _app_reviews_fence_key(app_id)]
+    """Return whether this snapshot won the fill race and passed both erasure checks."""
+    keys = _app_review_script_keys(app_id)
     return bool(_FILL_APP_REVIEWS_LUA(keys=keys, args=[_serialize_cache_value(reviews), APP_REVIEWS_TTL_SECONDS]))
 
 
 def remove_app_review_uid(app_id: str, uid: str) -> None:
-    keys = [_app_reviews_key(app_id), _app_reviews_fence_key(app_id)]
+    keys = _app_review_script_keys(app_id)
     _REMOVE_APP_REVIEW_UID_LUA(keys=keys, args=[uid, APP_REVIEWS_TTL_SECONDS, APP_REVIEWS_ERASURE_FENCE_SECONDS])
 
 

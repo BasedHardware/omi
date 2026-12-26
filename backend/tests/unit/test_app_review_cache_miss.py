@@ -6,6 +6,7 @@ the new reviewer, and a read must rebuild from Firestore instead of answering "n
 """
 
 import json
+import time
 
 import pytest
 
@@ -154,3 +155,21 @@ def test_a_rebuild_that_read_firestore_before_a_wipe_is_not_cached(stores, monke
 
     assert fake.get(KEY) is None
     assert 0 < fake.ttl("plugins:app-1:reviews:erasing") <= redis_db.APP_REVIEWS_ERASURE_FENCE_SECONDS
+
+
+def test_delayed_snapshot_cannot_restore_erased_review_after_fence_expiry(stores, monkeypatch):
+    fake, firestore, reads = stores
+    snapshot = apps_utils.get_app_reviews_from_db("app-1")
+    redis_db.remove_app_review_uid("app-1", "uid-a")
+    del firestore["app-1"]["uid-a"]
+    redis_db.remove_app_review_uid("app-1", "uid-a")
+
+    later = time.time() + redis_db.APP_REVIEWS_ERASURE_FENCE_SECONDS + 1
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert not fake.exists(KEY + ":erasing")
+    assert not redis_db.fill_app_reviews_cache("app-1", snapshot)
+    assert fake.get(KEY) is None
+
+    assert apps_utils.get_app_reviews("app-1") == firestore["app-1"]
+    assert apps_utils.get_app_reviews("app-1") == firestore["app-1"]
+    assert reads == ["app-1", "app-1"]

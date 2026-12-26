@@ -84,16 +84,22 @@ func (s Store) fillReviews(id string) (all map[string]record, stored bool, err e
 			return nil, false, err
 		}
 	}
-	_, n, err := s.Command("EVAL", FillReviewsScript, "2", reviewKey(id), reviewKey(id)+":erasing", string(b), ReviewsTTL)
+	key := reviewKey(id)
+	_, n, err := s.Command("EVAL", FillReviewsScript, "3", key, key+":erasing", key+":erased", string(b), ReviewsTTL)
 	return all, n == 1, err
 }
 
-// FillReviewsScript is Python's _FILL_APP_REVIEWS_LUA: a rebuild stores its Firestore snapshot
-// only while no account-wipe fence is up and no writer filled the key first.
+// FillReviewsScript mirrors Python's _FILL_APP_REVIEWS_LUA. Reject snapshots containing
+// erased reviewers even after the short wipe fence expires.
 const FillReviewsScript = `
-if redis.call('EXISTS',KEYS[2])==1 then return 0 end
-if redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[2],'NX') then return 1 end
-return 0`
+if redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then return 0 end
+if redis.call('EXISTS', KEYS[3]) == 1 then
+    for uid in pairs(cjson.decode(ARGV[1])) do
+        if redis.call('SISMEMBER', KEYS[3], uid) == 1 then return 0 end
+    end
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+return 1`
 
 // SaveReview commits Firestore first and strictly propagates mirror errors.
 func (s Store) SaveReview(id, uid string, old, data record) error {
