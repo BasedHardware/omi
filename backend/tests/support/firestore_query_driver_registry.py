@@ -2248,6 +2248,7 @@ _add(
     DriverEntry(
         'database.first_omi_use.remember_first_omi_use',
         base={'uid': UID},
+        setup=_seed(f'users/{UID}', {'first_device_paired_at': T0}),
         neutrals={'firestore_client': (None, 'default global firestore client used by driver harness')},
         patchers=(_stub('database.first_omi_use.claim_look', True),),
     )
