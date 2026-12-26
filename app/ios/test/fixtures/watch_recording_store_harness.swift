@@ -90,6 +90,30 @@ struct WatchRecordingStoreHarness {
                 check(queued.map { $0.1.ownerUID } == expected)
             }
             check(try restarted.pending().count == 2)
+        } else if scenario == "owner_change_while_recording" {
+            // user-a signs out with the Watch out of reach, and user-b signs in before the recording ends.
+            try store.begin(ownerUID: "user-a", startedAt: 1720000000)
+            let minute = Data(repeating: 1, count: 16000 * 2 * 61)
+            try store.append(minute)
+            check(WatchRecoveryTransferQueue.filesForOwner(try store.pending(), ownerUID: "user-b").isEmpty)
+            try store.append(minute)
+            try store.finish()
+            let files = try store.pending()
+            check(files.count == 3)
+            check(files.allSatisfy { $0.1.ownerUID == "user-a" })
+            for owner in ["", "user-b"] {
+                check(WatchRecoveryTransferQueue.candidates(files, ownerUID: owner, inFlight: [], attempts: [:], uptime: 100).isEmpty)
+                for (url, metadata) in files {
+                    rejected { _ = try WatchRecordingInbox.receive(url, metadata: metadata, directory: phone, ownerUID: owner) }
+                    check(!FileManager.default.fileExists(atPath: phone.appendingPathComponent(metadata.fileName).path))
+                }
+            }
+            try store.pruneAcknowledged(excluding: [])
+            check(try store.pending().count == 3)
+            check(WatchRecoveryTransferQueue.candidates(files, ownerUID: "user-a", inFlight: [], attempts: [:], uptime: 100).count == 3)
+            for (url, metadata) in files {
+                _ = try WatchRecordingInbox.receive(url, metadata: metadata, directory: phone, ownerUID: "user-a")
+            }
         } else if ["damaged_partial", "conflicting_partial", "oversized_partial"].contains(scenario) {
             let location = root.appendingPathComponent("interrupted")
             var interrupted: WatchRecordingStore? = try WatchRecordingStore(directory: location, hasSpace: { true })
