@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
@@ -217,8 +219,24 @@ func (s sessionGPU) vendorAllowed(ctx, check context.Context, a queue.Admitting,
 		}
 		write, cancel := pg.Cleanup(ctx, 5*time.Second)
 		defer cancel()
-		return false, s.store.RefuseVendor(write, a, held, err, stage)
+		refused := s.store.RefuseVendor(write, a, held, err, stage)
+		// The reply was paid for and nothing forbade it. The chunk is back in the queue, or failed after its final try.
+		if refused == nil && stage == sessionstore.AfterReply && !deleted && !sessionstore.UnsettledDeletion(err) &&
+			errors.Is(check.Err(), context.DeadlineExceeded) && s.lostReplies != nil {
+			s.lostReplies.WithLabelValues(string(held.Chunk.Route)).Inc()
+		}
+		return false, refused
 	}
+}
+
+func newLostReplies(registry *prometheus.Registry) *prometheus.CounterVec {
+	lost := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_lost_replies_total",
+		Help: "Paid vendor replies dropped because the deletion check gave no answer before the lease ran out. Each chunk goes back for another paid send, unless this was its final try."}, []string{"route"})
+	for _, route := range []session.Route{session.Soniox, session.Modulate} {
+		lost.WithLabelValues(string(route))
+	}
+	registry.MustRegister(lost)
+	return lost
 }
 
 // vendorSpeech is the speech a vendor chunk may be sent for.

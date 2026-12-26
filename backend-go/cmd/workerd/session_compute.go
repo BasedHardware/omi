@@ -31,6 +31,8 @@ type sessionGPU struct {
 	language    languageGate
 	vendorSlots *prometheus.GaugeVec
 	slotSeconds *prometheus.CounterVec
+	// lostReplies counts paid replies whose deletion check ran out of time.
+	lostReplies *prometheus.CounterVec
 	routes      *routeCollector
 	// shutdownCall replaces defaultShutdownCall in tests.
 	shutdownCall time.Duration

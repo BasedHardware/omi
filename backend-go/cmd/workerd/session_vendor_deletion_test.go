@@ -85,6 +85,7 @@ func TestVendorDeletion(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.gpu.store.ObserveDeletion = newDeletionMetrics(reg)
+			f.gpu.lostReplies = newLostReplies(reg)
 			route := session.Modulate
 			if when == "post_timeout" {
 				route = session.Soniox
@@ -349,8 +350,8 @@ func TestVendorDeletion(t *testing.T) {
 			if strings.HasPrefix(when, "during") && billed["modulate/abandoned"] != 10 || external == 0 && len(billed) > 0 {
 				t.Fatalf("vendor seconds: %v", billed)
 			}
-			if sends != external || paid != external || v.released != (external == 1) || calls != want || results != want || rev != baseRev+want || seconds != float64(want*6) {
-				t.Fatalf("sends=%d provider=%d release=%v calls=%d results=%d revision=%d seconds=%v", sends, paid, v.released, calls, results, rev, seconds)
+			if sends != external || paid != external || v.released != (external == 1) || calls != want || results != want || rev != baseRev+want || seconds != float64(want*6) || lostReplies(t, f) != 0 {
+				t.Fatalf("sends=%d provider=%d release=%v calls=%d results=%d revision=%d seconds=%v lost=%v", sends, paid, v.released, calls, results, rev, seconds, lostReplies(t, f))
 			}
 			if when == "span_overlap" {
 				upload := handoverKey().UploadID()
