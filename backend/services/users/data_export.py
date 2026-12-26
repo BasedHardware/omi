@@ -317,6 +317,21 @@ def _iter_user_data_export_from_spool(
     sources = ExportSources()
 
     def observe_export(row: Mapping[str, Any]) -> None:
+        nonlocal incomplete
+        if conversations_db.export_owner_mismatch(uid, row):
+            cid = row['id']
+            quarantined_conv_ids.add(cid)
+            if audio is not None:
+                audio.block(cid, 'unrecognized')
+            # A pending projection without claims was already incomplete. Preserve
+            # that signal without reading the conflicting transcript or its links.
+            if (
+                not is_withheld(row)
+                and not row.get('v3_audio_erased')
+                and conversations_db.is_visible_conversation(row, include_discarded=True, include_recordings=True)
+            ):
+                incomplete |= bool(row.get('v3_pending') and not row.get('claims'))
+            return
         sources.observe(row)
         cid = row.get('id')
         if isinstance(cid, str) and (

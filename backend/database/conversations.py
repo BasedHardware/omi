@@ -3832,8 +3832,17 @@ def get_mcp_conversations_by_id(
     ]
 
 
-def _read_export_conversation(doc, uid, deadline):
+def export_owner_mismatch(uid: str, row: Mapping[str, Any]) -> bool:
+    # Private cards normally omit owner_uid. A processing state is not an owner.
+    return any(
+        isinstance(value, str) and value.strip() and value != uid for value in (row.get('owner_uid'), row.get('uid'))
+    )
+
+
+def _read_export_conversation(doc, uid, deadline, *, permitted):
     raw = doc.to_dict()
+    if not permitted(raw):
+        return None
     if not transcript_multipart.is_multipart((raw or {}).get('transcript_segments')):
         return prepare_conversation_for_read(raw, uid)
 
@@ -3851,6 +3860,8 @@ def _read_export_conversation(doc, uid, deadline):
         deadline = transcript_multipart.ReadDeadline.start()
         with transcript_multipart.use_read_deadline(deadline):
             latest = doc.reference.get(timeout=deadline.remaining(), retry=None).to_dict()
+            if not permitted(latest, refresh=True):
+                return None
             prepared = prepare_conversation_for_read(latest, uid)
             deadline.remaining()
             return prepared
@@ -3865,6 +3876,24 @@ def iter_all_conversations(
     on_read: Callable[[Mapping[str, Any]], None] | None = None,
 ):
     """Yield all conversations for a user, decrypted, in batches. Used for streaming data export."""
+    mismatches = 0
+
+    def permitted(row: Mapping[str, Any] | None, *, cid: str, marked: bool, refresh: bool = False) -> bool:
+        nonlocal mismatches
+        if row is None:
+            if on_read is not None:
+                on_read({'id': cid, 'deleted': True})
+            return False
+        if on_read is not None:
+            if refresh:
+                marked = cid in export_deleted_ids(uid, [cid])
+            metadata = {**row, 'id': cid}
+            on_read({**metadata, 'deleted': True} if marked else metadata)
+        if export_owner_mismatch(uid, row):
+            mismatches += 1
+            return False
+        return not (marked or is_soft_deleted(row))
+
     conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
     if not include_discarded:
         conversations_ref = conversations_ref.where(filter=FieldFilter('discarded', '==', False))
@@ -3881,16 +3910,10 @@ def iter_all_conversations(
         deleted = export_deleted_ids(uid, [doc.id for doc in snapshots]) if on_read is not None else set()
         for doc in snapshots:
             check_portability_read()
-            row = doc.to_dict() or {}
-            if on_read is not None:
-                metadata = {**row, 'id': doc.id}
-                if doc.id in deleted:
-                    on_read({**metadata, 'deleted': True})
-                    continue
-                on_read(metadata)
-            if is_soft_deleted(row):
-                continue  # Never exported, and a merged source may already have lost its parts.
-            conv = _read_export_conversation(doc, uid, deadline)
+            # Validate the exact snapshot before hydration, including a multipart refresh.
+            conv = _read_export_conversation(
+                doc, uid, deadline, permitted=partial(permitted, cid=doc.id, marked=doc.id in deleted)
+            )
             if conv is None:
                 continue
             if not is_visible_conversation(
@@ -3899,6 +3922,9 @@ def iter_all_conversations(
                 continue
             check_portability_read()
             yield conv
+        if mismatches:
+            logger.warning('Account export owner_mismatch=%d', mismatches)
+            mismatches = 0
         if len(snapshots) < batch_size:
             break
         cursor = snapshots[-1]
