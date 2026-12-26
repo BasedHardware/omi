@@ -86,28 +86,28 @@
       "source": "visual-audit"
     },
     {
-      "file": "013-desktop-windows-x-import-before-connected-nothing-new-dark.png",
+      "file": "013-desktop-windows-x-import-before-nothing-new-dark.png",
       "platform": "desktop-windows",
       "description": "Before: a sync that brought nothing in shows a green success. Real Connections panel component in Chromium with an invented account. OS set to dark mode.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "014-desktop-windows-x-import-before-connected-nothing-new-light.png",
+      "file": "014-desktop-windows-x-import-before-nothing-new-light.png",
       "platform": "desktop-windows",
       "description": "Before: a sync that brought nothing in shows a green success. Real Connections panel component in Chromium with an invented account. OS set to light mode. The app has one dark theme, so it matches the dark image.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "015-desktop-windows-x-import-after-connected-nothing-new-dark.png",
+      "file": "015-desktop-windows-x-import-after-nothing-new-dark.png",
       "platform": "desktop-windows",
       "description": "After: a sync that brought nothing in says so, without a success mark. Real Connections panel component in Chromium with an invented account. OS set to dark mode.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "016-desktop-windows-x-import-after-connected-nothing-new-light.png",
+      "file": "016-desktop-windows-x-import-after-nothing-new-light.png",
       "platform": "desktop-windows",
       "description": "After: a sync that brought nothing in says so, without a success mark. Real Connections panel component in Chromium with an invented account. OS set to light mode. The app has one dark theme, so it matches the dark image.",
       "captured_by": "agent",
