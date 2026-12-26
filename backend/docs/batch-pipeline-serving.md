@@ -714,8 +714,10 @@ separate switch, one-minute duration cap, and existing evidence rules.
 The allowance and consent are rechecked with `sync_allowed` for Soniox before
 spend, including managed recovery of BYOK admissions. A token/privacy-fenced
 `started` receipt claims the sole second call. A crash or cancellation leaves
-the intent `running`; the 900 s abandonment rule settles it `failed_held`
-without reissuing either provider call. The ordinary call uses the admitted
+the intent `running`. After 900 s it is `failed_held` without reissuing either
+provider call if the second request may have left (`sent`); else, and also after
+a refused check before that request, it is `prepared` again with the first
+answer and later asks only the second. The ordinary call uses the admitted
 unit's duration (at most 7,200 s) and the adapter's 120 s deadline, without retries.
 Cost is at most one extra Soniox call per Modulate-empty held unit. Metering:
 `omi_batch_recovery_second_provider_total{provider=soniox,outcome=words|empty|error|refused}`,

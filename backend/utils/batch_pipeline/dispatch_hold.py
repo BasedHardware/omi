@@ -9,6 +9,7 @@ pause, up to 15 minutes, and jitter keeps units blocked together from returning 
 
 import random
 import re
+from collections.abc import Callable
 from typing import Any
 
 from database import batch_provider_dispatch
@@ -37,19 +38,31 @@ class SendGate:
     """The check inside every request of one attempt.
 
     ``refusals`` are the requests it stopped. ``spent``: a request that may cost money left. ``AudioDispatch``
-    takes back one that never connected or was turned away unbilled. Requests go one at a time.
+    takes back one that never connected or was turned away unbilled. Requests go one at a time. ``leaves`` records
+    that such a request leaves now; if that fails, it does not leave.
     """
 
-    def __init__(self, store: Any, item: Any, job: dict, *, seconds: float):
-        self._ask = lambda: refusal(store, item, job, seconds=seconds)
+    def __init__(self, store: Any, item: Any, job: dict, *, seconds: float, leaves: Callable[[], None] | None = None):
+        self._about, self._leaves = (store, item, job, seconds), leaves
         self.refusals: list[DispatchBlocked] = []
         self.spent = self._spent_before = False
 
+    def for_next(self, leaves: Callable[[], None]) -> 'SendGate':
+        """The same check for the next recognizer of this attempt, which has sent nothing yet."""
+        store, item, job, seconds = self._about
+        return SendGate(store, item, job, seconds=seconds, leaves=leaves)
+
     def refusal(self) -> DispatchBlocked | None:
-        return self._ask()
+        store, item, job, seconds = self._about
+        return refusal(store, item, job, seconds=seconds)
 
     def __call__(self, billable: bool) -> None:
         refused = self.refusal()
+        if refused is None and billable and self._leaves is not None:
+            try:
+                self._leaves()
+            except Exception:
+                refused = DispatchBlocked(DispatchRefusalReason.UNAVAILABLE)
         if refused is not None:
             self.refusals.append(refused)
             raise refused

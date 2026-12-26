@@ -444,7 +444,6 @@ def test_requeued_words_rechecks_funding_before_replacement_call(setup, monkeypa
     [
         None,
         {},
-        {'outcome': 'empty', 'word_count': 0},
         {'outcome': 'words', 'word_count': 0},
         {'outcome': 'words', 'word_count': True},
     ],

@@ -226,17 +226,21 @@ def test_a_mark_written_during_the_first_call_stops_the_second_vendor(live, bloc
     client, _, recovery, world = live
     fields, outcome, reason = MARKS[mark]
     world.utterances, world.on_modulate = [], lambda: world.card.update(fields)
-    # Nothing can be written until the broken link is repaired.
-    assert recover(recovery, driver) == ('held' if mark == 'broken_merge' else 'failed_held')
+    assert recover(recovery, driver) == outcome
     assert world.posts == ['velma-2-stt-batch'] and set(blocked) == {reason}
+    recovery_row = row(client)['recovery']
     if mark == 'broken_merge':
+        # Nothing can be written until the broken link is repaired.
         assert row(client)['recovery_state'] == 'running'
         return
-    receipts = row(client)['recovery']['recognizers']
+    if outcome == 'held':
+        # It waits to ask the second (test_batch_recovery_second_wait.py).
+        assert row(client)['recovery_state'] == 'prepared' and recovery_row['first_answer']['outcome'] == 'empty'
+        return
+    receipts = recovery_row['recognizers']
     assert receipts['modulate']['outcome'] == 'empty' and receipts['soniox']['outcome'] == 'refused'
     # The first vendor was paid, and the unit keeps the proof of that.
-    assert row(client)['recovery']['started_at']
-    assert refused_for_good(row(client)) is (reason == 'deleted')
+    assert recovery_row['started_at'] and refused_for_good(row(client))
 
 
 @pytest.mark.parametrize('mark', ['purge', 'covered', 'overlap', 'broken_link'])
