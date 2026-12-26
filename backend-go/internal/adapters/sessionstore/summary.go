@@ -2,6 +2,7 @@ package sessionstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -48,7 +49,13 @@ const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL 
 // the conversation refused, silence and failures reopen nothing. Late audio can be
 // days old, so the retry time carries the quiet period and moves with every flush.
 func reopenSummary(ctx context.Context, tx pgx.Tx, row session.Session, chunks []rules.Captured[session.Chunk], now time.Time) error {
-	late := func(c rules.Captured[session.Chunk]) bool { return c.Value.ResultRevision > row.Flushed }
+	late := func(c rules.Captured[session.Chunk]) bool {
+		if c.Value.ResultRevision <= row.Flushed {
+			return false
+		}
+		var m session.Metadata
+		return json.Unmarshal(c.Value.Metadata, &m) != nil || m.VendorResend != session.ResendFinal
+	}
 	if (row.Kind != session.ExternalUpload && row.Kind != session.NativeRecord) || !slices.ContainsFunc(chunks, late) {
 		return nil
 	}

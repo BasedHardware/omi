@@ -152,6 +152,8 @@ func TestUploadStatusPlans(t *testing.T) {
 
 func tenantArgs(name string) []any {
 	switch name {
+	case "authorize":
+		return []any{"u1", "hp7-0", "token", true}
 	case "heldAudio":
 		return []any{"u1"}
 	case "release":

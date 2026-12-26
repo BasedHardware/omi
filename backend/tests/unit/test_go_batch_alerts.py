@@ -1,4 +1,4 @@
-"""Go Batch route alerts (SCA-10339): agent tickets, never pages."""
+"""Go Batch route tickets and the final vendor retry page."""
 
 import json
 from pathlib import Path
@@ -64,3 +64,13 @@ def test_failed_gpu_audio_alerts_read_the_outcomes_workerd_exports():
         assert all(f'"{name}"' in source for name in names)
     # Night traffic is small: a few failures there are not a high share.
     assert '> 5000' in expr(RULES['omi-go-batch-gpu-handover-share-high'])
+
+
+def test_extra_try_pages_only_above_twenty_in_one_day():
+    source = (MONITORING.parents[2] / 'backend-go/internal/adapters/sessionstore/second_error.go').read_text()
+    assert 'Name: "omi_go_batch_extra_try_total"' in source
+    rule = RULES['omi-go-batch-extra-try-surge']
+    assert 'increase(omi_go_batch_extra_try_total{job="prod-omi-workerd"}[24h])' in expr(rule)
+    condition = next(n for n in rule['data'] if n['refId'] == 'C')['model']['expression']
+    assert not math_expression(condition, {'A': 20}) and math_expression(condition, {'A': 21})
+    assert rule['labels']['tier'] == 'page' and not rule['notification_settings']['mute_time_intervals']

@@ -16,7 +16,7 @@ const deletedBinding = `( s.deleted_at IS NOT NULL OR EXISTS(SELECT FROM session
  AND p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))))`
 
 const vendorBinding = ` SELECT DISTINCT s.session_id,COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
- c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding
+ c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding + "," + finalTry
 
 const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
 
@@ -44,12 +44,12 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 	}
 	defer rows.Close()
 	var ids []docstore.DeletionBinding
-	var fenced bool
+	var fenced, extra bool
 	for rows.Next() {
 		var sid, cid, target string
 		var deleted bool
 		var binding docstore.DeletionBinding
-		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted); err != nil {
+		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, &extra); err != nil {
 			return err
 		}
 		if deleted {
@@ -86,6 +86,9 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 	if gone {
 		return session.ErrDeleted
 	}
+	if extra && handle == "" {
+		return s.checkFinal(ctx, a, key)
+	}
 	return nil
 }
 
@@ -117,11 +120,12 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 	if UnsettledDeletion(cause) {
 		longest = 750
 	}
+	var extra bool
 	var charged string // the month whose claim reserved the chunk's seconds
-	err := s.pool.QueryRow(ctx, `UPDATE session_chunks SET
- state=CASE WHEN $4 THEN 'failed' ELSE 'pending' END,
- settled_at=CASE WHEN $4 THEN statement_timestamp() END,
- attempts=attempts-CASE WHEN $4 THEN 0 ELSE 1 END,
+	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
+ state=CASE WHEN $4 OR `+finalTry+` THEN 'failed' ELSE 'pending' END,
+ settled_at=CASE WHEN $4 OR `+finalTry+` THEN statement_timestamp() END,
+ attempts=attempts-CASE WHEN $4 OR `+finalTry+` THEN 0 ELSE 1 END,
  metadata=CASE WHEN $5 OR NOT EXISTS(SELECT FROM soniox_staging j WHERE j.path=metadata->>'vendor_job'
    AND j.retry_at > statement_timestamp()+`+refusalPause+`+interval '2 minutes') THEN metadata-'vendor_job' ELSE metadata END,
  paid=paid OR $5,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
@@ -129,8 +133,8 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
  FROM (SELECT 0.8+0.4*random() AS jitter) spread
  WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
  AND route IN ('modulate','soniox') AND result IS NULL AND (authorized_at IS NOT NULL)=$6
- RETURNING COALESCE(metadata->>'free_period','')`,
-		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest).Scan(&charged)
+ RETURNING COALESCE(metadata->>'free_period',''),`+finalTry,
+		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest).Scan(&charged, &extra)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return session.ErrLease
 	}
@@ -138,9 +142,12 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 		return err
 	}
 	if stage == AfterReply {
-		s.observeResent(settledAudio{l.Chunk.Route, l.Chunk.CaptureEnd - l.Chunk.CaptureStart}, true)
+		s.observeResent(settledAudio{l.Chunk.Route, l.Chunk.CaptureEnd - l.Chunk.CaptureStart, false}, true)
 	}
-	if deleted && charged != "" {
+	if extra && stage != BeforeGrant {
+		s.finalOutcome("failed_again", 1)
+	}
+	if (deleted || extra) && charged != "" {
 		s.releaseSettled(ctx, a, charged)
 	}
 	return nil
