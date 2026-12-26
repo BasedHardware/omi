@@ -248,6 +248,14 @@ def test_an_edit_from_a_copy_without_addresses_keeps_them_all(marketplace, app_d
         fetched.assert_called_with(_MANIFEST)
         assert app_doc['approved'] is (len(tools) == 1)  # The same tools need no new review.
 
+    moved = 'https://moved.example.test'
+    copied['external_integration']['chat_tools_manifest_url'] = f'{moved}/tools.json'
+    copied['chat_tools'][0]['endpoint'] = f'{moved}/events'
+    edit = {'external_integration': copied['external_integration'], 'chat_tools': copied['chat_tools']}
+    assert client.patch('/v1/apps/app-1', data={'app_data': json.dumps(edit)}).status_code == 200
+    assert app_doc['external_integration']['chat_tools_manifest_url'] == f'{moved}/tools.json'
+    assert app_doc['chat_tools'][0]['endpoint'] == f'{moved}/events'
+
 
 def test_owner_price_change_updates_payment_fields_and_preserves_integration(marketplace, app_doc, monkeypatch):
     client, _, _ = marketplace
