@@ -71,7 +71,7 @@ def world(monkeypatch):
         monkeypatch.setattr(module, 'submit_with_context', lambda *a, **k: world.jobs.append(submit(*a, **k)))
     for quiet in ('emit_product_event', 'upsert_action_item_vectors_batch', 'delete_action_item_vectors_batch'):
         monkeypatch.setattr(writer, quiet, lambda *_a, **_k: None)
-    monkeypatch.setattr(writer, 'send_action_item_data_message', lambda *m, **_k: world.reminded.append(m[-1]))
+    monkeypatch.setattr(writer, 'send_action_item_data_message', lambda **m: world.reminded.append(m['due_at']))
     monkeypatch.setattr(refresh, 'dispatch_action_item_reminder', lambda **m: world.reminded.append(m['due_at']))
     monkeypatch.setattr(task_sync, 'create_task_internal', create)
     monkeypatch.setattr(task_dates, 'get_llm', lambda *_a, **_k: Model())

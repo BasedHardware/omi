@@ -300,7 +300,9 @@ def written(world, monkeypatch):
     monkeypatch.setattr(writer, 'conversation_ended_at', lambda *_: START)
     monkeypatch.setattr(writer, 'auto_sync_action_items_batch', export)
     monkeypatch.setattr(writer, 'submit_with_context', lambda _executor, job, *_a: world.jobs.append(job))
-    monkeypatch.setattr(writer, 'send_action_item_data_message', lambda *m: world.log.append(('reminder', m[-1])))
+    monkeypatch.setattr(
+        writer, 'send_action_item_data_message', lambda **m: world.log.append(('reminder', m['due_at']))
+    )
 
     def write(trigger=ProcessingTrigger.CAPTURE_END, **kwargs):
         item = ActionItem(description='Call Ana', source_segment_ids=['s2'], updated_at=CLOCKS['updated_at'])

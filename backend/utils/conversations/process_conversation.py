@@ -2392,10 +2392,13 @@ def _deliver_written_action_items(
             },
         )
 
+    new = [row for row in result.live if row['id'] in result.created] if ask else []
+    asking = bool(task_dates.undated(conversation, new))
+    already_due = {row['id'] for row in result.live if asking and row.get('due_at') and not row.get('spoken_date_at')}
     try:
         if deleted_after_wait(uid, conversation.id):
             return
-        saved_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
+        saved_items = [] if asking else action_items_db.get_action_items_by_ids(uid, action_item_ids)
     except Exception:
         # Tasks are already committed. Defer reminders rather than guessing from
         # extraction state or turning this derived read into a processing failure.
@@ -2408,12 +2411,8 @@ def _deliver_written_action_items(
             outcome='degraded',
         )
         saved_items = []
-    new = [row for row in result.live if row['id'] in result.created] if ask else []
-    asking = bool(task_dates.undated(conversation, new))
-    already_due = {row['id'] for row in result.live if asking and row.get('due_at') and not row.get('spoken_date_at')}
-    for action_item in saved_items:
-        if action_item.get('spoken_date_at') or asking:
-            continue
+
+    def remind(action_item):
         if action_item.get('due_at') and not late_reminder_passed(conversation.id, action_item['due_at']):
             send_action_item_data_message(
                 user_id=uid,
@@ -2424,6 +2423,10 @@ def _deliver_written_action_items(
                 status=action_item.get('status'),
                 deleted=bool(action_item.get('deleted')),
             )
+
+    for action_item in saved_items:
+        if not action_item.get('spoken_date_at'):
+            remind(action_item)
 
     @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
     def _run_auto_sync(items=None, dated=()):
@@ -2436,10 +2439,8 @@ def _deliver_written_action_items(
         if export:
             asyncio.run(auto_sync_action_items_batch(uid, items))
         for row in items:
-            if row['id'] not in dated and row['id'] not in already_due:
-                continue
-            if row.get('due_at') and not late_reminder_passed(conversation.id, row['due_at']):
-                send_action_item_data_message(uid, row['id'], row['description'], row['due_at'].isoformat())
+            if row['id'] in dated or row['id'] in already_due:
+                remind(row)
 
     def _date_then_sync():
         if may_send_tasks(uid, conversation.id):
