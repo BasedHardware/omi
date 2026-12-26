@@ -37,6 +37,7 @@ class _Pendant extends wire.FakeDeviceTransport {
   /// The link is lost once this page was asked for again this often.
   int? loseLinkAtRequest;
   bool linked = true;
+  bool loseConfirmation = false;
   int requests = 0;
   final served = <int, int>{};
   final confirmed = <int>[];
@@ -62,7 +63,8 @@ class _Pendant extends wire.FakeDeviceTransport {
         final upTo = wire.decodeVarint(body, 1)[0] as int;
         onConfirm?.call(upTo);
         confirmed.add(upTo);
-        oldest = max(oldest, upTo + 1);
+        if (!loseConfirmation) oldest = max(oldest, upTo + 1);
+        loseConfirmation = false;
       case 8:
         _serving?.cancel();
         if (body[1] == 1) _serve();
@@ -250,6 +252,16 @@ void main() {
     expect(rawPages(), isEmpty);
   });
 
+  test('pages served again because a confirmation got lost are not saved twice', () async {
+    final wal = await connect();
+    pendant
+      ..loseNext[120] = 1
+      ..loseConfirmation = true;
+    await sync.syncWal(wal: wal);
+    expect(pendant.served[110], 2);
+    expect(await savedPages(), without({}));
+  });
+
   test('a page that is always unreadable is kept as raw bytes before it is confirmed', () async {
     final wal = await connect();
     pendant.unreadable.add(120);
@@ -286,6 +298,14 @@ void main() {
     expect(pendant.confirmed.last, 140);
     expect(await savedPages(), without({100, 140}));
     expect(rawPages(), hasLength(2));
+  });
+
+  test('a damaged last page is confirmed although no sound comes with it', () async {
+    final wal = await connect();
+    pendant.unreadable.add(140);
+    await sync.syncWal(wal: wal);
+    expect(pendant.confirmed.last, 140);
+    expect(await savedPages(), without({140}));
   });
 
   test('many damaged pages in a row share the requests', () async {
