@@ -56,7 +56,7 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
 
   @override
   void initState() {
-    searchController = TextEditingController();
+    searchController = TextEditingController(text: context.read<AppProvider>().searchQuery);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<AddAppProvider>().init();
     });
@@ -80,23 +80,30 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
 
   @override
   void dispose() {
+    debouncer.cancel();
     searchController.dispose();
     super.dispose();
   }
 
   Widget _buildFilteredAppsSlivers() {
-    return Selector<AppProvider, List<App>>(
-      selector: (context, provider) => provider.filteredApps,
-      builder: (context, filteredApps, child) {
+    return Selector<AppProvider, (List<App>, bool)>(
+      selector: (context, provider) => (provider.filteredApps, provider.searchFailed),
+      builder: (context, state, child) {
+        final (filteredApps, searchFailed) = state;
         if (filteredApps.isEmpty) {
           return SliverPadding(
             padding: EdgeInsets.only(top: MediaQuery.sizeOf(context).height * 0.3),
             sliver: SliverToBoxAdapter(
-              child: OmiEmptyState(
-                icon: Icons.search_off,
-                title: context.l10n.noAppsFound,
-                message: context.l10n.tryAdjustingSearch,
-              ),
+              child: searchFailed
+                  ? OmiErrorState(
+                      message: context.l10n.checkConnectionTryAgain,
+                      onRetry: context.read<AppProvider>().performServerSearch,
+                    )
+                  : OmiEmptyState(
+                      icon: Icons.search_off,
+                      title: context.l10n.noAppsFound,
+                      message: context.l10n.tryAdjustingSearch,
+                    ),
             ),
           );
         }
@@ -424,8 +431,10 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
                                     ? SizedBox(
                                         height: kOmiMinTapTarget,
                                         child: Container(
-                                          decoration:
-                                              BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
+                                          decoration: BoxDecoration(
+                                            color: OmiColors.surface1,
+                                            borderRadius: OmiRadius.mdAll,
+                                          ),
                                           child: OmiIconButton(
                                             icon: const Icon(Icons.search, size: 20),
                                             color: OmiColors.textSecondary,
@@ -457,16 +466,22 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
                                             SizedBox(
                                               height: 44,
                                               child: SearchBar(
-                                                hintText: context.l10n.searchAppsPlaceholder,
+                                                hintText: context.l10n.searchApps,
                                                 leading: Padding(
                                                   padding: const EdgeInsets.only(left: OmiSpacing.xs),
-                                                  child: Icon(Icons.search, color: OmiColors.textSecondary, size: 20),
+                                                  child: Icon(
+                                                    Icons.search,
+                                                    color: OmiColors.textSecondary,
+                                                    size: 20,
+                                                  ),
                                                 ),
                                                 backgroundColor: WidgetStateProperty.all(OmiColors.surface1),
                                                 elevation: WidgetStateProperty.all(0),
                                                 padding: WidgetStateProperty.all(
                                                   const EdgeInsets.symmetric(
-                                                      horizontal: OmiSpacing.sm, vertical: OmiSpacing.xxs),
+                                                    horizontal: OmiSpacing.sm,
+                                                    vertical: OmiSpacing.xxs,
+                                                  ),
                                                 ),
                                                 focusNode: context.read<HomeProvider>().appsSearchFieldFocusNode,
                                                 controller: searchController,
@@ -477,6 +492,7 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
                                                           color: OmiColors.textSecondary,
                                                           label: context.l10n.clearSearch,
                                                           onPressed: () {
+                                                            debouncer.cancel();
                                                             searchController.clear();
                                                             context.read<AppProvider>().searchApps('');
                                                           },
@@ -539,7 +555,10 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
                                             style: OmiType.subhead.copyWith(fontWeight: FontWeight.w500),
                                           ),
                                           style: TextButton.styleFrom(
-                                            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 0),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: OmiSpacing.sm,
+                                              vertical: 0,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -550,8 +569,10 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
                                       child: AnimatedContainer(
                                         duration: const Duration(milliseconds: 200),
                                         curve: Curves.easeInOut,
-                                        decoration:
-                                            BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
+                                        decoration: BoxDecoration(
+                                          color: OmiColors.surface1,
+                                          borderRadius: OmiRadius.mdAll,
+                                        ),
                                         child: OmiIconButton(
                                           icon: const FaIcon(FontAwesomeIcons.download, size: 16),
                                           label: context.l10n.installedApps,
@@ -598,7 +619,10 @@ class ExploreInstallPageState extends State<ExploreInstallPage> with AutomaticKe
                                             style: OmiType.subhead.copyWith(fontWeight: FontWeight.w500),
                                           ),
                                           style: TextButton.styleFrom(
-                                            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 0),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: OmiSpacing.sm,
+                                              vertical: 0,
+                                            ),
                                           ),
                                         ),
                                       ),

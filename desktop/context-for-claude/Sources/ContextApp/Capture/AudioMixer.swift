@@ -37,10 +37,10 @@ final class AudioMixer: @unchecked Sendable {
     /// transcript is judged on.
     static let frameBytes = 3200
 
-    /// One second per source. Past this the mixer is holding audio it should already have sent, so
-    /// the excess is dropped oldest-first rather than grown — a stalled consumer must cost a moment
-    /// of sound, never the machine's memory.
-    private static let maxBufferBytes = 32_000
+    /// Three seconds per source. It must hold more than `sourceTimeout`: the live source waits here
+    /// until the other one is declared stalled, and trimming it before then would lose speech. Past
+    /// this the excess is dropped oldest-first, so a stalled consumer never costs the machine's memory.
+    private static let maxBufferBytes = 96_000
 
     /// How long a source may go quiet before the mixer stops waiting for it. Long enough that an
     /// ordinary scheduling hiccup does not trip it, short enough that a tap which never starts costs

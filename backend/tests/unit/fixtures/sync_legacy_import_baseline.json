@@ -1,0 +1,32 @@
+{
+  "description": "Frozen importers of legacy sync modules scheduled for retirement (plan C class (a)). May only shrink. Owned by tests/unit/test_sync_legacy_import_ratchet.py.",
+  "modules": {
+    "utils.sync.legacy_segment_core": {
+      "retire_in": "C11",
+      "importers": {
+        "scripts/cap_hold_durability_emulator_test.py": "Loopback cap-hold durability proof drives the retained legacy segment core (process_segment) as its crash-recovery subject; deleted with the core in the A3 cap-hold rehome.",
+        "utils/sync/cap_hold_recovery.py": "Spend-started cap holds are ineligible for batch hand-off, so held-audio recovery still transcribes through the retained legacy segment core; the A3 cap-hold rehome makes recovery batch-only and cuts this edge."
+      }
+    },
+    "utils.sync.safety_wal_coverage": {
+      "retire_in": "C11",
+      "importers": {
+        "utils/sync/cap_recovery_audio.py": "Held-capture replay applies ordinary WAL/safety-WAL coverage via the legacy appliers (prod SYNC_SAFETY_WAL_DEDUPE_ENABLED=true); retires with legacy cap-hold recovery in A3."
+      }
+    },
+    "utils.sync.safety_wal_metrics": {
+      "retire_in": "C11",
+      "importers": {}
+    },
+    "utils.sync.wal_audio_coverage": {
+      "retire_in": "C11",
+      "importers": {
+        "utils/capture/sync_coverage.py": "Sync capture coverage keeps apply_sync_wal_audio_coverage as the fallback while CAPTURE_COVERAGE_MODE is shadow (live for held replay); retires with wal_audio_coverage in A3."
+      }
+    },
+    "utils.sync.wal_audio_coverage_metrics": {
+      "retire_in": "C11",
+      "importers": {}
+    }
+  }
+}

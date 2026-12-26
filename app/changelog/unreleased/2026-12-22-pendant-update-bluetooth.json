@@ -1,0 +1,3 @@
+{
+  "change": "Pendant firmware updates now wait for the Bluetooth disconnect request to finish before starting."
+}

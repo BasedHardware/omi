@@ -1,0 +1,117 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "plan": {
+                  "stringValue": "operator"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-payments/llm_usage/2025-12-31": {
+        "fields": {
+          "desktop_chat.quota_questions": {
+            "integerValue": "9999"
+          }
+        }
+      },
+      "users/uid-test-payments/llm_usage/2026-01-13": {
+        "fields": {
+          "desktop_chat": {
+            "mapValue": {
+              "fields": {
+                "cost_usd": {
+                  "doubleValue": 12.0
+                },
+                "quota_questions": {
+                  "integerValue": "600"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-payments/llm_usage/2026-02-01": {
+        "fields": {
+          "desktop_chat.quota_questions": {
+            "integerValue": "9999"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "payments-overage-month-end-exclusive",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.overage"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "byok_available": true,
+      "excess_questions": 100,
+      "explainer_body": "Your paid plan includes a monthly AI-usage allowance. If you go over, Omi doesn't cut you off — you stay fully functional and we charge only for the extra usage, billed to the card on file at the end of your cycle.\n\nHow the charge is computed:\n  • We sum the real provider cost (Claude, Gemini, Deepgram, etc.) of the usage past your included allowance.\n  • We add a 15% buffer on top to cover infra and pricing variance.\n  • That's it — no surge pricing, no hidden fees.\n\nA typical chat question costs roughly $0.01–$0.05 of real compute. Heavy RAG or agentic questions cost a bit more.\n\nPrefer predictable billing? Bring your own API keys in Settings → Developer API Keys and pay providers directly — Omi is free when BYOK is active.",
+      "explainer_title": "What happens past your monthly limit?",
+      "included_cost_usd": null,
+      "included_questions": 500,
+      "is_overage_plan": true,
+      "markup_multiplier": 1.15,
+      "markup_percent": 15.0,
+      "overage_usd": 2.3,
+      "plan": "Pro",
+      "plan_type": "operator",
+      "provider_reference_rates": {
+        "claude_sonnet_input_per_mtok": 3.0,
+        "claude_sonnet_output_per_mtok": 15.0,
+        "deepgram_nova_per_min": 0.0043,
+        "gemini_flash_input_per_mtok": 0.3,
+        "gemini_flash_output_per_mtok": 2.5,
+        "gpt_4_1_mini_input_per_mtok": 0.4,
+        "gpt_4_1_mini_output_per_mtok": 1.6
+      },
+      "real_cost_usd": 12.0,
+      "reset_at": 1769904000,
+      "used_questions": 600
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/overage-info",
+    "query": []
+  }
+}

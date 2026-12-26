@@ -88,38 +88,3 @@ struct MemoryExtractionResult: Codable, AssistantResult, Sendable {
     ]
   }
 }
-
-// MARK: - Memory Event (for Flutter communication)
-
-struct MemoryEvent {
-  let eventType: MemoryEventType
-  let memory: ExtractedMemory?
-  let contextSummary: String?
-  let timestamp: Date
-
-  enum MemoryEventType: String {
-    case memoryExtracted = "memoryExtracted"
-    case memoryUpdated = "memoryUpdated"
-    case memoryDeleted = "memoryDeleted"
-  }
-
-  init(eventType: MemoryEventType, memory: ExtractedMemory?, contextSummary: String?) {
-    self.eventType = eventType
-    self.memory = memory
-    self.contextSummary = contextSummary
-    self.timestamp = Date()
-  }
-
-  /// Convert to dictionary for Flutter EventChannel
-  func toDictionary() -> [String: Any] {
-    var dict: [String: Any] = [
-      "eventType": eventType.rawValue,
-      "contextSummary": contextSummary ?? "",
-      "timestamp": ISO8601DateFormatter().string(from: timestamp),
-    ]
-    if let memory = memory {
-      dict["memory"] = memory.toDictionary()
-    }
-    return dict
-  }
-}

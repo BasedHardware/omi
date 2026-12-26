@@ -15,6 +15,8 @@ class AssistantSettings {
   }
 
   nonisolated static let audioRecordingModeDefaultsKey = "audioRecordingMode"
+  /// The last mode that was not off. Sign-out removes it with the mode itself.
+  nonisolated static let lastEnabledAudioRecordingModeDefaultsKey = "lastEnabledAudioRecordingMode"
 
   // MARK: - UserDefaults Keys
 
@@ -26,10 +28,14 @@ class AssistantSettings {
   private let transcriptionAutoDetectKey = "transcriptionAutoDetect"
   private let voiceLanguagesKey = "voiceAssistantLanguages"
   private let transcriptionVocabularyKey = "transcriptionVocabulary"
-  private let vadGateEnabledKey = "vadGateEnabled"
   private let batchTranscriptionEnabledKey = "batchTranscriptionEnabled"
   private let legacyTranscriptionEnabledKey = "transcriptionEnabled"
   private let legacySystemAudioCaptureModeKey = "systemAudioCaptureMode"
+  private let wakeWordEnabledKey = "wakeWordEnabled"
+  private let wakeWordPhraseKey = "wakeWordPhrase"
+  private let wakeWordCooldownKey = "wakeWordCooldown"
+  private let wakeWordUsesRealtimeKey = "wakeWordUsesRealtime"
+  private let wakeWordPrefersCloudSTTKey = "wakeWordPrefersCloudSTT"
 
   // MARK: - Default Values
 
@@ -40,10 +46,14 @@ class AssistantSettings {
   private let defaultTranscriptionLanguage = "en"
   private let defaultTranscriptionAutoDetect = true
   private let defaultTranscriptionVocabulary: [String] = []
-  private let defaultVadGateEnabled = false
   private let defaultBatchTranscriptionEnabled = false
   private let defaultAudioRecordingMode: AudioRecordingMode = .onlyMeetings
   private(set) var transcriptionVocabularyRevision: UInt64 = 0
+  private var announcedAudioRecordingMode: AudioRecordingMode?
+  private var audioRecordingModeDefaultsObserver: UserDefaultsKeyObserver?
+  private let defaultWakeWordEnabled = false
+  private let defaultWakeWordPhrase = "Omi"
+  private let defaultWakeWordCooldown: TimeInterval = 30
 
   private init() {
     migrateLegacyAudioRecordingSettings()
@@ -57,9 +67,17 @@ class AssistantSettings {
       transcriptionLanguageKey: defaultTranscriptionLanguage,
       transcriptionAutoDetectKey: defaultTranscriptionAutoDetect,
       transcriptionVocabularyKey: defaultTranscriptionVocabulary,
-      vadGateEnabledKey: defaultVadGateEnabled,
       batchTranscriptionEnabledKey: defaultBatchTranscriptionEnabled,
+      wakeWordEnabledKey: defaultWakeWordEnabled,
+      wakeWordPhraseKey: defaultWakeWordPhrase,
+      wakeWordCooldownKey: defaultWakeWordCooldown,
+      wakeWordUsesRealtimeKey: false,
+      wakeWordPrefersCloudSTTKey: false,
     ])
+    noteAudioRecordingMode(audioRecordingMode)
+    audioRecordingModeDefaultsObserver = UserDefaultsKeyObserver(key: Self.audioRecordingModeDefaultsKey) {
+      Task { @MainActor in AssistantSettings.shared.announcePersistedAudioRecordingModeIfNeeded() }
+    }
   }
 
   /// Collapses the former enable switch + system-audio picker into one policy. A user who had
@@ -160,8 +178,104 @@ class AssistantSettings {
       return AudioRecordingMode(rawValue: raw ?? "") ?? defaultAudioRecordingMode
     }
     set {
+      noteAudioRecordingMode(newValue)
       UserDefaults.standard.set(newValue.rawValue, forKey: Self.audioRecordingModeDefaultsKey)
       NotificationCenter.default.post(name: .audioRecordingModeDidChange, object: nil)
+    }
+  }
+
+  /// What an on/off control turns on: the current mode, or the one in use before it was turned
+  /// off. Someone who never chose Always On gets Only Meetings.
+  var audioRecordingModeWhenEnabled: AudioRecordingMode {
+    guard audioRecordingMode == .off else { return audioRecordingMode }
+    let raw = UserDefaults.standard.string(forKey: Self.lastEnabledAudioRecordingModeDefaultsKey)
+    return AudioRecordingMode(rawValue: raw ?? "") ?? defaultAudioRecordingMode
+  }
+
+  private func noteAudioRecordingMode(_ mode: AudioRecordingMode) {
+    announcedAudioRecordingMode = mode
+    guard mode != .off else { return }
+    UserDefaults.standard.set(mode.rawValue, forKey: Self.lastEnabledAudioRecordingModeDefaultsKey)
+  }
+
+  /// Announces a mode written around the setter, such as `defaults write` from an automation, so
+  /// capture follows the same value the UI shows. Removing the key is a reset (sign-out), not a
+  /// choice to record, so it is noted without starting capture.
+  private func announcePersistedAudioRecordingModeIfNeeded() {
+    let mode = audioRecordingMode
+    guard mode != announcedAudioRecordingMode else { return }
+    noteAudioRecordingMode(mode)
+    // Reads the app's own domain only; `UserDefaults` would also return the registered default.
+    let persisted = CFPreferencesCopyValue(
+      Self.audioRecordingModeDefaultsKey as CFString, kCFPreferencesCurrentApplication,
+      kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+    guard persisted != nil else { return }
+    NotificationCenter.default.post(name: .audioRecordingModeDidChange, object: nil)
+  }
+
+  var wakeWordEnabled: Bool {
+    get { UserDefaults.standard.bool(forKey: wakeWordEnabledKey) }
+    set {
+      UserDefaults.standard.set(newValue, forKey: wakeWordEnabledKey)
+      NotificationCenter.default.post(name: .assistantSettingsDidChange, object: nil)
+    }
+  }
+
+  var wakeWordPhrase: String {
+    get {
+      let stored = UserDefaults.standard.string(forKey: wakeWordPhraseKey) ?? defaultWakeWordPhrase
+      let trimmed = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+      return trimmed.isEmpty ? defaultWakeWordPhrase : trimmed
+    }
+    set {
+      UserDefaults.standard.set(newValue, forKey: wakeWordPhraseKey)
+      NotificationCenter.default.post(name: .assistantSettingsDidChange, object: nil)
+    }
+  }
+
+  var wakeWordCooldown: TimeInterval {
+    get {
+      let stored = UserDefaults.standard.double(forKey: wakeWordCooldownKey)
+      return stored > 0 ? stored : defaultWakeWordCooldown
+    }
+    set {
+      UserDefaults.standard.set(newValue, forKey: wakeWordCooldownKey)
+      NotificationCenter.default.post(name: .assistantSettingsDidChange, object: nil)
+    }
+  }
+
+  /// Transcribe ambient audio in the cloud while the wake word is on, so the recognizer can
+  /// be told the wake phrase.
+  ///
+  /// Default off, and only consulted when the wake word is enabled. See
+  /// `STTSessionState.resolveMode` for the measurement behind it.
+  var wakeWordPrefersCloudSTT: Bool {
+    get { UserDefaults.standard.bool(forKey: wakeWordPrefersCloudSTTKey) }
+    set {
+      UserDefaults.standard.set(newValue, forKey: wakeWordPrefersCloudSTTKey)
+      NotificationCenter.default.post(name: .transcriptionSettingsDidChange, object: nil)
+    }
+  }
+
+  /// Whether the wake word currently needs a recognizer that can be told its name.
+  ///
+  /// Both halves matter: the opt-in only means anything while the wake word is on, and
+  /// leaving it off keeps ambient transcription on-device exactly as today.
+  var wakeWordNeedsRecognizableName: Bool {
+    wakeWordEnabled && wakeWordPrefersCloudSTT
+  }
+
+  /// Route a fired wake word into the realtime session instead of the text chat path.
+  ///
+  /// Default off. The text path is what has live measurement behind it; this is the
+  /// alternative under evaluation — the model speaks its own answer, barge-in is native
+  /// rather than text-matched, and a follow-up continues in the same session. Detection is
+  /// unchanged either way: both read the same ambient transcript.
+  var wakeWordUsesRealtime: Bool {
+    get { UserDefaults.standard.bool(forKey: wakeWordUsesRealtimeKey) }
+    set {
+      UserDefaults.standard.set(newValue, forKey: wakeWordUsesRealtimeKey)
+      NotificationCenter.default.post(name: .assistantSettingsDidChange, object: nil)
     }
   }
 
@@ -255,6 +369,11 @@ class AssistantSettings {
     return transcriptionLanguage
   }
 
+  /// Effective + selected language together; on-device model routing needs both (`STTLanguageCapability`).
+  var transcriptionLanguageSelection: STTLanguageCapability.Selection {
+    STTLanguageCapability.Selection(effective: effectiveTranscriptionLanguage, primary: transcriptionLanguage)
+  }
+
   /// Custom vocabulary for improved transcription accuracy
   /// Array of words/terms that DeepGram should recognize (Nova-3 limit: 500 tokens total)
   var transcriptionVocabulary: [String] {
@@ -297,15 +416,6 @@ class AssistantSettings {
     }
   }
 
-  /// Whether local VAD gate is enabled to skip silence and reduce Deepgram usage
-  var vadGateEnabled: Bool {
-    get { UserDefaults.standard.bool(forKey: vadGateEnabledKey) }
-    set {
-      UserDefaults.standard.set(newValue, forKey: vadGateEnabledKey)
-      NotificationCenter.default.post(name: .transcriptionSettingsDidChange, object: nil)
-    }
-  }
-
   /// Returns vocabulary with "Omi" always included (for DeepGram)
   var effectiveVocabulary: [String] {
     var vocab = Set(transcriptionVocabulary)
@@ -318,12 +428,11 @@ class AssistantSettings {
     cooldownInterval = defaultCooldownInterval
     glowOverlayEnabled = defaultGlowOverlayEnabled
     analysisDelay = defaultAnalysisDelay
-    screenAnalysisEnabled = defaultScreenAnalysisEnabled
+    SettingsSyncManager.shared.setUserScreenAnalysisEnabled(defaultScreenAnalysisEnabled, push: false)
     audioRecordingMode = defaultAudioRecordingMode
     transcriptionLanguage = defaultTranscriptionLanguage
     transcriptionAutoDetect = defaultTranscriptionAutoDetect
     transcriptionVocabulary = defaultTranscriptionVocabulary
-    vadGateEnabled = defaultVadGateEnabled
     batchTranscriptionEnabled = defaultBatchTranscriptionEnabled
   }
 
@@ -521,6 +630,34 @@ extension Notification.Name {
   static let transcriptionSettingsDidChange = Notification.Name("transcriptionSettingsDidChange")
   static let audioRecordingModeDidChange = Notification.Name("audioRecordingModeDidChange")
   static let voiceLanguagesDidChange = Notification.Name("voiceLanguagesDidChange")
+}
+
+// MARK: - Defaults Observation
+
+/// Calls `onChange` when one `UserDefaults.standard` key changes, including writes made by another
+/// process, which `UserDefaults.didChangeNotification` does not report. `onChange` runs on whichever
+/// thread delivered the change.
+private final class UserDefaultsKeyObserver: NSObject {
+  private let key: String
+  private let onChange: @Sendable () -> Void
+
+  init(key: String, onChange: @escaping @Sendable () -> Void) {
+    self.key = key
+    self.onChange = onChange
+    super.init()
+    UserDefaults.standard.addObserver(self, forKeyPath: key, options: [], context: nil)
+  }
+
+  deinit {
+    UserDefaults.standard.removeObserver(self, forKeyPath: key)
+  }
+
+  override func observeValue(
+    forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,
+    context: UnsafeMutableRawPointer?
+  ) {
+    onChange()
+  }
 }
 
 // MARK: - Backward Compatibility

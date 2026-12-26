@@ -1,0 +1,106 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-1": {
+        "fields": {
+          "default_task_integration": {
+            "stringValue": "unlinked"
+          }
+        }
+      },
+      "users/uid-test-1/task_integrations/apple_reminders": {
+        "fields": {
+          "connected": {
+            "stringValue": "false"
+          }
+        }
+      },
+      "users/uid-test-1/task_integrations/asana": {
+        "fields": {
+          "access_token": {
+            "stringValue": "test-token-projection-canary"
+          },
+          "connected": {
+            "booleanValue": true
+          },
+          "selection": {
+            "stringValue": "test-project"
+          }
+        }
+      },
+      "users/uid-test-1/task_integrations/todoist": {
+        "fields": {
+          "refresh_token": {
+            "stringValue": "test-refresh-projection-canary"
+          }
+        }
+      },
+      "users/uid-test-other/task_integrations/private": {
+        "fields": {
+          "connected": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "id_seed": 38036,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-status-project-connected",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "status-field-mask"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "default_app": "unlinked",
+      "integrations": {
+        "apple_reminders": {
+          "app_key": "apple_reminders",
+          "connected": true
+        },
+        "asana": {
+          "app_key": "asana",
+          "connected": true
+        },
+        "todoist": {
+          "app_key": "todoist",
+          "connected": false
+        }
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/task-integrations",
+    "query": []
+  }
+}

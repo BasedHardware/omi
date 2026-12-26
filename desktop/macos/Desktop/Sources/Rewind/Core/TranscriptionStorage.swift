@@ -1,7 +1,7 @@
 import Foundation
 @preconcurrency import GRDB
 
-private func withConversationCacheScope<T>(
+func withConversationCacheScope<T>(
   _ scope: ConversationCacheWriteScope?,
   generation: Int?,
   operation: () throws -> T
@@ -12,46 +12,36 @@ private func withConversationCacheScope<T>(
   return try operation()
 }
 
+extension TranscriptionService.BackendSegment {
+  var storedTranslations: String? {
+    guard let translations, !translations.isEmpty else { return nil }
+    let mapped = translations.map { TranscriptTranslation(lang: $0.lang, text: $0.text) }
+    guard let data = try? JSONEncoder().encode(mapped) else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+}
+
 /// Actor-based storage manager for transcription sessions and segments
 /// Provides crash-safe persistence for transcription data during recording
 actor TranscriptionStorage {
   static let shared = TranscriptionStorage()
-
-  private var _dbQueue: DatabasePool?
-  private var _dbGeneration = -1
-  private var isInitialized = false
+  private let repository = RewindRepository(owner: "TranscriptionStorage")
 
   private init() {}
 
   /// Invalidate cached DB queue (called on user switch / sign-out)
-  func invalidateCache() {
-    _dbQueue = nil
-    isInitialized = false
+  func invalidateCache() async {
+    await repository.invalidate()
   }
 
   /// Ensure database is initialized before use
-  private func ensureInitialized() async throws -> DatabasePool {
-    if let db = _dbQueue, await RewindDatabase.shared.poolGeneration() == _dbGeneration {
-      return db
-    }
-
-    // Initialize RewindDatabase which creates our tables via migrations
-    do {
-      try await RewindDatabase.shared.initialize()
-    } catch {
-      log("TranscriptionStorage: Database initialization failed: \(error.localizedDescription)")
-      throw error
-    }
-
-    let (queue, generation) = await RewindDatabase.shared.getDatabaseQueueWithGeneration()
-    guard let db = queue else {
+  func ensureInitialized() async throws -> DatabasePool {
+    guard let databasePool = try await repository.databasePool() else {
       throw TranscriptionStorageError.databaseNotInitialized
     }
-
-    _dbQueue = db
-    _dbGeneration = generation
-    isInitialized = true
-    return db
+    // Checked after the pool is resolved: it has to be the scoped account's pool.
+    try RecordingOwnerScope.requireCurrentOwner()
+    return databasePool
   }
 
   // MARK: - Session Lifecycle
@@ -94,11 +84,25 @@ actor TranscriptionStorage {
     return record.id!
   }
 
+  struct StopTail: Sendable {
+    enum Source: Sendable {
+      case local
+      case cloud(clientId: String?, backendId: String?)
+    }
+
+    let owner: String?
+    let attempt: String
+    let segments: [TranscriptionService.BackendSegment]
+    var source: Source = .local
+  }
+
   /// Mark session as finished (recording complete, ready for upload/reconciliation)
   func finishSession(
     id: Int64,
     strategy: TranscriptionFinalizationStrategy? = nil,
-    reason: TranscriptionFinalizationReason = .userStop
+    reason: TranscriptionFinalizationReason = .userStop,
+    finishedAt: Date? = nil,
+    stopTail: StopTail? = nil
   ) async throws {
     let db = try await ensureInitialized()
 
@@ -110,6 +114,56 @@ actor TranscriptionStorage {
       guard record.status != .completed && !record.backendSynced else {
         log("TranscriptionStorage: Skipping finishSession for completed backend-synced session \(id)")
         return false
+      }
+
+      if let tail = stopTail {
+        // A session ID alone is only unique within one account. Commit the
+        // tail and the upload transition together, never reopening a closed row.
+        guard reason != .crashRecovery, record.status == .recording,
+          !record.deleted, !record.discarded, strategy == nil,
+          record.captureAttemptId == tail.attempt, RewindDatabase.currentUserId == tail.owner
+        else { return false }
+        switch tail.source {
+        case .local:
+          guard record.finalizationStrategy == .localSegments else { return false }
+        case .cloud(let clientId, let backendId):
+          guard reason == .systemSleep || reason == .sessionEnded, record.finalizationStrategy == .cloudReconcile,
+            record.clientConversationId == clientId
+          else { return false }
+          if let backendId {
+            guard record.canAcceptCompletion(backendId: backendId),
+              clientId == nil || clientId == backendId
+            else { return false }
+            record.backendId = backendId
+          }
+        }
+        let first =
+          try Int.fetchOne(
+            database, sql: "SELECT COALESCE(MAX(segmentOrder), -1) + 1 FROM transcription_segments WHERE sessionId = ?",
+            arguments: [id]) ?? 0
+        for (offset, segment) in tail.segments.enumerated() where !segment.text.isEmpty {
+          if let key = segment.id,
+            var saved = try TranscriptionSegmentRecord.filter(Column("sessionId") == id && Column("segmentId") == key)
+              .fetchOne(database)
+          {
+            saved.speaker = segment.speaker_id ?? 0
+            saved.speakerLabel = segment.speaker ?? saved.speakerLabel
+            saved.translationsJson = segment.storedTranslations ?? saved.translationsJson
+            saved.isUser = segment.is_user
+            saved.personId = segment.person_id
+            saved.text = segment.text
+            saved.startTime = segment.start
+            saved.endTime = segment.end
+            try saved.update(database)
+            continue
+          }
+          try TranscriptionSegmentRecord(
+            sessionId: id, speaker: segment.speaker_id ?? 0, text: segment.text,
+            startTime: segment.start, endTime: segment.end, segmentOrder: first + offset,
+            segmentId: segment.id, speakerLabel: segment.speaker, isUser: segment.is_user,
+            personId: segment.person_id, translationsJson: segment.storedTranslations
+          ).insert(database)
+        }
       }
 
       let now = Date()
@@ -140,7 +194,8 @@ actor TranscriptionStorage {
         // one-second minimum so a subsecond segment does not encode an empty interval.
         record.finishedAt = max(captureEnd, record.startedAt.addingTimeInterval(1.0))
       } else {
-        record.finishedAt = max(now, record.startedAt.addingTimeInterval(1.0))
+        let captureEnd = finishedAt.flatMap { $0.timeIntervalSince1970.isFinite ? min($0, now) : nil } ?? now
+        record.finishedAt = max(captureEnd, record.startedAt.addingTimeInterval(1.0))
       }
       record.status = .pendingUpload
       if let strategy {
@@ -160,6 +215,37 @@ actor TranscriptionStorage {
 
     if didFinish {
       log("TranscriptionStorage: Finished session \(id)")
+    } else if stopTail != nil {
+      log("TranscriptionStorage: Skipped stale or mismatched stop for session \(id)")
+    }
+  }
+
+  /// The latest local session from a previous process, with a trustworthy capture end.
+  /// Run before opening this launch's first session; recovery may already have finalized it.
+  func interruptedMeetingEnd(before launch: Date, now: Date) async throws -> Date? {
+    let db = try await ensureInitialized()
+    return try await db.read { database in
+      guard
+        let session =
+          try TranscriptionSessionRecord
+          .filter(Column("createdAt") < launch && Column("source") == "desktop" && Column("deleted") == false)
+          .order(Column("id").desc).fetchOne(database),
+        session.conversationRole == .meeting,
+        session.status == .recording || session.finalizationReason == .crashRecovery,
+        let id = session.id
+      else { return nil }
+      let segmentEnd = try Double.fetchOne(
+        database,
+        sql: """
+          SELECT MAX(endTime) FROM transcription_segments
+          WHERE sessionId = ? AND startTime >= 0 AND endTime > startTime AND endTime <= ?
+          """, arguments: [id, now.timeIntervalSince(session.startedAt)])
+      let persistedEnd = session.finishedAt.flatMap { end -> Date? in
+        end.timeIntervalSince1970.isFinite && end > session.startedAt && end <= now ? end : nil
+      }
+      let end = persistedEnd ?? segmentEnd.map { session.startedAt.addingTimeInterval($0) }
+      guard let end, end.timeIntervalSince1970.isFinite, end > session.startedAt, end <= now else { return nil }
+      return end
     }
   }
 
@@ -348,16 +434,21 @@ actor TranscriptionStorage {
   }
 
   /// Delete a session and its segments
-  func deleteSession(id: Int64) async throws {
+  func deleteSession(id: Int64, expectedGeneration: Int? = nil) async throws {
     let db = try await ensureInitialized()
 
-    let backendId = try await getSession(id: id)?.backendId
-
-    try await db.write { database in
+    if let expectedGeneration {
+      let snapshot = await RewindDatabase.shared.getDatabaseQueueWithGeneration()
+      guard snapshot.generation == expectedGeneration, snapshot.pool === db else { throw CancellationError() }
+    }
+    // Pin the pool across the write; an owner switch must never retarget this row ID.
+    let backendId = try await db.write { database in
+      let backendId = try TranscriptionSessionRecord.fetchOne(database, key: id)?.backendId
       try database.execute(
         sql: "DELETE FROM transcription_sessions WHERE id = ?",
         arguments: [id]
       )
+      return backendId
     }
 
     log("TranscriptionStorage: Deleted session \(id)")
@@ -413,20 +504,30 @@ actor TranscriptionStorage {
     SiriIndexHooks.conversationChanged(backendId)
   }
 
-  /// Soft-delete by backend conversation ID
+  /// Resolve only sessions with an exact server/client identity, including never-synced outbox rows.
   func deleteByBackendId(
     _ backendId: String,
     cacheScope: ConversationCacheWriteScope? = nil,
     cacheGeneration: Int? = nil
   ) async throws {
     let db = try await ensureInitialized()
-
+    let uid = RewindDatabase.currentUserId
     try await db.write { database in
       try withConversationCacheScope(cacheScope, generation: cacheGeneration) {
-        try database.execute(
-          sql: "UPDATE transcription_sessions SET deleted = 1, updatedAt = ? WHERE backendId = ?",
-          arguments: [Date(), backendId]
-        )
+        let candidates =
+          try TranscriptionSessionRecord
+          .filter(Column("backendId") == backendId || Column("backendId") == nil || Column("backendId") == "")
+          .fetchAll(database)
+        for session in candidates
+        where ConversationDeletionIdentity.matches(session, conversationID: backendId, uid: uid) {
+          guard let id = session.id else { continue }
+          try database.execute(
+            sql:
+              "UPDATE transcription_sessions SET deleted = 1, backendSynced = 1, backendId = ?, status = ?, updatedAt = ? WHERE id = ?",
+            arguments: [backendId, TranscriptionSessionStatus.completed.rawValue, Date(), id]
+          )
+          try database.execute(sql: "DELETE FROM transcription_segments WHERE sessionId = ?", arguments: [id])
+        }
       }
     }
     await SiriIndexHooks.conversationDeleted(backendId)
@@ -567,7 +668,8 @@ actor TranscriptionStorage {
     for segId in segmentIds {
       try await db.write { database in
         try database.execute(
-          sql: "UPDATE transcription_segments SET personId = ?, isUser = ? WHERE sessionId = ? AND segmentId = ?",
+          sql:
+            "UPDATE transcription_segments SET personId = ?, isUser = ?, speakerLabelSource = 'manual' WHERE sessionId = ? AND segmentId = ?",
           arguments: [personId, isUser, sessionId, segId]
         )
       }
@@ -630,7 +732,7 @@ actor TranscriptionStorage {
         try database.execute(
           sql: """
             UPDATE transcription_segments
-            SET isUser = ?, personId = ?
+            SET isUser = ?, personId = ?, speakerLabelSource = 'manual'
             WHERE sessionId = ? AND segmentId IN (
                 SELECT value FROM json_each(?)
             )
@@ -644,7 +746,7 @@ actor TranscriptionStorage {
         try database.execute(
           sql: """
             UPDATE transcription_segments
-            SET isUser = ?, personId = ?
+            SET isUser = ?, personId = ?, speakerLabelSource = 'manual'
             WHERE sessionId = ? AND segmentOrder IN (
                 SELECT value FROM json_each(?)
             )
@@ -654,27 +756,6 @@ actor TranscriptionStorage {
         updatedRows += database.changesCount
       }
       return updatedRows
-    }
-  }
-
-  @discardableResult
-  func updateLiveSpeakerAssignment(
-    sessionId: Int64,
-    speakerId: Int,
-    personId: String
-  ) async throws -> Int {
-    let db = try await ensureInitialized()
-
-    return try await db.write { database -> Int in
-      try database.execute(
-        sql: """
-          UPDATE transcription_segments
-          SET isUser = ?, personId = ?
-          WHERE sessionId = ? AND speaker = ?
-          """,
-        arguments: [false, personId, sessionId, speakerId]
-      )
-      return database.changesCount
     }
   }
 
@@ -798,20 +879,16 @@ actor TranscriptionStorage {
   }
 
   /// Get failed cloud-reconciliation sessions that exhausted normal retries but still have saved
-  /// local transcript segments. These can be recovered by uploading those segments directly.
-  func getExhaustedCloudSessionsWithLocalSegments(
-    maxRetries: Int = 5,
-    maxLocalFallbackRetries: Int = 3
-  ) async throws -> [TranscriptionSessionRecord] {
+  /// local transcript segments. These can be recovered by uploading those segments directly, and
+  /// include rows an older build gave up on.
+  func getExhaustedCloudSessionsWithLocalSegments(maxRetries: Int = 5) async throws -> [TranscriptionSessionRecord] {
     let db = try await ensureInitialized()
-    let retryLimit = maxRetries + maxLocalFallbackRetries
 
     return try await db.read { database in
       try TranscriptionSessionRecord
         .filter(Column("backendSynced") == false)
         .filter(Column("status") == TranscriptionSessionStatus.failed.rawValue)
         .filter(Column("retryCount") >= maxRetries)
-        .filter(Column("retryCount") < retryLimit)
         .filter(
           sql: """
             finalizationStrategy = ?
@@ -849,6 +926,43 @@ actor TranscriptionStorage {
         .filter(Column("backendSynced") == false)
         .order(Column("createdAt").asc)
         .fetchAll(database)
+    }
+  }
+
+  /// `recording` rows this process abandoned: not the live session, created on
+  /// or after `createdOnOrAfter` (earlier rows are launch recovery's), and with
+  /// no row or segment activity since `inactiveSince`. A stop whose
+  /// `finishSession` failed leaves exactly this shape behind.
+  func getAbandonedRecordingSessions(
+    excluding activeSessionId: Int64?,
+    createdOnOrAfter: Date,
+    inactiveSince: Date
+  ) async throws -> [TranscriptionSessionRecord] {
+    let db = try await ensureInitialized()
+
+    return try await db.read { database in
+      var request =
+        TranscriptionSessionRecord
+        .filter(Column("status") == TranscriptionSessionStatus.recording.rawValue)
+        .filter(Column("backendSynced") == false)
+        .filter(Column("createdAt") >= createdOnOrAfter)
+        .filter(Column("createdAt") < inactiveSince)
+        .filter(Column("updatedAt") < inactiveSince)
+        .filter(
+          sql: """
+            NOT EXISTS (
+                SELECT 1
+                FROM transcription_segments
+                WHERE transcription_segments.sessionId = transcription_sessions.id
+                  AND transcription_segments.createdAt >= ?
+            )
+            """,
+          arguments: [inactiveSince]
+        )
+      if let activeSessionId {
+        request = request.filter(Column("id") != activeSessionId)
+      }
+      return try request.order(Column("createdAt").asc).fetchAll(database)
     }
   }
 
@@ -908,7 +1022,7 @@ actor TranscriptionStorage {
   func getStats() async throws -> (totalSessions: Int, pendingCount: Int, failedCount: Int, completedCount: Int) {
     let db = try await ensureInitialized()
 
-    return try await db.read { database in
+    let stats = try await db.read { database in
       let total = try Int.fetchOne(database, sql: "SELECT COUNT(*) FROM transcription_sessions") ?? 0
       let pending =
         try Int.fetchOne(
@@ -931,6 +1045,9 @@ actor TranscriptionStorage {
 
       return (total, pending, failed, completed)
     }
+    // This periodic health read replaces the retired AgentSync success signal.
+    await RewindDatabase.shared.reportQuerySuccess()
+    return stats
   }
 
   // MARK: - Backend Sync Operations
@@ -964,6 +1081,7 @@ actor TranscriptionStorage {
           .filter(Column("backendId") == conversation.id)
           .fetchOne(database)
         {
+          if existingSession.deleted, let id = existingSession.id { return (id, false) }
           // Firestore update_time is the only server freshness authority.
           // Local cache-write time and recording timestamps are unrelated clocks.
           let incomingIsOlder: Bool
@@ -1012,59 +1130,6 @@ actor TranscriptionStorage {
   }
 
   /// Upsert segments from a ServerConversation.
-  /// Replaces backend-owned transcript fields while preserving existing local speaker assignments.
-  /// Skips when incoming segments are empty to avoid wiping locally-cached data
-  /// (list endpoints often return conversations without transcript segments).
-  func upsertSegmentsFromServerConversation(
-    _ conversation: ServerConversation,
-    sessionId: Int64,
-    cacheScope: ConversationCacheWriteScope? = nil,
-    cacheGeneration: Int? = nil
-  ) async throws {
-    guard !conversation.transcriptSegments.isEmpty else { return }
-
-    let db = try await ensureInitialized()
-
-    try await db.write { database in
-      try withConversationCacheScope(cacheScope, generation: cacheGeneration) {
-        let existingSegments =
-          try TranscriptionSegmentRecord
-          .filter(Column("sessionId") == sessionId)
-          .fetchAll(database)
-        var existingBySegmentId: [String: TranscriptionSegmentRecord] = [:]
-        var existingByOrder: [Int: TranscriptionSegmentRecord] = [:]
-        for segment in existingSegments {
-          if let segmentId = segment.segmentId {
-            existingBySegmentId[segmentId] = segment
-          }
-          existingByOrder[segment.segmentOrder] = segment
-        }
-
-        // Delete existing segments for this session
-        try database.execute(
-          sql: "DELETE FROM transcription_segments WHERE sessionId = ?",
-          arguments: [sessionId]
-        )
-
-        // Insert new segments
-        for (index, segment) in conversation.transcriptSegments.enumerated() {
-          var record = TranscriptionSegmentRecord.from(segment, sessionId: sessionId, segmentOrder: index)
-          let existing = segment.backendId.flatMap { existingBySegmentId[$0] } ?? existingByOrder[index]
-          if let existing, existing.hasSpeakerAssignment {
-            record.isUser = existing.isUser
-            record.personId = existing.personId
-          }
-          _ = try record.inserted(database)
-        }
-
-        log("TranscriptionStorage: Upserted \(conversation.transcriptSegments.count) segments for session \(sessionId)")
-      }
-    }
-    if let session = try await getSession(id: sessionId), session.status == .completed {
-      LocalEmbeddingIndexer.scheduleFinalizedSessionIndex(sessionId: sessionId)
-    }
-  }
-
   /// Sync a full ServerConversation (session + segments) to local storage
   @discardableResult
   func syncServerConversation(
@@ -1164,7 +1229,8 @@ actor TranscriptionStorage {
     limit: Int = 50,
     offset: Int = 0,
     starredOnly: Bool = false,
-    folderId: String? = nil
+    folderId: String? = nil,
+    includeDiscarded: Bool = false
   ) async throws -> [ServerConversation] {
     let db = try await ensureInitialized()
 
@@ -1173,7 +1239,10 @@ actor TranscriptionStorage {
         TranscriptionSessionRecord
         .filter(Column("backendSynced") == true)
         .filter(Column("deleted") == false)
-        .filter(Column("discarded") == false)
+
+      if !includeDiscarded {
+        query = query.filter(Column("discarded") == false)
+      }
 
       if starredOnly {
         query = query.filter(Column("starred") == true)
@@ -1238,7 +1307,9 @@ actor TranscriptionStorage {
   }
 
   /// Get count of local conversations
-  func getLocalConversationsCount(starredOnly: Bool = false, folderId: String? = nil) async throws -> Int {
+  func getLocalConversationsCount(
+    starredOnly: Bool = false, folderId: String? = nil, includeDiscarded: Bool = false
+  ) async throws -> Int {
     let db = try await ensureInitialized()
 
     return try await db.read { database in
@@ -1246,7 +1317,10 @@ actor TranscriptionStorage {
         TranscriptionSessionRecord
         .filter(Column("backendSynced") == true)
         .filter(Column("deleted") == false)
-        .filter(Column("discarded") == false)
+
+      if !includeDiscarded {
+        query = query.filter(Column("discarded") == false)
+      }
 
       if starredOnly {
         query = query.filter(Column("starred") == true)

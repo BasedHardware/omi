@@ -105,6 +105,20 @@ void main() {
     expect(buckets.peakIndex(UsageMetric.words), 1);
   });
 
+  testWidgets('a single count has only whole-number ticks', (tester) async {
+    await tester.pumpWidget(app(Scaffold(
+        body: UsageChart(
+      history: [point('2026-09-08', words: 1)],
+      period: 'monthly',
+      metric: UsageMetric.words,
+      now: DateTime(2026, 9, 26),
+      onMetricChanged: (_) {},
+    ))));
+    final data = tester.widget<BarChart>(find.byType(BarChart)).data;
+    expect(data.titlesData.leftTitles.sideTitles.interval, 1);
+    expect(data.gridData.horizontalInterval, 1);
+  });
+
   testWidgets('chart switches its only metric; future slots are faint nonzero outlines', (tester) async {
     final now = DateTime(2026, 9, 26, 21);
     final history = [point('2026-09-01', words: 100), point('2026-09-08', words: 9600)];
@@ -169,6 +183,120 @@ void main() {
     expect(tooltip!.text, contains('30 seconds'));
   });
 
+  for (final plan in [PlanType.plus, PlanType.unlimited]) {
+    testWidgets('finite transcription allowance is visible for ${plan.wireName}', (tester) async {
+      final provider = UsageProvider();
+      provider.debugSetSubscription(UserSubscriptionResponse(
+        subscription: Subscription(plan: plan, status: SubscriptionStatus.active),
+        transcriptionSecondsUsed: 1200,
+        transcriptionSecondsLimit: 90000,
+        wordsTranscribedUsed: 0,
+        insightsGainedUsed: 0,
+      ));
+      provider.debugSetUsage('today', stats(), []);
+      await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
+      await tester.pump();
+      await tester.drag(find.byKey(const Key('usage_scroll_today')), const Offset(0, -500));
+      await tester.pump(const Duration(milliseconds: 300));
+      final text = lookupAppLocalizations(const Locale('en')).minsUsedThisMonth('20', 1500);
+      expect(find.text(text), findsOneWidget);
+      await tester.ensureVisible(find.text(text));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('unlimited transcription does not invent a finite meter', (tester) async {
+    final provider = UsageProvider();
+    provider.debugSetSubscription(UserSubscriptionResponse(
+      subscription: Subscription(plan: PlanType.unlimitedV2, status: SubscriptionStatus.active),
+      transcriptionSecondsUsed: 1200,
+      transcriptionSecondsLimit: 0,
+      wordsTranscribedUsed: 0,
+      insightsGainedUsed: 0,
+    ));
+    provider.debugSetUsage('today', stats(), []);
+    await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
+    await tester.pump();
+    await tester.drag(find.byKey(const Key('usage_scroll_today')), const Offset(0, -500));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  for (final scenario in [(name: 'Plus', cap: 90000), (name: 'Unlimited-v2', cap: 0)]) {
+    testWidgets('LLM-only BYOK ${scenario.name} meter follows enforcement despite Neo identity', (tester) async {
+      final provider = UsageProvider();
+      provider.debugSetSubscription(UserSubscriptionResponse(
+        subscription: Subscription(plan: PlanType.unlimited, status: SubscriptionStatus.active, features: ['byok']),
+        showSubscriptionUi: false,
+        transcriptionSecondsUsed: 1200,
+        transcriptionSecondsLimit: scenario.cap,
+        wordsTranscribedUsed: 0,
+        insightsGainedUsed: 0,
+      ));
+      provider.debugSetUsage('today', stats(), []);
+      await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
+      await tester.pump();
+      await tester.drag(find.byKey(const Key('usage_scroll_today')), const Offset(0, -500));
+      await tester.pump(const Duration(milliseconds: 300));
+      if (scenario.cap > 0) {
+        final text = lookupAppLocalizations(const Locale('en')).minsUsedThisMonth('20', 1500);
+        expect(find.text(text), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      } else {
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      }
+      expect(provider.subscription!.subscription.plan, PlanType.unlimited);
+      expect(provider.subscription!.subscription.plan.hasUnlimitedTranscription, isTrue);
+      expect(provider.subscription!.subscription.features, ['byok']);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final unlimited in [true, false]) {
+    testWidgets('pre-21315 BYOK snapshot respects unlimited=$unlimited enforcement', (tester) async {
+      final provider = UsageProvider();
+      provider.debugSetSubscription(UserSubscriptionResponse.fromJson({
+        'subscription': {
+          'plan': 'unlimited',
+          'status': 'active',
+          'features': ['byok'],
+          'limits': {'transcription_seconds': 18000, 'words_transcribed': 8000, 'insights_gained': null},
+        },
+        'show_subscription_ui': false,
+        'transcription_seconds_used': unlimited ? 17000 : 1200,
+        'transcription_seconds_limit': 18000,
+        'words_transcribed_used': 0,
+        'words_transcribed_limit': 8000,
+        'insights_gained_used': 0,
+        'insights_gained_limit': 0,
+        'transcription_allowance': {
+          'mode': 'managed',
+          'remaining_seconds': unlimited ? null : 88800,
+          'reason': unlimited ? 'plan_unlimited' : 'plan_within_allowance',
+        },
+      }));
+      provider.debugSetUsage('today', stats(), []);
+      await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
+      await tester.pump();
+      await tester.drag(find.byKey(const Key('usage_scroll_today')), const Offset(0, -500));
+      await tester.pump(const Duration(milliseconds: 300));
+      if (unlimited) {
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+        expect(find.textContaining('300 min'), findsNothing);
+      } else {
+        // Remaining is not a total. Plus-BYOK's 300-min snapshot stays incorrect
+        // until #21315 deploys; this is why the backend must precede mobile release.
+        final text = lookupAppLocalizations(const Locale('en')).minsUsedThisMonth('20', 300);
+        expect(find.text(text), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      }
+      expect(provider.subscription!.subscription.plan, PlanType.unlimited);
+      expect(provider.subscription!.subscription.features, ['byok']);
+      expect(provider.subscription!.showSubscriptionUi, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('plan card is a child of the period scroll view', (tester) async {
     final provider = UsageProvider();
     final now = DateTime.now().toUtc();
@@ -177,9 +305,7 @@ void main() {
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     ));
     provider.debugSetUsage('today', stats(), [point(now.toIso8601String())]);
     await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
@@ -188,38 +314,45 @@ void main() {
     expect(find.byKey(const Key('usage_stat_grid')), findsOneWidget);
   });
 
-  testWidgets('free plan keeps upgrade and all three usage meters', (tester) async {
+  testWidgets('legacy word and insight limits never add meters or hide the Free upgrade', (tester) async {
     final provider = UsageProvider();
-    provider.debugSetSubscription(UserSubscriptionResponse(
-      subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
-      transcriptionSecondsUsed: 30720,
-      transcriptionSecondsLimit: 36000,
-      wordsTranscribedUsed: 44910,
-      wordsTranscribedLimit: 60000,
-      insightsGainedUsed: 714,
-      insightsGainedLimit: 1000,
-    ));
+    provider.debugSetSubscription(UserSubscriptionResponse.fromJson({
+      'subscription': {
+        'plan': 'basic',
+        'status': 'active',
+        'limits': {'transcription_seconds': 18000, 'words_transcribed': 60000, 'insights_gained': 1000},
+      },
+      'transcription_seconds_used': 1200,
+      'transcription_seconds_limit': 18000,
+      'words_transcribed_used': 44910,
+      'words_transcribed_limit': 60000,
+      'insights_gained_used': 714,
+      'insights_gained_limit': 1000,
+    }));
+    final cached = provider.subscription!.toJson();
+    expect(cached['words_transcribed_used'], 44910);
+    expect(cached['insights_gained_used'], 714);
+    expect(cached['words_transcribed_limit'], 0);
+    expect(cached['insights_gained_limit'], 0);
+    expect(UserSubscriptionResponse.fromJson(cached).transcriptionSecondsLimit, 18000);
     provider.debugSetUsage('today', stats(), [point(DateTime.now().toUtc().toIso8601String())]);
     await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Upgrade'), findsOneWidget);
     await tester.drag(find.byKey(const Key('usage_scroll_today')), const Offset(0, -500));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('of 600 min used this month', skipOffstage: false), findsOneWidget);
-    expect(find.textContaining('of 60,000 words used this month', skipOffstage: false), findsOneWidget);
-    expect(find.textContaining('of 1,000 insights gained this month', skipOffstage: false), findsOneWidget);
+    expect(find.textContaining('of 300 min used this month', skipOffstage: false), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator, skipOffstage: false), findsOneWidget);
   });
 
-  testWidgets('zero activity still shows free meters and monthly chat quota', (tester) async {
+  testWidgets('zero activity still shows Free minutes and monthly chat quota', (tester) async {
     final provider = UsageProvider();
     provider.debugSetSubscription(UserSubscriptionResponse(
       subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
       transcriptionSecondsUsed: 0,
-      transcriptionSecondsLimit: 36000,
+      transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 60000,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 1000,
       chatQuotaUsed: 2,
       chatQuotaUnit: 'questions',
     ));
@@ -235,9 +368,8 @@ void main() {
     await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const Key('usage_stat_grid')), findsNothing);
-    expect(find.textContaining('of 600 min used this month', skipOffstage: false), findsOneWidget);
-    expect(find.textContaining('of 60,000 words used this month', skipOffstage: false), findsOneWidget);
-    expect(find.textContaining('of 1,000 insights gained this month', skipOffstage: false), findsOneWidget);
+    expect(find.textContaining('of 300 min used this month', skipOffstage: false), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator, skipOffstage: false), findsOneWidget);
     expect(tester.getSize(find.byType(CupertinoSlidingSegmentedControl<int>)).height, greaterThanOrEqualTo(44));
     await tester.tap(find.text('Month').first);
     await tester.pump();
@@ -265,9 +397,7 @@ void main() {
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     ));
     provider.debugSetUsage('today', stats(), []);
     await provider.fetchUsageStats(period: 'monthly');
@@ -377,5 +507,76 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(requests, ['today', 'all_time', 'all_time']);
+  });
+
+  testWidgets('a usage load failure still shows plan management when subscription loaded', (tester) async {
+    final provider = UsageProvider(
+      deviceTimeZone: () async => 'UTC',
+      usageRequest: ({required String period, required String? timeZone}) async => null,
+    );
+    provider.debugSetSubscription(UserSubscriptionResponse(
+      subscription: Subscription(plan: PlanType.architect, status: SubscriptionStatus.active),
+      transcriptionSecondsUsed: 0,
+      transcriptionSecondsLimit: 0,
+      wordsTranscribedUsed: 0,
+      insightsGainedUsed: 0,
+    ));
+    await provider.fetchUsageStats(period: 'today');
+
+    await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // The error state is showing (no usage data loaded)...
+    expect(find.text('Failed to load usage data. Please try again later.'), findsOneWidget);
+    // ...but the plan card, and its path to management/cancellation, stays reachable (#20621).
+    expect(find.text('Architect'), findsOneWidget);
+    expect(find.text('Manage Plan'), findsOneWidget);
+  });
+
+  testWidgets('a usage load failure with no subscription loaded shows only the error', (tester) async {
+    final provider = UsageProvider(
+      deviceTimeZone: () async => 'UTC',
+      usageRequest: ({required String period, required String? timeZone}) async => null,
+    );
+    await provider.fetchUsageStats(period: 'today');
+
+    await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Failed to load usage data. Please try again later.'), findsOneWidget);
+    expect(find.text('Manage Plan'), findsNothing);
+  });
+
+  testWidgets('a period that failed to load says so and offers Try Again', (tester) async {
+    var fails = true;
+    final provider = UsageProvider(
+      deviceTimeZone: () async => 'UTC',
+      usageRequest: ({required String period, required String? timeZone}) async => period == 'today'
+          ? UserUsageResponse(today: stats(), history: [])
+          : fails
+              ? null
+              : UserUsageResponse(monthly: stats(), history: []),
+    );
+    addTearDown(provider.dispose);
+    Future<void> frames() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await provider.fetchUsageStats(period: 'today');
+    await tester.pumpWidget(app(const UsagePage(debugSkipFetch: true), provider: provider));
+    await tester.tap(find.text('Month'));
+    await provider.fetchUsageStats(period: 'monthly');
+    await frames();
+
+    final retry = find.text('Try Again');
+    expect(retry, findsOneWidget);
+    fails = false;
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await frames();
+    expect(retry, findsNothing);
+    expect(provider.monthlyUsage, isNotNull);
   });
 }

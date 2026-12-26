@@ -30,29 +30,52 @@ from tenacity import (
     RetryCallState,
     Retrying,
     retry_if_exception,
-    stop_after_attempt,
     wait_exponential_jitter,
 )
 
 from omi_cli import __version__
 from omi_cli.config import Profile
-from omi_cli.errors import CliError, RateLimitError, ServerError, TransportError, UsageError, from_status
+from omi_cli.errors import CliError, NotFoundError, RateLimitError, ServerError, TransportError, UsageError, from_status
 
 USER_AGENT = f"omi-cli/{__version__} (+https://github.com/BasedHardware/omi)"
 DEFAULT_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+CHAT_STREAM_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
+# Tries for one request, or for all the pages of one list or lookup together (see _RetryBudget).
 MAX_RETRY_ATTEMPTS = 4
+# Reads one ``list`` command may use to continue pages the server cut short.
+MAX_LIST_READS = 5
 # Maximum server-supplied Retry-After the CLI will wait before retrying. When
 # the hint exceeds this, automatic retries stop and the caller gets the mapped
 # CliError immediately instead of sleeping a truncated delay and retrying early.
 MAX_RETRY_AFTER_SECONDS = 60.0
 
-# Backend rate-limit policies surfaced to users on 429 (see
-# ``backend/utils/rate_limit_config.py``).
-KNOWN_RATE_LIMIT_POLICIES = {
-    "dev:conversations": "25/hr",
-    "dev:memories": "120/hr",
-    "dev:memories_batch": "15/hr",
+# Dev-API rate-limit policies surfaced to users on 429, as the
+# ``(max_requests, window_seconds)`` pairs the backend declares in
+# ``RATE_POLICIES`` (``backend/utils/rate_limit_config.py``). Mirroring the
+# backend's own units keeps per-minute budgets expressible; writing the label
+# out by hand could only ever say "/hr". A policy absent here is reported by
+# name alone rather than given an invented budget.
+KNOWN_RATE_LIMIT_POLICIES: dict[str, tuple[int, int]] = {
+    "dev:key_read": (120, 3600),
+    "dev:memories_read": (120, 3600),
+    "dev:action_items_read": (120, 3600),
+    "dev:conversation_reads_total": (60, 3600),
+    "dev:conversations_read": (60, 3600),
+    "dev:conversation_detail_read": (60, 3600),
+    "dev:conversation_transcript_read": (25, 3600),
+    "dev:goals_read": (120, 3600),
+    "dev:conversations": (25, 3600),
+    "dev:conversations_from_segments": (30, 3600),
+    "dev:ask": (25, 3600),
+    "dev:memories": (120, 3600),
+    "dev:memories_write_burst": (30, 60),
+    "dev:memories_batch": (15, 3600),
+    "dev:action_items_write": (120, 3600),
+    "dev:goals_write": (120, 3600),
 }
+
+# Window lengths the backend actually uses, in the units a person reads.
+_RATE_LIMIT_WINDOW_LABELS = {60: "min", 3600: "hr", 86400: "day"}
 
 
 class OmiClient:
@@ -103,6 +126,80 @@ class OmiClient:
     def get(self, path: str, *, params: Optional[Mapping[str, Any]] = None) -> Any:
         return self._request("GET", path, params=params)
 
+    def list_rows(self, path: str, params: Mapping[str, Any]) -> tuple[Any, Optional[CliError]]:
+        """Read one list, continuing pages the server cut short from the server's own position.
+
+        Returns the rows and, when they are only the first part of what was asked for, the error
+        to raise once they are printed. Without a single row the error is raised here.
+        """
+        query, limit = dict(params), params["limit"]
+        rows: list[Any] = []
+        unfinished: CliError = ServerError(
+            message="The Omi API could not finish this read; results are incomplete. Retry, or ask for a smaller range."
+        )
+        retries = _RetryBudget()
+        for _ in range(MAX_LIST_READS):
+            try:
+                page, headers = self._request("GET", path, params=query, with_headers=True, retries=retries)
+            except CliError as exc:
+                if not rows:
+                    raise
+                message = f"{exc.message}; results are incomplete"
+                unfinished = CliError(message, exc.exit_code, detail=exc.detail, extra=exc.extra)
+                break
+            truncated = headers.get("X-Omi-List-Truncated", "").strip().lower() == "true"
+            if not isinstance(page, list):
+                return page, unfinished if truncated else None
+            rows += page
+            if not truncated or len(rows) >= limit:
+                return rows, None
+            cursor, resume = headers.get("X-Omi-Next-Cursor"), headers.get("X-Omi-Next-Offset", "")
+            if not page:
+                break
+            if cursor:
+                query.update(cursor=cursor, offset=0)
+            elif "cursor" not in query and resume.isdecimal() and len(resume) <= 5 and int(resume) > query["offset"]:
+                query["offset"] = int(resume)
+            else:
+                break
+            query["limit"] = limit - len(rows)
+        if not rows:
+            raise unfinished
+        return rows, unfinished
+
+    def find_by_id(self, path: str, item_id: str, label: str, *, page_size: int, max_pages: int) -> dict[str, Any]:
+        """Scan developer lists without treating a budget stop as proof of absence."""
+        offset = 0
+        retries = _RetryBudget()
+        for _ in range(max_pages):
+            page, headers = self._request(
+                "GET", path, params={"limit": page_size, "offset": offset}, with_headers=True, retries=retries
+            )
+            if isinstance(page, list):
+                for item in page:
+                    if isinstance(item, dict) and item.get("id") == item_id:
+                        return item
+
+            truncated = headers.get("X-Omi-List-Truncated", "").strip().lower() == "true"
+            more = headers.get("X-Omi-Has-More", "").strip().lower()
+            resume = headers.get("X-Omi-Next-Offset")
+            if truncated or more == "true" or resume is not None:
+                # Memories can resume a partial read. Action items currently
+                # supply only truncation, so guessing a stride could skip rows.
+                if resume is None or not resume.isdecimal() or len(resume) > 5:
+                    break
+                next_offset = int(resume)
+                if not offset < next_offset <= offset + page_size:
+                    break
+                offset = next_offset
+            elif not page or not isinstance(page, list):
+                raise NotFoundError(message=f"{label} not found: {item_id}")
+            else:
+                # Filtering after paging can leave a nonempty page with Has-More: false.
+                offset += page_size
+
+        raise ServerError(message=f"{label} lookup incomplete. Retry later.")
+
     def post(self, path: str, *, json_body: Optional[Mapping[str, Any]] = None) -> Any:
         return self._request("POST", path, json_body=json_body)
 
@@ -118,6 +215,36 @@ class OmiClient:
     def delete(self, path: str) -> Any:
         return self._request("DELETE", path)
 
+    def stream_post_lines(
+        self,
+        path: str,
+        *,
+        json_body: Mapping[str, Any],
+        headers: Optional[Mapping[str, str]] = None,
+    ) -> Iterator[str]:
+        """Stream one POST response without replaying a possibly accepted chat turn.
+
+        Unlike ordinary reads, retrying after a stream disconnect could send the
+        user's message twice. The caller owns parsing the application protocol.
+        """
+        try:
+            with self._http.stream(
+                "POST", path, json=json_body, headers=headers, timeout=CHAT_STREAM_TIMEOUT
+            ) as response:
+                if self._verbose:
+                    import sys
+
+                    sys.stderr.write(f"[debug] POST {path} → {response.status_code} (stream)\n")
+                if not 200 <= response.status_code < 300:
+                    response.read()
+                    raise self._error_from_response(response)
+                yield from response.iter_lines()
+        except (httpx.TransportError, httpx.DecodingError) as exc:
+            raise TransportError(
+                message="Chat connection interrupted",
+                detail="The message may have reached Omi. Check `omi chat --history` before sending it again.",
+            ) from exc
+
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
@@ -129,15 +256,20 @@ class OmiClient:
         *,
         params: Optional[Mapping[str, Any]] = None,
         json_body: Optional[Mapping[str, Any]] = None,
+        with_headers: bool = False,
+        retries: Optional[_RetryBudget] = None,
     ) -> Any:
-        """Execute an HTTP request with retry, returning the parsed JSON body (or None for 204)."""
+        """Return the parsed body and, for list scans, the matching response headers.
+
+        Pass one ``retries`` to every page of a list so that an outage is not retried per page.
+        """
         # Filter ``None`` out of params so callers can pass optional fields
         # without sentinel checks.
         cleaned_params = {k: v for k, v in (params or {}).items() if v is not None} or None
 
         retrying = Retrying(
             reraise=True,
-            stop=stop_after_attempt(MAX_RETRY_ATTEMPTS),
+            stop=retries or _RetryBudget(),
             # Honor server-supplied Retry-After when present, otherwise fall
             # back to exponential jitter. See ``_retry_wait`` for the logic.
             wait=_retry_wait,
@@ -147,7 +279,9 @@ class OmiClient:
         try:
             for attempt in retrying:
                 with attempt:
-                    response = self._http.request(method, path, params=cleaned_params, json=json_body)
+                    response = self._http.request(
+                        method, path, params=cleaned_params, json=json_body,
+                        headers=self._bearer_headers_for(path))
                     self._maybe_log(method, path, response)
                     if response.status_code >= 500:
                         retry_after = _parse_retry_after(response.headers.get("Retry-After"))
@@ -163,7 +297,8 @@ class OmiClient:
                         # Surface the structured RateLimitError so callers can show
                         # a useful message; tenacity treats this as retryable.
                         raise _RetryableHttp(response, retry_after=retry_after)
-                    return self._handle_response(response)
+                    body = self._handle_response(response)
+                    return (body, response.headers) if with_headers else body
         except _RetryableHttp as exc:
             if method in _AMBIGUOUS_WRITE_METHODS and exc.response.status_code >= 500:
                 raise _unknown_write_outcome(method, response=exc.response) from exc
@@ -200,8 +335,8 @@ class OmiClient:
         policy = _detect_rate_limit_policy(detail)
         # Server errors and rate limit errors get the richer formatters below.
         if response.status_code == 429:
-            policy_label = KNOWN_RATE_LIMIT_POLICIES.get(policy, policy) if policy else None
-            label = f"{policy} ({policy_label})" if policy_label else policy
+            budget = describe_rate_limit_policy(policy) if policy else None
+            label = f"{policy} ({budget})" if budget else policy
             return RateLimitError(
                 message="Rate limited" if not label else f"Rate limited: {label}",
                 detail=_format_rate_limit_detail(retry_after, detail),
@@ -245,10 +380,38 @@ class OmiClient:
             "Accept": "application/json",
         }
 
+    def _bearer_headers_for(self, path: str) -> Optional[dict[str, str]]:
+        """Per-request credential pick for a dual-credential profile.
+
+        A browser-login profile carries BOTH a Firebase ID token and the
+        minted dev key: ``/v1/dev/user/*`` routes authenticate through the
+        backend's ``get_api_key_auth`` which only accepts an ``omi_dev_…``
+        key — a JWT there 401s. So does ``GET /v1/dev/key``, the dev key
+        describing itself, which ``auth login --browser`` calls first.
+        ``/v2/*`` (and ``POST /v1/dev/keys``) need the ID token instead. One
+        shared client header can't serve both, so the dev-key family
+        overrides it here. None → the client's default Authorization applies
+        unchanged."""
+        p = self._profile
+        if p.auth_method == "oauth" and p.api_key and (path.startswith("/v1/dev/user") or path == "/v1/dev/key"):
+            return {"Authorization": f"Bearer {p.api_key}"}
+        return None
+
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+class _RetryBudget:
+    """Tenacity stop rule: the retries left, for one request or shared by several."""
+
+    def __init__(self) -> None:
+        self.left = MAX_RETRY_ATTEMPTS - 1
+
+    def __call__(self, _retry_state: RetryCallState) -> bool:
+        self.left -= 1
+        return self.left < 0
 
 
 class _RetryableHttp(Exception):
@@ -374,20 +537,25 @@ def _format_validation_error(entry: Any) -> str:
     return str(msg or entry)
 
 
+# RFC 9110 delay-seconds is ``1*DIGIT`` (ASCII digits only).
+_DELAY_SECONDS_RE = re.compile(r"[0-9]+")
+
+
 def _parse_retry_after(value: Optional[str]) -> Optional[float]:
     """Parse the Retry-After header per RFC 9110 (delay-seconds or HTTP-date)."""
     if not value:
         return None
     cleaned = value.strip()
-    try:
+    # float() also accepts signs, fractions, exponents, underscores, inf/nan
+    # and non-ASCII digits. None of those are delay-seconds, so only a plain
+    # digit run takes the numeric path; anything else falls through to the
+    # HTTP-date parse below.
+    if _DELAY_SECONDS_RE.fullmatch(cleaned):
         parsed = float(cleaned)
-    except (ValueError, OverflowError):
-        parsed = None
-    else:
-        # float() accepts inf, nan, and exponent overflow. Those are not
-        # delay-seconds and must not become an infinite cooldown.
+        # A digit run too long for a float overflows to inf, which must not
+        # become an infinite cooldown.
         if math.isfinite(parsed):
-            return max(0.0, parsed)
+            return parsed
 
     try:
         dt = parsedate_to_datetime(cleaned)
@@ -409,6 +577,20 @@ def _detect_rate_limit_policy(detail: Optional[str]) -> Optional[str]:
     return match.group(1) if match else None
 
 
+def describe_rate_limit_policy(policy: str) -> Optional[str]:
+    """Render a known policy's budget as ``25/hr`` or ``30/min``.
+
+    Returns None for a policy this version does not carry, so the caller names
+    the policy on its own instead of restating it as its own budget.
+    """
+    budget = KNOWN_RATE_LIMIT_POLICIES.get(policy)
+    if budget is None:
+        return None
+    max_requests, window_seconds = budget
+    unit = _RATE_LIMIT_WINDOW_LABELS.get(window_seconds)
+    return f"{max_requests}/{unit}" if unit else f"{max_requests} per {window_seconds}s"
+
+
 def _format_rate_limit_detail(retry_after: Optional[float], detail: Optional[str]) -> str:
     parts = []
     if retry_after is not None and retry_after > 0:
@@ -425,10 +607,18 @@ def path_segment(value: str) -> str:
     request paths. Unencoded, ``/`` and ``..`` let an ID escape its resource
     collection — httpx resolves dot-segments, so ``omi goal delete a/../../conversations/X``
     would DELETE a conversation — while ``?`` and ``#`` silently truncate the path.
+
+    Surrounding whitespace is stripped first: shell copy-paste padding is never
+    part of an ID, and ``"  ..  "`` must be rejected as a dot segment rather than
+    percent-encoded into an unexpected ``%20..%20`` lookup.
     """
-    if value in {"", ".", ".."}:
-        raise UsageError(message=f"Invalid ID: {value!r}", detail="IDs cannot be empty, '.' or '..'.")
-    return urllib.parse.quote(value, safe="")
+    cleaned = value.strip()
+    if cleaned in {"", ".", ".."}:
+        raise UsageError(
+            message=f"Invalid ID: {value!r}",
+            detail="IDs cannot be empty, whitespace-only, '.' or '..'.",
+        )
+    return urllib.parse.quote(cleaned, safe="")
 
 
 def chunked(seq: list[Any], size: int) -> Iterator[list[Any]]:

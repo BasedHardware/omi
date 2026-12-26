@@ -136,7 +136,9 @@ def test_sync_speech_partition_equals_realtime_reference(seed, reconnect_targets
 
 
 @pytest.mark.parametrize('seed', range(12))
-def test_nine_reconnect_ids_honor_existing_targets_and_leave_hint_stubs_untouched(seed):
+def test_nine_reconnect_ids_honor_existing_targets_and_leave_hint_stubs_untouched(seed, monkeypatch):
+    # Rollback contract: arbitrary old live stamps retain identity authority.
+    monkeypatch.setenv('LATE_AUDIO_SYNC_INTAKE_ENABLED', 'false')
     # Four existing IDs keep live lifecycle authority; five missing IDs carry no
     # identity. The latter's temporal convergence is also proven by the headline
     # test. Live targets can absorb sync donors, but never each other, so this
@@ -186,16 +188,16 @@ def test_existing_sync_target_preserves_explicit_identity():
 
 
 @pytest.mark.parametrize('field,value', [('source', 'desktop'), ('client_device_id', 'other'), ('is_locked', True)])
-def test_empty_explicit_target_rejects_provenance_mismatch(field, value):
+def test_empty_explicit_target_recovers_from_provenance_mismatch(monkeypatch, field, value):
+
     store = StrictFirestore()
     target = live_stub('live', 1000)
     target[field] = value
     store.rows[('users', 'u', 'conversations', 'live')] = target
-    before = deepcopy(store.rows)
-    with pytest.raises(SyncAssignmentConflict, match='provenance mismatch') as exc_info:
-        intake(store, capture(0), target_id='live')
-    assert exc_info.value.subtype == 'provenance_mismatch'
-    assert store.rows == before
+    before = deepcopy(target)
+    result, created, survivors = intake(store, capture(0), target_id='live')
+    assert created and result['id'] != 'live' and survivors
+    assert store.rows[('users', 'u', 'conversations', 'live')] == before
 
 
 def test_sync_redirect_cycle_is_bounded_as_assignment_conflict_subtype():
@@ -210,16 +212,20 @@ def test_sync_redirect_cycle_is_bounded_as_assignment_conflict_subtype():
     assert exc_info.value.subtype == 'redirect_cycle'
 
 
-@pytest.mark.parametrize('redirect', [False, True])
-def test_tombstoned_explicit_target_falls_back_without_overriding_temporal_assignment(redirect):
+@pytest.mark.parametrize('merged_into', [None, 'gone', 'later-live', 'other-live'])
+def test_a_removed_explicit_target_leads_to_the_living_one_from_that_time_or_falls_back(merged_into):
     store = StrictFirestore()
     target = dict(live_stub('live', 1000), deleted=True)
-    if redirect:
-        target['sync_merged_into'] = 'other-live'
-        store.rows[('users', 'u', 'conversations', 'other-live')] = live_stub('other-live', 1000)
+    if merged_into:
+        target['sync_merged_into'] = merged_into
+    for cid, start in (('other-live', 1000), ('later-live', 9000)):
+        if cid == merged_into:
+            store.rows[('users', 'u', 'conversations', cid)] = live_stub(cid, start)
     store.rows[('users', 'u', 'conversations', 'live')] = deepcopy(target)
     row, created, _ = intake(store, capture(0), target_id='live')
-    assert created and row['id'] == 'chunk-000' and not row['sync_live_target']
+    follows = merged_into == 'other-live'
+    assert row['id'] == ('other-live' if follows else 'chunk-000') and created is not follows
+    assert bool(row['sync_live_target']) is follows
     assert store.rows[('users', 'u', 'conversations', 'live')] == target
 
 

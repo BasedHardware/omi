@@ -137,8 +137,6 @@ def evaluate(runtime, log):
         ({'sync_relevance_user_kept': True}, 'user_kept'),
         ({'starred': True}, 'user_curated'),
         ({'folder_user_set': True}, 'user_curated'),
-        ({'sync_live_target': True}, 'user_curated'),
-        ({'visibility': 'shared'}, 'user_curated'),
     ],
 )
 def test_eligibility_predicate(tmp_path, change, reason):
@@ -146,6 +144,13 @@ def test_eligibility_predicate(tmp_path, change, reason):
     client.rows[ROW_PATH].update(change)
     assert evaluate(runtime, log)['outcome'] == reason
     assert not client.transactions
+
+
+@pytest.mark.parametrize('change', [{'sync_live_target': True}, {'visibility': 'shared'}])
+def test_live_ownership_and_sharing_are_not_curation(tmp_path, change):
+    client, runtime, log = setup(tmp_path, apply=True)
+    client.rows[ROW_PATH].update(change)
+    assert evaluate(runtime, log)['outcome'] == 'written'
 
 
 def test_missing_conversation(tmp_path):
@@ -819,9 +824,10 @@ def test_cas_detects_revision_change_even_when_values_returned_to_original(tmp_p
 def test_kept_title_rollback_sdk_patch(tmp_path):
     client, runtime, source = setup(tmp_path, apply=True, kept=True, text=TEXT)
     result = evaluate(runtime, source)
-    # Represent Firestore's field-path result to exercise rollback's whole-row CAS.
-    patch = client.rows[ROW_PATH].pop('structured.title')
-    client.rows[ROW_PATH]['structured']['title'] = patch
+    # The shared strict fake applies Firestore field paths, so verify the
+    # resulting document before exercising rollback's whole-row CAS.
+    assert client.rows[ROW_PATH]['structured']['title']
+    assert 'structured.title' not in client.rows[ROW_PATH]
     target = repair.RunLog(tmp_path / 'rollback', source.config)
     assert repair.rollback(runtime, source, target)['outcomes'] == {'written': 1}
     assert client.transactions[-1].updates[0][1] == {'structured.title': ''}

@@ -114,7 +114,6 @@ class _UnsafeWebhookURLError(Exception):
 
 @pytest.fixture
 def integration_harness() -> Iterator[SimpleNamespace]:
-    process_mentor_notification = MagicMock(return_value=None)
     get_available_apps = MagicMock(return_value=[])
     add_app_message = MagicMock(return_value={'id': 'msg-1'})
     send_notification_async = AsyncMock(return_value=None)
@@ -134,6 +133,16 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         'utils.llms': _package('utils.llms', BACKEND_DIR / 'utils' / 'llms'),
         'utils.conversations': _package('utils.conversations', BACKEND_DIR / 'utils' / 'conversations'),
         'database': _package('database', BACKEND_DIR / 'database'),
+        'database.account_deletion_marker': _module(
+            'database.account_deletion_marker',
+            account_deletion_blocks_user_work=lambda _uid: False,
+        ),
+        'database.pushd_app_integration_claims': _module(
+            'database.pushd_app_integration_claims',
+            guarded_incr=MagicMock(),
+            guarded_set=MagicMock(),
+            publish_proactive_message=MagicMock(),
+        ),
         'models': _package('models', BACKEND_DIR / 'models'),
         'langchain_core': _package('langchain_core', BACKEND_DIR),
         'langchain_core.callbacks': _module(
@@ -228,7 +237,7 @@ def integration_harness() -> Iterator[SimpleNamespace]:
             postprocess_executor=object(),
             run_blocking=run_blocking,
         ),
-        'utils.async_tasks': _module('utils.async_tasks', gather_safe=gather_safe),
+        'utils.async_tasks': _module('utils.async_tasks', gather_safe=gather_safe, create_named_task=MagicMock()),
         'utils.dev_cache': _auto_module(
             'utils.dev_cache',
             get_cached_developer=MagicMock(return_value=None),
@@ -236,11 +245,14 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         ),
         'utils.subscription': _module(
             'utils.subscription',
-            is_trial_paywalled=MagicMock(return_value=False),
         ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
             deserialize_conversations=MagicMock(return_value=[]),
+        ),
+        'utils.conversations.search': _module(
+            'utils.conversations.search',
+            keyword_search_conversation_ids=MagicMock(return_value=[]),
         ),
         'utils.conversations.render': _module(
             'utils.conversations.render',
@@ -264,10 +276,6 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         ),
         'utils.llm.proactive_notification': _auto_module(
             'utils.llm.proactive_notification',
-            evaluate_relevance=MagicMock(),
-            generate_notification=MagicMock(),
-            validate_notification=MagicMock(),
-            FREQUENCY_TO_BASE_THRESHOLD={1: 0.5, 2: 0.4, 3: 0.3},
             MAX_DAILY_NOTIFICATIONS=10,
         ),
         'utils.llms.memory': _module(
@@ -275,10 +283,6 @@ def integration_harness() -> Iterator[SimpleNamespace]:
             get_prompt_memories=MagicMock(return_value=('', '')),
         ),
         'utils.log_sanitizer': _module('utils.log_sanitizer', sanitize=MagicMock(side_effect=lambda value: value)),
-        'utils.mentor_notifications': _module(
-            'utils.mentor_notifications',
-            process_mentor_notification=process_mentor_notification,
-        ),
     }
 
     with stub_modules(stubs):
@@ -293,7 +297,6 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         yield SimpleNamespace(
             app=app_integrations,
             usage=usage_tracker,
-            process_mentor_notification=process_mentor_notification,
             get_available_apps=get_available_apps,
             add_app_message=add_app_message,
             send_notification_async=send_notification_async,
@@ -309,32 +312,8 @@ def test_realtime_integrations_feature_constant_exists(integration_harness):
 
 
 @pytest.mark.asyncio
-async def test_mentor_notification_tracked_under_realtime_integrations(integration_harness):
-    """The mentor coordinator enters the realtime-integration usage context."""
-    app = integration_harness.app
-    usage = integration_harness.usage
-    captured_contexts = []
-    original_track = usage.track_usage
-
-    @contextmanager
-    def spy_track_usage(uid, feature):
-        captured_contexts.append((uid, feature))
-        with original_track(uid, feature):
-            yield
-
-    with patch.object(app, 'track_usage', spy_track_usage), patch.object(
-        app,
-        'process_mentor_notification',
-        MagicMock(return_value=[{'text': 'hello'}]),
-    ), patch.object(app, '_process_mentor_proactive_notification', MagicMock(return_value=None)):
-        await app.trigger_realtime_integrations('user-rt-1', [{'text': 'hello'}], 'conv-1')
-
-    assert ('user-rt-1', usage.Features.REALTIME_INTEGRATIONS) in captured_contexts
-
-
-@pytest.mark.asyncio
 async def test_no_tracking_when_no_llm_calls(integration_harness):
-    """No mentor payload and no apps means no usage context is entered."""
+    """No app payload means no usage context is entered."""
     app = integration_harness.app
     usage = integration_harness.usage
     captured_contexts = []
@@ -347,42 +326,11 @@ async def test_no_tracking_when_no_llm_calls(integration_harness):
             yield
 
     with patch.object(app, 'track_usage', spy_track_usage), patch.object(
-        app, 'process_mentor_notification', MagicMock(return_value=None)
-    ), patch.object(app, 'get_available_apps', MagicMock(return_value=[])):
+        app, 'get_available_apps', MagicMock(return_value=[])
+    ):
         await app.trigger_realtime_integrations('user-rt-2', [{'text': 'hello'}], 'conv-2')
 
     assert captured_contexts == []
-
-
-@pytest.mark.asyncio
-async def test_track_usage_context_entered_around_proactive_message(integration_harness):
-    """Usage context surrounds the mentor processing call, including its exit."""
-    app = integration_harness.app
-    usage = integration_harness.usage
-    call_log = []
-
-    @contextmanager
-    def spy_track_usage(uid, feature):
-        call_log.append(('enter', uid, feature))
-        yield
-        call_log.append(('exit', uid, feature))
-
-    def spy_process(*_args, **_kwargs):
-        call_log.append(('process_called',))
-        return 'Test notification'
-
-    with patch.object(app, 'track_usage', spy_track_usage), patch.object(
-        app,
-        'process_mentor_notification',
-        MagicMock(return_value=[{'text': 'hello'}]),
-    ), patch.object(app, '_process_mentor_proactive_notification', spy_process):
-        await app.trigger_realtime_integrations('user-rt-3', [{'text': 'hello'}], 'conv-3')
-
-    marker = ('enter', 'user-rt-3', usage.Features.REALTIME_INTEGRATIONS)
-    process_idx = call_log.index(('process_called',))
-    enter_idx = call_log.index(marker)
-    exit_idx = call_log.index(('exit', 'user-rt-3', usage.Features.REALTIME_INTEGRATIONS))
-    assert enter_idx < process_idx < exit_idx
 
 
 @pytest.mark.asyncio
@@ -393,8 +341,9 @@ async def test_audio_app_lookup_uses_db_executor_without_blocking_loop(integrati
     calls = []
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='test-app-lookup')
 
-    def blocking_get_apps(uid):
+    def blocking_get_apps(uid, **kwargs):
         assert uid == 'user-audio'
+        assert kwargs == {'enabled_only': True}  # SCA-3508 L2: creator checks only for enabled apps.
         started.set()
         assert release.wait(timeout=2)
         return []
@@ -436,28 +385,6 @@ async def test_audio_app_lookup_uses_db_executor_without_blocking_loop(integrati
 
 
 @pytest.mark.asyncio
-async def test_trial_paywall_read_uses_db_executor_and_preserves_errors(integration_harness):
-    app = integration_harness.app
-    calls = []
-
-    def failing_paywall(uid, source):
-        assert (uid, source) == ('user-paywall', 'desktop')
-        raise RuntimeError('paywall store unavailable')
-
-    async def tracking_run_blocking(executor, func, *args, **kwargs):
-        calls.append((executor, func, args, kwargs))
-        return func(*args, **kwargs)
-
-    with patch.object(app, 'run_blocking', tracking_run_blocking), patch.object(
-        app, 'is_trial_paywalled', failing_paywall
-    ):
-        with pytest.raises(RuntimeError, match='paywall store unavailable'):
-            await app.trigger_realtime_integrations('user-paywall', [{'text': 'hello'}], 'conv-1', source='desktop')
-
-    assert calls == [(app.db_executor, failing_paywall, ('user-paywall', 'desktop'), {})]
-
-
-@pytest.mark.asyncio
 async def test_realtime_message_uses_async_notification_boundary(integration_harness):
     app = integration_harness.app
     external_app = _realtime_app()
@@ -468,10 +395,8 @@ async def test_realtime_message_uses_async_notification_boundary(integration_har
     notifier = AsyncMock(return_value=None)
 
     with patch.object(app, 'get_available_apps', return_value=[external_app]), patch.object(
-        app, 'process_mentor_notification', return_value=None
-    ), patch.object(app, 'get_webhook_client', return_value=client), patch.object(
-        app, 'send_app_notification_async', notifier
-    ):
+        app, 'get_webhook_client', return_value=client
+    ), patch.object(app, 'send_app_notification_async', notifier):
         result = await app.trigger_realtime_integrations('user-message', [{'text': 'hello'}], 'conv-1')
 
     notifier.assert_awaited_once_with('user-message', 'Test App', 'app-1', 'A useful notification')
@@ -489,10 +414,8 @@ async def test_realtime_notification_failure_remains_fail_soft(integration_harne
     integration_harness.add_app_message.reset_mock()
 
     with patch.object(app, 'get_available_apps', return_value=[external_app]), patch.object(
-        app, 'process_mentor_notification', return_value=None
-    ), patch.object(app, 'get_webhook_client', return_value=client), patch.object(
-        app, 'send_app_notification_async', AsyncMock(side_effect=RuntimeError('fcm unavailable'))
-    ):
+        app, 'get_webhook_client', return_value=client
+    ), patch.object(app, 'send_app_notification_async', AsyncMock(side_effect=RuntimeError('fcm unavailable'))):
         result = await app.trigger_realtime_integrations('user-message', [{'text': 'hello'}], 'conv-1')
 
     assert result == []
@@ -520,10 +443,8 @@ async def test_realtime_non_public_webhook_rejected_fail_soft(integration_harnes
     client = AsyncMock()
 
     with patch.object(app, 'get_available_apps', return_value=[external_app]), patch.object(
-        app, 'process_mentor_notification', return_value=None
-    ), patch.object(app, 'safe_request_target', side_effect=app.UnsafeWebhookURLError('private ip')), patch.object(
-        app, 'get_webhook_client', return_value=client
-    ):
+        app, 'safe_request_target', side_effect=app.UnsafeWebhookURLError('private ip')
+    ), patch.object(app, 'get_webhook_client', return_value=client):
         result = await app.trigger_realtime_integrations('user-ssrf', [{'text': 'hi'}], 'conv-ssrf')
 
     assert result == []

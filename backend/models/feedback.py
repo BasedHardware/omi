@@ -136,13 +136,17 @@ MAX_COMMENT_LENGTH = 1000
 class FeedbackEvent(BaseModel):
     """One rating action, as stored. Append-only: a user who flips thumbs-down
     to thumbs-up produces a second event rather than erasing the first, because
-    the moment the answer disappointed them is the thing worth reviewing."""
+    the moment the answer disappointed them is the thing worth reviewing.
 
-    id: str
-    uid: str
+    Account deletion keeps a rating but drops everything that points back to the
+    person, so `id`, `uid` and `target_id` are absent on those rows. They still
+    count; anything that opens the message, conversation or user skips them."""
+
+    id: Optional[str] = None
+    uid: Optional[str] = None
     surface: FeedbackSurface
     target_kind: FeedbackTargetKind
-    target_id: str
+    target_id: Optional[str] = None
     value: int = Field(description='1 = thumbs up, -1 = thumbs down, 0 = rating cleared')
     created_at: datetime
 
@@ -232,31 +236,6 @@ class MobileFeedbackReceipt(BaseModel):
     event_id: str
     created: bool
     persisted: Literal[True] = True
-
-
-class MemoryUseFeedback(BaseModel):
-    """Content-free receipt envelope for canonical memory-use feedback.
-
-    The canonical apply transaction turns this envelope into one append-only
-    ``FeedbackEvent``.  It lives beside the existing feedback models so the
-    owner mutation and the product feedback ledger can share one idempotency
-    boundary without creating a second receipt collection.
-    """
-
-    schema_version: Literal["memory_use_feedback.v1"] = "memory_use_feedback.v1"
-    uid: str
-    feedback_id: str = Field(min_length=1, max_length=128)
-    target_memory_id: str
-    action: Literal["suppress", "allow", "useful"]
-    created_at: datetime
-
-    @field_validator("uid", "feedback_id", "target_memory_id")
-    @classmethod
-    def validate_nonblank(cls, value: str) -> str:
-        normalized = value.strip()
-        if not normalized:
-            raise ValueError("memory-use feedback identifiers must not be blank")
-        return normalized
 
 
 class FeedbackContextTurn(BaseModel):

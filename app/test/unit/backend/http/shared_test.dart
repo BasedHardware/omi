@@ -8,12 +8,14 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/http/clock_skew_detector.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/storefront_region.dart';
 
 Future<String> simulateGetAuthHeader({required bool isSignedIn, required String token}) async {
   if (token.isEmpty && isSignedIn) {
@@ -45,6 +47,64 @@ void main() {
       buildSignature: '',
     );
     await PlatformManager.initializeServices();
+  });
+
+  test('announces lossless plan decoding without requiring an auth token', () async {
+    final headers = await buildHeaders(requireAuthCheck: false);
+    expect(headers['X-Omi-Plan-Identity'], '1');
+    expect(headers['X-App-Version'], '1.0.0+1');
+  });
+
+  group('storefront region header', () {
+    tearDown(resetPlayStorefrontRegion);
+
+    test('Android sends Play\'s billing country once read', () async {
+      debugUsesPlayRegion = true;
+      await loadPlayStorefrontRegion(read: () async => 'gb');
+      final headers = await buildHeaders(requireAuthCheck: false);
+      expect(headers[storefrontRegionHeader], 'GB');
+    });
+
+    test('Android sends no region, never the locale, while Play has not answered, and retries', () async {
+      debugUsesPlayRegion = true;
+      var reads = 0;
+      await loadPlayStorefrontRegion(read: () async {
+        reads++;
+        throw StateError('no Play');
+      });
+      expect((await buildHeaders(requireAuthCheck: false)).containsKey(storefrontRegionHeader), isFalse);
+      await loadPlayStorefrontRegion(read: () async {
+        reads++;
+        return '';
+      });
+      expect(storefrontRegion(), isNull);
+      await loadPlayStorefrontRegion(read: () async {
+        reads++;
+        return 'JP';
+      });
+      expect(reads, 3);
+      expect(storefrontRegion(), 'JP');
+    });
+
+    test('Android reads Play once after a success', () async {
+      debugUsesPlayRegion = true;
+      var reads = 0;
+      Future<String> read() async {
+        reads++;
+        return 'DE';
+      }
+
+      await loadPlayStorefrontRegion(read: read);
+      await loadPlayStorefrontRegion(read: read);
+      expect(reads, 1);
+    });
+
+    test('other platforms send the locale region and never ask Play', () async {
+      debugUsesPlayRegion = false;
+      await loadPlayStorefrontRegion(read: () async => fail('Play must not be read'));
+      final headers = await buildHeaders(requireAuthCheck: false);
+      expect(headers[storefrontRegionHeader], deviceStorefrontRegion());
+    });
   });
 
   group('auth header guards', () {
@@ -133,6 +193,7 @@ void main() {
 
       final response = await refreshAndReplayAfter401(
         firstResponse: http.StreamedResponse(_abortedResponseBody(), HttpStatus.unauthorized),
+        sentAuthorization: null,
         statusCode: (value) => value.statusCode,
         disposeUnauthorizedResponse: drainStreamedResponseForTesting,
         replay: () async {
@@ -150,9 +211,12 @@ void main() {
 
   group('streaming clock-skew detection', () {
     late HttpServer server;
+    late HttpOverrides? previousHttpOverrides;
     var requestCount = 0;
 
     setUp(() async {
+      previousHttpOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
       requestCount = 0;
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       env.routeNextRequestTo('http://${server.address.host}:${server.port}/');
@@ -174,6 +238,7 @@ void main() {
 
     tearDown(() async {
       await server.close(force: true);
+      HttpOverrides.global = previousHttpOverrides;
     });
 
     Future<ClockSkewEvent> nextClockSkewEvent() {
@@ -185,10 +250,12 @@ void main() {
       final url = '${env.requestBaseUrl}clock-skew';
       final eventFuture = nextClockSkewEvent();
 
-      final chunks = await makeStreamingApiCall(url: url).toList();
+      await expectLater(
+        makeStreamingApiCall(url: url).toList(),
+        throwsA(isA<ChatStreamException>()),
+      );
       final event = await eventFuture;
 
-      expect(chunks, isEmpty);
       expect(event.skewMinutes, 15);
       expect(requestCount, 1);
     });
@@ -200,10 +267,12 @@ void main() {
       final url = '${env.requestBaseUrl}clock-skew';
       final eventFuture = nextClockSkewEvent();
 
-      final chunks = await makeMultipartStreamingApiCall(url: url, files: [file]).toList();
+      await expectLater(
+        makeMultipartStreamingApiCall(url: url, files: [file]).toList(),
+        throwsA(isA<ChatStreamException>()),
+      );
       final event = await eventFuture;
 
-      expect(chunks, isEmpty);
       expect(event.skewMinutes, 15);
       expect(requestCount, 1);
     });

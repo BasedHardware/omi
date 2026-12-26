@@ -1,0 +1,3 @@
+{
+  "change": "Omi uses less battery and mobile data by stopping repeated uploads of broken audio chunks that cannot be decoded, while keeping them on your phone for local repair."
+}

@@ -8,13 +8,11 @@ from database.memory_collections import MemoryCollections
 from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState, SourceStateReason
 from models.product_memory import (
     MemoryAccessPolicy,
-    MemoryConsumer,
     MemoryItemStatus,
     MemoryTier,
     ProcessingState,
     MemoryItem,
-    MemoryItemAlias,
-    derived_default_access_allowed,
+    MemoryConsumer,
     is_archive_access_eligible,
     is_default_access_eligible,
     new_memory_id,
@@ -100,7 +98,7 @@ def test_product_memory_item_invariants_short_term_long_term_archive():
     )
     assert (
         is_default_access_eligible(
-            long, MemoryAccessPolicy.for_third_party(app_has_default_memory_grant=True), now=now
+            long, MemoryAccessPolicy(consumer=MemoryConsumer.third_party, app_has_default_memory_grant=True), now=now
         ).allowed
         is True
     )
@@ -114,7 +112,6 @@ def test_product_memory_item_invariants_short_term_long_term_archive():
         is_archive_access_eligible(archive, MemoryAccessPolicy.for_omi_chat(archive_capability=True), now=now).allowed
         is True
     )
-    assert derived_default_access_allowed(archive, consumer="archive_explicit") is False
 
 
 def test_persisted_memory_item_metadata_is_required_and_timestamps_are_valid():
@@ -166,7 +163,9 @@ def test_access_policy_fails_closed_except_expiry_pending_adjudication():
     restricted = _item(sensitivity_labels=["Health"])
     assert (
         is_default_access_eligible(
-            restricted, MemoryAccessPolicy.for_third_party(app_has_default_memory_grant=True), now=now
+            restricted,
+            MemoryAccessPolicy(consumer=MemoryConsumer.third_party, app_has_default_memory_grant=True),
+            now=now,
         ).allowed
         is False
     )
@@ -189,27 +188,6 @@ def test_archive_transition_preserves_user_asserted_provenance_and_identity():
     assert archived.version == 2
     assert archived.user_asserted is True
     assert archived.tier == MemoryTier.archive
-
-
-def test_memory_item_alias_rejects_self_aliases():
-    with pytest.raises(ValidationError, match="self"):
-        MemoryItemAlias(
-            old_memory_id="mem_same",
-            canonical_memory_id="mem_same",
-            uid="u1",
-            reason="many_to_one_merge",
-            created_at=datetime.now(timezone.utc),
-        )
-
-    alias = MemoryItemAlias(
-        old_memory_id="mem_old",
-        canonical_memory_id="mem_new",
-        uid="u1",
-        reason="many_to_one_merge",
-        created_at=datetime.now(timezone.utc),
-    )
-    assert alias.old_memory_id == "mem_old"
-    assert alias.canonical_memory_id == "mem_new"
 
 
 def test_evidence_requires_source_identity_or_typed_missing_reason_and_artifact_outcome():

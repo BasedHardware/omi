@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-provider-failure-returned-as-no-speech",
+  "family": "retry-classification",
+  "violated_contract": "A live speech-to-text provider call that failed must say so with a typed failure that tells the caller what to do with the audio: send it again later, hold it until the endpoint or key is fixed, or never send it again. It must not return the null that means 'no speech'. The custom STT provider returned null for every non-200 answer, so polling discarded audio it had already taken out of its buffer, cleared the buffering signal, and left the timeline pointing at the dropped chunk; a 200 with an unreadable body did the opposite and was re-sent, and re-billed, on every flush.",
+  "canonical_prevention": "Throw SttProviderFailure from the provider with a kind derived from the HTTP status (retryable, needsAttention, rejected). In PurePollingSocket keep the audio for the first two, drop it exactly once and advance the timeline for the third, keep the buffering state set on every failure, back timer retries off to one a minute, and bound each request to maxRequestAudio. Null stays reserved for a successful call that heard no speech.",
+  "canonical_prevention_artifact": [
+    "app/test/unit/transcription_polling_service_retry_test.dart",
+    "app/test/unit/pure_polling_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/services/sockets/pure_polling.dart",
+    "app/lib/services/sockets/transcription_polling_service.dart"
+  ],
+  "status": "open"
+}

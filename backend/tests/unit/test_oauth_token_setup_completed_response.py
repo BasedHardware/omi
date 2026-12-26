@@ -102,3 +102,39 @@ def test_incomplete_setup_is_still_rejected() -> None:
             _exchange(oauth)
 
         assert exc.value.status_code == 400
+
+
+def test_registered_plugin_gets_a_status_check_grant_and_a_setup_grant_on_redirect(monkeypatch) -> None:
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    from testing.plugin_transport_test_keys import config_for
+    from utils.plugin_transport import PluginTransport
+
+    for name, value in config_for().items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({'app-1': {'base_url': 'https://app.test'}}))
+    transport = PluginTransport('app-1', 'https://app.test')
+    with _loaded_oauth_router() as (oauth, _firebase_auth, _apps_db):
+        _install_pending_setup_app(oauth, b'{"is_setup_completed": true}')
+        requested = []
+        client = oauth.get_auth_client()
+        original_get = client.get
+
+        async def recording_get(url, **kwargs):
+            requested.append(url)
+            return await original_get(url, **kwargs)
+
+        client.get = recording_get
+        oauth.get_pinned_delivery_client = lambda: client
+
+        redirect = _exchange(oauth)['redirect_url']
+
+    status_query = parse_qs(urlsplit(requested[0]).query)
+    assert status_query['uid'] == ['user-1']
+    assert transport.decode(status_query['omi_token'][0], 'status')['sub'] == 'user-1'
+    parts = urlsplit(redirect)
+    assert (parts.scheme, parts.netloc, parts.path) == ('https', 'app.test', '/complete')
+    query = parse_qs(parts.query)
+    assert query['uid'] == ['user-1']
+    assert transport.decode(query['omi_token'][0], 'setup')['sub'] == 'user-1'

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request, HTTPException, Query
+from fastapi import Depends, FastAPI, Request, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 import html
 import os
@@ -13,6 +13,29 @@ import asyncio
 sys.stdout.reconfigure(line_buffering=True) if hasattr(sys.stdout, 'reconfigure') else None
 
 from simple_storage import SimpleUserStorage, SimpleSessionStorage
+_PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+if _PLUGIN_DIR not in sys.path:
+    sys.path.insert(0, _PLUGIN_DIR)
+from omi_plugin_auth import (
+    auth_ready,
+    clear_oauth,
+    finish_oauth,
+    page_account,
+    require_query_delivery,
+    require_status,
+    require_tool_call,
+    session_uid,
+    signin_required_page,
+    start_oauth,
+    start_session,
+)
+from slack_settings_auth import (
+    COOKIE_MAX_AGE_SECONDS,
+    COOKIE_NAME,
+    require_settings_session,
+    session_matches,
+    session_value,
+)
 from slack_client import SlackClient
 try:
     from slack_client import resolve_channel_id
@@ -35,9 +58,6 @@ app = FastAPI(
     description="Voice-activated Slack messaging via OMI",
     version="1.0.0"
 )
-
-# Store OAuth states temporarily (in production, use Redis or similar)
-oauth_states = {}
 
 # Background task for timeout monitoring
 background_task = None
@@ -159,7 +179,7 @@ async def shutdown_event():
 
 
 @app.get("/")
-async def root(uid: str = Query(None)):
+async def root(request: Request, uid: str = Query(None), omi_token: str = Query(None)):
     """Root endpoint - Homepage with channel selection (mobile-first UI)."""
     if not uid:
         return {
@@ -173,6 +193,9 @@ async def root(uid: str = Query(None)):
             }
         }
     
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Slack")
+
     # Get user info
     user = SimpleUserStorage.get_user(uid)
     
@@ -180,7 +203,7 @@ async def root(uid: str = Query(None)):
         # Not authenticated - show auth page
         uid_q = quote(uid, safe="")
         auth_url = f"/auth?uid={uid_q}"
-        return HTMLResponse(content=f"""
+        return start_session(HTMLResponse(content=f"""
         <html>
             <head>
                 <meta charset="utf-8">
@@ -249,7 +272,7 @@ async def root(uid: str = Query(None)):
                 </div>
             </body>
         </html>
-        """)
+        """), uid)
     
     # Authenticated - show channel selection page
     channels = user.get("available_channels", [])
@@ -266,7 +289,7 @@ async def root(uid: str = Query(None)):
         escaped_name = html.escape(str(channel['name']), quote=True)
         channel_options += f'<option value="{escaped_id}" {selected_attr}>{privacy} {escaped_name}</option>'
     
-    return HTMLResponse(content=f"""
+    return start_session(HTMLResponse(content=f"""
     <html>
         <head>
             <meta charset="utf-8">
@@ -420,23 +443,27 @@ async def root(uid: str = Query(None)):
             </script>
         </body>
     </html>
-    """)
+    """), uid)
 
 
 @app.get("/auth")
-async def auth_start(uid: str = Query(..., description="User ID from OMI")):
+async def auth_start(
+    request: Request,
+    uid: str = Query(..., description="User ID from OMI"),
+    omi_token: str = Query(None),
+):
     """Start OAuth flow for Slack authentication."""
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Slack")
     redirect_uri = os.getenv("OAUTH_REDIRECT_URL", "http://localhost:8000/auth/callback")
     
     try:
-        # Generate state parameter for CSRF protection
+        # A random state bound to this browser and account by a signed cookie.
         state = secrets.token_urlsafe(32)
-        oauth_states[state] = uid
-        
-        # Get authorization URL
         auth_url = slack_client.get_authorization_url(redirect_uri, state)
-        
-        return RedirectResponse(url=auth_url)
+        response = RedirectResponse(url=auth_url)
+        start_oauth(response, uid, state)
+        return start_session(response, uid)
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -496,10 +523,11 @@ async def auth_callback(
             status_code=400
         )
     
-    # Verify state and get uid
-    uid = oauth_states.get(state)
+    # The account comes from the signed state cookie of the browser that started
+    # this flow, never from the state value or the query.
+    uid = finish_oauth(request, state)
     if not uid:
-        return HTMLResponse(
+        return clear_oauth(HTMLResponse(
             content=f"""
             <html>
                 <head>
@@ -518,7 +546,7 @@ async def auth_callback(
             </html>
             """,
             status_code=400
-        )
+        ))
     
     try:
         redirect_uri = os.getenv("OAUTH_REDIRECT_URL", "http://localhost:8000/auth/callback")
@@ -528,10 +556,38 @@ async def auth_callback(
         access_token = token_data.get("access_token")
         team_id = token_data.get("team_id")
         team_name = token_data.get("team_name")
-        
+
+        # Rebinding a linked account needs this browser's signed-in session for it;
+        # a matching workspace alone proves nothing about who is connecting.
+        existing_user = SimpleUserStorage.get_user(uid)
+        if isinstance(existing_user, dict) and existing_user.get("access_token"):
+            if not session_matches(request, uid) and session_uid(request) != uid:
+                return clear_oauth(HTMLResponse(
+                    content=f"""
+                    <html>
+                        <head>
+                            <meta charset="utf-8">
+                            <meta name="viewport" content="width=device-width, initial-scale=1">
+                            <style>{get_mobile_css()}</style>
+                        </head>
+                        <body>
+                            <div class="container">
+                                <div class="error-box" style="margin-top: 40px; padding: 40px 24px;">
+                                    <h2 style="font-size: 24px; margin-bottom: 12px;">❌ Already Connected</h2>
+                                    <p style="margin-bottom: 0;">This OMI account is already linked to a Slack workspace. Disconnect it from the existing session before linking a different workspace.</p>
+                                </div>
+                            </div>
+                        </body>
+                    </html>
+                    """,
+                    status_code=403,
+                ))
+
         # Get workspace channels
         channels = slack_client.list_channels(access_token)
-        
+
+        cookie_val = session_value(uid)
+
         # Save user data
         SimpleUserStorage.save_user(
             uid=uid,
@@ -542,14 +598,10 @@ async def auth_callback(
             available_channels=channels
         )
         
-        # Clean up state
-        if state in oauth_states:
-            del oauth_states[state]
-        
         team_name_escaped = html.escape(str(team_name or "Unknown"), quote=True)
         uid_q = quote(str(uid), safe="")
 
-        return HTMLResponse(
+        response = HTMLResponse(
             content=f"""
             <html>
                 <head>
@@ -591,7 +643,18 @@ async def auth_callback(
             </html>
             """
         )
-    
+        response.set_cookie(
+            key=COOKIE_NAME,
+            value=cookie_val,
+            max_age=COOKIE_MAX_AGE_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=getattr(getattr(request, "url", None), "scheme", "") == "https",
+        )
+        return clear_oauth(response)
+
+    except HTTPException:
+        raise
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -620,8 +683,9 @@ async def auth_callback(
 
 
 @app.get("/setup-completed")
-async def check_setup(uid: str = Query(..., description="User ID from OMI")):
+async def check_setup(request: Request, uid: str = Query(..., description="User ID from OMI")):
     """Check if user has completed setup (authenticated with Slack)."""
+    require_status(request, uid)
     is_authenticated = SimpleUserStorage.is_authenticated(uid)
     
     return {
@@ -631,10 +695,12 @@ async def check_setup(uid: str = Query(..., description="User ID from OMI")):
 
 @app.post("/update-channel")
 async def update_channel(
+    request: Request,
     uid: str = Query(...),
     channel: str = Query(...)
 ):
     """Update user's selected default channel."""
+    require_settings_session(request, uid)
     try:
         success = SimpleUserStorage.update_channel_selection(uid, channel)
         if success:
@@ -647,8 +713,12 @@ async def update_channel(
 
 
 @app.post("/refresh-channels")
-async def refresh_channels(uid: str = Query(...)):
+async def refresh_channels(
+    request: Request,
+    uid: str = Query(...)
+):
     """Refresh user's channel list from Slack."""
+    require_settings_session(request, uid)
     try:
         user = SimpleUserStorage.get_user(uid)
         if not user or not user.get("access_token"):
@@ -674,8 +744,12 @@ async def refresh_channels(uid: str = Query(...)):
 
 
 @app.post("/logout")
-async def logout(uid: str = Query(...)):
+async def logout(
+    request: Request,
+    uid: str = Query(...)
+):
     """Logout user - clear all data and sessions."""
+    require_settings_session(request, uid)
     try:
         from simple_storage import users, sessions, save_users, save_sessions
         
@@ -699,7 +773,7 @@ async def logout(uid: str = Query(...)):
         return {"success": False, "error": "Failed to log out"}
 
 
-@app.post("/webhook")
+@app.post("/webhook", dependencies=[Depends(require_query_delivery)])
 async def webhook(
     request: Request,
     uid: str = Query(..., description="User ID from OMI"),
@@ -854,7 +928,7 @@ async def process_segments(
                 SimpleSessionStorage.reset_session(session_id)
                 return "❌ No message content found"
             
-            print(f"📤 Sending to #{channel_name}: '{message}'", flush=True)
+            print(f"📤 Sending to #{channel_name} ({len(message)} chars)", flush=True)
             
             result = await slack_client.send_message(
                 access_token=user["access_token"],
@@ -955,7 +1029,7 @@ async def process_segments(
                 print(f"⚠️  No valid message content", flush=True)
                 return "❌ No valid message content"
             
-            print(f"📤 Sending to #{channel_name}: '{message}'", flush=True)
+            print(f"📤 Sending to #{channel_name} ({len(message)} chars)", flush=True)
             
             result = await slack_client.send_message(
                 access_token=user["access_token"],
@@ -1215,6 +1289,7 @@ async def test_interface(uid: str = Query("test_user_123"), dev: str = Query(Non
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "omi-slack-messages"}
 
@@ -1223,7 +1298,7 @@ async def health_check():
 # Chat Tools Endpoints for OMI App Store
 # ============================================================================
 
-@app.post("/api/send_message")
+@app.post("/api/send_message", dependencies=[Depends(require_tool_call)])
 async def chat_tool_send_message(request: Request):
     """
     Chat Tool: Send a message to a Slack channel
@@ -1316,7 +1391,7 @@ async def chat_tool_send_message(request: Request):
         )
 
 
-@app.post("/api/search_messages")
+@app.post("/api/search_messages", dependencies=[Depends(require_tool_call)])
 async def chat_tool_search_messages(request: Request):
     """
     Chat Tool: Search for messages in Slack
@@ -1377,7 +1452,7 @@ async def chat_tool_search_messages(request: Request):
             channel_id, channel_name = resolve_channel_id(channel, channels)
         
         # Search messages
-        print(f"🔍 Searching messages - query: '{query}', channel: '{channel_name or channel}'", flush=True)
+        print(f"🔍 Searching messages - channel: '{channel_name or channel}'", flush=True)
         result = await slack_client.search_messages(
             access_token=access_token,
             query=query,
@@ -1443,7 +1518,7 @@ async def chat_tool_search_messages(request: Request):
         )
 
 
-@app.post("/api/search_channels")
+@app.post("/api/search_channels", dependencies=[Depends(require_tool_call)])
 async def chat_tool_search_channels(request: Request):
     """
     Chat Tool: Search for Slack channels
@@ -1487,7 +1562,7 @@ async def chat_tool_search_channels(request: Request):
         access_token = user["access_token"]
         
         # Log the request
-        print(f"🔍 Search channels request - uid: {uid[:10]}..., query: '{query}'", flush=True)
+        print(f"🔍 Search channels request - uid: {uid[:10]}...", flush=True)
         
         # Search channels (empty query or "all" returns all channels)
         matching_channels = slack_client.search_channels(

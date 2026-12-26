@@ -131,16 +131,38 @@ export function planGrantsPaidCapability(plan: PlanIdentity): boolean {
   return plan.kind === 'known' && PAID_CATALOG_PLAN_IDS.has(plan.id);
 }
 
+/**
+ * True when this entitlement is backed by a recurring Stripe subscription (`sub_...`).
+ * Granted plans (missing id or one-time `pi_...` org grants) and Google Play plans
+ * have no recurring Stripe subscription to modify, manage in portal, or cancel.
+ */
+export function hasRecurringStripeSubscription(
+  subscription:
+    | Pick<UserSubscription, 'stripe_subscription_id' | 'provider'>
+    | null
+    | undefined,
+): boolean {
+  const id = subscription?.stripe_subscription_id;
+  return (
+    subscription?.provider !== 'play' &&
+    typeof id === 'string' &&
+    id.length > 0 &&
+    !id.startsWith('pi_')
+  );
+}
+
 export function planDisplayName(plan: PlanIdentity): string {
   if (plan.kind === 'unknown') return 'Plan unavailable';
 
   switch (plan.id) {
     case 'basic':
       return 'Free';
+    case 'operator':
+      return 'Operator';
     case 'unlimited':
       return 'Neo';
     case 'unlimited_v2':
-      return 'Unlimited';
+      return 'Omi Pro';
     default:
       return plan.id.charAt(0).toUpperCase() + plan.id.slice(1);
   }
@@ -214,11 +236,16 @@ export interface UserSubscription {
   plan_identity?: PlanIdentity;
   status: string;
   is_unlimited: boolean;
+  // Server-resolved legacy monthly allowance; zero means no transcription cap.
+  transcription_seconds_used?: number;
+  transcription_seconds_limit?: number;
   current_period_end?: number;
   stripe_subscription_id?: string;
   cancel_at_period_end?: boolean;
   current_price_id?: string;
   features?: string[];
+  // 'play' when Google Play bills this subscription; absent for Stripe.
+  provider?: 'play';
 }
 
 // Pricing option for a plan (matches backend PricingOption)
@@ -254,12 +281,10 @@ export interface CustomerPortalResponse {
   url: string;
 }
 
-// Response from cancel subscription
+// Response from cancel subscription: the endpoint sends only these two fields.
 export interface CancelSubscriptionResponse {
   status: string;
   message: string;
-  cancel_at_period_end?: boolean;
-  current_period_end?: number;
 }
 
 // Response from upgrade subscription
@@ -268,6 +293,14 @@ export interface UpgradeSubscriptionResponse {
   message?: string;
   days_remaining?: number;
   scheduled_start?: number;
+}
+
+export interface RedeemCodeResponse {
+  status: string;
+  percent_off?: number | null;
+  amount_off?: number | null;
+  currency?: string | null;
+  applies_at?: number | null;
 }
 
 export interface Person {
@@ -306,6 +339,8 @@ export const API_KEY_SCOPES = [
   { id: 'memories:write', label: 'Memories', type: 'write' },
   { id: 'action_items:read', label: 'Action Items', type: 'read' },
   { id: 'action_items:write', label: 'Action Items', type: 'write' },
+  { id: 'goals:read', label: 'Goals', type: 'read' },
+  { id: 'goals:write', label: 'Goals', type: 'write' },
 ] as const;
 
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number]['id'];

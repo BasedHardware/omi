@@ -204,7 +204,7 @@ void main() {
       await CrashlyticsManager.init();
       final reporter = CrashlyticsManager.instance;
       reporter.setEnabled(true);
-      reporter.identifyUser('fixture@local.test', 'Fixture', 'omi-physical-fixture-test');
+      reporter.identifyUser('omi-physical-fixture-test');
       reporter.logInfo('fixture');
       reporter.logError('fixture');
       reporter.logWarn('fixture');

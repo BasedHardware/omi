@@ -117,7 +117,7 @@ def test_completeness_fails_on_alias_binding(discovered_callers):
 
 def test_completeness_fails_on_wrapper_reference(discovered_callers):
     mutated = {key: dict(row) for key, row in discovered_callers.items()}
-    key = 'routers/conversations.py:get_conversations:database.conversations.get_conversations_without_photos'
+    key = 'routers/conversations.py:get_conversations.read_page:database.conversations.get_conversations_without_photos'
     mutated[key]['references'] += 1
     assert witness_completeness_errors(mutated)
 
@@ -167,8 +167,10 @@ def test_unrelated_body_edit_leaves_detection_and_witnesses_unchanged(tmp_path, 
 
 
 def test_profile_membership_rejects_widened_domains():
-    target = 'database.conversations.get_conversations'
-    names = WITNESSES['routers/developer.py:get_conversations:database.conversations.get_conversations'].profiles
+    target = 'database.conversations.get_conversations_without_photos'
+    names = WITNESSES[
+        'routers/developer.py:get_conversations:database.conversations.get_conversations_without_photos'
+    ].profiles
     base = {
         'uid': 'u1',
         'limit': 25,
@@ -180,10 +182,14 @@ def test_profile_membership_rejects_widened_domains():
         'categories': [],
         'folder_id': None,
         'starred': None,
-        'date_field': 'created_at',
+        'sources': None,
+        'indexed_home': False,
+        'home_cutoff': None,
+        'home_branch': None,
     }
     assert matching_profile(target, dict(base), names) is not None
     assert matching_profile(target, dict(base, categories=['unreviewed-category']), names) is None
     assert matching_profile(target, dict(base, statuses=['failed']), names) is None
-    assert matching_profile(target, dict(base, date_field='started_at'), names) is None
+    assert matching_profile(target, dict(base, indexed_home=True), names) is None
+    assert matching_profile(target, dict(base, sources=['unreviewed-source']), names) is None
     assert matching_profile(target, dict(base, starred=True, include_discarded=True), names) is None

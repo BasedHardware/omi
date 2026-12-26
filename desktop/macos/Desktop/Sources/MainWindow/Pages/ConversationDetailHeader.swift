@@ -75,6 +75,7 @@ struct ConversationDetailHeader<BannerInset: View, Recordings: View, Trailing: V
   let onRename: () -> Void
   let onMoveToFolder: ((String?) -> Void)?
   let onCopyTranscript: () -> Void
+  let onDraftFollowUp: (() -> Void)?
   let onDiscussInChat: (() -> Void)?
   let onDelete: () -> Void
   @ViewBuilder let bannerInset: () -> BannerInset
@@ -123,13 +124,16 @@ struct ConversationDetailHeader<BannerInset: View, Recordings: View, Trailing: V
         Text(conversation.structured.emoji)
           .scaledFont(size: OmiType.heading)
       }
-      Text(conversation.displayTitle)
-        .scaledFont(size: OmiType.heading, weight: .semibold)
-        .foregroundColor(titleColor)
-        .lineLimit(2)
-        .truncationMode(.tail)
-        .help(conversation.displayTitle)
-        .layoutPriority(1)
+      // The locked badge carries the waiting copy; no duplicate title beside it.
+      if conversation.displayState != .locked {
+        Text(conversation.displayTitle)
+          .scaledFont(size: OmiType.heading, weight: .semibold)
+          .foregroundColor(titleColor)
+          .lineLimit(2)
+          .truncationMode(.tail)
+          .help(conversation.displayTitle)
+          .layoutPriority(1)
+      }
       // Fixed so a narrow window truncates the title, never wraps the badge.
       ConversationStatusBadge(state: conversation.displayState)
         .fixedSize()
@@ -161,8 +165,10 @@ struct ConversationDetailHeader<BannerInset: View, Recordings: View, Trailing: V
     let category = conversation.structured.category
     return HStack(spacing: OmiSpacing.xs) {
       metaText(ConversationDetailMeta.when(start: start, end: conversation.finishedAt))
-      dot
-      metaText(conversation.formattedDuration)
+      if let duration = conversation.knownDuration {
+        dot
+        metaText(duration)
+      }
       // A grouped event names its devices in the stack at the end; naming one here would single
       // out whichever recording happens to be open.
       if !isGroupedEvent, let source = conversation.source, source != .unknown {
@@ -244,6 +250,11 @@ struct ConversationDetailHeader<BannerInset: View, Recordings: View, Trailing: V
         Label("Copy Transcript", systemImage: "doc.on.doc")
       }
       .disabled(!canCopyTranscript)
+      if let onDraftFollowUp {
+        Button(action: onDraftFollowUp) {
+          Label("Draft Follow-up…", systemImage: "square.and.pencil")
+        }
+      }
       Button(action: onRename) {
         Label("Rename…", systemImage: "pencil")
       }

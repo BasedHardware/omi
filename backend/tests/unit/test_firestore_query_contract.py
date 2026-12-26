@@ -468,7 +468,7 @@ class _StreamRecordingQuery:
     def limit(self, _n):
         return self
 
-    def stream(self):
+    def stream(self, **kwargs):
         self._recorder.append((self._filters, self._orders))
         return []
 
@@ -651,7 +651,6 @@ def test_default_conversation_list_reads_have_a_declared_composite_index(monkeyp
     ('symbol', 'call'),
     [
         ('get_in_progress_conversation', lambda: conversations_db.get_in_progress_conversation('index-contract-user')),
-        ('get_action_items', lambda: conversations_db.get_action_items('index-contract-user', limit=20)),
     ],
 )
 def test_conversations_status_ordered_reads_have_a_declared_composite_index(monkeypatch, symbol, call):
@@ -726,11 +725,15 @@ def test_conversations_count_filtered_date_ranges_have_declared_descending_compo
     """Bounded counts now order `created_at` DESC so they share the list-side DESC composites."""
     recorder = []
     monkeypatch.setattr(conversations_db, 'db', _count_recording_firestore(recorder))
-    monkeypatch.setattr(conversations_db, '_count_matching_tombstones', lambda *args, **kw: 0)
+    monkeypatch.setattr(conversations_db.conversation_visibility_counts, 'count_hidden', lambda *args, **kw: 0)
 
     conversations_db.get_conversations_count('index-contract-user', **kwargs)
 
-    counts = [(entry[1], entry[2]) for entry in recorder if entry[0] == 'count']
+    counts = [
+        (entry[1], entry[2])
+        for entry in recorder
+        if entry[0] == 'count' and not any(f[0] in {'recording', 'home_hidden'} for f in entry[1])
+    ]
     assert counts == [(expected_filters, (('created_at', 'DESCENDING'),))]
     assert signature in _declared_index_signatures()
 
@@ -738,7 +741,9 @@ def test_conversations_count_filtered_date_ranges_have_declared_descending_compo
 def test_conversations_in_folder_has_the_prod_observed_composite(monkeypatch):
     """Prod FailedPrecondition on 2026-09-23 came from this folder list query."""
     recorder = []
-    monkeypatch.setattr(folders_db, 'db', _StreamRecordingFirestore(recorder, collection_name='conversations'))
+    monkeypatch.setattr(
+        folders_db, 'get_firestore_client', lambda: _StreamRecordingFirestore(recorder, collection_name='conversations')
+    )
 
     folders_db.get_conversations_in_folder('index-contract-user', 'folder-123')
 
@@ -774,7 +779,11 @@ def test_conversations_count_date_range_has_a_descending_range_composite(monkeyp
     )
     conversations_db.get_conversations_count('index-contract-user', include_discarded=False)
 
-    counts = [(entry[1], entry[2]) for entry in recorder if entry[0] == 'count']
+    counts = [
+        (entry[1], entry[2])
+        for entry in recorder
+        if entry[0] == 'count' and not any(f[0] in {'recording', 'home_hidden'} for f in entry[1])
+    ]
     bounded, unbounded = counts
     assert bounded == (
         (('discarded', '=='), ('created_at', '>='), ('created_at', '<=')),

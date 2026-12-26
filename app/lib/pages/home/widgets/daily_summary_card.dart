@@ -155,7 +155,7 @@ class DailySummaryCard extends StatelessWidget {
   String? _statsLine(BuildContext context) {
     final l10n = context.l10n;
     final parts = [
-      if (summary.stats.totalConversations > 0) l10n.conversationCount(summary.stats.totalConversations),
+      if (summary.conversationCount > 0) l10n.conversationCount(summary.conversationCount),
       if (summary.stats.actionItemsCount > 0) l10n.taskCount(summary.stats.actionItemsCount),
     ];
     return parts.isEmpty ? null : parts.join(' · ');

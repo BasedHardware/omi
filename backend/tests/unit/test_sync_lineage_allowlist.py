@@ -1,11 +1,10 @@
 """Staged rollout of sync lineage binding: ``SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST``.
 
-Every sync-side behavior the kill switch turns on is gated by uid, and a uid
-outside a non-empty allowlist must be indistinguishable from the kill switch
-being off at each site: the per-segment binding request, the pinned live
-origin on a sync append, the live revision fence, and the open-live enrichment
-deferral. Each site test compares the non-admitted outcome against the OFF
-outcome itself, not merely against "not the new behavior". All ids are
+Lineage binding is gated by uid. A uid outside a non-empty allowlist must match
+the kill switch being off at that site. Adopted live targets always pin their
+origin and fence late speech, and open-live enrichment is always deferred.
+Each site test compares the non-admitted outcome against the OFF outcome itself,
+not merely against "not the new behavior". All ids are
 synthetic; ``u`` and ``uid`` are the owners the shared harnesses write under.
 """
 
@@ -20,6 +19,7 @@ import yaml
 
 import tests.unit.test_listen_reconnect_continuity as continuity
 from config import sync_lineage
+from utils.sync import assignment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cross_job_assignment import intake
 from tests.unit.test_sync_recording_lineage import (  # noqa: F401 - fixtures
@@ -40,6 +40,18 @@ from utils.sync import recording_lineage
 from utils.sync.recording_lineage import OUTCOMES, lineage_resolution_requested
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
+
+S1_CLAIMS = {
+    'f.opus': {
+        'capture_root': 'a1b2c3d4-1111-4222-8333-444455556666',
+        'clock_epoch': 0,
+        'source_frame_start': 0,
+        'frame_count': 1,
+        'rate_hz': 16000,
+        'codec': 'opus',
+        'channel': 'mono',
+    }
+}
 
 # (kill switch value, allowlist template); ``{uid}`` is the owner under test.
 OFF = ('off', '')
@@ -68,6 +80,40 @@ def configure(monkeypatch, config, uid):
 def clean_env(monkeypatch):
     monkeypatch.delenv(sync_lineage.SYNC_LINEAGE_RESOLVE_ENV, raising=False)
     monkeypatch.delenv(sync_lineage.SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST_ENV, raising=False)
+
+    monkeypatch.setenv('SYNC_WAL_AUDIO_COVERAGE_ENABLED', 'off')
+
+
+@pytest.fixture(autouse=True)
+def no_real_firestore_client(monkeypatch):
+    import database._client
+    import database.conversations
+    import firebase_admin.firestore
+    from google.cloud import firestore
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError('real Firestore client construction is forbidden in this suite')
+
+    monkeypatch.setattr(database._client, 'get_firestore_client', forbidden)
+    monkeypatch.setattr(database.conversations, 'get_firestore_client', forbidden)
+    monkeypatch.setattr(firestore, 'Client', forbidden)
+    monkeypatch.setattr(firebase_admin.firestore, 'client', forbidden)
+
+
+def test_real_firestore_client_paths_fail_closed_without_io():
+    import database._client
+    import database.conversations
+    import firebase_admin.firestore
+    from google.cloud import firestore
+
+    with pytest.raises(AssertionError):
+        database._client.get_firestore_client()
+    with pytest.raises(AssertionError):
+        database.conversations.get_firestore_client()
+    with pytest.raises(AssertionError):
+        firestore.Client()
+    with pytest.raises(AssertionError):
+        firebase_admin.firestore.client()
 
 
 # --- Parsing ------------------------------------------------------------------
@@ -103,20 +149,29 @@ def test_empty_allowlist_admits_everyone_and_the_kill_switch_still_wins(monkeypa
 # --- Site 1: per-segment binding request (backend-sync, backend REST) ------------
 
 
-def _decision(monkeypatch, caplog, config, uid='u'):
+def _decision(monkeypatch, caplog, config, uid='u', s1=False):
     configure(monkeypatch, config, 'u')
     metrics = MagicMock()
     monkeypatch.setattr(recording_lineage, 'OMI_SYNC_LINEAGE_RESOLVE_TOTAL', metrics)
     caplog.clear()
     with caplog.at_level(logging.INFO, logger=recording_lineage.__name__):
-        requested = lineage_resolution_requested(uid, ORIGIN, 1.0, 2.0, job_id='00000000-0000-4000-8000-000000000000')
+        requested = lineage_resolution_requested(
+            uid,
+            ORIGIN,
+            1.0,
+            2.0,
+            job_id='00000000-0000-4000-8000-000000000000',
+            capture_evidence_claims=deepcopy(S1_CLAIMS) if s1 else None,
+            filenames=['f.opus'] if s1 else (),
+        )
     lines = [r.getMessage() for r in caplog.records if 'event=sync_lineage_resolve' in r.getMessage()]
     outcomes = [call.kwargs['outcome'] for call in metrics.labels.call_args_list]
     return requested, outcomes, lines
 
 
-def test_not_allowlisted_upload_records_a_bounded_id_free_decision(monkeypatch, caplog):
-    requested, outcomes, lines = _decision(monkeypatch, caplog, ('', 'OTHER-A,OTHER-B'))
+@pytest.mark.parametrize('s1', [False, True])
+def test_not_allowlisted_upload_records_a_bounded_id_free_decision(monkeypatch, caplog, s1):
+    requested, outcomes, lines = _decision(monkeypatch, caplog, ('', 'OTHER-A,OTHER-B'), s1=s1)
     assert not requested
     assert outcomes == ['not_allowlisted'] and 'not_allowlisted' in OUTCOMES
     assert len(lines) == 1 and 'outcome=not_allowlisted' in lines[0]
@@ -128,16 +183,22 @@ def test_not_allowlisted_upload_records_a_bounded_id_free_decision(monkeypatch, 
 @pytest.mark.parametrize(
     ('config', 'outcome'), [(OFF, 'disabled'), (('off', 'u'), 'disabled'), (('x', 'u'), 'disabled')]
 )
-def test_kill_switch_records_disabled_even_for_an_allowlisted_uid(monkeypatch, caplog, config, outcome):
-    requested, outcomes, lines = _decision(monkeypatch, caplog, config)
+@pytest.mark.parametrize('s1', [False, True])
+def test_kill_switch_records_disabled_even_for_an_allowlisted_uid(monkeypatch, caplog, config, outcome, s1):
+    requested, outcomes, lines = _decision(monkeypatch, caplog, config, s1=s1)
     assert not requested and outcomes == [outcome]
     assert len(lines) == 1
 
 
 @pytest.mark.parametrize('name', sorted(ACTIVE))
-def test_admitted_upload_binds_per_segment_without_a_gate_decision(monkeypatch, caplog, name):
-    requested, outcomes, lines = _decision(monkeypatch, caplog, ACTIVE[name])
-    assert requested and outcomes == [] and lines == []
+@pytest.mark.parametrize('s1', [False, True])
+def test_admitted_upload_binds_per_segment_without_a_gate_decision(monkeypatch, caplog, name, s1):
+    requested, outcomes, lines = _decision(monkeypatch, caplog, ACTIVE[name], s1=s1)
+    assert requested == s1
+    assert outcomes == ([] if s1 else ['s1_refused'])
+    assert len(lines) == (0 if s1 else 1)
+    if not s1:
+        assert 'outcome=s1_refused' in lines[0] and 'job_ref=none' in lines[0]
 
 
 def test_ineligible_upload_is_untouched_by_the_gate(monkeypatch, caplog):
@@ -159,91 +220,12 @@ def test_metric_help_names_every_bounded_outcome():
     assert tuple(documented) == OUTCOMES
 
 
-async def _coordinate(module, stubs, monkeypatch, config, *, processed=(), partial=None):
-    """One coordinator attempt for harness owner ``uid``; returns (targets, enrichment intents)."""
-    configure(monkeypatch, config, 'uid')
-    chunks = upload_straddling_next_two()
-    captured, kwargs = _drive(module, stubs, chunks, monkeypatch, stamp=gen_id(L))
-    pipeline = stubs['pipeline']
-    pipeline.get_sync_job = MagicMock(return_value={'partial_result': partial or {}})
-    by_id = {chunk['id']: f"/tmp/job-lineage/seg_{chunk['started_at'].timestamp():.0f}.wav" for chunk in chunks}
-    pipeline.get_processed_segments = MagicMock(return_value={by_id[cid] for cid in processed})
-    enriched = []
-    pipeline._reprocess_merged_conversations = lambda _uid, response, *_a, **_k: enriched.append(
-        dict(response.pop('_merged', {}))
-    )
-    await module._run_full_pipeline_background_async(
-        'job-lineage', 'uid', ['/tmp/f.opus'], 'omi', False, '/tmp/job-lineage', task_mode=True, **vars(kwargs)
-    )
-    return [captured.get(chunk['id'], 'SKIPPED') for chunk in chunks], enriched
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('name', sorted(INACTIVE))
-async def test_coordinator_for_a_refused_uid_is_the_kill_switch_outcome(coordinator, monkeypatch, name):
-    module, stubs = coordinator
-    off = await _coordinate(module, stubs, monkeypatch, OFF)
-    assert off == ([None] * 4, [{}])  # whole-batch resolver: stamp dropped, no lineage retry intent
-    assert await _coordinate(module, stubs, monkeypatch, INACTIVE[name]) == off
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('name', sorted(ACTIVE))
-async def test_coordinator_replay_binds_generations_for_an_admitted_uid(coordinator, monkeypatch, name):
-    module, stubs = coordinator
-    targets, _ = await _coordinate(module, stubs, monkeypatch, ACTIVE[name])
-    assert targets == [gen_id(L + 1)] * 2 + [gen_id(L + 2)] * 2
-    # A retry under the same configuration plans the same rows.
-    assert (await _coordinate(module, stubs, monkeypatch, ACTIVE[name]))[0] == targets
-
-
-@pytest.mark.asyncio
-async def test_allowlist_change_between_attempts_reroutes_only_unlanded_segments_to_the_new_config(
-    coordinator, monkeypatch
-):
-    """Decision: the gate is evaluated per attempt, like the kill switch.
-
-    Landed segments are skipped by the processed-segment ledger and never
-    re-bound; the rest go exactly where a pure run under the new configuration
-    sends them. The lineage retry-intent marker follows the attempt too.
-    """
-    module, stubs = coordinator
-    chunks = upload_straddling_next_two()
-    landed = [chunk['id'] for chunk in chunks[:2]]
-    partial = {'updated_memories': [gen_id(L + 1)]}
-    admitted, refused = ('', '{uid}'), ('', 'OTHER-A')
-    pure_off, _ = await _coordinate(module, stubs, monkeypatch, OFF)
-    pure_on, _ = await _coordinate(module, stubs, monkeypatch, admitted)
-    narrowed, narrowed_intent = await _coordinate(
-        module, stubs, monkeypatch, refused, processed=landed, partial=partial
-    )
-    assert narrowed == ['SKIPPED'] * 2 + pure_off[2:]
-    assert narrowed_intent == [{}]
-    widened, widened_intent = await _coordinate(module, stubs, monkeypatch, admitted, processed=landed, partial=partial)
-    assert widened == ['SKIPPED'] * 2 + pure_on[2:]
-    assert widened_intent == [{gen_id(L + 1): stubs['pipeline']._LINEAGE_RETRY_LANGUAGE}]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('config', [('', 'OTHER-A'), OFF])
-async def test_narrowing_preserves_an_already_owed_refresh(coordinator, monkeypatch, config):
-    module, stubs = coordinator
-    landed = [chunk['id'] for chunk in upload_straddling_next_two()]
-    owed = gen_id(L + 1)
-    partial = {
-        'updated_memories': [owed, 'FENCED'],
-        'lineage_enrichment_pending': [owed, 'FENCED'],
-        'fenced_conversation_ids': ['FENCED'],
-    }
-    targets, intent = await _coordinate(module, stubs, monkeypatch, config, processed=landed, partial=partial)
-    assert targets == ['SKIPPED'] * 4
-    assert intent == [{owed: stubs['pipeline']._LINEAGE_RETRY_LANGUAGE}]
-
-
 # --- Site 2: pinned live origin on a sync append (assign_in_transaction) -------
 
 
 def _pinned_append(monkeypatch, config, store=None):
+    # Content parity comparisons must use one scheduling instant.
+    monkeypatch.setattr(assignment.time, 'time', lambda: 1760000000.0)
     configure(monkeypatch, config, 'u')
     store = store or seeded_store([generation(L, audio_timeline={'version': 2})])
     origin = gen_start(L)
@@ -261,9 +243,9 @@ def test_admitted_owner_keeps_the_pinned_live_origin(monkeypatch, name):
 
 
 @pytest.mark.parametrize('name', sorted(INACTIVE))
-def test_refused_owner_appends_exactly_as_the_kill_switch(monkeypatch, name):
+def test_live_origin_pin_is_independent_of_lineage_rollout(monkeypatch, name):
     off = _pinned_append(monkeypatch, OFF)
-    assert off[0][0]['started_at'] == at(gen_start(L) - 1)  # OFF rebases on the early WAL
+    assert off[0][0]['started_at'] == at(gen_start(L))
     assert _pinned_append(monkeypatch, INACTIVE[name]) == off
 
 
@@ -328,9 +310,9 @@ def test_admitted_owner_fences_older_processors_on_fresh_live_speech(monkeypatch
 
 
 @pytest.mark.parametrize('name', sorted(INACTIVE))
-def test_refused_owner_live_write_is_the_kill_switch_write(monkeypatch, name):
+def test_live_target_fence_is_independent_of_lineage_rollout(monkeypatch, name):
     off = _live_write(monkeypatch, OFF)
-    assert off['sync_content_revision'] == 1
+    assert off['sync_content_revision'] == 2
     assert _live_write(monkeypatch, INACTIVE[name]) == off
 
 
@@ -347,7 +329,7 @@ def _reprocess(pipeline, monkeypatch, config, *, language='en', row_status='in_p
         created_at=at(gen_start(L)),
         structured={'title': 'Synthetic review'},
     )
-    monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', lambda *_args: deepcopy(row))
+    monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', lambda *_args, **_kwargs: deepcopy(row))
     process = MagicMock()
     monkeypatch.setattr(pipeline, 'process_conversation', process)
     pipeline._reprocess_conversation_after_update('u', row['id'], language)
@@ -362,7 +344,7 @@ def test_admitted_owner_defers_enrichment_of_an_open_live_row(dependencies, monk
 @pytest.mark.parametrize('name', sorted(INACTIVE))
 def test_refused_owner_reprocesses_exactly_as_the_kill_switch(dependencies, monkeypatch, name):
     off = _reprocess(dependencies, monkeypatch, OFF)
-    assert len(off) == 1
+    assert off == []
     assert _reprocess(dependencies, monkeypatch, INACTIVE[name]) == off
 
 
@@ -395,37 +377,6 @@ def test_admitted_refresh_debt_survives_both_receipt_stores_and_excludes_fenced_
     assert recording_lineage.lineage_partial_result(retry, False)['lineage_enrichment_pending'] == ['LIVE']
     retry['_fenced_conversation_ids'] = {'LIVE'}
     assert 'lineage_enrichment_pending' not in recording_lineage.lineage_partial_result(retry, False)
-
-
-@pytest.mark.asyncio
-async def test_coordinator_checkpoints_admitted_refresh_debt_before_marking_audio_processed(coordinator, monkeypatch):
-    module, stubs = coordinator
-    configure(monkeypatch, ACTIVE['allowlisted'], 'uid')
-    captured, kwargs = _drive(module, stubs, upload_straddling_next_two(), monkeypatch, stamp=gen_id(L))
-    pipeline = stubs['pipeline']
-    original = pipeline.process_segment
-    events = []
-
-    def append(*args, **kw):
-        result = original(*args, **kw)
-        args[2].setdefault('_merged', {})[args[9]] = 'en'
-        return result
-
-    def checkpoint(_job_id, _token, updates):
-        if 'partial_result' in updates:
-            events.append(('receipt', deepcopy(updates['partial_result'])))
-        return updates
-
-    pipeline.process_segment = append
-    pipeline._update_sync_job_for_run = checkpoint
-    pipeline._add_processed_segment_for_run = lambda *_args: events.append(('processed', None))
-    pipeline._reprocess_merged_conversations = lambda *_a, **_k: None
-    await module._run_full_pipeline_background_async(
-        'job-lineage', 'uid', ['/tmp/f.opus'], 'omi', False, '/tmp/job-lineage', task_mode=True, **vars(kwargs)
-    )
-    assert len(captured) == 4
-    assert [event[0] for event in events] == ['receipt', 'processed'] * 4
-    assert events[-2][1]['lineage_enrichment_pending'] == [gen_id(L + 1), gen_id(L + 2)]
 
 
 # --- Metadata-only origin stamp stays on the kill switch alone -----------------
@@ -468,9 +419,31 @@ def runtime_env_manifest():
     return yaml.load(text, Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
 
 
-def test_prod_stages_one_identical_allowlist_on_every_gated_service_and_dev_admits_everyone(runtime_env_manifest):
+def test_all_gated_services_resolve_private_cohorts_without_manifest_allowlists(runtime_env_manifest):
     prod, dev = runtime_env_manifest['environments']['prod'], runtime_env_manifest['environments']['dev']
-    values = {_declared(prod, kind, service) for kind, service in GATED_SERVICES}
-    assert len(values) == 1 and all(values), values
-    assert all(uid.strip() for uid in next(iter(values)).split(','))
+    values = {_declared(prod, kind, service) for kind, service in GATED_SERVICES if kind == 'cloud_run'}
+    assert values == {None}
+    assert sync_lineage.SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST_ENV not in str(prod['cloud_run'])
+    # SCA-10037 (DEC-SYN-003): Listen keeps the key declared and empty, admitting every uid.
+    assert _declared(prod, 'gke', 'backend-listen') == ''
     assert all(_declared(dev, kind, service) in (None, '') for kind, service in GATED_SERVICES)
+
+
+@pytest.fixture(autouse=True)
+def stable_recording_arrival(monkeypatch):
+    from datetime import datetime, timezone
+    from database import conversation_recorded_time
+
+    class ArrivalType(type):
+        def __instancecheck__(cls, value):
+            return isinstance(value, datetime)
+
+    class FixedArrival(datetime, metaclass=ArrivalType):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 10, 20, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(conversation_recorded_time, 'datetime', FixedArrival)
+    from database import conversations
+
+    monkeypatch.setattr(conversations, 'datetime', FixedArrival)

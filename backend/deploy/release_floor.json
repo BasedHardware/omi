@@ -1,0 +1,5 @@
+{
+  "floor": "b5750edb95ceef9d1af6ce06f5f8c0b0bf2b5c4a",
+  "reason": "#29923 persona owner choices; pre-floor binaries ignore them (also keeps the #25608 conversation purge floor)",
+  "since": "2026-12-24"
+}
