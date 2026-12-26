@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type personStats struct {
@@ -25,7 +26,7 @@ func attachStats(tx docstore.TenantReadTx, people []record) error {
 	}
 	scan := docstore.GroupScan{
 		Collection: "conversations", Limit: 100, Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true,
-		Fields: strings.Fields("discarded is_locked started_at created_at transcript_segments"),
+		Fields: strings.Fields("discarded is_locked pre_pairing_quarantined home_hidden_reason started_at created_at transcript_segments"),
 	}
 	for range 10 {
 		rows, err := tx.ScanChildren(nil, scan)
@@ -58,7 +59,7 @@ func attachStats(tx docstore.TenantReadTx, people []record) error {
 }
 
 func accumulateStats(conversation record, stats map[string]*personStats) {
-	if conversation["is_locked"] == true || conversation["discarded"] == true {
+	if conversation["is_locked"] == true || conversation["discarded"] == true || playback.Quarantined(conversation) {
 		return
 	}
 	segments, ok := conversation["transcript_segments"].([]any)

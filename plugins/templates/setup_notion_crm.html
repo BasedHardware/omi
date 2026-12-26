@@ -96,12 +96,14 @@
 			<img src="/templates/static/images/omi_icon.svg" />
 			<img src="/templates/static/images/notion_logo.svg" />
 		</div>
-		<p>Sync your converstaions directly with Notion</p>
+		<p>Sync your conversations directly with Notion</p>
 		<div>
 			{% if error_message %}
 			<p>{{ error_message }}</p>
 			{% endif %}
+			{% if oauth_url %}
 			<a href="{{ oauth_url }}">Connect with Notion</a>
+			{% endif %}
 		</div>
 	</div>
 </body>
