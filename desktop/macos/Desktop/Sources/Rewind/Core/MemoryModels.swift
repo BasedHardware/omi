@@ -432,8 +432,7 @@ extension MemoryRecord {
     if ledgerEvidenceJson != nil {
       guard let revision = ledgerEvidenceRevision, memory.updatedAt >= revision else { return false }
     }
-    let current = MemoryLedgerEvidence.decode(ledgerEvidenceJson)
-    let payloadChanged = ledgerEvidenceJson == nil || current != memory.evidence
+    let payloadChanged = MemoryLedgerEvidence.state(ledgerEvidenceJson) != memory.evidenceState
     let revisionChanged = ledgerEvidenceRevision != memory.updatedAt
     guard payloadChanged || revisionChanged else {
       return false

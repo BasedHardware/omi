@@ -82,6 +82,15 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     XCTAssertEqual(hidden, 0)
   }
 
+  func testAReadableAnswerReplacesUnreadableSourcesAfterAnEditOnThisMac() async throws {
+    try await MemoryStorage.shared.syncServerMemories([memory("only", conversation: "deleted", state: .invalid)])
+    try await MemoryStorage.shared.updateVisibilityByBackendId("only", visibility: "public")
+    try await MemoryStorage.shared.syncServerMemories([memory("only", conversation: "deleted", state: .valid([]))])
+    try await deleteConversation("deleted")
+    let hidden = try await MemoryStorage.shared.hideMemories(ofDeletedConversation: "deleted")
+    XCTAssertEqual(hidden, 1)
+  }
+
   func testDeleteAllAlsoTakesAMemoryThisMacHid() async throws {
     try await MemoryStorage.shared.syncServerMemories([memory("hidden", conversation: "deleted")])
     try await deleteConversation("deleted")
