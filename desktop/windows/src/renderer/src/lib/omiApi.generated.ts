@@ -3592,6 +3592,16 @@ export interface LeadAgentResponse {
   lead_agent_key_id?: string | null;
 }
 
+export interface LeadAgentTestResponse {
+  agent_name: string;
+  error?: string | null;
+  latency_ms?: number | null;
+  mode?: "webhook" | "long_poll" | null;
+  ok: boolean;
+  status_code?: number | null;
+  test_id?: string | null;
+}
+
 export interface LeadAgentUpdate {
   key_id?: string | null;
 }
@@ -7021,6 +7031,8 @@ export interface VoiceInboxAck {
 }
 
 export interface VoiceInboxConfigResponse {
+  active_lead_agent_name?: string | null;
+  is_lead_agent: boolean;
   mode: "webhook" | "long_poll";
   ready: boolean;
   webhook_secret?: string | null;
@@ -7042,6 +7054,8 @@ export interface VoiceInboxItem {
 }
 
 export interface VoiceInboxResponse {
+  active_lead_agent_name?: string | null;
+  is_lead_agent: boolean;
   items: Array<VoiceInboxItem>;
 }
 
@@ -7050,6 +7064,18 @@ export interface VoiceInboxStatus {
   listening?: boolean;
   mode?: "webhook" | "long_poll" | null;
   ready?: boolean;
+}
+
+export interface VoiceInboxStatusResponse {
+  active_lead_agent_name?: string | null;
+  is_lead_agent: boolean;
+  last_delivery_error?: string | null;
+  last_seen_at?: string | null;
+  listening: boolean;
+  mode?: "webhook" | "long_poll" | null;
+  pending_count: number;
+  ready: boolean;
+  webhook_url?: string | null;
 }
 
 export interface VoiceInboxTestResponse {
@@ -7725,6 +7751,7 @@ export interface OmiApiSchemas {
   "InterventionSurface": InterventionSurface;
   "KnowledgeGraphResponse": KnowledgeGraphResponse;
   "LeadAgentResponse": LeadAgentResponse;
+  "LeadAgentTestResponse": LeadAgentTestResponse;
   "LeadAgentUpdate": LeadAgentUpdate;
   "LearnedMemoryRef": LearnedMemoryRef;
   "LedgerWriteReason": LedgerWriteReason;
@@ -8188,6 +8215,7 @@ export interface OmiApiSchemas {
   "VoiceInboxItem": VoiceInboxItem;
   "VoiceInboxResponse": VoiceInboxResponse;
   "VoiceInboxStatus": VoiceInboxStatus;
+  "VoiceInboxStatusResponse": VoiceInboxStatusResponse;
   "VoiceInboxTestResponse": VoiceInboxTestResponse;
   "VoiceInboxWake": VoiceInboxWake;
   "VoiceMatch": VoiceMatch;
@@ -11426,6 +11454,13 @@ export interface OmiApiPaths {
     };
   };
   "/v1/mcp/voice-inbox/config": {
+    get: {
+      operationId: "get_voice_inbox_config_v1_mcp_voice_inbox_config_get";
+      responses: {
+        "200": VoiceInboxStatusResponse;
+        "401": void;
+      };
+    };
     put: {
       operationId: "configure_voice_inbox_v1_mcp_voice_inbox_config_put";
       responses: {
@@ -12848,6 +12883,16 @@ export interface OmiApiPaths {
       operationId: "set_lead_agent_v1_users_lead_agent_put";
       responses: {
         "200": LeadAgentResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/lead-agent/test": {
+    post: {
+      operationId: "test_lead_agent_v1_users_lead_agent_test_post";
+      responses: {
+        "200": LeadAgentTestResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -20358,6 +20403,21 @@ export async function list_voice_inbox_v1_mcp_voice_inbox_get(query: { status?: 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function get_voice_inbox_config_v1_mcp_voice_inbox_config_get(init?: OmiApiClientInit): Promise<VoiceInboxStatusResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/mcp/voice-inbox/config`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function configure_voice_inbox_v1_mcp_voice_inbox_config_put(body: VoiceInboxConfigUpdate, init?: OmiApiClientInit): Promise<VoiceInboxConfigResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/mcp/voice-inbox/config`;
@@ -23161,6 +23221,25 @@ export async function set_lead_agent_v1_users_lead_agent_put(header: { authoriza
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function test_lead_agent_v1_users_lead_agent_test_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<LeadAgentTestResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/lead-agent/test`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);
   return _res.status === 204 ? (undefined as any) : await _res.json();

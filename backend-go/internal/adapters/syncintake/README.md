@@ -160,6 +160,12 @@ Account for all replicas before increasing the stable owner percentage.
 Set open false to stop repairs. Keep readers upgraded while accepted work
 drains. Leave the global ramp and intake control unchanged.
 
+Before opening it, cut a retry by its receipt here too. backend-sync can commit
+a receipt whose pieces are not the decoded files (SCA-10803: repeated audio is
+covered, the rest is sent as slices). This path decodes each file whole, so its
+handle would not match and every retry would be refused. `Store.RepeatReceipt`
+returns the pieces to cut by.
+
 Only the original owner and exact committed upload can repair a missing
 unsettled GPU chunk. Skip live or ambiguous device matches, refunded usage,
 changed privacy or epoch, and any previous handover. A fresh generation must

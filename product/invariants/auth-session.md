@@ -29,6 +29,13 @@ authorization revocation remains active through the synchronous MainActor
 invalidation; the replacement owner becomes visible only after old projections
 have cleared and immediately before parked mutation leases are admitted.
 
+Recording ends at the same boundary, first, while the previous owner's database
+is still open: capture and the listen connection stop, pending restarts are
+dropped, and the transition waits (bounded) for the stopped recording's row.
+Work that outlives the wait carries its owner in `RecordingOwnerScope` and stops
+once that owner's database is no longer the open one; the row stays with its own
+account and is finalized the next time that account is signed in.
+
 The same boundary owns the local agent runtime. It waits for Node's correlated
 previous-owner revocation receipt, drains all Swift physical-tool tasks to
 completion, and confirms the old child process has exited before defaults can
@@ -98,6 +105,8 @@ rejected before any owner-B lookup, render, or journal mutation.
 - `ChatProvider` bridge-start and send-time auth UX
 - `EffectiveOwnerTransitionFence`, owner-bound local storage effects, and
   owner-derived floating/journal projections
+- `RecordingOwnerScope`, `AppState.quiesceCaptureForOwnerTransition`, and
+  `ConversationFinalizationService`
 - `VoiceTurnCoordinator`, `PushToTalkManager`, and `RealtimeHubController`
   physical teardown at the effective-owner boundary
 - `RewindDatabase`, `RewindIndexer`, `RewindStorage`, and per-owner storage/cache
@@ -118,6 +127,7 @@ rejected before any owner-B lookup, render, or journal mutation.
 - `desktop/macos/Desktop/Tests/AuthSessionAttemptFenceTests.swift`
 - `desktop/macos/Desktop/Tests/EffectiveOwnerDatabaseBoundaryTests.swift`
 - `desktop/macos/Desktop/Tests/RuntimeOwnerIdentityTests.swift`
+- `desktop/macos/Desktop/Tests/RecordingOwnerBoundaryTests.swift`
 - `desktop/macos/Desktop/Tests/VoiceTurnDomainTests/PushToTalkStateMachineTests.swift`
 - `desktop/macos/Desktop/Tests/RewindDatabaseLifecycleTests.swift`
 - `desktop/macos/tests/test-signed-artifact-smoke.sh`
@@ -132,6 +142,8 @@ rejected before any owner-B lookup, render, or journal mutation.
 - `desktop/macos/Desktop/Sources/OmiApp.swift`
 - `desktop/macos/Desktop/Sources/Chat/RuntimeOwnerIdentity.swift`
 - `desktop/macos/Desktop/Sources/Services/LocalMutationAuthorization.swift`
+- `desktop/macos/Desktop/Sources/Services/RecordingOwnerScope.swift`
+- `desktop/macos/Desktop/Sources/AppState/AppState+OwnerTransition.swift`
 - `desktop/macos/Desktop/Sources/Rewind/Core/RewindDatabase.swift`
 - `desktop/macos/Desktop/Sources/FileIndexing/FileIndexerService.swift`
 - `desktop/macos/Desktop/Sources/APIClient.swift`
