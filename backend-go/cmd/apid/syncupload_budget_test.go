@@ -72,9 +72,11 @@ func TestSyncUploadFirestoreBudget(t *testing.T) {
 		new, replay int
 	}{
 		// origin/main a18285fb measured 26 and 18 here.
-		{name: "no-target", new: 12, replay: 6},
+		// A new upload adds the v3 verdict: the deletion marker and the cohort document,
+		// which one process reads at most once a minute.
+		{name: "no-target", new: 14, replay: 6},
 		// origin/main a18285fb measured record+34 and record+24 here.
-		{name: "one-target", query: "?conversation_id=a", new: record + 16, replay: record + 8},
+		{name: "one-target", query: "?conversation_id=a", new: record + 18, replay: record + 8},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var bill firestoreBill
@@ -129,6 +131,9 @@ func custodyChanges(item uploadFixture) []custodyChange {
 		{"sync-disabled", "", "users/" + uploadOwner, map[string]any{"private_cloud_sync_enabled": false}, 409},
 		{"privacy-blocked", "", "batch_pipeline_privacy/" + hash, map[string]any{"generation": 1, "go_batch_custody": true, "go_deleting": true}, 409},
 		{"account-deletion", "", "", nil, 409},
+		// Both end by themselves, so the phone must keep the file and come back.
+		{"protection-purge", "", "batch_pipeline_privacy/" + hash, map[string]any{"generation": 1, "go_batch_custody": true, "purging": true}, 503},
+		{"protection-migration", "", "users/" + uploadOwner, map[string]any{"migration_status": map[string]any{"status": "in_progress"}}, 503},
 		{"conversation-deleted", "?conversation_id=a", "users/" + uploadOwner + "/deleted_conversations/a", map[string]any{"deleted": true}, 409},
 		{"concurrent-handback", "", "batch_pipeline_prod_owners/" + hash, map[string]any{"go_batch_external": true, "batch_engine_epoch": 2, "batch_engine": "to_python"}, 503},
 		{"prior-python-receipt", "", "users/" + uploadOwner + "/sync_content_ledger/" + item.Content, map[string]any{"status": "completed"}, 503},

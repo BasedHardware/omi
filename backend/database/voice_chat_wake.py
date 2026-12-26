@@ -42,9 +42,18 @@ async def _publish(stream: str, message_id: str) -> bool:
     try:
         async with asyncio.timeout(0.25):
             redis = await get_async_redis_client()
-            await redis.xadd(stream, {'id': message_id}, maxlen=64, approximate=False, nomkstream=True)
+            try:
+                await redis.xadd(stream, {'id': message_id}, maxlen=64, approximate=False, nomkstream=True)
+            except RuntimeError as exc:
+                if not _is_closed_transport(exc):
+                    raise
+                # Nothing was sent, and redis-py closed that connection: the next command opens a new one.
+                await redis.xadd(stream, {'id': message_id}, maxlen=64, approximate=False, nomkstream=True)
         return True
-    except (RedisError, TimeoutError):
+    except (RedisError, TimeoutError, RuntimeError) as exc:
+        # The message is stored already, so a dead connection must not fail the reply.
+        if isinstance(exc, RuntimeError) and not _is_closed_transport(exc):
+            raise
         record_fallback(
             component='sync_dispatch',
             from_mode='receipt_wait',

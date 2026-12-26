@@ -1,7 +1,8 @@
 """On-open Standard notes through the existing prompt/pipeline seam.
 
 Section events use the chat line protocol. Only a complete, revision-fenced
-result is stored; cancellation releases the same lease as background notes.
+result is stored. The notes finish, are stored and give back their lease even
+when the reader leaves: a person who comes back finds them.
 """
 
 from database import conversations_v3_leases as leases
@@ -13,6 +14,7 @@ import base64
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from collections.abc import AsyncIterator
 from typing import Any
 from fastapi import HTTPException
 
@@ -27,7 +29,7 @@ from utils.conversations.llm_input_dedupe import observe_foreground_completion
 from utils.conversations.v3 import Conflict, models, planner, policy, recap_telemetry, visibility
 from utils.conversations.v3.triggers import enqueue
 from utils.observability.fallback import record_fallback
-from utils.executors import run_blocking, db_executor, llm_executor
+from utils.executors import run_blocking, db_executor, llm_executor, start_background_task
 from utils.subscription import should_skip_omi_paid_postprocessing
 
 
@@ -163,7 +165,33 @@ async def prepare(
     return token
 
 
-async def stream(
+def stream(uid: str, row: dict[str, Any], **options: Any) -> AsyncIterator[str]:
+    """The frames of ``_frames``, which owns the lease and runs in a task of its own.
+
+    A closed phone cancels the response at any await, before the first frame or inside a
+    ``finally``. Tied to it, the lease stayed for its full life and the paid notes were dropped.
+    Call this inside the running loop.
+    """
+    frames: asyncio.Queue[str | None] = asyncio.Queue()
+
+    async def produce():
+        try:
+            async for frame in _frames(uid, row, **options):
+                frames.put_nowait(frame)
+        finally:
+            frames.put_nowait(None)
+
+    work = start_background_task(produce(), name='v3-summary-stream')
+
+    async def read():
+        while (frame := await frames.get()) is not None:
+            yield frame
+        await work
+
+    return read()
+
+
+async def _frames(
     uid: str,
     row: dict[str, Any],
     *,
@@ -303,8 +331,6 @@ async def stream(
             return
         # run_blocking is awaited by a tracked task and never holds a DB worker
         # while waiting on a model. Request cancellation cannot authorize a write.
-        from utils.executors import start_background_task
-
         if not live:
             yield 'stage: reading\n\n'
         work = (
@@ -361,8 +387,8 @@ async def stream(
     except asyncio.CancelledError:
         _record(observation, 'cancelled')
         if worker and not worker.done():
-            # The blocking model thread cannot be cancelled. Retain its lease
-            # until it exits, without publishing its result after disconnect.
+            # Only a stopping server cancels this task. The blocking model thread
+            # cannot be cancelled: retain its lease until it exits.
             await asyncio.shield(worker)
         raise
     except (models.BackfillNotesDeletionBlocked, models.BackfillNotesAdmissionTimeout):

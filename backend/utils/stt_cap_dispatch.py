@@ -164,6 +164,8 @@ class LiveAdmission:
         self.remaining = 0
         self.reason = 'allowance_unavailable'
         self.managed = False
+        self.owed_seconds = 0
+        self.unflushed_seconds = 0.0
         self.ran_out = False  # The balance reached 0 since the last refresh.
         self.held = []
         self.omi_selected = False
@@ -177,6 +179,11 @@ class LiveAdmission:
     async def refresh(self, *, force=True, subscription=_UNRESOLVED):
         allowance = await run_blocking(db_executor, funded_allowance, self.uid, self.source, lane='live')
         self.remaining, self.reason, self.managed = allowance.remaining_seconds, allowance.reason, allowance.managed
+        # Every refresh, including a provider reopen, must honor unpaid intervals and newer packets.
+        if self.managed and self.remaining is not None:
+            self.remaining = max(0, self.remaining - self.owed_seconds - self.unflushed_seconds)
+            if self.remaining == 0:
+                self.managed, self.reason = False, 'plan_allowance_exhausted'
         self.ran_out = False
         if self.managed:
             for socket in list(self.held):
@@ -241,6 +248,7 @@ class LiveAdmission:
             seconds = len(data) / (2 * rate)
             record_audio('live', 'accepted', provider, seconds, self.reason == 'plan_allowance_exhausted')
             if self.remaining is not None:
+                self.unflushed_seconds += seconds
                 self.remaining = max(0, self.remaining - seconds)
                 if self.remaining == 0:
                     self.reason = 'plan_allowance_exhausted'

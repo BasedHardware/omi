@@ -31,6 +31,8 @@ func (s Store) outboxClaim(cl *claim, m row, now float64) row {
 	switch {
 	case m[key] != w.Token || m["dormant"] == true || w.Kind == "provider_stt" && m["state"] != "open" || w.Kind == "batch_final_pass" && m["outcome"] != nil:
 		cl.Stop, cl.Reason = "stale", "stale_token"
+	case m[lease] == w.Lock:
+		return row{lease: w.Lock} // The claim's commit landed and its reply was lost.
 	case number(m["lease_until"]) > now:
 		cl.Stop, cl.Reason = "busy", "lease_held"
 	case lease == "owner" && expired(m, now):

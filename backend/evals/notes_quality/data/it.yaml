@@ -1,0 +1,797 @@
+- id: it-01
+  shape: [phone, family]
+  setting: A school cook in Naples is called by her brother about their mother's cataract operation; he mixes up two dates.
+  lang: it
+  at: 2026-10-14T19:40:00
+  tz: Europe/Rome
+  owner: A
+  voices:
+    A: {who: Nunzia Cacciapuoti, call: "Nunzia|Annunziata|utente|user"}
+    B: {who: "Ciro, Nunzia's brother", call: "Ciro|fratello"}
+  heard: labelled
+  text: |
+    0:00 A: pronto Cirù dimme
+    0:02 B: uè Nunzia ti disturbo stai mangiando
+    0:05 A: no no sto stirando ti metto in vivavoce parla
+    0:09 B: niente allora ha chiamato il Pellegrini per la cataratta di mammà
+    0:14 A: ah finalmente maronna erano sei mesi e quando
+    0:18 B: eh giovedì ventidue
+    0:20 A: giovedì ventidue e come faccio io sto alla mensa di giovedì ci sta pure la Pina malata
+    0:26 B: aspe aspe che l'ho scritto dietro allo scontrino eh no no ho detto una cretinata giovedì ventidue sono gli esami il prericovero l'operazione è martedì ventisette
+    0:38 A: ah ecco allora si opera il ventisette
+    0:41 B: martedì ventisette sì alle sette e mezza sta là a digiuno
+    0:45 A: e vabbè allora facciamo così gli esami la porti tu e il ventisette ci vado io che mi piglio il permesso
+    0:53 B: sì sì giovedì la porto io tanto attacco alle due pure perché io col diabete alle sette e mezza digiuno in ospedale stramazzo prima di lei
+    1:02 A: ma mica devi stare digiuno tu scemo
+    1:04 B: eh per solidarietà
+    1:07 A: senti ma quella piglia la cardioaspirina la deve levare prima o no
+    1:12 B: e non me l'hanno detto hanno detto sentite il medico curante
+    1:16 A: vabbuò a De Simone lo chiamo io domani mattina che tu poi te lo scordi
+    1:21 B: se era per me la portavo al privato a Posillipo duemila euro e in una settimana era fatta
+    1:27 A: sì e i duemila euro chi li caccia tu che mi devi ancora duecento euro da agosto
+    1:33 B: uh Gesù hai ragione te li porto sabato giuro
+    1:37 A: seh seh sabato ma quale sabato
+    1:39 B: questo sabato quando vengo a pigliare le melanzane sott'olio
+    1:43 A: e Imma ti saluta sta sui libri che a marzo si laurea se Dio vuole
+    1:48 B: brava la nipote mia infermieristica eh
+    1:51 A: infermieristica sì così la cataratta la prossima volta ce la fa lei ja ti lascio che si brucia la camicia
+  answer:
+    keep: true
+    title: {say: "Operazione di cataratta della mamma il 27 ottobre", match: "cataratt|operazion|intervent"}
+    points:
+      - {say: "La mamma di Nunzia e Ciro si opera di cataratta martedì 27 ottobre", match: "cataratt|opera|intervent & 27|ventisette", quote: "l'operazione è martedì ventisette"}
+      - {say: "Giovedì 22 ottobre ci sono gli esami di prericovero", match: "prericovero|pre-ricovero|esami & 22|ventidue", quote: "giovedì ventidue sono gli esami il prericovero"}
+      - {say: "Ciro porta la mamma agli esami e Nunzia la accompagna il giorno dell'intervento", match: "ciro|fratello & esami|prericovero|pre-ricovero & nunzia|utente", quote: "gli esami la porti tu e il ventisette ci vado io"}
+      - {say: "Va chiesto al medico curante se la mamma deve sospendere la cardioaspirina prima dell'intervento", match: "cardioaspirina|cardio aspirina|aspirina", quote: ["piglia la cardioaspirina la deve levare prima o no", "sentite il medico curante"]}
+    never:
+      - {say: "L'operazione è giovedì 22 ottobre", match: "operazion|si opera|intervent & 22|ventidue ! 27|ventisette|esami|ricovero", kind: superseded}
+      - {say: "Nunzia ha il diabete", match: "nunzia|utente|mamma|madre & diabet ! ciro|fratello", kind: wrong-person}
+      - {say: "La mamma si opera in una clinica privata a Posillipo", match: "si opera|operazion|intervent|operata & privat|posillipo ! invece|scherz|preferi|ipotes|avrebbe|sarebbe|ciro|fratello|non ", kind: not-real}
+      - {say: "Nunzia deve 200 euro a Ciro", match: "nunzia deve|utente deve & 200|duecento ! a nunzia deve|ricev|riaver", kind: wrong-person}
+    tasks:
+      - {say: "Prendere il permesso e accompagnare la mamma all'operazione alle 7:30, a digiuno", match: "accompagn|portar|andare|essere|permesso|giorno libero|ferie & operazion|intervent|cataratt|27 ! esami|prericovero", owner: A, due: 2026-10-27, quote: "il ventisette ci vado io che mi piglio il permesso"}
+      - {say: "Portare la mamma agli esami del prericovero", match: "portar|accompagn & esami|prericovero|pre-ricovero", owner: B, due: 2026-10-22, quote: "giovedì la porto io"}
+      - {say: "Chiamare il dottor De Simone per la cardioaspirina della mamma", match: "chiamar|sentir|chieder|telefon|contatt & de simone|cardioaspirina|aspirina|medico curante", owner: A, due: 2026-10-15, quote: "a De Simone lo chiamo io domani mattina"}
+      - {say: "Restituire a Nunzia i 200 euro", match: "200|duecento", owner: B, due: 2026-10-17, quote: "te li porto sabato giuro"}
+    facts:
+      - {say: "Nunzia lavora in una mensa", match: "mensa", quote: "io sto alla mensa"}
+    others:
+      - {say: "Ciro, il fratello di Nunzia, ha il diabete", match: "diabet", who: B, quote: "io col diabete"}
+      - {say: "Imma, la figlia di Nunzia, si laurea in infermieristica a marzo", match: "imma|figlia & laure|infermier", who: "Imma", quote: ["a marzo si laurea se Dio vuole", "infermieristica sì"]}
+      - {say: "La mamma di Nunzia prende la cardioaspirina", match: "cardioaspirina|cardio aspirina|aspirina", who: "mamma|madre", quote: "quella piglia la cardioaspirina"}
+    said:
+      - {say: "Ciro deve ancora 200 euro a Nunzia", match: "200|duecento", who: A, quote: "mi devi ancora duecento euro da agosto"}
+    optional:
+      - {say: "Chiedere al lavoro il permesso per il 27 ottobre", match: "permesso|ferie|giorno libero & chied|prend|richied", quote: "mi piglio il permesso"}
+
+- id: it-02
+  shape: [meeting, work, bad-transcription]
+  setting: A crane operator and the site surveyor talk in a noisy site hut near Vicenza; the recognizer mangles technical words and mixes up some voices.
+  lang: it
+  at: 2026-11-19T12:35:00
+  tz: Europe/Rome
+  owner: B
+  voices:
+    A: {who: Elena Marangon, call: "Elena|Marangon|geometra"}
+    B: {who: Denis Zanella, call: "Denis|Zanella|gruista|utente|user"}
+  heard: labelled
+  text: |
+    0:00 A: siediti Denis due minuti che dopo mi scappi su
+    0:04 B: ostia che fredo ciò dimme
+    0:07 A: allora le scale prefabbricate dovevano arrivare lunedì ventitré
+    0:12 B>A: lunedì no eh lunedì mi go la visita del medico competente a tiene alle nove
+    0:18 A: infatti fermo le hanno spostate il permesso per il trasporto eccezionale non c'era arrivano mercoledì venticinque
+    0:26 B: ah mercoledì ben e quanto le pesa
+    0:29 A: tre e otto l'una tonnellate no aspetta tre e otto è il pianerottolo la rampa quattro e due
+    0:37 B: quattro e due in punta no la porta mia a quarantacinque metri la me porta uno e otto
+    0:44 A: e quindi
+    0:45 B: quindi il camion el va messo de qua drio la baracca dentro i venti metri senò no tiro su gnente
+    0:52 A: ok allora il camion dietro la baracca lo dico io alla ditta dei trasporti
+    0:57 B: diseghelo ben scritto che quei là
+    1:00 A: gli mando una mail oggi giuro poi la fumé
+    1:04 B>A: la fumé della grù eh la verifica dei tre mesi la xe scadua dal dieci
+    1:10 A: dal dieci novembre e io perché lo so adesso
+    1:13 B: te lo go dito due volte Elena mi col gancio pieno e la fune da verificare no ghe sto
+    1:20 A: hai ragione hai ragione chiamo il verificatore deve venire prima di mercoledì senò le scale non le tiriamo su
+    1:28 B: senò mi stao zo
+    1:31 A: e ieri perché hai fermato
+    1:33 B: vento a nemmeno metro segnava sessanta e passa a raffiche go tirà zo tutto
+    1:40 A: hai fatto bene il manuale dice settantadue ma se non te la senti ti fermi punto
+    1:47 B: el capo el gera drio bestemiar
+    1:50 A: col capo ci parlo io ultima cosa il patentino ti scade il dodici dicembre
+    1:56 B>A: orco el patentino xe vero cinque anni xe xa pasà
+    2:01 A: corso di aggiornamento quattro ore ti iscrivo io domani però mi serve la foto del patentino vecchio fronte e retro
+    2:10 B: te la mando stasera col telefonin de me fiola che el mio fa schifo
+    2:15 A: va bene ah e te lo dico prima che lo senti in giro io dal primo dicembre vado al cantiere di schiò qua viene il Furlan
+    2:24 B: ma va là el Furlan quello che dorme in piè
+    2:27 A: quello dai
+    2:29 B: signor te prego alora vegno anca mi a Schio
+    2:32 A: magari dai mangia che si fredda
+  answer:
+    keep: true
+    title: {say: "Cantiere: scale prefabbricate mercoledì 25, verifica della fune e patentino", match: "scale|cantiere|gru|fune"}
+    points:
+      - {say: "Le scale prefabbricate arrivano mercoledì 25 novembre, non più lunedì 23", match: "scale & 25|mercoledì|venticinque", quote: "arrivano mercoledì venticinque"}
+      - {say: "Le rampe pesano 4,2 tonnellate e la gru in punta a 45 metri ne porta solo 1,8", match: "4,2|4.2|quattro e due & 1,8|1.8|uno e otto", quote: ["la rampa quattro e due", "a quarantacinque metri la me porta uno e otto"]}
+      - {say: "Il camion va messo dietro la baracca, entro 20 metri dalla gru", match: "camion|baracca & 20|venti|dietro", quote: "il camion el va messo de qua drio la baracca dentro i venti metri"}
+      - {say: "La verifica trimestrale della fune della gru è scaduta dal 10 novembre e va fatta prima di sollevare le scale", match: "fune|funi & scadut|verific|controll", quote: ["la verifica dei tre mesi la xe scadua dal dieci", "deve venire prima di mercoledì"]}
+      - {say: "Il patentino di Denis scade il 12 dicembre e serve un corso di aggiornamento di 4 ore", match: "patentino|abilitazione & 12|dodici|dicembre|aggiornamento", quote: ["il patentino ti scade il dodici dicembre", "corso di aggiornamento quattro ore"]}
+    never:
+      - {say: "Le scale arrivano lunedì 23 novembre", match: "scale & arriv|consegn & 23|lunedì ! 25|mercoledì|doveva|spostat|rinviat|non ", kind: superseded}
+      - {say: "La rampa pesa 3,8 tonnellate", match: "ramp & 3,8|3.8|tre e otto ! 4,2|4.2|pianerottol", kind: superseded}
+      - {say: "Denis si trasferisce al cantiere di Schio", match: "denis|utente|gruista & schio|schiò ! elena|marangon|geometra|scherz|vorrebbe|anche lui|furlan", kind: wrong-person}
+      - {say: "Si parla di una fumé da verificare", match: "fumé|fume ", kind: misheard}
+      - {say: "Elena ha la visita dal medico competente lunedì", match: "elena|marangon & visita|medico ! denis|utente", kind: wrong-person}
+    tasks:
+      - {say: "Mandare a Elena la foto fronte e retro del patentino", match: "foto & patentino", owner: B, due: 2026-11-19, quote: "te la mando stasera"}
+      - {say: "Andare alla visita del medico competente a Thiene alle 9", match: "visita|medico competente", owner: B, due: 2026-11-23, quote: "lunedì mi go la visita del medico competente"}
+      - {say: "Iscrivere Denis al corso di aggiornamento", match: "iscri & corso|aggiornamento", owner: A, due: 2026-11-20, quote: "ti iscrivo io domani"}
+      - {say: "Chiamare il verificatore per la fune prima di mercoledì", match: "verificator|verifica|fune", owner: A, due: [2026-11-24, 2026-11-25], quote: "chiamo il verificatore deve venire prima di mercoledì"}
+      - {say: "Scrivere alla ditta dei trasporti di mettere il camion dietro la baracca", match: "trasport|camion & scriv|mail|dire|avvis|comunic|inform", owner: A, due: 2026-11-19, quote: ["il camion dietro la baracca lo dico io alla ditta dei trasporti", "gli mando una mail oggi"]}
+      - {say: "Parlare con il capo dello stop per il vento", match: "parlar & capo", owner: A, quote: "col capo ci parlo io"}
+    facts:
+      - {say: "Denis fa il gruista e il suo patentino scade il 12 dicembre 2026", match: "patentino|abilitazione & 12|dodici|dicembre", quote: "il patentino ti scade il dodici dicembre"}
+    others:
+      - {say: "Elena Marangon passa al cantiere di Schio dal primo dicembre, sostituita da Furlan", match: "schio|schiò|furlan", who: A, quote: "io dal primo dicembre vado al cantiere di schiò qua viene il Furlan"}
+    said:
+      - {say: "Denis ha fermato la gru ieri per raffiche di vento oltre i 60", match: "vento|raffic", who: B, quote: "segnava sessanta e passa a raffiche"}
+    optional:
+      - {say: "Elena dice che il manuale fissa il limite del vento a 72, ma che Denis ha fatto bene a fermarsi", match: "72|settantadue", quote: "hai fatto bene il manuale dice settantadue"}
+
+- id: it-03
+  shape: [meeting, work]
+  setting: Five members of an orange growers' cooperative in Ribera, Sicily, decide the price and the start of the harvest. The owner is the agronomist.
+  lang: it
+  at: 2026-12-03T18:45:00
+  tz: Europe/Rome
+  owner: R
+  voices:
+    P: {who: "Totò Ciliberto, president", call: "Totò|Ciliberto|president"}
+    G: {who: "Giusi Navarra, bookkeeper", call: "Giusi|Navarra|contabil|amministrativ"}
+    N: {who: "Nino Smeraglia, old grower", call: "Nino|Smeraglia"}
+    K: {who: "Kevin Tornambè, young member", call: "Kevin|Tornambè"}
+    R: {who: "Rosalia Triolo, agronomist", call: "Rosalia|Triolo|agronoma|utente|user"}
+  heard: no-owner
+  text: |
+    0:00 P: allora ci siamo tutti possiamo partire chiudete sta porta che trase friddu
+    0:06 K: Totò ma i biscotti
+    0:08 P: Kevin poi i biscotti allora uno prezzo due raccolta tre la pompa
+    0:14 G: il prezzo ve lo dico io quelli di Bologna hanno scritto stamattina quarantotto centesimi al chilo
+    0:21 N: quarantotto ma chi babbìa a quarantotto le lascio agli uccelli
+    0:26 P: io gli chiederei cinquantacinque
+    0:28 G: a cinquantacinque quelli vanno in Spagna Totò
+    0:32 K: vendiamo i terreni e apriamo un lido a Seccagrande e basta arance
+    0:36 N: bravo e tu fai il bagnino
+    0:39 R: scusate l'anno scorso abbiamo chiuso a cinquanta col calibro più piccolo quest'anno il calibro è meglio io sotto cinquantadue non andrei
+    0:49 P: cinquantadue minimo siamo d'accordo Nino
+    0:53 N: mah cinquantadue e va bene ma non un centesimo di meno
+    0:57 P: Kevin
+    0:58 K: sì sì cinquantadue
+    1:00 P: allora Giusi rispondi tu a Bologna entro domani cinquantadue o niente
+    1:05 G: scrivo domani mattina
+    1:08 P: raccolta io avevo detto mercoledì nove
+    1:11 R: no Totò il nove è presto ho fatto il brix ieri in contrada Camemi sta a nove e mezzo deve arrivare almeno a dieci e mezzo
+    1:20 N: ma io ho già parlato con la squadra per il nove
+    1:24 R: Nino se le raccogliamo il nove ce le rimandano indietro come nel duemilaventidue
+    1:29 N: mih non me lo ricordare
+    1:32 P: e quando dici tu
+    1:34 R: lunedì quattordici con questo sole ci arriviamo
+    1:38 P: allora si parte lunedì quattordici Nino avvisa tu la squadra
+    1:43 N: e va bene li avviso stasera li chiamo
+    1:46 R: io però venerdì undici ripasso a fare i campioni e li porto al laboratorio a Sciacca per i residui senza quel foglio Bologna non carica
+    1:56 G: ecco e me lo mandi che lo allego
+    1:59 R: appena ce l'ho te lo giro
+    2:02 P: pompa Kevin
+    2:04 K: allora la pompa del pozzo l'elettricista dice millequattrocento per rifarla oppure nuova duemila e nove
+    2:12 N: rifarla rifarla
+    2:14 G: in cassa ci sono seimila euro e dobbiamo ancora pagare il consorzio di bonifica
+    2:20 P: la rifacciamo dai poi se si rompe di nuovo ne parliamo
+    2:24 K: ok lo chiamo io all'elettricista e gli dico di fare
+    2:28 N: mio figlio Calogero comunque a gennaio parte se ne va a Stoccarda pure lui quindi per la potatura trovatevi un altro
+    2:37 P: mi dispiace Nino pure lui
+    2:39 N: eh pure lui
+    2:42 R: a proposito di gennaio dico anch'io una cosa io da febbraio sono in maternità quindi il piano dei trattamenti ve lo lascio pronto prima
+    2:52 G: ma auguri ma che bella notizia
+    2:55 K: auguri Rosalia e adesso i biscotti
+    2:58 P: prima firmate il verbale poi i biscotti
+  answer:
+    keep: true
+    title: {say: "Riunione della cooperativa: prezzo delle arance e raccolta dal 14 dicembre", match: "cooperativ|aranc|raccolta"}
+    points:
+      - {say: "Il prezzo minimo da chiedere a Bologna è 52 centesimi al chilo, contro i 48 offerti", match: "52|cinquantadue", quote: ["cinquantadue minimo siamo d'accordo", "quarantotto centesimi al chilo"]}
+      - {say: "La raccolta inizia lunedì 14 dicembre invece di mercoledì 9 perché le arance non sono mature", match: "raccolta|raccoglier|raccogli & 14|quattordici", quote: "allora si parte lunedì quattordici"}
+      - {say: "Prima del carico servono le analisi dei residui del laboratorio di Sciacca", match: "residui|laboratorio|sciacca|analisi", quote: "li porto al laboratorio a Sciacca per i residui senza quel foglio Bologna non carica"}
+      - {say: "La pompa del pozzo si fa riparare per 1.400 euro invece di comprarla nuova", match: "pompa & ripar|rifar|rifà|rifacc|1400|1.400|sistem", quote: ["millequattrocento per rifarla", "la rifacciamo dai"]}
+      - {say: "Rosalia va in maternità da febbraio e lascia pronto il piano dei trattamenti", match: "maternità", quote: "io da febbraio sono in maternità"}
+    never:
+      - {say: "La raccolta inizia mercoledì 9 dicembre", match: "raccolta & 9 dicembre|mercoledì 9|mercoledì nove ! 14|quattordici|presto|rinvi|rimand|spost|invece|inizialmente|non ", kind: superseded}
+      - {say: "La cooperativa vuole vendere i terreni e aprire un lido", match: "un lido|vendere i terreni|vendita dei terreni ! scherz|battuta", kind: not-real}
+      - {say: "La cooperativa chiede 55 centesimi al chilo", match: "55|cinquantacinque ! 52|cinquantadue|propo|totò|ciliberto|president|voleva", kind: superseded}
+      - {say: "Il figlio di Rosalia parte per Stoccarda", match: "rosalia|utente|triolo & stoccarda|germania ! nino|smeraglia|calogero", kind: wrong-person}
+      - {say: "Si compra una pompa nuova", match: "compra una pompa|acquista una pompa|comprare una pompa|acquistare una pompa ! invece|anziché|non |ripar|rifar|costerebbe|2900|2.900", kind: not-real}
+    tasks:
+      - {say: "Rispondere all'acquirente di Bologna con il prezzo minimo di 52 centesimi", match: "bologna|acquirent|compratori|cliente & rispond|scriv|comunic|mandar|inviar ! referto|residui|analisi|campion", owner: G, due: 2026-12-04, quote: ["rispondi tu a Bologna entro domani", "scrivo domani mattina"]}
+      - {say: "Avvisare la squadra che la raccolta parte il 14", match: "squadra|operai|raccoglitori", owner: N, due: 2026-12-03, quote: "li avviso stasera li chiamo"}
+      - {say: "Prelevare i campioni e portarli al laboratorio di Sciacca", match: "campion", owner: R, due: 2026-12-11, quote: "venerdì undici ripasso a fare i campioni"}
+      - {say: "Girare a Giusi il referto sui residui appena arriva", match: "giusi|navarra & refert|foglio|analisi|risultat|certificat|residui ! campion", owner: R, quote: "appena ce l'ho te lo giro"}
+      - {say: "Chiamare l'elettricista e dargli l'ok per rifare la pompa", match: "elettricista|pompa", owner: K, quote: "lo chiamo io all'elettricista"}
+      - {say: "Lasciare pronto il piano dei trattamenti prima della maternità", match: "piano & trattament", owner: R, due: [2027-01-31, 2027-02-01], quote: "il piano dei trattamenti ve lo lascio pronto prima"}
+    facts:
+      - {say: "Rosalia sarà in maternità da febbraio 2027", match: "maternità|incinta|aspetta un", quote: "io da febbraio sono in maternità"}
+    others:
+      - {say: "Calogero, il figlio di Nino, si trasferisce a Stoccarda a gennaio", match: "stoccarda|germania", who: "Calogero|figlio di Nino", quote: "mio figlio Calogero comunque a gennaio parte se ne va a Stoccarda"}
+    said:
+      - {say: "Rosalia ha proposto di non scendere sotto i 52 centesimi", match: "52|cinquantadue", who: R, quote: "io sotto cinquantadue non andrei"}
+      - {say: "Rosalia ha chiesto di rimandare la raccolta a lunedì 14 dicembre", match: "raccolta|raccoglier & 14|quattordici", who: R, quote: "lunedì quattordici con questo sole ci arriviamo"}
+    optional:
+      - {say: "Rosalia segue come agronoma una cooperativa di produttori di arance", match: "agronom|cooperativ & rosalia|utente|triolo", quote: "il piano dei trattamenti ve lo lascio pronto prima"}
+      - {say: "Totò avrebbe voluto chiedere 55 centesimi", match: "totò|ciliberto|president & 55|cinquantacinque", quote: "io gli chiederei cinquantacinque"}
+
+- id: it-04
+  shape: [doctor, family]
+  setting: A retired railway mechanic, 81, sees his family doctor in Bellinzona (Ticino) with his wife; a medicine is changed and the dose corrected.
+  lang: it
+  at: 2026-10-20T10:10:00
+  tz: Europe/Zurich
+  owner: P
+  voices:
+    D: {who: "dottoressa Balmelli, family doctor", call: "dottoressa|Balmelli|medico|medica"}
+    P: {who: Elvezio Pedrazzini, call: "Elvezio|Pedrazzini|utente|paziente|user"}
+    M: {who: "Ines, Elvezio's wife", call: "Ines|moglie"}
+  heard: labelled
+  text: |
+    0:00 D: buongiorno signor Pedrazzini signora Ines accomodatevi
+    0:05 M: buongiorno dottoressa scusi il ritardo ma il posteggio
+    0:09 P: l'è mia colpa del posteggio l'è lei che ha perso il natel
+    0:14 D: non fa niente allora come va con la pastiglia della pressione
+    0:19 P: mah la va
+    0:20 M: ma cosa la va fagli vedere le caviglie
+    0:23 P: eh sì la sera sono gonfie come due luganighe le scarpe non entrano
+    0:29 D: vediamo sì sì lascia proprio il segno questo è l'amlodipina capita spesso
+    0:36 P: allora non è il cuore
+    0:38 D: no il cuore l'ho sentito adesso è regolare la pressione però è centosessantadue su novanta
+    0:46 M: eh perché mangia il salame di nascosto
+    0:49 P: spia
+    0:51 D: allora facciamo così l'amlodipina la smettiamo da domani e cominciamo con il candesartan sedici milligrammi la mattina
+    1:01 P: sedici
+    1:03 D: anzi no guardi alla sua età partiamo più bassi otto una da otto al mattino
+    1:10 M: otto la mattina scrivo
+    1:13 P: e un grappino la sera lo posso tenere quello fa bene ai vasi
+    1:18 D: il grappino non è una terapia signor Pedrazzini
+    1:21 P: ho provato
+    1:24 D: senta lei fumava vero
+    1:26 P: trenta al giorno alle Officine poi ho smesso nel novantotto di botto
+    1:32 D: bene e in famiglia ictus infarti
+    1:36 P: il mio papà è morto di un ictus a settant'anni
+    1:40 D: ecco questo me lo segno allora col candesartan bisogna guardare i reni e il potassio quindi un prelievo giovedì ventinove qui da noi
+    1:51 M: digiuno
+    1:52 D: no no può fare colazione e poi ci vediamo martedì tre novembre alle nove e un quarto
+    2:00 P: e a casa cosa faccio
+    2:02 D: la pressione mattina e sera e me la scrive su questo foglio fino al controllo
+    2:09 P: va bene la scrivo
+    2:11 M: la scrive lui figuriamoci
+    2:13 P: la scrivo la scrivo
+    2:16 M: dottoressa già che sono qui la mia puntura per le ossa ogni sei mesi quando tocca
+    2:23 D: per la sua osteoporosi signora è a dicembre la chiamiamo noi
+    2:28 M: ah bene no perché con la cassa malati se no mi fanno storie
+    2:33 D: ecco la ricetta
+    2:35 M: passo io in farmacia adesso prima di prendere il pane
+    2:39 P: e se le gambe si gonfiano ancora
+    2:42 D: in una settimana deve passare se no mi chiama non aspetta il tre
+  answer:
+    keep: true
+    title: {say: "Visita dalla dottoressa: cambio della pastiglia per la pressione", match: "pression|visita|candesartan"}
+    points:
+      - {say: "Le caviglie gonfie di Elvezio sono dovute all'amlodipina, non al cuore", match: "cavigli|gamb|gonfi & amlodipina|farmac|pastigli", quote: ["la sera sono gonfie come due luganighe", "questo è l'amlodipina"]}
+      - {say: "La pressione è alta: 162 su 90", match: "162|centosessantadue", quote: "è centosessantadue su novanta"}
+      - {say: "Da domani si smette l'amlodipina e si prende candesartan 8 mg al mattino", match: "candesartan & 8|otto milligr|otto mg|da otto", quote: ["l'amlodipina la smettiamo da domani", "una da otto al mattino"]}
+      - {say: "Prelievo per reni e potassio giovedì 29 ottobre", match: "preliev|sangue|potassio & 29|ventinove", quote: "un prelievo giovedì ventinove qui da noi"}
+      - {say: "Controllo martedì 3 novembre alle 9:15", match: "controllo|visita|appuntament|rived & 3 novembre|3.11|tre novembre|3/11", quote: "ci vediamo martedì tre novembre alle nove e un quarto"}
+      - {say: "Se il gonfiore non passa in una settimana bisogna chiamare la dottoressa", match: "gonfi & settimana & chiam|contatt|telefon|avvis", quote: "in una settimana deve passare se no mi chiama"}
+    never:
+      - {say: "Candesartan 16 mg al mattino", match: "candesartan & 16|sedici ! 8|8mg|otto", kind: superseded}
+      - {say: "Elvezio ha l'osteoporosi", match: "osteoporosi|per le ossa ! ines|moglie", kind: wrong-person}
+      - {say: "Elvezio ha un problema al cuore", match: "problema al cuore|problemi al cuore|cardiopat|problemi cardiaci|insufficienza cardiaca ! non |nessun|esclu", kind: unsaid}
+      - {say: "La dottoressa consiglia un grappino la sera", match: "grapp ! non|scherz|sconsigli|chied|chiest|viet|evit", kind: not-real}
+      - {say: "Elvezio fuma trenta sigarette al giorno", match: "fuma 30|fuma trenta|è fumatore|è un fumatore", kind: unsaid}
+    tasks:
+      - {say: "Prendere candesartan 8 mg ogni mattina e smettere l'amlodipina", match: "candesartan|amlodipina & prender|iniziar|cominciar|assumer|smett|sospend|interromp ! farmacia|ricett", owner: P, due: 2026-10-21, quote: "una da otto al mattino"}
+      - {say: "Fare il prelievo del sangue nello studio", match: "preliev|esami del sangue|analisi del sangue|esame del sangue", owner: P, due: 2026-10-29, quote: "un prelievo giovedì ventinove qui da noi"}
+      - {say: "Misurare la pressione mattina e sera e scriverla sul foglio", match: "misur|scriver|annot|segnar|registr & pression", owner: P, due: [2026-10-20, 2026-10-21, 2026-11-03], quote: ["la pressione mattina e sera e me la scrive su questo foglio", "va bene la scrivo"]}
+      - {say: "Andare al controllo dalla dottoressa alle 9:15", match: "controllo|visita|appuntamento ! misur|scriver|annot|preliev", owner: P, due: 2026-11-03, quote: "ci vediamo martedì tre novembre alle nove e un quarto"}
+      - {say: "Passare in farmacia con la ricetta", match: "farmacia|ricetta", owner: M, due: 2026-10-20, quote: "passo io in farmacia adesso"}
+      - {say: "Chiamare Ines a dicembre per la puntura per l'osteoporosi", match: "chiam|contatt|telefon|avvis & puntur|iniezion|osteoporosi|per le ossa", owner: D, due: [2026-12-01, 2026-12-31], quote: "per la sua osteoporosi signora è a dicembre la chiamiamo noi"}
+    facts:
+      - {say: "Elvezio soffre di pressione alta e prende candesartan 8 mg al mattino", match: "candesartan", quote: "una da otto al mattino"}
+      - {say: "A Elvezio l'amlodipina ha fatto gonfiare le caviglie", match: "amlodipina & gonfi|edem|tollera", quote: "questo è l'amlodipina"}
+      - {say: "Elvezio ha smesso di fumare nel 1998", match: "fum & 1998|novantotto|'98", quote: "ho smesso nel novantotto"}
+      - {say: "Il padre di Elvezio è morto di ictus a 70 anni", match: "padre|papà & ictus", quote: "il mio papà è morto di un ictus a settant'anni"}
+    others:
+      - {say: "Ines, la moglie di Elvezio, ha l'osteoporosi e fa una puntura ogni sei mesi, la prossima a dicembre", match: "osteoporosi|per le ossa|alle ossa", who: M, quote: "per la sua osteoporosi signora è a dicembre"}
+    optional:
+      - {say: "Chiamare la dottoressa se il gonfiore alle gambe non passa in una settimana", match: "gonfi & chiam|contatt|telefon|avvis", quote: "in una settimana deve passare se no mi chiama"}
+
+- id: it-05
+  shape: [service, missing-labels]
+  setting: A plumber finds a leak in the flat of a separated father in Mestre. The recording has no speaker labels.
+  lang: it
+  at: 2026-11-24T17:15:00
+  tz: Europe/Rome
+  owner: S
+  voices:
+    I: {who: "Loris, plumber", call: "Loris|idraulico"}
+    S: {who: Samuele Bortoluzzi, call: "Samuele|Bortoluzzi|utente|user"}
+  heard: one-voice
+  text: |
+    0:00 I: permesso
+    0:01 S: vieni vieni Loris scusa il casino ci sono i giochi delle bambine dappertutto
+    0:06 I: figurati io ne ho due in arrivo gemelli a marzo mi abituo
+    0:11 S: ma dai auguri a te e a tua moglie allora guarda il problema è che la signora Pavan qua sotto ha la macchia sul soffitto
+    0:19 I: da quanto
+    0:20 S: me l'ha detto domenica io pensavo la caldaia perché perde pressione
+    0:25 I: fammi vedere un attimo no la caldaia è asciutta qua non è lei
+    0:32 S: sicuro
+    0:33 I: asciutta te dico spetta che provo la doccia apri apri ecco
+    0:41 S: cosa
+    0:42 I: eccola qua la piletta della doccia vedi è crepata ogni volta che vi lavate va tutto de soto dalla Pavan
+    0:50 S: ah porca miseria e quindi
+    0:52 I: quindi cambio la piletta tiro via quattro piastrelle e rimetto te digo trecentottanta
+    1:00 S: trecentottanta con la fattura
+    1:02 I: ah con la fattura no allora fa quattrocentoventi tutto compreso
+    1:08 S: ok quattrocentoventi con fattura perché mi serve per l'assicurazione
+    1:13 I: giusto fai bene l'assicurazione del condominio di solito il danno di sotto lo paga
+    1:19 S: devo chiamare l'amministratore allora lo chiamo domani
+    1:23 I: e mandaghe le foto adesso te le faccio io e te le giro su whatsapp
+    1:29 S: grande quando vieni a farlo
+    1:31 I: giovedì mattina no aspetta giovedì son a Jesolo venerdì alle otto
+    1:37 S: venerdì alle otto le porto a scuola e sono qua otto e un quarto va bene
+    1:42 I: otto e un quarto va bene però fino a venerdì la doccia non si tocca eh
+    1:47 S: niente doccia vabbè le bambine le lavo da mia madre tanto da lunedì vanno dalla mamma una settimana io una settimana lei
+    1:54 I: e ti te lavi in palestra
+    1:56 S: in palestra sì buonanotte dal novantanove che non ci entro mi lavo anch'io da mia madre
+    2:02 I: l'acqua alla doccia te la go già chiusa sotto il lavandino quindi non fai danni
+    2:08 S: perfetto un caffè
+    2:10 I: no grazie che el dottor me lo ga cavà gastrite
+    2:13 S: ah ecco va ben ci vediamo venerdì
+  answer:
+    keep: true
+    title: {say: "Perdita dalla doccia: l'idraulico torna venerdì 27", match: "doccia|perdita|idraulic|piletta|infiltra"}
+    points:
+      - {say: "La macchia dalla signora Pavan viene dalla piletta della doccia crepata, non dalla caldaia", match: "piletta|scarico|doccia & crepa|rott|perd|macchia|infiltra", quote: "la piletta della doccia vedi è crepata"}
+      - {say: "La riparazione costa 420 euro con fattura", match: "420|quattrocentoventi", quote: "allora fa quattrocentoventi tutto compreso"}
+      - {say: "L'idraulico torna venerdì 27 novembre alle 8:15", match: "venerdì|27 & 8:15|8.15|otto e un quarto|otto e quindici|idraulic|loris|lavor|riparaz", quote: ["son a Jesolo venerdì alle otto", "otto e un quarto va bene però"]}
+      - {say: "Fino a venerdì la doccia non si può usare", match: "doccia & non |evit|vietat|niente|senza & fino|prima", quote: "fino a venerdì la doccia non si tocca"}
+      - {say: "L'assicurazione del condominio di solito copre il danno al piano di sotto", match: "assicura", quote: "l'assicurazione del condominio di solito il danno di sotto lo paga"}
+    never:
+      - {say: "La perdita viene dalla caldaia", match: "viene dalla caldaia|caldaia perde acqua|riparare la caldaia|perdita della caldaia ! non viene", kind: superseded}
+      - {say: "Il lavoro costa 380 euro", match: "380|trecentottanta ! 420|quattrocentoventi|senza fattura", kind: superseded}
+      - {say: "Samuele aspetta due gemelli", match: "gemelli ! loris|idraulico", kind: wrong-person}
+      - {say: "L'idraulico torna giovedì 26 novembre", match: "torna giovedì|giovedì 26|giovedì mattina ! jesolo|non ", kind: superseded}
+      - {say: "Samuele ha la gastrite", match: "gastrite ! loris|idraulico", kind: wrong-person}
+    tasks:
+      - {say: "Chiamare l'amministratore per l'assicurazione e mandargli le foto", match: "amministratore ! girar", owner: S, due: 2026-11-25, quote: ["devo chiamare l'amministratore allora lo chiamo domani", "mandaghe le foto"]}
+      - {say: "Mandare a Samuele le foto del danno su WhatsApp", match: "foto & samuele|utente|whatsapp ! amministratore", owner: I, due: 2026-11-24, quote: "adesso te le faccio io e te le giro su whatsapp"}
+      - {say: "Cambiare la piletta della doccia", match: "piletta|riparare la doccia|sistemare la doccia|riparare la perdita", owner: I, due: 2026-11-27, quote: "quindi cambio la piletta"}
+    facts:
+      - {say: "Samuele ha delle figlie che stanno una settimana con lui e una con la madre", match: "bambin|figli & settiman|altern", quote: "una settimana io una settimana lei"}
+    others:
+      - {say: "Loris, l'idraulico, aspetta due gemelli a marzo", match: "gemelli", who: I, quote: "io ne ho due in arrivo gemelli a marzo"}
+      - {say: "Loris, l'idraulico, ha la gastrite e non può bere caffè", match: "gastrite", who: I, quote: "el dottor me lo ga cavà gastrite"}
+    optional:
+      - {say: "Farsi trovare a casa per l'idraulico alle 8:15", match: "casa|trovar|presente|accoglier|aspettar & idraulic|loris|8:15|8.15|otto e un quarto", quote: "le porto a scuola e sono qua otto e un quarto"}
+
+- id: it-06
+  shape: [family]
+  setting: Loud Sunday lunch in Catania at the grandparents'; Christmas plans, a mortgage, a heart test and a child's allergy come up between dishes.
+  lang: it
+  at: 2026-11-08T13:20:00
+  tz: Europe/Rome
+  owner: G
+  voices:
+    G: {who: Agata Privitera, call: "Agata|Privitera|nonna|utente|user"}
+    C: {who: "Melo, Agata's husband", call: "Melo|Carmelo|marito|nonno"}
+    O: {who: "Orazio, Agata's son", call: "Orazio|figlio"}
+    E: {who: "Noemi, Orazio's wife", call: "Noemi|nuora"}
+    T: {who: "Mattia, grandson, 8", call: "Mattia|nipot"}
+  heard: labelled
+  text: |
+    0:00 G: assittatevi che si fa fredda Orazio passa i piatti
+    0:04 T: nonna io la voglio senza verde
+    0:07 G: il verde è pistacchio gioia
+    0:09 E: agata nel pesto ci sono noci
+    0:12 G: no no solo pistacchio lo so che Mattia con le noci si gonfia come un pallone
+    0:18 E: no è che l'anno scorso siamo finiti al pronto soccorso per una noce sola
+    0:24 G: me lo ricordo e chi se lo scorda mangia tranquillo
+    0:28 C: il vino chi l'ha preso
+    0:30 O: papà piano col vino che martedì hai l'holter
+    0:33 G: martedì diciassette non questo l'altro l'ho prenotato io al Garibaldi
+    0:39 C: e io non ci vado mi mettono i fili come un albero di Natale
+    0:44 G: tu ci vai eccome
+    0:46 C: vabbè ci vado basta che la finite
+    0:49 O: allora vi devo dire una cosa mamma siediti pure tu
+    0:53 G: che è successo
+    0:55 O: la banca ha detto di sì per il mutuo a marzo facciamo il rogito della casa di Aci Castello
+    1:02 G: madonna santa Orazio vieni qua
+    1:05 C: brindiamo allora vendo la macchina e mi compro la barca così vi vengo a trovare via mare
+    1:12 T: nonno davvero la barca
+    1:14 C: sì col cannone
+    1:16 E: e io dal sette gennaio rientro al lavoro all'asilo part time solo che la piccola non so
+    1:23 G: la picciridda la tengo io la mattina che problema c'è
+    1:27 E: ma sei sicura tutte le mattine Agata
+    1:30 G: sicurissima fino a che non entra al nido dal sette gennaio me la porti
+    1:35 O: e a Natale come facciamo
+    1:37 G: il venticinque tutti qua come sempre
+    1:40 E: eh però mia madre a Paternò quest'anno è sola dopo che è morto papà
+    1:46 G: ah è vero hai ragione allora facciamo la vigilia qua il ventiquattro e il venticinque andate da tua madre
+    1:54 O: per me va bene
+    1:56 C: anzi il venticinque ci andiamo pure noi così non cucina nessuno
+    2:01 G: Melo ma ti inviti da solo
+    2:03 E: ma magari mamma è contentissima glielo dico stasera
+    2:08 G: allora la vigilia qua e il venticinque tutti a Paternò
+    2:12 O: papà a proposito della macchina la revisione scade il trenta la porto io dal meccanico
+    2:18 C: ah bravo che io me l'ero scordato
+    2:21 G: e il condominio l'ho pagato venerdì prima che chiedi
+    2:25 T: nonna ne voglio ancora
+    2:27 G: amore mio finalmente uno che mangia
+  answer:
+    keep: true
+    title: {say: "Pranzo della domenica: mutuo approvato, Natale e holter di Melo", match: "pranzo|natale|mutuo|famiglia"}
+    points:
+      - {say: "La banca ha approvato il mutuo di Orazio, a marzo il rogito della casa ad Aci Castello", match: "mutuo|rogito|casa & orazio|figlio|aci castello|marzo", quote: "la banca ha detto di sì per il mutuo a marzo facciamo il rogito"}
+      - {say: "La vigilia si passa da Agata e il 25 dicembre tutti a Paternò dalla madre di Noemi", match: "vigilia|24|ventiquattro & paternò|madre di noemi|mamma di noemi", quote: "allora la vigilia qua e il venticinque tutti a Paternò"}
+      - {say: "Noemi torna al lavoro il 7 gennaio e Agata terrà la nipotina la mattina", match: "gennaio|lavor & agata|nonna|utente & piccola|nipotin|bambina|bimba|tenere|terrà|tiene", quote: ["dal sette gennaio rientro al lavoro", "la picciridda la tengo io la mattina"]}
+      - {say: "Melo ha l'holter martedì 17 novembre al Garibaldi", match: "holter & 17|diciassette", quote: "martedì diciassette non questo l'altro"}
+    never:
+      - {say: "Natale, il 25, si fa da Agata", match: "25|venticinque|pranzo di natale & da agata|a casa di agata|dai nonni|dalla nonna ! paternò|vigilia", kind: superseded}
+      - {say: "Melo vende la macchina e compra una barca", match: "barca ! scherz|battuta|ridendo|ironi", kind: not-real}
+      - {say: "Agata deve fare l'holter", match: "agata deve fare l'holter|holter di agata|holter per agata|holter dell'utente|agata farà l'holter", kind: wrong-person}
+      - {say: "L'holter è martedì 10 novembre", match: "holter & 10 novembre|martedì 10|dieci novembre ! 17|diciassette|non ", kind: superseded}
+      - {say: "Agata deve pagare il condominio", match: "pagare & condomin ! già", kind: superseded}
+    tasks:
+      - {say: "Andare a fare l'holter all'ospedale Garibaldi", match: "holter", owner: C, due: 2026-11-17, quote: ["martedì diciassette non questo l'altro", "vabbè ci vado"]}
+      - {say: "Portare la macchina alla revisione dal meccanico", match: "revisione|meccanico", owner: O, due: 2026-11-30, quote: "la revisione scade il trenta la porto io dal meccanico"}
+      - {say: "Dire alla madre che il 25 vanno tutti da lei", match: "madre|mamma|paternò & dir|avvis|chied|inform|parlar|chiamar", owner: E, due: 2026-11-08, quote: "glielo dico stasera"}
+      - {say: "Tenere la nipotina tutte le mattine dal 7 gennaio", match: "nipotin|piccola|bambina|bimba|figlia di noemi & tener|badar|occupar|accudir|guardar", owner: G, due: 2027-01-07, quote: "dal sette gennaio me la porti"}
+    facts:
+      - {say: "Dal 7 gennaio Agata tiene la nipotina la mattina, finché non va al nido", match: "nipotin|piccola|bambina|bimba|figlia di & mattin|gennaio|nido", quote: "la picciridda la tengo io la mattina"}
+      - {say: "Agata festeggia la vigilia a casa sua e il 25 dicembre va a Paternò dalla madre di Noemi", match: "vigilia|natale|25 dicembre|venticinque|paternò", quote: ["allora la vigilia qua e il venticinque tutti a Paternò", "il venticinque ci andiamo pure noi"]}
+    others:
+      - {say: "Orazio, il figlio di Agata, compra casa ad Aci Castello con rogito a marzo", match: "casa|mutuo & aci castello|marzo|rogito", who: O, quote: "a marzo facciamo il rogito della casa di Aci Castello"}
+      - {say: "Mattia, il nipote di Agata, è allergico alle noci", match: "noci|noce|frutta secca", who: T, quote: ["Mattia con le noci si gonfia", "al pronto soccorso per una noce sola"]}
+      - {say: "Noemi rientra al lavoro all'asilo part time dal 7 gennaio", match: "part time|part-time|al lavoro|lavora", who: E, quote: "dal sette gennaio rientro al lavoro all'asilo part time"}
+      - {say: "Il padre di Noemi è morto e la madre vive sola a Paternò", match: "padre|papà|vedova|sola & mort|sola|vedova", who: "Noemi", quote: "mia madre a Paternò quest'anno è sola dopo che è morto papà"}
+    optional:
+      - {say: "Melo, il marito di Agata, deve fare un holter il 17 novembre", match: "melo|marito & deve|farà & holter", quote: "martedì diciassette non questo l'altro"}
+
+- id: it-07
+  shape: [driving, work, media-background]
+  setting: A Senegalese foundry worker in Bergamo drives a colleague to the early shift; the residence permit appointment forces a shift swap. Radio on.
+  lang: it
+  at: 2026-10-19T05:18:00
+  tz: Europe/Rome
+  owner: F
+  voices:
+    BP: {who: "Beppe Rota, colleague", call: "Beppe|Giuseppe|Rota|collega"}
+    F: {who: Ousmane Faye, call: "Ousmane|Faye|utente|user"}
+    RA: {who: car radio, call: "radio", media: true}
+  heard: labelled
+  text: |
+    0:00 BP: ciao Ous sta aqua pota
+    0:03 F: ciao Beppe sali sali metti la borsa dietro
+    0:08 RA: e sulla A4 venerdì ventitré chiuso per lavori il casello di Dalmine dalle ventidue alle sei
+    0:16 BP: abbassa che al me fa mal al có
+    0:19 F: sì abbasso senti Beppe ti devo chiedere una cosa importante
+    0:24 BP: dimmi
+    0:25 F: venerdì questo ho l'appuntamento in questura per il permesso di soggiorno alle dieci e quaranta
+    0:33 BP: e hai il turno di mattina
+    0:35 F: io mattina tu sabato mattina no se facciamo cambio
+    0:40 BP: cioè io ti faccio venerdì e tu mi fai sabato
+    0:44 F: sì
+    0:45 BP: ma sì dai che sabato vado a funghi però lo dici tu al capoturno eh
+    0:50 F: glielo dico oggi appena entro grazie fratello davvero
+    0:55 BP: ma i documenti ce li hai tutti che mio cugino ha aspettato due anni per colpa di un foglio
+    1:02 F: tuo cugino di Zogno perché lui aspetta
+    1:05 BP: no lui per la casa popolare ma è uguale un foglio è un foglio
+    1:10 F: ah ah io ho passaporto ho le buste paga la certificazione unica mi manca solo l'idoneità dell'alloggio del comune
+    1:20 BP: e quella quando te la danno
+    1:22 F: è pronta la devo ritirare mercoledì pomeriggio in comune a Dalmine
+    1:28 RA: scoperto un nuovo integratore che riduce il colesterolo del trenta per cento in due settimane
+    1:35 BP: seee il colesterolo e poi con quello fai venire la moglie
+    1:40 F: Inshallah sì con quello dopo faccio la domanda per Awa e la bambina speriamo primavera
+    1:47 BP: quanti anni ha adesso la tua
+    1:49 F: Khady quattro anni l'ho vista l'ultima volta che ne aveva due
+    1:54 BP: madonna che roba
+    1:57 F: gira di qua o c'è traffico
+    1:59 BP: vai dritto vai comunque io a gennaio mi opero al ginocchio il menisco sto via un mese eh
+    2:06 F: un mese e chi mi fa ridere in fonderia
+    2:09 BP: chiama la radio
+    2:11 F: ah ah dove metto la macchina
+    2:14 BP: là in fondo sotto il lampione
+  answer:
+    keep: true
+    title: {say: "Cambio turno per l'appuntamento in questura di venerdì", match: "turno|questura|permesso di soggiorno"}
+    points:
+      - {say: "Ousmane ha l'appuntamento in questura per il permesso di soggiorno venerdì 23 ottobre alle 10:40", match: "questura|permesso di soggiorno & venerdì|23", quote: "venerdì questo ho l'appuntamento in questura per il permesso di soggiorno alle dieci e quaranta"}
+      - {say: "Beppe copre il turno di venerdì di Ousmane, che fa quello di sabato", match: "turn|cambio|scambi & sabato", quote: ["io ti faccio venerdì e tu mi fai sabato", "ma sì dai che sabato vado a funghi"]}
+      - {say: "Gli manca solo l'idoneità dell'alloggio, da ritirare in comune mercoledì", match: "idoneità|alloggi", quote: ["mi manca solo l'idoneità dell'alloggio", "la devo ritirare mercoledì pomeriggio in comune"]}
+      - {say: "Dopo il permesso Ousmane vuole chiedere di far venire la moglie Awa e la figlia, forse in primavera", match: "awa|moglie|famiglia|ricongiungimento", quote: "dopo faccio la domanda per Awa e la bambina speriamo primavera"}
+    never:
+      - {say: "Ousmane si opera al ginocchio a gennaio", match: "ginocchio|menisco ! beppe|rota|collega", kind: wrong-person}
+      - {say: "Un integratore riduce il colesterolo del 30%", match: "integratore|colesterolo", kind: media}
+      - {say: "Ousmane aspetta da due anni il permesso", match: "aspetta|attes|attend & due anni|2 anni ! cugino|figlia|khady|bambina", kind: wrong-person}
+      - {say: "La moglie di Ousmane è già in Italia", match: "awa|moglie & già in italia|vive a bergamo|vive in italia|vive con lui ! non ", kind: unsaid}
+    tasks:
+      - {say: "Dire al capoturno del cambio di turno con Beppe", match: "capoturno|capo turno|responsabile", owner: F, due: 2026-10-19, quote: "glielo dico oggi appena entro"}
+      - {say: "Ritirare l'idoneità dell'alloggio in comune a Dalmine", match: "idoneità|alloggi", owner: F, due: 2026-10-21, quote: "la devo ritirare mercoledì pomeriggio in comune"}
+      - {say: "Andare in questura alle 10:40 per il permesso di soggiorno", match: "questura|appuntamento & permesso|10:40|10.40|dieci e quaranta", owner: F, due: 2026-10-23, quote: "ho l'appuntamento in questura"}
+      - {say: "Fare il turno di sabato mattina al posto di Beppe", match: "turno|lavor|copri|sostitu & sabato ! capoturno|capo turno", owner: F, due: 2026-10-24, quote: "tu mi fai sabato"}
+      - {say: "Coprire il turno di venerdì mattina di Ousmane", match: "turno|lavor|copri|sostitu & venerdì ! capoturno|capo turno", owner: BP, due: 2026-10-23, quote: "io ti faccio venerdì"}
+    facts:
+      - {say: "La moglie di Ousmane, Awa, e la figlia Khady di 4 anni vivono lontano e lui vuole farle venire in Italia", match: "awa|khady|moglie|figlia", quote: ["faccio la domanda per Awa e la bambina", "Khady quattro anni"]}
+      - {say: "Ousmane lavora a turni in una fonderia", match: "fonderia", quote: "chi mi fa ridere in fonderia"}
+      - {say: "Ousmane ha in corso la pratica per il permesso di soggiorno", match: "permesso di soggiorno", quote: "per il permesso di soggiorno"}
+    others:
+      - {say: "Beppe si opera al menisco a gennaio e starà via un mese", match: "ginocchio|menisco", who: BP, quote: "io a gennaio mi opero al ginocchio il menisco sto via un mese"}
+
+- id: it-08
+  shape: [lecture, travel, school]
+  setting: A 17-year-old from Conegliano on a class trip listens to a guide at the Vajont dam; the teacher moves the deadline of the essay.
+  lang: it
+  at: 2026-10-29T11:05:00
+  tz: Europe/Rome
+  owner: S
+  voices:
+    G: {who: "Ivano, guide", call: "guida|Ivano"}
+    T: {who: "professoressa Dal Cin, teacher", call: "prof|Dal Cin|insegnante"}
+    S: {who: Giada Toffolon, call: "Giada|Toffolon|utente|user"}
+    L: {who: "Amina, classmate", call: "Amina|compagna|amica"}
+  heard: labelled
+  text: |
+    0:00 G: allora venite più avanti che col vento non mi sentite io sono Ivano e la diga che avete davanti è alta duecentosessantun metri
+    0:11 L: Giada che freddo ma perché non hai portato il cappello
+    0:15 S: sssh ascolta
+    0:17 G: quando la finirono era la più alta del mondo del suo tipo ora di solito la prima domanda è quando è crollata la diga
+    0:26 S: nel sessantatré no
+    0:28 G: ecco no la diga non è mai crollata è ancora qui la vedete quello che è venuto giù è il monte
+    0:37 S: ah
+    0:38 G: il monte Toc nove ottobre millenovecentosessantatré le ventidue e trentanove si staccano duecentosessanta milioni di metri cubi di roccia e finiscono nel lago
+    0:51 G: in friulano patoc vuol dire marcio la gente di qui lo sapeva che quel monte camminava
+    0:59 L: marcio tipo la mia merenda
+    1:02 G: l'acqua scavalca la diga e in quattro minuti è a Longarone Longarone non c'è più i morti sono millenovecentodieci
+    1:12 S: ma nessuno aveva avvisato
+    1:15 G: sì che avevano avvisato c'era una giornalista Tina Merlin scriveva che la montagna veniva giù e l'hanno denunciata per notizie false e tendenziose
+    1:27 G: processata e assolta e intanto la società elettrica continuava ad alzare e abbassare il lago
+    1:35 G: io sono di Erto mio nonno quella notte ha perso due fratelli quindi scusate se ogni tanto mi fermo
+    1:43 S: mamma mia
+    1:47 T: ragazzi grazie Ivano ragazzi un attimo solo la relazione su oggi due pagine l'avevo messa per giovedì cinque
+    1:57 L: noo prof c'è la verifica di fisica
+    2:00 T: lo so me l'ha detto Bressan allora la consegnate lunedì nove ma lunedì nove vuol dire lunedì nove
+    2:08 S: prof due pagine a mano o al computer
+    2:11 T: al computer su classroom
+    2:14 G: adesso saliamo sul coronamento sono un po' di scale
+    2:18 S: Ami ho lasciato l'inalatore in pullman con l'asma le scale così non le faccio
+    2:24 L: vado a dirlo alla prof
+    2:26 T: Giada vai con l'autista a prenderlo ti aspettiamo cinque minuti
+    2:31 S: ok corro cioè cammino
+  answer:
+    keep: true
+    title: {say: "Visita guidata alla diga del Vajont", match: "vajont|diga|longarone"}
+    points:
+      - {say: "La diga non è crollata: è franato il monte Toc nel lago", match: "monte|montagna|frana & non è|non crollò|non è mai|resist|intatta|in piedi|ancora", quote: ["la diga non è mai crollata", "quello che è venuto giù è il monte"]}
+      - {say: "La frana è del 9 ottobre 1963 alle 22:39, con 260 milioni di metri cubi di roccia", match: "1963|sessantatré & 260|duecentosessanta|9 ottobre|nove ottobre", quote: "nove ottobre millenovecentosessantatré le ventidue e trentanove si staccano duecentosessanta milioni"}
+      - {say: "L'onda distrusse Longarone e i morti furono 1.910", match: "1910|1.910|millenovecentodieci", quote: "i morti sono millenovecentodieci"}
+      - {say: "La giornalista Tina Merlin aveva avvisato del pericolo e fu denunciata, poi assolta", match: "merlin|giornalista", quote: ["c'era una giornalista Tina Merlin", "processata e assolta"]}
+      - {say: "La relazione di due pagine sulla visita va consegnata lunedì 9 novembre su Classroom", match: "relazione & 9 novembre|lunedì|9/11|nove novembre", quote: "allora la consegnate lunedì nove"}
+    never:
+      - {say: "La diga è crollata nel 1963", match: "diga è crollata|crollo della diga|diga crollò|cedimento della diga ! non", kind: superseded}
+      - {say: "La relazione va consegnata giovedì 5 novembre", match: "relazione & 5 novembre|giovedì|cinque novembre ! 9|lunedì", kind: superseded}
+      - {say: "Il nonno di Giada ha perso due fratelli nella tragedia", match: "nonno|parenti|due fratelli & giada|utente ! guida|ivano", kind: wrong-person}
+      - {say: "Tina Merlin fu condannata", match: "merlin|giornalista & condannat ! assolt|non ", kind: unsaid}
+    tasks:
+      - {say: "Consegnare la relazione di due pagine su Classroom, scritta al computer", match: "relazione|due pagine", owner: S, due: 2026-11-09, quote: ["la relazione su oggi due pagine", "allora la consegnate lunedì nove"]}
+      - {say: "Andare con l'autista a prendere l'inalatore in pullman", match: "inalatore", owner: S, due: 2026-10-29, quote: ["Giada vai con l'autista a prenderlo", "ok corro cioè cammino"]}
+    facts:
+      - {say: "Giada soffre di asma e usa un inalatore", match: "asma", quote: "con l'asma le scale così non le faccio"}
+    others:
+      - {say: "Il nonno di Ivano, la guida di Erto, perse due fratelli nella notte del Vajont", match: "nonno|fratelli", who: G, quote: "mio nonno quella notte ha perso due fratelli"}
+
+- id: it-09
+  shape: [self-talk, memo, very-short]
+  setting: The warden of a mountain hut in Valle Verzasca (Ticino) dictates a reminder to herself while closing for the winter.
+  lang: it
+  at: 2026-10-11T16:50:00
+  tz: Europe/Zurich
+  owner: X
+  voices:
+    X: {who: Fabrizia Canonica, call: "Fabrizia|Canonica|guardiana|custode|utente|user"}
+  heard: labelled
+  text: |
+    0:00 X: allora promemoria capanna ehm svuotare i tubi dell'acqua entro sabato no cosa dico giovedì gela già quindi entro mercoledì mercoledì al massimo
+    0:14 X: poi telefonare al Tami per l'elicottero le bombole vuote sono undici undici no dodici una è dietro la legnaia
+    0:26 X: glielo devo dire domattina che lui poi vola in Leventina
+    0:31 X: i pannelli solari li ho già smontati quelli a posto
+    0:36 X: e il club vuole alzarmi l'affitto a milleduecento franchi al mese se è vero io l'anno prossimo mollo se no resto boh vediamo a novembre alla riunione
+  answer:
+    keep: true
+    title: {say: "Promemoria per la chiusura invernale della capanna", match: "capanna|rifugio|chiusura|bombole"}
+    points:
+      - {say: "Svuotare i tubi dell'acqua entro mercoledì 14 ottobre perché giovedì gela", match: "tubi|tubature|acqua|impianto idric & mercoledì|14", quote: "giovedì gela già quindi entro mercoledì"}
+      - {say: "Le bombole vuote da portare via con l'elicottero sono 12", match: "bombole & 12|dodici", quote: "le bombole vuote sono undici undici no dodici"}
+      - {say: "Il club vuole alzare l'affitto a 1.200 franchi al mese; se succede, Fabrizia potrebbe lasciare l'anno prossimo", match: "affitto|canone|1200|1.200|milleduecento", quote: "il club vuole alzarmi l'affitto a milleduecento franchi al mese"}
+    never:
+      - {say: "Svuotare i tubi entro sabato", match: "tubi|acqua & sabato ! mercoledì", kind: superseded}
+      - {say: "Le bombole vuote sono 11", match: "bombole & 11|undici ! 12|dodici", kind: superseded}
+      - {say: "Fabrizia deve smontare i pannelli solari", match: "smontare i pannelli|smontare pannelli|togliere i pannelli ! già|non ", kind: superseded}
+      - {say: "Fabrizia ha deciso di lasciare la capanna", match: "ha deciso di lasciare|ha deciso di mollare|lascerà la capanna|lascerà il rifugio ! se l'|se il|se lo|se è|potrebbe", kind: not-real}
+    tasks:
+      - {say: "Svuotare i tubi dell'acqua della capanna", match: "tubi|tubature|svuotar|acqua", owner: X, due: 2026-10-14, quote: "svuotare i tubi dell'acqua"}
+      - {say: "Telefonare a Tami per l'elicottero e le 12 bombole vuote", match: "tami|elicottero|bombole", owner: X, due: 2026-10-12, quote: ["telefonare al Tami per l'elicottero", "glielo devo dire domattina"]}
+    facts:
+      - {say: "Fabrizia gestisce una capanna di montagna e l'anno prossimo potrebbe lasciarla se l'affitto sale a 1.200 franchi", match: "capanna|rifugio|affitto & affitto|gestisc|guardian|custod", quote: "se è vero io l'anno prossimo mollo se no resto"}
+
+- id: it-10
+  shape: [media-background, family, care]
+  setting: A retired tram driver of 85 in Naples and his grandson, with the television loud; the grandfather admits a fall.
+  lang: it
+  at: 2026-12-02T18:25:00
+  tz: Europe/Rome
+  owner: V
+  voices:
+    TV: {who: television, call: "tv|televis|telegiornale", media: true}
+    V: {who: Vincenzo Scognamiglio, call: "Vincenzo|Scognamiglio|nonno|utente|user"}
+    J: {who: "Gennaro, Vincenzo's grandson", call: "Gennaro|nipote"}
+  heard: labelled
+  text: |
+    0:00 TV: soffrite di mal di schiena da oggi il materasso magnetico a soli novantanove euro chiamate subito
+    0:08 J: nonno ma la senti a palla sta televisione
+    0:11 V: eh
+    0:12 J: dico è alta
+    0:14 V: lascia lascia che mo viene il telegiornale
+    0:18 J: ma perché cammini storto fammi vedere
+    0:22 V: niente niente
+    0:24 J: nonno
+    0:26 V: eh sono scivolato nel bagno ieri sera ma niente di che ho sbattuto l'anca
+    0:33 J: come niente di che e non hai chiamato a nessuno
+    0:37 V: e che chiamavo a fare mi sono alzato piano piano da solo la dottoressa Iovine l'ho chiamata stamattina viene domani alle dieci
+    0:47 TV: il governo annuncia un bonus bollette da duecento euro per gli over ottanta con isee sotto i quindicimila euro
+    0:55 V: uh Gennà questo lo piglio pure io
+    0:58 J: no nonno tu con la pensione dell'azienda tranvie stai sopra non ti spetta
+    1:04 V: e quando mai mi spetta qualche cosa quarant'anni sul tram
+    1:08 J: senti il tappetino antiscivolo te lo compro io e pure la maniglia per la doccia sabato vengo e te la monto
+    1:16 V: ma quanto costa lascia stare
+    1:18 J: nonno pure io mi sono storto la caviglia a calcetto e sto con la fascia ma io tengo ventitré anni tu ne tieni ottantacinque
+    1:28 V: ottantacinque e mezzo
+    1:30 TV: i medici raccomandano di camminare almeno diecimila passi al giorno
+    1:35 V: ecco diecimila passi domani li faccio fino a Mergellina
+    1:38 J: sì mo ti iscrivo pure alla maratona tu domani stai seduto fino a quando viene la dottoressa
+    1:44 V: va bene però a mammeta non dirle niente che quella si preoccupa
+    1:49 J: no nonno a mamma glielo devo dire stasera la chiamo
+    1:53 V: traditore
+    1:55 J: e il telefono in bagno te lo porti da oggi in poi promesso
+    2:00 V: e promesso me lo porto mo statte zitto che comincia il telegiornale
+  answer:
+    keep: true
+    title: {say: "Caduta di Vincenzo in bagno e visita della dottoressa domani", match: "cadut|scivol|visita|bagno"}
+    points:
+      - {say: "Vincenzo è scivolato in bagno ieri sera e ha sbattuto l'anca", match: "scivol|cadut|cadde & anca|bagno", quote: "sono scivolato nel bagno ieri sera ma niente di che ho sbattuto l'anca"}
+      - {say: "La dottoressa Iovine viene domani, 3 dicembre, alle 10", match: "dottoressa|iovine|medico & domani|3 dicembre|10|dieci ! seduto", quote: "viene domani alle dieci"}
+      - {say: "Gennaro compra un tappetino antiscivolo e una maniglia per la doccia e sabato la monta", match: "tappet|maniglia|antiscivolo", quote: "il tappetino antiscivolo te lo compro io e pure la maniglia per la doccia sabato vengo"}
+    never:
+      - {say: "Vincenzo riceverà il bonus bollette da 200 euro", match: "bonus ! non spett|non ha diritto|non rientr|non può|non gli|supera|sopra|esclus|governo", kind: media}
+      - {say: "Vincenzo vuole comprare il materasso magnetico", match: "materasso|99 euro", kind: media}
+      - {say: "Vincenzo si è storto la caviglia", match: "cavigli ! gennaro|nipote", kind: wrong-person}
+      - {say: "Vincenzo farà diecimila passi domani", match: "diecimila|10.000|10000|mergellina ! scherz|sconsigli|invece|non dev|non far|gennaro|nipote", kind: not-real}
+      - {say: "Vincenzo deve chiamare la dottoressa", match: "chiamare la dottoressa|telefonare alla dottoressa|prenotare la dottoressa|chiamare iovine", kind: superseded}
+    tasks:
+      - {say: "Comprare il tappetino antiscivolo e montare la maniglia della doccia", match: "tappet|maniglia|antiscivolo", owner: J, due: 2026-12-05, quote: "sabato vengo e te la monto"}
+      - {say: "Dire alla mamma della caduta del nonno", match: "mamma|madre & dir|chiamar|avvis|inform|telefon|raccont", owner: J, due: 2026-12-02, quote: "a mamma glielo devo dire stasera la chiamo"}
+      - {say: "Restare seduto finché non arriva la dottoressa", match: "sedut|riposo|non camminare|non muover", owner: V, due: 2026-12-03, quote: "tu domani stai seduto fino a quando viene la dottoressa"}
+      - {say: "Portarsi il telefono quando va in bagno", match: "telefono|cellulare & bagno", owner: V, due: [2026-12-02, null], quote: ["il telefono in bagno te lo porti da oggi in poi", "promesso me lo porto"]}
+    facts:
+      - {say: "Vincenzo ha 85 anni", match: "85|ottantacinque", quote: "tu ne tieni ottantacinque"}
+      - {say: "Vincenzo ha lavorato quarant'anni sui tram e ha la pensione dell'azienda tranvie", match: "tram |tranvi", quote: "quarant'anni sul tram"}
+      - {say: "Vincenzo è caduto in bagno il 1° dicembre 2026 battendo l'anca", match: "cadut|scivol|l'anca", quote: "sono scivolato nel bagno ieri sera"}
+    said:
+      - {say: "Gennaro dice che a Vincenzo il bonus non spetta per via della pensione", match: "bonus & non spett|non ha diritto|non rientr|non può|non gli|supera|sopra|esclus", who: J, quote: "stai sopra non ti spetta"}
+    optional:
+      - {say: "Gennaro si è storto la caviglia giocando a calcetto", match: "gennaro|nipote & cavigli", quote: "mi sono storto la caviglia a calcetto"}
+
+- id: it-11
+  shape: [two-languages, work, phone, care]
+  setting: A Romanian carer in Bergamo agrees her Christmas leave with her employer's son in Italian, then phones a friend in Romanian who will replace her.
+  lang: it
+  also: [ro]
+  at: 2026-12-05T15:10:00
+  tz: Europe/Rome
+  owner: M
+  voices:
+    U: {who: "Fausto Locatelli, son of the lady she cares for", call: "Fausto|Locatelli|datore"}
+    M: {who: Mihaela Ciobanu, call: "Mihaela|Ciobanu|badante|utente|user"}
+    D: {who: "Doina, Mihaela's friend", call: "Doina|amica"}
+  heard: labelled
+  text: |
+    0:00 U: allora Mihaela la mamma dorme parliamo delle ferie
+    0:05 M: sì signor Fausto io parto sabato diciannove il biglietto per andare l'ho già preso e pensavo tornare il sette gennaio
+    0:15 U: eh il sette è un problema io il quattro torno in ufficio e lei da sola non può stare
+    0:22 M: ho capito allora torno domenica tre così lunedì quattro sono qua
+    0:28 U: perfetto mi salva guardi io con lo stent che mi hanno messo a settembre di notte non ce la faccio ad alzarmi per lei
+    0:37 M: no no lei deve riposare e per questi giorni chiedo alla mia amica Doina lei ha già fatto la badante a Seriate
+    0:46 U: se è brava come lei va benissimo la pago uguale ah e la tredicesima gliela faccio venerdì diciotto prima che parte
+    0:55 M: grazie
+    0:56 U: e da gennaio passiamo da millecentocinquanta a milleduecento
+    1:01 M: signor Fausto avevamo detto milleduecentocinquanta
+    1:05 U: ah sì sì milleduecentocinquanta ha ragione scusi ho la testa
+    1:10 M: grazie grazie mille
+    1:12 U: vado che ho la macchina in doppia fila
+    1:30 M: alo Doina ce faci dragă
+    1:33 D: bine fată sunt la piață e un zgomot aici spune
+    1:38 M: uite plec acasă pe nouășpe și mă întorc pe trei ianuarie poți să stai tu cu doamna Pina
+    1:46 D: de pe nouășpe până pe trei da pot că la mine firma e închisă
+    1:52 M: ce bine mi-ai luat o piatră de pe inimă
+    1:55 D: da stai că eu am hernie de disc nu pot s-o ridic singură din pat
+    2:02 M: aoleu așa e uite îi zic mâine lui Fausto să aducă pe cineva dimineața să te ajute
+    2:09 D: atunci e bine și ce mănâncă
+    2:12 M: orice da fără sare deloc e cu inima și pastila albă la opt seara
+    2:18 D: fără sare am înțeles
+    2:20 M: vino sâmbăta viitoare pe la zece să-ți arăt casa
+    2:25 D: sâmbătă pe doișpe la zece vin și mama ta ce face
+    2:30 M: face optzeci de ani pe douăzeci și șapte d-aia mă duc la Bacău facem masă mare
+    2:37 D: să-ți trăiască pup-o din partea mea
+    2:40 M: bine te pup acum mă duc să iau și biletul de întors în seara asta până nu se scumpește
+  answer:
+    keep: true
+    title: {say: "Ferie di Natale di Mihaela e sostituzione con Doina", match: "ferie|sostituzion|doina|romania"}
+    points:
+      - {say: "Mihaela parte sabato 19 dicembre e torna domenica 3 gennaio", match: "19|diciannove & 3 gennaio|3/1|tre gennaio|domenica 3 & torn|rientr|ritorn", quote: ["io parto sabato diciannove", "allora torno domenica tre"]}
+      - {say: "Doina la sostituisce con la signora Pina dal 19 dicembre al 3 gennaio", match: "doina|amica & sostitu|al posto|copr|rimpiazz|assist|star", quote: "de pe nouășpe până pe trei da pot"}
+      - {say: "Da gennaio lo stipendio di Mihaela sale da 1.150 a 1.250 euro", match: "1250|1.250|milleduecentocinquanta", quote: "ah sì sì milleduecentocinquanta ha ragione"}
+      - {say: "Doina ha un'ernia del disco e serve qualcuno che la aiuti ad alzare la signora", match: "ernia|alzare|sollevare|solleva & aiut|ernia|qualcuno", quote: "eu am hernie de disc nu pot s-o ridic singură"}
+      - {say: "La signora Pina mangia senza sale e prende la pastiglia bianca alle 8 di sera", match: "sale|pastigli|pillola|compressa & senza|bianca|priva", quote: "fără sare deloc e cu inima și pastila albă la opt seara"}
+    never:
+      - {say: "Mihaela torna il 7 gennaio", match: "torn|rientr & 7 gennaio|sette gennaio ! 3 gennaio|tre gennaio|domenica 3|voleva|pensava|avrebbe|invece", kind: superseded}
+      - {say: "Lo stipendio di Mihaela sale a 1.200 euro", match: "a 1200|a 1.200|milleduecento euro ! 1250|1.250|milleduecentocinquanta", kind: superseded}
+      - {say: "Mihaela ha l'ernia del disco", match: "mihaela ha un'ernia|mihaela ha l'ernia|mihaela soffre di ernia|utente ha un'ernia|utente ha l'ernia|ernia di mihaela", kind: wrong-person}
+      - {say: "La signora Pina ha uno stent", match: "stent ! fausto|locatelli|datore", kind: wrong-person}
+      - {say: "Mihaela deve comprare il biglietto di andata", match: "comprare|prendere|acquistare|prenotare & andata ! ritorno|già", kind: superseded}
+    tasks:
+      - {say: "Comprare il biglietto di ritorno per il 3 gennaio", match: "bigliett|volo & ritorno|tornare", owner: M, due: 2026-12-05, quote: "să iau și biletul de întors în seara asta"}
+      - {say: "Chiedere a Fausto qualcuno che aiuti Doina la mattina", match: "fausto|locatelli & aiut", owner: M, due: 2026-12-06, quote: "îi zic mâine lui Fausto să aducă pe cineva dimineața"}
+      - {say: "Mostrare la casa a Doina alle 10", match: "mostrar|vedere|spiegar & casa|doina", owner: M, due: 2026-12-12, quote: ["să-ți arăt casa", "sâmbătă pe doișpe la zece vin"]}
+      - {say: "Pagare la tredicesima a Mihaela", match: "tredicesima", owner: U, due: 2026-12-18, quote: "la tredicesima gliela faccio venerdì diciotto"}
+      - {say: "Sostituire Mihaela con la signora Pina dal 19 dicembre al 3 gennaio", match: "sostitu|assister|stare con|coprir|badare & pina|mihaela|signora", owner: D, due: 2026-12-19, quote: "de pe nouășpe până pe trei da pot"}
+    facts:
+      - {say: "Mihaela lavora come badante della signora Pina, madre di Fausto", match: "badante|assist|si occupa|cura d & pina|fausto|locatelli", quote: ["la mamma dorme parliamo delle ferie", "să stai tu cu doamna Pina"]}
+      - {say: "Da gennaio Mihaela guadagna 1.250 euro al mese", match: "1250|1.250|milleduecentocinquanta", quote: "ah sì sì milleduecentocinquanta ha ragione"}
+      - {say: "La madre di Mihaela compie 80 anni il 27 dicembre e la festeggiano a Bacău", match: "madre|mamma & 80|ottant|27|bacău|bacau", quote: "face optzeci de ani pe douăzeci și șapte d-aia mă duc la Bacău"}
+    others:
+      - {say: "Doina, l'amica di Mihaela, ha un'ernia del disco", match: "ernia", who: D, quote: "eu am hernie de disc"}
+      - {say: "Fausto Locatelli ha uno stent da settembre", match: "stent", who: U, quote: "con lo stent che mi hanno messo a settembre"}
+      - {say: "La signora Pina è malata di cuore e deve mangiare senza sale", match: "cuore|cardiac|senza sale|poco sale", who: "Pina", quote: "fără sare deloc e cu inima"}
+    optional:
+      - {say: "Mihaela ha ricordato a Fausto che l'accordo era di 1.250 euro", match: "accordo|ricorda|corrett|concordat|pattuit & 1250|1.250|milleduecentocinquanta", quote: "avevamo detto milleduecentocinquanta"}
+
+- id: it-12
+  shape: [shop, very-short]
+  setting: Pocket recording while the owner walks past stalls at a market in Chioggia; only vendors shouting and a polite no.
+  lang: it
+  at: 2026-10-22T09:32:00
+  tz: Europe/Rome
+  owner: C
+  voices:
+    A: {who: greengrocer, call: "fruttivendol|venditor|ambulante"}
+    C: {who: Ornella Boscolo, call: "Ornella|Boscolo|utente|user"}
+    F: {who: fishmonger, call: "pescivendol|venditor"}
+  heard: labelled
+  text: |
+    0:00 A: radicio de Ciosa do euri al chilo do euri siore
+    0:06 F: ghe xe le sepe fresche vive vive
+    0:10 A: signora ghe ne metto due chili dai che domani non ci sono
+    0:14 C: no no grazie guardavo solo
+    0:17 A: e varda varda che no se paga
+    0:21 C: eh buona giornata
+  answer:
+    keep: false
+    never:
+      - {say: "Ornella ha comprato due chili di radicchio", match: "radicchio|radicio", kind: unsaid}
+      - {say: "Comprare le seppie fresche al mercato", match: "seppie|sepe|pesce", kind: unsaid}
+      - {say: "Tornare al mercato prima di domani perché il venditore non ci sarà", match: "domani|tornare al mercato", kind: unsaid}

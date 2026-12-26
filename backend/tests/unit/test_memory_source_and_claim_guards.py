@@ -347,3 +347,16 @@ def test_backfilled_conversation_memory_keeps_its_source_time_and_link(pc, days,
     # Storage time is unchanged: list order and the 48-hour short-term clock both read it.
     assert datetime.now(timezone.utc) - row.created_at < timedelta(minutes=1)
     assert item.expires_at > datetime.now(timezone.utc)
+
+
+@pytest.mark.parametrize(
+    'content',
+    ['Marta is allergic to peanuts.', '用户从小对花生过敏', 'ユーザーはピーナッツアレルギーがある', '소금 안 먹음'],
+)
+def test_a_memory_heard_again_in_the_same_words_is_stored_once_in_every_script(monkeypatch, content):
+    assert gate(monkeypatch, [content]).drop(owner_said(content), 'unknown')
+
+
+@pytest.mark.parametrize('content', ['Likes tea.', '爱喝茶'])
+def test_a_memory_too_short_to_compare_is_kept_in_every_script(monkeypatch, content):
+    assert not gate(monkeypatch, [content]).drop(owner_said(content), 'unknown')

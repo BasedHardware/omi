@@ -29,6 +29,7 @@ from utils.live_speaker_carry import carried_receipt, voice_segments
 from utils.manual_speaker_assignments import assignment_segments, manual_assignment
 from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.observability.fallback import record_fallback
+from utils.other.firestore_contention import is_contention
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.conversations.v3 import sync_repeats
 
@@ -344,8 +345,10 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
                 recording_voice_defaults=(body.whole_recording or body.voice is not None) and not protected,
             )
             applied.append({'conversation_id': raw['id'], 'applied_count': len(resolved)})
-        except (ValueError, LookupError, PermissionError):
-            applied.append({'conversation_id': cid, 'applied_count': 0, 'error': 'stale_speaker'})
+        except (ValueError, LookupError, PermissionError) as error:
+            # Firestore reports a lost race as a ValueError; the selection is still good and a retry works.
+            code = 'save_failed' if is_contention(error) else 'stale_speaker'
+            applied.append({'conversation_id': cid, 'applied_count': 0, 'error': code})
         except Exception as error:
             if isinstance(error, ConversationMarkersUnavailable) and all(row.get('error') for row in applied):
                 raise  # Nothing is written yet, so the whole request can be sent again.

@@ -47,7 +47,9 @@ type Store struct {
 	Fence                            func(context.Context, string, []pg.SessionCapture, float64, func() error) error
 	Receipts                         Receipts
 	replay                           bool // answer or repair a committed upload, admit nothing
-	Discard                          func(context.Context, string, string, []session.IdempotencyKey, func(session.IdempotencyKey) error) error
+	// AdmitsV3 reports whether the owner's new recordings feed the v3 builder.
+	AdmitsV3 func(context.Context, docstore.Live) bool
+	Discard  func(context.Context, string, string, []session.IdempotencyKey, func(session.IdempotencyKey) error) error
 }
 
 var _ api.UploadIntake = (*Store)(nil)
@@ -190,8 +192,10 @@ func (s *Store) commit(ctx context.Context, a queue.Admitting, b api.Batch, raw 
 		return api.Status{}, err
 	}
 	details := session.UploadDetails{EngineEpoch: auth.epoch, ContentID: b.ContentID, Files: len(raw), Lane: b.Lane, AcceptBy: deadline}
+	from := source(b.Files)
 	meta, err := json.Marshal(session.Metadata{EngineEpoch: auth.epoch, PrivacyGeneration: auth.generation, Language: auth.language,
-		Source: source(b.Files), ClientDeviceID: b.Device, ConversationID: auth.target, Locked: b.Locked, Fresh: b.Lane == "fresh"})
+		Source: from, ClientDeviceID: b.Device, ClientPlatform: b.Platform, ConversationID: auth.target, Locked: b.Locked, Fresh: b.Lane == "fresh",
+		V3: (from == "omi" || from == "phone") && s.AdmitsV3 != nil && s.AdmitsV3(ctx, a)})
 	if err != nil {
 		return api.Status{}, err
 	}

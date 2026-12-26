@@ -56,7 +56,11 @@ async def drain(receiver, payload, buffer):
                 transcripts.checkpoint_owner = owner
                 transcripts.checkpoint_commits = 0
                 pending = {sid for sid, cid in transcripts.checkpoint_inflight.items() if cid == owner}
-                for raw in chain(transcripts.segment_buffer, transcripts._v2_legacy_fallback):
+                for raw in chain(
+                    getattr(transcripts, 'unsaved_segments', ()),
+                    transcripts.segment_buffer,
+                    transcripts._v2_legacy_fallback,
+                ):
                     if (raw.get('_conversation_id') or raw.get('_checkpoint_owner') or owner) == owner:
                         raw['_checkpoint_owner'] = owner
                         pending.add(str(raw.get('id')))

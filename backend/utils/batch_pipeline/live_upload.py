@@ -246,6 +246,8 @@ def _mismatch(cause: ReplayMismatch):
 
 
 def _privacy_blocked(error=None):
+    if error is not None and error.passing:
+        return _mismatch(ReplayMismatch.PRIVACY_BLOCKED)
     return JSONResponse(
         status_code=409,
         headers=sync_disabled_headers(error),

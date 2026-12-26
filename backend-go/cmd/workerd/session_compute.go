@@ -41,15 +41,48 @@ func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batc
 	if err != nil {
 		return nil, err
 	}
-	leases := make([]batchLeaseWire, 0, len(packed))
+	leases, unreadable, err := deliverSessionLeases(packed)
+	if err != nil {
+		// The caller gets an error, so no worker will ever report on any of these.
+		return nil, errors.Join(err, s.undeliver(ctx, packed, unreadable))
+	}
+	return leases, nil
+}
+
+// undeliverDelay lets other owners' work go first when a chunk is invalid.
+const undeliverDelay = 5 * time.Second
+
+// undeliver gives a failed pull's reservations back with their attempts. Only the unreadable
+// one stays charged: it never heals, so the attempt cap must end it. The request may be over.
+func (s sessionGPU) undeliver(ctx context.Context, packed []sessionstore.Lease, unreadable session.IdempotencyKey) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
+	defer cancel()
+	var failed error
+	for _, held := range packed {
+		give := s.store.Undeliver
+		if held.Chunk.Key == unreadable {
+			give = s.store.Release
+		}
+		failed = errors.Join(failed, s.queue.Tenant(cleanup, held.Chunk.UID, func(sc *queue.Scope) error {
+			_, err := give(cleanup, sc.Admitting(), held.Chunk.Key, held.Reservation(), undeliverDelay)
+			return err
+		}))
+	}
+	return failed
+}
+
+// deliverSessionLeases checks each reservation and builds its lease. unreadable names the chunk whose own
+// stored fields stopped the pull.
+func deliverSessionLeases(packed []sessionstore.Lease) (leases []batchLeaseWire, unreadable session.IdempotencyKey, err error) {
+	leases = make([]batchLeaseWire, 0, len(packed))
 	for _, held := range packed {
 		chunk := held.Chunk
 		var meta session.Metadata
 		if err := json.Unmarshal(chunk.Metadata, &meta); err != nil {
-			return nil, err
+			return nil, chunk.Key, err
 		}
 		if meta.JournalGeneration != nil {
-			return nil, session.ErrInvalid
+			return nil, chunk.Key, session.ErrInvalid
 		}
 		if meta.EngineEpoch < 1 {
 			meta.EngineEpoch = 1
@@ -57,13 +90,13 @@ func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batc
 		key := batch.UnitKey{OwnerID: chunk.UID, Epoch: meta.EngineEpoch, SegmentID: string(chunk.Key)}
 		job, err := batch.NewJob(batch.Job{Kind: batch.KindComputeFresh, OwnerID: key.OwnerID, Epoch: key.Epoch, SegmentID: key.SegmentID})
 		if err != nil {
-			return nil, err
+			return nil, chunk.Key, err
 		}
 		lease := batch.ExternalLease{Key: key, JobKey: job.Key, Token: held.Token, Attempt: held.Attempt, LeasedUntil: held.Until}
 		leases = append(leases, wireBatchLease(batch.ComputeLease{Lease: lease, Unit: sessionUnit(chunk, key, meta),
 			Operation: queue.OperationID(job.Key, "session-transcribe")}))
 	}
-	return leases, nil
+	return leases, "", nil
 }
 
 func sessionUnit(c session.Chunk, key batch.UnitKey, m session.Metadata) batch.Unit {

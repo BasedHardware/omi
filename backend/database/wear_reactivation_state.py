@@ -25,6 +25,7 @@ this module opens no connection.
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 import database.redis_db as redis_db
+from database.redis_claims import claim_key
 
 STATE_TTL_SECONDS = 400 * 24 * 60 * 60
 # The push goes out in one local hour a day, so the next day's is at least 23 hours later.
@@ -222,7 +223,7 @@ def mark_assigned(uid: str, arm: str) -> None:
 
 def claim_today(uid: str) -> bool:
     """Atomically claim the owner's one step of the day. Claimed before the send, never refunded."""
-    return bool(redis_db.r.set(_key('today', uid), '1', nx=True, ex=TODAY_TTL_SECONDS))
+    return claim_key(redis_db.r, _key('today', uid), TODAY_TTL_SECONDS)
 
 
 def claimed_today(uid: str) -> bool:

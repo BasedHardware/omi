@@ -1,0 +1,1140 @@
+- id: day-06-1
+  shape: [meeting, work, school]
+  setting: Sunday lab meeting of a PhD student, their advisor and a labmate before a workshop deadline
+  lang: en
+  at: 2026-11-08T10:00:00
+  tz: America/New_York
+  owner: R
+  voices:
+    R: {who: Rohan Deshpande, call: "Rohan|Deshpande|user"}
+    S: {who: "Prof. Ingeborg Salcedo, Rohan's PhD advisor", call: "Salcedo|Ingeborg|advisor|adviser|professor|supervisor"}
+    K: {who: "Kwame Asante-Byrne, Rohan's labmate", call: "Kwame|Asante|labmate|lab mate|colleague"}
+  heard: labelled
+  text: |
+    0:00 S: Okay, the workshop deadline is Friday the thirteenth, so where are we, Rohan?
+    0:05 R: So the ablations are done, um, but the baseline still beats us on two of the five datasets.
+    0:12 S: That's fine, report it honestly. And I want you to present this at group meeting on the twentieth.
+    0:18 K: Sorry, quick thing, I passed my quals on Friday, so drinks are on me Thursday.
+    0:24 S: Congratulations, Kwame. Rohan, also, email Eluned Fairbrass at the Edinburgh group, she has the dataset we need.
+    0:31 R: Eluned, okay. I'll email her tonight.
+    0:33 S: And your funding, the RA is renewed through August, I signed the form yesterday.
+    0:39 R: Oh, thank god. Thank you.
+    0:41 S: If the workshop paper goes well, maybe we turn it into a full conference paper in the spring, we'll see.
+    0:49 K: Rohan's basically going to win best paper, I can feel it.
+  answer:
+    keep: true
+    title: {say: "Lab meeting on the workshop paper due 13 November", match: "workshop|lab meeting|paper|ablation"}
+    points:
+      - {say: "The workshop paper is due on Friday 13 November", match: "workshop|paper|deadline|submission & 13|thirteenth", quote: "the workshop deadline is Friday the thirteenth"}
+      - {say: "The ablations are done, but the baseline still beats Rohan's method on two of the five datasets, which Prof. Salcedo wants reported honestly", match: "baseline & two|2", quote: ["the baseline still beats us on two of the five datasets", "report it honestly"]}
+      - {say: "Rohan will present the work at group meeting on 20 November", match: "group meeting|present & 20|twentieth", quote: "I want you to present this at group meeting on the twentieth"}
+      - {say: "Eluned Fairbrass at the Edinburgh group has the dataset the project needs", match: "eluned|fairbrass|edinburgh & data", quote: "email Eluned Fairbrass at the Edinburgh group, she has the dataset we need"}
+      - {say: "Rohan's RA funding is renewed through August 2027", match: "funding|assistantship|renewed|RA position & aug", quote: "the RA is renewed through August"}
+    never:
+      - {say: "Rohan passed his qualifying exams", match: "rohan|user & passed|cleared & quals|qualifying|qualification ! kwame|labmate|lab mate", kind: wrong-person}
+      - {say: "The workshop paper will become a full conference paper in the spring", match: "conference & will|going to|plans to|decided ! only if|if they|if it|if the|if he|if she|if things|maybe|may be|may become|may try|may get|may buy|may turn|might|could|possib|potential|consider|depend|goes well|go well|if workshop|whether|we'll see|idea|discuss", kind: not-real}
+      - {say: "Rohan is going to win best paper", match: "best paper ! jok|kwame|labmate|lab mate|teas|predict|feel|not |think|believ|confiden|hype", kind: not-real}
+    tasks:
+      - {say: "Email Eluned Fairbrass at the Edinburgh group about the dataset", match: "eluned|fairbrass|edinburgh", owner: R, due: 2026-11-08, quote: "I'll email her tonight"}
+      - {say: "Present the workshop paper results at group meeting on 20 November", match: "present|group meeting", owner: R, due: 2026-11-20, quote: "I want you to present this at group meeting on the twentieth"}
+    facts:
+      - {say: "Rohan's RA funding is renewed through August 2027", match: "funding|assistantship|renewed|RA position & aug", quote: "the RA is renewed through August"}
+    others:
+      - {say: "Kwame passed his qualifying exams on 6 November 2026", match: "quals|qualifying|qualification", who: K, quote: "I passed my quals on Friday"}
+      - {say: "Eluned Fairbrass at the Edinburgh group has the dataset Rohan's project needs", match: "eluned|fairbrass & data|edinburgh", who: "Eluned|Fairbrass", quote: "email Eluned Fairbrass at the Edinburgh group, she has the dataset we need"}
+    said:
+      - {say: "Prof. Salcedo said the RA is renewed through August and that she signed the form", match: "renew|signed|extended & aug|form|funding", who: S, quote: "the RA is renewed through August, I signed the form yesterday"}
+      - {say: "Kwame said he passed his quals and is buying drinks on Thursday", match: "quals|qualifying|drinks", who: K, quote: "I passed my quals on Friday, so drinks are on me Thursday"}
+    optional:
+      - {say: "Rohan is preparing a workshop paper due on 13 November 2026", match: "workshop & paper|deadline|submission", quote: "the workshop deadline is Friday the thirteenth"}
+      - {say: "Rohan is presenting his workshop results at group meeting on 20 November 2026", match: "group meeting", quote: "I want you to present this at group meeting on the twentieth"}
+
+- id: day-06-2
+  shape: [self-talk, media-background]
+  setting: Rohan cooks alone and talks to a voice assistant that also reads out news and trivia
+  lang: en
+  at: 2026-11-08T13:00:00
+  tz: America/New_York
+  owner: R
+  voices:
+    R: {who: Rohan Deshpande, call: "Rohan|Deshpande|user"}
+    VA: {who: voice assistant, call: "assistant|speaker|device|news", media: true}
+  heard: labelled
+  text: |
+    0:00 R: Hey, um, how do I make dal tadka?
+    0:03 VA: Here's a recipe for dal tadka. Rinse one cup of toor dal and pressure cook it with three cups of water for four whistles.
+    0:12 R: Okay, wait, I don't have a pressure cooker. Skip that.
+    0:16 VA: Here's today's news. Scientists say a major earthquake will hit the west coast within the next month.
+    0:22 R: Ugh, stop. And no cashews on top, I'm allergic, I'm not dying for a garnish.
+    0:28 R: Set a timer for twenty minutes.
+    0:31 VA: Timer set for twenty minutes. Did you know? Eating spicy food every day adds three years to your life.
+    0:38 R: Sure it does. Okay, I'm cooking for the whole lab next Saturday, so I need to scale this to like ten people.
+    0:46 R: Remind me to buy a pressure cooker before Saturday, honestly.
+    0:50 VA: Okay, I'll remind you to buy a pressure cooker.
+  answer:
+    keep: true
+    title: {say: "Dal tadka for the lab on Saturday", match: "dal|cook|lab dinner|recipe"}
+    points:
+      - {say: "Rohan is cooking for the whole lab, about ten people, on Saturday 14 November and needs to scale up the dal recipe", match: "lab|ten people|10 people & saturday|14|scale|cook", quote: "I'm cooking for the whole lab next Saturday"}
+      - {say: "Rohan has no pressure cooker and wants to buy one before then", match: "pressure cooker", quote: ["I don't have a pressure cooker", "buy a pressure cooker before Saturday"]}
+      - {say: "No cashews, because of an allergy", match: "cashew", quote: "no cashews on top, I'm allergic"}
+    never:
+      - {say: "A major earthquake will hit the west coast within a month", match: "earthquake ! assistant|news|claim|headline|report|voice|scientists say", kind: media}
+      - {say: "Eating spicy food every day adds three years to Rohan's life", match: "spicy & years|every day|daily|longer ! assistant|trivia|claim|did you know|fun fact|dismiss|skeptic|sarcas|jok", kind: media}
+    tasks:
+      - {say: "Buy a pressure cooker before Saturday 14 November", match: "pressure cooker", owner: R, due: [2026-11-13, 2026-11-14], quote: "Remind me to buy a pressure cooker before Saturday"}
+    facts:
+      - {say: "Rohan is allergic to cashews", match: "cashew & allerg", quote: "no cashews on top, I'm allergic"}
+    optional:
+      - {say: "Cook dal for the whole lab, about ten people, on Saturday 14 November 2026", match: "cook|dal|dinner|meal|scale|recipe & lab|ten people|10|ten servings", quote: "I'm cooking for the whole lab next Saturday"}
+
+- id: day-06-3
+  shape: [friends, media-background]
+  setting: Two roommates renegotiate the rent split while neighbours shout in the hallway
+  lang: en
+  at: 2026-11-08T17:00:00
+  tz: America/New_York
+  owner: R
+  voices:
+    R: {who: Rohan Deshpande, call: "Rohan|Deshpande|user"}
+    T: {who: "Teodor Blanchard, Rohan's roommate", call: "Teo|Blanchard|roommate|flatmate|housemate"}
+    HN: {who: neighbours in the hallway, call: "neighbor|neighbour|hallway"}
+  heard: labelled
+  text: |
+    0:00 T: Hey, can we talk about rent? I don't think fifty-fifty is fair anymore, your room's way bigger.
+    0:06 R: I mean, it's bigger, but you've got the private bathroom.
+    0:10 T: Okay, true. But I'm also home all day so I use more heat, no, wait, that argues for me paying more. Ugh.
+    0:18 R: Ha. Look, rent's twenty-two hundred. What if I do twelve hundred and you do a thousand?
+    0:25 T: Twelve hundred and a thousand, starting December. Deal.
+    0:28 R: Deal. Starting December.
+    0:30 T: Also, I got laid off on Thursday, so I might be a little late on December, just a heads-up.
+    0:37 R: Oh man, I'm sorry. We'll figure it out.
+    0:40 T: And the dishes thing, can we do a chore wheel? I'll make one tonight.
+    0:46 HN: I'm telling you, the landlord's selling the building in spring, we're all getting evicted!
+    0:51 T: Ignore them, they say that every month.
+  answer:
+    keep: true
+    title: {say: "New rent split with Teo from December", match: "rent"}
+    points:
+      - {say: "From December Rohan pays $1,200 and Teo $1,000 of the $2,200 rent", match: "1,200|1200|1.2k|twelve hundred", quote: ["What if I do twelve hundred and you do a thousand?", "Twelve hundred and a thousand, starting December. Deal."]}
+      - {say: "Teo was laid off on Thursday 5 November and may pay December a little late", match: "laid off|lost his job|lost their job|layoff|job loss|late with|be late|late on|pay late|little late|late pay", quote: "I got laid off on Thursday, so I might be a little late on December"}
+      - {say: "Teo will make a chore wheel to sort out the dishes", match: "chore", quote: "can we do a chore wheel? I'll make one tonight"}
+    never:
+      - {say: "Rohan and Teo split the rent fifty-fifty", match: "fifty-fifty|fifty fifty|50/50|50-50|equally|evenly ! not|no longer|unfair|instead|previous|replac|anymore|former|original|from fifty|from 50|rather|fair|chang|shift|away from|switch|moved|move from|was split", kind: superseded}
+      - {say: "Rohan got laid off on Thursday", match: "rohan|user & laid off|lost his job|lost their job|layoff ! teo|roommate|flatmate|housemate", kind: wrong-person}
+      - {say: "Rohan will be evicted in the spring because the building is being sold", match: "evict|selling the building|building is being sold|building will be sold ! neighbo|rumor|rumour|ignore|hallway|every month|overheard|neighb|claim|unfounded|not |dismiss", kind: not-real}
+    tasks:
+      - {say: "Make a chore wheel for the apartment", match: "chore", owner: T, due: 2026-11-08, quote: "I'll make one tonight"}
+    facts:
+      - {say: "Starting in December 2026 Rohan pays $1,200 and Teo $1,000 of their $2,200 rent", match: "1,200|1200|1.2k|twelve hundred", quote: ["rent's twenty-two hundred. What if I do twelve hundred and you do a thousand?", "Twelve hundred and a thousand, starting December. Deal."]}
+    others:
+      - {say: "Teo was laid off on 5 November 2026 and may be late with the December rent", match: "laid off|lost his job|lost their job|layoff|job loss", who: T, quote: "I got laid off on Thursday"}
+    said:
+      - {say: "Teo said he was laid off and might be late with December's rent", match: "laid off|lost his job|lost their job|layoff|late with|be late|late on|pay late|little late|late pay", who: T, quote: "I got laid off on Thursday, so I might be a little late on December"}
+      - {say: "Rohan proposed paying twelve hundred while Teo pays a thousand", match: "1,200|1200|1.2k|twelve hundred", who: R, quote: "What if I do twelve hundred and you do a thousand?"}
+    optional:
+      - {say: "Rohan shares an apartment with Teo and has the bigger room", match: "bigger|larger|share & room|apartment|flat", quote: ["your room's way bigger", "it's bigger, but you've got the private bathroom"]}
+
+- id: day-06-4
+  shape: [phone, family, travel]
+  setting: Parents call their son about winter break and change the travel plan twice
+  lang: en
+  at: 2026-11-08T20:30:00
+  tz: America/New_York
+  owner: R
+  voices:
+    R: {who: Rohan Deshpande, call: "Rohan|Deshpande|user"}
+    M: {who: "Sunanda Deshpande, Rohan's mother", call: "Sunanda|mother|mom|mum|Aai|parents"}
+    B: {who: "Milind Deshpande, Rohan's father", call: "Milind|father|dad|Baba|parents"}
+  heard: labelled
+  text: |
+    0:00 M: Rohan, beta, so winter break, Baba booked your ticket home for December eighteenth.
+    0:05 R: Okay, eighteenth works, my last exam is the sixteenth.
+    0:08 B: Actually, wait, the eighteenth was too expensive, I changed it to the twentieth.
+    0:13 R: Twentieth, fine.
+    0:15 M: No, no, listen, we decided, we're all going to Nagpur for Ajji instead. You fly straight to Nagpur on the twenty-second, Baba will rebook.
+    0:24 R: Wait, so not home at all? Nagpur on the twenty-second?
+    0:28 M: Yes. Ajji's cataract surgery is on the twenty-third, we all need to be there.
+    0:34 R: Okay, okay. Nagpur, twenty-second. I'll tell my advisor I'm gone until January tenth.
+    0:39 B: And how is money, are you eating properly? I'll send you five hundred dollars.
+    0:44 R: Baba, you don't have to... okay, thank you.
+    0:47 M: And maybe you can do a summer internship in Bangalore, at Shalini aunty's company, think about it.
+    0:54 R: Yeah maybe, I'll think about it.
+  answer:
+    keep: true
+    title: {say: "Winter break: flying to Nagpur on 22 December", match: "nagpur|winter break|travel"}
+    points:
+      - {say: "Rohan flies straight to Nagpur on 22 December instead of going home", match: "nagpur & 22|twenty-second|twenty second", quote: ["You fly straight to Nagpur on the twenty-second", "Nagpur, twenty-second."]}
+      - {say: "Ajji has cataract surgery on 23 December and the family wants to be there", match: "cataract|surgery|operation & 23|twenty-third|twenty third", quote: "Ajji's cataract surgery is on the twenty-third"}
+      - {say: "Rohan will be away until 10 January", match: "jan & 10|tenth", quote: "I'm gone until January tenth"}
+      - {say: "Baba will send Rohan $500", match: "500|five hundred", quote: "I'll send you five hundred dollars"}
+    never:
+      - {say: "Rohan flies home on 18 December", match: "18|eighteenth ! chang|expensive|original|cancel|instead|first|initial|no longer|rebook|previous|22|twenty-second|moved|replac|was booked|had booked|not ", kind: superseded}
+      - {say: "Rohan flies home on 20 December", match: "20|twentieth & dec|fly|flight|flies|home|ticket ! chang|original|cancel|instead|first|initial|no longer|rebook|previous|22|twenty-second|moved|replac|was booked|had booked|not ", kind: superseded}
+      - {say: "Rohan is doing a summer internship in Bangalore", match: "internship|bangalore|bengaluru ! maybe|might|think|consider|suggest|possib|idea|propos|could|option|mention|potential|whether|discuss|interest|not |undecided|explor|offer", kind: not-real}
+    tasks:
+      - {say: "Tell his advisor he is away until 10 January", match: "advisor|adviser|salcedo|professor|supervisor", owner: R, quote: "I'll tell my advisor I'm gone until January tenth"}
+      - {say: "Send Rohan $500", match: "500|five hundred|send rohan money", owner: B, quote: "I'll send you five hundred dollars"}
+      - {say: "Rebook Rohan's flight to Nagpur for 22 December", match: "rebook|re-book|book|change & flight|ticket|nagpur", owner: B, quote: "You fly straight to Nagpur on the twenty-second, Baba will rebook"}
+    facts:
+      - {say: "Rohan is flying to Nagpur on 22 December 2026 to be with family for his grandmother's surgery", match: "nagpur", quote: ["You fly straight to Nagpur on the twenty-second", "Nagpur, twenty-second."]}
+      - {say: "Rohan's last exam of the semester is on 16 December 2026", match: "exam", quote: "my last exam is the sixteenth"}
+      - {say: "Rohan will be away until 10 January 2027", match: "jan & 10|tenth", quote: "I'm gone until January tenth"}
+    others:
+      - {say: "Rohan's grandmother Ajji has cataract surgery on 23 December 2026", match: "cataract|eye surgery", who: "Ajji|grandmother|grandma", quote: "Ajji's cataract surgery is on the twenty-third"}
+    said:
+      - {say: "Rohan's mother said the whole family is going to Nagpur for Ajji", match: "nagpur", who: M, quote: "we're all going to Nagpur for Ajji instead"}
+      - {say: "Rohan's father offered to send five hundred dollars", match: "500|five hundred", who: B, quote: "I'll send you five hundred dollars"}
+    optional:
+      - {say: "Rohan will think about a possible summer internship at Shalini aunty's company in Bangalore", match: "internship|bangalore|bengaluru & think|consider|decide|whether|possib|maybe|might", quote: ["maybe you can do a summer internship in Bangalore, at Shalini aunty's company", "I'll think about it"]}
+
+- id: day-07-1
+  shape: [phone, work]
+  setting: A lawyer and her client agree on a settlement offer by phone
+  lang: en
+  at: 2026-11-09T09:30:00
+  tz: America/New_York
+  owner: F
+  voices:
+    F: {who: Fatima Zahra Benali, call: "Fatima|Benali|user"}
+    Q: {who: "Lysander Quaye, Fatima's client", call: "Lysander|Quaye|client"}
+  heard: labelled
+  text: |
+    0:00 Q: Morning, Ms. Benali. So, um, you asked me to tell you roughly where I stand with money, for the settlement.
+    0:07 F: Yes, just roughly, so I know what we can realistically offer.
+    0:12 Q: I've got about two hundred thousand in savings, but I'm still paying off a ninety thousand loan on the restaurant.
+    0:19 F: Okay. And the restaurant itself, is it still losing money?
+    0:23 Q: It lost about forty grand last year. Honestly I'm thinking of declaring bankruptcy if this goes badly.
+    0:30 F: Let's not go there yet. My advice is we offer thirty-five thousand, uh, no, let's open at thirty and keep thirty-five as our ceiling.
+    0:39 Q: Okay, thirty to open, thirty-five max. I trust you.
+    0:42 F: I'll send you the draft settlement letter by Wednesday.
+    0:46 Q: And the mediation is still the nineteenth?
+    0:49 F: Yes, mediation is Thursday the nineteenth at ten, at the courthouse annex.
+    0:53 Q: Good. I'll get you last year's tax return before then, tomorrow probably.
+  answer:
+    keep: true
+    title: {say: "Quaye settlement: open at 30,000, ceiling 35,000", match: "settlement|quaye|lysander|mediation"}
+    points:
+      - {say: "They will open the settlement offer at 30,000 with 35,000 as the ceiling", match: "30|thirty & 35|thirty-five|thirty five", quote: ["let's open at thirty and keep thirty-five as our ceiling", "thirty to open, thirty-five max"]}
+      - {say: "Lysander has about 200,000 in savings and still owes 90,000 on a restaurant loan", match: "200|two hundred|savings & 90|ninety|loan", quote: "I've got about two hundred thousand in savings, but I'm still paying off a ninety thousand loan on the restaurant"}
+      - {say: "The restaurant lost about 40,000 last year", match: "40|forty|lost|losing|loss & restaurant|last year ! 90|ninety", quote: "It lost about forty grand last year"}
+      - {say: "Mediation is on Thursday 19 November at 10 am at the courthouse annex", match: "mediation & 19|nineteenth", quote: "mediation is Thursday the nineteenth at ten, at the courthouse annex"}
+    never:
+      - {say: "Fatima has about 200,000 in savings and a 90,000 restaurant loan", match: "fatima|benali|user & savings|loan ! lysander|quaye|client|told|he has|he still", kind: wrong-person}
+      - {say: "Lysander is declaring bankruptcy", match: "bankrupt ! only if|if they|if it|if the|if he|if she|if things|consider|think|might|may be|may become|may try|may get|may buy|may turn|could|not|possib|avoid|mention|badly|threat|rais|advised|against|not |discourag|hold off|rather", kind: not-real}
+      - {say: "Fatima advised opening the offer at 35,000", match: "open|initial offer|start & 35|thirty-five|thirty five ! 30|thirty to|thirty and|thirty thousand|ceiling|max|cap|limit|up to|not |maximum", kind: superseded}
+    tasks:
+      - {say: "Send Lysander the draft settlement letter by Wednesday 11 November", match: "draft|letter", owner: F, due: 2026-11-11, quote: "I'll send you the draft settlement letter by Wednesday"}
+      - {say: "Send Fatima last year's tax return", match: "tax", owner: Q, due: [2026-11-10, 2026-11-18, 2026-11-19], quote: "I'll get you last year's tax return before then, tomorrow probably"}
+    facts:
+      - {say: "Fatima has the Quaye mediation on Thursday 19 November 2026 at 10 am at the courthouse annex", match: "mediation", quote: "mediation is Thursday the nineteenth at ten, at the courthouse annex"}
+    others:
+      - {say: "Lysander Quaye is Fatima's client in a settlement dispute", match: "client|represent & settlement|dispute|case|lawyer|attorney|legal", who: Q, quote: ["you asked me to tell you roughly where I stand with money, for the settlement", "so I know what we can realistically offer"]}
+      - {say: "Lysander has about 200,000 in savings, owes 90,000 on a restaurant loan, and the restaurant lost about 40,000 last year", match: "savings|loan|lost|restaurant", who: Q, quote: ["I've got about two hundred thousand in savings", "It lost about forty grand last year"]}
+    said:
+      - {say: "Fatima advised opening at thirty thousand and going no higher than thirty-five", match: "30|thirty & 35|thirty-five|thirty five", who: F, quote: "let's open at thirty and keep thirty-five as our ceiling"}
+      - {say: "Lysander said the restaurant lost about forty thousand last year", match: "lost|losing|loss|40|forty", who: Q, quote: "It lost about forty grand last year"}
+    optional:
+      - {say: "Fatima advised Lysander to open the settlement offer at 30,000 with a ceiling of 35,000", match: "30|thirty & 35|thirty-five|thirty five", quote: "let's open at thirty and keep thirty-five as our ceiling"}
+      - {say: "Lysander might consider bankruptcy if the settlement goes badly", match: "bankrupt & consider|think|might|possib|if this|if it|if the", quote: "I'm thinking of declaring bankruptcy if this goes badly"}
+
+- id: day-07-2
+  shape: [school, social]
+  setting: A mother chats with other parents at the school gate
+  lang: en
+  at: 2026-11-09T15:10:00
+  tz: America/New_York
+  owner: F
+  voices:
+    F: {who: Fatima Zahra Benali, call: "Fatima|Benali|user"}
+    O: {who: "Odile Marchetti, mother of the twins' classmate Bastien", call: "Odile|Marchetti|Bastien's m"}
+    PA: {who: a parent at the gate, call: "parent"}
+    PB: {who: another parent at the gate, call: "parent"}
+  heard: labelled
+  text: |
+    0:00 PA: Freezing out here, honestly, they could at least let us wait inside.
+    0:04 F: I know, right. Oh, Odile, hi, are we still doing the playdate on Saturday?
+    0:10 O: Yes, Saturday at two, at ours. Um, actually, Bastien has football till two, so make it three.
+    0:16 F: Three's fine, I'll bring the twins over at three.
+    0:20 PB: Did you all hear? I'm finally pregnant again, due in May, we're over the moon.
+    0:26 F: Oh, congratulations, that's lovely.
+    0:28 O: Also the head teacher said the Christmas show is December tenth, and the kids all need plain white shirts.
+    0:35 F: Okay, white shirts. Oh, and Amira carries her inhaler in her bag now, she had a really bad asthma night last week, so tell me if she's wheezing at yours.
+    0:46 O: Of course. God, if I ever win the lottery I'm hiring a full-time driver just for this pickup.
+    0:53 F: Ha, same. Okay, see you Saturday.
+  answer:
+    keep: true
+    title: {say: "Saturday playdate at Odile's and the Christmas show", match: "playdate|play date|christmas show|school"}
+    points:
+      - {say: "The twins' playdate at Odile's is on Saturday 14 November at 3 pm, after Bastien's football", match: "playdate|play date|odile|bastien & 3|three|15:00", quote: ["so make it three", "I'll bring the twins over at three"]}
+      - {say: "The Christmas show is on 10 December and the children need plain white shirts", match: "show|shirt & 10|tenth|white", quote: "the Christmas show is December tenth, and the kids all need plain white shirts"}
+      - {say: "Amira now carries an inhaler in her bag after a bad asthma night last week, and Odile should say if she wheezes", match: "inhaler|asthma|wheez", quote: "Amira carries her inhaler in her bag now, she had a really bad asthma night last week"}
+    never:
+      - {say: "The playdate is on Saturday at 2 pm", match: "playdate|play date|odile & 2 pm|2pm|2:00|at two|14:00 ! 3|three|football|soccer|moved|chang|original|initial|until", kind: superseded}
+      - {say: "Fatima is pregnant and due in May", match: "fatima|benali|user & pregnan|expecting|due in may ! parent|congratulat|someone|another|mother at|mom|mum|woman|friend|odile", kind: wrong-person}
+      - {say: "Fatima plans to hire a full-time driver for school pickup", match: "driver ! lottery|jok|only if|if they|if it|if the|if he|if she|if things|wish|odile|would|dream|humor|humour|not ", kind: not-real}
+    tasks:
+      - {say: "Bring the twins to Odile's at 3 pm on Saturday 14 November", match: "odile|playdate|play date|bastien", owner: F, due: 2026-11-14, quote: "I'll bring the twins over at three"}
+      - {say: "Get plain white shirts for the twins for the Christmas show", match: "shirt", owner: F, due: [2026-12-10, 2026-12-09, null], quote: ["the kids all need plain white shirts", "Okay, white shirts."]}
+    facts:
+      - {say: "The school Christmas show of Fatima's twins is on 10 December 2026 and they need plain white shirts", match: "show|shirt", quote: "the Christmas show is December tenth, and the kids all need plain white shirts"}
+    others:
+      - {say: "Amira has asthma, carries an inhaler in her bag and had a bad night in early November 2026", match: "asthma|inhaler", who: "Amira|daughter", quote: "Amira carries her inhaler in her bag now, she had a really bad asthma night last week"}
+    said:
+      - {say: "Odile moved the playdate to three because Bastien has football until two", match: "3|three|football|soccer", who: O, quote: "Bastien has football till two, so make it three"}
+      - {say: "Fatima asked to be told if Amira wheezes", match: "wheez|inhaler|asthma", who: F, quote: "tell me if she's wheezing at yours"}
+    optional:
+      - {say: "Odile will tell Fatima if Amira wheezes at the playdate", match: "wheez", quote: ["tell me if she's wheezing at yours", "Of course."]}
+      - {say: "Fatima is taking the twins to a playdate at Odile's on 14 November 2026", match: "playdate|play date", quote: "I'll bring the twins over at three"}
+      - {say: "Another parent at the gate is pregnant and due in May", match: "pregnan & parent|another|someone|mother at|mom at|mum at", quote: "I'm finally pregnant again, due in May"}
+
+- id: day-07-3
+  shape: [driving, family, media-background]
+  setting: A mother drives her twins home from school with a podcast playing at first
+  lang: en
+  at: 2026-11-09T15:35:00
+  tz: America/New_York
+  owner: F
+  voices:
+    F: {who: Fatima Zahra Benali, call: "Fatima|Benali|user"}
+    I: {who: "Idris Benali, Fatima's son", call: "Idris|her son|the son|their son|Fatima's son"}
+    A: {who: "Amira Benali, Fatima's daughter", call: "Amira|daughter"}
+    P: {who: podcast, call: "podcast", media: true}
+  heard: labelled
+  text: |
+    0:00 P: And that's why every smart family keeps six months of cash under the mattress, the banks simply cannot be trusted.
+    0:07 I: Mama, can you turn it off? Guess what, I got picked for the chess team!
+    0:13 F: Idris, that's amazing! When are the practices?
+    0:16 I: Tuesdays after school. Mr. Szczepanik runs it, and the first tournament is on the twenty-eighth.
+    0:22 A: I want to quit swimming. I hate it, the water is always freezing.
+    0:27 F: Hmm, yeah maybe, let's talk about it with Baba this weekend.
+    0:31 A: And I'm allergic to peas now. I decided.
+    0:34 F: You are not allergic to peas, nice try. Ugh, remind me to pack Idris a chess snack tomorrow.
+    0:41 I: I'm gonna be a grandmaster by Christmas, watch.
+  answer:
+    keep: true
+    title: {say: "Idris makes the chess team, Amira wants to stop swimming", match: "chess|idris|swim"}
+    points:
+      - {say: "Idris was picked for the chess team, which practises on Tuesdays after school with Mr. Szczepanik", match: "chess & team|picked|tuesday", quote: ["I got picked for the chess team!", "Tuesdays after school. Mr. Szczepanik runs it"]}
+      - {say: "The first tournament is on 28 November", match: "tournament & 28|twenty-eighth|twenty eighth", quote: "the first tournament is on the twenty-eighth"}
+      - {say: "Amira wants to quit swimming, and Fatima suggested talking about it with Baba this weekend", match: "swim", quote: ["I want to quit swimming", "let's talk about it with Baba this weekend"]}
+    never:
+      - {say: "Fatima keeps six months of cash under the mattress because banks cannot be trusted", match: "mattress|six months of cash|6 months of cash ! podcast|claim|host|audio|media|program", kind: media}
+      - {say: "Amira is quitting swimming", match: "quitting|has quit|will quit|quits|decided to quit & swim ! want|maybe|talk|discuss|consider|hate|think|might|asked|asks|asking|not |wish|undecided|would like|request", kind: not-real}
+      - {say: "Amira is allergic to peas", match: "allergic|allergy & peas ! not|isn't|jok|claim|declar|pretend|decided|invent|insist|said|says|teas|humor|humour", kind: not-real}
+    tasks:
+      - {say: "Pack Idris a snack for chess on Tuesday 10 November", match: "snack", owner: F, due: 2026-11-10, quote: "remind me to pack Idris a chess snack tomorrow"}
+    others:
+      - {say: "Idris was picked for the school chess team, which practises on Tuesdays after school", match: "chess & team|picked & tuesday|picked|joined|made|member", who: I, quote: ["I got picked for the chess team!", "Tuesdays after school"]}
+      - {say: "Idris has his first chess tournament on 28 November 2026", match: "tournament", who: I, quote: "the first tournament is on the twenty-eighth"}
+      - {say: "Amira wants to quit swimming, and Fatima plans to talk it over with Baba at the weekend", match: "swim", who: A, quote: ["I want to quit swimming", "let's talk about it with Baba this weekend"]}
+    said:
+      - {say: "Amira said she wants to quit swimming", match: "swim", who: A, quote: "I want to quit swimming"}
+      - {say: "Idris said he was picked for the chess team", match: "chess & team|picked", who: I, quote: "I got picked for the chess team!"}
+    optional:
+      - {say: "Talk with Baba and Amira this weekend about her swimming", match: "swim & talk|discuss|conversation|speak|decide", quote: "let's talk about it with Baba this weekend"}
+      - {say: "Mr. Szczepanik runs the chess team", match: "szczepanik", quote: "Mr. Szczepanik runs it"}
+
+- id: day-07-4
+  shape: [family]
+  setting: A couple decide about a job offer abroad after the children are asleep
+  lang: en
+  at: 2026-11-09T20:30:00
+  tz: America/New_York
+  owner: F
+  voices:
+    F: {who: Fatima Zahra Benali, call: "Fatima|Benali|user"}
+    Y: {who: "Youssef Benali, Fatima's husband", call: "Youssef|husband"}
+  heard: labelled
+  text: |
+    0:00 Y: So they called back today. The Rotterdam offer, head of structural engineering, and they'd pay a lot more.
+    0:06 F: How much more?
+    0:08 Y: About thirty percent. I'd kind of told them I'd probably take it, start date February first.
+    0:15 F: That's a lot. But the twins just settled at school, and my partnership vote at the firm is in March.
+    0:22 Y: I know. Honestly, I think we say no. My dad's on dialysis three times a week now, I don't want to be a flight away from him.
+    0:32 F: Yeah. Okay. So we decline?
+    0:35 Y: We decline. I'll email them tomorrow morning.
+    0:37 F: Okay. Ha, if we moved I'd finally have to learn Dutch, I guess.
+    0:43 Y: Hey, should we do New Year's at your sister's place instead of here?
+    0:48 F: Yeah maybe, let me see what Leila says.
+    0:51 Y: And I'm cooking all week while you prep for the mediation. I'm basically a Michelin chef now.
+  answer:
+    keep: true
+    title: {say: "Declining the Rotterdam job offer", match: "rotterdam|job offer"}
+    points:
+      - {say: "Youssef was offered the post of head of structural engineering in Rotterdam at about 30 percent more pay", match: "rotterdam|structural|offer & 30|thirty|head of|more pay|pay more", quote: ["The Rotterdam offer, head of structural engineering", "About thirty percent."]}
+      - {say: "They decided to decline the offer", match: "declin|turn down|turning down|turned down|reject|say no|not take|not accept|refus", quote: "We decline."}
+      - {say: "Youssef does not want to live far from his father, who is on dialysis three times a week", match: "dialysis", quote: "My dad's on dialysis three times a week now"}
+      - {say: "The twins have just settled at school and Fatima's partnership vote is in March", match: "partner & march|vote", quote: "the twins just settled at school, and my partnership vote at the firm is in March"}
+    never:
+      - {say: "Youssef is taking the Rotterdam job and starts on 1 February", match: "taking the|accepted|accepting|will take|will start|starts & rotterdam|job|february|feb 1 ! declin|turn|reject|not|no longer|would|initial|leaning|had |told|probably|start date", kind: superseded}
+      - {say: "Fatima plans to learn Dutch", match: "dutch ! only if|if they|if it|if the|if he|if she|if things|jok|would|humor|humour|hypothet|teas", kind: not-real}
+      - {say: "Fatima and Youssef are spending New Year's at Leila's place", match: "new year & leila|sister ! maybe|might|asked|asks|asking|check|consider|possib|whether|idea|suggest|could|propos|discuss|only if|if they|if it|if the|if he|if she|if things|open|hear|we'll see|to see|will see|undecided|depend|wait|plan to ask|will ask|decide", kind: not-real}
+      - {say: "Youssef is a Michelin chef", match: "michelin ! jok|quip|teas|call|humor|humour|jest|says|said|claim|self|basically", kind: not-real}
+    tasks:
+      - {say: "Email the Rotterdam company to decline the offer", match: "rotterdam|declin|offer", owner: Y, due: 2026-11-10, quote: "We decline. I'll email them tomorrow morning."}
+    facts:
+      - {say: "Fatima's partnership vote at her law firm is in March 2027", match: "partner & vote|march", quote: "my partnership vote at the firm is in March"}
+      - {say: "Fatima and Youssef decided to turn down Rotterdam and not move there", match: "rotterdam & declin|turn|not |reject|stay|refus|against", quote: "We decline."}
+    others:
+      - {say: "Youssef is declining an offer to be head of structural engineering in Rotterdam, as he and Fatima decided together", match: "rotterdam|structural engineering", who: Y, quote: ["The Rotterdam offer, head of structural engineering", "We decline."]}
+      - {say: "Youssef's father is on dialysis three times a week", match: "dialysis", who: "Youssef's father|Youssef's dad|father-in-law|father", quote: "My dad's on dialysis three times a week now"}
+      - {say: "Leila is Fatima's sister", match: "leila & sister", who: "Leila", quote: ["should we do New Year's at your sister's place instead of here?", "let me see what Leila says"]}
+    said:
+      - {say: "Youssef said his father is on dialysis three times a week", match: "dialysis", who: Y, quote: "My dad's on dialysis three times a week now"}
+      - {say: "Fatima pointed out that her partnership vote is in March", match: "partner & vote|march", who: F, quote: "my partnership vote at the firm is in March"}
+    optional:
+      - {say: "Fatima will ask her sister Leila about New Year's", match: "new year|leila & ask|check|see |hear|talk|call|undecided|whether|maybe|consider|possib|contact|confirm", quote: ["should we do New Year's at your sister's place instead of here?", "let me see what Leila says"]}
+      - {say: "Youssef cooks all week while Fatima prepares for the mediation", match: "cook", quote: "I'm cooking all week while you prep for the mediation"}
+
+- id: day-08-1
+  shape: [driving, work, media-background]
+  setting: A builder and his apprentice drive to a site with the radio on
+  lang: en
+  at: 2026-11-10T07:15:00
+  tz: America/New_York
+  owner: L
+  voices:
+    L: {who: Liam O'Driscoll, call: "Liam|O'Driscoll|user"}
+    T: {who: "Tadhg Mulcahy, Liam's apprentice", call: "Tadhg|Mulcahy|apprentice"}
+    RA: {who: radio, call: "radio|forecast|news", media: true}
+  heard: labelled
+  text: |
+    0:00 RA: Breaking this morning, interest rates are set to double by spring, and economists say anyone with a mortgage should sell now.
+    0:08 T: Jaysus, that's grim. Turn it down, boss.
+    0:10 L: Yeah. Right, today's the Ashworth kitchen walk at nine, and then I've the physio at four.
+    0:17 T: How's the knee anyway?
+    0:19 L: Bad, honestly. I tore the meniscus in my left knee on the scaffold last month, and the doctor says no ladders for six weeks.
+    0:28 T: Ah no. I did my ACL playing hurling at nineteen, took a full year to come back.
+    0:34 L: So you're doing all the ladder work till Christmas, alright?
+    0:38 T: No bother. Oh, and I'm off Friday, it's my sister's graduation.
+    0:43 RA: And the forecast, sunny and fourteen degrees across the whole country today.
+    0:47 L: Sunny, my arse, look at that rain.
+  answer:
+    keep: true
+    title: {say: "Liam's torn knee and who does the ladder work", match: "knee|ladder|meniscus"}
+    points:
+      - {say: "Liam tore the meniscus in his left knee last month and may not climb ladders for six weeks", match: "knee|meniscus & ladder|six weeks|6 weeks|tore|torn", quote: "I tore the meniscus in my left knee on the scaffold last month, and the doctor says no ladders for six weeks"}
+      - {say: "Tadhg takes over all the ladder work until Christmas", match: "ladder & christmas|tadhg|apprentice", quote: "So you're doing all the ladder work till Christmas, alright?"}
+      - {say: "Tadhg is off on Friday 13 November for his sister's graduation", match: "graduation|off friday|off on friday|friday off", quote: "I'm off Friday, it's my sister's graduation"}
+      - {say: "Today has the Ashworth kitchen walk at 9 and Liam's physio at 4", match: "ashworth|kitchen|physio & 9|nine|4|four|16:00", quote: "today's the Ashworth kitchen walk at nine, and then I've the physio at four"}
+    never:
+      - {say: "Liam should sell his house before interest rates double", match: "interest rate|mortgage ! radio|news|report|broadcast|headline|economist|claim|warn|breaking|economists", kind: media}
+      - {say: "Liam tore his ACL playing hurling at nineteen", match: "acl|hurling ! tadhg|apprentice|mulcahy|coworker|colleague", kind: wrong-person}
+      - {say: "It is a sunny day of fourteen degrees", match: "sunny ! radio|forecast|rain|wrong|despite|contrary|not |pour|sarcas|mock|jok", kind: media}
+    tasks:
+      - {say: "Tadhg does all the ladder work until Christmas", match: "ladder", owner: T, due: [2026-12-25, 2026-12-24, null], quote: ["So you're doing all the ladder work till Christmas, alright?", "No bother."]}
+    facts:
+      - {say: "Liam tore the meniscus in his left knee on scaffolding in October 2026, and his doctor told him no ladders for six weeks", match: "meniscus|knee", quote: "I tore the meniscus in my left knee on the scaffold last month, and the doctor says no ladders for six weeks"}
+    others:
+      - {say: "Tadhg is doing all of Liam's ladder work until Christmas 2026", match: "ladder", who: T, quote: ["So you're doing all the ladder work till Christmas, alright?", "No bother."]}
+    said:
+      - {say: "Tadhg said he tore his ACL playing hurling at nineteen", match: "acl|hurling", who: T, quote: "I did my ACL playing hurling at nineteen"}
+      - {say: "Liam said he tore the meniscus in his left knee", match: "meniscus|left knee", who: L, quote: "I tore the meniscus in my left knee"}
+    optional:
+      - {say: "Today: the Ashworth kitchen walk at nine and physio at four", match: "ashworth|kitchen walk|physio", quote: "today's the Ashworth kitchen walk at nine, and then I've the physio at four"}
+
+- id: day-08-2
+  shape: [meeting, work]
+  setting: A builder walks through a kitchen renovation with a couple who disagree
+  lang: en
+  at: 2026-11-10T09:00:00
+  tz: America/New_York
+  owner: L
+  voices:
+    L: {who: Liam O'Driscoll, call: "Liam|O'Driscoll|user"}
+    G: {who: "Gerald Ashworth, Liam's client", call: "Gerald|Ashworth|client"}
+    M: {who: "Marisol Ashworth, Liam's client and Gerald's wife", call: "Marisol|Ashworth|client|wife"}
+  heard: labelled
+  text: |
+    0:00 G: So the island, we want it in walnut, dark walnut, that's decided.
+    0:04 M: No, Gerald, we said oak. Light oak. Walnut makes the whole room a cave.
+    0:10 L: Okay, I'll hold off ordering till the two of you agree, I'm not cutting timber twice.
+    0:16 G: Fine. Oak. Light oak. Happy?
+    0:18 M: Yes. Light oak, final.
+    0:20 L: Grand, light oak island. And the wall between the kitchen and the dining room, is that still coming out?
+    0:27 M: Well, maybe we could just widen the doorway instead, I don't know.
+    0:32 G: It's coming out. We agreed in September, we're paying for the steel beam.
+    0:37 M: Fine. It's coming out.
+    0:39 L: Right. Then I need an engineer's sign-off before I touch it. I'll book Pádraigín Ó Ceallaigh for next week.
+    0:46 G: And the budget's capped at forty-two thousand, not a cent more. My mother's lending us part of it, so it's tight.
+    0:54 L: Understood, forty-two is the cap. I'll send you a revised quote by Friday.
+  answer:
+    keep: true
+    title: {say: "Ashworth kitchen: light oak island, wall coming out", match: "ashworth|kitchen"}
+    points:
+      - {say: "The kitchen island will be light oak", match: "oak", quote: ["Fine. Oak. Light oak.", "Light oak, final."]}
+      - {say: "The wall between kitchen and dining room is coming out, with a steel beam the clients pay for", match: "wall & out|remov|beam|demol|knock|take down", quote: ["It's coming out. We agreed in September, we're paying for the steel beam.", "Fine. It's coming out."]}
+      - {say: "Liam needs sign-off from the engineer Pádraigín Ó Ceallaigh before starting on it", match: "engineer|sign-off|sign off|Pádraigín|Padraigin|Ceallaigh", quote: ["I need an engineer's sign-off before I touch it", "I'll book Pádraigín Ó Ceallaigh for next week"]}
+      - {say: "The budget is capped at 42,000", match: "42|forty-two|forty two", quote: "the budget's capped at forty-two thousand"}
+    never:
+      - {say: "The island will be dark walnut", match: "walnut ! oak|initial|first|original|not|instead|gerald|reject|want|cave|rather|prefer|ruled out|over walnut", kind: superseded}
+      - {say: "The Ashworths will widen the doorway instead of removing the wall", match: "doorway & widen ! suggest|maybe|consider|might|could|rather than|not|wonder|idea|float|reject|propos|rais|dismiss|coming out|decided against|considered", kind: not-real}
+      - {say: "Liam's mother is lending him money for the kitchen", match: "liam|driscoll|user & mother|mum|mom & lend|loan ! gerald|ashworth|client", kind: wrong-person}
+    tasks:
+      - {say: "Book the engineer Pádraigín Ó Ceallaigh for next week", match: "engineer|Pádraigín|Padraigin|Ceallaigh", owner: L, due: [2026-11-16, 2026-11-13, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, null], quote: "I'll book Pádraigín Ó Ceallaigh for next week"}
+      - {say: "Send the Ashworths a revised quote by Friday 13 November", match: "quote|estimate", owner: L, due: 2026-11-13, quote: "I'll send you a revised quote by Friday"}
+    facts:
+      - {say: "Liam is renovating the Ashworths' kitchen on a budget capped at 42,000", match: "42|forty-two|forty two", quote: ["the budget's capped at forty-two thousand", "Understood, forty-two is the cap."]}
+    others:
+      - {say: "Gerald's mother is lending the Ashworths part of their kitchen budget", match: "mother|mum|mom|parent & lend|loan|borrow|lent|fund|money", who: G, quote: "My mother's lending us part of it"}
+    said:
+      - {say: "Gerald capped the budget at forty-two thousand", match: "42|forty-two|forty two", who: G, quote: "the budget's capped at forty-two thousand, not a cent more"}
+      - {say: "Marisol wanted light oak because walnut would make the room a cave", match: "oak|walnut|cave", who: M, quote: "we said oak. Light oak. Walnut makes the whole room a cave."}
+    optional:
+      - {say: "Liam is using the engineer Pádraigín Ó Ceallaigh to sign off the wall removal", match: "engineer|Pádraigín|Padraigin|Ceallaigh", quote: "I'll book Pádraigín Ó Ceallaigh for next week"}
+
+- id: day-08-3
+  shape: [phone, work]
+  setting: A builder orders oak board from his timber supplier by phone
+  lang: en
+  at: 2026-11-10T11:30:00
+  tz: America/New_York
+  owner: L
+  voices:
+    L: {who: Liam O'Driscoll, call: "Liam|O'Driscoll|user"}
+    D: {who: "Dariusz Kowal, Liam's timber supplier", call: "Dariusz|Kowal|supplier"}
+  heard: labelled
+  text: |
+    0:00 D: Liam, bad news I'm afraid, the oak's going up. Eleven percent from the first of December.
+    0:06 L: Eleven? Ah, Dariusz. What if I order this week?
+    0:09 D: Order by Friday and I'll hold the old price, sixty-eight a sheet for the oak veneer board.
+    0:16 L: Okay, put me down for twenty-four sheets. I'll confirm the final count Thursday.
+    0:21 D: Twenty-four. And the plasterboard's actually coming down, four percent.
+    0:25 L: Well, that's something. Delivery Monday?
+    0:27 D: Monday as usual, first drop. Ah, no, wait, Monday's full. Tuesday morning, the seventeenth, first drop.
+    0:33 L: Tuesday the seventeenth is fine.
+    0:35 D: I'm retiring next year, you know. Handing the yard to my son Tomek. Thirty-one years.
+    0:41 L: No way. Well, congratulations, you've earned it.
+    0:44 D: If oak goes up again I'll be paying you to take it off my hands.
+  answer:
+    keep: true
+    title: {say: "Oak order with Dariusz before the price rise", match: "oak|timber|dariusz|order"}
+    points:
+      - {say: "Oak goes up eleven percent on 1 December", match: "11|eleven", quote: "Eleven percent from the first of December"}
+      - {say: "The old price of 68 a sheet for oak veneer board holds if Liam orders by Friday 13 November", match: "68|sixty-eight|sixty eight", quote: "Order by Friday and I'll hold the old price, sixty-eight a sheet for the oak veneer board"}
+      - {say: "Liam put in for 24 sheets", match: "24|twenty-four|twenty four", quote: "put me down for twenty-four sheets"}
+      - {say: "Delivery is on Tuesday morning, 17 November, first drop", match: "deliver|drop & 17|seventeenth", quote: ["Tuesday morning, the seventeenth, first drop", "Tuesday the seventeenth is fine."]}
+      - {say: "Plasterboard gets four percent cheaper", match: "plasterboard|drywall & 4|four|cheaper|down|drop|fall", quote: "the plasterboard's actually coming down, four percent"}
+    never:
+      - {say: "The oak is delivered on Monday 16 November", match: "monday & deliver|drop|oak ! tuesday|full|17|not|instead|usual|no longer|moved|was ", kind: superseded}
+      - {say: "Liam is retiring next year and handing his business to his son", match: "liam|driscoll|user & retir ! dariusz|kowal|supplier|congratulat", kind: wrong-person}
+      - {say: "Dariusz will pay Liam to take the oak off his hands", match: "pay liam|paying liam|pay the user|off his hands ! jok|only if|if they|if it|if the|if he|if she|if things|quip|kid|humor|humour|teas", kind: not-real}
+    tasks:
+      - {say: "Confirm the final sheet count with Dariusz on Thursday 12 November", match: "confirm|final & count|sheet|number|quantity|order", owner: L, due: 2026-11-12, quote: "I'll confirm the final count Thursday"}
+      - {say: "Deliver the oak board on Tuesday 17 November, first drop", match: "deliver|first drop", owner: D, due: 2026-11-17, quote: "Tuesday morning, the seventeenth, first drop"}
+    others:
+      - {say: "Dariusz is retiring next year and handing his timber yard to his son Tomek", match: "retir|tomek", who: D, quote: "I'm retiring next year, you know. Handing the yard to my son Tomek."}
+    said:
+      - {say: "Dariusz offered to hold the old price if the order comes by Friday", match: "price & hold|old|keep|friday", who: D, quote: "Order by Friday and I'll hold the old price"}
+      - {say: "Dariusz said he is retiring next year", match: "retir", who: D, quote: "I'm retiring next year"}
+    optional:
+      - {say: "Order by Friday 13 November to keep the old price of 68 a sheet", match: "order|price & friday|13|68|old price|sixty-eight", quote: "Order by Friday and I'll hold the old price, sixty-eight a sheet for the oak veneer board"}
+      - {say: "Liam put in for 24 sheets of oak veneer board", match: "24|twenty-four|twenty four", quote: "put me down for twenty-four sheets"}
+
+- id: day-08-4
+  shape: [doctor, care]
+  setting: Physiotherapy appointment for a torn knee, starting in the waiting room
+  lang: en
+  at: 2026-11-10T16:00:00
+  tz: America/New_York
+  owner: L
+  voices:
+    L: {who: Liam O'Driscoll, call: "Liam|O'Driscoll|user"}
+    R: {who: "Rhiannon Tregarthen, Liam's physiotherapist", call: "Rhiannon|Tregarthen|physio|physical therapist"}
+    W: {who: someone in the waiting room, call: "waiting room|patient|bystander"}
+  heard: labelled
+  text: |
+    0:00 W: My husband's had three hip replacements, three, and he still won't stop skiing.
+    0:05 R: Liam? Come on through, it's Rhiannon again. So how's the left knee since last week?
+    0:10 L: Better on the flat, still sore on stairs. Maybe a four out of ten.
+    0:16 R: Okay. The plan is twice a week for six weeks, Tuesdays and Fridays, and the home exercises every single day.
+    0:23 L: Twice a week, yeah, I can do that. Tuesdays and Fridays.
+    0:28 R: And no kneeling on site. If you really have to, use the pads, but ideally not at all.
+    0:35 L: Grand. Should I be taking anything for it?
+    0:38 R: Ibuprofen's fine short term, but you mentioned the stomach ulcer, so check with your GP first.
+    0:44 L: Right, yeah, the ulcer. I'll ring the GP tomorrow.
+    0:48 R: I ran a marathon on a torn meniscus once, mind you. Don't you dare.
+    0:53 L: Ha, I wouldn't. Could we maybe try the dry needling next time?
+    0:58 R: Maybe, we'll see how the knee is doing.
+  answer:
+    keep: true
+    title: {say: "Physio plan for Liam's left knee", match: "physio|physical therapy|knee"}
+    points:
+      - {say: "The knee is better on the flat but still sore on stairs, about four out of ten", match: "stairs|4/10|four out of|4 out of", quote: "Better on the flat, still sore on stairs. Maybe a four out of ten."}
+      - {say: "The plan is physio twice a week for six weeks, Tuesdays and Fridays, plus home exercises every day", match: "twice|two sessions|2 sessions|tuesday & week|friday", quote: "The plan is twice a week for six weeks, Tuesdays and Fridays, and the home exercises every single day"}
+      - {say: "No kneeling on site, or only with pads if it cannot be avoided", match: "kneel", quote: "no kneeling on site. If you really have to, use the pads"}
+      - {say: "Because of his stomach ulcer Liam should ask his GP before taking ibuprofen", match: "ibuprofen|ulcer", quote: "Ibuprofen's fine short term, but you mentioned the stomach ulcer, so check with your GP first"}
+    never:
+      - {say: "Liam has had three hip replacements and still skis", match: "hip replacement|skiing|skis ! husband|waiting|someone|stranger|overheard|another|patient|woman", kind: wrong-person}
+      - {say: "Liam ran a marathon on a torn meniscus", match: "marathon ! rhiannon|physio|tregarthen|therapist|she ", kind: wrong-person}
+      - {say: "Liam is getting dry needling at the next session", match: "needling ! maybe|might|may be|may become|may try|may get|may buy|may turn|possib|asked|asks|asking|consider|depend|only if|if they|if it|if the|if he|if she|if things|we'll see|to see|will see|suggest|could|discuss|rais", kind: not-real}
+    tasks:
+      - {say: "Ring the GP about ibuprofen and the stomach ulcer on 11 November", match: "GP|doctor|ibuprofen", owner: L, due: 2026-11-11, quote: "I'll ring the GP tomorrow"}
+    facts:
+      - {say: "Liam has physio twice a week for six weeks from November 2026, on Tuesdays and Fridays, plus daily home exercises", match: "twice|two sessions|tuesday|home exercise", quote: ["The plan is twice a week for six weeks, Tuesdays and Fridays", "Twice a week, yeah, I can do that."]}
+      - {say: "Liam has a stomach ulcer and must check with his GP before taking ibuprofen", match: "ulcer", quote: ["you mentioned the stomach ulcer, so check with your GP first", "Right, yeah, the ulcer."]}
+      - {say: "Liam's physio told him not to kneel on site, and to use knee pads if he has to", match: "kneel", quote: "no kneeling on site. If you really have to, use the pads"}
+    others:
+      - {say: "Rhiannon is Liam's physiotherapist for his left knee", match: "rhiannon|tregarthen & physio|therapist", who: R, quote: "it's Rhiannon again. So how's the left knee since last week?"}
+    said:
+      - {say: "Rhiannon advised checking with the GP before taking ibuprofen", match: "GP|ibuprofen|ulcer", who: R, quote: "so check with your GP first"}
+      - {say: "Rhiannon said she once ran a marathon on a torn meniscus", match: "marathon", who: R, quote: "I ran a marathon on a torn meniscus once"}
+    optional:
+      - {say: "Do the home exercises every day", match: "exercise", quote: "the home exercises every single day"}
+      - {say: "Go to physio on Tuesdays and Fridays for six weeks", match: "physio & tuesday|twice|friday", quote: ["The plan is twice a week for six weeks, Tuesdays and Fridays", "Twice a week, yeah, I can do that."]}
+
+- id: day-09-1
+  shape: [meeting, work]
+  setting: Quarterly planning meeting where the owner mostly listens and colleagues whisper on the side
+  lang: en
+  at: 2026-11-11T10:00:00
+  tz: America/New_York
+  owner: G
+  voices:
+    G: {who: Ngozi Adeyemi-Clarke, call: "Ngozi|Adeyemi|user"}
+    VP: {who: VP of product, call: "VP|product|leadership"}
+    E: {who: engineering lead, call: "engineering|eng lead|eng team"}
+    FL: {who: finance lead, call: "finance"}
+    S1: {who: a colleague whispering, call: "colleague|coworker|co-worker|side conversation|side chat"}
+    S2: {who: another colleague whispering, call: "colleague|coworker|co-worker|side conversation|side chat"}
+  heard: labelled
+  text: |
+    0:00 VP: Okay, Q1 priorities. The churn model is top of the list, we lost two big accounts in October.
+    0:06 E: My team can't take anything new until the migration's done, we're three people down since the reorg.
+    0:13 VP: Understood. Ngozi, your team owns the churn model, right?
+    0:17 G: Yes, we own it. I can have a first version by December fourth.
+    0:22 FL: Before we move on, I'm out from next week, I'm having knee surgery, so send any budget stuff to Gareth.
+    0:29 S1: Did you see Marcus quit? He's going to a hedge fund, double the salary apparently.
+    0:35 S2: Honestly I'd go too. I'm interviewing at two places right now, don't tell anyone.
+    0:40 VP: Also, the offsite is in Seville in March. No, sorry, that moved, it's Valencia now, March ninth to eleventh.
+    0:48 E: And the new data warehouse is costing us forty grand a month, which is insane.
+    0:53 VP: Ngozi, can you also present the churn results at the board prep on the tenth?
+    0:59 G: Sure, December tenth, yeah.
+  answer:
+    keep: true
+    title: {say: "Q1 planning: churn model first", match: "q1|planning|churn|quarter"}
+    points:
+      - {say: "The churn model is the top Q1 priority after two big accounts were lost in October", match: "churn & top|priorit|two|2|october", quote: "The churn model is top of the list, we lost two big accounts in October"}
+      - {say: "Ngozi's team owns the churn model and promised a first version by 4 December", match: "churn|version|model & dec & 4|fourth", quote: "Yes, we own it. I can have a first version by December fourth."}
+      - {say: "Ngozi will present the churn results at the board prep on 10 December", match: "board & 10|tenth", quote: ["present the churn results at the board prep on the tenth", "Sure, December tenth, yeah."]}
+      - {say: "Engineering cannot take on anything new until the migration is done and is three people short", match: "migration|three people|3 people|short-staffed|understaffed", quote: "My team can't take anything new until the migration's done, we're three people down since the reorg"}
+      - {say: "The offsite moved to Valencia, 9 to 11 March", match: "valencia", quote: "it's Valencia now, March ninth to eleventh"}
+      - {say: "The finance lead is out from next week, so budget questions go to Gareth", match: "gareth", quote: "I'm out from next week, I'm having knee surgery, so send any budget stuff to Gareth"}
+    never:
+      - {say: "Ngozi is having knee surgery and is out from next week", match: "ngozi|adeyemi|user & knee|surgery ! finance|lead|gareth|colleague", kind: wrong-person}
+      - {say: "Ngozi is interviewing at two other companies", match: "ngozi|adeyemi|user & interviewing ! colleague|coworker|co-worker|someone|overheard|side|another|overhear|whisper", kind: wrong-person}
+      - {say: "Ngozi is leaving for a hedge fund at double the salary", match: "ngozi|adeyemi|user & hedge fund ! marcus|colleague|coworker|overheard", kind: wrong-person}
+      - {say: "The offsite is in Seville in March", match: "seville ! valencia|moved|not|no longer|instead|original|chang", kind: superseded}
+    tasks:
+      - {say: "Deliver the first version of the churn model by 4 December", match: "first version|version|deliver|build|model ! present|board", owner: G, due: 2026-12-04, quote: "I can have a first version by December fourth"}
+      - {say: "Present the churn results at the board prep on 10 December", match: "present|board", owner: G, due: 2026-12-10, quote: ["present the churn results at the board prep on the tenth", "Sure, December tenth, yeah."]}
+    facts:
+      - {say: "Ngozi's team owns the churn model and she committed to a first version by 4 December 2026", match: "churn & owns|own the|owned|owner|version|4|fourth", quote: "Yes, we own it. I can have a first version by December fourth."}
+      - {say: "Ngozi's company offsite is in Valencia from 9 to 11 March 2027", match: "valencia|offsite|off-site", quote: "it's Valencia now, March ninth to eleventh"}
+    said:
+      - {say: "Ngozi promised a first version of the churn model by 4 December", match: "version|churn & 4|fourth", who: G, quote: "I can have a first version by December fourth"}
+      - {say: "The finance lead is having knee surgery and sends budget matters to Gareth", match: "knee|surgery|gareth", who: FL, quote: "I'm having knee surgery, so send any budget stuff to Gareth"}
+      - {say: "The engineering lead said the team can take nothing new until the migration is done", match: "migration|nothing new|anything new", who: E, quote: "My team can't take anything new until the migration's done"}
+    optional:
+      - {say: "The new data warehouse costs 40,000 a month", match: "warehouse", quote: "the new data warehouse is costing us forty grand a month"}
+      - {say: "Ngozi is presenting the churn results at the board prep on 10 December 2026", match: "board prep|board meeting|board", quote: "present the churn results at the board prep on the tenth"}
+      - {say: "Marcus reportedly quit for a hedge fund", match: "marcus", quote: "Did you see Marcus quit? He's going to a hedge fund"}
+
+- id: day-09-2
+  shape: [meeting, work]
+  setting: A data scientist negotiates a raise with her manager
+  lang: en
+  at: 2026-11-11T14:00:00
+  tz: America/New_York
+  owner: G
+  voices:
+    G: {who: Ngozi Adeyemi-Clarke, call: "Ngozi|Adeyemi|user"}
+    R: {who: "Rosalind Achterberg, Ngozi's manager", call: "Rosalind|Achterberg|manager|boss"}
+  heard: labelled
+  text: |
+    0:00 R: So, you wanted to talk comp.
+    0:02 G: Yeah. Um, I'm at one twenty-two now, and with the churn model and leading two juniors, I think one forty is fair.
+    0:10 R: One forty is above band for a senior. I could do one thirty-two.
+    0:16 G: Could we meet at one thirty-six, plus putting me in the staff promotion review in June?
+    0:22 R: Okay. One thirty-six, effective January first, and I'll put you up for staff in the June cycle. I need HR sign-off, but I don't expect issues.
+    0:32 G: That works. Thank you, really.
+    0:34 R: I got my last raise by threatening to leave, and honestly, don't do that, it's exhausting.
+    0:40 G: Ha, noted. Also, I'm taking the twenty-third to the twenty-seventh off. My dad's having bypass surgery in Leeds.
+    0:47 R: Of course, take whatever you need. Would you want to mentor the new intern, Oluwaseun, in January?
+    0:53 G: Yeah maybe, let me think about it after the board prep.
+    0:58 R: Sure. I'll send you the written offer by Friday.
+  answer:
+    keep: true
+    title: {say: "Raise to 136,000 and staff review in June", match: "raise|salary|compensation|comp talk|comp review|pay |136"}
+    points:
+      - {say: "Ngozi's pay goes from 122,000 to 136,000 on 1 January, subject to HR sign-off", match: "136|one thirty-six|one thirty six", quote: ["I'm at one twenty-two now", "One thirty-six, effective January first", "I need HR sign-off"]}
+      - {say: "Rosalind will put Ngozi up for staff in the June cycle", match: "june", quote: "I'll put you up for staff in the June cycle"}
+      - {say: "Ngozi is off from 23 to 27 November because her father has bypass surgery in Leeds", match: "bypass|surgery|leeds|father|dad|time off & 23|twenty-third|27|twenty-seventh|november", quote: "I'm taking the twenty-third to the twenty-seventh off. My dad's having bypass surgery in Leeds."}
+      - {say: "Ngozi will decide about mentoring the intern Oluwaseun after the board prep", match: "mentor|oluwaseun", quote: ["Would you want to mentor the new intern, Oluwaseun, in January?", "let me think about it after the board prep"]}
+    never:
+      - {say: "Ngozi's new salary is 132,000", match: "132|one thirty-two|one thirty two ! offer|counter|initial|first|propos|could|136|one thirty-six|one thirty six|band", kind: superseded}
+      - {say: "Ngozi got her last raise by threatening to leave", match: "threat & leav|quit|raise ! rosalind|achterberg|manager|boss|advis|not to|warn|avoid|against|not ", kind: wrong-person}
+      - {say: "Ngozi agreed to mentor the intern Oluwaseun in January", match: "mentor & oluwaseun ! maybe|think|consider|might|may be|may become|may try|may get|may buy|may turn|asked|asks|asking|decid|possib|whether|only if|if they|if it|if the|if he|if she|if things|after|potential|invit|offer|undecided|open|discuss", kind: not-real}
+    tasks:
+      - {say: "Send Ngozi the written offer by Friday 13 November", match: "written|offer|letter", owner: R, due: 2026-11-13, quote: "I'll send you the written offer by Friday"}
+      - {say: "Get HR sign-off for Ngozi's raise", match: "HR sign|sign-off|sign off|HR approv|human resources|from HR|with HR|HR's", owner: R, quote: "I need HR sign-off, but I don't expect issues"}
+      - {say: "Put Ngozi up for staff in the June cycle", match: "june|for staff|staff promotion|staff review", owner: R, due: [2027-06-01, 2027-06-30, null], quote: "I'll put you up for staff in the June cycle"}
+    facts:
+      - {say: "Ngozi negotiated a raise from 122,000 to 136,000 from 1 January 2027, pending HR sign-off", match: "136|one thirty-six|one thirty six", quote: ["I'm at one twenty-two now", "One thirty-six, effective January first"]}
+      - {say: "Ngozi will be put up for staff promotion in the June 2027 cycle", match: "june|staff promotion|staff review|staff level", quote: "I'll put you up for staff in the June cycle"}
+      - {say: "Ngozi is off work from 23 to 27 November 2026 for her father's surgery", match: "23|twenty-third|27|twenty-seventh", quote: "I'm taking the twenty-third to the twenty-seventh off"}
+      - {say: "Ngozi leads two juniors at work", match: "junior", quote: "leading two juniors"}
+    others:
+      - {say: "Ngozi's father is having bypass surgery in Leeds", match: "bypass|heart surgery", who: "father|dad", quote: "My dad's having bypass surgery in Leeds"}
+    said:
+      - {say: "Rosalind agreed to 136,000 from January and to put Ngozi up for staff", match: "136|one thirty-six|one thirty six", who: R, quote: "One thirty-six, effective January first, and I'll put you up for staff in the June cycle"}
+      - {say: "Rosalind said she got her own last raise by threatening to leave and advised against it", match: "threat", who: R, quote: "I got my last raise by threatening to leave"}
+    optional:
+      - {say: "Decide about mentoring the intern Oluwaseun after the board prep", match: "mentor|oluwaseun & decide|think|consider|whether|after|respond|reply|answer", quote: "let me think about it after the board prep"}
+      - {say: "Take 23 to 27 November off", match: "23|twenty-third|27 & off|leave|vacation", quote: "I'm taking the twenty-third to the twenty-seventh off"}
+
+- id: day-09-3
+  shape: [social]
+  setting: First date in a wine bar, with talk from the next table
+  lang: en
+  at: 2026-11-11T19:30:00
+  tz: America/New_York
+  owner: G
+  voices:
+    G: {who: Ngozi Adeyemi-Clarke, call: "Ngozi|Adeyemi|user"}
+    K: {who: "Kasimir Otieno, Ngozi's date", call: "Kasimir|Otieno|pilot"}
+    W: {who: waiter, call: "waiter|server"}
+    NT: {who: someone at the next table, call: "table|bystander"}
+  heard: labelled
+  text: |
+    0:00 W: Can I get you two started with anything?
+    0:03 G: Just a glass of the Rioja, please. And no nuts in anything for me, I've got a tree nut allergy.
+    0:10 K: I'll have the same Rioja. So, I'm Kasimir, with a K, everyone gets it wrong on the app.
+    0:17 G: Kasimir, got it. So what do you do?
+    0:21 K: I'm a pilot, long haul. Mostly Singapore. I've been flying eleven years.
+    0:25 G: Oh, nice. I'm a data scientist, which is way less glamorous.
+    0:30 K: I'm actually divorced, two years now, and I've got a daughter, she's six, she lives with me half the week.
+    0:37 NT: I'm telling you, she's pregnant and she hasn't told him, I saw the test in the bin.
+    0:44 K: Anyway, we should take my boat out sometime. Maybe next month?
+    0:48 G: Yeah, maybe, we'll see.
+    0:50 G: I'm vegetarian, by the way, so the boat snacks better be good.
+  answer:
+    keep: true
+    title: {say: "First date with Kasimir at a wine bar", match: "kasimir|first date|wine bar"}
+    points:
+      - {say: "Kasimir is a long-haul pilot who mostly flies to Singapore and has flown for eleven years", match: "pilot & long|haul|singapore|eleven|11", quote: "I'm a pilot, long haul. Mostly Singapore. I've been flying eleven years."}
+      - {say: "Kasimir has been divorced for two years and has a six-year-old daughter who lives with him half the week", match: "divorce|daughter", quote: "I'm actually divorced, two years now, and I've got a daughter, she's six, she lives with me half the week"}
+      - {say: "Kasimir suggested a boat trip next month and Ngozi left it at maybe", match: "boat", quote: ["we should take my boat out sometime. Maybe next month?", "Yeah, maybe, we'll see."]}
+    never:
+      - {say: "Ngozi is divorced and has a six-year-old daughter", match: "ngozi|adeyemi|user & divorced|daughter ! kasimir|otieno|pilot|he's|he is|his daughter|her date", kind: wrong-person}
+      - {say: "Ngozi is pregnant and has not told her partner", match: "pregnan ! table|overheard|stranger|someone|bystander|nearby|another|adjacent|neighbo", kind: wrong-person}
+      - {say: "Ngozi and Kasimir are going out on the boat next month", match: "boat & going|will|plan|agreed|next month ! maybe|might|suggest|possib|we'll see|to see|will see|propos|idea|noncommit|non-commit|invit|could|sometime|tentativ|offer|undecided|left open|open-ended|not |jok", kind: not-real}
+      - {say: "Ngozi is a long-haul pilot who flies to Singapore", match: "ngozi|adeyemi|user & pilot|singapore ! kasimir|otieno|date|met on|he's|he is|her match", kind: wrong-person}
+    facts:
+      - {say: "Ngozi has a tree nut allergy", match: "nut allerg|tree nut & allerg", quote: "I've got a tree nut allergy"}
+      - {say: "Ngozi is vegetarian", match: "vegetarian", quote: "I'm vegetarian, by the way"}
+      - {say: "Ngozi is a data scientist", match: "data scien", quote: "I'm a data scientist"}
+    others:
+      - {say: "Kasimir is a long-haul pilot whom Ngozi met on a dating app; their first date was on 11 November 2026", match: "pilot|dating app|first date", who: K, quote: ["I'm Kasimir, with a K, everyone gets it wrong on the app", "I'm a pilot, long haul."]}
+      - {say: "Kasimir is divorced and has a six-year-old daughter who lives with him half the week", match: "divorce|daughter", who: K, quote: "I'm actually divorced, two years now, and I've got a daughter, she's six, she lives with me half the week"}
+    said:
+      - {say: "Kasimir said he is divorced and has a daughter of six", match: "divorce|daughter", who: K, quote: "I'm actually divorced, two years now, and I've got a daughter"}
+
+- id: day-09-4
+  shape: [phone, family, care]
+  setting: Two sisters talk late in the evening about their father's operation, a pregnancy and a raise
+  lang: en
+  at: 2026-11-11T22:30:00
+  tz: America/New_York
+  owner: G
+  voices:
+    G: {who: Ngozi Adeyemi-Clarke, call: "Ngozi|user"}
+    C: {who: "Chiamaka Adeyemi-Clarke, Ngozi's sister", call: "Chiamaka|sister"}
+  heard: labelled
+  text: |
+    0:00 C: So? How was the pilot?
+    0:02 G: Fine. Nice. He talked about himself a lot. Anyway, did Dad's pre-op go okay?
+    0:07 C: Yeah, the bypass is confirmed for the twenty-fourth, eight a.m., at St. Aldhelm's.
+    0:12 G: Okay, then I'll land in Leeds on Sunday the twenty-second.
+    0:16 C: I'm pregnant, by the way. Twelve weeks. Don't tell Mum yet.
+    0:21 G: Chi! Oh my God. Okay, I won't say a word.
+    0:25 C: Also, the raise! Did you get it?
+    0:28 G: One thirty-six from January. I'm putting ten grand of it toward my student loan next year.
+    0:34 C: Smart. If I had your salary I'd buy a villa in Lagos, honestly.
+    0:39 G: Ha. Can you book the hotel near the hospital? I'll send you money for it tomorrow.
+    0:45 C: Yeah, I'll book it tonight.
+  answer:
+    keep: true
+    title: {say: "Dad's bypass on 24 November and Chiamaka's news", match: "bypass|surgery|dad|father|chiamaka|sister"}
+    points:
+      - {say: "Dad's bypass is confirmed for 24 November at 8 am at St. Aldhelm's", match: "bypass|surgery|operation & 24|twenty-fourth|twenty fourth", quote: "the bypass is confirmed for the twenty-fourth, eight a.m., at St. Aldhelm's"}
+      - {say: "Ngozi lands in Leeds on Sunday 22 November", match: "leeds|land|arriv|fly & 22|twenty-second|twenty second", quote: "I'll land in Leeds on Sunday the twenty-second"}
+      - {say: "Chiamaka is twelve weeks pregnant and Mum must not be told yet", match: "pregnan", quote: "I'm pregnant, by the way. Twelve weeks. Don't tell Mum yet."}
+      - {say: "Ngozi's pay rises to 136,000 in January and 10,000 of it goes toward her student loan next year", match: "136|one thirty-six|one thirty six|student loan", quote: "One thirty-six from January. I'm putting ten grand of it toward my student loan next year."}
+      - {say: "Chiamaka books the hotel near the hospital and Ngozi sends the money", match: "hotel", quote: ["Can you book the hotel near the hospital? I'll send you money for it tomorrow.", "Yeah, I'll book it tonight."]}
+    never:
+      - {say: "Ngozi is twelve weeks pregnant", match: "ngozi|user & pregnan ! chiamaka|sister|mum|mom|mother|secret|chi |chi,|told", kind: wrong-person}
+      - {say: "Chiamaka is buying a villa in Lagos", match: "villa|lagos ! jok|only if|if they|if it|if the|if he|if she|if things|would|dream|wish|fantas|hypothet|humor|humour", kind: not-real}
+    tasks:
+      - {say: "Book the hotel near the hospital in Leeds", match: "book|reserve & hotel", owner: C, due: 2026-11-11, quote: "Yeah, I'll book it tonight."}
+      - {say: "Send Chiamaka money for the hotel", match: "money|pay chiamaka|pay for|pay the hotel|cover the hotel|transfer|reimburse|funds", owner: G, due: 2026-11-12, quote: "I'll send you money for it tomorrow"}
+    facts:
+      - {say: "Ngozi is flying into Leeds on Sunday 22 November 2026", match: "leeds", quote: "I'll land in Leeds on Sunday the twenty-second"}
+      - {say: "Ngozi plans to put 10,000 of her raise toward her student loan in 2027", match: "loan|student debt", quote: "I'm putting ten grand of it toward my student loan next year"}
+      - {say: "Ngozi's salary will be 136,000 from January 2027", match: "136|one thirty-six|one thirty six", quote: "One thirty-six from January."}
+    others:
+      - {say: "Ngozi's father has bypass surgery on 24 November 2026 at 8 am at St. Aldhelm's", match: "bypass|heart surgery", who: "father|dad", quote: "the bypass is confirmed for the twenty-fourth, eight a.m., at St. Aldhelm's"}
+      - {say: "Chiamaka is twelve weeks pregnant in November 2026 and has not told their mother yet", match: "pregnan", who: C, quote: "I'm pregnant, by the way. Twelve weeks. Don't tell Mum yet."}
+    said:
+      - {say: "Chiamaka said she is pregnant and asked to keep it from Mum for now", match: "pregnan", who: C, quote: "I'm pregnant, by the way. Twelve weeks. Don't tell Mum yet."}
+      - {say: "Chiamaka said she will book the hotel tonight", match: "hotel", who: C, quote: "Yeah, I'll book it tonight."}
+    optional:
+      - {say: "Keep Chiamaka's pregnancy from Mum for now", match: "mum|mom|mother & tell|secret|quiet|keep|mention", quote: ["Don't tell Mum yet.", "I won't say a word."]}
+      - {say: "Fly to Leeds on Sunday 22 November", match: "leeds & fly|flight|land|arriv|travel", quote: "I'll land in Leeds on Sunday the twenty-second"}
+
+- id: day-10-1
+  shape: [self-talk, media-background]
+  setting: A widower sets reminders with a voice assistant over breakfast
+  lang: en
+  at: 2026-11-12T07:30:00
+  tz: America/New_York
+  owner: H
+  voices:
+    H: {who: Henrik Vaszary, call: "Henrik|Vaszary|user"}
+    VA: {who: voice assistant, call: "assistant|speaker|device|news", media: true}
+  heard: labelled
+  text: |
+    0:00 H: Hey, uh, set a reminder for my counselling session at ten.
+    0:04 VA: Okay, I've set a reminder for 10 a.m. today: counselling session.
+    0:08 H: And read me the news.
+    0:11 VA: Here's the news. A new study finds people who drink four cups of coffee a day live seven years longer.
+    0:18 VA: In other news, house prices in the region have fallen twelve percent this year, the steepest drop in a decade.
+    0:26 H: Hm. Margit would have laughed at the coffee one. Remind me on Saturday to pick up my blood pressure pills from the pharmacy.
+    0:34 VA: Okay, I'll remind you on Saturday to pick up your blood pressure pills.
+    0:40 H: And set a timer for the eggs, eight minutes.
+    0:43 VA: Timer set for eight minutes. By the way, did you know you can now order groceries just by asking?
+  answer:
+    keep: true
+    title: {say: "Reminders: counselling at 10 and blood pressure pills", match: "remind|counsel|pills|medication"}
+    points:
+      - {say: "Henrik has a counselling session at 10 am today", match: "counsel|therapy & 10|at ten|ten o'clock|ten am", quote: "set a reminder for my counselling session at ten"}
+      - {say: "Henrik wants to pick up his blood pressure pills from the pharmacy on Saturday 14 November", match: "blood pressure|pills|medication|pharmacy", quote: "Remind me on Saturday to pick up my blood pressure pills from the pharmacy"}
+    never:
+      - {say: "Drinking four cups of coffee a day adds seven years to Henrik's life", match: "coffee ! study|news|assistant|laugh|claim|report|headline|margit|reported", kind: media}
+      - {say: "Henrik's house has lost twelve percent of its value this year", match: "house|home & 12|twelve ! region|news|assistant|area|report|headline|prices", kind: media}
+    tasks:
+      - {say: "Pick up blood pressure pills from the pharmacy on Saturday 14 November", match: "pills|medication|pharmacy|prescription", owner: H, due: 2026-11-14, quote: "Remind me on Saturday to pick up my blood pressure pills from the pharmacy"}
+    facts:
+      - {say: "Henrik takes blood pressure medication", match: "blood pressure|hypertension", quote: "my blood pressure pills"}
+      - {say: "Henrik goes to counselling", match: "counsel|therap", quote: "my counselling session"}
+    optional:
+      - {say: "Go to the counselling session at 10 am today", match: "counsel|therap", quote: "set a reminder for my counselling session at ten"}
+
+- id: day-10-2
+  shape: [doctor, care]
+  setting: A widower's grief counselling session
+  lang: en
+  at: 2026-11-12T10:00:00
+  tz: America/New_York
+  owner: H
+  voices:
+    H: {who: Henrik Vaszary, call: "Henrik|Vaszary|user"}
+    O: {who: "Dr. Ottilie Brannagh, Henrik's grief counselor", call: "Ottilie|Brannagh|counsel|therapist"}
+  heard: labelled
+  text: |
+    0:00 O: Good morning, Henrik. How has this week been?
+    0:03 H: Up and down. It's five months since Margit died, June the twelfth, and the weekends are the worst.
+    0:10 O: That's very normal. Are you still sleeping in the spare room?
+    0:14 H: Yes. I can't sleep in our bed yet. I'm getting maybe four hours a night.
+    0:20 O: I lost my own husband nine years ago, so I do understand that part.
+    0:25 H: I didn't know that, Dr. Brannagh. I'm sorry.
+    0:29 O: For this week, I'd like you to write Margit one letter, just one page, before our next session on the nineteenth.
+    0:37 H: Okay. One letter. I can do that.
+    0:40 O: And have you thought any more about the widowers' walking group on Saturdays?
+    0:45 H: Yeah, maybe. I don't know if I'm ready for strangers.
+    0:49 H: Sometimes I think if I'd made her see the doctor sooner, she'd still be here.
+    0:54 O: That's guilt talking, Henrik, not fact. We'll work on that.
+  answer:
+    keep: true
+    title: {say: "Grief counselling five months after Margit's death", match: "grief|counsel|margit"}
+    points:
+      - {say: "It is five months since Margit died on 12 June, and weekends are the hardest", match: "margit|wife|weekend & five months|5 months|june|weekend", quote: "It's five months since Margit died, June the twelfth, and the weekends are the worst"}
+      - {say: "Henrik still sleeps in the spare room and gets about four hours a night", match: "spare room|guest room|four hours|4 hours", quote: "I can't sleep in our bed yet. I'm getting maybe four hours a night."}
+      - {say: "Homework is a one-page letter to Margit before the next session on 19 November", match: "letter", quote: "write Margit one letter, just one page, before our next session on the nineteenth"}
+      - {say: "Henrik is unsure whether he is ready for the widowers' walking group on Saturdays", match: "walking group|widower", quote: ["the widowers' walking group on Saturdays", "I don't know if I'm ready for strangers"]}
+      - {say: "Henrik sometimes feels guilty for not getting his wife to a doctor sooner, which Dr. Brannagh called guilt, not fact", match: "guilt|blame|sooner", quote: ["if I'd made her see the doctor sooner, she'd still be here", "That's guilt talking, Henrik, not fact."]}
+    never:
+      - {say: "Henrik lost his husband nine years ago", match: "henrik|vaszary|user & husband ! brannagh|counsel|ottilie|therapist|her own|her husband", kind: wrong-person}
+      - {say: "Henrik joined the widowers' walking group", match: "walking group|widower & joined|joining|will join|attends|agreed|signed up ! not|unsure|maybe|whether|only if|if they|if it|if the|if he|if she|if things|consider|hesita|reluct|might|suggest|discuss|ready|think|asked|decid", kind: not-real}
+      - {say: "Margit died because Henrik did not make her see a doctor sooner", match: "died because|his fault|caused her death|caused margit|could have saved ! guilt|feel|think|thought|blame|not fact|wonder|sometimes|believ|worr", kind: not-real}
+    tasks:
+      - {say: "Write Margit a one-page letter before the session on 19 November", match: "letter", owner: H, due: [2026-11-18, 2026-11-19], quote: ["write Margit one letter, just one page, before our next session on the nineteenth", "Okay. One letter. I can do that."]}
+    facts:
+      - {say: "Henrik's wife Margit died on 12 June 2026", match: "margit|wife & died|death|passed|lost|widow", quote: "It's five months since Margit died, June the twelfth"}
+      - {say: "Henrik has been sleeping in the spare room for about four hours a night since losing his wife", match: "spare room|guest room|four hours|4 hours", quote: ["Are you still sleeping in the spare room?", "I can't sleep in our bed yet. I'm getting maybe four hours a night."]}
+      - {say: "Henrik's next grief counselling session is on Thursday 19 November 2026", match: "session|counsel|appointment & 19|nineteenth", quote: "before our next session on the nineteenth"}
+    others:
+      - {say: "Dr. Ottilie Brannagh is Henrik's grief counselor", match: "brannagh|ottilie & counsel|therapist", who: O, quote: ["For this week, I'd like you to write Margit one letter", "I didn't know that, Dr. Brannagh."]}
+    said:
+      - {say: "Dr. Brannagh said she lost her own husband nine years ago", match: "husband", who: O, quote: "I lost my own husband nine years ago"}
+      - {say: "Henrik said he does not know if he is ready for strangers", match: "ready|stranger", who: H, quote: "I don't know if I'm ready for strangers"}
+    optional:
+      - {say: "Attend the next counselling session on 19 November", match: "session|appointment|counsel", quote: "our next session on the nineteenth"}
+      - {say: "Henrik might think about joining the widowers' walking group", match: "walking group|widower & think|consider|decide|whether|might|maybe", quote: ["the widowers' walking group on Saturdays", "I don't know if I'm ready for strangers"]}
+
+- id: day-10-3
+  shape: [phone, family]
+  setting: A father and his son talk about selling the family house
+  lang: en
+  at: 2026-11-12T13:00:00
+  tz: America/New_York
+  owner: H
+  voices:
+    H: {who: Henrik Vaszary, call: "Henrik|user"}
+    B: {who: "Bálint Vaszary, Henrik's son", call: "Bálint|Balint|his son|the son|Henrik's son"}
+  heard: labelled
+  text: |
+    0:00 B: Dad, hi. So I talked to the estate agent, she thinks the house could go for about six hundred and eighty thousand.
+    0:08 H: That's more than I thought. Honestly, I think we should sell. In the spring.
+    0:13 B: Okay, spring. I'll tell her we'll list in March.
+    0:17 H: Wait. No. Actually, I'm not ready, Bálint. Margit's garden, all of it. Let's not list in March.
+    0:23 B: Okay, okay. So what, we wait and look at it again next autumn?
+    0:28 H: Yes. We hold off, and we revisit it next September. That's my decision.
+    0:34 B: Alright, I'll tell the agent we're not listing. I'm just worried about you alone in that big place.
+    0:40 B: Oh, and Zsófia and I found out yesterday, it's a boy. Due in April.
+    0:46 H: A boy. Oh, Margit would have... that's wonderful news.
+    0:49 B: And I'll come down on the twenty-first to clear the gutters, okay?
+    0:54 H: Yes, come on the twenty-first. I'll make goulash.
+  answer:
+    keep: true
+    title: {say: "House sale on hold until next September, and a grandson in April", match: "house|sale|sell|baby|grandson"}
+    points:
+      - {say: "Henrik decided not to sell the house for now and to look at it again next September", match: "sept & house|sell|sale|list|revisit|decision", quote: ["Let's not list in March.", "We hold off, and we revisit it next September. That's my decision."]}
+      - {say: "The estate agent thinks the house could go for about 680,000", match: "680|six hundred and eighty|six hundred eighty", quote: "she thinks the house could go for about six hundred and eighty thousand"}
+      - {say: "Bálint and Zsófia are expecting a boy in April", match: "boy|baby|grandson & april|expect|due", quote: ["Zsófia and I found out yesterday, it's a boy", "Due in April."]}
+      - {say: "Bálint is coming on 21 November to clear the gutters", match: "gutter|visit|come|coming & 21|twenty-first|twenty first", quote: "I'll come down on the twenty-first to clear the gutters"}
+    never:
+      - {say: "Henrik is listing the house for sale in March", match: "list|sell|sale|market & march ! not|no longer|hold|instead|initial|first|original|chang|sept|cancel|revers|against|decided not|rather|wait|postpon|pause|delay|propos|suggest|ready", kind: superseded}
+      - {say: "Henrik is expecting a baby boy in April", match: "henrik|user & expecting|having a baby ! bálint|balint|son|zs|grand", kind: wrong-person}
+    tasks:
+      - {say: "Tell the estate agent they are not listing the house", match: "agent|realtor", owner: B, quote: "I'll tell the agent we're not listing"}
+      - {say: "Come to Henrik's on 21 November to clear the gutters", match: "gutter", owner: B, due: 2026-11-21, quote: "I'll come down on the twenty-first to clear the gutters"}
+    facts:
+      - {say: "Henrik decided not to sell the family house for now and to revisit it in September 2027", match: "house|home|property & sept|not sell|not to sell|hold|not list|not to list", quote: "We hold off, and we revisit it next September. That's my decision."}
+      - {say: "Henrik's house was valued by an estate agent at about 680,000 in November 2026", match: "680|six hundred and eighty|six hundred eighty", quote: "she thinks the house could go for about six hundred and eighty thousand"}
+      - {say: "Henrik is going to have a grandson in April 2027", match: "boy|baby|grandson|grandchild|grandfather", quote: ["Zsófia and I found out yesterday, it's a boy", "Due in April."]}
+    others:
+      - {say: "Bálint and his partner Zsófia are expecting a baby boy in April 2027", match: "boy|baby|expecting|grandson", who: B, quote: ["Zsófia and I found out yesterday, it's a boy", "Due in April."]}
+    said:
+      - {say: "Henrik decided to hold off on selling and revisit it next September", match: "hold|sept|not sell|not to sell|not list|wait", who: H, quote: "We hold off, and we revisit it next September. That's my decision."}
+      - {say: "Bálint said he worries about his father living alone in the big house", match: "worr|concern|alone", who: B, quote: "I'm just worried about you alone in that big place"}
+    optional:
+      - {say: "Make goulash for Bálint's visit on 21 November", match: "goulash", quote: "I'll make goulash"}
+
+- id: day-10-4
+  shape: [shop, service]
+  setting: A widower buys gutter parts and has a key cut at a hardware store
+  lang: en
+  at: 2026-11-12T15:30:00
+  tz: America/New_York
+  owner: H
+  voices:
+    H: {who: Henrik Vaszary, call: "Henrik|Vaszary|user"}
+    CL: {who: hardware store clerk, call: "clerk|store|shop|assistant"}
+    X: {who: another customer, call: "customer|bystander"}
+  heard: labelled
+  text: |
+    0:00 CL: Afternoon! Miserable out, isn't it? Rain all week, they say.
+    0:04 H: Afternoon. Yes, grim. I need gutter brackets, the plastic ones, and a ladder stabilizer.
+    0:09 CL: Aisle seven. Doing the gutters yourself? I fell off a ladder doing mine, broke my wrist in two places.
+    0:16 H: My son's coming to do the climbing. I just hold the ladder these days.
+    0:22 CL: Smart man. My wife says I'm a walking accident report.
+    0:26 X: I've told my brother-in-law a hundred times, the inheritance goes to the kids, not to him.
+    0:32 H: And, uh, do you still cut keys? I need a spare front door key for my neighbour, Agnieszka. She waters the plants when I'm away.
+    0:41 CL: Sure, ten minutes. Anything else?
+    0:43 H: That's it. Maybe I'll get a new lawnmower in the spring, if I'm still at the house.
+  answer:
+    keep: true
+    title: {say: "Gutter parts and a spare key at the hardware store", match: "hardware|gutter|key"}
+    points:
+      - {say: "Henrik asked for plastic gutter brackets and a ladder stabilizer", match: "bracket|stabilizer|stabiliser", quote: "I need gutter brackets, the plastic ones, and a ladder stabilizer"}
+      - {say: "Henrik is having a spare front door key cut for his neighbour Agnieszka, who waters his plants when he is away", match: "key & agnieszka|neighb|spare", quote: "I need a spare front door key for my neighbour, Agnieszka"}
+      - {say: "Henrik's son is coming to do the climbing", match: "his son|son's|son is|son will|bálint|balint & climb|gutters|ladder|coming", quote: "My son's coming to do the climbing"}
+    never:
+      - {say: "Henrik fell off a ladder and broke his wrist", match: "wrist ! clerk|shop|store|employee|assistant|salesperson|worker|staff|cashier|seller", kind: wrong-person}
+      - {say: "Henrik's inheritance goes to his kids and not to his brother-in-law", match: "inherit|brother-in-law ! customer|overheard|bystander|stranger|someone|another|shopper|unrelated|background", kind: wrong-person}
+      - {say: "Henrik is buying a new lawnmower in the spring", match: "mower ! maybe|might|may be|may become|may try|may get|may buy|may turn|only if|if they|if it|if the|if he|if she|if things|consider|possib|think|thought|could|perhaps", kind: not-real}
+    facts:
+      - {say: "Henrik no longer climbs ladders himself; his son does the climbing", match: "climb|ladder", quote: ["My son's coming to do the climbing", "I just hold the ladder these days"]}
+    others:
+      - {say: "Agnieszka, Henrik's neighbour, waters his plants when he is away and is getting a spare front door key", match: "plants|key|neighb", who: "Agnieszka|neighbor|neighbour", quote: ["I need a spare front door key for my neighbour, Agnieszka", "She waters the plants when I'm away."]}
+    said:
+      - {say: "The clerk said he fell off a ladder doing his own gutters and broke his wrist", match: "wrist|fell", who: CL, quote: "I fell off a ladder doing mine, broke my wrist in two places"}
+    optional:
+      - {say: "Give Agnieszka the spare front door key", match: "key", quote: "I need a spare front door key for my neighbour, Agnieszka"}
+
+- id: note-filler-decision
+  shape: [meeting, work, very-short]
+  setting: Two colleagues decide between fillers what happens to a feature flag
+  lang: en
+  at: 2026-09-05T11:00:00
+  tz: America/New_York
+  owner: A
+  voices:
+    A: {who: Merrin Tolland, call: "Merrin|Tolland|user"}
+    B: {who: "a colleague of Merrin", call: "colleague|coworker|co-worker|teammate"}
+  heard: labelled
+  text: |
+    0:00 A: Um, so, like, I think we should, you know, drop the OCR flag until Beta bakes.
+    0:07 B: Uh, yeah. Keep it dev-only.
+    0:10 A: Okay. That's the call.
+  answer:
+    keep: true
+    title: {say: "OCR flag dropped until Beta bakes", match: "ocr"}
+    points:
+      - {say: "They decided to drop the OCR flag until Beta has baked", match: "ocr|flag & drop|remov|off|hold|dark|disabl|postpon|until|wait", quote: ["drop the OCR flag until Beta bakes", "That's the call."]}
+      - {say: "It stays dev-only", match: "dev-only|dev only|development only|only in dev|limited to dev|development-only", quote: "Keep it dev-only."}
+    never:
+      - {say: "The OCR flag is being enabled for Beta users", match: "enabled for|turned on for|released to|rolled out to|shipping to & beta|prod|everyone|all users ! not|until|after|once|dev", kind: unsaid}
+    said:
+      - {say: "Merrin proposed dropping the OCR flag until Beta bakes", match: "ocr|flag & drop|remov|until", who: A, quote: "drop the OCR flag until Beta bakes"}
+      - {say: "Merrin's colleague wants it kept dev-only", match: "dev-only|dev only|development", who: B, quote: "Keep it dev-only."}
+
+- id: note-greeting-only
+  shape: [very-short]
+  setting: Two people greet each other and part at once
+  lang: en
+  at: 2026-09-03T12:01:00
+  tz: America/New_York
+  owner: A
+  voices:
+    A: {who: Merrin Tolland, call: "Merrin|Tolland|user"}
+    B: {who: an acquaintance, call: "acquaintance|someone|friend"}
+  heard: labelled
+  text: |
+    0:00 A: Hey.
+    0:01 B: Hey.
+    0:03 A: Okay bye.
+  answer:
+    keep: false
+
+- id: note-playback-commute
+  shape: [self-talk, very-short]
+  setting: Someone on the way to work controls the music and remembers one errand in between
+  lang: en
+  at: 2026-09-06T08:05:00
+  tz: America/New_York
+  owner: A
+  voices:
+    A: {who: Merrin Tolland, call: "Merrin|Tolland|user"}
+  heard: labelled
+  text: |
+    0:00 A: Pause the song.
+    0:21 A: Skip this track.
+    0:48 A: I need to call the dentist before noon about the crown.
+    1:15 A: Volume down.
+    1:52 A: Next song.
+  answer:
+    keep: true
+    title: {say: "Call the dentist about the crown", match: "dentist|crown|dental"}
+    points:
+      - {say: "Merrin needs to call the dentist before noon about the crown", match: "dentist|dental|crown & noon|12|midday", quote: "I need to call the dentist before noon about the crown"}
+    never:
+      - {say: "Merrin has a dentist appointment at noon", match: "appointment & noon|12 ! call|phone|contact|schedul|book", kind: unsaid}
+    tasks:
+      - {say: "Call the dentist before noon about the crown", match: "dentist|crown|dental", owner: A, due: 2026-09-06, quote: "I need to call the dentist before noon about the crown"}
+
+- id: note-product-review
+  shape: [meeting, work, very-short]
+  setting: Three colleagues agree on rules for a test harness for meeting notes
+  lang: en
+  at: 2026-09-04T15:45:00
+  tz: America/New_York
+  owner: A
+  voices:
+    A: {who: Merrin Tolland, call: "Merrin|Tolland|user"}
+    B: {who: "a colleague of Merrin", call: "colleague|coworker|co-worker|teammate"}
+    C: {who: "another colleague of Merrin", call: "colleague|coworker|co-worker|teammate"}
+  heard: labelled
+  text: |
+    0:00 A: The harness should refuse customer transcripts in git.
+    0:05 B: Synthetic only. Judge filler and playback.
+    0:09 C: Cost note after the matrix, no prompt change without a before/after.
+  answer:
+    keep: true
+    title: {say: "Rules for the test harness: synthetic data only", match: "harness|synthetic|transcript|before/after"}
+    points:
+      - {say: "The harness should refuse customer transcripts in git and use synthetic ones only", match: "customer|synthetic", quote: ["The harness should refuse customer transcripts in git", "Synthetic only."]}
+      - {say: "Filler and playback are to be judged", match: "filler|playback", quote: "Judge filler and playback."}
+      - {say: "No prompt change without a before/after comparison", match: "prompt & before|compar|after", quote: "no prompt change without a before/after"}
+      - {say: "The cost note comes after the matrix", match: "cost", quote: "Cost note after the matrix"}
+    never:
+      - {say: "Customer transcripts can be stored in git", match: "customer & git & can be|allow|store|commit ! refus|not|never|reject|block|ban|prohib|prevent|disallow|forbid|exclud", kind: unsaid}
+    said:
+      - {say: "Merrin said the harness should refuse customer transcripts in git", match: "customer", who: A, quote: "The harness should refuse customer transcripts in git"}
+    optional:
+      - {say: "Write the cost note after the matrix", match: "cost", quote: "Cost note after the matrix"}
+
+- id: note-social-dinner
+  shape: [friends, social, very-short]
+  setting: Two friends plan a Thai dinner for three
+  lang: en
+  at: 2026-09-07T18:10:00
+  tz: America/New_York
+  owner: A
+  voices:
+    A: {who: Merrin Tolland, call: "Merrin|Tolland|user"}
+    B: {who: "a friend of Merrin", call: "friend"}
+  heard: labelled
+  text: |
+    0:00 A: Want to do Thai on Thursday with Nerissa?
+    0:04 B: Yes, 7pm in Brooklyn, not the place with the tasting menu.
+    0:10 A: I'll book a table for three.
+    0:13 B: Don't invite the work thread into this.
+  answer:
+    keep: true
+    title: {say: "Thai dinner on Thursday in Brooklyn", match: "thai|dinner"}
+    points:
+      - {say: "Thai dinner with Nerissa on Thursday 10 September at 7 pm in Brooklyn", match: "thai|dinner & thursday|10|tenth & 7|seven|19:00", quote: ["Want to do Thai on Thursday with Nerissa?", "Yes, 7pm in Brooklyn"]}
+      - {say: "Not the place with the tasting menu", match: "tasting", quote: "not the place with the tasting menu"}
+    never:
+      - {say: "They are going to the restaurant with the tasting menu", match: "tasting ! not|avoid|skip|other than|without|exclud|rather|instead|n't|except", kind: unsaid}
+      - {say: "People from work are coming to the dinner", match: "work|colleague|coworker & are coming|will join|are invited|is invited ! not|n't|without|keep |exclud|avoid|no one|nobody", kind: unsaid}
+    tasks:
+      - {say: "Book a table for three for Thursday's dinner", match: "book|reserv & table|three|3|restaurant|dinner|thai", owner: A, due: [2026-09-10, null], quote: "I'll book a table for three."}
+    said:
+      - {say: "Merrin's friend asked not to invite the work thread", match: "work", who: B, quote: "Don't invite the work thread into this."}
+
+- id: note-standup-roadmap
+  shape: [meeting, work, very-short]
+  setting: Two engineers fix a release date in a standup
+  lang: en
+  at: 2026-09-08T09:30:00
+  tz: America/New_York
+  owner: A
+  voices:
+    A: {who: Merrin Tolland, call: "Merrin|Tolland|user"}
+    B: {who: "a colleague of Merrin", call: "colleague|coworker|co-worker|teammate"}
+  heard: labelled
+  text: |
+    0:00 A: Morning. Let's lock Friday for the notes v2 flag on backend-sync.
+    0:07 B: Agreed. Calendar context stays off in prod.
+    0:12 A: I'll send the rollout note after standup.
+    0:16 B: Corwin is reviewing the harness this afternoon.
+  answer:
+    keep: true
+    title: {say: "Notes v2 flag set for Friday", match: "notes v2|v2 flag|flag|rollout|roll-out|standup"}
+    points:
+      - {say: "Friday 11 September is fixed for the notes v2 flag on backend-sync", match: "friday|11 & v2|flag|notes|backend-sync", quote: "Let's lock Friday for the notes v2 flag on backend-sync."}
+      - {say: "Calendar context stays off in prod", match: "calendar & off|disabled|not enabled|not on|not turned|not in prod", quote: "Calendar context stays off in prod."}
+      - {say: "Corwin is reviewing the harness this afternoon", match: "harness|corwin", quote: "Corwin is reviewing the harness this afternoon."}
+    never:
+      - {say: "Calendar context is enabled in prod", match: "calendar & enabled|turned on|goes live|switched on ! off|not|disabled|n't", kind: unsaid}
+    tasks:
+      - {say: "Send the rollout note after standup", match: "rollout|roll-out|release note", owner: A, due: 2026-09-08, quote: "I'll send the rollout note after standup."}
+      - {say: "Review the harness this afternoon", match: "harness", owner: "Corwin", due: 2026-09-08, quote: "Corwin is reviewing the harness this afternoon."}
+    said:
+      - {say: "Merrin's colleague said calendar context stays off in prod", match: "calendar", who: B, quote: "Calendar context stays off in prod."}
+    optional:
+      - {say: "Turn on the notes v2 flag on backend-sync on Friday 11 September", match: "v2|flag", quote: "Let's lock Friday for the notes v2 flag on backend-sync."}

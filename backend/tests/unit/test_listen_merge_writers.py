@@ -181,7 +181,7 @@ async def test_rollover_drains_old_writer_while_successor_keeps_recording(record
     await speak(archive, 0, 1, CID)
 
     if decode_failure:
-        await controller.rollover_after_transcript_decode_failure()
+        await controller.rollover_unwritable_conversation()
     else:
         plan = _LifecyclePlan(ConversationLifecycleAction.process_and_create_new, recording.source)
         assert await controller._lifecycle_act(CID, plan)

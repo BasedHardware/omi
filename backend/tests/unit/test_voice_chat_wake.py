@@ -63,6 +63,20 @@ async def test_disconnect_and_failure_release_the_waiter(redis_client):
     await wake.publish_voice_message('user-a', str(uuid4()))
 
 
+CLOSED = 'unable to perform operation on <TCPTransport closed=True reading=False 0x1234>; the handler is closed'
+
+
+@pytest.mark.asyncio
+async def test_publish_replaces_a_closed_transport_and_never_raises_for_one(redis_client):
+    redis_client.xadd.side_effect = [RuntimeError(CLOSED), '1-0']
+    assert await wake.publish_voice_inbox_message('user-a', 'key-1', 'message-1') is True
+    redis_client.xadd.side_effect = RuntimeError(CLOSED)
+    assert await wake.publish_voice_inbox_message('user-a', 'key-1', 'message-1') is False
+    redis_client.xadd.side_effect = RuntimeError('unexpected client state')
+    with pytest.raises(RuntimeError, match='unexpected client state'):
+        await wake.publish_voice_message('user-a', 'message-1')
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failed_command', ['EVAL', 'XREAD'])
 async def test_closed_transport_is_replaced_before_next_wait(monkeypatch, failed_command):
