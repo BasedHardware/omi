@@ -26,27 +26,19 @@ func segments(raw ...string) pushd.TranscriptItem {
 	return item
 }
 
-// Expected bytes were produced by Python: httpx 0.28's json= encoding of the projected
-// payload, and json.dumps(..., separators=(',', ':')) for the dead-letter copy.
-func TestTranscriptBodyMatchesHttpxAndTheDeadLetterMatchesJSONDumps(t *testing.T) {
+// Expected bytes were produced by Python: httpx 0.28's json= encoding of the projected payload.
+func TestTranscriptBodyMatchesHttpx(t *testing.T) {
 	t.Parallel()
 	item := segments(
 		`{"text": "caf\u00e9 \ud83d\ude00 \u007f", "speaker": "SPEAKER_00", "start": 1.5, "end": 2.0, "audio_source": "mic", "is_user": false, "person_id": null, "speaker_match_scores": {"a": 0.5}, "nested": {"k": [1, {"x": "\u2028"}], "k": "last"}, "text": "dup\n\u0001\"", "provider_speaker": 3}`,
 		`{"text": "caf\u00e9 \ud83d\ude00 \u007f \u2028", "n": [1, -0.25, 1e-07, {"x": true}]}`,
 	)
-	body, err := transcriptBody(item.Segments, "uid-é", false)
+	body, err := transcriptBody(item.Segments, "uid-é")
 	want := "{\"segments\":[{\"text\":\"dup\\n\\u0001\\\"\",\"speaker\":\"SPEAKER_00\",\"start\":1.5,\"end\":2.0,\"is_user\":false," +
 		"\"person_id\":null,\"nested\":{\"k\":\"last\"}},{\"text\":\"café 😀 \x7f  \",\"n\":[1,-0.25,1e-07,{\"x\":true}]}]," +
 		"\"session_id\":\"uid-é\"}"
 	if err != nil || string(body) != want {
 		t.Fatalf("httpx body:\n got %s\nwant %s (%v)", body, want, err)
-	}
-	ascii, err := transcriptBody(item.Segments, "uid-é", true)
-	wantASCII := `{"segments":[{"text":"dup\n\u0001\"","speaker":"SPEAKER_00","start":1.5,"end":2.0,"is_user":false,` +
-		`"person_id":null,"nested":{"k":"last"}},{"text":"caf\u00e9 \ud83d\ude00 \u007f \u2028","n":[1,-0.25,1e-07,{"x":true}]}],` +
-		`"session_id":"uid-\u00e9"}`
-	if err != nil || string(ascii) != wantASCII {
-		t.Fatalf("json.dumps body:\n got %s\nwant %s (%v)", ascii, wantASCII, err)
 	}
 }
 
@@ -118,7 +110,7 @@ func TestRetriesFollowPythonsScheduleAndADeterministic4xxIsFinal(t *testing.T) {
 	letters := b.deadLetters(t)
 	wantPrefix := `{"webhook_name":"realtime_transcript_webhook","webhook_url":"` + e.server.URL + `/hook?uid=` + b.uid +
 		`","status_code":502,"error":"HTTP 502","idempotency_key":"` + got[0].key +
-		`","payload":{"segments":[{"text":"caf\u00e9"}],"session_id":"` + b.uid + `"},"failed_at":"2026-12-09T10:00:00.123456+00:00"}`
+		`","source_id":null,"failed_at":"2026-12-09T10:00:00.123456+00:00"}`
 	if len(letters) != 1 || letters[0]["raw"] != wantPrefix {
 		t.Fatalf("dead letter:\n got %v\nwant %s", letters, wantPrefix)
 	}
@@ -157,7 +149,7 @@ func TestAudioPostsOneSecondChunksWithSampleRateAndStopsAtTheFirstFailure(t *tes
 		t.Fatal(err)
 	}
 	letters := b2.deadLetters(t)
-	if n := len(failing.requests()); n != 2 || len(letters) != 1 || letters[0]["payload"] != nil ||
+	if n := len(failing.requests()); n != 2 || len(letters) != 1 || letters[0]["source_id"] != nil ||
 		letters[0]["webhook_name"] != "send_audio_bytes_developer_webhook" {
 		t.Fatalf("stop at first failure: %d requests, letters %v", n, letters)
 	}

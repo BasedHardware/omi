@@ -11,7 +11,6 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]  # langchain @tool decorator partially typed
 from langchain_core.runnables import RunnableConfig
 
-import database.users as users_db
 
 from utils.retrieval.tools.integration_base import (
     resolve_config_uid,
@@ -58,29 +57,6 @@ def _format_health_date(value: Any, clock: DisplayClock) -> str:
         except ValueError:
             pass
     return format_date(value, clock)
-
-
-def get_apple_health_data(uid: str, data_type: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """
-    Retrieve stored Apple Health data for a user.
-
-    Args:
-        uid: User ID
-        data_type: Optional specific data type to retrieve ('steps', 'sleep', 'heart_rate', 'workouts', 'active_energy')
-
-    Returns:
-        Health data dict or None if not found
-    """
-    integration = users_db.get_integration(uid, 'apple_health')
-    if not integration:
-        return None
-
-    health_data: Dict[str, Any] = integration.get('health_data', {})
-
-    if data_type:
-        return health_data.get(data_type)
-
-    return health_data
 
 
 def prepare_apple_health_access(

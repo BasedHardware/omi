@@ -168,10 +168,12 @@ extension ServerConversation {
   func onAudioClock(segments: [TranscriptSegment], startedAt: Date) -> ServerConversation {
     ServerConversation(
       id: id, createdAt: createdAt, updatedAt: updatedAt, startedAt: startedAt, finishedAt: finishedAt,
+      arrivalAt: arrivalAt, isFromCache: isFromCache,
       structured: structured, transcriptSegments: segments, transcriptSegmentsIncluded: transcriptSegmentsIncluded,
       geolocation: geolocation, photos: photos, appsResults: appsResults, source: source, language: language,
       audioFiles: audioFiles, conversationAudio: conversationAudio, status: status, homeStep: homeStep,
-      discarded: discarded,
+      tileState: tileState, transcriptionWaitState: transcriptionWaitState,
+      transcriptionAdmission: transcriptionAdmission, discarded: discarded,
       deleted: deleted, isLocked: isLocked, visibility: visibility, starred: starred, folderId: folderId,
       inputDeviceName: inputDeviceName,
       deferred: deferred, captureGroup: captureGroup)

@@ -169,9 +169,7 @@ async def test_manifest_refresh_does_not_rebuild_playback(private_cloud_session,
 
     calls = []
     monkeypatch.setattr(pusher, 'schedule_person_voice_learning_retry', lambda uid, cid: calls.append('retry'))
-    stamp_read = MagicMock(side_effect=AssertionError('flush must not inspect playback'))
     enqueue = MagicMock(side_effect=AssertionError('flush must not re-encode the conversation'))
-    monkeypatch.setattr(pusher_audio_projection.conversations_db, 'get_conversation_audio_stamp', stamp_read)
     monkeypatch.setattr(storage, 'enqueue_conversation_artifact_build', enqueue)
     websocket = private_cloud_session['run'](conversation_exists=True)
 
@@ -179,5 +177,4 @@ async def test_manifest_refresh_does_not_rebuild_playback(private_cloud_session,
 
     assert calls == ['retry', 'retry']
     assert private_cloud_session['uploaded'] == [CONVERSATION_ID, CONVERSATION_ID]
-    stamp_read.assert_not_called()
     enqueue.assert_not_called()

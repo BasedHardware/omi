@@ -197,11 +197,15 @@ def conversations_db():
     # ``transactional`` at module level alongside FieldFilter.
     firestore_v1_module.transactional = _decorator
     exceptions_module = ModuleType("google.api_core.exceptions")
+    exceptions_module.Aborted = type("Aborted", (Exception,), {})
     exceptions_module.AlreadyExists = type("AlreadyExists", (Exception,), {})
     exceptions_module.Conflict = type("Conflict", (Exception,), {})
     exceptions_module.DeadlineExceeded = type("DeadlineExceeded", (Exception,), {})
     exceptions_module.FailedPrecondition = type("FailedPrecondition", (Exception,), {})
+    exceptions_module.GoogleAPICallError = type("GoogleAPICallError", (Exception,), {})
+    exceptions_module.InvalidArgument = type("InvalidArgument", (Exception,), {})
     exceptions_module.NotFound = type("NotFound", (Exception,), {})
+    exceptions_module.RetryError = type("RetryError", (Exception,), {})
 
     database_client = ModuleType("database._client")
     database_client.db = firestore

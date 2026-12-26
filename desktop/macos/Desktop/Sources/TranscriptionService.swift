@@ -721,10 +721,16 @@ class TranscriptionService: @unchecked Sendable {
           guard self.shouldReconnect else { return }
           self.connectToBackend(authHeader: authHeader)
         }
+      } catch AuthError.notSignedIn {
+        guard self.shouldReconnect else { return }
+        logError("TranscriptionService: Failed to get auth token", error: AuthError.notSignedIn)
+        self.onError?(TranscriptionError.connectionFailed(AuthError.notSignedIn))
       } catch {
         guard self.shouldReconnect else { return }
+        // Offline, the token refresh fails before the socket is even tried. That is the
+        // same outage as an unreachable socket and gets the same reconnect budget.
         logError("TranscriptionService: Failed to get auth token", error: error)
-        self.onError?(TranscriptionError.connectionFailed(error))
+        self.cleanupAndReconnect()
       }
     }
   }

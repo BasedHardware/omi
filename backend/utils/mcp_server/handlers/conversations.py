@@ -24,7 +24,7 @@ from utils.conversations.mcp_transcript_search import (
 from utils.conversations.search import keyword_search_conversation_ids, conversation_matches_date_range
 from utils.observability.fallback import record_fallback
 from utils.conversations.render import redact_conversation_for_list
-from utils.conversations import transcribing_hold
+from utils.conversations import history_gate, transcribing_hold
 from utils.external_read_contract import utc_window
 from utils.memory.product_authorization import ProductAuthorizationContext
 from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone
@@ -143,7 +143,7 @@ def conversation_cards_page_core(
                 )
             if resume is None and budget is not None and budget.truncated:
                 resume = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
-        return [transcribing_hold.project(row) for row in fetched[:limit]], resume
+        return history_gate.apply(uid, [transcribing_hold.project(row) for row in fetched[:limit]]), resume
 
     try:
         page, resume = mcp_conversation_pages.get_mcp_conversation_cards_page(
@@ -170,7 +170,7 @@ def conversation_cards_page_core(
             position={"ts": serialize_timestamp(resume[0]), "id": resume[1]},
             filters=filters,
         )
-    return [transcribing_hold.project(row) for row in page], next_cursor
+    return history_gate.apply(uid, [transcribing_hold.project(row) for row in page]), next_cursor
 
 
 def _card_page_filters(
@@ -233,7 +233,7 @@ def rest_conversation_retry_cursor(uid: str, offset: int, start_dt: Any, end_dt:
 
 def _read_conversations_by_id(uid: str, ids: List[str], **options: Any) -> List[Dict[str, Any]]:
     try:
-        return conversations_db.get_mcp_conversations_by_id(uid, ids, **options)
+        return history_gate.apply(uid, conversations_db.get_mcp_conversations_by_id(uid, ids, **options))
     except (transcript_multipart.MultipartReadExpired, conversation_markers.ConversationMarkersUnavailable) as exc:
         raise ToolExecutionError(
             'Transcript revision is temporarily unavailable.', code=-32603, http_status=503
@@ -536,7 +536,12 @@ def _ingested_conversations(
     except FailedPrecondition as exc:
         raise_conversation_index_error(exc)
     cards, stopped_after = _render_conversation_cards(
-        uid, [transcribing_hold.project(row) for row in page], arguments, zone, transcript_filters, budget
+        uid,
+        history_gate.apply(uid, [transcribing_hold.project(row) for row in page]),
+        arguments,
+        zone,
+        transcript_filters,
+        budget,
     )
     if stopped_after is not None:
         row = page[stopped_after]
@@ -1094,6 +1099,7 @@ class ConversationSearchHits:
     keyword_ids: List[str]
     vectors_ok: bool
     keyword_ok: bool
+    history_cutoff: Optional[datetime] = None
 
 
 class _VectorIndexUnconfigured(RuntimeError):
@@ -1127,6 +1133,9 @@ def search_conversation_hits(
     caller. ``mcp_search`` adds the MCP-specific 503 log event.
     """
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
+    history_cutoff = history_gate.HistoryGate(uid).cutoff()
+    if history_cutoff is not None and (start_dt is None or start_dt < history_cutoff):
+        start_dt = history_cutoff
     starts_at = int(start_dt.timestamp()) if start_dt is not None else None
     ends_at = int(end_dt.timestamp()) if end_dt is not None else None
 
@@ -1225,7 +1234,9 @@ def search_conversation_hits(
             code=-32009,
             http_status=503,
         )
-    return ConversationSearchHits(conversations[:limit], vector_ids, keyword_ids, vectors_ok, keyword_ok)
+    return ConversationSearchHits(
+        conversations[:limit], vector_ids, keyword_ids, vectors_ok, keyword_ok, history_cutoff
+    )
 
 
 def search_conversations(
@@ -1251,11 +1262,15 @@ def search_conversations(
     hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, mcp_search=True)
     coverage, unavailable = search_views.search_coverage(vectors_ok=hits.vectors_ok, keyword_ok=hits.keyword_ok)
     envelope: Dict[str, Any] = {"search_coverage": coverage, "unavailable_indexes": unavailable}
+    history_note = history_gate.search_note(hits.history_cutoff)
+    if history_note:
+        envelope["message"] = history_note
     if not hits.conversations:
         return {
             "conversations": [],
             **envelope,
-            "message": "No title or summary matches enough of this query. Search again with other words for the same "
+            "message": (f"{history_note} " if history_note else "")
+            + "No title or summary matches enough of this query. Search again with other words for the same "
             "thing, a name, or the language it was spoken in; try search_transcripts with the words as spoken; or "
             "browse a date window.",
         }

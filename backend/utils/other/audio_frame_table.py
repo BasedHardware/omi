@@ -76,6 +76,37 @@ def monotonic_frame_start(start: float, previous_end: float | None) -> float:
     return start
 
 
+# Every refusal of validate_frames: the pack's own bytes and manifest are intact, but its frames have no
+# trustworthy place in the recording.
+FRAME_TABLE_REFUSALS = {
+    'invalid capture frame table': 'frame_table_shape',
+    'invalid capture frame': 'frame_field',
+    'capture frames overlap': 'frame_overlap',
+    'capture gap marker differs from frame positions': 'frame_gap_marker',
+}
+# The other faults of a pack: its integrity is broken, or it is not the pack its manifest describes.
+BROKEN_PACK_REFUSALS = frozenset(
+    {
+        'capture frame media mismatch',
+        'capture gap count differs from frame table',
+        'capture pack owner mismatch',
+        'frame manifest checksum mismatch',
+        'frame manifest exceeds read bound',
+        'frame manifest owner mismatch',
+        'frame manifest requires generation',
+        'frame receipt owner mismatch',
+        'frame receipt sample mismatch',
+        'regional raw-live manifest requires a committed route',
+        'unknown capture frame schema',
+    }
+)
+
+
+def broken_pack_refusal(error: Exception) -> str:
+    """The exact fault for the job. Only our own texts: another error may name a storage path or quote the manifest."""
+    return str(error) if str(error) in BROKEN_PACK_REFUSALS else type(error).__name__
+
+
 class CaptureFrameOverlap(ValueError):
     """An immutable frame table violates capture order."""
 
@@ -352,14 +383,15 @@ def _manifest(
     manifest = json.loads(raw)
     if manifest['schema'] != 'audio_custody_v1':
         raise ValueError('unknown capture frame schema')
+    # Before the frames: a manifest of other media says nothing about this pack, not even that it is unreadable.
+    if expected_media is not None and manifest['media'] != expected_media:
+        raise ValueError('capture frame media mismatch')
     if require_frame_schema:
         if manifest['capture'].get('frame_schema') != FRAME_SCHEMA:
             raise ValueError('unknown capture frame schema')
         validate_frames(manifest['frames'], int(manifest['capture']['sample_rate']))
     else:
         validate_frames(manifest['frames'], int(manifest['capture']['sample_rate']), allow_empty=True)
-    if expected_media is not None and manifest['media'] != expected_media:
-        raise ValueError('capture frame media mismatch')
     if expected_gap_count is not None:
         # The writer counts both discontinuities and retained zero-sample frames.
         frames = manifest['frames']

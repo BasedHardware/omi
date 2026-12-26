@@ -12,7 +12,7 @@ backend/.venv/bin/python backend/scripts/retire_dead_queue_backlog.py --project 
 
 The script uses the read-only gcloud token explicitly, never interactive ADC.
 It defaults to dry-run. Counts use Firestore aggregation; bounded scans project
-creation time only. The historical table below came from stale_queue_audit.py.
+creation time only. The historical table below came from a since-removed audit script.
 It emits no document paths or user IDs.
 
 Dry-run at 2026-10-12 11:51 UTC (`writes: 0`):
