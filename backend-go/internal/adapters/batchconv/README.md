@@ -87,3 +87,6 @@ Python's record oracle is `internal/batchcompare/testdata/record/golden.json`.
 allows at most 1.05x Python's Firestore reads and writes per part. The
 generator's `_batch_idle_marker` contribution (`assignment_policy.py:29-56`) is
 not ported. No native-record unit carries that marker today.
+
+Session flushes preserve the first server arrival, including when the last
+words land later. See `TestLaterWordsKeepFirstArrival`.

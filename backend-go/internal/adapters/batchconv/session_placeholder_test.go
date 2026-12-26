@@ -146,3 +146,17 @@ func TestDiscardEmptyRemovesAPlaceholderTheSweepClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestLaterWordsKeepFirstArrival(t *testing.T) {
+	b := openV3(t)
+	b.row.Metadata.V3 = false
+	b.initialize(t)
+	before := b.fields(t, b.row.ConversationID)["arrival_at"]
+	one := b.words(t, 100, "first", 1, nil)
+	b.publish(t, 1, 300, one)
+	b.row.CaptureEnd = 103
+	got := b.publish(t, 2, 400, one, b.words(t, 102, "late", 2, nil))
+	if before == nil || got["arrival_at"] != before {
+		t.Fatalf("arrival moved from %v to %v", before, got["arrival_at"])
+	}
+}
