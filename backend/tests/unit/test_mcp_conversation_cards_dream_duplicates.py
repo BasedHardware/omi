@@ -53,6 +53,7 @@ class _Snapshot:
 class _Ref:
     def __init__(self, doc_id):
         self.id = doc_id
+        self.path = f'users/{UID}/conversations/{doc_id}'
 
 
 class _Query:
@@ -143,9 +144,15 @@ class _Client:
         return self
 
     def get_all(self, references, field_paths=None, **kwargs):
-        if references and getattr(references[0], 'marker', False):
-            return [SimpleNamespace(id=ref.id, exists=ref.id in self._removed) for ref in references]
-        return [_Snapshot(self._rows[reference.id], field_paths) for reference in references]
+        result = []
+        for ref in references:
+            if getattr(ref, 'marker', False):
+                result.append(SimpleNamespace(id=ref.id, exists=ref.id in self._removed, reference=ref))
+            else:
+                doc = _Snapshot(self._rows[ref.id], field_paths)
+                doc.reference = ref
+                result.append(doc)
+        return result
 
 
 def _row(minute, **extra):

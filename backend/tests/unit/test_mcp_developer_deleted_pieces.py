@@ -872,3 +872,81 @@ def test_final_marker_response_cannot_outlive_shared_deadline(store, monkeypatch
         media_disclosure.visible_cards(UID, [row], owner=True, budget=budget)
     assert error.value.reason == 'deadline'
     assert len(calls) == 1 and 0 < calls[0] <= 1
+
+
+@pytest.mark.parametrize('stage', ['source', 'markers'])
+@pytest.mark.parametrize('failures', [1, 2])
+def test_retry_only_failed_visibility_batch_before_returning_text(store, monkeypatch, stage, failures):
+    _add(store, 'card', sources=['source'])
+    _source(store, 'source', [_claim('card'), _claim('neighbor', 11, 12)])
+    points, stream = store.get_all, _Rows.stream
+    calls = []
+
+    def attempt(kwargs):
+        calls.append(kwargs['timeout'])
+        if len(calls) <= failures:
+            raise ServiceUnavailable('synthetic')
+
+    def read_docs(refs, **kwargs):
+        if stage == 'source' and any(ref.id == 'source' for ref in refs):
+            attempt(kwargs)
+        return points(refs, **kwargs)
+
+    def read_markers(self, **kwargs):
+        if stage == 'markers' and self._name == 'deleted_conversations':
+            attempt(kwargs)
+        return stream(self, **kwargs)
+
+    monkeypatch.setattr(store, 'get_all', read_docs)
+    monkeypatch.setattr(_Rows, 'stream', read_markers)
+    status, body = READS['tool_one'](None, 'card')
+    assert len(calls) == 2 and 0 < calls[1] <= calls[0] <= 2
+    if failures == 1:
+        assert status == 200 and 'retained' in json.dumps(body, default=str)
+    else:
+        assert status == 503 and set(body) == {'error'} and 'retained' not in json.dumps(body)
+
+
+@pytest.mark.parametrize('slow_again', [False, True])
+def test_stale_list_rechecks_before_releasing_titles(store, monkeypatch, slow_again):
+    from database.conversation_markers import McpReadBudget
+
+    store._rows.clear()
+    _add(store, 'card', sources=['source'])['structured'] = WHOLE
+    _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)])['discarded'] = True
+    clock = [0.0]
+    render_page = handlers._list_conversations
+    budgets = []
+    init = McpReadBudget.__init__
+
+    def slow_page(uid, args, limit, offset, budget):
+        budgets.append(budget)
+        result = render_page(uid, args, limit, offset, budget)
+        if len(budgets) == 1 or slow_again:
+            clock[0] += 5.1
+            store.tombstones.add('neighbor')
+        return result
+
+    monkeypatch.setattr(McpReadBudget, '__init__', lambda self, **kw: init(self, clock=lambda: clock[0], **kw))
+    monkeypatch.setattr(handlers, '_list_conversations', slow_page)
+    status, body = CARDS['tool_cards'](None, 'card')
+    assert len(budgets) == 2 and budgets[0] is budgets[1]
+    assert status == (503 if slow_again else 200)
+    assert 'withdrawn' not in json.dumps(body)
+    if not slow_again:
+        assert len(body['conversations']) == 1
+
+
+def test_detail_combines_card_and_its_marker_and_requires_both(store, monkeypatch):
+    _add(store, 'card')
+    read = store.get_all
+    batches = []
+
+    def incomplete(refs, **kwargs):
+        batches.append([ref.path for ref in refs])
+        return read(refs, **kwargs)[:1]
+
+    monkeypatch.setattr(store, 'get_all', incomplete)
+    status, body = READS['tool_one'](None, 'card')
+    assert status == 503 and set(body) == {'error'}
+    assert batches == [[f'users/{UID}/conversations/card', f'users/{UID}/deleted_conversations/card']]

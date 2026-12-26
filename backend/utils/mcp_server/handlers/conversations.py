@@ -443,7 +443,15 @@ def get_conversations(
         deadline_monotonic=deadline, max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * offset
     )
     try:
-        return _list_conversations(uid, arguments, limit, offset, budget)
+        result = _list_conversations(uid, arguments, limit, offset, budget)
+        if result.get('conversations') and budget.needs_refresh():
+            # Rebuild from a fresh page, including titles, source intervals, and cursor. Neither
+            # the original deadline nor the remaining document allowance starts over.
+            budget.reset_visibility()
+            result = _list_conversations(uid, arguments, limit, offset, budget)
+            if result.get('conversations') and budget.needs_refresh():
+                raise ListReadBudgetExhausted('deadline')
+        return result
     except ToolExecutionError as exc:
         # Transcript hydration already translates failed rechecks to a 503.
         if exc.http_status != 503:

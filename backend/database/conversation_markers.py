@@ -38,6 +38,19 @@ class McpReadBudget(ListReadBudget):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._cards: dict[tuple[str, str], bool] = {}
+        self._checked_since: float | None = None
+
+    def start_visibility_check(self) -> None:
+        if self._checked_since is None:
+            self._checked_since = self._clock()
+
+    def needs_refresh(self) -> bool:
+        self.check()
+        return self._checked_since is not None and self._clock() - self._checked_since >= 5.0
+
+    def reset_visibility(self) -> None:
+        self._checked_since = None
+        self._cards.clear()
 
     def remember_cards(self, uid: str, keys: list[str], deleted: set[str]) -> None:
         self._cards.update({(uid, key): key in deleted for key in keys})
@@ -105,6 +118,38 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
         raise ConversationMarkersUnavailable('Conversation visibility unavailable') from exc
 
 
+def read_mcp_documents(uid, client, refs, fields, budget):
+    """For a single detail, fetch the card and its marker in the same BatchGet before decoding."""
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+    from utils.other.list_budget import budgeted_get_all
+
+    fields = list(dict.fromkeys(fields))
+    if not isinstance(budget, McpReadBudget) or len(refs) != 1:
+        return budgeted_get_all(client, refs, budget, field_paths=fields), False
+
+    card = refs[0]
+    marker = client.collection('users').document(uid).collection('deleted_conversations').document(card.id)
+    budget.start_visibility_check()
+    docs = []
+    for attempt in range(2):
+        timeout = min(BATCH_READ_SECONDS, budget.rpc_timeout())
+        budget.charge(2)
+        try:
+            docs = list(client.get_all([card, marker], field_paths=fields, retry=FIRESTORE_NO_RETRY, timeout=timeout))
+            break
+        except (GoogleAPICallError, RetryError, TimeoutError) as exc:
+            if attempt:
+                raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
+    budget.check()
+    found = {doc.reference.path: doc for doc in docs}
+    if len(docs) != 2 or found.keys() != {card.path, marker.path} or type(found[marker.path].exists) is not bool:
+        raise MarkerReadUnavailable('Incomplete detail read')
+    if found[marker.path].exists:
+        return [], True
+    budget.remember_cards(uid, [card.id], set())
+    return [found[card.path]], True
+
+
 def deleted_ids(
     uid: str,
     ids: Iterable[object],
@@ -152,14 +197,15 @@ def deleted_ids(
         probe = False
         grouped = True
     mcp = isinstance(budget, McpReadBudget)
-    if mcp:
+    if isinstance(budget, McpReadBudget):
+        budget.start_visibility_check()
         # A document-name query bills hits (one read minimum), not every missing marker.
         probe = False
         grouped = len(keys) > (2 if card_prefilter else 1)
     deleted: set[str] = set()
     start = 0
     while start < len(keys):
-        for attempt in range(1 if mcp and not card_prefilter else 2):
+        for attempt in range(2):
             # An expired transcript parent cannot authorize even a retry.
             limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
             try:
@@ -212,7 +258,7 @@ def deleted_ids(
             except Exception as exc:
                 if read_deadline is not None:
                     read_deadline.remaining()
-                if mcp and (attempt or not card_prefilter or isinstance(exc, ListReadBudgetExhausted)):
+                if mcp and (attempt or isinstance(exc, ListReadBudgetExhausted)):
                     if isinstance(exc, ListReadBudgetExhausted):
                         raise
                     raise MarkerReadUnavailable('Conversation visibility unavailable') from exc

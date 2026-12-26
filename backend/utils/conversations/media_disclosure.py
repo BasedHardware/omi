@@ -419,41 +419,41 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
     return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
 
-def _recordings(client: Any, user: Any, ids: list[str], budget: McpReadBudget) -> dict[str, _Source]:
-    """Gather claims first. Check recording and neighbor markers together before projection."""
-    from database.firestore_retry import FIRESTORE_NO_RETRY
-
-    collection = user.collection('conversations')
+def _recordings(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _Source]:
+    """Read one complete snapshot batch before querying the union of recording and claim markers."""
+    refs = [user.collection('conversations').document(rid) for rid in ids]
+    pending = {ref.path: ref.id for ref in refs}
     sources: dict[str, _Source] = {}
-    for start in range(0, len(ids), 100):
-        refs = [collection.document(rid) for rid in ids[start : start + 100]]
-        timeout = min(BATCH_READ_SECONDS, budget.rpc_timeout())
-        budget.charge(len(refs))
-        pending = {ref.path: ref.id for ref in refs}
-        for doc in client.get_all(refs, field_paths=_SOURCE_FIELDS, retry=FIRESTORE_NO_RETRY, timeout=timeout):
-            rid = pending.pop(doc.reference.path)
-            if type(doc.exists) is not bool:
-                raise ConversationMarkersUnavailable()
-            row = {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
-            sources[rid] = (row, False)
-        if pending:
+    for doc in client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits):
+        rid = pending.pop(doc.reference.path)
+        if type(doc.exists) is not bool:
             raise ConversationMarkersUnavailable()
-        budget.check()
+        row = {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
+        sources[rid] = (row, False)
+    if pending:
+        raise ConversationMarkersUnavailable()
     return sources
 
 
-def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
+def _load_page(
+    client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None, *, recordings_only: bool = False
+) -> dict[str, _Source]:
     """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
-    limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+
+    load = _recordings if recordings_only else _load
+    limits = dict(retry=FIRESTORE_NO_RETRY if recordings_only else None, timeout=BATCH_READ_SECONDS)
     sources: dict[str, _Source] = {}
     for start in range(0, len(ids), 100):
         batch = ids[start : start + 100]
         for attempt in range(2):
             if budget is not None:
                 limits['timeout'] = min(BATCH_READ_SECONDS, budget.rpc_timeout())
-                budget.charge(2 * len(batch))
+                budget.charge(len(batch) if recordings_only else 2 * len(batch))
             try:
-                sources.update(_load(client, user, batch, **limits))
+                sources.update(load(client, user, batch, **limits))
+                if recordings_only and budget is not None:
+                    budget.check()
                 break
             except READ_ERRORS:
                 if attempt:
@@ -808,11 +808,7 @@ def visible_cards(
         # What was merged into a card or its recordings. The owner's view does not ask.
         wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
         while wanted := wanted - sources.keys():
-            loaded = (
-                _recordings(client, user, [*wanted], mcp)
-                if mcp is not None
-                else _load_page(client, user, [*wanted], budget)
-            )
+            loaded = _load_page(client, user, [*wanted], budget, recordings_only=mcp is not None)
             if owner:
                 # The plan is asked on the card. A locked recording under an open card takes nothing from its owner.
                 loaded = {
