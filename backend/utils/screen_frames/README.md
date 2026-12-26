@@ -29,7 +29,7 @@ Only the doc names the files, so whatever removes a conversation must remove its
 - If the living conversation is itself merged away meanwhile, the move is repeated where its words went: a redirect, a
   manual merge's receipt, or its job once the row is gone. A picture that reaches the source meanwhile is moved too, and
   a source with a merge receipt takes no new ones. The deletion record a merge writes for an earlier donor carries
-  `merged_into`, so it is not taken for the owner's.
+  `sync_merged_into`, so it is not taken for the owner's.
 - Which pictures are shown is final: no retry and no later merge puts one where the owner has since deleted another.
   Pictures an earlier automatic merge left with its hidden row move along with a later merge by hand, marked `not_shown`.
 - The merged conversation stops sharing pictures when either side did not share them.
@@ -39,8 +39,11 @@ Only the doc names the files, so whatever removes a conversation must remove its
   a storage outage) the smart merge's job tries again by itself, a sync bridge with the next upload to that conversation.
   Anything else (a legal hold, no right to write the bucket) counts in `omi_fallback_total`,
   `to_mode=screen_frames_left_with_donor`. `pusher` may only read the bucket, so it always ends there.
-- A picture whose bytes the note already has is not stored again: a merge widens the time window, so the Mac offers the
-  same pictures once more. The stored copy then does not count as the oldest one that an upload's cap drops. In a merge
-  the source's copy is treated like one that does not fit.
+- After a merge the Mac can offer the same pictures again. An upload discards new files matching a hidden picture
+  in this bucket before applying the cap. A repeated visible picture keeps its stored copy and counts at the later time.
+  A manual merge reuses an identical picture already in the destination, even if hidden. The source receipt names
+  that copy so the file check runs before source deletion. Deleting a shown picture then leaves no hidden duplicate.
+- Roll out readers and upload handling for `not_shown` before enabling manual merges that write it. An older server
+  can expose hidden pictures or permanently evict them on upload, including after a rollback.
 - Deleting the merged conversation, rolling back a failed merge and undoing a v3 live re-derive delete the pictures of
   the rows they remove. Files no doc names are not searched for.

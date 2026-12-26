@@ -201,7 +201,7 @@ def move_conversation_screen_frames(
                 return False
         _assert_hold_inactive(db.collection(LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=transaction))
         arriving: Dict[str, Dict[str, Any]] = {}
-        left_out_before: List[Dict[str, Any]] = []
+        left_out_before: Dict[str, Dict[str, Any]] = {}
         for frame_id, copy_id in copies.items():
             # Raw rows: an encrypted caption is keyed by the owner, so it moves as it is.
             row = donor_frames.document(frame_id).get(transaction=transaction).to_dict()
@@ -212,14 +212,36 @@ def move_conversation_screen_frames(
                 raise ScreenFrameMovePending('the copied screen frames waited too long to be committed')
             frame = {**{name: row[name] for name in row if name not in ('moved_to', 'moved_as')}, 'id': copy_id}
             if left_with_donor(row) or not is_shown(row):
-                left_out_before.append(frame)
+                left_out_before[copy_id] = frame
             else:
                 arriving[copy_id] = frame
-        present = own_frames(get_conversation_screen_frames(uid, survivor_id, transaction=transaction), bucket)
-        kept, left_out = choose(present, list(arriving.values()))
+        stored = get_conversation_screen_frames(uid, survivor_id, transaction=transaction)
+        present = own_frames(stored, bucket)
         donor_id_of = {copy_id: frame_id for frame_id, copy_id in copies.items()}
+        if not donor_kept:
+            # A repeated picture reuses the survivor's files. The donor receipt makes the same file check
+            # and retry rules apply as for a fresh copy. Prefer visible, then newer, among donor duplicates.
+            by_digest = {
+                f['canonical_sha256']: f['id']
+                for f in stored
+                if frame_storage_bucket(f) == bucket and f.get('canonical_sha256')
+            }
+            newest = sorted(arriving.values(), key=lambda f: f['captured_at'], reverse=True)
+            for frame in [*newest, *left_out_before.values()]:
+                digest = frame.get('canonical_sha256')
+                if not digest:
+                    continue
+                existing_id = by_digest.setdefault(digest, frame['id'])
+                if existing_id != frame['id']:
+                    transaction.update(
+                        donor_frames.document(donor_id_of[frame['id']]),
+                        {'moved_to': survivor_id, 'moved_as': existing_id},
+                    )
+                    arriving.pop(frame['id'], None)
+                    left_out_before.pop(frame['id'], None)
+        kept, left_out = choose(present, list(arriving.values()))
         moving = [frame for frame in kept if frame['id'] in arriving]
-        left_out = [*left_out, *left_out_before]
+        left_out = [*left_out, *left_out_before.values()]
         if donor_kept:
             for frame in left_out:
                 transaction.update(

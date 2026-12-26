@@ -8,3 +8,6 @@
 | A frame a Python merge marked `not_shown` is never served or ranked. Deleting all frames deletes it. | `TestScreenshotSettingsAndSharedAudienceGateSigning` |
 | Owner activity lists preserve extra desktop fields. | `TestActivityListPreservesDesktopFields` |
 | Hash the supplied target before normalizing persisted metadata. | `TestDedupeUsesOriginalTargetBeforeNormalization` |
+
+Before mounting this adapter, account for merged notes with more than 200 documents. Hidden pictures count
+toward `frameBound`, so reads and deletes can return a conflict even when only seven pictures are visible.

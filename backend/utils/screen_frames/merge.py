@@ -144,7 +144,7 @@ def _stays_with_a_kept_donor(frame: Dict[str, Any]) -> bool:
 
 def _deleted_by_owner(uid: str, conversation_id: str) -> bool:
     record = conversation_tombstones.deletion_record(uid, conversation_id)
-    return record is not None and not record.get('merged_into')
+    return record is not None and not record.get('sync_merged_into')
 
 
 def _living_end(uid: str, conversation_id: str) -> Tuple[Optional[str], bool]:
@@ -155,8 +155,8 @@ def _living_end(uid: str, conversation_id: str) -> Tuple[Optional[str], bool]:
         nonlocal deleted_by_owner
         record = conversation_tombstones.deletion_record(uid, cid)
         if record is not None:
-            deleted_by_owner = not record.get('merged_into')
-            return {'deleted': True, 'sync_merged_into': record.get('merged_into')}
+            deleted_by_owner = not record.get('sync_merged_into')
+            return {**record, 'deleted': True}
         fields = ['deleted', 'sync_merged_into', 'transcript_corrections_moved_to']
         row = conversations_db.get_conversation_raw_snapshot(uid, cid, field_paths=fields)
         if row is None:

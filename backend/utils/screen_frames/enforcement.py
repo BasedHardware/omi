@@ -241,7 +241,23 @@ def persist_enforced_frames(
     """
     # Only this environment's frames compete for the cap and the banner.
     bucket = storage.configured_screen_frames_bucket()
-    existing = own_frames(screen_frames_db.get_conversation_screen_frames(uid, conversation_id), bucket)
+    stored_frames = screen_frames_db.get_conversation_screen_frames(uid, conversation_id)
+    existing = own_frames(stored_frames, bucket)
+    # A Mac can offer the merged window again. Hidden originals must block duplicates without taking cap slots.
+    hidden = {
+        f['canonical_sha256']
+        for f in stored_frames
+        if not screen_frames_db.is_shown(f)
+        and screen_frames_db.frame_storage_bucket(f) == bucket
+        and f.get('canonical_sha256')
+    }
+    if hidden:
+        for frame in new_frames:
+            if frame.canonical_sha256 in hidden:
+                storage.delete_screen_frame_blobs(uid, conversation_id, frame.frame_id)
+        new_frames = [f for f in new_frames if f.canonical_sha256 not in hidden]
+        if not new_frames:
+            return False
     new_docs = [_frame_doc(f, bucket) for f in new_frames]
     new_ids = {f.frame_id for f in new_frames}
 

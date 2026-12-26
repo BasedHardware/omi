@@ -203,10 +203,10 @@ def test_a_merges_deletion_record_says_where_the_conversation_went_and_an_owners
     store.rows['users/u/conversations/c'] = {'id': 'c', 'v3_derived': card}
     assert tombstones.deletion_record('u', 'c') is None
     tombstones.record_deletion('u', 'c', merged_into='target')
-    assert tombstones.deletion_record('u', 'c')['merged_into'] == 'target'
+    assert tombstones.deletion_record('u', 'c')['sync_merged_into'] == 'target'
     store.rows.pop('users/u/deleted_conversations/c')
     tombstones.record_deletion('u', 'c')
-    assert 'merged_into' not in tombstones.deletion_record('u', 'c')
+    assert 'sync_merged_into' not in tombstones.deletion_record('u', 'c')
 
 
 def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_intent(store):

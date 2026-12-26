@@ -112,7 +112,7 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
 
 
 def deletion_record(uid: str, conversation_id: str) -> dict | None:
-    """The deletion record itself, never a cached answer. ``merged_into`` tells a merge's record from its owner's."""
+    """The deletion record itself, never a cached answer. ``sync_merged_into`` tells a merge's record from its owner's."""
     ref = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id)
     snapshot = ref.get()
     return (snapshot.to_dict() or {}) if snapshot.exists else None
@@ -124,7 +124,8 @@ def _tombstone_payload(conversation_id: str, row: dict, merged_into: str | None 
     return {
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         'client_session_id': external.get('from_segments_client_session_id'),
-        **({'merged_into': merged_into} if merged_into else {}),
+        # As in the Go merge: the conversation that now holds these words.
+        **({'sync_merged_into': merged_into} if merged_into else {}),
     }
 
 
@@ -255,8 +256,7 @@ def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_clien
 
 def marked_by_merge(uid: str, conversation_id: str) -> bool:
     """A merge removed this card with the one that had absorbed it. The owner did not delete it."""
-    mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
-    return bool((mark.to_dict() or {}).get('sync_merged_into'))
+    return bool((deletion_record(uid, conversation_id) or {}).get('sync_merged_into'))
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:
@@ -461,15 +461,9 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
 
 @cache_writer('tombstone_negative_cache')
 def record_deletion(
-    uid: str,
-    conversation_id: str,
-    *,
-    expected_exists: bool = False,
-    kept_by_merge: bool = False,
-    merged_into: str | None = None,
+    uid: str, conversation_id: str, *, expected_exists: bool = False, merged_into: str | None = None
 ) -> None:
-    """Tombstone the row and owe its erasures. ``kept_by_merge`` is a merge that removes a source, not its owner.
-    ``merged_into`` is the conversation that merge moved it to."""
+    """Tombstone the row and owe its erasures. ``merged_into`` is set when a merge removes a source, not its owner."""
     from config.go_batch import workerd_url
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
@@ -513,7 +507,7 @@ def record_deletion(
             if not tombstone.exists:
                 transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, merged_into))
             # A retried delete preserves the original tombstone and re-arms both passes.
-            arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
+            arm(transaction, db, uid, conversation_id, row, owner_deleted=not merged_into)
             for reference, fields in obligations:
                 transaction.set(reference, fields, merge=True)
             if owes_audio:
@@ -523,16 +517,16 @@ def record_deletion(
         uncut = _commit_delete(db, body, path='delete')
     else:
         tombstone_payload = _tombstone_payload(conversation_id, row, merged_into)
-        if row.get(GO_SESSION_BINDING) or not kept_by_merge and workerd_url():
+        if row.get(GO_SESSION_BINDING) or not merged_into and workerd_url():
             try:
                 batch = db.batch()
                 batch.create(tombstone_ref, tombstone_payload)
-                arm(batch, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
+                arm(batch, db, uid, conversation_id, row, owner_deleted=not merged_into)
                 batch.commit()
             except AlreadyExists:
                 # A retried delete preserves the original tombstone.
                 batch = db.batch()
-                arm(batch, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
+                arm(batch, db, uid, conversation_id, row, owner_deleted=not merged_into)
                 batch.commit()
         else:
             try:

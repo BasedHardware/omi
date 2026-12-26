@@ -214,9 +214,7 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
     assert record.called is tombstoned
     if tombstoned:
         # Audio that Go holds for a donor still belongs to the survivor.
-        record.assert_called_once_with(
-            'u', 'donor', **({'kept_by_merge': True, 'merged_into': merged_into} if merged_into else {})
-        )
+        record.assert_called_once_with('u', 'donor', **({'merged_into': merged_into} if merged_into else {}))
     cleanup.assert_called_once_with('u', 'donor', purge_sync_sources=False, merged_into=merged_into)
     delete_row.assert_called_once_with('u', 'survivor', **({'merged_into': merged_into} if merged_into else {}))
 

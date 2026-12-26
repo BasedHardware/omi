@@ -9,7 +9,14 @@ from unittest.mock import MagicMock
 import pytest
 from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed, ServiceUnavailable
 
-from database import _client, action_item_refresh, action_items, conversation_tombstones, legal_holds
+from database import (
+    _client,
+    action_item_refresh,
+    action_items,
+    batch_pipeline_purge,
+    conversation_tombstones,
+    legal_holds,
+)
 from database import screen_frames as frames_db
 from models.screen_frame import ScreenFrameGround
 from tests.unit.fixtures.strict_firestore_transaction import (
@@ -244,9 +251,6 @@ class _World:
     def delete_by_owner(self, cid, **by_merge):
         self.store.rows['users', UID, 'deleted_conversations', cid] = {'conversation_id': cid, **by_merge}
 
-    def record_deletion(self, _uid, cid, **by_merge):
-        self.delete_by_owner(cid, **by_merge)
-
     def drop(self, cid):
         """As in Firestore: the picture docs under a deleted row stay."""
         self.store.rows.pop(('users', UID, 'conversations', cid), None)
@@ -284,7 +288,7 @@ def _pair(*fids):
 def world(monkeypatch):
     world = _World()
     monkeypatch.setenv('BUCKET_SCREEN_FRAMES', BUCKET)
-    # Every database module resolves these clients, so the real merge, task, hold and picture code runs.
+    # Every database module resolves these clients, so the real merge, hold and picture code runs.
     monkeypatch.setattr(_client, '_firestore_client', world.store)
     monkeypatch.setattr(_client, '_data_plane_firestore_client', world.store)
     client = MagicMock()
@@ -306,6 +310,8 @@ def world(monkeypatch):
     monkeypatch.setattr(merge, 'fence_record_audio_removal', lambda *_: world.retained)
     monkeypatch.setattr(merge, 'retraction_can_be_skipped', lambda *_a, **_k: True)
     for module, name in (
+        (merge, '_keep_touched_tasks'),
+        (batch_pipeline_purge, 'purge_batch_owner'),
         (merge, 'MemoryService'),
         (merge, 'delete_vector'),
         (merge, 'delete_conversation_audio_files'),
@@ -317,7 +323,6 @@ def world(monkeypatch):
         (action_item_refresh, 'undo_merge'),
     ):
         monkeypatch.setattr(module, name, MagicMock())
-    monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', world.record_deletion)
     world.row('donor')
     world.row('merged')
     yield world
@@ -458,25 +463,57 @@ def test_a_conversations_own_pictures_go_before_those_of_an_earlier_donor(world)
     assert world.files_of('earlier') == [] and world.get('earlier') is None
 
 
-def test_an_upload_that_read_the_note_before_a_merge_leaves_every_picture_with_its_files(world):
-    for index in range(5):
-        world.frame('merged', f'm{index}', index)
-    for index in range(3):
-        world.frame('donor', f'd{index}', 10 + index)
-    for path in world.paths('merged', 'up'):
-        world.files[BUCKET, path] = 'up'
-    upload = enforcement.NewPersistedFrame(
-        frame_id='up',
+def _upload(world, fid, digest):
+    for path in world.paths('merged', fid):
+        world.files[BUCKET, path] = fid
+    return enforcement.NewPersistedFrame(
+        frame_id=fid,
         captured_at=START + timedelta(minutes=30),
-        caption='up',
+        caption=fid,
         labels=[],
         source_badge=None,
         banner_suitability=0.1,
         width=8,
         height=6,
-        canonical_sha256='up',
+        canonical_sha256=digest,
         ground=ScreenFrameGround(stops=['#111111', '#222222'], is_neutral=True),
     )
+
+
+@pytest.mark.parametrize('mixed', [True, False])
+def test_offering_the_same_pictures_after_a_merge_keeps_every_original_once(world, mixed):
+    world.store.rows['users', UID] = {'data_protection_level': 'standard'}
+    shown, hidden = [f'a{i}' for i in range(7)], [f'b{i}' for i in range(7)]
+    for i in range(7):
+        world.frame('merged', shown[i], i, canonical_sha256=shown[i])
+        world.frame('donor', hidden[i], i + 10, canonical_sha256=hidden[i], role='banner')
+    _merge()
+    before = dict(world.files)
+    offered = shown[::2] + hidden[::2] if mixed else hidden
+    uploads = [_upload(world, f'new-{name}', name) for name in offered]
+    assert not enforcement.persist_enforced_frames(UID, 'merged', 7, uploads)
+    world.undamaged('merged', shown, not_shown=hidden)
+    assert world.files == before
+    assert all(f['role'] == 'strip' for f in world.frames('merged').values() if f.get('not_shown'))
+
+
+def test_only_hidden_pictures_in_this_bucket_block_a_new_upload(world):
+    world.store.rows['users', UID] = {'data_protection_level': 'standard'}
+    world.frame('merged', 'here', not_shown=True, canonical_sha256='here')
+    world.frame('merged', 'elsewhere', bucket=OTHER_BUCKET, not_shown=True, canonical_sha256='elsewhere')
+    uploads = [_upload(world, 'repeat', 'here'), _upload(world, 'fresh', 'elsewhere')]
+    assert enforcement.persist_enforced_frames(UID, 'merged', 7, uploads)
+    assert world.files_of('merged') == _pair('fresh', 'here')
+    assert world.files_of('merged', OTHER_BUCKET) == _pair('elsewhere')
+    assert set(world.frames('merged')) == {'fresh', 'here', 'elsewhere'}
+
+
+def test_an_upload_that_read_the_note_before_a_merge_leaves_every_picture_with_its_files(world):
+    for index in range(5):
+        world.frame('merged', f'm{index}', index)
+    for index in range(3):
+        world.frame('donor', f'd{index}', 10 + index)
+    upload = _upload(world, 'up', 'up')
     world.store.rows['users', UID] = {'data_protection_level': 'standard'}
     world.store.before_transaction = _merge
     assert enforcement.persist_enforced_frames(UID, 'merged', 7, [upload])
@@ -525,7 +562,38 @@ def test_a_picture_the_merged_note_already_has_is_not_added_again(world):
     world.frame('donor', 'again', 1, canonical_sha256='same')
     world.frame('donor', 'other', 2, canonical_sha256='other')
     _merge()
-    world.undamaged('merged', ['a', 'other'], not_shown=['again'])
+    world.undamaged('merged', ['a', 'other'])
+    assert frame_store.delete_screen_frame(UID, 'merged', 'a')
+    world.undamaged('merged', ['other'])
+    assert len(world.files) == 2 and not world.records()
+
+
+def test_a_bridge_honours_a_decision_another_worker_made_during_the_copy(world):
+    _redirect(world)
+    world.frame('donor', 'held')
+    world.meanwhile = lambda: world.frames('donor')['held'].update(moved_to='merged', moved_as=None)
+    _bridge()
+    world.undamaged('merged', [])
+    world.undamaged('donor', ['held'])
+    assert not world.records()
+
+
+def test_a_hidden_picture_is_not_copied_again_by_a_later_merge(world):
+    world.frame('merged', 'hidden', canonical_sha256='same', not_shown=True)
+    world.frame('donor', 'again', canonical_sha256='same')
+    _merge()
+    world.undamaged('merged', [], not_shown=['hidden'])
+    assert len(world.files) == 2 and not world.records()
+
+
+def test_duplicates_from_one_donor_leave_only_one_copy_when_the_note_has_one_free_place(world):
+    for i in range(6):
+        world.frame('merged', f'm{i}', i)
+    world.frame('donor', 'first', 1, canonical_sha256='same')
+    world.frame('donor', 'last', 2, canonical_sha256='same')
+    _merge()
+    world.undamaged('merged', [*(f'm{i}' for i in range(6)), 'last'])
+    assert len(world.files) == 14 and not world.records()
 
 
 def test_a_picture_both_full_notes_have_does_not_vanish(world):
@@ -534,7 +602,7 @@ def test_a_picture_both_full_notes_have_does_not_vanish(world):
     world.frame('donor', 'again', 20, canonical_sha256='m0')
     world.frame('donor', 'other', 21, canonical_sha256='other')
     _merge()
-    world.undamaged('merged', [f'm{index}' for index in range(7)], not_shown=['again', 'other'])
+    world.undamaged('merged', [f'm{index}' for index in range(7)], not_shown=['other'])
 
 
 def test_a_retry_after_the_move_does_not_bring_back_a_picture_the_owner_deleted(world, monkeypatch):
@@ -819,7 +887,7 @@ def test_an_earlier_donor_of_a_merged_conversation_gives_its_pictures_too(world)
     assert world.names('merged') == {'a'} and world.files_are_those_named('merged')
     assert world.files_of('earlier') == [] and world.get('earlier') is None
     # The merge's own deletion record says so: the owner deleted nothing.
-    assert conversation_tombstones.deletion_record(UID, 'earlier')['merged_into'] == 'merged'
+    assert conversation_tombstones.deletion_record(UID, 'earlier')['sync_merged_into'] == 'merged'
 
 
 def test_a_sync_bridge_under_a_hold_finishes_and_leaves_the_pictures_with_the_redirect(world):
@@ -883,6 +951,18 @@ def test_a_rollback_finishes_when_storage_refuses_to_delete_a_picture(world):
     assert frame_store.drain_screen_frame_cleanups() == 1 and world.files == {}
 
 
+def test_another_owners_merge_job_cannot_redirect_pictures(world):
+    world.row('target')
+    world.merged_by_hand('merged', 'target')
+    world.store.rows['conversation_finalization_jobs', 'merge-merged']['uid'] = 'other'
+    world.drop('merged')
+    world.frame('donor', 'a')
+    with pytest.raises(RuntimeError, match='no living conversation'):
+        _merge()
+    world.undamaged('donor', ['a'])
+    assert not world.frames('target')
+
+
 def _absorbed(world):
     world.get('merged').update(deleted=True, sync_merged_into='target')
 
@@ -898,7 +978,7 @@ def _merged_by_hand_and_gone(world):
 
 
 def _absorbed_and_then_merged_by_hand(world):
-    world.delete_by_owner('merged', merged_into='target')
+    world.delete_by_owner('merged', sync_merged_into='target')
     world.drop('merged')
 
 
