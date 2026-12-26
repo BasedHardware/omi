@@ -47,9 +47,10 @@ and `TestSessionWritesIntoAPythonMultipartConversation` in workerd,
 An upload keeps the lock it arrived with until its words are saved. If its owner
 has a running paid plan then (`paidLockOpens`, the rule of Python's
 `paid_lock_recovery.eligible`), the same transaction saves the conversation
-open. Plus needs hours left this month. A plan or usage that does not parse
-keeps the lock and the next flush asks again; a failed read fails the flush, so
-the outbox retries it. No usage is booked and no held audio is released. A live
+open. Plus needs hours left this month. A running promotion counts as its plan
+(`subscription_promo`, also a plan prepaid in the shop). A plan or usage that
+does not parse keeps the lock and the next flush asks again; a failed read fails
+the flush, so the outbox retries it. No usage is booked and no held audio is released. A live
 target's lock is not the upload's and stays. Tests:
 `TestLockedUploadOpensForARunningPaidPlan`, `TestLockedUploadAsksForThePlanAgain`.
 

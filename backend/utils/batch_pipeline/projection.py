@@ -324,8 +324,8 @@ def build_incoming(
         structured=build_deterministic_minimum_structured(create, uid=item.owner_id),
         **create.model_dump(),
     ).model_dump()
-    if opens_paid_lock:
-        incoming['_batch_opens_paid_lock'] = True
+    if binding.is_locked and not binding.record_origin:
+        incoming['_batch_opens_paid_lock'] = opens_paid_lock
     incoming['data_protection_level'] = binding.data_protection_level
     if item.capture_time_trust is not None:
         from utils.sync.receipt_provenance import stamp
@@ -1182,7 +1182,7 @@ class Projector:
                             batch_segment_id=item.segment_id,
                             policy=policy,
                             receipt_source=None if context.target_id else item,
-                            opens_paid_lock=paid_upload_lock.opens(binding, entry, self.clock()),
+                            opens_paid_lock=paid_upload_lock.opens(binding),
                         )
                         # The row claims cloud sync only while the owner has it now (SCA-9622).
                         incoming['private_cloud_sync_enabled'] = owner_cloud_sync.owner_cloud_sync(

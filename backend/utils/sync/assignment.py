@@ -287,7 +287,8 @@ def assign_in_transaction(
     require_live_target = incoming.pop('_batch_require_live_target', False)
     redrive_target = incoming.pop('_batch_redrive_target', False)
     record_span = incoming.pop('_batch_replace_live', None)
-    opens_paid_lock = incoming.pop('_batch_opens_paid_lock', False) is True
+    # Set only for a batch upload that arrived locked: whether its owner pays now.
+    opens_paid_lock: bool | None = incoming.pop('_batch_opens_paid_lock', None)
     # Reliability experiment end_open_conversation: the Ends around this unit's first speech (None when off).
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
@@ -381,6 +382,10 @@ def assign_in_transaction(
     # Check retry lineage independently of client hints: changing a target must
     # never allow an absorbed chunk to resurrect its user-deleted survivor.
     own_id, own_anchor = resolve(incoming['id'], one_hop=flatten)
+    if opens_paid_lock is not None and own_anchor:
+        # This piece was saved before. The plan may have changed since; its row's lock is the one that counts.
+        incoming['is_locked'] = bool(own_anchor.get('is_locked'))
+        opens_paid_lock = opens_paid_lock and not incoming['is_locked']
     target = load(target_id) if target_id else None
     if target_id and tombstoned(target_id):
         raise SyncAssignmentSuperseded('sync target was deleted')

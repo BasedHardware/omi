@@ -55,10 +55,40 @@ func paidPlan(user map[string]any, now time.Time) (plan string, known bool) {
 	if err == nil {
 		plan, err = sub.ValidPlan(now, nil)
 	}
-	if err != nil || !sub.Active || rules.PhoneProfile(plan) != "paid" {
-		return "", err == nil
+	if err != nil {
+		return "", false
 	}
-	return plan, true
+	if sub.Active && rules.PhoneProfile(plan) == "paid" {
+		return plan, true
+	}
+	if sub.Active && sub.Plan != rules.Basic && sub.End == nil {
+		return "", true // Python lets no promotion stand in for a paid plan without an end.
+	}
+	return promotionPlan(user, now), true
+}
+
+// promotionPlan names the plan of a running subscription_promo, which also carries plans prepaid
+// in the shop. It is promo_subscription_payload in backend/config/subscription_promo.py.
+func promotionPlan(user map[string]any, now time.Time) string {
+	promo := value[map[string]any](user, "subscription_promo")
+	plan := value[string](promo, "plan")
+	start, started := unixTime(promo["granted_at"])
+	end, ends := unixTime(promo["expires_at"])
+	if (promo["status"] != nil && promo["status"] != "active") || (promo["granted_at"] != nil && !started) ||
+		start > now.Unix() || !ends || end <= now.Unix() || rules.PhoneProfile(plan) != "paid" {
+		return ""
+	}
+	return plan
+}
+
+func unixTime(v any) (int64, bool) {
+	switch at := v.(type) {
+	case time.Time:
+		return at.Unix(), true
+	case int64:
+		return at, true
+	}
+	return 0, false
 }
 
 // plusHoursLeft adds up this UTC month's hourly usage, as Python does when it has no month total.

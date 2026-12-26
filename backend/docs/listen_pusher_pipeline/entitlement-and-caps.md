@@ -334,12 +334,15 @@ the owner's plan again when they save the words of a locked upload, by the rule 
 `backend-go/internal/adapters/batchconv/session_paid_lock.go` inside the transaction that saves a Go session.
 
 - **Opens:** a paid plan that is running, also in a trial, cancelled with paid time left, in payment grace, or with
-  billing paused while Stripe keeps the subscription active. Plus only with hours left this month.
-- **Stays locked:** Free, inactive or ended plans, Plus without hours, and rows with `processing_deferred`. A plan given
-  only by a promotion opens in Python and stays locked in Go.
-- **Plan or usage unreadable:** Go fails the flush and its outbox repeats it. Python's chain head waits up to 15 minutes,
-  then saves the words locked. Later words of a Go upload and every read of the conversation ask again.
+  billing paused while Stripe keeps the subscription active. Plus only with hours left this month. A running promotion
+  counts as its plan, which is also how a plan prepaid in the shop is stored.
+- **Stays locked:** Free, inactive or ended plans, Plus without hours, and rows with `processing_deferred`.
+- **Plan or usage unreadable:** the words are saved locked at once, except that a failed read in Go fails the flush and
+  its outbox repeats it. Python never waits, because every later recording of the owner would wait too; it counts
+  `omi_fallback_total{from_mode="paid_upload_lock"}`. Later locked words of the recording and every read of the
+  conversation ask again.
 
 Python joins speech only with the same lock state, so speech that opens also joins and opens a neighbouring part of the
-same recording that was saved locked. `chunk_identity` still uses the lock the upload arrived with. No minutes are booked
-and no held audio is released.
+same recording that was saved locked, and a locked live recording the upload belongs to. Go leaves a live recording's
+lock alone. A piece that is saved again follows the lock of its own row. `chunk_identity` still uses the lock the upload
+arrived with. No minutes are booked and no held audio is released.

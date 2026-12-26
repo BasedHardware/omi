@@ -23,8 +23,12 @@ func TestLockedUploadOpensForARunningPaidPlan(t *testing.T) {
 		sub[key] = v
 		return sub
 	}
+	promo := func(id string, end int64) map[string]any {
+		return map[string]any{"plan": id, "status": "active", "granted_at": time.Unix(50, 0), "expires_at": time.Unix(end, 0)}
+	}
 	for name, tc := range map[string]struct {
 		subscription any
+		promotion    map[string]any
 		used         []any // transcription_seconds of this month's hours
 		stored       map[string]any
 		locked       bool
@@ -40,6 +44,14 @@ func TestLockedUploadOpensForARunningPaidPlan(t *testing.T) {
 		"ended by a refund or a failed payment": {subscription: plan("basic", "active", 0), locked: true},
 		"never paid":                            {locked: true},
 		"plan unreadable":                       {subscription: "broken", locked: true},
+		"promotion or prepaid plan":             {subscription: plan("basic", "active", 0), promotion: promo("unlimited_v2", running)},
+		"promotion after the paid plan":         {subscription: plan("unlimited", "active", over), promotion: promo("unlimited_v2", running)},
+		"promotion over":                        {promotion: promo("unlimited_v2", over), locked: true},
+		"promotion revoked":                     {promotion: with(promo("unlimited_v2", running), "status", "revoked"), locked: true},
+		"promotion not started":                 {promotion: with(promo("unlimited_v2", running), "granted_at", time.Unix(running-1, 0)), locked: true},
+		"plus promotion without hours":          {promotion: promo("plus", running), used: []any{int64(90000)}, locked: true},
+		"promotion beside a plan without end":   {subscription: map[string]any{"plan": "unlimited", "status": "active"}, promotion: promo("unlimited_v2", running), locked: true},
+		"promotion beside an unreadable plan":   {subscription: "broken", promotion: promo("unlimited_v2", running), locked: true},
 		"deferred row":                          {subscription: plan("unlimited_v2", "active", running), stored: map[string]any{"processing_deferred": true}, locked: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -48,6 +60,9 @@ func TestLockedUploadOpensForARunningPaidPlan(t *testing.T) {
 			owner := map[string]any{"data_protection_level": "standard"}
 			if tc.subscription != nil {
 				owner["subscription"] = tc.subscription
+			}
+			if tc.promotion != nil {
+				owner["subscription_promo"] = tc.promotion
 			}
 			if _, err := user.Set(ctx, owner); err != nil {
 				t.Fatal(err)
