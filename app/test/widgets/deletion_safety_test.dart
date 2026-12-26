@@ -5,10 +5,15 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/delete_account.dart';
 import 'package:omi/pages/settings/restore_account.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Widget deletionTestHost(Widget child) => MaterialApp(
       theme: buildOmiTheme(brightness: Brightness.light),
@@ -32,8 +37,41 @@ Future<void> confirmStep(WidgetTester tester, DeletionPendingData data) async {
   await tester.pumpAndSettle();
 }
 
+class _Session extends Fake implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot? get currentUser => AuthUserSnapshot(uid: uid);
+  String uid = 'owner';
+}
+
 void main() {
-  setUp(() => OmiColors.active = OmiColors.forBrightness(Brightness.light));
+  late _Session session;
+  setUp(() {
+    OmiColors.active = OmiColors.forBrightness(Brightness.light);
+    AuthService.installLocalHarnessTokenGateway(session = _Session());
+  });
+
+  testWidgets('a deletion is the one of the account that asked for it, whoever is signed in at the answer',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({'uid': 'owner'});
+    await SharedPreferencesUtil.init();
+    await tester.pumpWidget(deletionTestHost(RestoreAccount(
+      status: const AccountDeletionStatus(pendingDeletion: true),
+      finish: () async {
+        session.uid = SharedPreferencesUtil().uid = 'next';
+        return const ApiSuccess(true);
+      },
+      onRestored: () {},
+      onFinished: () {},
+    )));
+    await tester.tap(find.byKey(const Key('finish_deleting')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('finish_deleting_confirm')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Erase my account now').last);
+    await tester.pumpAndSettle();
+    expect(await readDeletedAccountUids(), ['owner']);
+    expect(SharedPreferencesUtil().uid, 'next');
+  });
 
   testWidgets('grace keeps server recordings and delays erasure; only phone audio warns of loss', (tester) async {
     await confirmStep(tester, const DeletionPendingData(processingCount: 14, notUploadedCount: 3, gracePeriodDays: 14));

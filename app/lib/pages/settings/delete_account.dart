@@ -327,6 +327,7 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
     final details = _flow.detailsText;
 
     try {
+      final uid = accountToDelete();
       final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details);
       if (!mounted) return;
       if (!ok) {
@@ -339,9 +340,9 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
         reason: _flow.reason ?? 'unspecified',
         details: details,
       );
-      PlatformManager.instance.analytics.deleteUser();
+      if (accountToDelete() == uid) PlatformManager.instance.analytics.deleteUser();
       _flow.exit.finished = true;
-      await clearFinishedDeletion(context);
+      await clearFinishedDeletion(context, uid);
       if (!mounted) return;
       routeToPage(context, const AppShell(), replace: true);
     } catch (_) {

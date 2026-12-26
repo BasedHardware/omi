@@ -88,25 +88,34 @@ List<String> savedBluetoothDeviceIds(SharedPreferencesUtil prefs) {
 /// Clears the preferences store after a deletion, except the note about other accounts that came back.
 Future<void> clearPreferencesForDeletion() => SharedPreferencesUtil().clear(keep: const {returnedAccountUidsKey});
 
-/// Shared with the normal deletion flow: erase local audio only after the server accepts deletion.
-Future<void> clearFinishedDeletion(BuildContext context) {
-  final uid = SharedPreferencesUtil().uid;
-  return whileFinishingDeletion(uid, () => _clearFinishedDeletion(context, uid));
+/// The account a request to delete speaks for. Read it before the request: another one can be signed in when the answer
+/// comes.
+String accountToDelete() => AuthService.instance.firebaseUid ?? SharedPreferencesUtil().uid;
+
+/// Shared with the normal deletion flow: erase local audio only after the server accepts deletion. [uid] is
+/// [accountToDelete] from before the request.
+Future<void> clearFinishedDeletion(BuildContext context, String uid, {@visibleForTesting LocalWalSync? phone}) {
+  return whileFinishingDeletion(uid, () => _clearFinishedDeletion(context, uid, phone));
 }
 
-Future<void> _clearFinishedDeletion(BuildContext context, String uid) async {
+Future<void> _clearFinishedDeletion(BuildContext context, String uid, LocalWalSync? phoneOverride) async {
   final deleted = await readDeletedAccountUids();
   final owners = withDeletedAccountUid(deleted, uid);
-  if (!context.mounted || SharedPreferencesUtil().uid != uid) {
+  LocalWalSync audio() => phoneOverride ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
+  final replaced = accountReplaced(AuthService.instance, uid);
+  if (!context.mounted || replaced) {
     if (uid.isNotEmpty) await saveDeletedAccountUids(owners);
+    // Signing in as somebody else has already cleared the rest.
+    if (replaced) await audio().purgeAccountWals(uid);
     return;
   }
   // Read before anything clears them; the preferences wipe removes the saved devices.
   final savedDeviceIds = savedBluetoothDeviceIds(SharedPreferencesUtil());
   final retirement = context.read<CaptureProvider>().clearUserData(accountDeleted: true);
-  final phone = ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
+  final phone = audio();
   await clearDeletedAccountSession(
     authService: AuthService.instance,
+    uid: uid,
     purgeAccountAudio: () async {
       // Remember accepted deletion before touching disk so a killed process retries on load.
       try {

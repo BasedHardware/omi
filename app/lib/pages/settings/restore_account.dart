@@ -41,6 +41,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
       _restoring = restoring;
     });
     try {
+      final uid = accountToDelete();
       final result = restoring
           ? await (widget.restore ?? const AccountDeletionApi().restore)()
           : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
@@ -49,7 +50,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
         if (restoring) {
           widget.onRestored();
         } else {
-          await clearFinishedDeletion(context);
+          await clearFinishedDeletion(context, uid);
           if (mounted) widget.onFinished();
         }
       } else {
