@@ -329,6 +329,7 @@ def test_the_phone_transcript_by_line_id_shows_each_line_once_and_renames_read_t
     before = deepcopy(stored)
     monkeypatch.setattr(recording_speakers, 'read_product_conversation', lambda *_a: deepcopy(stored))
     monkeypatch.setattr(recording_speakers, 'scope_conversation_ids', lambda *_a: ['garden'])
+    monkeypatch.setattr(recording_speakers, 'deleted_ids', lambda *_a: set())
 
     [shown] = recording_speakers.transcript('synthetic-account', 'garden')['conversations']
 
