@@ -111,7 +111,13 @@ from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_rou
 from utils.subscription import enforce_chat_quota
 from utils import share_links
 from utils.other import chat_file_thumbnails, endpoints as auth, storage
-from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats, stored_file_row
+from utils.other.chat_file import (
+    FileChatTool,
+    UnsupportedChatFileError,
+    delete_session_files,
+    safe_file_chats,
+    stored_file_row,
+)
 from utils.multipart import (
     CHAT_FILE_MAX_PART_SIZE,
     MultipartMaxPartSizeRoute,
@@ -331,12 +337,7 @@ def clear_chat_messages(
 
     # clean thread chat file
     if chat_session and chat_session.get('id'):
-        try:
-            fc_tool = FileChatTool(uid, chat_session['id'])
-            fc_tool.cleanup()
-        except ValueError:
-            # Session not found, continue with cleanup
-            pass
+        delete_session_files(uid, chat_session['id'])
 
     # clear session
     if chat_session_id is not None and not explicit:
@@ -1724,12 +1725,7 @@ def clear_chat_messages_v1(
 
     # clean thread chat file (v1 endpoint)
     if chat_session and chat_session.get('id'):
-        try:
-            fc_tool = FileChatTool(uid, chat_session['id'])
-            fc_tool.cleanup()
-        except ValueError:
-            # Session not found, continue with cleanup
-            pass
+        delete_session_files(uid, chat_session['id'])
 
     # clear session
     if chat_session_id is not None:
