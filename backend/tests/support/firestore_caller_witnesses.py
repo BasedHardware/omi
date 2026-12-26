@@ -327,7 +327,12 @@ def _run_developer_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture)
 
 def _run_integration_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub(monkeypatch, integration_router, 'verify_api_key', lambda app_id, key: True)
-    _stub(monkeypatch, integration_router.apps_db, 'get_app_by_id_db', lambda app_id: {'id': app_id})
+    _stub(
+        monkeypatch,
+        integration_router.apps_utils,
+        'get_available_app_by_id',
+        lambda app_id, uid, **kwargs: {'id': app_id},
+    )
     _stub(monkeypatch, integration_router.redis_db, 'get_enabled_apps', lambda uid: {'app-1'})
     _stub(monkeypatch, integration_router.apps_utils, 'app_can_read_conversations', lambda app: True)
     for statuses in ([], ['completed'], ['processing', 'completed']):
