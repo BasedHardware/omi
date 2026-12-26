@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:fl_chart/fl_chart.dart';
 
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
@@ -128,7 +129,8 @@ void main() {
   Color? textColor(WidgetTester tester, String text) => tester.widget<Text>(find.text(text)).style?.color;
 
   testWidgets('Day and Week anchor sparse readings and show a lone point', (tester) async {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    // The page's clock. The real one is a few milliseconds ahead of it, which hides a reading from "now".
+    final now = clock.now().millisecondsSinceEpoch;
     mockBleHostApi('getDeviceDiagnostics', diagnostics(const []));
     mockBleHostApi('getExtendedDeviceDiagnostics', '{}');
     mockBleHostApi('getBatteryHistory', [BleBatteryPoint(timestamp: now - 3600000, level: 82)]);
