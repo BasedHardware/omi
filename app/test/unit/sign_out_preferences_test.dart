@@ -357,7 +357,8 @@ void main() {
       if (pending) await prefs.setString(WalFileManager.ownerStampPendingKey, 'user-123');
       await SharedPreferencesUtil().clear();
       await prefs.reload();
-      expect(prefs.getKeys(), {'recordingsAtSignOut', if (pending) WalFileManager.ownerStampPendingKey});
+      expect(prefs.getKeys(),
+          {'recordingsAtSignOut', 'pendingRecordingBoundary', if (pending) WalFileManager.ownerStampPendingKey});
       expect(WalFileManager.pendingOwnerStamp, pending ? 'user-123' : '');
     });
   }

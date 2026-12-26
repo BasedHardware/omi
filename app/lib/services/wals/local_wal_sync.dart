@@ -605,7 +605,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // existing recording. Cold rows start before the working set's cutoff.
     final latestStart = _ledgerRows.fold<int>(_coldBefore ?? 0,
         (latest, wal) => wal.playbackCopy || wal.audioReclaimed ? latest : max(latest, wal.timerStart));
-    SharedPreferencesUtil().retireRecordingsThrough(currentEpochSeconds, latestStart: latestStart);
+    SharedPreferencesUtil().retireRecordingsThrough(
+      currentEpochSeconds,
+      latestStart: latestStart,
+      incomplete: !fleetInventoryReady,
+      clock: _nowOverride ?? DateTime.now,
+    );
     mobileBatchUploadHold?.clear();
     _backlogTelemetry.clearUserData();
     _heldWalSignal.clearUserData();
@@ -2808,18 +2813,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final sizes = HashMap<Wal, int>.identity();
     if (estimatedKept > policy.capBytes * 0.8 || lowDisk) {
       // Use real sizes for recent and speech-protected audio when approaching a storage limit.
-      if (_useSqliteWorker && _walFileLengthOverride == null) {
-        sizes.addAll(await _probeCopies(keptByAge, generation));
-        if (!_isCurrent(generation)) return 0;
-      } else {
-        for (var i = 0; i < keptByAge.length; i++) {
-          if (i > 0 && i % 100 == 0) await Future<void>.delayed(Duration.zero);
-          final wal = keptByAge[i];
-          final length = await (_walFileLengthOverride ?? _walFileLength)(wal);
-          if (!_isCurrent(generation)) return 0;
-          if (length != null) sizes[wal] = length;
-        }
-      }
+      sizes.addAll(await _probeCopies(keptByAge, generation));
+      if (!_isCurrent(generation)) return 0;
     }
     int sizeOf(Wal wal) => sizes[wal] ?? LocalAudioRetention.estimatedBytes(wal);
     final doomed = policy

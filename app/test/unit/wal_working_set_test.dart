@@ -246,6 +246,68 @@ void main() {
     }
   }
 
+  test('sign-out during initial admission keeps unloaded recordings pending across restart', () async {
+    final now = DateTime.now().subtract(const Duration(hours: 1));
+    final epoch = now.millisecondsSinceEpoch ~/ 1000;
+    final copy = _row(1)
+      ..timerStart = epoch + 300
+      ..syncedAt = epoch + 600;
+    await seed([copy], files: true);
+    final sync = LocalWalSyncImpl(_Listener(), now: () => now, periodic: (_, __) => _NoTimer());
+    ledgers.add(sync);
+    sync.start();
+    expect(sync.fleetInventoryReady, isFalse);
+    sync.clearUserData();
+    await clearPreferencesForSignOut();
+    await sync.walReady;
+    await sync.stop();
+    ledgers.remove(sync);
+    final raw = await SharedPreferences.getInstance();
+    await raw.reload();
+    await SharedPreferencesUtil.init();
+    final prefs = SharedPreferencesUtil()
+      ..uid = _owner
+      ..localAudioRetention = 'recent'
+      ..unlimitedLocalStorageEnabled = false;
+    expect(prefs.recordingBoundaryPending, isTrue);
+    final fresh = await startLedger(now: () => now.add(const Duration(days: 40)), freeBytes: 511 << 20);
+    await fresh.applySyncedCopyRetention();
+    expect(onDisk(copy), isTrue);
+    expect(stored(copy), isTrue);
+  });
+
+  for (final reason in ['skip retirement', 'pending ahead', 'row ahead', 'reversal during sign-out']) {
+    test('only a complete retirement with a reliable clock releases the marker: $reason', () async {
+      final now = DateTime.now();
+      final epoch = now.millisecondsSinceEpoch ~/ 1000;
+      final floor = reason == 'pending ahead' ? epoch + 3600 : epoch - 60;
+      final raw = await SharedPreferences.getInstance();
+      await raw.setInt('pendingRecordingBoundary', floor);
+      await SharedPreferencesUtil.init();
+      final prefs = SharedPreferencesUtil();
+      var clock = now;
+      final row = _row(1)..timerStart = reason == 'row ahead' ? epoch + 3600 : epoch - 60;
+      await seed([row], files: true);
+      final sync = await startLedger(now: () => clock);
+      if (reason != 'skip retirement') sync.clearUserData();
+      if (reason == 'reversal during sign-out') clock = now.subtract(const Duration(seconds: 1));
+      await prefs.clear();
+      await raw.reload();
+      await SharedPreferencesUtil.init();
+      expect(prefs.recordingBoundaryPending, isTrue);
+      expect(prefs.recordingsAtSignOut, greaterThanOrEqualTo(floor));
+      clock = now.add(const Duration(hours: 2));
+      await sync.rehydrateForCurrentUser();
+      sync.clearUserData();
+      await prefs.clear();
+      await raw.reload();
+      expect(prefs.recordingBoundaryPending, isFalse);
+      await prefs.clear();
+      await raw.reload();
+      expect(prefs.recordingBoundaryPending, isTrue, reason: 'a retirement is single use');
+    });
+  }
+
   test('an existing recording ahead of the launch clock stays in the sign-out window', () async {
     final epoch = _sweepDay.millisecondsSinceEpoch ~/ 1000;
     final copy = _row(1)
@@ -806,6 +868,52 @@ void main() {
     expect(sync.hasColdHistory, isTrue);
     expect(store((s) => s.rowCount), synced + active, reason: 'boot writes nothing and loses nothing');
   });
+
+  for (final mode in ['JSON', 'worker off', 'length override']) {
+    test('blocked write uses local file lengths with $mode', () async {
+      final data = Uint8List(2048);
+      final epoch = _sweepDay.millisecondsSinceEpoch ~/ 1000;
+      final row = _row(1)
+        ..timerStart = epoch - 3 * 86400
+        ..syncedAt = epoch - 2 * 86400
+        ..custodyDigest = confirmedDigest(data);
+      if (mode == 'JSON') {
+        walSqliteStoreOverride = false;
+        await WalFileManager.resetIndexStoreForTesting();
+        await WalFileManager.init();
+        await WalFileManager.saveWals([row]);
+        expect(WalFileManager.sqliteIndexActive, isFalse);
+      } else {
+        await seed([row]);
+      }
+      File('${dir.path}/${row.filePath}').writeAsBytesSync(data);
+      var probes = 0;
+      WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
+        if ((request as List).first == WalSqliteOp.cleanupLengths.index) probes++;
+      };
+      addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => _sweepDay,
+          periodic: (_, __) => _NoTimer(),
+          workerMutationsOff: () => mode == 'worker off',
+          walFileLength: mode == 'length override' ? (_) async => data.length : null,
+          freeDiskBytes: () async => minFreeDiskReserveBytes - 1);
+      ledgers.add(sync);
+      sync.start();
+      await sync.walReady;
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil()
+        ..localAudioRetention = 'recent'
+        ..unlimitedLocalStorageEnabled = false;
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      sync.setDeviceInfo('omi-1', 'Omi');
+      sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+      await expectLater(sync.sealForRouteChange(), throwsStateError);
+      await sync.retentionSweepInFlightForTesting;
+      expect(probes, 0);
+      expect(onDisk(row), isFalse);
+    });
+  }
 
   group('history consumers reach cold rows', () {
     setUp(() => WalFileManager.warmTerminalRows = 10);

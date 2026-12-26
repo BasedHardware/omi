@@ -58,7 +58,7 @@ class SharedPreferencesUtil {
   int _retiringThrough = 0;
   int _latestRecordingTime = 0;
   bool _boundaryWriteFailed = false;
-  bool _clockReversedAtSignOut = false;
+  DateTime Function()? _retirementClock;
   bool get recordingBoundaryPending => _boundaryWriteFailed || getInt(pendingRecordingBoundaryKey) != 0;
 
   // Observe even when cleanup is disabled. A clock adjustment before sign-out
@@ -68,20 +68,29 @@ class SharedPreferencesUtil {
     return now >= _latestRecordingTime && now >= recordingsAtSignOut;
   }
 
-  int get recordingsAtSignOut => max(_retiringThrough, getInt(recordingBoundaryKey));
+  int get recordingsAtSignOut =>
+      max(_retiringThrough, max(getInt(recordingBoundaryKey), getInt(pendingRecordingBoundaryKey)));
 
-  // Use the ledger's clock when retiring rows, even if the phone clock moves back during logout.
-  void retireRecordingsThrough(int seconds, {required int latestStart}) {
-    _clockReversedAtSignOut = !observeRecordingTime(seconds);
+  // Only one clear can consume a complete inventory. A context-free reset
+  // cannot certify the time of recordings it never loaded.
+  void retireRecordingsThrough(
+    int seconds, {
+    required int latestStart,
+    required bool incomplete,
+    required DateTime Function() clock,
+  }) {
     _extendRecordingBoundary(max(seconds, latestStart));
+    _retirementClock = observeRecordingTime(seconds) && !incomplete ? clock : null;
   }
 
   void _extendRecordingBoundary(int seconds) {
-    _retiringThrough =
-        max(max(recordingsAtSignOut, getInt(pendingRecordingBoundaryKey)), max(_latestRecordingTime, seconds));
+    _retiringThrough = max(recordingsAtSignOut, max(_latestRecordingTime, seconds));
   }
 
-  Future<void> _saveRecordingBoundary(SharedPreferences prefs) async {
+  Future<void> _saveRecordingBoundary(SharedPreferences prefs, DateTime Function()? clock) async {
+    final now = (clock ?? DateTime.now)().millisecondsSinceEpoch ~/ 1000;
+    _extendRecordingBoundary(now);
+    final reliable = observeRecordingTime(now) && clock != null;
     final boundary = recordingsAtSignOut;
     _boundaryWriteFailed = true;
     // Write the intent first. A failed replacement must still be visible
@@ -96,7 +105,7 @@ class SharedPreferencesUtil {
 
     final pending = await write(pendingRecordingBoundaryKey);
     final saved = await write(recordingBoundaryKey) || await write(recordingBoundaryKey);
-    if (!saved || _clockReversedAtSignOut) {
+    if (!saved || !reliable || !observeRecordingTime(clock().millisecondsSinceEpoch ~/ 1000)) {
       // Only a subsequent sign-out with a reliable clock can resolve this.
       if (!pending && !await write(pendingRecordingBoundaryKey)) {
         debugPrint('Could not persist the pending recording boundary');
@@ -220,7 +229,7 @@ class SharedPreferencesUtil {
     _instance._retiringThrough = 0;
     _instance._latestRecordingTime = 0;
     _instance._boundaryWriteFailed = false;
-    _instance._clockReversedAtSignOut = false;
+    _instance._retirementClock = null;
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
@@ -2208,6 +2217,8 @@ class SharedPreferencesUtil {
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
   Future<bool> clear({Set<String> keep = const {}}) async {
+    final retirementClock = _retirementClock;
+    _retirementClock = null;
     _conversationCacheReadSession++;
     // Drop any in-flight background conversation cache write (sign-out, account deletion).
     _cachedConversationsGeneration++;
@@ -2218,8 +2229,7 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
-    _extendRecordingBoundary(DateTime.now().millisecondsSinceEpoch ~/ 1000);
-    await _saveRecordingBoundary(prefs);
+    await _saveRecordingBoundary(prefs, retirementClock);
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
