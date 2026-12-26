@@ -10,7 +10,7 @@ which is indistinguishable from a purge path that never ran
 import re
 from pathlib import Path
 
-import yaml
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 BACKEND = Path(__file__).resolve().parents[2]
 METRIC = 'omi_conversations_v3_audio_purges_total'
@@ -28,8 +28,8 @@ def _keep_regexes(node):
 
 
 def _name_keep_regexes(path):
-    docs = list(yaml.safe_load_all(path.read_text()))
-    return [regex for doc in docs for regex in _keep_regexes(doc) if 'omi_' in regex]
+    doc = load_cloud_run_gmp(path)
+    return [regex for regex in _keep_regexes(doc) if 'omi_' in regex]
 
 
 def test_purge_counter_is_registered_with_the_expected_name():

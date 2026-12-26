@@ -19,7 +19,6 @@ from unittest.mock import AsyncMock, MagicMock
 import numpy as np
 from google.api_core.exceptions import NotFound, ServiceUnavailable
 import pytest
-import yaml
 
 from database import audio_purge, redis_db, sync_record_wait_cache
 from database.late_rollover_reads import DELETION_PAGE
@@ -49,6 +48,8 @@ from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.artifacts import InvalidRetainedManifest
 from utils.other import storage
 from utils.sync.capture_manifest import issue_capture_manifest
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 DAY = 86400
 V3 = 'CONVERSATIONS_V3_UID_ALLOWLIST'
@@ -1579,7 +1580,7 @@ def test_no_id_or_name_reaches_the_log(late, caplog):
 
 def test_the_metrics_are_collected():
     for profile in ('cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'):
-        config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy' / profile).read_text())
+        config = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy' / profile)
         names = [counter._name + '_total' for counter in (late_rollover.uploads, late_rollover.seconds)]
         names += [record_wal_metrics.phone_clock_seconds._name + part for part in ('_bucket', '_count', '_sum')]
         for name in names:

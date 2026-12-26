@@ -17,7 +17,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-import yaml
 from fastapi import Request
 from google.cloud.firestore_v1.types import Write
 
@@ -27,6 +26,8 @@ from database import firestore_write_probe as probe
 from routers import conversations_v3_tasks as route
 from utils.conversations.v3 import service, triggers, wake_attribution
 from utils.executors import db_executor, run_blocking
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 BACKEND = Path(__file__).resolve().parents[2]
 TARGETS = frozenset({'enqueue', 'changed', 'enqueue_pending', 'enqueue_summary'})
@@ -639,8 +640,8 @@ def test_the_counters_are_registered_and_survive_the_scrape_allow_lists(metric, 
     wake_attribution.delivered(None, 'committed', None)
     wake_attribution.presence('no_entry')
     assert metric in generate_latest(REGISTRY).decode()
-    documents = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
-    rules = [rule for document in documents for rule in _keep_rules(document) if 'omi_' in rule]
+    doc = load_cloud_run_gmp(BACKEND / 'deploy' / profile)
+    rules = [rule for rule in _keep_rules(doc) if 'omi_' in rule]
     assert any(re.fullmatch(rule, metric) for rule in rules)
 
 
@@ -742,8 +743,8 @@ def test_finish_delay_uses_scheduled_second_even_for_old_speech(tasks, monkeypat
 
 
 def test_backend_sync_scrapes_guard_inputs():
-    docs = yaml.safe_load_all((BACKEND / 'deploy/cloud_run_gmp_backend_sync.yaml').read_text())
-    rules = [rule for doc in docs for rule in _keep_rules(doc)]
+    doc = load_cloud_run_gmp(BACKEND / 'deploy/cloud_run_gmp_backend_sync.yaml')
+    rules = list(_keep_rules(doc))
     for counter in (
         wake_attribution.C1_CONVERSATIONS,
         wake_attribution.C1_FINISH_EVENTS,

@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
 from google.cloud.firestore_v1.document import DocumentSnapshot
 from prometheus_client import REGISTRY
 
@@ -24,6 +23,8 @@ from database.batch_custody_lane import (
 )
 from database.firestore_read_origin import read_origin
 from database.record_wal_handoff import JOB_PREFIX
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 BACKEND = Path(__file__).resolve().parents[2]
 PROFILES = (
@@ -221,7 +222,7 @@ def test_new_families_are_registered_on_the_scraped_registry():
 
 
 def _kept(name, profile):
-    relabels = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    relabels = load_cloud_run_gmp(profile)['spec']['endpoints'][0]['metricRelabeling']
     for rule in relabels:
         if rule['sourceLabels'] != ['__name__']:
             continue

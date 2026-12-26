@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 BACKEND = Path(__file__).resolve().parents[2]
 MONITORING = BACKEND / 'charts/monitoring'
 ALERTS = MONITORING / 'batch-projection' / 'alerts.yaml'
@@ -54,7 +56,7 @@ def alert_expression():
 
 
 def keep_rule():
-    config = yaml.safe_load((BACKEND / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+    config = load_cloud_run_gmp(BACKEND / 'deploy/cloud_run_gmp_sync.yaml')
     rules = config['spec']['endpoints'][0]['metricRelabeling']
     keep = next(rule for rule in rules if rule['action'] == 'keep')
     assert keep['sourceLabels'] == ['__name__']

@@ -9,7 +9,8 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 BACKEND = Path(__file__).resolve().parents[2]
 PROFILES = (
@@ -37,8 +38,8 @@ def test_counter_is_registered_with_the_expected_name():
 
 @pytest.mark.parametrize('profile', PROFILES)
 def test_profile_keeps_the_caller_counter_wherever_it_keeps_the_get_counter(profile):
-    docs = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
-    regexes = [regex for doc in docs for regex in _keep_regexes(doc) if 'omi_' in regex]
+    doc = load_cloud_run_gmp(BACKEND / 'deploy' / profile)
+    regexes = [regex for regex in _keep_regexes(doc) if 'omi_' in regex]
     keeping_gets = [r for r in regexes if re.fullmatch(r, 'omi_private_sync_object_get_total')]
     assert keeping_gets, f'{profile} no longer keeps the GET counter; update this test'
     for regex in keeping_gets:
