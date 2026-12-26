@@ -3840,6 +3840,178 @@ public enum OmiAPI {
   }
 
 
+  public struct JournalGapFrame: Codable {
+    public let byteOffset: Int
+    public let bytes: Int
+    public let gapBefore: Bool
+    public let samples: Int
+    public let sequence: Int
+    public let sha256: String
+    public let source: JournalGapSource?
+    public let start: Double
+
+    private enum CodingKeys: String, CodingKey {
+      case byteOffset = "byte_offset"
+      case bytes
+      case gapBefore = "gap_before"
+      case samples
+      case sequence
+      case sha256
+      case source
+      case start
+    }
+
+    public init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      byteOffset = try c.decode(Int.self, forKey: .byteOffset)
+      bytes = try c.decode(Int.self, forKey: .bytes)
+      gapBefore = try c.decode(Bool.self, forKey: .gapBefore)
+      samples = try c.decode(Int.self, forKey: .samples)
+      sequence = try c.decode(Int.self, forKey: .sequence)
+      sha256 = try c.decode(String.self, forKey: .sha256)
+      source = try c.decodeIfPresent(JournalGapSource.self, forKey: .source)
+      start = try c.decode(Double.self, forKey: .start)
+    }
+
+    public init(byteOffset: Int, bytes: Int, gapBefore: Bool, samples: Int, sequence: Int, sha256: String, source: JournalGapSource? = nil, start: Double) {
+      self.byteOffset = byteOffset
+      self.bytes = bytes
+      self.gapBefore = gapBefore
+      self.samples = samples
+      self.sequence = sequence
+      self.sha256 = sha256
+      self.source = source
+      self.start = start
+    }
+  }
+
+
+  public struct JournalGapReceipt: Codable {
+    public let bucket: String
+    public let conversationId: String
+    public let generation: String
+    public let manifestGeneration: String
+    public let manifestPath: String
+    public let manifestSha256: String
+    public let path: String
+    public let pcmSha256: String?
+    public let sampleRate: Int
+    public let samples: Int
+    public let sha256: String
+    public let start: Double
+
+    private enum CodingKeys: String, CodingKey {
+      case bucket
+      case conversationId = "conversation_id"
+      case generation
+      case manifestGeneration = "manifest_generation"
+      case manifestPath = "manifest_path"
+      case manifestSha256 = "manifest_sha256"
+      case path
+      case pcmSha256 = "pcm_sha256"
+      case sampleRate = "sample_rate"
+      case samples
+      case sha256
+      case start
+    }
+
+    public init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      bucket = try c.decode(String.self, forKey: .bucket)
+      conversationId = try c.decode(String.self, forKey: .conversationId)
+      generation = try c.decode(String.self, forKey: .generation)
+      manifestGeneration = try c.decode(String.self, forKey: .manifestGeneration)
+      manifestPath = try c.decode(String.self, forKey: .manifestPath)
+      manifestSha256 = try c.decode(String.self, forKey: .manifestSha256)
+      path = try c.decode(String.self, forKey: .path)
+      pcmSha256 = try c.decodeIfPresent(String.self, forKey: .pcmSha256)
+      sampleRate = try c.decode(Int.self, forKey: .sampleRate)
+      samples = try c.decode(Int.self, forKey: .samples)
+      sha256 = try c.decode(String.self, forKey: .sha256)
+      start = try c.decode(Double.self, forKey: .start)
+    }
+
+    public init(bucket: String, conversationId: String, generation: String, manifestGeneration: String, manifestPath: String, manifestSha256: String, path: String, pcmSha256: String? = nil, sampleRate: Int, samples: Int, sha256: String, start: Double) {
+      self.bucket = bucket
+      self.conversationId = conversationId
+      self.generation = generation
+      self.manifestGeneration = manifestGeneration
+      self.manifestPath = manifestPath
+      self.manifestSha256 = manifestSha256
+      self.path = path
+      self.pcmSha256 = pcmSha256
+      self.sampleRate = sampleRate
+      self.samples = samples
+      self.sha256 = sha256
+      self.start = start
+    }
+  }
+
+
+  public struct JournalGapResponse: Codable {
+    public let captureRoot: String
+    public let channel: String
+    public let frames: [JournalGapFrame]
+    public let receipt: JournalGapReceipt
+    public let recordingSessionId: String
+    public let type: String
+
+    private enum CodingKeys: String, CodingKey {
+      case captureRoot = "capture_root"
+      case channel
+      case frames
+      case receipt
+      case recordingSessionId = "recording_session_id"
+      case type
+    }
+
+    public init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      captureRoot = try c.decode(String.self, forKey: .captureRoot)
+      channel = try c.decode(String.self, forKey: .channel)
+      frames = try c.decode([JournalGapFrame].self, forKey: .frames)
+      receipt = try c.decode(JournalGapReceipt.self, forKey: .receipt)
+      recordingSessionId = try c.decode(String.self, forKey: .recordingSessionId)
+      type = try c.decode(String.self, forKey: .type)
+    }
+
+    public init(captureRoot: String, channel: String, frames: [JournalGapFrame], receipt: JournalGapReceipt, recordingSessionId: String, type: String) {
+      self.captureRoot = captureRoot
+      self.channel = channel
+      self.frames = frames
+      self.receipt = receipt
+      self.recordingSessionId = recordingSessionId
+      self.type = type
+    }
+  }
+
+
+  public struct JournalGapSource: Codable {
+    public let captureRoot: String
+    public let clockEpoch: Int
+    public let sourceFrame: Int
+
+    private enum CodingKeys: String, CodingKey {
+      case captureRoot = "capture_root"
+      case clockEpoch = "clock_epoch"
+      case sourceFrame = "source_frame"
+    }
+
+    public init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      captureRoot = try c.decode(String.self, forKey: .captureRoot)
+      clockEpoch = try c.decode(Int.self, forKey: .clockEpoch)
+      sourceFrame = try c.decode(Int.self, forKey: .sourceFrame)
+    }
+
+    public init(captureRoot: String, clockEpoch: Int, sourceFrame: Int) {
+      self.captureRoot = captureRoot
+      self.clockEpoch = clockEpoch
+      self.sourceFrame = sourceFrame
+    }
+  }
+
+
   public enum LedgerWriteReason: String, Codable, CaseIterable {
     case direct_user_statement
     case explicit_remember
@@ -17478,7 +17650,7 @@ public enum OmiAPI {
     return try JSONDecoder().decode(OmiAnyCodable.self, from: data)
   }
 
-  public static func journalGapsV1SyncAudioJournalGapsPost(client: OmiApiClient, authorization: String? = nil, xAppPlatform: String? = nil, xDeviceIdHash: String? = nil, xAppVersion: String? = nil, body: OmiAnyCodable) async throws -> OmiAnyCodable {
+  public static func journalGapsV1SyncAudioJournalGapsPost(client: OmiApiClient, authorization: String? = nil, xAppPlatform: String? = nil, xDeviceIdHash: String? = nil, xAppVersion: String? = nil, body: OmiAnyCodable) async throws -> JournalGapResponse {
     let _path = "/v1/sync/audio/journal-gaps"
     guard let components = URLComponents(string: client.baseURL + _path) else {
       throw OmiApiError.invalidURL
@@ -17501,7 +17673,7 @@ public enum OmiAPI {
     guard (200..<300).contains(http.statusCode) else {
       throw OmiApiError.httpError(status: http.statusCode, data: data)
     }
-    return try JSONDecoder().decode(OmiAnyCodable.self, from: data)
+    return try JSONDecoder().decode(JournalGapResponse.self, from: data)
   }
 
   public static func precacheConversationAudioEndpointV1SyncAudioConversationIdPrecachePost(client: OmiApiClient, conversationId: String, authorization: String? = nil, xAppPlatform: String? = nil, xDeviceIdHash: String? = nil, xAppVersion: String? = nil) async throws -> OmiAnyCodable {

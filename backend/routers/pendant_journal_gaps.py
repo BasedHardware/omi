@@ -1,7 +1,10 @@
 """Authenticated, bounded repair of missing pendant frames."""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from database import redis_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -14,7 +17,49 @@ PENDANT_JOURNAL_FLAG_KEY = 'pendant_journal'
 router = APIRouter()
 
 
-@router.post('/v1/sync/audio/journal-gaps')
+class JournalGapSource(BaseModel, extra='allow'):
+    capture_root: str
+    clock_epoch: int
+    source_frame: int
+
+
+class JournalGapFrame(BaseModel, extra='allow'):
+    sequence: int
+    byte_offset: int
+    bytes: int
+    start: float
+    samples: int
+    gap_before: bool
+    sha256: str
+    source: JournalGapSource | None = None
+
+
+class JournalGapReceipt(BaseModel, extra='allow'):
+    bucket: str
+    path: str
+    generation: str
+    sha256: str
+    manifest_path: str
+    manifest_generation: str
+    manifest_sha256: str
+    pcm_sha256: str | None = None
+    conversation_id: str
+    start: float
+    samples: int
+    sample_rate: int
+
+
+class JournalGapResponse(BaseModel, extra='allow'):
+    type: Literal['audio_custody']
+    recording_session_id: str
+    capture_root: str
+    channel: Literal['0']
+    frames: list[JournalGapFrame]
+    receipt: JournalGapReceipt
+
+
+# Replays return the original Listen rows. Preserve explicit nulls without adding absent optional keys.
+@router.post('/v1/sync/audio/journal-gaps', response_model=JournalGapResponse, response_model_exclude_unset=True)
 def journal_gaps(body: gaps.Gap, uid: str = Depends(auth.get_current_user_uid)):
     for policy, limit, window in (('journal_gaps:minute', 60, 60), ('journal_gaps:day', 500, 86400)):
         try:

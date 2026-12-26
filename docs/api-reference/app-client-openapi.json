@@ -22851,6 +22851,202 @@
         "title": "InterventionSurface",
         "type": "string"
       },
+      "JournalGapFrame": {
+        "additionalProperties": true,
+        "properties": {
+          "byte_offset": {
+            "title": "Byte Offset",
+            "type": "integer"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "gap_before": {
+            "title": "Gap Before",
+            "type": "boolean"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          },
+          "sequence": {
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JournalGapSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "start": {
+            "title": "Start",
+            "type": "number"
+          }
+        },
+        "required": [
+          "sequence",
+          "byte_offset",
+          "bytes",
+          "start",
+          "samples",
+          "gap_before",
+          "sha256"
+        ],
+        "title": "JournalGapFrame",
+        "type": "object"
+      },
+      "JournalGapReceipt": {
+        "additionalProperties": true,
+        "properties": {
+          "bucket": {
+            "title": "Bucket",
+            "type": "string"
+          },
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "string"
+          },
+          "manifest_generation": {
+            "title": "Manifest Generation",
+            "type": "string"
+          },
+          "manifest_path": {
+            "title": "Manifest Path",
+            "type": "string"
+          },
+          "manifest_sha256": {
+            "title": "Manifest Sha256",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "pcm_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pcm Sha256"
+          },
+          "sample_rate": {
+            "title": "Sample Rate",
+            "type": "integer"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "number"
+          }
+        },
+        "required": [
+          "bucket",
+          "path",
+          "generation",
+          "sha256",
+          "manifest_path",
+          "manifest_generation",
+          "manifest_sha256",
+          "conversation_id",
+          "start",
+          "samples",
+          "sample_rate"
+        ],
+        "title": "JournalGapReceipt",
+        "type": "object"
+      },
+      "JournalGapResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "capture_root": {
+            "title": "Capture Root",
+            "type": "string"
+          },
+          "channel": {
+            "const": "0",
+            "title": "Channel",
+            "type": "string"
+          },
+          "frames": {
+            "items": {
+              "$ref": "#/components/schemas/JournalGapFrame"
+            },
+            "title": "Frames",
+            "type": "array"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/JournalGapReceipt"
+          },
+          "recording_session_id": {
+            "title": "Recording Session Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "audio_custody",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "recording_session_id",
+          "capture_root",
+          "channel",
+          "frames",
+          "receipt"
+        ],
+        "title": "JournalGapResponse",
+        "type": "object"
+      },
+      "JournalGapSource": {
+        "additionalProperties": true,
+        "properties": {
+          "capture_root": {
+            "title": "Capture Root",
+            "type": "string"
+          },
+          "clock_epoch": {
+            "title": "Clock Epoch",
+            "type": "integer"
+          },
+          "source_frame": {
+            "title": "Source Frame",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "capture_root",
+          "clock_epoch",
+          "source_frame"
+        ],
+        "title": "JournalGapSource",
+        "type": "object"
+      },
       "KnowledgeGraphResponse": {
         "properties": {
           "edge_count": {
@@ -79963,7 +80159,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/JournalGapResponse"
+                }
               }
             },
             "description": "Successful Response"
