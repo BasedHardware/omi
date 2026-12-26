@@ -14,6 +14,7 @@ from contextlib import aclosing
 import json
 import uuid
 import base64
+import binascii
 from datetime import datetime, timezone
 from typing import Optional
 from utils.executors import db_executor, llm_executor, run_blocking
@@ -232,6 +233,24 @@ def record_chat_quota_question_best_effort(
         )
     except Exception:
         logger.exception('Failed to record chat quota question source=%s uid=%s', source, uid)
+
+
+def count_voice_question(chunk: str, uid: str, fallback_key: str, platform: Optional[str]) -> bool:
+    """Counts the question of a ``message:`` frame. Every resend carries the same message id, so it counts once."""
+    try:
+        message = json.loads(base64.b64decode(chunk.removeprefix('message: ').strip()).decode('utf-8'))
+        record_chat_quota_question_best_effort(
+            uid,
+            idempotency_key=f"v2_voice_messages:{message.get('id') or fallback_key}",
+            source='v2_voice_messages',
+            message_id=message.get('id'),
+            chat_session_id=message.get('chat_session_id'),
+            platform=platform,
+        )
+        return True
+    except (binascii.Error, UnicodeDecodeError, ValueError, TypeError) as exc:
+        logger.warning('Failed to record voice chat quota question: %s', exc)
+        return False
 
 
 async def _release_chat_quota_question_best_effort(

@@ -12,17 +12,15 @@ from utils.chat_turn import (
     run_chat_turn,
     TurnOptions,
     MobileReplySink,
-    record_chat_quota_question_best_effort,
     _required_chat_quota_provider,
+    count_voice_question,
 )
 from utils.messaging.contracts import Principal
 import asyncio
-import binascii
 import json
 import tempfile
 import uuid
 import re
-import base64
 from contextlib import aclosing
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -79,7 +77,7 @@ from models.chat import (
     DeviceToolResultRequest,
     DeviceToolResultResponse,
 )
-from models.voice_question import VoiceQuestion, VoiceQuestionState
+from models.voice_question import VoiceQuestion
 from utils.apps import get_available_app_by_id
 from utils.device_tools import UnknownDeviceToolCall, store_device_tool_result
 from utils.conversation_helpers import extract_memory_ids
@@ -93,7 +91,7 @@ from utils.chat import (
     transcribe_pcm_bytes,
 )
 from utils.voice_inbox import resolve_lead_agent
-from utils.voice_questions import DELETED_FRAME, recording_digest, replay_frames, usable_question_id
+from utils.voice_questions import QUESTION_ID_DESCRIPTION, no_speech_frame, open_question
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
@@ -103,9 +101,9 @@ from utils.stt.streaming import get_stt_service_for_language, process_audio_modu
 from utils.stt.provider_resilience import close_rejected_socket, fallback_socket_is_serving
 from utils.stt.pre_recorded import get_prerecorded_service
 from config.prerecorded_stt import TranscriptionOutcome
-from models.transcription_wire import TranscriptionOutcome as WireTranscriptionOutcome
+from models.voice_transcription import TranscriptionErrorResponse, VoiceMessageTranscriptionResponse
 from config.stt_provider_policy import MODULATE_PROVIDER, STTServingSurface, provider_for_service
-from utils.stt.outcomes import TranscriptionFailure, bounded_provider, failure_from_exception
+from utils.stt.outcomes import TranscriptionFailure, failure_from_exception
 from utils.observability.transcription import TranscriptionAttempt
 from utils.llm.goals import extract_and_update_goal_progress
 from database.redis_db import try_acquire_goal_extraction_lock, check_rate_limit, store_chat_share, get_chat_share
@@ -159,28 +157,6 @@ _WS_IDLE_TIMEOUT_S = 60
 # Hard body-size cap for octet-stream uploads (200 MB).
 # Prevents memory exhaustion from oversized payloads regardless of budget.
 _MAX_PCM_BODY_BYTES = 200_000_000
-
-
-class VoiceMessageTranscriptionResponse(BaseModel):
-    transcript: str
-    language: Optional[str] = None
-    stt_provider: Optional[str] = None
-    stt_model: Optional[str] = None
-    # Wire vocabulary frozen by the released app-client contract; internal-only
-    # outcome values map onto their public counterpart (models/transcription_wire).
-    outcome: Optional[WireTranscriptionOutcome] = None
-
-
-class TranscriptionErrorDetail(BaseModel):
-    error: str
-    outcome: WireTranscriptionOutcome
-    provider: str
-    retryable: bool
-    message: str
-
-
-class TranscriptionErrorResponse(BaseModel):
-    detail: TranscriptionErrorDetail
 
 
 def _transcription_http_error(failure: TranscriptionFailure, error: BaseException | None = None) -> HTTPException:
@@ -435,35 +411,18 @@ def create_voice_message_stream(
     files: List[UploadFile] = File(...),
     language: Optional[str] = Form(None),
     source: Optional[str] = Form(None),
-    question_id: Optional[str] = Form(
-        None,
-        description=(
-            "The app's own id for this question, fixed before its first send and kept for every resend. "
-            "The same id with the same recording is the same question: once answered it gets that answer again, "
-            "while it is being answered the error `question_in_progress`, once the user has deleted it "
-            "`question_deleted`, and after too many broken attempts `question_failed`."
-        ),
-    ),
+    question_id: Optional[str] = Form(None, description=QUESTION_ID_DESCRIPTION),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
-    named = usable_question_id(question_id)
-    if named is None:
-        return _answer_voice_message(files, language, source, uid, x_app_platform)
-    question = voice_questions.claim(uid, named, recording_digest(files))
-    if question.state is not VoiceQuestionState.CLAIMED:
-        return StreamingResponse(iter(replay_frames(question)), media_type='text/event-stream')
+    opened = open_question(uid, question_id, files)
+    if opened.replay:
+        return StreamingResponse(iter(opened.replay), media_type='text/event-stream')
     try:
-        stored_question = None
-        if question.question_stored:
-            stored = chat_db.get_message(uid, question.message_id)
-            if stored is None:
-                voice_questions.release(question)
-                return StreamingResponse(iter([DELETED_FRAME]), media_type='text/event-stream')
-            stored_question = stored[0]
-        return _answer_voice_message(files, language, source, uid, x_app_platform, question, stored_question)
+        return _answer_voice_message(files, language, source, uid, x_app_platform, opened.question, opened.stored)
     except BaseException:
-        voice_questions.release(question)
+        if opened.question:
+            voice_questions.release(opened.question)
         raise
 
 
@@ -586,33 +545,13 @@ def _answer_voice_message(
                     if attempt and chunk.startswith('message: '):
                         attempt.finish(TranscriptionOutcome.SUCCESS)
                     if lead_agent is None and not quota_recorded and chunk.startswith('message: '):
-                        payload = chunk.removeprefix('message: ').strip()
-                        try:
-                            message_data = json.loads(base64.b64decode(payload).decode('utf-8'))
-                            await run_blocking(
-                                db_executor,
-                                record_chat_quota_question_best_effort,
-                                uid,
-                                idempotency_key=f"v2_voice_messages:{message_data.get('id') or first_wav}",
-                                source='v2_voice_messages',
-                                message_id=message_data.get('id'),
-                                chat_session_id=message_data.get('chat_session_id'),
-                                platform=x_app_platform,
-                            )
-                            quota_recorded = True
-                        except (binascii.Error, UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
-                            logger.warning('Failed to record voice chat quota question: %s', exc)
+                        quota_recorded = await run_blocking(
+                            db_executor, count_voice_question, chunk, uid, first_wav, x_app_platform
+                        )
                     yield chunk
             if attempt and not attempt.finished:
                 attempt.finish(TranscriptionOutcome.EXPECTED_SILENCE)
-                no_speech = {
-                    'error': 'no_speech',
-                    'outcome': TranscriptionOutcome.EXPECTED_SILENCE.value,
-                    'provider': bounded_provider(stt_provider),
-                    'retryable': True,
-                    'message': 'No speech was detected.',
-                }
-                yield f"error: {json.dumps(no_speech, separators=(',', ':'))}\n\n"
+                yield no_speech_frame(stt_provider)
         except Exception as error:
             failure = failure_from_exception(error, provider=stt_provider)
             # After a successful transcription the answer stage failed: keep that outcome, still end with error.
