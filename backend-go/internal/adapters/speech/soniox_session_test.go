@@ -58,7 +58,7 @@ func TestReservedSonioxDoesNotResubmitAfterLostPaidReply(t *testing.T) {
 
 // memoryStaging stands in for the Postgres ledger, which
 // TestSonioxStagingWaitsForItsPassThenRetriesUntilForgotten covers.
-func (m *memoryStaging) CheckSonioxPost(context.Context, queue.Admitting, string) error {
+func (m *memoryStaging) CheckSonioxPost(context.Context, queue.Admitting, string, string) error {
 	if m.check != nil {
 		return m.check()
 	}

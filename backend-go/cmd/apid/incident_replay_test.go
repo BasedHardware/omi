@@ -85,6 +85,7 @@ func TestIncidentReplay(t *testing.T) {
 				}
 			}
 			s := sessionstore.New(q, f.b.jobs)
+			s.Policy = f.objects
 			leases, err := s.Claim(ctx, session.Modulate, 4, 7200, time.Minute)
 			if err != nil || len(leases) != 1 {
 				t.Fatalf("expected one vendor lease: %d %v", len(leases), err)

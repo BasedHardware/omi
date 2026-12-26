@@ -161,8 +161,16 @@ func (s *Store) checkCancelledReceipt(ctx context.Context, uid, handle string) e
 }
 
 // CheckSonioxPost also covers each retry after an unbilled rate limit.
-func (s *Store) CheckSonioxPost(ctx context.Context, a queue.Admitting, key string) error {
-	return s.CheckVendorSend(ctx, a, session.IdempotencyKey(key), BeforeSonioxPost)
+func (s *Store) CheckSonioxPost(ctx context.Context, a queue.Admitting, key, token string) error {
+	if err := s.CheckVendorSend(ctx, a, session.IdempotencyKey(key), BeforeSonioxPost); err != nil {
+		return err
+	}
+	const stage = "c.route='soniox' AND c.authorized_at IS NOT NULL"
+	ok, err := s.checkedGrant(ctx, a, session.IdempotencyKey(key), token, stage, "SELECT 1 FROM session_chunks c,sessions s WHERE "+stage+" AND "+activeComputeReservation)
+	if !ok || err != nil {
+		return errors.Join(session.ErrPrivacyPending, err)
+	}
+	return nil
 }
 
 // CheckVendorSend classifies every refusal other than a deletion as pending.

@@ -213,6 +213,7 @@ func openSessionHTTPTestStores(t *testing.T) (*sessionstore.Store, sessionprivac
 	}
 	t.Cleanup(pool.Close)
 	store := sessionstore.New(pool, h.Store)
+	store.Policy = openAudio{}
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -33,6 +33,20 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+type stagedAudio interface {
+	session.ObjectStore
+	sessionstore.AudioPolicy
+}
+
+func (b *batch) openUserAudio(ctx context.Context) error {
+	if b.uploadObjects == nil && os.Getenv("GO_BATCH_SESSION_BUCKET") != "" {
+		if err := b.openStaging(ctx); err != nil {
+			return err
+		}
+	}
+	return b.openQueue(ctx, true)
+}
+
 func (b *batch) openUploads(ctx context.Context) error {
 	if b.mode == ModeRoutes && (os.Getenv("OMI_ENV_STAGE") != "prod" || os.Getenv("FIRESTORE_EMULATOR_HOST") != "") {
 		return errors.New("the upload incumbent is production only")
@@ -134,6 +148,7 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		secret = b.secret
 	}
 	store := sessionstore.New(b.audioPool, b.jobs)
+	store.Policy = b.uploadObjects
 	if os.Getenv("GO_BATCH_ROUTE_METRICS_ENABLED") == "true" && b.metrics != nil {
 		store.RegisterRouteEvents(b.metrics)
 	}

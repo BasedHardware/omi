@@ -242,6 +242,7 @@ func (b *batch) userMigration() (apix.Unit, error) {
 
 func (b *batch) userAudio() (apix.Unit, error) {
 	store := sessionstore.New(b.audioPool, b.jobs)
+	store.Policy = b.uploadObjects
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
 	return userstail.AudioUnit(store), nil
 }

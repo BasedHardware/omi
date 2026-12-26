@@ -69,6 +69,7 @@ func (s *Store) HeldAudio(ctx context.Context, a queue.Admitting) (userstail.Hel
 
 // AudioPlan is a server-side observation. It is never decoded from upload metadata.
 type AudioPlan struct {
+	checked   waitingCopies
 	Plan      string
 	PaidUntil int64
 	NewFree   bool
@@ -346,20 +347,21 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, kind session.Kin
 // the month a finite release is charged to: its rows are tagged as an admission
 // under the claim is, so settling corrects them and the edge adds them back once.
 // $7 names the only chunks to release and spends a finite allowance on the oldest
-// first. Null releases any, newest first.
+// first. Null releases any, newest first. $8 binds each checked key to its generation.
 const releaseHeldSQL = `WITH held AS (
  SELECT c.chunk_key,t.entitlement_check_at IS NULL AS funded,
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s DESC,c.chunk_key) AS seconds,
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s,c.chunk_key)-(c.capture_end_s-c.capture_start_s) AS earlier
  FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
- WHERE c.uid=$1 AND ` + heldChunk + ` AND ` + visibleSession + `
+ WHERE c.uid=$1 AND ` + heldChunk + ` AND ` + waitingPrivacy + `
+ AND ($8::jsonb->>c.chunk_key)::bigint=c.object_generation
  AND ($7::text[] IS NULL OR c.chunk_key=ANY($7))
  ), chosen AS (
  UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
  allowance_deadline=NULL,
  metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint)
  ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
- FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
+ FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded AND ($8::jsonb->>c.chunk_key)::bigint=c.object_generation
  AND ($2 OR CASE WHEN $7 IS NOT NULL THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
  SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`
 
@@ -403,10 +405,10 @@ func releasable(ctx context.Context, tx database, uid string, plan AudioPlan) (l
 }
 
 // releaseChosen unparks what the plan covers and records the answer for a replay.
-func releaseChosen(ctx context.Context, tx pgx.Tx, uid, digest string, plan AudioPlan, remaining, rate float64) (state string, done released, err error) {
+func releaseChosen(ctx context.Context, tx pgx.Tx, uid, digest string, plan AudioPlan, remaining, rate float64, copies waitingCopies) (state string, done released, err error) {
 	var waiting bool
 	err = tx.QueryRow(ctx, releaseHeldSQL,
-		uid, plan.paid(), remaining, plan.PaidUntil, rate, plan.period(), nil).Scan(&waiting, &done.Seconds, &done.Chunks)
+		uid, plan.paid(), remaining, plan.PaidUntil, rate, plan.period(), nil, copies).Scan(&waiting, &done.Seconds, &done.Chunks)
 	if err != nil {
 		return "", done, err
 	}
@@ -425,6 +427,15 @@ func releaseChosen(ctx context.Context, tx pgx.Tx, uid, digest string, plan Audi
 			return state, done, err
 		}
 	}
+	if state == "none" {
+		var parked bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM session_chunks c WHERE c.uid=$1 AND c.state='pending' AND `+parkedChunk+`)`, uid).Scan(&parked); err != nil {
+			return "", done, err
+		}
+		if parked {
+			return "waiting_choice", done, nil
+		}
+	}
 	return state, done, reserve(ctx, tx, uid, digest, plan.period(), state, 0)
 }
 
@@ -440,6 +451,10 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 	}
 	uid := a.Tenant()
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	copies, checkErr := s.checkWaiting(ctx, a, nil, false, fundedSeconds)
+	if checkErr != nil {
+		return out, done, checkErr
+	}
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
@@ -458,7 +473,7 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 			out.State = "waiting_choice"
 			return nil
 		}
-		if out.State, done, err = releaseChosen(ctx, tx, uid, digest, plan, remaining, mode.Rate); err != nil || !mode.DryRun {
+		if out.State, done, err = releaseChosen(ctx, tx, uid, digest, plan, remaining, mode.Rate, copies); err != nil || !mode.DryRun {
 			return err
 		}
 		return errDryRun

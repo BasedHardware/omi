@@ -33,6 +33,7 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 	t.Cleanup(pool.Close)
 	q := h.Store
 	s := sessionstore.New(pool, q)
+	s.Policy = openAudio{}
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}

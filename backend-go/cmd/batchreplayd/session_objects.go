@@ -53,3 +53,15 @@ func (objects sessionObjects) Delete(_ context.Context, a queue.Admitting, key s
 	delete(objects, ref.URI)
 	return nil
 }
+
+func (objects sessionObjects) Processable(ctx context.Context, a queue.Admitting, chunks []session.Chunk) ([]bool, error) {
+	out := make([]bool, len(chunks))
+	for i, c := range chunks {
+		_, err := objects.Open(ctx, a, c.Key, c.Object)
+		if err != nil && !errors.Is(err, session.ErrAbsent) {
+			return nil, err
+		}
+		out[i] = err == nil
+	}
+	return out, nil
+}

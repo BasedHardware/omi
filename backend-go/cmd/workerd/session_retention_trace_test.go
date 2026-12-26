@@ -64,6 +64,7 @@ func newRetentionProbe(t *testing.T) *retentionProbe {
 	}
 	t.Cleanup(pool.Close)
 	f.store = sessionstore.New(pool, f.queue)
+	f.store.Policy = openAudio{}
 	f.store.NativeDocs = f.db.Store
 	f.edge.store = f.store
 	f.edge.intake.Store = f.store

@@ -31,8 +31,14 @@ type CopyLookup interface {
 	Stored(context.Context, queue.Admitting, []session.Chunk) ([]bool, error)
 }
 
+// AudioPolicy checks permission to process staged audio. Storage presence alone is insufficient.
+type AudioPolicy interface {
+	Processable(context.Context, queue.Admitting, []session.Chunk) ([]bool, error)
+}
+
 // Store persists session and chunk state in Postgres.
 type Store struct {
+	Policy          AudioPolicy
 	ObserveDeletion func(stage, outcome string)
 	ReadDeletion    func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error)
 	NativeDocs      *docstore.Store

@@ -37,7 +37,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const registrySeriesBudget = 10_000
@@ -48,7 +47,7 @@ type batch struct {
 	audioPool     *pgxpool.Pool
 	uploadReady   bool
 	uploadPool    *pgxpool.Pool
-	uploadObjects session.ObjectStore
+	uploadObjects stagedAudio
 	mode          SelectionMode
 	secret        string
 	// cursorKey and cursorTTL sign the canonical graph's cursors as Python does.
@@ -268,10 +267,13 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 	fullUnit := func(name string) bool {
 		return slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Declaration.Name == name && d.Mode == ModeFull })
 	}
-	audio := fullUnit("userstail") || slices.Contains(opt.names, synchttp.ReceiptsWaitName) ||
+	audio := slices.Contains(opt.names, synchttp.ReceiptsWaitName) ||
 		slices.Contains(opt.names, synchttp.StatusPollName)
 	if fullUnit(synchttp.UploadName) {
 		return b.openUploads(startup)
+	}
+	if fullUnit("userstail") {
+		return b.openUserAudio(startup)
 	}
 	if audio || fullUnit("action-items") {
 		return b.openQueue(startup, audio)

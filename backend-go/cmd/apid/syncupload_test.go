@@ -83,6 +83,18 @@ func (o *originalObjects) StageCreated(_ context.Context, a queue.Admitting, k s
 	return session.ObjectRef{URI: "gs://fixture/" + string(k), Generation: 7}, !exists, nil
 }
 
+func (o *originalObjects) Processable(ctx context.Context, a queue.Admitting, chunks []session.Chunk) ([]bool, error) {
+	out := make([]bool, len(chunks))
+	for i, c := range chunks {
+		audio, err := o.Open(ctx, a, c.Key, c.Object)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = a.Tenant() == uploadOwner && len(audio) > 0
+	}
+	return out, nil
+}
+
 func (o *originalObjects) Open(_ context.Context, _ queue.Admitting, k session.IdempotencyKey, r session.ObjectRef) ([]byte, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()

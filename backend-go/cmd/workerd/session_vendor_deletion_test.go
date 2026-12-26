@@ -48,7 +48,7 @@ type deletingVendor struct {
 
 func (v *deletingVendor) SendReserved(ctx context.Context, live queue.Admitting, in speech.Request) (speech.Transcript, error) {
 	if v.staging != nil {
-		if err := v.staging.CheckSonioxPost(ctx, live, in.ChunkKey); err != nil {
+		if err := v.staging.CheckSonioxPost(ctx, live, in.ChunkKey, in.Reservation); err != nil {
 			return speech.Transcript{}, err
 		}
 	}
