@@ -2,7 +2,12 @@
 
 import json
 import re
-from typing import Any, Collection, Iterable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Collection, Iterable, Iterator, Mapping
+
+from database.conversation_sources import memory_conversation_ids
+
+if TYPE_CHECKING:
+    from models.memories import MemoryDB
 
 Row = Mapping[str, Any]
 
@@ -139,10 +144,15 @@ class ExportSources:
             path.append(target)
         return path
 
-    def memories(self, rows: Iterable[Row]) -> Iterator[Row]:
-        """Leave out memories made from a removed conversation, and remember which, for the rows that repeat them."""
-        for row in rows:
-            named = ids(row)
+    def memories(self, rows: Iterable["MemoryDB"]) -> Iterator[Row]:
+        """Check private evidence links before serialization, then apply the file's other source rules."""
+        for memory in rows:
+            links = {key for key in memory_conversation_ids(memory) if isinstance(key, str) and key}
+            if not links.isdisjoint(self._removed):
+                self._removed_memories.add(memory.id)
+                continue
+            row = memory.model_dump(mode="python")
+            named = links | ids(row)
             if named.isdisjoint(self._removed):
                 yield self._written(row, named)
             else:

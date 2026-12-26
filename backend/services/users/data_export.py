@@ -152,26 +152,6 @@ def _yield_json_array(items: Iterable[Mapping[str, Any]]) -> Iterator[str]:
             close()
 
 
-def _spool_export_memories_json(uid: str) -> IO[str]:
-    """Materialize the memories, one JSON object per line, before any bytes reach the client.
-
-    Spools to a bounded in-memory buffer with automatic disk spillover so large
-    exports stay scalable without emitting partial JSON when iteration fails.
-    """
-    # 8 MiB before spilling to disk keeps typical exports in memory while
-    # bounding resident size for very large accounts.
-    spool = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+", encoding="utf-8")
-    try:
-        # One memory per line: each is checked against the conversations once those have been read.
-        for memory in MemoryService().iter_portability_export_memories(uid, include_archive=True):
-            spool.write(_dumps_record(memory.model_dump(mode="python")) + "\n")
-        spool.seek(0)
-        return spool
-    except BaseException:
-        spool.close()
-        raise
-
-
 def _export_photo_manifest(
     uid: str, conversation_id: str, photo: Mapping[str, Any], *, require_bytes: bool = True
 ) -> JsonRecord:
@@ -315,8 +295,8 @@ def _export_manifest(found: set[str]) -> JsonRecord:
     }
 
 
-def _iter_user_data_export_from_spool(
-    uid: str, memories_spool: IO[str] | None, audio: ExportAudio | None = None, *, recheck: bool = False
+def _iter_user_data_export(
+    uid: str, audio: ExportAudio | None, *, streaming: bool, recheck: bool = False
 ) -> Iterator[str]:
     yield "{\n"
 
@@ -484,16 +464,11 @@ def _iter_user_data_export_from_spool(
             yield ",\n"
 
     yield '  "memories": '
-    if memories_spool is None:
-        memory_items = iter_portability_guarded(
-            MemoryService().iter_portability_export_memories(uid, include_archive=True)
-        )
-        try:
-            yield from _yield_json_array(sources.memories(memory.model_dump(mode="python") for memory in memory_items))
-        finally:
-            memory_items.close()
-    else:
-        yield from _yield_json_array(sources.memories(json.loads(line) for line in memories_spool))
+    memory_items = iter_portability_guarded(MemoryService().iter_portability_export_memories(uid, include_archive=True))
+    try:
+        yield from _yield_json_array(sources.memories(memory_items))
+    finally:
+        memory_items.close()
     yield ',\n'
 
     # The ledger first: it names the deleted memories that review rows can still repeat.
@@ -548,7 +523,7 @@ def _iter_user_data_export_from_spool(
         messages.close()
     yield "\n  ]"
 
-    if memories_spool is None:
+    if streaming:
         photo_source = iter_portability_guarded(conversations_db.iter_all_conversation_photos(uid))
         photo_rows = (
             _export_photo_manifest(uid, str(conversation_id), photo, require_bytes=False)
@@ -669,7 +644,7 @@ def _iter_user_data_export_from_spool(
         if audio is not None:
             audio.complete = False
         yield ',\n  "export_complete": false\n}\n'
-    elif memories_spool is None:
+    elif streaming:
         yield ',\n  "export_complete": true\n}\n'
     else:
         yield "}\n"
@@ -677,7 +652,7 @@ def _iter_user_data_export_from_spool(
 
 def recheck_audio_visibility(uid: str, audio: ExportAudio) -> Iterator[str]:
     with portability_read_scope(PortabilityReadContext()):
-        yield from _iter_user_data_export_from_spool(uid, None, audio, recheck=True)
+        yield from _iter_user_data_export(uid, audio, streaming=True, recheck=True)
 
 
 def iter_user_data_export(
@@ -686,20 +661,17 @@ def iter_user_data_export(
     # Build the complete export before the first response byte. Every retained
     # image object and every authority-sensitive section must either be present
     # or raise a real HTTP error; a 200 response containing a truncated archive
-    # is not a successful portability export. Both spools spill to disk after a
+    # is not a successful portability export. The spool spills to disk after a
     # bounded in-memory prefix, so this remains safe for large accounts.
     with portability_read_scope(read_context):
-        memories_spool = _spool_export_memories_json(uid)
         export_spool = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+", encoding="utf-8")
         try:
-            for chunk in _iter_user_data_export_from_spool(uid, memories_spool, audio):
+            for chunk in _iter_user_data_export(uid, audio, streaming=False):
                 export_spool.write(chunk)
             export_spool.seek(0)
         except BaseException:
             export_spool.close()
             raise
-        finally:
-            memories_spool.close()
     return cast(Iterator[str], SpooledExportIterator(export_spool))
 
 
@@ -707,4 +679,4 @@ def iter_user_data_export_streaming(
     uid: str, *, audio: ExportAudio | None = None, read_context: Optional[PortabilityReadContext] = None
 ) -> Iterator[str]:
     context = read_context if read_context is not None else PortabilityReadContext()
-    return cast(Iterator[str], PortabilityScopedIterator(_iter_user_data_export_from_spool(uid, None, audio), context))
+    return cast(Iterator[str], PortabilityScopedIterator(_iter_user_data_export(uid, audio, streaming=True), context))

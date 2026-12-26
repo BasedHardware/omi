@@ -294,3 +294,79 @@ def test_streaming_export_complete_marker_is_last_section_content(monkeypatch):
         "export_manifest",
         "export_complete",
     ]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_export_checks_indirect_memory_links_before_serialization(monkeypatch, streaming):
+    from tests.unit.test_vector_search_service import _evidence, _memory_item
+    from utils.memory.canonical_memory_adapter import memory_item_to_memorydb
+
+    def projected(key, source, *, mixed=False):
+        evidence = _evidence("summary-doc").model_copy(update={"source_type": "summary", "conversation_id": source})
+        refs = [_evidence("live"), evidence] if mixed else [evidence]
+        return memory_item_to_memorydb(_memory_item(key, uid="uid1", evidence=refs))
+
+    hidden = projected("hidden-memory", "deleted-source")
+    shared = projected("mixed-memory", "deleted-source", mixed=True)
+    live = projected("live-memory", "live-source")
+    detached = projected("detached-memory", None)
+    assert "deleted-source" not in hidden.model_dump_json()
+    service = _stub_all_sections(monkeypatch)
+    service.iter_portability_export_memories.return_value = iter([hidden, shared, live, detached])
+    collections = {
+        "deleted_conversations": [{"id": "deleted-source"}],
+        "memory_operations": [{"memory_id": memory.id} for memory in (hidden, shared, live)],
+    }
+    monkeypatch.setattr(data_export, "_iter_user_subcollection", lambda uid, name: iter(collections.get(name, ())))
+    serialized = []
+    original = type(hidden).model_dump
+
+    def checked_dump(self, **kwargs):
+        serialized.append(self.id)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(type(hidden), "model_dump", checked_dump)
+    export = data_export.iter_user_data_export_streaming if streaming else data_export.iter_user_data_export
+    body = "".join(export("uid1"))
+    output = json.loads(body)
+    assert [row["id"] for row in output["memories"]] == ["live-memory", "detached-memory"]
+    assert serialized == ["live-memory", "detached-memory"]
+    assert output["memory_ledger_data"]["memory_operations"] == [{"memory_id": "live-memory"}]
+    assert "live-source" not in body
+    assert all("conversation_id" not in ev for row in output["memories"] for ev in row["evidence"])
+    assert "hidden-memory" not in body and "mixed-memory" not in body
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_incomplete_marker_read_aborts_export(monkeypatch, streaming):
+    service = _stub_all_sections(monkeypatch)
+
+    def read_collection(uid, name):
+        if name == "deleted_conversations":
+            yield {"id": "first"}
+            raise RuntimeError("marker read interrupted")
+
+    monkeypatch.setattr(data_export, "_iter_user_subcollection", read_collection)
+    export = data_export.iter_user_data_export_streaming if streaming else data_export.iter_user_data_export
+    chunks = []
+    with pytest.raises(RuntimeError, match="marker read interrupted"):
+        chunks.extend(export("uid1"))
+    assert '"export_complete"' not in "".join(chunks)
+    if not streaming:
+        assert not chunks
+    service.iter_portability_export_memories.assert_not_called()
+
+
+def test_buffered_memory_values_survive_spooling(monkeypatch):
+    rows = [
+        {"id": "lines", "content": "first\nsecond\u2028third"},
+        {"id": "large", "content": "x" * (140 * 1024)},
+        {"id": "mem-bytes", "arguments": {"raw": b"\xff"}},
+    ]
+    memories = [MagicMock(model_dump=MagicMock(return_value=row)) for row in rows]
+    service = _stub_all_sections(monkeypatch)
+    service.iter_portability_export_memories.return_value = iter(memories)
+    payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
+    for memory in memories:
+        memory.model_dump.assert_called_once_with(mode="python")
+    assert payload["memories"] == [*rows[:2], {"id": "mem-bytes", "arguments": {"raw": {"$bytes_base64": "/w=="}}}]
