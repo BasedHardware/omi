@@ -36,6 +36,7 @@ type handoverFixture struct {
 	pool    *pgxpool.Pool
 	privacy sessionprivacy.Store
 	deletes atomic.Int32
+	gone    atomic.Bool // the bucket no longer has the audio
 }
 
 // countingVendor answers every send with the same transcript.
@@ -67,6 +68,10 @@ func newHandoverFixture(t *testing.T) *handoverFixture {
 		if r.Method == http.MethodDelete {
 			f.deletes.Add(1)
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if f.gone.Load() {
+			http.Error(w, "No such object", http.StatusNotFound)
 			return
 		}
 		parts := strings.Split(r.URL.Path, "/")

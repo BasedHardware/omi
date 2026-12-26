@@ -29,9 +29,12 @@ export async function setConversationTitle(id: string, title: string): Promise<v
   await omiApi.patch(`/v1/conversations/${id}/title`, null, { params: { title } })
 }
 
-/** Delete a cloud conversation and the memories taken from it. */
+/** Delete a cloud conversation and the memories taken from it. Only for a delete the
+ *  person asked for: the header tells the server so. Automatic cleanup must not use it. */
 export async function deleteCloudConversation(id: string): Promise<void> {
-  await omiApi.delete(cloudConversationDeletePath(id))
+  await omiApi.delete(cloudConversationDeletePath(id), {
+    headers: { 'X-Delete-Intent': 'person' }
+  })
 }
 
 /** Mac's "Copy link" (APIClient.getConversationShareLink): flip the conversation

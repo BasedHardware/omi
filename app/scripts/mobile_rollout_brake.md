@@ -32,6 +32,17 @@ one another, so a new writer can still make the operation fail closed. Keep the 
 disabled until the separate final status is verified; do not restore them without the
 release owner's approval. The brake never re-enables them itself.
 
+## One person cannot sign in, pay or record
+
+When one confirmed person on the staged build cannot sign in, pay or record, halt
+first and investigate afterwards. Telemetry does not decide this case. In Play Console,
+open Production → Releases → Manage release → Halt rollout, and check that the release
+then shows as halted. This does not wait for the steps above, and the train never touches
+a halted release. If the Console is not available, use `BRAKE_ACTION=halt`. Then tell the
+release owner the version code, the time and what the person could not do.
+
+## Replacing a halted release
+
 `BRAKE_ACTION=stage` replaces a halted release with a fixed build. It takes
 `BRAKE_VERSION_CODE=<new code>`, `BRAKE_SUPERSEDES_VERSION_CODE=<halted code>`,
 `BRAKE_USER_FRACTION=<0..1>`, a one-line `BRAKE_NOTES_LINE` and `CONFIRM=brake`. It refuses unless production holds

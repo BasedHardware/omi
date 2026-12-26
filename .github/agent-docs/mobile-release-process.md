@@ -36,6 +36,13 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    with the usual source pin and `OMI_ANDROID_BUILD_ONLY=true`. It retains
    the AAB without uploading or issuing a distribution receipt. Verify its
    public certificate fingerprint before restoring the previous variable state.
+   For the key stored in GitHub, set `ANDROID_INTERNAL_BUILD_DIRECT_GHA=true` and
+   dispatch `android_internal_build.yml` with `build_only=true`. It keeps no AAB,
+   the fingerprint is in the run summary. While paused it refuses any other run.
+   Every run stops before Play unless the AAB carries the certificate in
+   `PLAY_UPLOAD_CERT_SHA1`; update that value with the upload key. This route
+   makes no Shorebird release, so do not ship its builds to production while
+   `OMI_SHOREBIRD_ANDROID=true`.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
@@ -92,12 +99,11 @@ The hold takes one build, so first make sure that it no longer protects another 
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
 dispatch `train` with `platform=ios`, `pin_ios=X.Y.Z/build` and `ios_urgent`
-set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL` because
-the submission receipt can hide the paywall after the urgent precheck. The
+set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL`. The
 approved build needs normal soak, health, phase and paywall admission.
 On a paywall hold, Release checks the exact ASC version/build against
-`omi-uc1` before release and again at first live observation. Preserve active
-review hides. Clear only a confirmed matching stale hide and verify again.
+`omi-uc1` before release and again at first live observation. Clear only a
+confirmed matching stale hide and verify again.
 Request expedited review at https://developer.apple.com/contact/app-store/?topic=expedite
 after submission. Never withdraw another submission.
 
@@ -365,6 +371,21 @@ newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
 
+When Codemagic signs with a key that Play does not accept, dispatch
+`android_resign_upload.yml` from `main` with the Codemagic build id and the
+sha256 of its AAB. It replaces only the signature with the upload key from the
+`release` environment, compares every other file, and stops unless the
+certificate equals `PLAY_UPLOAD_CERT_SHA1`. The fingerprint is in the run
+summary and the AAB is not kept. The bundle stays the same Shorebird release.
+By default nothing is uploaded. `upload=true` publishes to the internal track
+only and is refused while `ANDROID_INTERNAL_BUILD_PAUSED=true`. The Codemagic
+build must be `finished`, so start it with `OMI_ANDROID_BUILD_ONLY=true`.
+Update `PLAY_UPLOAD_CERT_SHA1` together with the upload key.
+An upload here leaves no distribution receipt, so the dispatcher still sees the
+source as unbuilt: while Codemagic holds the old key, set the pause again right
+after the upload. The daily train can promote the uploaded build like any other
+internal build.
+
 Manual promotion retains the held setting introduced on 2026-11-21. The brake always
 commits immediately and fails without committing when Play requires manual review.
 The daily train uses the guarded automatic path described below. Its only
@@ -470,11 +491,9 @@ already-uploaded build, and attaches the derived notes as the store "What's
 New" text. Deriving notes never submits anything; a missing or invalid release
 file fails the promotion closed. With held-changes mode enabled, an Android
 production release is written as `draft` and committed with
-`changesNotSentForReview=true`; it stays hidden until Play reports the release
-as completed. A successful manual submission and the daily train both emit an
-app-review receipt. If a receipt is missing, the lifecycle sweep creates a
-bounded hide on first sight of a non-completed production release; an expired
-tombstone prevents later sweeps from re-arming that version.
+`changesNotSentForReview=true`. A successful manual submission and the daily
+train both emit an app-review receipt. It records the submission and never hides
+subscription screens from store reviewers.
 
 ## Daily store train
 
@@ -575,7 +594,8 @@ existing releases:
   Firebase installs of that build in 24h with zero fatal crashes or ANRs.
   Both Firebase feeds and the latest non-test session must be at most 2h old.
   Play reads must succeed with no issues or nonzero rates, and capture must
-  pass. Recheck all evidence at every step after its own observation window.
+  pass. After 1927, crashes, ANRs and Play issues that a person has decided do
+  not block this step. Recheck all evidence at every step after its own observation window.
   Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
@@ -605,21 +625,85 @@ observation stamps a second-precision receipt into the Play release name so a
 retry inside an observation window cannot hop twice. The legacy Android path
 continues to use minute-precision receipts.
 
-### Android native crashes
+### Android crashes and ANRs
+
+Builds after 1927 follow one rule for every fatal crash (Java, Flutter or
+native) and every ANR, in Play and in Firebase, at every stage and share:
+
+| Evidence | Result |
+|---|---|
+| One issue on one phone | Pause: the rollout share does not grow |
+| A new issue on two or more phones | Halt, even after a decision |
+| An old issue (below) on two or more phones | Pause on `<id>-repeated` |
+| Two or more phones with different issues, share clearly above the earlier version's | Halt |
+| The same without a clear difference | Pause |
+| Play rates show more phones than the listed issues | Pause on `play-unlisted-<crash or anr>-<phones>` |
+| Missing or failed data, stale Firebase data | Pause, unless the issues already read show a halt |
+
+A share breach needs two affected phones: in one Play row, or in Firebase with fresh
+sessions. On a hop, Play also needs 20 users in one day or hour.
+
+An issue is old when one of the last two released versions had it, and its share of
+phones has not grown since the newest of them. The share is phones per phone-day of use
+in Firebase and per phone-hour in Play, over 28 days. A version counts as released when
+it had at least a tenth of the use of the most used earlier version and is not in
+`HALTED_BUILDS` in `mobile_release_health.py`: add a build there when you halt it for a
+crash. An issue without an id is always new. Crashlytics can give one symptom several ids,
+so a new id can still be an old problem: the stack tells.
+
+"Grown" and "clearly above" leave room for small numbers: chance alone must give such a
+difference less than 1% of the time. The share of different issues must also pass the
+limits: 2.5% for crashes and 1.5% for ANRs, or twice the share of the most used earlier
+version when that is more. With no earlier version to compare with, the limits alone
+decide. A comparison sees 28 days back, so an accepted old issue can halt a build after
+the earlier version's event has left that window.
+
+If Play cannot be read for the earlier versions, the build pauses and the summary names
+the issues that are on several phones. The rollout alarm reports that at once. Read their
+stacks and halt by hand when one of them is new.
+
+A pause has no timer, and new installs do not end it. Issues are read for 28 days, so
+halt a build before it has been paused that long. A `play-unlisted` phone is the
+exception: it is only a count, and Play rates cover 24 hours by hour and seven days by
+day.
+
+The health summary names the open issues and ends with
+`paused until a person sets ANDROID_HOLD_DECISION to <build>:<ids>`. The mobile release owner reads the stack of every listed issue, then either
+halts the build or accepts the issues with that exact value:
+
+```bash
+gh variable set ANDROID_HOLD_DECISION --repo BasedHardware/omi --body '<build>:<id>,<id>'
+```
+
+The value counts only for that build and those issue ids. A new issue pauses the
+build again, and so does the second phone with an old issue: the decision about one phone
+does not cover it. GitHub's audit log records who set the value and when. Play and Firebase
+give the same crash different ids, so compare their stacks: one phone in each
+source can be two phones with one cause, which is a halt. A reinstalled app
+counts as another phone.
+
+Firebase shares are judged over the last 24 hours and over the build's whole life
+(at most 28 days, with the previous version cut to the same period).
+
+**One confirmed person cannot sign in, pay or record:** halt at once, without
+waiting for telemetry or a second report. The release owner uses
+[Halt rollout](../../app/scripts/mobile_rollout_brake.md#one-person-cannot-sign-in-pay-or-record).
 
 On admission, replacement and each staged hop, query Play Developer Reporting
-`errorIssues:search` for the exact version code over seven UTC dates through today.
-This runs even when the hourly rate series is empty. A native signal, Sherpa
-decode crash, or issue `94919e2bb34fa4c41345e3a2f0120cd3` halts the build.
+`errorIssues:search` for the exact version code over the last 28 days (seven for
+1927 and older). This runs even when the hourly rate series is empty. In 1927 and
+older, a native signal, Sherpa decode crash, or issue
+`94919e2bb34fa4c41345e3a2f0120cd3` halts the build at once.
 For HTTP 502, 503 or 504 without Retry-After, the Play reporting client retries the failed read once after two seconds.
 A failed or incomplete issue search holds it. Build 1771 remains blocked.
 
 Android also reads the last 24 hours of the `com_friend_ios_ANDROID_REALTIME`
 tables in `firebase_sessions` and `firebase_crashlytics` (project
-`CRASHLYTICS_BQ_PROJECT`, default `based-hardware`). A native fatal halts even
-before a session arrives. Compare distinct affected installs against the higher
-of twice baseline and 1.5% for ANRs or 2.5% for fatal crashes. Use 1727 as
-the reference for 1776 and 1783. Below 20 installs a rate breach holds.
+`CRASHLYTICS_BQ_PROJECT`, default `based-hardware`). Compare distinct
+affected installs against the higher of twice baseline and 1.5% for ANRs or
+2.5% for fatal crashes. Use 1727 as the reference for 1776 and 1783. In 1927
+and older, a native fatal halts even before a session arrives, and a rate breach
+below 20 installs holds.
 Initial admission may have zero non-test sessions. A hop requires non-test
 sessions. Both tables must have a Firebase receipt (`received_timestamp`)
 within 120 minutes. A delayed report counts for feed freshness. Its original
@@ -823,11 +907,10 @@ further human console press (previously: manual developer release on iOS and
 a Play production draft). The Play Publishing overview → Send for review
 press required 2026-10-26 → 10-27, 2026-10-28 → 11-21 and again since 2026-11-21 is part of
 Play's held-changes mode (see "Store and distribution behavior"). The app-review
-lease begins when the successful held submission is recorded, or when the
-sweep first observes its non-completed production release if the receipt is
-missing. It does not begin when an operator later presses Send for review;
-time spent waiting in Publishing overview therefore uses part of the 14-day
-protection window. A held production draft also blocks the rollout brake's
+record's 14-day deadline begins when the held submission is recorded, not when
+an operator later presses Send for review. The record hides nothing. For a
+version that is already in `hidden_versions` and has no record, the deadline
+begins when the sweep first sees its non-completed production release. A held production draft also blocks the rollout brake's
 stage path by design; use Play Console to resolve that state during an
 incident.
 
