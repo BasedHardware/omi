@@ -59,7 +59,9 @@ class AnnouncementService {
 
       // 1. Show changelogs on version upgrade (fetched separately)
       if (isVersionUpgrade && context.mounted) {
-        final changelogs = await getAppChangelogs(fromVersion: lastKnownVersion, toVersion: currentVersion);
+        // A failed read skips the changelog, not the announcements below.
+        final changelogs = await getAppChangelogs(fromVersion: lastKnownVersion, toVersion: currentVersion)
+            .catchError((Object _) => <Announcement>[]);
         if (changelogs.isNotEmpty) {
           PromptQueue.instance.enqueue(
             'changelog-$currentVersion',

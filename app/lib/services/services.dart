@@ -62,10 +62,10 @@ class ServiceManager {
 
   IWalService get wal => _wal;
 
-  /// Safe to call again: after a failed attempt it finishes the same instance.
+  /// Safe to call again: after an attempt that failed or got stuck it finishes the same instance.
   static Future<void> init() async {
     _instance ??= ServiceManager._create();
-    await ConnectivityService().init();
+    await ConnectivityService().init(awaitProbe: false);
     // Pooled sockets opened on the previous network fail once reused there.
     _networkChanges ??=
         ConnectivityService().onNetworkChange.listen((_) => HttpPoolManager.instance.resetConnections());

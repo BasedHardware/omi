@@ -36,6 +36,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/startup/launch_shell.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/widgets/bluetooth_guidance_listener.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -80,6 +81,7 @@ import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/backend/http/action_items_api_contract.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/announcement_provider.dart';
+import 'package:omi/mobile/mobile_app.dart' show MobileApp;
 import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/auth_provider.dart';
@@ -337,6 +339,7 @@ Future _init() async {
   }
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
+  unawaited(PlatformManager.instance.intercom.finishSignOut());
   // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
   SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
@@ -364,23 +367,43 @@ Future _init() async {
       () => waitForLocalDevStack(endpoints: localDevStack, show: runApp),
     );
   }
+  // The account this phone already knows waits for its checks on a screen, not on the launch image.
+  // The app itself is still built only after them.
+  final launch = LaunchWait();
+  if (!PhysicalQualification.enabled &&
+      AuthenticationProvider.isKnownAccount(FirebaseAuth.instance.currentUser) &&
+      MobileApp.opensHome()) {
+    final appearance = AppearanceProvider();
+    final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    final brightness = resolveAppearanceBrightness(appearance.shown, platformBrightness);
+    OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
+    runApp(LaunchShell(
+      wait: launch,
+      themeMode: appearance.shown,
+      fresh: appearance.fresh,
+      locale: LocaleProvider.savedIn(await SharedPreferences.getInstance()),
+    ));
+    appearance.dispose();
+  }
   // ConnectivityService snapshots its health-check URLs when ServiceManager
   // initializes, so initialize it only after restoring (or clearing) the
   // persisted override. This also makes release builds pin their flavor URL
   // before the first connectivity probe.
   if (!_serviceManagerInitialized) {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      // No limit: transcription that is running in the background finishes first.
       await const MethodChannel('com.omi/on_device').invokeMethod<void>('awaitBackgroundIdle');
     }
-    await PhysicalQualification.startupStage('service_manager_init', () => ServiceManager.init());
+    await PhysicalQualification.startupStage(
+        'service_manager_init', () => LaunchWait.step(() => ServiceManager.init()));
     _serviceManagerInitialized = true;
   }
   await PhysicalQualification.startupStage(
     'autoremove_default',
-    () async {
+    () => LaunchWait.step(() async {
       await SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault();
       await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
-    },
+    }),
   );
   OnboardingSyncRuntime.initialize();
   SiriIntegration.instance.installEvents();
@@ -392,7 +415,7 @@ Future _init() async {
   // TestFlight remains a distribution/telemetry signal; production-family
   // builds always use the established production backend.
   if (F.env == Environment.prod) {
-    Env.isTestFlight = await EnvironmentDetector.isTestFlight();
+    Env.isTestFlight = await LaunchWait.step(EnvironmentDetector.isTestFlight);
   }
 
   if (PhysicalQualification.enabled) {
@@ -412,7 +435,7 @@ Future _init() async {
   final waiting = Stopwatch()..start();
   bool isAuth = await PhysicalQualification.startupStage(
     'resolve_auth',
-    () => resolveStartupAuth(() => AuthService.instance.getIdToken()),
+    () => launch.run(() => resolveStartupAuth(() => AuthService.instance.getIdToken())),
   );
   if (isAuth) {
     OnboardingSyncRuntime.wake();
@@ -433,14 +456,15 @@ Future _init() async {
     if (bootstrapUser != null && !bootstrapUser.isAnonymous) {
       await PhysicalQualification.startupStage(
         'bind_owner',
-        // Nothing is on screen yet, so a slow answer must not hold the start.
-        () => AccountCutoverRuntime.instance
-            .bindAuthenticatedOwner(bootstrapUser.uid, waitAtMost: startupTimeLeft(waiting)),
+        // The wait has its own screen; a slow answer must not hold the start all the same.
+        () => launch.run(() => AccountCutoverRuntime.instance
+            .bindAuthenticatedOwner(bootstrapUser.uid, waitAtMost: startupTimeLeft(waiting))),
       );
     }
   }
   if (!_opusInitialized) {
-    initOpus(await PhysicalQualification.startupStage<dynamic>('opus_load', opus_flutter.load));
+    initOpus(await PhysicalQualification.startupStage<dynamic>(
+        'opus_load', () => LaunchWait.step<dynamic>(opus_flutter.load)));
     _opusInitialized = true;
   }
 
