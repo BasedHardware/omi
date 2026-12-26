@@ -1069,6 +1069,15 @@ async def test_retry_link_before_moving_reuses_the_stored_original(world, quick,
     archive = LiveAudioArchive(h)
     monkeypatch.setattr(live_audio_archive, 'projection_debt_enabled', lambda: True)
     monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    last_wait = []
+    wait = live_audio_archive.wait_for_event
+
+    async def observe_backoff(event, timeout):
+        if event is archive._retry_now and archive._link_retries:
+            last_wait.append(timeout > 0 and not event.is_set())
+        return await wait(event, timeout)
+
+    monkeypatch.setattr(live_audio_archive, 'wait_for_event', observe_backoff)
     attempts = []
 
     def link(*args):
@@ -1088,6 +1097,7 @@ async def test_retry_link_before_moving_reuses_the_stored_original(world, quick,
     await speak(archive, 0, 60)
     await until(lambda: not archive.uncommitted)
     await archive.leave()
+    assert last_wait == [True]
     assert len(attempts) == 3 and len(set(attempts)) == 1
     assert [path.split('/')[0] for path in uploads] == ['raw-live', 'audio-outbox']
     if stage != 'projection_due':
@@ -1205,6 +1215,119 @@ async def test_retry_does_not_ack_a_source_withdrawn_during_link(world, quick, m
     await settled(archive)
     assert len(attempts) == recover_on
     assert not h.events and not archive.uncommitted and not archive._link_retries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'policy,batch,allowed',
+    [
+        ('default_account', True, True),
+        ('default_account', False, True),
+        ('custom', False, True),
+        ('custom', True, False),
+        ('batch_custom', False, False),
+        ('removed_before', False, True),
+        ('blocked_after', False, True),
+        ('overlap', False, False),
+        ('blocked_during_retry', False, False),
+        ('bad_span', False, False),
+        ('account_null', False, False),
+        ('no_owner', False, False),
+        ('no_recording_setting', False, False),
+    ],
+)
+async def test_retry_marker_on_a_still_permitted_pack(world, quick, monkeypatch, policy, batch, allowed):
+    quick(HOLD_SECONDS=0.5)
+    h = host()
+    h.server_batch_only = batch
+    allow_link(world, monkeypatch)
+    user = world.rows['users', 'owner']
+    row = world.rows['users', 'owner', 'conversations', 'recording']
+    archive = LiveAudioArchive(h)
+    monkeypatch.setattr(live_audio_archive, 'projection_debt_enabled', lambda: True)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    note = MagicMock(return_value=True)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', note)
+    calls = []
+
+    def span(start, end):
+        return {'start': datetime.fromtimestamp(start, timezone.utc), 'end': datetime.fromtimestamp(end, timezone.utc)}
+
+    def mark(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            if policy == 'default_account':
+                user.pop('private_cloud_sync_enabled')
+            elif policy == 'account_null':
+                user['private_cloud_sync_enabled'] = None
+            elif policy == 'no_owner':
+                del world.rows['users', 'owner']
+            elif policy == 'no_recording_setting':
+                row.pop('private_cloud_sync_enabled')
+            elif policy in ('custom', 'batch_custom'):
+                row['uses_custom_stt'] = True
+                if policy == 'batch_custom':
+                    row['record_lane_owner'] = 'batch_live_v1'
+            elif policy == 'removed_before':
+                row['deleted_spans'] = [span(900, 1000)]
+            elif policy == 'blocked_after':
+                row['send_blocked_spans'] = [span(1060, 1100)]
+            elif policy == 'overlap':
+                row['deleted_spans'] = [span(999, 1000.000001)]
+            elif policy == 'bad_span':
+                row['send_blocked_spans'] = [{'end': 999}]
+            raise ServiceUnavailable('marker unavailable')
+        if policy == 'blocked_during_retry':
+            row['send_blocked_spans'] = [span(1059.999999, 1090)]
+
+    monkeypatch.setattr(live_audio_archive.record_projection_rebuild, 'mark_due', mark)
+    await speak(archive, 0, 60)
+    await until(lambda: archive._moving is not None or not archive.uncommitted)
+    await archive.leave()
+    await settled(archive)
+    assert len(calls) == (2 if allowed or policy == 'blocked_during_retry' else 1)
+    assert note.call_count == int(allowed and batch)
+    assert acknowledged(h) == (list(range(60)) if allowed else [])
+    assert stored(world) == list(range(60))
+
+
+@pytest.mark.asyncio
+async def test_gate_does_not_remove_timeout_on_resumed_link(world, quick, monkeypatch):
+    quick(LINK_RETRY_SECONDS=0.5)
+    h = host()
+    h.server_batch_only = True
+    allow_link(world, monkeypatch)
+    archive = LiveAudioArchive(h)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    notes = MagicMock(side_effect=[False, False, True])
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', notes)
+    entered, resume = asyncio.Event(), asyncio.Event()
+    run = live_audio_archive.run_blocking
+
+    async def pause(pool, fn, *args, **kwargs):
+        if fn is notes and notes.call_count == 2:
+            entered.set()
+            await resume.wait()
+        result = await run(pool, fn, *args, **kwargs)
+        if fn is notes and notes.call_count == 2:
+            gate_up(world, 'owner')
+        return result
+
+    monkeypatch.setattr(live_audio_archive, 'run_blocking', pause)
+    await speak(archive, 0, 60)
+    await until(lambda: any(t.cancelled() for t in archive._link_retries.values()))
+    assert not archive._moving
+    gate_down(world, 'owner')
+    try:
+        await asyncio.wait_for(entered.wait(), 3)
+        await until(lambda: archive._moving is not None, seconds=2)
+        assert not h.events
+    finally:
+        resume.set()
+        await archive.leave()
+        await settled(archive)
+    assert notes.call_count == 3
+    assert not archive._link_retries
 
 
 @pytest.mark.asyncio

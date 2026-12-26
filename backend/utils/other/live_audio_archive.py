@@ -491,6 +491,10 @@ class LiveAudioArchive:
         key, uid, conversation_id = id(pack), self.host.request.uid, pack.conversation_id
         kind = None
         window = self._windows[key]
+        timer = self._link_retries.get(key)
+        if timer and timer.cancelled() and self._ends_at is None and self._moving is None:
+            # An account gate suspended this final attempt. Bound the first resumed call too.
+            self._arm_link_timeout(key, TimeoutError('recording link retry timed out'), 'retry_owner')
         window.stage = 'merge_check'
         try:
             # Storage refuses a deleted recording, but not one that was merged away after the session.
@@ -553,22 +557,31 @@ class LiveAudioArchive:
         window.stage = 'retry_owner'
         cid = pack.conversation_id
         writer = self._writers.get(cid) if cid else None
-        if not cid or not await run_blocking(
+        if not cid or pack.start is None or pack.end is None:
+            raise RuntimeError('stored pack has no source window')
+        if not await run_blocking(
             db_executor,
             listen_audio_writers.retry_link_allowed,
             self.host.request.uid,
             cid,
             writer[0] if writer else None,
+            start=pack.start,
+            end=pack.end,
+            server_batch=getattr(self.host, 'server_batch_only', False) is True,
         ):
-            raise RuntimeError('desktop batch capture owner unavailable')
+            raise RuntimeError('stored capture owner unavailable')
+
+    def _move(self, error: Exception, stage: str) -> None:
+        self._refusal = self._moving = error
+        self._moving_stage = stage
+
+    def _arm_link_timeout(self, key: int, error: Exception, stage: str) -> None:
+        self._link_retries[key] = asyncio.get_running_loop().call_later(
+            hold.LINK_RETRY_SECONDS, self._move, error, stage
+        )
 
     def _second_fault(self, key: int, error: Exception, stage: str) -> None:
         """Give already stored audio one bounded chance to link before moving the socket."""
-
-        def move() -> None:
-            self._refusal = self._moving = error
-            self._moving_stage = stage
-
         if (
             self._ends_at is None
             and self._moving is None
@@ -578,12 +591,11 @@ class LiveAudioArchive:
         ):
             # The existing settler reuses the exact pack through all storage and owner fences.
             # Nothing here certifies a receipt. Only _write can acknowledge the client.
-            self._link_retries[key] = asyncio.get_running_loop().call_later(hold.LINK_RETRY_SECONDS, move)
-            self._retry_now.set()
+            self._arm_link_timeout(key, error, stage)
             return
         if timer := self._link_retries.get(key):
             timer.cancel()
-        move()
+        self._move(error, stage)
 
     def _forget_pending(self, key: int) -> None:
         pending = self.uncommitted.pop(key, None)
@@ -639,7 +651,9 @@ class LiveAudioArchive:
                         await asyncio.sleep(0)
                     continue
                 if self.failed and self.uncommitted.keys() <= self._tried | self.running:
-                    pause = delay * random.uniform(0.8, 1.2)
+                    # Keep the normal backoff but leave time to finish a connected link retry.
+                    linking = any(not timer.cancelled() for timer in self._link_retries.values())
+                    pause = (min(delay, 1.5) if linking else delay) * random.uniform(0.8, 1.2)
                     if await wait_for_event(self._retry_now, min(pause, left)):
                         self._retry_now.clear()
                     elif pause >= left:

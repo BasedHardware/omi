@@ -6,12 +6,15 @@ socket's lifetime. No cleanup here creates a document or touches audio retention
 """
 
 import logging
+import math
 import os
+from datetime import datetime
 from functools import lru_cache
 from uuid import uuid4
 
 from google.cloud import firestore
 
+from config.account_cloud_sync import account_cloud_sync_setting
 from database import record_projection_rebuild
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
@@ -67,26 +70,44 @@ def register(uid, cid, token, *, firestore_client=None) -> bool:
     return commit(client.transaction())
 
 
-def _projection_blocked(row):
+def _source_blocked(row):
     return row.get('private_cloud_sync_enabled') is not True or any(
         row.get(field)
         for field in (
             'deleted',
             'discarded',
-            'deleted_spans',
-            'send_blocked_spans',
             'v3_audio_purge_pending',
             'v3_audio_erased',
             'record_audio_removal_pending',
             'merge_job_id',
             'sync_merged_into',
             'transcript_corrections_moved_to',
-            'uses_custom_stt',
         )
     )
 
 
-def retry_link_allowed(uid: str, cid: str, token: str | None) -> bool:
+def _outside_restricted_spans(row, start: float, end: float) -> bool:
+    """Only retry a whole pack whose half-open window is clear of every cut and pending block."""
+    if not (math.isfinite(start) and math.isfinite(end) and start < end):
+        return False
+    for field in ('deleted_spans', 'send_blocked_spans'):
+        spans = row.get(field, [])
+        if not isinstance(spans, list):
+            return False
+        for span in spans:
+            if not isinstance(span, dict):
+                return False
+            left, right = span.get('start'), span.get('end')
+            if not isinstance(left, datetime) or not isinstance(right, datetime):
+                return False
+            if left.utcoffset() is None or right.utcoffset() is None or left >= right:
+                return False
+            if left.timestamp() < end and right.timestamp() > start:
+                return False
+    return True
+
+
+def retry_link_allowed(uid: str, cid: str, token: str | None, *, start: float, end: float, server_batch: bool) -> bool:
     """Recheck the original source without following a merge or minting a privacy token."""
     client = get_firestore_client()
     snapshots = {}
@@ -99,8 +120,11 @@ def retry_link_allowed(uid: str, cid: str, token: str | None) -> bool:
         return False
     row = snapshots.get('conversations', {}).get(cid) or {}
     return (
-        snapshots.get('user', {}).get('private_cloud_sync_enabled') is True
-        and not _projection_blocked(row)
+        'user' in snapshots
+        and account_cloud_sync_setting(snapshots['user']) is True
+        and not _source_blocked(row)
+        and not (server_batch and row.get('uses_custom_stt'))
+        and _outside_restricted_spans(row, start, end)
         and not row.get('is_locked')
         and not row.get('pre_pairing_quarantined')
         and not row.get('pre_pairing_quarantine_hold')
@@ -109,7 +133,8 @@ def retry_link_allowed(uid: str, cid: str, token: str | None) -> bool:
 
 
 def _restore_projection(client, tx, uid, cid, row):
-    if _projection_blocked(row):
+    # Settlement has no individual pack bounds. Keep its whole-recording policy.
+    if _source_blocked(row) or any(row.get(k) for k in ('deleted_spans', 'send_blocked_spans', 'uses_custom_stt')):
         return False
     snapshots = {}
     try:

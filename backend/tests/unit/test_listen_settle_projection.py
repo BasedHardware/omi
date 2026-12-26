@@ -213,7 +213,7 @@ async def test_preclose_recovery_does_not_refresh_a_confirmed_marker_at_settleme
 
 @pytest.mark.parametrize("change", ["lost_writer", "owner_off", "missing_source", "pending_merge", "consent_off"])
 def test_stored_pack_needs_its_authorized_source_to_issue_a_receipt(db, change):
-    assert writers.retry_link_allowed(UID, CID, 'first')
+    assert writers.retry_link_allowed(UID, CID, 'first', start=1000, end=1060, server_batch=True)
     if change == 'lost_writer':
         db.rows[SOURCE][writers.WRITERS] = {}
     elif change == 'owner_off':
@@ -224,5 +224,10 @@ def test_stored_pack_needs_its_authorized_source_to_issue_a_receipt(db, change):
         db.rows[SOURCE]['merge_job_id'] = 'pending'
     else:
         db.rows[SOURCE]['private_cloud_sync_enabled'] = False
-    assert not writers.retry_link_allowed(UID, CID, 'first')
+    assert not writers.retry_link_allowed(UID, CID, 'first', start=1000, end=1060, server_batch=True)
     assert MARKER not in db.rows
+
+
+@pytest.mark.parametrize('start,end', [(1000, 1000), (1001, 1000), (float('nan'), 1000), (1000, float('inf'))])
+def test_retry_requires_a_known_pack_window(db, start, end):
+    assert not writers.retry_link_allowed(UID, CID, 'first', start=start, end=end, server_batch=False)
