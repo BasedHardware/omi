@@ -59,6 +59,7 @@ def near_duplicate_tokens(a: frozenset[str], b: frozenset[str]) -> bool:
 
 def letter_pairs(description: object) -> frozenset[str]:
     text = re.sub(r'\W+', ' ', identity_key(description)).strip()
+    text = ' '.join(word for word in text.split() if word not in _FILLER) or text
     return frozenset(text[i : i + 2] for i in range(max(1, len(text) - 1))) - {''}
 
 
