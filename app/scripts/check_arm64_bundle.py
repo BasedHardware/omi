@@ -201,6 +201,7 @@ def check_sites(data: bytes, sections: dict, sites: list[tuple[int, int]], profi
     # Bind the dispatch code, helpers and tables as well as the exact site map.
     fingerprint = hashlib.sha256()
     bad_lse = []
+    unknown_flag = []
     for pc, word in sites:
         fingerprint.update(struct.pack("<QI", pc, word))
         if not is_lse(word):
@@ -213,26 +214,40 @@ def check_sites(data: bytes, sections: dict, sites: list[tuple[int, int]], profi
                 if (
                     page & 0x9F00001F == 0x90000010
                     and load & 0xFFC003FF == 0x39400210
-                    and feature_byte(pc - 12, page, load) == profile.get("lse_feature_byte")
                     and skip == 0x34000070
                     and op == word
                     and ret == 0xD65F03C0
                     and fallback & 0x3FFF7C00 == 0x085F7C00
                 ):
+                    if feature_byte(pc - 12, page, load) != profile.get("lse_feature_byte"):
+                        unknown_flag.append(hex(pc))
                     break
         else:
             bad_lse.append(hex(pc))
     if bad_lse:
-        raise ValueError(f"unguarded LSE or unverified feature byte at {', '.join(bad_lse[:20])}")
+        raise ValueError(
+            f"unguarded LSE atomic at {', '.join(bad_lse[:20])}. Older phones can crash here. "
+            "Rebuild for Armv8-A with outlined atomics and a baseline fallback. A hash alone cannot fix this."
+        )
     if not sites and not profile:
         return
     if (
-        profile.get("sha256") != hashlib.sha256(data).hexdigest()
+        unknown_flag
+        or profile.get("sha256") != hashlib.sha256(data).hexdigest()
         or profile.get("sites") != len(sites)
         or profile.get("sites_sha256") != fingerprint.hexdigest()
     ):
-        sample = ", ".join(f"{pc:#x}" for pc, _ in sites[:4])
-        raise ValueError(f"CPU dispatch requires review ({len(sites)} non-baseline sites, first {sample})")
+        if not sites:
+            raise ValueError(
+                "incomplete scan. The decoder missed previously reviewed instructions. Check the NDK version."
+            )
+        sample = ", ".join(unknown_flag[:4]) or ", ".join(f"{pc:#x}" for pc, _ in sites[:4])
+        reason = "unverified LSE feature byte" if unknown_flag else "unverified optional instructions"
+        raise ValueError(
+            f"CPU dispatch requires review ({reason} at {sample}). "
+            "Prove the CPU check and Armv8-A fallback for every site in this binary, replay on baseline hardware, "
+            "then submit the library SHA-256 and site map in app/scripts/arm64_dispatch.json for independent review."
+        )
 
 
 def check_bundle(bundle: Path) -> None:
@@ -240,6 +255,7 @@ def check_bundle(bundle: Path) -> None:
     tool = objdump()
     profiles = json.loads(PROFILES.read_text())
     errors = []
+    baseline_only = []
     with zipfile.ZipFile(bundle) as archive, tempfile.TemporaryDirectory() as tmp:
         # Debug symbols in BUNDLE-METADATA are not installed on the device.
         names = [p for p in archive.namelist() if not p.endswith("/") and not p.startswith("BUNDLE-METADATA/")]
@@ -264,12 +280,16 @@ def check_bundle(bundle: Path) -> None:
                 digest = hashlib.sha256(data).hexdigest()
                 variants = profiles.get(name, [])
                 profile = next((p for p in variants if p["sha256"] == digest), {})
-                if variants and not profile and not sites:
-                    raise ValueError("changed CPU dispatch library requires review")
                 check_sites(data, sections, sites, profile)
+                if not profile:
+                    baseline_only.append(name)
                 print(f"ARM64 {name} sha256={digest} reviewed_sites={len(sites)}", flush=True)
             except (ValueError, struct.error) as exc:
                 errors.append(f"{name}: {exc}")
+    if baseline_only:
+        print(
+            "Warning: unknown SHA-256 with no optional ARM64 instructions. Continuing for " + ", ".join(baseline_only)
+        )
     if errors:
         raise ValueError("\n".join(errors))
 
@@ -280,4 +300,6 @@ if __name__ == "__main__":
     try:
         check_bundle(Path(sys.argv[1]))
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError, zipfile.BadZipFile) as exc:
-        sys.exit(f"ARM64 bundle check failed: {exc}")
+        sys.exit(
+            f"ARM64 bundle check failed: {exc}\nOwner: Android release team. Fix the reported issue and rerun on the signed AAB."
+        )

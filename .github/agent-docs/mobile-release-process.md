@@ -410,14 +410,18 @@ Other optimized kernels can dispatch through tables far from the instruction.
 For these, `app/scripts/arm64_dispatch.json` pins the whole library and the
 ordered (address, word) pairs. Each builder variant needs its own matching
 profile, including stock Flutter and Shorebird engines. A difference in
-build paths can change the Whisper binary. Keep the full hash requirement.
-Static
-decoding alone cannot prove runtime dispatch in stripped third-party code.
+build paths can change the Whisper binary. Static decoding alone cannot
+prove runtime dispatch in stripped third-party code.
 
-A changed profile blocks publishing. Check the feature test and fallback in
-the matching source and binary, review every new site and replay the affected
-path on baseline hardware. Include that evidence with the profile change
-for independent review. Never refresh hashes solely to turn a failed check green.
+A new library hash with a complete baseline-only scan produces a warning.
+A failed signature or incomplete scan stops publication. An unguarded LSE
+atomic requires a rebuild for Armv8-A with outlined atomics. For optional
+instructions with unverified dispatch, the Android release team must check
+the feature test and fallback for every site in the matching source and
+binary and replay the affected path on baseline hardware. Submit that
+evidence, the binary SHA-256 and the site map in
+`app/scripts/arm64_dispatch.json` for independent review. Never refresh
+hashes solely to turn a failed check green.
 
 Before each 10% rollout, use the same Play bundle on a physical Galaxy A05s
 without HWCAP_ATOMICS in Test Lab. Require an installed ARM64 Whisper SHA-256

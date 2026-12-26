@@ -1,6 +1,7 @@
 """Regression and publication-order tests for the Android baseline-CPU gate."""
 
 import hashlib
+import io
 import os
 import struct
 import subprocess
@@ -52,7 +53,8 @@ class CpuTests(unittest.TestCase):
             if i == 2 and word == 0xF9000FE8:
                 words[3] = BAD
             data = struct.pack("<7I", *words)
-            with self.subTest(i=i, word=word), self.assertRaisesRegex(ValueError, "unguarded LSE"):
+            reason = "unverified LSE feature byte" if i == 1 else "unguarded LSE"
+            with self.subTest(i=i, word=word), self.assertRaisesRegex(ValueError, reason):
                 gate.check_sites(data, {".text": (0, 0, len(data))}, [(12, words[3])], profile(data, words[3]))
 
     def test_profile_pins_dispatch_and_addresses_not_just_the_count(self):
@@ -67,6 +69,30 @@ class CpuTests(unittest.TestCase):
             gate.check_sites(data, sections, [(8, 0x4E819401)], known)
         with self.assertRaises(ValueError):
             gate.check_sites(data, sections, [], known)
+
+    def test_unknown_hash_only_warns_for_fully_decoded_baseline_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "app.aab"
+            with zipfile.ZipFile(path, "w") as z:
+                for name in gate.REQUIRED:
+                    z.writestr(name, fixture([0xD503201F]))
+                z.writestr("extra/lib/arm64-v8a/libnew.so", fixture([0xD503201F]))
+            with patch.object(gate, "verify_signature"), patch.object(gate, "objdump"), patch.object(
+                gate, "decode", return_value=[]
+            ), patch.object(gate, "dart_metadata", return_value=set()), patch(
+                "sys.stdout", new_callable=io.StringIO
+            ) as out:
+                gate.check_bundle(path)
+            warning = next(line for line in out.getvalue().splitlines() if line.startswith("Warning:"))
+            self.assertIn("libwhisper.so", warning)
+            self.assertIn("libnew.so", warning)
+
+    def test_unknown_outline_requires_evidence_and_names_the_profile(self):
+        data = struct.pack("<7I", *OUTLINE)
+        with self.assertRaisesRegex(
+            ValueError, "unverified LSE feature byte.*fallback.*app/scripts/arm64_dispatch.json"
+        ):
+            gate.check_sites(data, {".text": (0, 0, len(data))}, [(12, OUTLINE[3])], {})
 
     def test_non_lse_extension_needs_review(self):
         for word in (0x4E819401, 0x4E400C00, 0x2598E3E0, 0xD9200820):
