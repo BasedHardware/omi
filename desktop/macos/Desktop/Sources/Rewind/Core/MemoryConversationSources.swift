@@ -8,10 +8,10 @@ import GRDB
 extension ServerMemory {
   /// Whether every source this memory still names is one of `conversations`.
   /// A memory that names no source at all, or any other one, is not. Neither is
-  /// one whose sources can't be read, or one in the person's own words.
+  /// one whose sources can't be read, or one in the person's own words, unless they rejected it.
   func comesOnly(from conversations: Set<String>) -> Bool {
     if case .invalid = evidenceState { return false }
-    if manuallyAdded || edited { return false }
+    if (manuallyAdded || edited) && userReview != false { return false }
     var sources = evidence.filter { ($0.redactionStatus ?? "active") == "active" }.map(\.sourceId)
     if let conversationId { sources.append(conversationId) }
     return !sources.isEmpty && sources.allSatisfy { $0.map(conversations.contains) ?? false }

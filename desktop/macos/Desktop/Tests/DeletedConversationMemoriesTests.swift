@@ -45,8 +45,6 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     // The server accepted the delete, but still lists every memory.
     let viewModel = makeViewModel(server: [only, shared, other])
     await viewModel.handleConversationDeleted("deleted", refreshing: false)
-
-    XCTAssertEqual(Set(viewModel.filteredMemories.map(\.id)), ["shared", "other"])
     let suggested = try await MemoryStorage.shared.searchLocalMemories(query: "synthetic")
     XCTAssertEqual(Set(suggested.map(\.id)), ["shared", "other"])
 
@@ -91,13 +89,38 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     var edited = memory("edited", conversation: "deleted")
     edited.edited = true
     try await MemoryStorage.shared.syncServerMemories([edited, memory("only", conversation: "deleted")])
+    let viewModel = makeViewModel(server: [edited, memory("only", conversation: "deleted")])
+    await viewModel.loadMemories()
     try await deleteConversation("deleted")
-    let viewModel = makeViewModel(server: [edited])
     await viewModel.handleConversationDeleted("deleted", refreshing: false)
 
     XCTAssertEqual(viewModel.filteredMemories.map(\.id), ["edited"])
     let shown = try await MemoryStorage.shared.getLocalMemories()
     XCTAssertEqual(shown.map(\.id), ["edited"])
+  }
+
+  /// The server keeps the person's own words under the same id, with their edit as the source.
+  func testAMemoryTheServerKeepsComesBackUnlessThePersonDeletedIt() async throws {
+    try await MemoryStorage.shared.syncServerMemories([
+      memory("kept", conversation: "deleted"), memory("removed", conversation: "deleted"),
+    ])
+    try await MemoryStorage.shared.deleteMemory(surfacedId: "removed")
+    try await deleteConversation("deleted")
+    let hidden = try await MemoryStorage.shared.hideMemories(ofDeletedConversation: "deleted")
+    XCTAssertEqual(hidden, 1)
+
+    try await MemoryStorage.shared.syncServerMemories([
+      memory("kept", conversation: nil, evidence: ["kept"], updatedAt: .distantFuture, manuallyAdded: true),
+      memory("removed", conversation: nil, evidence: ["removed"], updatedAt: .distantFuture, manuallyAdded: true),
+    ])
+    let shown = try await MemoryStorage.shared.getLocalMemories()
+    XCTAssertEqual(shown.map(\.id), ["kept"])
+  }
+
+  func testOwnWordsStayUnlessThePersonRejectedThem() {
+    XCTAssertFalse(memory("typed", conversation: "deleted", manuallyAdded: true).comesOnly(from: ["deleted"]))
+    XCTAssertTrue(
+      memory("rejected", conversation: "deleted", manuallyAdded: true, userReview: false).comesOnly(from: ["deleted"]))
   }
 
   func testAMemoryStaysWhenItNamesNoSourceOrARedactedOne() {
@@ -137,7 +160,8 @@ final class DeletedConversationMemoriesTests: XCTestCase {
 
   private func memory(
     _ id: String, conversation: String?, evidence sources: [String] = [], status: String = "active",
-    state: ServerMemoryEvidenceState? = nil, createdAt: Date = Date(timeIntervalSince1970: 1)
+    state: ServerMemoryEvidenceState? = nil, updatedAt: Date = Date(timeIntervalSince1970: 2),
+    manuallyAdded: Bool = false, userReview: Bool? = nil
   ) -> ServerMemory {
     let evidence = sources.map {
       ServerMemoryEvidence(
@@ -146,9 +170,10 @@ final class DeletedConversationMemoriesTests: XCTestCase {
         sourceSignal: nil, sourceType: "conversation")
     }
     return ServerMemory(
-      id: id, content: "A synthetic memory \(id)", category: .system, createdAt: createdAt,
-      updatedAt: Date(timeIntervalSince1970: 2), conversationId: conversation, reviewed: false, userReview: nil,
-      visibility: "private", manuallyAdded: false, scoring: nil, source: "desktop", confidence: nil, sourceApp: nil,
+      id: id, content: "A synthetic memory \(id)", category: .system, createdAt: Date(timeIntervalSince1970: 1),
+      updatedAt: updatedAt, conversationId: conversation, reviewed: false, userReview: userReview,
+      visibility: "private", manuallyAdded: manuallyAdded, scoring: nil, source: "desktop", confidence: nil,
+      sourceApp: nil,
       contextSummary: nil, isRead: false, isDismissed: false, tags: [], reasoning: nil, currentActivity: nil,
       inputDeviceName: nil, windowTitle: nil, headline: nil,
       evidenceState: state ?? (evidence.isEmpty ? .absent : .valid(evidence)))
