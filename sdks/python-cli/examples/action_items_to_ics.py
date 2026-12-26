@@ -268,7 +268,7 @@ def convert(
                 f"Refusing to overwrite existing {output_path} (use --overwrite to replace)"
             ) from None
         try:
-            os.chmod(output_path, 0o644)
+            os.chmod(output_path, 0o600)
             with output:
                 output.write(payload)
         except OSError:
@@ -279,11 +279,11 @@ def convert(
         tmp_path = parent_dir / tmp_name
         try:
             with tmp_path.open("xb") as tmp_file:
-                os.chmod(tmp_path, 0o644)
+                os.chmod(tmp_path, 0o600)
                 tmp_file.write(payload)
                 tmp_file.flush()
                 os.fsync(tmp_file.fileno())
-            os.chmod(tmp_path, 0o644)
+            os.chmod(tmp_path, 0o600)
             tmp_path.replace(output_path)
         except BaseException:
             tmp_path.unlink(missing_ok=True)

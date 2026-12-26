@@ -3,11 +3,12 @@
 Use this recipe to see Omi action items next to your meetings and daily agenda: it converts one or more
 `action-item list` JSON exports into a standard iCalendar (`.ics`) file conforming to RFC 5545. Applications
 such as **Google Calendar**, **Apple Calendar**, **Microsoft Outlook**, and **Mozilla Thunderbird** can
-subscribe to or import the generated calendar.
+import the generated calendar.
 
 Each action item with a `due_at` timestamp becomes a calendar event starting at its scheduled time with an
-informative summary, status indicator (`CONFIRMED` or `COMPLETED`), and originating conversation metadata.
-Items without a due date are skipped and reported.
+informative summary, a `STATUS:CONFIRMED` line, and originating conversation metadata. Completed items
+are marked in the summary and description instead, since `COMPLETED` is not a valid event status.
+Items without a due date are skipped and reported. Treat the exported file as private data.
 
 ---
 
@@ -133,6 +134,6 @@ entries rather than creating duplicates.
 - **Zero Third-Party Dependencies**: Pure Python standard library (`argparse`, `datetime`, `json`, `pathlib`).
 - **RFC 5545 Conformance**: Strict 75-octet line folding without splitting multi-byte UTF-8 sequences.
 - **RFC 5545 §3.3.11 Text Escaping**: Automatically escapes backslashes, semicolons, commas, and line breaks.
-- **Safe POSIX Permissions**: Creates output files with standard user permissions (`0644`).
+- **Safe POSIX Permissions**: Creates output files and then sets mode `0600`, because the file holds action item text.
 - **Atomic File Operations**: Uses temporary file replacement when `--overwrite` is specified.
 - **Piped Stream Hygiene**: Native `BrokenPipeError` signal handling for commands like `| head`.

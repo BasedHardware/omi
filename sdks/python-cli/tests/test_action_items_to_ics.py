@@ -172,6 +172,8 @@ class TestActionItemsToICS(unittest.TestCase):
         self.assertEqual(written, 2)
         self.assertEqual(skipped, 1)
         self.assertTrue(dest.exists())
+        if os.name != "nt":
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
         orig_content = dest.read_bytes()
 
         # Second call without overwrite must fail
