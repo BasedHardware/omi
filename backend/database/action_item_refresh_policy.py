@@ -124,7 +124,8 @@ def rewrite(
                 ledger[identity] = [match]
                 handled.add(identity)
                 continue
-            if rows[match].get('due_at') == item.get('due_at'):
+            spoken = rows[match].get('spoken_date_at') and not item.get('due_at')
+            if spoken or rows[match].get('due_at') == item.get('due_at'):
                 stay[match] = {}
                 if keys[match] != identity:
                     stay[match] = {field: item.get(field) for field in ('description', 'provenance')}
@@ -215,7 +216,7 @@ def protected_donor(row: dict, aliases: list[str]) -> bool:
     created, updated = row.get('created_at'), row.get('updated_at')
     # All user updates stamp updated_at, including pre-receipt edits. Export and
     # completion updates can also do so: retain these ambiguous rows conservatively.
-    return not created or not updated or updated != created
+    return not created or not updated or updated not in (created, row.get('spoken_date_at'))
 
 
 def plan(

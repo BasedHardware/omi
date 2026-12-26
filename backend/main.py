@@ -689,6 +689,7 @@ async def shutdown_event():
     # Keep the shutdown cleanup self-contained for isolated lifecycle callers.
     import logging
 
+    from utils.conversations import task_dates
     from utils.executors import db_executor, run_blocking
     from database.pinecone_partition_state import drain_mutations
     from database.pinecone_mutation_lifecycle import drain_on_shutdown
@@ -713,6 +714,7 @@ async def shutdown_event():
             pass
     if (serving_task := getattr(app.state, 'batch_pipeline_serving', None)) is not None:
         await stop_serving(serving_task)
+    await run_blocking(db_executor, task_dates.drain)
     # After the last projection producer stops; deliveries need db_executor, which interpreter exit closes.
     await drain_batch_realtime_webhooks()
     await batch_pressure.stop()

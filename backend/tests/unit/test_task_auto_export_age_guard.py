@@ -221,7 +221,7 @@ def test_refresh_hands_delivery_the_conversations_own_end(monkeypatch):
     old = SimpleNamespace(id='conv-1', started_at=OLD, finished_at=OLD, created_at=NOW, sync_content_revision=None)
     assert refresh.preserve('uid-1', old, [], ProcessingTrigger.SYNC_UPDATE, lambda *a: None)
     [(fn, args)] = submitted
-    assert fn is refresh._deliver and args[-1] == OLD
+    assert fn is refresh._deliver and args[3] == OLD
 
 
 def test_age_reads_dicts_and_naive_times_as_utc():
