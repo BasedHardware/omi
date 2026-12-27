@@ -9,6 +9,7 @@ from uuid import uuid4
 import zlib
 
 import pytest
+import yaml
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud import firestore
 
@@ -19,8 +20,6 @@ from utils.conversations import speaker_grouping_storage as grouping
 from utils.conversations.v3 import metrics
 from utils.encryption import encrypt
 from utils.home_feed.projection import SCHEMA, reveal_display
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 
 @pytest.mark.parametrize(
@@ -125,7 +124,7 @@ def test_compact_list_evidence_skips_when_only_the_ciphertext_changes():
 
 
 def test_sync_scrape_keeps_projection_histograms():
-    config = load_cloud_run_gmp(Path(__file__).parents[2] / 'deploy/cloud_run_gmp_sync.yaml')
+    config = yaml.safe_load((Path(__file__).parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
     relabeling = config['spec']['endpoints'][0]['metricRelabeling']
     for metric in ('omi_conversations_v3_projection_rows', 'omi_conversations_v3_reconcile_billed_writes'):
         for suffix in ('bucket', 'count', 'sum'):

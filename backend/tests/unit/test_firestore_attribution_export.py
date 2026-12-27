@@ -13,12 +13,11 @@ from google.cloud.firestore_v1.types import BatchGetDocumentsResponse, Document,
 from prometheus_client import CollectorRegistry, generate_latest
 from prometheus_client.parser import text_string_to_metric_families
 import pytest
+import yaml
 
 from database import firestore_document_probe as probe
 from database import firestore_tier_context as tiers
 from utils import read_cache_shadow
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -176,7 +175,7 @@ def test_billed_counters_agree_after_real_exposition_and_keep_filter(tier, profi
     registry = CollectorRegistry()
     for counter in (probe.FIRESTORE_BILLED_READS, probe.FIRESTORE_BILLED_READS_BY_CALLER, read_cache_shadow.SHADOW):
         registry.register(counter)
-    config = load_cloud_run_gmp(BACKEND / 'deploy' / profile)
+    config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
     keep = next(
         rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep'
     )
@@ -213,5 +212,5 @@ def test_billed_counters_agree_after_real_exposition_and_keep_filter(tier, profi
     ('profile', 'samples'), [('cloud_run_gmp_sidecar.yaml', 25000), ('cloud_run_gmp_sync.yaml', 15000)]
 )
 def test_scrape_sample_caps_leave_headroom_for_tier_and_shadow_metrics(profile, samples):
-    config = load_cloud_run_gmp(BACKEND / 'deploy' / profile)
+    config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
     assert config['spec']['limits']['samples'] == samples

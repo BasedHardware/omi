@@ -11,8 +11,6 @@ from database import conversation_tombstones
 from utils.other import playback_cache as cache
 from utils.sync import playback_build as build
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 
 @pytest.mark.parametrize('race', [False, True])
 def test_write_is_create_only_and_counts_outcome(race):
@@ -535,8 +533,9 @@ async def test_changed_source_is_terminal_without_publishing_or_burning_attempts
 def test_playback_write_metric_survives_sync_export_filter():
     import re
     from pathlib import Path
+    import yaml
 
-    config = load_cloud_run_gmp(Path(__file__).parents[2] / 'deploy/cloud_run_gmp_sync.yaml')
+    config = yaml.safe_load((Path(__file__).parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
     keep = next(
         rule['regex'] for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep'
     )

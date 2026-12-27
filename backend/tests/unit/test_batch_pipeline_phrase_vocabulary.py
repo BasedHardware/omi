@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 
 import pytest
+import yaml
 
 from config import reliability_experiments
 from config.batch_pipeline_providers import provider_config
@@ -29,8 +30,6 @@ from utils.batch_pipeline.contracts import LeasedWork
 from utils import omi_flags, reliability_flags
 from utils.llm import known_spellings as ks
 from utils.llm.known_spellings import UserVocabulary
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 COHORT = reliability_experiments.PARAKEET_PHRASE_BOOST_FLAG_KEY
 
@@ -526,7 +525,7 @@ def test_asr_call_site_is_unchanged_without_an_armed_boost():
 
 def test_vocabulary_counter_survives_the_backend_integration_keep_rule():
     profile = Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_backend_integration.yaml'
-    regexes = list(_keep_regexes(load_cloud_run_gmp(profile)))
+    regexes = [regex for doc in yaml.safe_load_all(profile.read_text()) for regex in _keep_regexes(doc)]
     name = av.VOCABULARY._name + '_total'  # pyright: ignore[reportPrivateUsage]
     assert name == 'omi_batch_pipeline_admission_vocabulary_total'
     assert any(re.fullmatch(regex, name) for regex in regexes)
