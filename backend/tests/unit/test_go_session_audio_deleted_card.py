@@ -2,6 +2,7 @@
 
 import array
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 from itertools import count
 import math
@@ -10,11 +11,11 @@ import wave
 
 import pytest
 
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
 
-from database import session_audio_purge_jobs
+from database import audio_purge, session_audio_purge_jobs
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
+from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldActive
 from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _add_piece, _segment, save, world  # noqa: F401
 from tests.unit.test_go_session_audio_redirects import SURVIVOR, _merge
 from utils.batch_pipeline import go_session_audio, piece_audio
@@ -315,6 +316,30 @@ def test_a_longer_piece_of_the_same_sound_costs_a_shorter_one_nothing(world, wor
     assert _length(world) == len(_seconds(world))
 
 
+@pytest.mark.parametrize(
+    'words, deleted, left',
+    [
+        (TOGETHER[1], [(0, 6)], range(6, 12)),
+        (TOGETHER[1], [(0, 6), (14, 18)], range(6, 12)),
+        (TOGETHER[1], [(0, 6), (11, 13)], range(6, 11)),
+        ([(1, 3), (7, 11)], [(0, 4), (5, 6)], range(6, 12)),  # A second without words lies between the deleted cards.
+    ],
+)
+def test_a_longer_piece_whose_words_were_all_deleted_adds_no_sound(world, words, deleted, left):
+    """The shorter one's words are stored again. What the longer one holds beyond them has no words, and is no new sound."""
+    _pieces(world, (0, 12, words), (0, 24, words[:1]))
+    longer = world.chunks.pop()
+    save()
+    world.chunks.append(longer)
+    _delete(world, *deleted)
+    save()
+    assert _seconds(world) == set(left) and _length(world) == len(left)
+    assert world.states == {KEYS[0]: 'saved', KEYS[1]: 'no_retained_text'}
+    before = dict(world.bucket.generations)
+    save()
+    assert world.bucket.generations == before and _length(world) == len(left)
+
+
 def _chunks(world, *pieces):
     """As ``_pieces``, for any number of them."""
     keys = [f'{n:064x}' for n in range(1, len(pieces) + 1)]
@@ -353,6 +378,26 @@ def test_a_list_that_goes_bad_after_new_sound_replaced_an_old_object_costs_nothi
     with pytest.raises(AudioListUnavailable):
         save()
     assert _seconds(world) & set(range(20, 38)) == set(range(20, 32))
+
+
+@pytest.mark.parametrize(
+    'at, samples, stays',
+    [
+        *((at, samples, at < 6 * RATE) for at in (0, 6 * RATE - 16, 6 * RATE, 9 * RATE) for samples in (1, 8, 16)),
+        *((6 * RATE - 100 + past, 100, past == 1) for past in (1, 2, 10)),  # A cut can lie a sample beside its place.
+    ],
+)
+def test_new_sound_of_a_millisecond_takes_an_old_object_s_place_only_where_that_was(world, at, samples, stays):
+    """What lies elsewhere is still this save's own, and a refusal erases it."""
+    sound = array.array('h', [n % 32000 for n in range(12 * RATE)]).tobytes()
+    digest = hashlib.sha256(sound[2 * at : 2 * (at + samples)]).hexdigest()
+    fields = {'v2_start': repr(START + at / RATE), 'v2_samples': str(samples), 'v2_sample_rate': str(RATE)}
+    new = SimpleNamespace(metadata={**fields, 'pcm_sha256': digest})
+    old = SimpleNamespace(metadata={})
+    work = SimpleNamespace(unsettled=[('new', new)], unchecked=[('new', new)], again=set())
+    work.take_back = lambda key, blobs: (key, blobs) == ('piece', [old])
+    assert go_session_audio.Save.replace(work, 'piece', [((0.0, 6.0), old)], sound, START)
+    assert (work.unsettled == []) == (work.unchecked == []) == (work.again == {'new'}) == stays
 
 
 def test_another_device_s_sound_of_the_same_time_stays(world):
@@ -611,6 +656,34 @@ def test_someone_put_on_the_leave_out_list_under_a_hold_gets_nothing_more_stored
     with pytest.raises(LegalHoldActive):
         save()
     assert set(world.stored) == {'1790000000.000', '1790000010.000'}
+    assert world.states == {} and world.projected == [] and world.finished == 0
+
+
+@pytest.mark.parametrize('error', [DestructiveGateTakeover, PreconditionFailed, ValueError])
+@pytest.mark.parametrize('refused', ['when it asks', 'when it erases'])
+def test_an_erasure_that_fails_ends_the_save(world, monkeypatch, error, refused):
+    """It is no fault of the piece it met. The pieces after it may not be written, nor anything recorded or listed."""
+    _pieces(world, (10, 34, [(11, 15), (17, 33)]))
+    _dies(world)
+    world.projected.clear()
+    _delete(world, (10, 16))
+    if refused == 'when it asks':  # The first piece is written, and the next one finds the person on the list.
+        world.chunks.append({**world.chunks[0], 'key': KEYS[1], 'audio_uri': f'gs://staging/{world.name(KEYS[1])}#7'})
+        world.chunks[1].update(capture_start=START, capture_end=START + 5, segments=1)
+        world.stage(KEYS[1], 0, wav=_wav(_tone(0, 5)))
+        world.row['transcript_segments'].append(_segment(KEYS[1], 'before', 1, 4))
+        world.on_fetch = lambda: len(world.bucket.names) == 2 and world.listed.add(CID)
+    _add_piece(world, 5)  # It begins after 40 seconds.
+    erases = []
+
+    def fails(blob):
+        erases.append(blob.name)
+        raise error('it could not be erased')
+
+    monkeypatch.setattr(audio_purge, 'delete_generation', fails)
+    with pytest.raises(error):
+        save()
+    assert len(erases) == 1 and f'{START + 40:.3f}' not in world.stored
     assert world.states == {} and world.projected == [] and world.finished == 0
 
 

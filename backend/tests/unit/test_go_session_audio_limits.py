@@ -255,7 +255,10 @@ def _refuses_write(monkeypatch, number, refusal):
     return asked
 
 
-@pytest.mark.parametrize('refusal', [legal_holds.LegalHoldAuthorityUnavailable, legal_holds.LegalHoldActive])
+@pytest.mark.parametrize(
+    'refusal',
+    [legal_holds.LegalHoldAuthorityUnavailable, legal_holds.LegalHoldActive, legal_holds.DestructiveGateTakeover],
+)
 @pytest.mark.parametrize('number', [1, 2])
 def test_a_write_the_account_may_not_get_ends_the_save(world, monkeypatch, refusal, number):
     """It is no fault of the piece: the pieces after it may not be written either."""
