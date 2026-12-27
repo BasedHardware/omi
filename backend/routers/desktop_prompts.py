@@ -1,11 +1,13 @@
 import hashlib
 import logging
+import math
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from database.serving_query_reads import list_active_desktop_prompt_snapshots
+from utils.log_sanitizer import sanitize
 from utils.other import endpoints as auth
 
 logger = logging.getLogger(__name__)
@@ -46,29 +48,46 @@ def rollout_bucket(uid: str, prompt_id: str) -> int:
 
 
 def prompt_matches_audience(doc: Dict[str, Any], uid: str, channel: str, build: int) -> bool:
-    audience = doc.get('audience') or {}
-    if not isinstance(audience, dict):
+    audience = doc.get('audience')
+    if audience is None:
         audience = {}
-    channels = audience.get('channels') or []
-    if not isinstance(channels, (list, tuple)):
+    elif not isinstance(audience, dict):
+        return False
+
+    channels = audience.get('channels')
+    if channels is None:
         channels = []
+    elif not isinstance(channels, (list, tuple)):
+        return False
     if channels and channel not in channels:
         return False
 
     raw_min = audience.get('min_build')
-    try:
-        min_build = int(raw_min) if raw_min is not None else 0
-    except (ValueError, TypeError):
-        min_build = 0
+    if raw_min is None:
+        min_build = 0.0
+    elif isinstance(raw_min, bool):
+        return False
+    else:
+        try:
+            min_build = float(raw_min)
+        except (ValueError, TypeError, OverflowError):
+            return False
+        if not math.isfinite(min_build):
+            return False
 
-    if build and min_build and build < min_build:
+    if build and min_build and float(build) < min_build:
         return False
 
     raw_rollout = audience.get('rollout_pct')
-    try:
-        rollout_pct = int(raw_rollout) if raw_rollout is not None else 100
-    except (ValueError, TypeError):
+    if raw_rollout is None:
         rollout_pct = 100
+    elif isinstance(raw_rollout, bool):
+        return False
+    else:
+        try:
+            rollout_pct = int(raw_rollout)
+        except (ValueError, TypeError, OverflowError):
+            return False
 
     return rollout_bucket(uid, str(doc.get('id'))) < rollout_pct
 
@@ -95,21 +114,24 @@ def spec_from_doc(doc: Dict[str, Any]) -> Optional[DesktopPromptSpec]:
 
     try:
         trigger_count = int(trigger.get('count') or 0)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         trigger_count = 0
 
     try:
         max_per_day = int(doc.get('max_per_day') or 1)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         max_per_day = 1
+
+    cta_label = cta.get('label')
+    cta_url = cta.get('url')
 
     return DesktopPromptSpec(
         id=str(prompt_id),
         type=str(prompt_type),
         question=str(question),
         options=options,
-        cta_label=str(cta.get('label')) if cta.get('label') is not None else None,
-        cta_url=str(cta.get('url')) if cta.get('url') is not None else None,
+        cta_label=cta_label if isinstance(cta_label, str) else None,
+        cta_url=cta_url if isinstance(cta_url, str) else None,
         trigger_kind=str(trigger.get('kind') or 'app_launch'),
         trigger_count=trigger_count,
         max_per_day=max_per_day,
@@ -130,7 +152,7 @@ def get_desktop_prompts(
     try:
         snapshots = list_active_desktop_prompt_snapshots()
     except Exception as e:
-        logger.error(f'Failed to list active desktop prompt snapshots: {e}', exc_info=True)
+        logger.error('Failed to list active desktop prompt snapshots: %s', sanitize(e))
         raise HTTPException(status_code=500, detail='Failed to retrieve desktop prompts')
 
     prompts: List[DesktopPromptSpec] = []
@@ -144,7 +166,11 @@ def get_desktop_prompts(
             if spec is not None:
                 prompts.append(spec)
         except Exception as e:
-            logger.warning(f'Skipping malformed desktop prompt snapshot {snapshot.id}: {e}')
+            logger.warning(
+                'Skipping malformed desktop prompt snapshot %s: %s',
+                sanitize(snapshot.id),
+                sanitize(e),
+            )
             continue
 
     prompts.sort(key=lambda p: p.id)

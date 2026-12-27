@@ -31,25 +31,36 @@ class MockSnapshot:
         return dict(self._data) if self._data is not None else None
 
 
-def test_min_build_string_and_invalid_coercion():
+def test_min_build_string_fractional_and_invalid():
     # String representation of an integer is properly coerced
     doc_str = _base_doc(audience={'min_build': '12500'})
     assert prompt_matches_audience(doc_str, 'user-1', 'stable', 12600) is True
     assert prompt_matches_audience(doc_str, 'user-1', 'stable', 12400) is False
 
-    # Corrupt non-numeric string falls back to 0 without TypeError/ValueError
-    doc_corrupt = _base_doc(audience={'min_build': 'corrupt_build'})
-    assert prompt_matches_audience(doc_corrupt, 'user-1', 'stable', 100) is True
+    # Fractional min_build keeps its fraction (matching Go adminopstail/prompts.go)
+    doc_frac = _base_doc(audience={'min_build': 12000.5})
+    assert prompt_matches_audience(doc_frac, 'user-1', 'stable', 12000) is False
+    assert prompt_matches_audience(doc_frac, 'user-1', 'stable', 12001) is True
+
+    # Corrupt, boolean, or non-finite values skip the prompt instead of showing it
+    for bad in ('corrupt_build', True, float('nan'), float('inf')):
+        doc_corrupt = _base_doc(audience={'min_build': bad})
+        assert prompt_matches_audience(doc_corrupt, 'user-1', 'stable', 100) is False
 
 
-def test_rollout_pct_string_and_invalid_coercion():
+def test_audience_channels_and_rollout_pct_broken_skip_prompt():
+    # Broken audience or channels skips the prompt instead of defaulting open
+    assert prompt_matches_audience(_base_doc(audience='bad'), 'user-1', 'stable', 0) is False
+    assert prompt_matches_audience(_base_doc(audience={'channels': 'beta'}), 'user-1', 'stable', 0) is False
+
     # String representation of rollout_pct is properly parsed
     doc_zero = _base_doc(audience={'rollout_pct': '0'})
     assert prompt_matches_audience(doc_zero, 'user-1', 'stable', 0) is False
 
-    # Corrupt string falls back to 100
-    doc_corrupt = _base_doc(audience={'rollout_pct': 'invalid'})
-    assert prompt_matches_audience(doc_corrupt, 'user-1', 'stable', 0) is True
+    # Corrupt, boolean, or non-finite rollout_pct skips the prompt instead of defaulting to 100
+    for bad in ('invalid', True, float('inf'), float('-inf')):
+        doc_corrupt = _base_doc(audience={'rollout_pct': bad})
+        assert prompt_matches_audience(doc_corrupt, 'user-1', 'stable', 0) is False
 
 
 def test_spec_from_doc_non_iterable_options():
@@ -69,13 +80,16 @@ def test_spec_from_doc_non_iterable_options():
 def test_spec_from_doc_malformed_counts():
     # Malformed trigger count and max_per_day fallback gracefully
     doc_malformed = _base_doc(
-        trigger={'count': 'not-a-number'},
-        max_per_day='invalid-day',
+        trigger={'count': float('inf')},
+        max_per_day=float('-inf'),
+        cta={'label': {'bad': 1}, 'url': ['https://example.com']},
     )
     spec = spec_from_doc(doc_malformed)
     assert spec is not None
     assert spec.trigger_count == 0
     assert spec.max_per_day == 1
+    assert spec.cta_label is None
+    assert spec.cta_url is None
 
 
 def test_get_desktop_prompts_query_validation():
@@ -99,25 +113,31 @@ def test_get_desktop_prompts_per_document_error_isolation():
     valid_doc = _base_doc(id='valid-1')
     malformed_snapshot = MagicMock()
     malformed_snapshot.id = 'poison-doc'
-    malformed_snapshot.to_dict.side_effect = Exception('Firestore corruption error')
+    malformed_snapshot.to_dict.side_effect = Exception('Firestore error for alice@example.com')
 
     valid_snapshot = MockSnapshot('valid-1', valid_doc)
 
     with patch(
         'routers.desktop_prompts.list_active_desktop_prompt_snapshots',
         return_value=[malformed_snapshot, valid_snapshot],
-    ):
+    ), patch('routers.desktop_prompts.logger') as mock_logger:
         res = get_desktop_prompts(channel='stable', build=13000, uid='user-1')
         assert len(res.prompts) == 1
         assert res.prompts[0].id == 'valid-1'
+        assert mock_logger.warning.call_count == 1
+        assert 'exc_info' not in mock_logger.warning.call_args.kwargs
+        assert 'alice@example.com' not in ' '.join(str(a) for a in mock_logger.warning.call_args.args)
 
 
 def test_get_desktop_prompts_db_failure_shielded():
     with patch(
         'routers.desktop_prompts.list_active_desktop_prompt_snapshots',
-        side_effect=RuntimeError('Database connection pool exhausted'),
-    ):
+        side_effect=RuntimeError('DB failed for alice@example.com'),
+    ), patch('routers.desktop_prompts.logger') as mock_logger:
         with pytest.raises(HTTPException) as exc_info:
             get_desktop_prompts(uid='user-1')
         assert exc_info.value.status_code == 500
         assert exc_info.value.detail == 'Failed to retrieve desktop prompts'
+        assert mock_logger.error.call_count == 1
+        assert 'exc_info' not in mock_logger.error.call_args.kwargs
+        assert 'alice@example.com' not in ' '.join(str(a) for a in mock_logger.error.call_args.args)
