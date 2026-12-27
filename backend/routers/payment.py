@@ -3132,7 +3132,11 @@ async def _apply_stripe_event(
                 return RetryableBillingSkip(status='success')
 
     # Handle subscription schedule events
-    if event['type'] in stripe_handover_retry.SCHEDULE_EVENTS:
+    if event['type'] in [
+        'subscription_schedule.completed',
+        'subscription_schedule.updated',
+        'subscription_schedule.canceled',
+    ]:
         schedule_obj = event['data']['object']
         uid = (schedule_obj.get('metadata') or {}).get('uid')
 
