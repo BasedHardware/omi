@@ -140,7 +140,6 @@ class McpApi {
   }
 
   static String get _leadAgentUrl => '${Env.apiBaseUrl}v1/users/lead-agent';
-  static String get _buttonAgentsUrl => '${Env.apiBaseUrl}v1/users/button-agents';
 
   /// Who receives pendant voice questions, and which hosted agents could.
   static Future<LeadAgentStatus> getLeadAgent() async =>
@@ -159,7 +158,8 @@ class McpApi {
 
   /// What the person sends to a hosted agent ([agent] is `chatgpt` or `claude`) so that it answers the button.
   static Future<ButtonAgentSetup> getButtonAgentSetup(String agent) async {
-    final response = await makeApiCall(url: '$_buttonAgentsUrl/$agent/setup', headers: {}, body: '', method: 'GET');
+    final url = '${Env.apiBaseUrl}v1/users/button-agents/$agent/setup';
+    final response = await makeApiCall(url: url, headers: {}, body: '', method: 'GET');
     if (response == null || response.statusCode != 200) {
       throw Exception('Button setup request failed: ${response?.statusCode}');
     }
@@ -170,7 +170,7 @@ class McpApi {
   /// routine once to check it. Throws [ButtonAgentException] when it could not be saved.
   static Future<LeadAgentStatus> connectClaudeRoutine(String pasted) async {
     final response = await makeApiCall(
-      url: '$_buttonAgentsUrl/claude',
+      url: '${Env.apiBaseUrl}v1/users/button-agents/claude',
       headers: {},
       body: jsonEncode({'pasted': pasted}),
       method: 'PUT',
@@ -191,8 +191,10 @@ class McpApi {
   }
 
   /// Stops sending the button to [agent]. The agent keeps what it can read.
-  static Future<LeadAgentStatus> disconnectButtonAgent(String agent) async =>
-      _leadAgent(await makeApiCall(url: '$_buttonAgentsUrl/$agent', headers: {}, body: '', method: 'DELETE'));
+  static Future<LeadAgentStatus> disconnectButtonAgent(String agent) async {
+    final url = '${Env.apiBaseUrl}v1/users/button-agents/$agent';
+    return _leadAgent(await makeApiCall(url: url, headers: {}, body: '', method: 'DELETE'));
+  }
 
   /// Sends one test prompt to the Lead Agent. Never retried: each request is a real test.
   static Future<LeadAgentTestResult> testLeadAgent() async {
