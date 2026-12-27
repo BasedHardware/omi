@@ -71,6 +71,27 @@ import os
       range.reduce(into: Data()) { $0.append(chunk($1)) }
     }
 
+    func testRepeatedShortOpensExhaustRetriesAndLeaveAudioForFallback() throws {
+      let service = try makeService(FrameLog())
+      service.connectHookForTesting = {}
+      var errors = 0
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in errors += 1 })
+      service.reconnectAttempts = 5
+      service.handleWebSocketOpen()
+      XCTAssertEqual(service.reconnectAttempts, 5)
+      service.socketOpenedAt = .now - .seconds(120)
+      service.handleDisconnection()
+      XCTAssertEqual(service.reconnectAttempts, 1)
+      for _ in 1...service.maxReconnectAttempts {
+        service.handleWebSocketOpen()
+        service.handleDisconnection()
+      }
+      XCTAssertEqual(service.reconnectAttempts, 10)
+      XCTAssertEqual(errors, 1)
+      service.sendAudio(chunk(1))
+      XCTAssertEqual(service.stop(), chunk(1))
+    }
+
     func testAudioDuringDisconnectIsReplayedInOrderBeforeLiveAudio() throws {
       let log = FrameLog()
       let service = try makeService(log)
