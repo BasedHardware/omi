@@ -43,6 +43,7 @@ func TestRecordingActions(t *testing.T) {
 }
 
 func TestCappedLockRefusal(t *testing.T) {
+	t.Setenv("SUBSCRIPTION_LAUNCH_DATE", "2020-01-01")
 	fs := docstoretest.Open(t)
 	b := batch{docs: fs.Store, metrics: prometheus.NewRegistry(), secret: "test-encryption-secret-for-e2e-testing-32chars!"}
 	u, err := b.convwrite()
@@ -73,6 +74,18 @@ func TestCappedLockRefusal(t *testing.T) {
 	if _, err = user.Set(ctx, map[string]any{"subscription": sub}); err != nil {
 		t.Fatal(err)
 	}
+	usage := user.Collection("hourly_usage").Doc("hour")
+	at := now.UTC()
+	setUsage := func(seconds any) {
+		t.Helper()
+		fields := map[string]any{"year": at.Year(), "month": int(at.Month()), "id": at.Format("2006-01-02-15"), "transcription_seconds": seconds}
+		if _, setErr := usage.Set(ctx, fields); setErr != nil {
+			t.Fatal(setErr)
+		}
+	}
+	setUsage(90000)
+	patch(402)
+	setUsage("bad")
 	patch(503)
 	after, err := note.Get(ctx)
 	if err != nil || !after.UpdateTime.Equal(before.UpdateTime) {
@@ -102,4 +115,18 @@ func checkActionRefusal(t *testing.T, reg *prometheus.Registry) {
 		}
 	}
 	t.Fatal("expected one counted paid lock refusal")
+}
+
+func TestConversationActionLaunchDate(t *testing.T) {
+	fs := docstoretest.Open(t)
+	for _, date := range []string{"", "bad", "2026-02-29", "0000-01-01"} {
+		t.Setenv("SUBSCRIPTION_LAUNCH_DATE", date)
+		b := batch{docs: fs.Store, metrics: prometheus.NewRegistry()}
+		if _, err := b.convwrite(); err == nil {
+			t.Errorf("built convwrite with launch date %q", date)
+		}
+		if len(declaration((*batch).convwrite).Routes) == 0 {
+			t.Fatal("declaration lost routes")
+		}
+	}
 }

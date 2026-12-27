@@ -233,6 +233,7 @@ from utils.retrieval.tools.calendar_tools import get_google_calendar_event
 from utils.retrieval.tools.google_utils import refresh_google_token
 from utils.conversations.location import resolve_geolocation
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
+from utils.observability import transcript_omissions
 from utils.observability.fallback import record_fallback
 from utils.conversations import history_gate, paid_lock_recovery
 from utils.conversations import enrichment_owed_log
@@ -1817,6 +1818,7 @@ def get_conversations(
     home_cutoff_at = None
     audit_cutoff_at = None
 
+    @transcript_omissions.reader('home')
     def read_page():
         nonlocal read_mode, home_cutoff_at, audit_cutoff_at
         v3_home = default_home and conversations_v3_enabled(uid) and not v3_intake_held_out(uid)
@@ -2663,7 +2665,7 @@ def delete_conversation(
     try:
         deleted = not conditional and conversation_tombstones.is_deleted(uid, conversation_id)
         observed_row = conversations_db.get_conversation_raw_snapshot(
-            uid, conversation_id, field_paths=['id', 'sync_merged_into', 'transcript_corrections_moved_to']
+            uid, conversation_id, field_paths=['id', 'status', 'sync_merged_into', 'transcript_corrections_moved_to']
         )
         if conditional:
             # A concurrent DELETE may have removed the row since a previous negative marker read.
@@ -2714,11 +2716,18 @@ def delete_conversation(
             http_request,
             voice_samples_too,
             expected_exists=observed_row is not None,
+            seen_open=(observed_row or {}).get('status') == 'in_progress',
             asked_again=asked_again,
             condition=condition,
         )
     except conversation_tombstones.DeleteAlreadyAccepted:
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
+    except conversation_tombstones.RecordingInUse:
+        # As for a merged source: the words and audio belong to conversations that are still here.
+        logger.info('event=conversation_delete outcome=recording_in_use')
+        return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
+    except conversation_tombstones.SourcesUndecided as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     except conversation_tombstones.ConversationRevisionChanged as error:
         raise HTTPException(status_code=412, detail='conversation_revision_changed') from error
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
@@ -2740,6 +2749,7 @@ def _delete_observed_conversation(
     voice_samples_too: bool | None,
     *,
     expected_exists: bool,
+    seen_open: bool,
     asked_again: bool,
     condition: conversation_tombstones.DeleteCondition | None,
 ) -> Response:
@@ -2752,6 +2762,7 @@ def _delete_observed_conversation(
             http_request,
             voice_samples_too,
             expected_exists=expected_exists,
+            seen_open=seen_open,
             condition=condition,
         )
         if held_response is not None:
@@ -2788,6 +2799,7 @@ def _delete_observed_conversation(
                 http_request,
                 voice_samples_too,
                 expected_exists=expected_exists,
+                seen_open=seen_open,
                 condition=condition,
             )
         unfinished = (conversation_tombstones.RecordingCutOwed, conversation_tombstones.SourcesUndecided)
@@ -2803,6 +2815,7 @@ def _delete_observed_conversation(
                     http_request,
                     voice_samples_too,
                     expected_exists=expected_exists,
+                    seen_open=seen_open,
                     condition=condition,
                 )
             held.enter_context(deferred_batch_purges(uid))
@@ -2815,6 +2828,7 @@ def _delete_observed_conversation(
                 memory_service,
                 db_client,
                 expected_exists=expected_exists,
+                seen_open=seen_open,
                 voice_samples_too=voice_samples_too,
                 condition=condition,
             )
@@ -2829,6 +2843,7 @@ def _delete_observed_conversation(
             http_request,
             voice_samples_too,
             expected_exists=expected_exists,
+            seen_open=seen_open,
             condition=condition,
             continuing=True,
         )
@@ -2910,6 +2925,7 @@ def _accept_held_conversation_delete(
     voice_samples_too: Optional[bool],
     *,
     expected_exists: bool = False,
+    seen_open: bool = False,
     condition: conversation_tombstones.DeleteCondition | None = None,
 ) -> Response | None:
     """Hide and retain a held account's conversation and the voices taught from it; erasure waits for release.
@@ -2929,6 +2945,7 @@ def _accept_held_conversation_delete(
         legal_hold_deferred=True,
         arm_erasure=cascade,
         expected_exists=expected_exists,
+        seen_open=seen_open,
         voice_samples_too=voice_samples_too,
         condition=condition,
     )
@@ -2954,6 +2971,7 @@ def _accept_conversation_delete(
     voice_samples_too: Optional[bool],
     *,
     expected_exists: bool = False,
+    seen_open: bool = False,
     condition: conversation_tombstones.DeleteCondition | None = None,
     continuing: bool = False,
 ) -> Response:
@@ -2964,6 +2982,7 @@ def _accept_conversation_delete(
             conversation_id,
             deleted_by_person=delete_was_tapped(http_request),
             expected_exists=expected_exists,
+            seen_open=seen_open,
             voice_samples_too=voice_samples_too,
             condition=condition,
         )
@@ -3092,6 +3111,7 @@ def _delete_conversation_under_gate(
     *,
     record_event=True,
     expected_exists=False,
+    seen_open=False,
     condition=None,
     voice_samples_too=False,
     audio_source_ids=(),
@@ -3106,6 +3126,7 @@ def _delete_conversation_under_gate(
             conversation_id,
             deleted_by_person=delete_was_tapped(http_request),
             expected_exists=expected_exists,
+            seen_open=seen_open,
             voice_samples_too=voice_samples_too,
             condition=condition,
             owes=conversation_tombstones.DeleteScope.EVERYTHING,
@@ -3207,6 +3228,7 @@ def _delete_conversation_under_gate(
                 conversation_id,
                 deleted_by_person=delete_was_tapped(http_request),
                 expected_exists=expected_exists,
+                seen_open=seen_open,
                 voice_samples_too=voice_samples_too,
                 condition=condition,
                 owes=conversation_tombstones.DeleteScope.CONVERSATION,

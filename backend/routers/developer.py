@@ -112,6 +112,7 @@ from utils.other.list_budget import (
     finish_list_budget,
     list_read_budget_for_request,
 )
+from utils.observability import transcript_omissions
 from utils.observability.external_lists import (
     observe_action_items_page,
     observe_action_items_rows,
@@ -1568,6 +1569,7 @@ router.include_router(developer_read_router)
     tags=["Conversations"],
     operation_id="listConversations",
 )
+@transcript_omissions.reader('developer')
 def get_conversations(
     start_date: Optional[datetime] = None,
     end_date: Optional[datetime] = None,
@@ -2889,6 +2891,7 @@ def delete_conversation_endpoint(
     from utils.other.storage import delete_owner_prompt_embedding_cache, delete_privacy_conversation_audio
     from utils.screen_frames.store import delete_conversation_screen_frames
 
+    observed = dict(expected_exists=True, seen_open=conversation.get('status') == 'in_progress')
     scope = (
         conversation_tombstones.DeleteScope.WITH_MEMORIES
         if cascade
@@ -2912,7 +2915,7 @@ def delete_conversation_endpoint(
                     cascade_sources = conversation_tombstones.record_deletion(
                         uid,
                         conversation_id,
-                        expected_exists=True,
+                        **observed,
                         owes=scope,
                         deleted_by_person=delete_was_tapped(http_request, developer_api=True),
                     )
@@ -2940,7 +2943,7 @@ def delete_conversation_endpoint(
                     conversation_tombstones.record_deletion(
                         uid,
                         conversation_id,
-                        expected_exists=True,
+                        **observed,
                         owes=scope,
                         deleted_by_person=delete_was_tapped(http_request, developer_api=True),
                     )
@@ -2998,6 +3001,9 @@ def delete_conversation_endpoint(
                 raise HTTPException(
                     status_code=503, detail='Conversation storage deletion is busy, please retry'
                 ) from error
+    except conversation_tombstones.RecordingInUse as error:
+        logger.info('event=conversation_delete outcome=recording_in_use')
+        raise HTTPException(status_code=404, detail="Conversation not found") from error
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
         raise HTTPException(
             status_code=409,

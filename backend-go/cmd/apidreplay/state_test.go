@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +27,7 @@ import (
 // forms the owner takes inside a key: its sha256 hex, and base64 in `cache:` keys.
 func renameOwner(raw []byte, uid string) []byte {
 	pairs := []string{hashHex(caseUID), hashHex(uid)}
+	pairs = append(pairs, hashHex(fmt.Sprintf("[%q]", caseUID)), hashHex(fmt.Sprintf("[%q]", uid)))
 	for _, key := range regexp.MustCompile(`cache:[A-Za-z0-9+/=]+`).FindAll(raw, -1) {
 		decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(string(key), "cache:"))
 		if err == nil && strings.Contains(string(decoded), caseUID) {
@@ -138,7 +140,9 @@ func (e restEmulator) seed(t *testing.T, documents map[string]json.RawMessage) {
 		}
 		writes = append(writes, map[string]any{"update": map[string]any{"name": e.documents + "/" + path, "fields": doc.Fields}})
 	}
-	e.call(t, ":commit", map[string]any{"writes": writes})
+	for batch := range slices.Chunk(writes, 400) {
+		e.call(t, ":commit", map[string]any{"writes": batch})
+	}
 }
 
 // dump is every document, as the recorder's Emulator.dump: path to {"fields": ...}.
@@ -192,7 +196,11 @@ func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string
 	t.Helper()
 	out := map[string]any{}
 	for _, key := range scanKeys(ctx, t, rdb) {
-		if !namesOwner(key, uid) {
+		chatKey := strings.Contains(t.Name(), "/chat-data-") && chatFixtureKey(key)
+		if strings.Contains(t.Name(), "/chat-data-save-") && key == chatSince {
+			chatKey = true
+		}
+		if !namesOwner(key, uid) && !chatKey {
 			continue
 		}
 		kind, err := rdb.Do(ctx, "TYPE", key)
@@ -243,6 +251,9 @@ func deleteOwnerKeys(t *testing.T, rdb *redisx.Client, uid string) {
 	t.Helper()
 	ctx := context.WithoutCancel(t.Context())
 	for key := range ownerKeys(ctx, t, rdb, uid) {
+		if key == chatSince {
+			continue
+		}
 		if _, err := rdb.Del(ctx, key); err != nil {
 			t.Error(err)
 		}

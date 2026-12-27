@@ -323,6 +323,7 @@ def test_lake_failure_answers_retryable_503_with_intent_and_documents_intact(mon
         'uid-delete-contract',
         'conversation-1',
         expected_exists=True,
+        seen_open=False,
         condition=None,
         voice_samples_too=False,
         deleted_by_person=False,

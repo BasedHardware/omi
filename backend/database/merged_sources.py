@@ -93,7 +93,7 @@ def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
     return False
 
 
-def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any = None) -> bool:
+def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any = None, lists: Any = LISTS) -> bool:
     """Whether a conversation that lives on names this source. Raises while a merge can still change the answer."""
     if _open_merge(client, uid, source, tx):
         raise tombstones.SourcesUndecided('a merge of the source is open')
@@ -103,7 +103,7 @@ def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any
         found = conversations.document(cid).get(field_paths=['deleted', 'sync_merged_into'], transaction=tx)
         return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
 
-    for field in LISTS:
+    for field in lists:
         query = conversations.where(filter=firestore.FieldFilter(field, 'array_contains', source))
         query = query.select(['deleted', 'sync_merged_into', 'merge_job_id']).limit(_LISTING_PAGE)
         for _ in range(_LISTING_PAGES):
@@ -120,6 +120,7 @@ def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any
                 break
             query = query.start_after(page[-1])
         else:
+            logger.info('event=conversation_merge_source outcome=undecided reason=too_many_listings')
             raise tombstones.SourcesUndecided('too many conversations list the source')
     return False
 

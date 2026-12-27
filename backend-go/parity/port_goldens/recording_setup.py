@@ -11,6 +11,7 @@ import threading
 import uuid as _uuid
 from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 
 from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_http_apis, redirect_twilio_api
 
@@ -296,3 +297,22 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
     if db_client.db.project != project:
         raise RuntimeError(f'the app opened Firestore project {db_client.db.project!r}, not {project!r}')
     return app, fake_redis
+
+
+def patch_chat_requests(stack, unit: str, given: dict) -> None:
+    if unit == 'chat-data' and given.get('refuse_read'):
+        from google.api_core.exceptions import PermissionDenied
+        from google.cloud.firestore_v1 import DocumentReference
+
+        get = DocumentReference.get
+
+        def guarded_get(ref, *args, **kwargs):
+            if ref.path.endswith(given['refuse_read']):
+                raise PermissionDenied('synthetic read refusal')
+            return get(ref, *args, **kwargs)
+
+        stack.enter_context(patch.object(DocumentReference, 'get', guarded_get))
+    if unit == 'messaging-proofs':
+        from database import messaging
+
+        stack.enter_context(patch.object(messaging.secrets, 'token_bytes', lambda n: bytes(range(n))))

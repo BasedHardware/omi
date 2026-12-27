@@ -47,6 +47,7 @@ def question(item_id='same_person:toy'):
 def harness(monkeypatch):
     db = DreamFirestore()
     monkeypatch.setattr(store, 'client', lambda: db)
+    monkeypatch.setattr('database._client.db', db)
     monkeypatch.setattr(store.firestore, 'transactional', lambda fn: fn)
     monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')
     monkeypatch.setattr(review, 'dream_visible', lambda uid: True)
