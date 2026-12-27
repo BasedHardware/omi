@@ -750,7 +750,9 @@ def test_parse_model_output_tolerates_fences_and_rejects_prose():
     assert daily.parse_model_output(SimpleNamespace(content='{"surface": []}')) == {'surface': []}
 
 
-def test_inactive_tasks_do_not_take_daily_prompt_slots(pass_env, monkeypatch):
+@pytest.mark.parametrize('status_fields', [{}, {'status': None}])
+def test_inactive_tasks_do_not_take_daily_prompt_slots(pass_env, monkeypatch, status_fields):
+    pass_env.tasks[0].update(status_fields)
     pass_env.tasks[:0] = [
         {'id': 'old', 'status': 'cancelled', 'completed': False},
         {'id': 'replaced', 'status': 'superseded', 'completed': False},
