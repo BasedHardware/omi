@@ -270,7 +270,7 @@ func recapStats(value any, public bool) (record, bool) {
 		if !recapFieldValid(key, value) {
 			return nil, false
 		}
-		stats[key] = value
+		stats[key] = recapNumber(key, value)
 	}
 	if unit, ok := raw["watching_minutes_unit"]; ok {
 		if !recapFieldValid("watching_minutes_unit", unit) {
@@ -304,11 +304,19 @@ func projectList(raw any, fields []string) ([]record, bool) {
 			if !recapFieldValid(field, value) {
 				return nil, false
 			}
-			item[field] = value
+			item[field] = recapNumber(field, value)
 		}
 		items = append(items, item)
 	}
 	return items, true
+}
+
+// recapNumber turns a checked whole double into an integer, as Python does. Coordinates stay as stored.
+func recapNumber(key string, value any) any {
+	if n, ok := value.(float64); ok && key != "latitude" && key != "longitude" {
+		return int64(n)
+	}
+	return value
 }
 
 func recapFieldValid(key string, value any) bool {

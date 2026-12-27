@@ -4,8 +4,6 @@ import (
 	"errors"
 	"math"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -214,7 +212,7 @@ func (p *projector) integer(name string) int64 {
 	case int64:
 		return v
 	case string:
-		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+		if n, ok := wholeNumber(v); ok {
 			return n
 		}
 	case float64:
