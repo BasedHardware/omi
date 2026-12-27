@@ -128,6 +128,10 @@ final class CaptureLivenessRecoveryTests: XCTestCase {
     state.servicesCoordinator.removeLifecycleObservers()
     state.notificationHealthTimer?.invalidate()
     state.isTranscribing = true
+    // The capture gate starts its own detector otherwise. That one asks for another pass as soon as it has
+    // looked at the calls on this Mac, so the replacement microphone would sometimes be started twice.
+    state.meetingDetector = MeetingDetector(mode: .always, onChange: { _ in })
+    state.meetingDetectorMode = .always
     addTeardownBlock { @MainActor in
       state.meetingDetector?.stop()
       state.meetingDetector = nil
