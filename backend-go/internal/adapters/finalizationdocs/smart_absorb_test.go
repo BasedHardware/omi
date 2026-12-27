@@ -151,3 +151,30 @@ func TestAbsorbPreservesConversationBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestAbsorbSkipsReservedSpeakerNumber(t *testing.T) {
+	t.Parallel()
+	store, bench, g, claim := admitted(t)
+	beginClaim(t, store, g, claim)
+	pair := seedAbsorbPair(t, store, bench, claim)
+	survivor := finalization.Ref{Owner: claim.Intent.Ref.Owner, ID: pair.SurvivorID}
+	path := benchPath(survivor)
+	target := read(t, bench, path)
+	target["transcript_segments"] = []document{{"text": "first", "start": 1, "end": 2, "speaker_id": 98}}
+	put(t, bench, path, target)
+	donor := read(t, bench, conversationPath)
+	donor["transcript_segments"] = []document{{"text": "second", "start": 1, "end": 2, "speaker_id": 0}}
+	put(t, bench, conversationPath, donor)
+	plan := readAbsorbPlan(t, bench, claim.Intent.Ref, survivor, 0)
+	if _, err := store.Absorb(t.Context(), g, claim, plan); err != nil {
+		t.Fatal(err)
+	}
+	speech := field[[]any](read(t, bench, path), "transcript_segments")
+	if len(speech) != 2 {
+		t.Fatalf("got %d segments", len(speech))
+	}
+	segment, ok := speech[1].(map[string]any)
+	if !ok || segment["speaker_id"] != int64(100) {
+		t.Fatalf("donor assigned speaker %v", segment["speaker_id"])
+	}
+}

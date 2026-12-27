@@ -319,6 +319,9 @@ func (s *donorSpeakers) assign(segment document, donorID string) error {
 			return finalization.ErrInvalid
 		}
 		s.last++
+		if s.last == 99 { // Reserved for Omi onboarding questions.
+			s.last++
+		}
 		assigned = s.last
 		s.ids[id] = assigned
 	}
