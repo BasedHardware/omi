@@ -48,6 +48,14 @@ async def reject(monkeypatch):
     return rotation
 
 
+def real_delete(monkeypatch, delete):
+    """Put the real empty-row delete back, without its photo, cache and search calls."""
+    monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', delete)
+    monkeypatch.setattr(conversations, 'delete_conversation_photos', lambda *_: None)
+    monkeypatch.setattr(recording_sessions, 'invalidate_people_stats_cache', lambda *_: None)
+    monkeypatch.setattr(typesense_index, 'delete_conversation_index_doc', lambda *_: None)
+
+
 async def test_split_switches_without_waiting_for_either_rejected_row(monkeypatch):
     controller, current, sealed, calls, written, harness = await timeout_split(monkeypatch)
     monkeypatch.setattr(listen, 'server_batch_capture_compatible', lambda *_: len(written) == 3)
@@ -232,10 +240,7 @@ async def test_rejected_batch_row_uses_transactional_content_checks(monkeypatch,
         pytest.skip('requires a loopback Firestore emulator')
     delete = lifecycle.delete_empty_recording_conversation
     controller, _, _, _, written, _ = await timeout_split(monkeypatch)
-    monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', delete)
-    monkeypatch.setattr(conversations, 'delete_conversation_photos', lambda *_: None)
-    monkeypatch.setattr(recording_sessions, 'invalidate_people_stats_cache', lambda *_: None)
-    monkeypatch.setattr(typesense_index, 'delete_conversation_index_doc', lambda *_: None)
+    real_delete(monkeypatch, delete)
     monkeypatch.setattr(listen, 'server_batch_capture_compatible', lambda *_: len(written) > 1)
     client = Client(project='demo-listen-' + uuid4().hex[:12])
     user = client.collection('users').document('u')
@@ -297,10 +302,7 @@ async def test_reconnecting_socket_keeps_the_rejected_row_it_resumed(monkeypatch
         pytest.skip('requires a loopback Firestore emulator')
     delete = lifecycle.delete_empty_recording_conversation
     controller, _, _, _, written, _ = await reject(monkeypatch)
-    monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', delete)
-    monkeypatch.setattr(conversations, 'delete_conversation_photos', lambda *_: None)
-    monkeypatch.setattr(recording_sessions, 'invalidate_people_stats_cache', lambda *_: None)
-    monkeypatch.setattr(typesense_index, 'delete_conversation_index_doc', lambda *_: None)
+    real_delete(monkeypatch, delete)
     client = Client(project='demo-listen-' + uuid4().hex[:12])
     monkeypatch.setattr(conversations, 'db', client)
     rows = client.collection('users').document('u').collection('conversations')
