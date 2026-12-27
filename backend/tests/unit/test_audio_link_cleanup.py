@@ -2,6 +2,9 @@
 
 import json
 import random
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -115,3 +118,12 @@ def test_a_failed_check_is_never_a_clear_pass(broken):
     metrics.observe_session_audio_overdue(rows, None)
     assert metrics.SESSION_AUDIO_PURGE_PASSES.labels('clear')._value.get() == seen['clear']
     assert metrics.SESSION_AUDIO_PURGE_PASSES.labels('error')._value.get() == seen['error'] + 1
+
+
+def test_every_decision_is_exported_before_the_first_one():
+    """In a process of its own: in this one another test may have counted already."""
+    code = 'import database.privacy_check_metrics, prometheus_client as p; print(p.generate_latest().decode())'
+    backend = Path(__file__).resolve().parents[2]
+    out = subprocess.run([sys.executable, '-c', code], cwd=backend, capture_output=True, text=True, check=True).stdout
+    for outcome in ('opened', 'shared', 'erased', 'lookup_limit'):
+        assert f'omi_sync_original_cleanup_total{{outcome="{outcome}"}} 0.0' in out.splitlines()

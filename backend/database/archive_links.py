@@ -39,6 +39,7 @@ def pending(client, uid, content):
 
 
 LINK_LIMIT = 2000
+_CLOCKS = ('registered', 'since', 'ready_at', 'published_at')
 
 
 def open_paths(uid, *, firestore_client=None):
@@ -68,6 +69,8 @@ def open_paths(uid, *, firestore_client=None):
         ):
             return None
         if 'generation' in row and (type(row['generation']) is not int or row['generation'] <= 0):
+            return None
+        if not all(isinstance(row.get(clock, 0), (int, float)) for clock in _CLOCKS):
             return None
         paths.update(names)
     return paths

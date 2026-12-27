@@ -157,6 +157,8 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
 
 
 ORIGINAL_DECISIONS = Counter('omi_sync_original_cleanup_total', 'Archive cleanup decisions', ['outcome'])
+for _outcome in ('opened', 'shared', 'erased', 'lookup_limit'):
+    ORIGINAL_DECISIONS.labels(_outcome)
 ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup records', ['state'])
 # Nearly every upload has found its conversations by then. An older record stays owed and counts as overdue.
 ORIGINAL_OPEN_LIMIT = 15 * 86400

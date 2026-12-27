@@ -104,7 +104,7 @@ def test_link_settlement(plane, bucket, sent, target, monkeypatch):
     assert _deliver(previous)[0] == 200
 
 
-@pytest.mark.parametrize('why', ['slow', 'error', 'limit', 'malformed'])
+@pytest.mark.parametrize('why', ['slow', 'error', 'limit', 'malformed', 'clock'])
 def test_inconclusive_lookup(plane, bucket, monkeypatch, why):
     a = original(plane, bucket)
     b = original(plane, bucket, prefix='raw-sync')
@@ -113,6 +113,8 @@ def test_inconclusive_lookup(plane, bucket, monkeypatch, why):
         monkeypatch.setattr(links, 'LINK_LIMIT', 1)
     elif why == 'malformed':
         register(plane, a).update({'paths': 'invalid'})
+    elif why == 'clock':
+        register(plane, a).update({'since': 'yesterday'})
     elif why == 'error':
         monkeypatch.setattr(links, 'open_paths', Mock(side_effect=RuntimeError('unavailable')))
     start = time.monotonic()
