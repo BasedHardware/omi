@@ -465,5 +465,7 @@ func (s SessionWriter) bindLive(tx *docstore.Tx, path string, row session.Sessio
 		return err
 	}
 	s.count(path, "write", 1)
-	return tx.Update(ref, map[string]any{sessionBinding: row.ID})
+	// A native publication can leave a revision without a session ID.
+	// The newly bound upload starts its own revision sequence.
+	return tx.Update(ref, map[string]any{sessionBinding: row.ID, "sync_batch_session_revision": docstore.DeleteField})
 }
