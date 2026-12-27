@@ -34,3 +34,32 @@ place, `rules.Decide`, for every surface.
 Public detail refreshes missing or zero usage counters through Firestore aggregations.
 `ConfigFrom` refuses plugin transport registrations and cohort-based Play billing
 because those configurations need signed setup links or cohort membership.
+
+## Summary app IDs
+
+`app-summary` is a separate admin unit. Python stores opaque IDs in the
+global Redis set `conversation_summary_app_ids`. There is no pagination,
+owner filter, app lookup, account gate or activity write. Set order is
+unspecified. Both implementations use one SMEMBERS, SADD or SREM after
+authentication and no Firestore or Postgres operations. Redis errors give
+an empty list, an already-present reply or a not-found reply respectively.
+
+TestAppSummaryPython compares recorded responses and changes to the set
+and emulator documents. The retry cases start with the result of the
+previous write. Use a private test Redis with the global key absent.
+TestAppSummaryRegistryAuth checks the required secret-key header verifier.
+TestAppSummaryOutsideProduction checks the rollout files. The unit stays
+out of deployed allowlists. Other app units await separate parity proof.
+
+To refresh the fixtures, start a loopback Firestore emulator, export
+FIRESTORE_EMULATOR_HOST and run from backend-go. The fixed hash seed makes
+the Python set iteration repeatable for the recorded integer IDs.
+
+```bash
+cases=$(mktemp -d)
+archive=cmd/apidreplay/testdata/app-summary.tar.gz
+tar -xzf "$archive" -C "$cases"
+(cd ../backend && PYTHONHASHSEED=0 PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --unit app-summary --dir "$cases" --jobs 3)
+(cd "$cases" && tar --sort=name --mtime=@0 --owner=0 --group=0 -cf - app-summary-*.json) | gzip -n -9 >"$archive"
+./scripts/with-redis.sh go test -count=1 -v ./cmd/apidreplay -run TestAppSummaryPython
+```

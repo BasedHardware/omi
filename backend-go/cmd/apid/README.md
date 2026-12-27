@@ -114,6 +114,7 @@ allowlist before any client opens.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | account-reads | 2 | 2 | 2 | 2 | 2 |
 | action-items | 18 | 8 | 8 | 1 | 1 |
+| app-summary | 3 | 1 | 1 | 1 | 1 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |

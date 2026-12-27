@@ -65,6 +65,7 @@ func registeredUnits() registry {
 		// Sorted by unit name (TestRegistrySorted): a unit added on another branch lands on another line.
 		readUnit(userstail.AccountReadsDeclaration(), (*batch).accountReads),
 		mixed((*batch).actionItems),
+		mixed((*batch).appSummary),
 		readUnit(catalog, (*batch).catalog,
 			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
 			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),

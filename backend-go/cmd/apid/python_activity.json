@@ -18,6 +18,9 @@
 {"method": "POST", "path": "/v1/action-items/batch", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/action-items/batch-delete", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/action-items/share", "python": "served", "records": "get_current_user_uid"}
+{"method": "DELETE", "path": "/v1/summary-app-ids/{app_id}", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/summary-app-ids", "python": "served", "records": null}
+{"method": "POST", "path": "/v1/summary-app-ids/{app_id}", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/app-capabilities", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/app-categories", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/app/payment-plans", "python": "served", "records": null}

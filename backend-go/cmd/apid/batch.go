@@ -20,6 +20,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
@@ -415,12 +416,11 @@ func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
 			return err
 		}
 	}
-	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = registryAdmin{admin}, admin
+	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = appsstore.AdminAuth{Admin: registryAdmin{admin}}, admin
 	return nil
 }
 
-// The desktop release endpoint declares secret-key as a required FastAPI header.
-type registryAdmin struct{ apix.Authenticator }
+type registryAdmin struct{ apix.Authenticator } // Desktop releases require the secret-key header.
 
 func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
 	if in.Path("release_id") != "" && len(in.HeaderValues("Secret-Key")) == 0 {

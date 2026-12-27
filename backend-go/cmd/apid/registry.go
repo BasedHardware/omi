@@ -146,6 +146,10 @@ func (b *batch) usageQuota() (apix.Unit, error) {
 	return userstail.UsageQuotaUnit(usagequotastore.New(b.docs, clock.System{}), refused.Inc)
 }
 
+func (b *batch) appSummary() (apix.Unit, error) {
+	return appscatalog.SummaryUnit(appsstore.New(b.docs, b.redis, clock.System{})), nil
+}
+
 func (b *batch) catalog() (apix.Unit, error) {
 	cfg, err := appscatalog.ConfigFrom(appscatalog.Env{
 		Reviewers: os.Getenv("MARKETPLACE_APP_REVIEWERS"), ThumbnailBucket: os.Getenv("BUCKET_APP_THUMBNAILS"),

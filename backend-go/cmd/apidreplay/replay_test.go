@@ -46,6 +46,7 @@ type parityCase struct {
 		Clock     time.Time                  `json:"clock"`
 		Firestore map[string]json.RawMessage `json:"firestore"`
 		Redis     map[string]string          `json:"redis"`
+		RedisSets map[string][]string        `json:"redis_sets"`
 		RedisDown bool                       `json:"redis_down"`
 	} `json:"given"`
 	When struct {
@@ -174,6 +175,10 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
 	emulator.seed(t, c.Given.Firestore)
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
+	var globalKey string
+	if strings.HasPrefix(c.ID, "app-summary-") {
+		globalKey = seedAppSummary(t, rdb, c)
+	}
 	for key, value := range c.Given.Redis {
 		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
 			t.Fatal(setErr)
@@ -189,16 +194,19 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid)
+	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid, globalKey)
 
 	started := clock.System{}.Now()
 	got := httptest.NewRecorder()
 	kit.Handler().ServeHTTP(got, request(t, c))
-	redisAfter := ownerKeys(ctx, t, rdb, uid)
+	redisAfter := ownerKeys(ctx, t, rdb, uid, globalKey)
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
+	if globalKey != "" {
+		checkSummaryHeaders(t, got.Header(), want.Headers)
+	}
 	checkMemoryWire(t, c.ID, raw, got, want, in)
 	if got.Code != want.Status {
 		t.Errorf("status %d, Python %d", got.Code, want.Status)
