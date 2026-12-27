@@ -402,6 +402,7 @@ def test_mixed_cancellation_after_go_settlement_preserves_processed_part(state):
         assert ('hold', OWNER, 'h2') not in store.rows
         assert store.rows.get(key) == (None if state == 'gone' else processed)
         assert store.rows[('ledger', OWNER, CONTENT)]['raw_capture_paths'] == ['shared']
+        assert 'expires_at' not in store.rows['ledger', OWNER, CONTENT]
 
 
 @pytest.mark.parametrize(
@@ -447,6 +448,7 @@ def test_failed_retained_source_is_erasable_without_claiming_whole_cancellation(
         assert cancel(store, eraser).outcome is Outcome.NOT_CANCELLABLE
         assert len(eraser.erased) == 2 and not eraser.archives
         assert store.rows[('ledger', OWNER, CONTENT)]['raw_capture_paths'] == ['shared']
+        assert 'expires_at' not in store.rows['ledger', OWNER, CONTENT]
         assert store.rows[('summary', OWNER, 'current')] == {'version': 2, 'seconds': 60.0, 'count': 3}
 
 
@@ -619,12 +621,14 @@ def test_lost_submit_reply_is_reconciled_by_durable_cancel(monkeypatch, closed):
     reply.update(schema='backfill_close.v1', job_id=handle, closed=closed)
     result = cancel(store, eraser)
     if closed:
-        assert result.outcome is Outcome.NOT_CANCELLABLE and len(eraser.erased) == 1
+        assert result.outcome is Outcome.CANCELLED and result.erasure == 'complete'
+        assert len(eraser.erased) == 1 and eraser.archives == [(OWNER, JOB)]
+        assert cancel(store, eraser) == result
         assert store.rows['ledger', OWNER, CONTENT]['expires_at']
     else:
         assert result.outcome is Outcome.IN_PROGRESS and not eraser.erased
         assert store.rows['hold', OWNER, 'h1']['cancel_committed']
-    assert not eraser.archives
+        assert not eraser.archives
 
 
 @pytest.mark.asyncio
@@ -672,6 +676,7 @@ async def test_worker_rollback_then_upgrade_resumes_without_a_second_owner_reque
     monkeypatch.setattr(owner_cancel_erase, 'FirestoreEraser', lambda _: eraser)
     monkeypatch.setattr(legal_holds, 'destructive_operation_gate', lambda *a, **kw: nullcontext())
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    monkeypatch.setenv('SYNC_JOB_OWNER_CANCEL_ENABLED', 'false')
     # The close committed but its reply was lost. A delayed POST encounters
     # the database fence under the old worker. Only the close may be retried.
     with closing(upload), pytest.raises(go_session.GoAdmissionUnavailable):
@@ -682,7 +687,65 @@ async def test_worker_rollback_then_upgrade_resumes_without_a_second_owner_reque
         row = store.rows['hold', OWNER, 'h1']
         assert row['state'] == state
         await cap_hold_recovery.finish_handoff(OWNER, SimpleNamespace(id='h1'), row)
-    assert len(eraser.erased) == 2 and not eraser.archives
+    assert len(eraser.erased) == 2 and eraser.archives == [(OWNER, JOB)]
     assert replies.call_count == 3
     assert len(requests) == 4 and sum(url.endswith(go_session.ADMISSION_PATH) for url in requests) == 1
     assert store.rows['ledger', OWNER, CONTENT]['expires_at']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('first', ['no_reply', 'adoption_fails'])
+async def test_sweep_closes_siblings_even_when_first_attempt_cannot_finish(monkeypatch, first):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from database import legal_holds
+    from utils.batch_pipeline import go_session, owner_cancel_erase
+    from utils.sync import cap_hold_recovery, cap_hold_redrive
+
+    store = MemoryLegacyStore()
+    handles = {key: 'bp_go_' + key * 64 for key in ('a', 'b', 'c')}
+    held_upload(store, {k: hold(10, batch_job_id=h) for k, h in handles.items()})
+    eraser = FakeLegacyEraser(store)
+    called = []
+
+    def close(uid, content, handle):
+        called.append(handle)
+        if handle == handles['a']:
+            if first == 'no_reply':
+                raise TimeoutError
+            return False
+        return True
+
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    monkeypatch.setattr(go_session, 'close_backfill', close)
+    monkeypatch.setattr(owner_cancel_legacy, 'FirestoreLegacyStore', lambda: store)
+    monkeypatch.setattr(owner_cancel_erase, 'FirestoreEraser', lambda _: eraser)
+    monkeypatch.setattr(legal_holds, 'destructive_operation_gate', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(cap_hold_redrive, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(cap_hold, 'claim', lambda *a, **kw: dict(store.rows['hold', OWNER, 'a'], lease_token='t'))
+    monkeypatch.setattr(cap_hold, 'release', Mock())
+    adopt = AsyncMock(side_effect=TimeoutError)
+    monkeypatch.setattr(cap_hold_recovery, '_adopt', adopt)
+    metric = cap_hold.HANDOFF_UNCONFIRMED.labels('cancel_unconfirmed')
+    before = metric._value.get()
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    monkeypatch.setenv('SYNC_JOB_OWNER_CANCEL_ENABLED', 'false')
+    snapshots = [
+        SimpleNamespace(
+            id=k,
+            reference=SimpleNamespace(path=f'users/{OWNER}/stt_cap_holds/{k}'),
+            to_dict=lambda k=k: dict(store.rows['hold', OWNER, k]),
+        )
+        for k in handles
+    ]
+    await cap_hold_redrive._finish_rows(snapshots, {})
+    assert called[-2:] == [handles['b'], handles['c']]
+    assert adopt.await_count == int(first == 'adoption_fails')
+    assert metric._value.get() - before == (2 if first == 'no_reply' else 0)
+    for key in handles:
+        row = store.rows['hold', OWNER, key]
+        assert row['cancel_closed'] == (key != 'a')
+        assert row['listed_at'] == NOW and row['pre_cancel_listed_at'] == 500
+        assert not recovery_claim(store, key, NOW + 3600)
+    assert not eraser.erased and not eraser.archives

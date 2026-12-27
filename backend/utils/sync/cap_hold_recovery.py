@@ -573,7 +573,7 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
                 finally:
                     await run_blocking(db_executor, cap_hold.release, uid, snapshot.reference, claimed['lease_token'])
         elif current.get('cancel_job_id'):
-            await run_blocking(storage_executor, resume_cancel, uid, current['cancel_job_id'])
+            await run_blocking(storage_executor, resume_cancel, uid, current['cancel_job_id'], snapshot.id)
         return False
     if current.get('state') in {'retained', 'awaiting_python'} and current.get('python_projected') is True:
         if not await run_blocking(db_executor, cap_hold_reservations.python_release_allowed, uid, current):
@@ -670,6 +670,7 @@ async def _resume_attempt(uid: str, snapshot: Any, row: dict) -> bool | None:
     try:
         closed = await run_blocking(sync_executor, go_session.close_backfill, uid, content, handle)
     except Exception:
+        cap_hold.HANDOFF_UNCONFIRMED.labels('attempt_unconfirmed').inc()
         logger.warning('event=cap_hold_handoff outcome=attempt_unconfirmed')
         return False
     if not closed:
@@ -697,6 +698,8 @@ async def _adopt(uid: str, snapshot: Any, row: dict, handle: str, full_source: b
         ),
     )
     update: dict[str, Any] = {'state': 'batch_admitted', 'batch_job_id': handle}
+    if row.get('state') == 'cancel_pending' and 'pre_cancel_listed_at' in row:
+        update['listed_at'] = row['pre_cancel_listed_at']
     if full_source:
         update['python_full_source'] = True
     return await _save(uid, snapshot, row, update)

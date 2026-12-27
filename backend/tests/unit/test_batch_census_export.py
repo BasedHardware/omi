@@ -1277,6 +1277,15 @@ def test_phone_wake_matcher_cannot_route_the_five_rules_or_snapshot_blindness():
         parse_events(blind_payload, now, publisher=QUEUE_PUBLISHER)
 
 
+def test_pending_cancellation_alert_uses_a_fresh_one_hour_clock():
+    pending = BY_KEY['cap_hold:cancel_pending']
+    assert pending.clock == 'listed_at' and pending.age_alarm_seconds == 3600
+    assert BY_KEY['cap_hold:awaiting_python'].age_alarm_seconds is None
+    rule = next(item for item in _rendered_rules().rules() if item['uid'] == 'omi-cap-cancel-deadline')
+    expr = rule['data'][0]['model']['expr']
+    assert 'state="cancel_pending"' in expr and '> 3600' in expr and 'time() - 1800' in expr
+
+
 def test_erasure_deadline_reads_age_and_freshness_from_the_same_newest_source():
     rules = {rule['uid']: rule for rule in _rendered_rules().rules()}
     expr = rules['omi-erasure-account-deadline']['data'][0]['model']['expr']
