@@ -2552,6 +2552,7 @@
         "omi_go_session_audio_chunks_total",
         "omi_batch_pipeline_privacy_post_window_overdue_seconds",
         "omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds",
+        "omi_record_wait_checks_total",
         "omi_stuck_people",
         "omi_stuck_people_observed_at_seconds",
         "omi_sync_second_audio_disagreements_total",

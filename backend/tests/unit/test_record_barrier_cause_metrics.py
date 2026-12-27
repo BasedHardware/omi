@@ -148,3 +148,110 @@ async def test_plain_barrier_error_and_counter_failure_never_change_the_drain(dr
     drain.rows['jobs', 'record']['available_at'] = 0
     await live.drain_recordings(drain, metrics=counters)
     assert drain.rows['jobs', 'record']['available_at'] == NOW + 60
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fault', ['none', 'classifier', 'counter'])
+async def test_wait_check_is_once_after_commit_and_cannot_change_retry(drain, monkeypatch, fault):
+    from copy import deepcopy
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+    from utils.batch_pipeline import record_wait_checks as waits
+
+    monkeypatch.setenv('RECORD_DRAIN_BARRIER_BACKOFF', 'on')
+    monkeypatch.setenv('BATCH_CENSUS_EXPORT_ENABLED', 'false')
+    original = drain.run
+    before = deepcopy(drain.rows['jobs', 'record'])
+    observed = []
+
+    def replay(body):
+        if body.__name__ == 'defer':
+            body(MemoryTransaction(deepcopy(drain.rows)))
+            assert not observed
+        return original(body)
+
+    def fail(*args):
+        observed.append(deepcopy(drain.rows['jobs', 'record']))
+        raise RuntimeError('measurement failed')
+
+    monkeypatch.setattr(drain, 'run', replay)
+    if fault == 'classifier':
+        monkeypatch.setattr(waits, 'reason', fail)
+    if fault == 'counter':
+        monkeypatch.setattr(waits.CHECKS, 'labels', fail)
+    child = waits.CHECKS.labels('open_barrier') if fault == 'none' else None
+    initial = child._value.get() if child else None
+    assert not await live.drain_recordings(drain)
+    row = drain.rows['jobs', 'record']
+    assert row['available_at'] == NOW + 3600
+    assert row['record_dead_letter_deadline_at'] == NOW + live.RECORD_DEAD_LETTER_SECONDS
+    assert set(row) - set(before) <= {
+        'record_dead_letter_deadline_at',
+        'record_intake_claimed_at',
+        'record_intake_retry_at',
+    }
+    if child:
+        assert child._value.get() == initial + 1
+    else:
+        assert observed == [row]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['expired', 'wake', 'peer', 'advanced', 'rollback'])
+async def test_no_wait_sample_without_a_committed_retry(drain, monkeypatch, case):
+    from utils.batch_pipeline import record_wait_checks as waits
+    from copy import deepcopy
+    from tests.unit.test_batch_pipeline_scheduler import MemoryTransaction
+
+    check = Mock()
+    monkeypatch.setattr(waits, 'CHECKS', check)
+    monkeypatch.setattr(live, 'record_seal_wake_preserved_enabled', lambda: True)
+    original = drain.run
+
+    def run(body):
+        if case == 'rollback' and body.__name__ == 'defer':
+            body(MemoryTransaction(deepcopy(drain.rows)))
+            raise RuntimeError('aborted')
+        return original(body)
+
+    async def refuse(store, pending):
+        job = store.rows['jobs', 'record']
+        if case == 'expired':
+            job['record_dead_letter_deadline_at'] = NOW - 1
+        if case == 'wake':
+            job['available_at'] = 0
+        if case == 'peer':
+            job['record_intake_claimed_at'] = NOW + 1
+        if case == 'advanced':
+            job['state'] = 'ready'
+        raise ValueError(BARRIER_NOT_CLOSED)
+
+    monkeypatch.setattr(drain, 'run', run)
+    monkeypatch.setattr(live, 'admit_recording', refuse)
+    if case == 'rollback':
+        with pytest.raises(RuntimeError, match='aborted'):
+            await live.drain_recordings(drain)
+    else:
+        await live.drain_recordings(drain)
+    check.labels.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['partial', 'coordinator', 'connection', 'other_tail', 'past_committed_audio'])
+async def test_wait_attempt_reason_needs_evidence(drain, monkeypatch, case):
+    from utils.batch_pipeline import record_wait_checks as waits
+
+    async def admit(*args, **kwargs):
+        if case == 'connection':
+            raise ConnectionError('synthetic')
+        if case in ('past_committed_audio', 'other_tail'):
+            clock = 'past_committed_audio' if case == 'past_committed_audio' else 'committed_audio'
+            raise live._tail_tagged(ValueError(live.TAIL_NOT_DURABLE), None, ('omi', 'unknown', '<10s', clock))
+        return {'outcome': case}
+
+    check = Mock()
+    monkeypatch.setattr(waits, 'CHECKS', check)
+    monkeypatch.setattr(live, 'admit_recording', admit)
+    drain.rows['jobs', 'record']['partial_coordinator'] = True
+    await live.drain_recordings(drain)
+    check.labels.assert_called_once_with('unknown' if case in ('coordinator', 'connection') else case)
+    check.labels.return_value.inc.assert_called_once_with()

@@ -50,7 +50,7 @@ def promote(client, namespace, segment, now):
     def commit(tx):
         job = ref.get(transaction=tx).to_dict() or {}
         if job.get('state') != WAITING_STATE or not job.get('lease_recovery') or job.get('available_at', 0) > now:
-            return False
+            return None
         uid, cid = job['owner_id'], job['conversation_id']
         _, original = record_identity(uid, cid)
         previous = client.collection(namespace + '_jobs').document(original).get(transaction=tx).to_dict() or {}
@@ -61,7 +61,7 @@ def promote(client, namespace, segment, now):
             )
         except BatchPrivacyBlocked:
             tx.update(ref, {'state': 'privacy_blocked'})
-            return False
+            return None
         ready = ready and target_allows_recovery(client, tx, uid, cid)
         tx.update(
             ref,
@@ -72,4 +72,12 @@ def promote(client, namespace, segment, now):
         )
         return ready
 
-    return run_transactional(client, commit, transient=True)
+    promoted = run_transactional(client, commit, transient=True)
+    if promoted is False:  # None means a stale scan or privacy block, with no retry.
+        try:
+            from utils.batch_pipeline.record_wait_checks import CHECKS
+
+            CHECKS.labels('recovery').inc()
+        except Exception:
+            pass
+    return bool(promoted)

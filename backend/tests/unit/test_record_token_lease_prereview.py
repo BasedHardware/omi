@@ -199,6 +199,15 @@ def test_recovery_is_parked_until_original_publication_even_after_rollback(world
     recovery = ('batch_pipeline_dev_jobs', segment)
     assert world.rows[recovery]['state'] == gate.WAITING_STATE
     monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', mode)
+    from utils.batch_pipeline import record_wait_checks as waits
+
+    observed = []
+
+    def observe(reason):
+        observed.append((reason, world.rows[recovery]['available_at']))
+        raise RuntimeError('counter unavailable')
+
+    monkeypatch.setattr(waits.CHECKS, 'labels', observe)
     assert not gate.promote(world, 'batch_pipeline_dev', segment, NOW)
     assert world.rows[recovery]['state'] == gate.WAITING_STATE
     assert not gate.promote(world, 'batch_pipeline_dev', segment, NOW + 1)
@@ -207,6 +216,7 @@ def test_recovery_is_parked_until_original_publication_even_after_rollback(world
     assert gate.promote(world, 'batch_pipeline_dev', segment, NOW + 61)
     assert world.rows[recovery]['state'] == 'record_pending'
     assert not gate.promote(world, 'batch_pipeline_dev', segment, NOW + 62)
+    assert observed == [('recovery', NOW + gate.RECHECK_SECONDS)]
 
 
 @pytest.mark.parametrize('accepted', [False, True])

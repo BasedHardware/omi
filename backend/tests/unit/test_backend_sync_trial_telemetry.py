@@ -565,3 +565,10 @@ def test_conversation_list_metrics_are_scraped(profile):
         assert _kept('omi_mcp_tool_calls_total', rules)
         assert _kept('omi_mcp_get_conversations_results_total', rules)
         assert not _kept('omi_mcp_get_conversations_results_created', rules)
+
+
+@pytest.mark.parametrize(
+    'profile', [SYNC_PROFILE, TRIAL_PROFILE, BACKEND / 'deploy/cloud_run_gmp_backend_integration.yaml']
+)
+def test_record_wait_checks_are_scraped(profile):
+    assert _kept('omi_record_wait_checks_total', _relabels(profile))
