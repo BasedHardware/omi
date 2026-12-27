@@ -1,0 +1,3 @@
+{
+  "change": "Fixed a rare case where deleting an account and quickly signing in to another one signed the new account out at the next start and removed its local data"
+}

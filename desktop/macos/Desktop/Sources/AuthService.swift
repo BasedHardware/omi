@@ -310,7 +310,7 @@ class AuthService {
   func configure() async {
     guard !isConfigured else { return }
     isConfigured = true
-    if UserDefaults.standard.string(forKey: .acceptedAccountDeletionOwnerId) != nil {
+    if await acceptedDeletionNeedsSignOut() {
       do {
         try await signOut(acceptedAccountDeletion: true)
       } catch {

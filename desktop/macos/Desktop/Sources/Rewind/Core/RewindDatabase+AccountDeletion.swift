@@ -20,18 +20,11 @@ extension RewindDatabase {
     guard let ownerID, !ownerID.isEmpty else {
       throw RewindError.storageError("Accepted account deletion has no cleanup owner")
     }
-    guard ownerID != ".", ownerID != "..", !ownerID.contains("/") else {
-      throw RewindError.storageError("Invalid account owner for local-data deletion")
-    }
+    let ownerDirectory = try Self.directory(ofDeletedOwner: ownerID, profileRoot: profileRoot)
 
     close()
 
     let fileManager = FileManager.default
-    let resolvedProfileRoot = profileRoot ?? DesktopLocalProfile.applicationSupportURL()
-    let ownerDirectory =
-      resolvedProfileRoot
-      .appendingPathComponent("users", isDirectory: true)
-      .appendingPathComponent(ownerID, isDirectory: true)
     if fileManager.fileExists(atPath: ownerDirectory.path) {
       try fileManager.removeItem(at: ownerDirectory)
     }
@@ -72,5 +65,21 @@ extension RewindDatabase {
       try fileManager.removeItem(at: legacyAnonymousDirectory)
     }
     log("RewindDatabase: Removed accepted account-deletion local data")
+  }
+
+  /// The files of a deleted account while someone else is signed in, whose database may be open already.
+  nonisolated static func removeFiles(ofDeletedOwner ownerID: String) throws {
+    let ownerDirectory = try directory(ofDeletedOwner: ownerID, profileRoot: nil)
+    guard FileManager.default.fileExists(atPath: ownerDirectory.path) else { return }
+    try FileManager.default.removeItem(at: ownerDirectory)
+  }
+
+  private nonisolated static func directory(ofDeletedOwner ownerID: String, profileRoot: URL?) throws -> URL {
+    guard !ownerID.isEmpty, ownerID != ".", ownerID != "..", !ownerID.contains("/") else {
+      throw RewindError.storageError("Invalid account owner for local-data deletion")
+    }
+    return (profileRoot ?? DesktopLocalProfile.applicationSupportURL())
+      .appendingPathComponent("users", isDirectory: true)
+      .appendingPathComponent(ownerID, isDirectory: true)
   }
 }
