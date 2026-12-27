@@ -175,10 +175,8 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 		if err != nil {
 			return err
 		}
-		if result.RowsAffected() != 0 && notice.Refused {
-			if err = lockOwnerChunks(ctx, tx, notice); err != nil {
-				return err
-			}
+		if err = lockOwnerChunks(ctx, tx, notice, result.RowsAffected() != 0); err != nil {
+			return err
 		}
 		if _, err = tx.Exec(ctx, purgeTranscribedSQL, notice.UID); err != nil || result.RowsAffected() == 0 {
 			return err
@@ -226,7 +224,10 @@ func liftDuties(ctx context.Context, tx pgx.Tx, notice Notice) error {
 
 // lockOwnerChunks takes every chunk that the steps of a refusal may change, by key as other writers do
 // (sessionstore README, "Lock order"). One step's chunks can sort before those of the step before it.
-func lockOwnerChunks(ctx context.Context, tx pgx.Tx, notice Notice) error {
+func lockOwnerChunks(ctx context.Context, tx pgx.Tx, notice Notice, changed bool) error {
+	if !changed || !notice.Refused {
+		return nil
+	}
 	_, err := tx.Exec(ctx, `SELECT FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
 		WHERE c.uid=$1 AND (c.state='reserved' OR ($2 AND c.state='pending')
 			OR (c.result IS NOT NULL AND (c.state='failed' OR ($2 AND c.state='complete' AND c.result_revision>s.flushed)))
