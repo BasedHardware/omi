@@ -42,15 +42,15 @@ void main() {
       expect(standing({'pending_deletion': false, 'status': status}), AccountStanding.active, reason: '$status');
     }
     expect(standing({'pending_deletion': true, 'status': 'pending_deletion'}), AccountStanding.deleting);
-    for (final status in [
-      'pending',
-      'deleting_auth',
-      'running',
-      'retrying',
-      'failed',
-      'blocked_operational_hold',
-      'completed'
+    expect(standing({'pending_deletion': false, 'status': 'blocked_operational_hold'}), AccountStanding.onHold);
+    for (final (pending, status) in [
+      for (final other in [null, 'cancelled', 'some later status', 'pending', 'billing_failed']) (true, other),
+      (false, 'pending_deletion'),
     ]) {
+      final said = standing({'pending_deletion': pending, 'status': status});
+      expect(said, AccountStanding.unknown, reason: '$pending and $status contradict each other');
+    }
+    for (final status in ['pending', 'deleting_auth', 'running', 'retrying', 'failed', 'completed']) {
       expect(standing({'pending_deletion': false, 'status': status}), AccountStanding.deleting, reason: status);
     }
   });

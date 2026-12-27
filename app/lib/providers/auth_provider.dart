@@ -214,12 +214,14 @@ class AuthenticationProvider extends BaseProvider {
   /// For the server's answer, at the start or later. Without one, nothing about the account's recordings changes.
   Future<void> _useDeletionAnswer(String uid, AccountDeletionStatus answer) async {
     final wasDeleting = SharedPreferencesUtil().getStringList(_pendingDeletionUidsKey).contains(uid);
-    await _rememberDeletion(uid, answer.pendingDeletion);
+    await _rememberDeletion(uid, !opensAccount(answer));
     // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
-    if (wasDeleting && !answer.pendingDeletion && answer.standing != AccountStanding.deleting) {
+    if (wasDeleting &&
+        !answer.pendingDeletion &&
+        !const {AccountStanding.deleting, AccountStanding.onHold}.contains(answer.standing)) {
       AuthService.instance.accountReturned(uid);
     }
-    if (answer.standing != AccountStanding.deleting && answer.standing != AccountStanding.unknown) {
+    if (const {AccountStanding.active, AccountStanding.billingFailed}.contains(answer.standing)) {
       await dropPutOffDeletion(uid);
     }
     await settleDeletedAccount(uid, answer.standing);
@@ -236,7 +238,7 @@ class AuthenticationProvider extends BaseProvider {
       if (ended()) return;
       if (result is! ApiSuccess<AccountDeletionStatus>) return _askDeletionStatusLater(uid, check);
       await _useDeletionAnswer(uid, result.data);
-      if (!result.data.pendingDeletion || ended()) return;
+      if (opensAccount(result.data) || ended()) return;
       _deletionStatus = Future.value(result);
       // A new tree, so that no page of the account stays open on top.
       _accountGeneration++;

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/startup/launch_shell.dart';
 import 'package:omi/services/auth_service.dart';
@@ -43,6 +43,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
   bool _busy = false;
   bool _restoring = true;
   bool _confirmFinish = false;
+  bool _notUploaded = false;
 
   Future<void> _act(bool restoring) async {
     if (_busy) return;
@@ -56,7 +57,9 @@ class _RestoreAccountState extends State<RestoreAccount> {
     bool stillHere() => mounted && !accountToDeleteReplaced(asked);
     try {
       asked = accountToDelete();
-      final token = SharedPreferencesUtil().authToken;
+      final token = restoring ? '' : await tokenToDelete();
+      if (accountToDelete().uid != asked.uid) return;
+      asked = accountToDelete(); // Getting the token can be what makes this sign-in known.
       // From here the server's word decides about recordings, also if the app closes before it has used the answer.
       if (restoring) await endUnfinishedDeletion(asked.uid);
       final result = restoring
@@ -88,6 +91,16 @@ class _RestoreAccountState extends State<RestoreAccount> {
     }
   }
 
+  Future<void> _offerToFinish() async {
+    try {
+      _notUploaded = await hasRecordingsNotUploaded();
+      if (mounted) setState(() => _confirmFinish = true);
+    } catch (_) {
+      // Erasing is not offered to somebody who can't be told what it loses.
+      if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+    }
+  }
+
   void _confirmFinishDeleting() {
     final label = context.l10n.deleteFinishNowButton;
     _showFinishConfirmation().catchError((Object error, StackTrace stack) {
@@ -97,10 +110,14 @@ class _RestoreAccountState extends State<RestoreAccount> {
 
   Future<void> _showFinishConfirmation() async {
     if (_busy) return;
+    final l10n = context.l10n;
     final confirmed = await showOmiConfirm(
       context,
       title: context.l10n.deleteFinishNowTitle,
-      message: context.l10n.deleteFinishNowWarning,
+      message: [
+        l10n.deleteFinishNowWarning,
+        if (_notUploaded) '${l10n.storageNotUploadedTitle}\n${l10n.storageNotUploadedWarning}',
+      ].join('\n\n'),
       confirmLabel: context.l10n.deleteFinishNowButton,
       destructive: true,
     );
@@ -163,8 +180,18 @@ class _RestoreAccountState extends State<RestoreAccount> {
                   key: const Key('finish_deleting'),
                   label: context.l10n.deleteFinishButton,
                   expand: true,
-                  onPressed: _busy ? null : () => setState(() => _confirmFinish = true),
+                  onPressed: _busy ? null : _offerToFinish,
                 ),
+              // The server can refuse both, for example while it holds the deletion.
+              if (widget.status.standing != AccountStanding.deleting) ...[
+                const SizedBox(height: OmiSpacing.xs),
+                OmiButton.tertiary(
+                  key: const Key('restore_page_sign_out'),
+                  label: context.l10n.signOut,
+                  expand: true,
+                  onPressed: _busy ? null : () => confirmAndSignOut(context),
+                ),
+              ],
             ],
           ),
         ),
@@ -227,8 +254,8 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
         case ApiSuccess<AccountDeletionStatus>(:final data):
           _answered = true;
           // A page opened over the product would cover the answer that replaces it.
-          if (data.pendingDeletion) Navigator.of(context).popUntil((route) => route.isFirst);
-          if (admits && !data.pendingDeletion) widget.onAdmitted?.call();
+          if (!opensAccount(data)) Navigator.of(context).popUntil((route) => route.isFirst);
+          if (admits && opensAccount(data)) widget.onAdmitted?.call();
         case ApiFailure<AccountDeletionStatus>(:final problem):
           // Counted once drawn: a newer answer that is already here replaces it within the same frame.
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -246,7 +273,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
     _following = newer;
     final result = await newer;
     if (!mounted || !identical(newer, _following) || result is! ApiSuccess<AccountDeletionStatus>) return;
-    if (_answered && !result.data.pendingDeletion) return;
+    if (_answered && opensAccount(result.data)) return;
     setState(() => _watch(newer, admits: true));
   }
 
@@ -257,7 +284,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
     if (!mounted) return;
     // Restart shell initialization too: its first attempt may have stopped
     // behind the unavailable status, before loading any product providers.
-    if (result case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
+    if (result case ApiSuccess<AccountDeletionStatus>(data: final status) when opensAccount(status)) {
       widget.onRestored();
     }
   }
@@ -271,7 +298,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
             if (confirmsPutOffDeletion(data)) {
               return FinishPutOffDeletion(checkAgain: _retry, onFinished: widget.onFinished);
             }
-            if (!data.pendingDeletion) return widget.productBuilder(context);
+            if (opensAccount(data)) return widget.productBuilder(context);
             return RestoreAccount(
               status: data,
               onRestored: () {
