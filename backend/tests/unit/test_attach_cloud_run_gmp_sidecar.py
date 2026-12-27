@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+# test-fidelity: allow these read the deployment YAML that is copied to production as it stands
 SCRIPT = Path(__file__).resolve().parents[2] / 'scripts' / 'attach_cloud_run_gmp_sidecar.py'
 
 

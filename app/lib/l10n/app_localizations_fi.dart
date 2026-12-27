@@ -18414,4 +18414,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Testin lähettäminen epäonnistui. Yritä uudelleen.';
+
+  @override
+  String get updatePaymentMethod => 'Päivitä maksutapa';
 }

@@ -18390,4 +18390,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Test se nepodařilo odeslat. Zkuste to znovu.';
+
+  @override
+  String get updatePaymentMethod => 'Aktualizovat platební metodu';
 }

@@ -28,6 +28,21 @@ class SelectorTest(unittest.TestCase):
                     self.assertEqual(selector.select(paths, []), '')
             build.assert_not_called()
 
+    def test_pushd_recordings(self):
+        proofs = list(selector.inventory())
+        index = str(next(i for i, (label, _, _) in enumerate(proofs) if label == 'pushd Python recordings'))
+        graph = Mock(path_modules={'routers/pusher.py'}, unparseable=set())
+        graph.dependent_tests.return_value = {'routers/pusher.py'}
+        with patch.object(selector, 'cached_import_graph', return_value=graph):
+            self.assertIn(index, selector.select(['backend/routers/pusher.py'], proofs).split(','))
+        for path in (
+            'backend-go/cmd/pushd/testdata/record.py',
+            'backend-go/cmd/pushd/testdata/frames.json',
+            'backend-go/parity/port_goldens/app.py',
+        ):
+            self.assertIn(index, selector.select([path], proofs).split(','), path)
+        self.assertNotIn(index, selector.select(['README.md'], proofs).split(','))
+
     def test_each_group_uses_its_own_diff(self):
         proofs = [('ordinary', {'tests/a.py'}, ''), ('privacy', set(), '')]
         graph = Mock(path_modules={'a.py', 'b.py'}, unparseable=set())

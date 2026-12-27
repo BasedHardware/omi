@@ -104,6 +104,7 @@ def test_route_loss_during_delete_recovers_before_late_return(endpoint, db, monk
 def test_route_hands_back_to_frame_owner_only_after_live_sweep(endpoint, db, monkeypatch):
     monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'canonical')
     delete, bucket, frames, outer = endpoint
+    monkeypatch.setattr(storage.audio_purge, '_open_paths', lambda _: set())
     pending = [blob('chunks/owner/c/pack'), blob('record-wal/owner/c/wal'), blob('raw-sync/owner/shared')]
     tokens = set()
 

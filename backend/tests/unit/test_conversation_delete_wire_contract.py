@@ -344,7 +344,11 @@ def test_cascade_retry_preserves_canonical_audio_donors_after_partial_lake_purge
 
     decoded.assert_not_called()
     conversations.delete_privacy_conversation_audio.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b'], keep_shared_originals=True
+        'uid-delete-contract',
+        'conversation-1',
+        source_ids=['donor-a', 'donor-b'],
+        owner_delete=True,
+        keep_shared_originals=True,
     )
 
 
@@ -380,7 +384,11 @@ def test_non_cascade_purges_primary_audio_with_canonical_donors_and_retries_read
         ok = client.delete('/v1/conversations/conversation-1?cascade=false')
     assert ok.status_code == 204 and ok.content == b''
     conversations.delete_privacy_conversation_audio.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', source_ids=['donor-a', 'donor-b'], keep_shared_originals=True
+        'uid-delete-contract',
+        'conversation-1',
+        source_ids=['donor-a', 'donor-b'],
+        owner_delete=True,
+        keep_shared_originals=True,
     )
     conversations.delete_conversation_and_frame_evidence.assert_called_once_with(
         'uid-delete-contract', 'conversation-1'

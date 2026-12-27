@@ -142,6 +142,15 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Replace with held seconds kept on the allowance owner row',
         '1f148f0ee3533f3a94ef7be85399521e2e5bc6b3ca04622f8f70de4eecc6170f',
     ),
+    'database.archive_links.open_paths': SelectorException(
+        'Goal: Pipeline',
+        'One owner\'s pending archive links, read once for a delete that matches an original: not a due selector',
+        2000,
+        'once per owner delete with a matching original, and per later check of a kept original',
+        date(2027, 3, 1),
+        'Replace with a keyed read once each original records every pending owner',
+        'ccee55dd3b157719f386ad8b179f58e2b1a0d223dcac8d33246f7074c76d9d18',
+    ),
     'database.late_upload_receipts.has_deciding_receipt': SelectorException(
         'sync intake / SCA-3376',
         'One late upload asks whether any receipt could change its refusal; a full page takes the full route',

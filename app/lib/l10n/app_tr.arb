@@ -5518,5 +5518,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL'si reddedildi",
     "pendantButtonTestStatus": "Webhook {code} döndürdü",
     "pendantButtonTestRateLimited": "Çok fazla test yapıldı. Bir dakika bekleyip tekrar deneyin.",
-    "pendantButtonTestFailed": "Test gönderilemedi. Tekrar deneyin."
+    "pendantButtonTestFailed": "Test gönderilemedi. Tekrar deneyin.",
+    "updatePaymentMethod": "Ödeme yöntemini güncelle"
 }

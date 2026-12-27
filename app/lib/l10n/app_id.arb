@@ -5518,5 +5518,6 @@
     "pendantButtonTestUrlRejected": "URL webhook ditolak",
     "pendantButtonTestStatus": "Webhook mengembalikan {code}",
     "pendantButtonTestRateLimited": "Terlalu banyak uji. Tunggu satu menit lalu coba lagi.",
-    "pendantButtonTestFailed": "Tidak dapat mengirim uji. Coba lagi."
+    "pendantButtonTestFailed": "Tidak dapat mengirim uji. Coba lagi.",
+    "updatePaymentMethod": "Perbarui metode pembayaran"
 }
