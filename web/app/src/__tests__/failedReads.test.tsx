@@ -1,4 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 
@@ -63,6 +70,7 @@ import { MemoriesPage } from '@/components/memories/MemoriesPage';
 import { ConversationPreviewPanel } from '@/components/recaps/ConversationPreviewPanel';
 import { RecapDetailPanel } from '@/components/recaps/RecapDetailPanel';
 import { SettingsPage } from '@/components/settings/SettingsPage';
+import { useChat } from '@/hooks/useChat';
 import { TaskHub } from '@/components/tasks/TaskHub';
 
 const app = {
@@ -113,11 +121,13 @@ const answers: [string, unknown][] = [
   ['/v1/users/store-recording-permission', { store_recording_permission: true }],
   ['/v1/users/training-data-opt-in', { opted_in: false }],
 ];
+let taskPage: ((offset: number) => Response) | undefined;
 let failing: string[] = [];
 let status = 503;
 let requests: string[] = [];
 
 beforeEach(() => {
+  taskPage = undefined;
   failing = [];
   status = 503;
   requests = [];
@@ -138,6 +148,10 @@ beforeEach(() => {
       requests.push(`${init?.method ?? 'GET'} ${path}`);
       if (failing.some((prefix) => path.startsWith(prefix)))
         return new Response('{}', { status });
+      if (taskPage && path.startsWith('/v1/action-items?'))
+        return taskPage(
+          Number(new URL(path, 'https://example.test').searchParams.get('offset')),
+        );
       const answer = answers.find(([prefix]) => path.startsWith(prefix));
       return Response.json(answer ? answer[1] : {});
     }),
@@ -167,13 +181,6 @@ const pages: Page[] = [
     fails: '/v1/goals/all',
     what: 'your goals',
     empty: /Set a goal and Omi will track/,
-  },
-  {
-    page: 'tasks',
-    node: () => <TaskHub />,
-    fails: '/v1/action-items',
-    what: 'your tasks',
-    empty: /No tasks yet/,
   },
   {
     page: 'memories',
@@ -350,4 +357,124 @@ it('does not call a case missing while it is read again', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(screen.queryByText('Case Not Found')).toBeNull();
   expect(await screen.findByText('FU-abc123')).toBeVisible();
+});
+
+const task = (description: string) => ({
+  id: description.replaceAll(' ', '-'),
+  description,
+  completed: false,
+});
+const partial = [task('Known task')];
+
+it.each([
+  { name: 'Tasks', page: <TaskHub />, empty: /No tasks yet/ },
+  { name: 'Home', page: <HomePage />, empty: /Nothing's waiting on you/ },
+])(
+  '$name distinguishes complete, more, unavailable and interrupted task reads',
+  async ({ name, page, empty }) => {
+    for (const [reason, response] of [
+      ['unavailable', () => new Response('{}', { status: 503 })],
+      [
+        'partial',
+        () => Response.json({ action_items: partial, has_more: true, truncated: true }),
+      ],
+      [
+        'empty but truncated',
+        () =>
+          Response.json(
+            { action_items: [] },
+            {
+              headers: { 'X-Omi-List-Truncated': 'true' },
+            },
+          ),
+      ],
+    ] as const) {
+      taskPage = response;
+      requests = [];
+      const view = render(page);
+      await screen.findByText('Couldn’t load your tasks');
+      expect(screen.queryByText(empty), reason).toBeNull();
+      expect(requests.filter((r) => r.includes('/action-items?'))).toHaveLength(1);
+      taskPage = () => Response.json({ action_items: [], has_more: false });
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(await screen.findByText(empty)).toBeInTheDocument();
+      expect(screen.queryByText('Couldn’t load your tasks')).toBeNull();
+      view.unmount();
+    }
+
+    const offsets: number[] = [];
+    taskPage = (offset) => {
+      offsets.push(offset);
+      // The server filters invisible rows after applying its offset and limit.
+      return Response.json({
+        action_items:
+          offset === 1000
+            ? [task('Later still')]
+            : offset
+            ? [task('Later task')]
+            : partial,
+        has_more: offset < 1000,
+      });
+    };
+    const location = window.location.href;
+    if (name === 'Tasks') window.history.replaceState(null, '', '?highlight=Later-still');
+    render(page);
+    window.history.replaceState(null, '', location);
+    if (name === 'Tasks') fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    await screen.findByText('Known task');
+    if (name === 'Tasks') {
+      const search = screen.getByRole('textbox', { name: 'Search tasks...' });
+      fireEvent.change(search, { target: { value: 'Later' } });
+      expect(await screen.findByText('Later task')).toBeInTheDocument();
+      expect(offsets).toEqual([0, 500]);
+      fireEvent.change(search, { target: { value: 'Later still' } });
+      expect(screen.queryByText(/No tasks match/)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Load more results' }));
+      expect(await screen.findByText('Later still')).toBeInTheDocument();
+      await waitFor(() => expect(search).toHaveValue(''));
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+      expect(offsets).toEqual([0, 500, 1000]);
+      expect(screen.queryByText('Load more results')).toBeNull();
+    } else {
+      expect(offsets).toEqual([0]);
+      expect(screen.getByRole('link', { name: 'Load more results' })).toHaveAttribute(
+        'href',
+        '/tasks',
+      );
+    }
+  },
+);
+
+it('reads one older chat page on demand, retaining newer rows across failure and retry', async () => {
+  const rows = Array.from({ length: 101 }, (_, i) => ({ id: String(101 - i) }));
+  const fetchPage = vi
+    .fn()
+    .mockImplementationOnce(async (url: string) => {
+      const limit = new URL(url, 'https://example.test').searchParams.get('limit');
+      return Response.json(rows.slice(0, Number(limit ?? 100)));
+    })
+    .mockResolvedValueOnce(new Response('{}', { status: 503 }))
+    .mockResolvedValueOnce(Response.json([rows[99], rows[100]]));
+  vi.stubGlobal('fetch', fetchPage);
+  const { result } = renderHook(() => useChat({ chatSessionId: 'session' }));
+  await act(() => result.current.loadHistory());
+  expect(fetchPage).toHaveBeenCalledTimes(1);
+  expect(result.current.messages).toHaveLength(100);
+  expect(result.current.historyStatus).toBe('more');
+  await act(() => result.current.loadOlder());
+  expect(result.current.historyStatus).toBe('unavailable');
+  expect(result.current.messages).toHaveLength(100);
+  await act(() => result.current.loadOlder());
+  expect(result.current.historyStatus).toBe('complete');
+  expect(result.current.messages.map((m) => m.id)).toEqual(
+    rows.reverse().map((m) => m.id),
+  );
+  expect(fetchPage).toHaveBeenCalledTimes(3);
+  for (const [url] of fetchPage.mock.calls.slice(1)) {
+    expect(url).toContain('chat_session_id=session');
+    expect(url).toContain('offset=100');
+  }
 });

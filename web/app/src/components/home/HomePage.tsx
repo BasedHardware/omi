@@ -10,6 +10,7 @@ import { useGoals } from '@/hooks/useGoals';
 import { useHomeTasks } from '@/hooks/useHomeTasks';
 import { useScrollEdges } from '@/hooks/useScrollEdges';
 import { ChatComposer, type ChatComposerHandle } from '@/components/chat/ChatComposer';
+import { ChatHistoryButton } from '@/components/chat/ChatHistoryButton';
 import { ChatTranscript } from '@/components/chat/ChatTranscript';
 import { RecordingStage } from '@/components/chat/RecordingStage';
 import { useGeminiLive } from '@/hooks/useGeminiLive';
@@ -62,6 +63,7 @@ export function HomePage() {
 
   const {
     items: tasks,
+    hasMore: tasksHaveMore,
     loading: tasksLoading,
     error: tasksError,
     refresh: refreshTasks,
@@ -83,7 +85,8 @@ export function HomePage() {
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [openGoalId, setOpenGoalId] = useState<string | null>(null);
-  const [exchangeStart, setExchangeStart] = useState<number | null>(null);
+  // A message id stays put when older history is prepended.
+  const [historyEnd, setHistoryEnd] = useState<string | null>(null);
   const askRef = useRef<ChatComposerHandle>(null);
   const currentsRef = useRef<HTMLDivElement>(null);
   const { ref: scrollRef, edges } = useScrollEdges<HTMLDivElement>();
@@ -103,7 +106,7 @@ export function HomePage() {
   useEffect(() => {
     let active = true;
     readerOwnsViewportRef.current = false;
-    setExchangeStart(null);
+    setHistoryEnd(null);
     void loadHistoryRef.current().finally(() => {
       if (!active || readerOwnsViewportRef.current) return;
       window.requestAnimationFrame(() => {
@@ -129,7 +132,7 @@ export function HomePage() {
   }, []);
 
   const handleSend = async (text: string, files: MessageFile[]): Promise<boolean> => {
-    setExchangeStart((current) => current ?? messages.length);
+    setHistoryEnd((current) => current ?? messages.at(-1)?.id ?? '');
     return sendMessage(
       text,
       files.map((file) => file.id),
@@ -139,9 +142,13 @@ export function HomePage() {
   };
 
   const name = firstName(user?.displayName);
+  const exchangeStart =
+    historyEnd === null
+      ? messages.length
+      : messages.findIndex((m) => m.id === historyEnd) + 1;
   const historyMessages =
-    exchangeStart === null ? messages : messages.slice(0, exchangeStart);
-  const exchangeMessages = exchangeStart === null ? [] : messages.slice(exchangeStart);
+    historyEnd === null ? messages : messages.slice(0, exchangeStart);
+  const exchangeMessages = messages.slice(exchangeStart);
 
   return (
     <div className="flex h-full flex-col">
@@ -194,11 +201,14 @@ export function HomePage() {
             </div>
           ) : (
             <>
-              {historyMessages.length > 0 && (
+              {(historyMessages.length > 0 ||
+                chat.historyStatus === 'unavailable' ||
+                chat.historyStatus === 'more') && (
                 <section
                   aria-label="Chat history"
                   className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10"
                 >
+                  <ChatHistoryButton />
                   <ChatTranscript
                     messages={historyMessages}
                     isLoading={false}
@@ -239,6 +249,7 @@ export function HomePage() {
                   </h2>
                   <HomeTaskList
                     items={tasks}
+                    hasMore={tasksHaveMore}
                     loading={tasksLoading}
                     error={tasksError}
                     onRetry={refreshTasks}
@@ -333,7 +344,7 @@ export function HomePage() {
                   )}
                 </section>
               </motion.section>
-              {(exchangeStart !== null || isStreaming) && (
+              {(historyEnd !== null || isStreaming) && (
                 <section
                   aria-label="Current chat"
                   className="mx-auto flex min-h-full max-w-3xl flex-col justify-end px-4 py-8 sm:px-6 sm:py-10"
@@ -382,7 +393,7 @@ export function HomePage() {
               isActive: isLive,
               level: live.level,
               onStart: () => {
-                setExchangeStart((current) => current ?? messages.length);
+                setHistoryEnd((current) => current ?? messages.at(-1)?.id ?? '');
                 void live.start();
               },
               onStop: live.stop,

@@ -41,11 +41,11 @@ beforeEach(() => {
 
 describe('useChat session ownership', () => {
   it('drops a history response that belongs to the previously selected session', async () => {
-    const first = deferred<ReturnType<typeof aiMessage>[]>();
-    const second = deferred<ReturnType<typeof aiMessage>[]>();
+    const first = deferred<Awaited<ReturnType<typeof getMessages>>>();
+    const second = deferred<Awaited<ReturnType<typeof getMessages>>>();
     vi.mocked(getMessages)
-      .mockReturnValueOnce(first.promise as never)
-      .mockReturnValueOnce(second.promise as never);
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
 
     const { result, rerender } = renderHook(
       ({ sessionId }: { sessionId: string }) => useChat({ chatSessionId: sessionId }),
@@ -62,9 +62,9 @@ describe('useChat session ownership', () => {
       void result.current.loadHistory();
       // The abandoned session answers last — the case where an unguarded
       // response overwrites the transcript of the session now on screen.
-      second.resolve([aiMessage('b1', 'from session B')]);
+      second.resolve({ items: [aiMessage('b1', 'from session B')], status: 'complete' });
       await Promise.resolve();
-      first.resolve([aiMessage('a1', 'from session A')]);
+      first.resolve({ items: [aiMessage('a1', 'from session A')], status: 'complete' });
       await Promise.resolve();
     });
 
@@ -73,8 +73,6 @@ describe('useChat session ownership', () => {
   });
 
   it('drops stream chunks that arrive after the reader switched sessions', async () => {
-    vi.mocked(getMessages).mockResolvedValue([] as never);
-
     let emit: (chunk: {
       type: string;
       text: string;
@@ -242,7 +240,6 @@ describe('useChat session ownership', () => {
 
 describe('useChat sendMessage acceptance', () => {
   it('resolves true when the stream completes without an error chunk', async () => {
-    vi.mocked(getMessages).mockResolvedValue([] as never);
     vi.mocked(sendMessageStream).mockImplementation((async (
       _text: string,
       onChunk: (chunk: { type: string; text: string; message?: unknown }) => void,
@@ -261,7 +258,6 @@ describe('useChat sendMessage acceptance', () => {
   });
 
   it('resolves false on an error chunk and on a transport failure', async () => {
-    vi.mocked(getMessages).mockResolvedValue([] as never);
     vi.mocked(sendMessageStream).mockImplementation((async (
       _text: string,
       onChunk: (chunk: { type: string; text: string }) => void,
@@ -288,7 +284,6 @@ describe('useChat sendMessage acceptance', () => {
   });
 
   it('resolves false when nothing could be sent', async () => {
-    vi.mocked(getMessages).mockResolvedValue([] as never);
     const { result } = renderHook(() => useChat());
 
     let accepted: boolean | undefined;

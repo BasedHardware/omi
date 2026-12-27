@@ -20,6 +20,7 @@ const VISIBLE = 4;
 
 interface HomeTaskListProps {
   items: ActionItem[];
+  hasMore?: boolean;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -28,6 +29,7 @@ interface HomeTaskListProps {
 
 export function HomeTaskList({
   items,
+  hasMore,
   loading,
   error,
   onRetry,
@@ -43,11 +45,11 @@ export function HomeTaskList({
     );
   }
 
-  if (error) {
+  if (error && !items.length) {
     return <LoadError what="your tasks" onRetry={onRetry} />;
   }
 
-  if (items.length === 0) {
+  if (items.length === 0 && !hasMore) {
     return (
       <p className="text-center text-sm text-text-quaternary">
         Nothing&apos;s waiting on you.
@@ -92,13 +94,17 @@ export function HomeTaskList({
         ))}
       </ul>
 
-      {overflow > 0 && (
-        <Link
-          href="/tasks"
-          className="mt-2 block px-3 text-xs text-text-quaternary transition-colors hover:text-text-secondary"
-        >
-          {overflow} more in Tasks
-        </Link>
+      {error ? (
+        <LoadError what="your tasks" onRetry={onRetry} />
+      ) : (
+        (hasMore || overflow > 0) && (
+          <Link
+            href="/tasks"
+            className="mt-2 block px-3 text-xs text-text-quaternary transition-colors hover:text-text-secondary"
+          >
+            {hasMore ? 'Load more results' : `${overflow} more in Tasks`}
+          </Link>
+        )
       )}
     </div>
   );

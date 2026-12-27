@@ -62,7 +62,9 @@ export interface UseActionItemsReturn {
   loading: boolean;
   error: string | null;
   /** The last read failed, so an empty `items` does not mean there are none. */
-  loadFailed: boolean;
+  loadError: string | null;
+  loadMore: (() => Promise<void>) | null;
+  loadingMore: boolean;
 
   // Flat sorted list for list view (pending sorted by due date, no-date items last)
   sortedFlatList: {
@@ -109,9 +111,14 @@ export interface UseActionItemsReturn {
   bulkSetDueDate: (ids: string[], date: Date | null) => Promise<void>;
 }
 
+const PAGE_SIZE = 500;
+
 export function useActionItems(): UseActionItemsReturn {
   const [items, setItems] = useState<ActionItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const retryOffset = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   // The last change that failed. It stands until the next change is tried.
   const [actionError, setActionError] = useState<string | null>(null);
@@ -140,16 +147,37 @@ export function useActionItems(): UseActionItemsReturn {
   // meantime still has them, and must not put them back on screen.
   const deletingRef = useRef(new Set<string>());
 
-  // Read the task list once
-  const loadItems = useCallback(async () => {
+  // Read at most two pages on open or refresh. Further pages are explicit:
+  // the list endpoint allows only twelve reads per minute.
+  const loadItems = useCallback(async (offset: number) => {
     try {
       if (!hasLoadedRef.current) {
         setLoading(true);
       }
-      setLoadError(null);
+      if (offset) setLoadingMore(true);
+      retryOffset.current = 0;
       const changes = changesRef.current;
       const changePending = pendingChangesRef.current > 0;
-      const { items: data } = await getActionItems({ limit: 500 });
+      let page = await getActionItems({ limit: PAGE_SIZE, offset });
+      const rows = [...page.items];
+      // Offsets count storage rows, before the server filters invisible tasks.
+      let next = offset + PAGE_SIZE;
+      if (
+        !offset &&
+        page.status === 'more' &&
+        !refetchQueuedRef.current &&
+        changes === changesRef.current
+      ) {
+        try {
+          page = await getActionItems({ limit: PAGE_SIZE, offset: next });
+          rows.push(...page.items);
+        } catch (err) {
+          // Keep the first page visible when the second request fails.
+          console.error('Failed to fetch action items:', err);
+          page = { items: [], status: 'unavailable' };
+        }
+        next += PAGE_SIZE;
+      }
       if (changePending || changes !== changesRef.current) {
         if (pendingChangesRef.current > 0) rereadRef.current = true;
         else refetchQueuedRef.current = true;
@@ -159,43 +187,58 @@ export function useActionItems(): UseActionItemsReturn {
       // because a delete committed, so this answer can still list that task.
       // Keep what is shown; the queued read replaces it.
       if (refetchQueuedRef.current && hasLoadedRef.current) return;
-      // Ensure we always set an array
-      setItems(
-        Array.isArray(data)
-          ? data.filter((item) => !deletingRef.current.has(item.id))
-          : [],
-      );
+      const interrupted = page.status === 'unavailable';
+      setLoadError(interrupted ? 'Failed to load tasks' : null);
+      // Keep a previously loaded list across a failed refresh. A truncated
+      // page is not safe to continue from, even when it contains some rows.
+      if (interrupted && hasLoadedRef.current) {
+        retryOffset.current = offset;
+        return;
+      }
+      setNextOffset(page.status === 'more' ? next : null);
+      const visible = rows.filter((item) => !deletingRef.current.has(item.id));
+      setItems((previous) => {
+        const byId = new Map((offset ? previous : []).map((item) => [item.id, item]));
+        for (const item of visible) if (!byId.has(item.id)) byId.set(item.id, item);
+        return [...byId.values()];
+      });
       hasLoadedRef.current = true;
     } catch (err) {
       console.error('Failed to fetch action items:', err);
+      retryOffset.current = offset;
       setLoadError(err instanceof Error ? err.message : 'Failed to load tasks');
       if (!hasLoadedRef.current) {
         setItems([]);
       }
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   }, []);
 
   // Fetch action items
-  const fetchItems = useCallback((): Promise<void> => {
-    if (fetchInFlightRef.current) {
-      refetchQueuedRef.current = true;
-      return fetchInFlightRef.current;
-    }
-    const run = (async () => {
-      try {
-        do {
-          refetchQueuedRef.current = false;
-          await loadItems();
-        } while (refetchQueuedRef.current);
-      } finally {
-        fetchInFlightRef.current = null;
+  const fetchItems = useCallback(
+    (offset = 0): Promise<void> => {
+      if (fetchInFlightRef.current) {
+        if (!offset) refetchQueuedRef.current = true;
+        return fetchInFlightRef.current;
       }
-    })();
-    fetchInFlightRef.current = run;
-    return run;
-  }, [loadItems]);
+      const run = (async () => {
+        try {
+          do {
+            refetchQueuedRef.current = false;
+            await loadItems(offset);
+            offset = 0;
+          } while (refetchQueuedRef.current);
+        } finally {
+          fetchInFlightRef.current = null;
+        }
+      })();
+      fetchInFlightRef.current = run;
+      return run;
+    },
+    [loadItems],
+  );
 
   // Send a change to the server
   const change = useCallback(
@@ -218,7 +261,7 @@ export function useActionItems(): UseActionItemsReturn {
 
   const refresh = useCallback(() => {
     setActionError(null);
-    return fetchItems();
+    return fetchItems(retryOffset.current);
   }, [fetchItems]);
 
   // Initial fetch
@@ -694,8 +737,10 @@ export function useActionItems(): UseActionItemsReturn {
     items,
     groupedItems,
     loading,
-    error: actionError ?? loadError,
-    loadFailed: loadError !== null,
+    error: actionError,
+    loadError,
+    loadMore: nextOffset === null ? null : () => fetchItems(nextOffset),
+    loadingMore,
     sortedFlatList,
     stats,
     weekData,
