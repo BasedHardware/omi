@@ -347,7 +347,7 @@ class CardTranscripts:
         verification: Optional[_ListVerification] = None,
         site: transcript_omissions.Site = 'mcp_list',
     ):
-        self._site = site
+        self._site: transcript_omissions.Site = site
         self._verification = verification
         self._extra_field_paths = extra_field_paths
         self._uid = uid
