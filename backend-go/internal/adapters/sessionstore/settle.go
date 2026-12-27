@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -101,11 +102,19 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 	var audio settledAudio
 	uid := a.Tenant()
 	var handles []string
-	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	apply := func(tx pgx.Tx) error {
 		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio)
 		changed = updated
 		return err
-	})
+	}
+	err := pg.InTx(ctx, s.pool, apply)
+	// An older uploader can still take the chunk before its session.
+	// Retry only a confirmed deadlock abort, with the same grant and
+	// result. The vendor call and all post-commit work stay outside.
+	var aborted *pgconn.PgError
+	if errors.As(err, &aborted) && aborted.Code == "40P01" && ctx.Err() == nil && a.Err() == nil {
+		err = pg.InTx(ctx, s.pool, apply)
+	}
 	if changed && err == nil && charged != "" {
 		s.releaseSettled(ctx, a, charged)
 	}

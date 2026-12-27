@@ -410,6 +410,15 @@ func TestVendorDeletion(t *testing.T) {
 func TestDiscardedSonioxReplyDoesNotResumeDeletedJob(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.admitVendor(session.Soniox)
+	f.discardSonioxReply()
+	if !f.vendor(session.Soniox, &countingVendor{words: heardWords()}) {
+		t.Fatal("retry did not complete")
+	}
+	f.want(session.Complete, session.Soniox)
+}
+
+func (f *handoverFixture) discardSonioxReply() {
+	t := f.t
 	ctx := t.Context()
 	held, err := f.gpu.claimVendor(ctx, session.Soniox)
 	if err != nil || len(held) != 1 {
@@ -431,14 +440,40 @@ func TestDiscardedSonioxReplyDoesNotResumeDeletedJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := f.want(session.Pending, session.Soniox)
-	if !v.released || strings.Contains(string(row.Metadata), "vendor_job") {
+	if !v.released || !row.Paid || row.Result != nil || strings.Contains(string(row.Metadata), "vendor_job") {
 		t.Fatal("stale Soniox pointer after release")
 	}
 	f.exec("UPDATE session_chunks SET ready_at=now()")
-	if !f.vendor(session.Soniox, &countingVendor{words: heardWords()}) {
-		t.Fatal("retry did not complete")
+}
+
+// A temporary refusal allows the ordinary retry above. If the remaining
+// claims expire before a grant, a replacement upload must not start over.
+func TestReuploadAfterDiscardedPaidReply(t *testing.T) {
+	f := newResendFixture(t)
+	clip := clipAt(handoverKeyStart)
+	f.mustSend(600, clip)
+	f.exec(`UPDATE session_chunks SET route='soniox',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'::jsonb`)
+	f.discardSonioxReply()
+	f.loseClaimsBeforeGrant(session.Soniox)
+	v := &countingVendor{}
+	if f.vendor(session.Soniox, v) {
+		t.Fatal("unexpected grant")
 	}
-	f.want(session.Complete, session.Soniox)
+	f.want(session.Failed, session.Soniox)
+	receipt := f.mustSend(600, clip)
+	if f.one("SELECT count(*) FROM session_chunks WHERE state='pending' AND route='gpu'") > 0 {
+		f.failGPU(new(6.0))
+	}
+	f.vendor(session.Modulate, v)
+	f.vendor(session.Soniox, v)
+	if receipt.Inserted || v.sends != 0 {
+		t.Fatalf("discarded paid reply: reinserted=%t additional sends=%d", receipt.Inserted, v.sends)
+	}
+	row := f.want(session.Failed, session.Soniox)
+	if !row.Paid || row.Result != nil {
+		t.Fatal("lost payment evidence or stored the refused reply")
+	}
+	f.wantPaidCalls(0)
 }
 
 // A pause must not outlive the saved Soniox job: a later pass would find it

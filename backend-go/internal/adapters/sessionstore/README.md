@@ -55,7 +55,9 @@ from its session to the successor, whose id is a hash and can sort before its ow
 the expiry that runs with a claim (`expireClaims`) leaves a busy chunk to the next claim. A repeated upload locks failed sessions before binding fresh chunks to possible
 successors. An eligible expired chunk makes its empty session available to adjacent chunks in that upload. Only
 after binding does the first refund lock completed chunks from other sessions in the same month. After a vendor send, replacing a copy
-keeps the remaining vendor and its speech spans, including after an empty Modulate reply. A saved vendor job prevents reopening even if the last lease expired before grant.
+keeps the remaining vendor and its speech spans, including after an empty Modulate reply. A saved vendor job or the paid mark of a discarded reply prevents reopening even if the last lease expired before grant.
+During version overlap, Settle retries a PostgreSQL deadlock abort once with the same grant and result. It cannot
+retry a transaction aborted in a different process. Upgrade all apid instances before workerd and roll back in reverse.
 The tests are in `reopen_order_test.go`, `lock_order_test.go`, `lock_rows_test.go`, `lock_chunks_test.go`, `cleanup_lock_test.go` and `cover_lock_test.go`.
 
 Four places go back, each for a stated reason:
