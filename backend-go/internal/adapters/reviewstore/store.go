@@ -25,7 +25,7 @@ type Store struct {
 	PageHistory         PageHistory
 	UnsupportedAudience bool
 	DecodeMemory        func(crypt.Codec, string, map[string]any) bool
-	CardVisible         func(map[string]any) (bool, error)
+	CardVisible         func(map[string]any, bool) (bool, error)
 	HistoryPayload      func(context.Context, apix.Call) (string, bool)
 	prepare             PrepareConversation
 	pageLimit           int

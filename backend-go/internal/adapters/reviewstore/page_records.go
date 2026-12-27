@@ -88,7 +88,7 @@ func (a *page) conversations(s *Store, p *projection) error {
 func (a *page) hydrate(s *Store, p *projection, keys map[string]bool) error {
 	var missing []string
 	for _, id := range slices.Sorted(maps.Keys(keys)) {
-		if a.cache[id] == nil && !a.withheld[id] && docstore.StorableID(id) {
+		if _, cached := a.cache[id]; !cached && !a.withheld[id] && docstore.StorableID(id) {
 			missing = append(missing, id)
 		}
 		if len(missing) == 100 {
@@ -104,7 +104,8 @@ func (a *page) hydrate(s *Store, p *projection, keys map[string]bool) error {
 		"recording", "status", "discarded", "deleted", "dream_duplicate_of", "sync_bridge_pending",
 		"pre_pairing_quarantined", "home_hidden_reason", "relevance_decision", "sync_relevance_user_kept",
 		"has_photos", "starred", "folder_user_set", "created_at", "started_at", "finished_at",
-		"record_lane_owner", "record_projection_revision", "record_upload_failed", "is_locked", "user_title", "structured.title",
+		"record_lane_owner", "record_projection_revision", "record_upload_failed", "is_locked", "user_title",
+		"structured.title", "structured.overview", "home_transcription_deadline_at", "episode_transcription_deadline_at",
 	})
 	if err != nil {
 		return err
@@ -116,8 +117,8 @@ func (a *page) hydrate(s *Store, p *projection, keys map[string]bool) error {
 		}
 		id := missing[i]
 		row.Fields["id"] = id
-		// The by-ID card read preserves the stored title.
-		ok, e := s.CardVisible(row.Fields)
+		// get_mcp_conversations_by_id checks presentation before deletion markers.
+		ok, e := s.CardVisible(row.Fields, true)
 		if e != nil {
 			return review.MalformedProjection()
 		}
@@ -126,13 +127,27 @@ func (a *page) hydrate(s *Store, p *projection, keys map[string]bool) error {
 			a.cache[id] = row.Fields
 		}
 	}
+	return a.filterCards(s, p, visible)
+}
+
+func (a *page) filterCards(s *Store, p *projection, visible []string) error {
 	removed, err := p.removed(visible)
 	if err != nil {
 		return err
 	}
-	for id, gone := range removed {
-		if gone {
+	for _, id := range visible {
+		if removed[id] {
 			delete(a.cache, id)
+			continue
+		}
+		// Entity facts and recent conversations recheck product visibility.
+		// A held card stays resolved so the other section need not fetch it again.
+		ok, e := s.CardVisible(a.cache[id], false)
+		if e != nil {
+			return review.MalformedProjection()
+		}
+		if !ok {
+			a.cache[id] = nil
 		}
 	}
 	return nil

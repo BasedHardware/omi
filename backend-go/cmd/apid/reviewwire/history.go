@@ -46,7 +46,7 @@ func readyDevice(tx docstore.TenantReadTx, rule historygate.Settings) bool {
 	devices := docstore.Stream{Collection: "client_devices", Fields: []string{"platform", "app_version"}, Limit: 200}
 	err := tx.StreamChildren(devices, func(row docstore.ScanRow) (bool, error) {
 		ready = historygate.ClientOf(rule, row.Fields["platform"], row.Fields["app_version"]) == historygate.ClientReady
-		return !ready, nil
+		return ready, nil
 	})
 	return err == nil && ready
 }

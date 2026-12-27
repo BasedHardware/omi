@@ -26,7 +26,10 @@ Document exhaustion after resolution returns a partial page. The ceiling is 1,53
 
 The unit uses `REVIEW_SURFACE_MODE=on`, `ENCRYPTION_SECRET`, Redis for
 `review:read`, and the same flags project and database as conversation
-history. The production overlay requires `DREAM_AGENT_PAID_PERCENT`
+history. Production sets `DREAM_AGENT_ELIGIBILITY=paid`. An absent, blank
+or unknown policy suppresses Dream questions on entity pages. The offline
+recorder uses Python's default of `all` for an absent policy.
+The production overlay requires `DREAM_AGENT_PAID_PERCENT`
 to be absent (all eligible paid owners). Any binding, including an empty
 value, refuses enabled page requests with 503, counted under
 `review_entity_read`. The offline replay also exercises historical cohorts.

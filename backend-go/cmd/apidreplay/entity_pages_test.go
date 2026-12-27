@@ -41,7 +41,15 @@ func TestEntityPages(t *testing.T) {
 			}
 			percent = n
 		}
-		return review.Pages(reader.WithAudience(func(key string) string { return e.Variables[key] }, percent), enabled)
+		// Python defaults an absent policy to all. A deployed Go page requires an explicit policy.
+		getenv := func(key string) string {
+			value, ok := e.Variables[key]
+			if key == "DREAM_AGENT_ELIGIBILITY" && !ok {
+				return "all"
+			}
+			return value
+		}
+		return review.Pages(reader.WithAudience(getenv, percent), enabled)
 	}, func(deps *apitest.Deps) {
 		deps.RecordsActivity = records
 		deps.Auth = make(apix.Authenticators)

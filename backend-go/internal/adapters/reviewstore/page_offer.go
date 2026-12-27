@@ -41,6 +41,12 @@ func (s *Store) WithAudience(getenv func(string) string, percent int) *Store {
 
 func (s *Store) visibleDream(uid string, tx docstore.TenantReadTx) (bool, error) {
 	audience := s.audience
+	// Unlike the journal, a page can publish a new offer. Require an explicit policy.
+	switch audience.Mode {
+	case "all", "allowlist", "paid":
+	default:
+		return false, nil
+	}
 	var user map[string]any
 	allowed := slices.ContainsFunc(s.legacy, func(value string) bool { return strings.TrimSpace(value) == uid })
 	_, err := tx.Get(nil, &user)

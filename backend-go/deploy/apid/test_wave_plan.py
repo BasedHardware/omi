@@ -193,7 +193,8 @@ def test_prod_values_load_held_manifest_and_mcp_hosted_after_sync_upload_at_weig
     assert expected["secretEnv"].count(cursor) == 1
     assert [e for e in expected["secretEnv"] if e != cursor] == held["secretEnv"]
     cards = wave_plan.values("developer-cards")
-    assert cards == {**expected, "allowlist": [*expected["allowlist"], "developer-cards"]}
+    dream = {"name": "DREAM_AGENT_ELIGIBILITY", "value": "paid"}
+    assert cards == {**expected, "allowlist": [*expected["allowlist"], "developer-cards"], "env": [dream, *expected["env"]]}
     expected = cards
     values = yaml.safe_load((HERE / "values-prod.yaml").read_text())["canary"]
     assert {k: values[k] for k in ("allowlist", "secretEnv", "env")} == expected

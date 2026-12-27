@@ -26,8 +26,8 @@ func Reader(docs *docstore.Store, clk clock.Clock, secret string, limit int, dur
 	zones := rowfacts.NewZoneCache(10000)
 	store := reviewstore.New(docs, clk, secret, nil)
 	store.DecodeMemory = memorystore.DecodeStoredMemory
-	store.CardVisible = func(row map[string]any) (bool, error) {
-		return rowvisible.Visible(row, readmodel.Visibility{Now: clk.Now()})
+	store.CardVisible = func(row map[string]any, presentation bool) (bool, error) {
+		return rowvisible.Visible(row, readmodel.Visibility{Presentation: presentation, Now: clk.Now()})
 	}
 	return store.WithConversation(limit, duration, func(tx docstore.TenantReadTx, owner, id string, raw map[string]any, remaining int, deadline time.Time, parts func(map[string]any) ([]any, error)) (map[string]any, int, error) {
 		b := &readmodel.Budget{MaxDocuments: remaining, ReadDeadline: deadline}
