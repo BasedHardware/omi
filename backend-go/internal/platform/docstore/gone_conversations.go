@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 )
 
 // GoneConversations reports which of these conversations may not be used again, and which have neither a
@@ -11,8 +12,11 @@ import (
 // over the words, on the removed row or on its marker, and then that one decides. A merge can leave a
 // marker without a target, so the row is asked too. A merge by hand removes the row and can leave nothing;
 // then only the merged conversation names its sources. A recording that may be someone else's, and merges
-// that can't be followed to an end, are gone as well. An owner without a marker costs one read and the rows.
-func (t TenantReadTx) GoneConversations(ids []string) (gone, missing map[string]bool, err error) {
+// that can't be followed to an end, are gone as well.
+//
+// All of them were still there at since. If nothing was removed after it and no recording is set aside, none
+// of them is looked at, which costs three reads. The zero time looks at them in any case.
+func (t TenantReadTx) GoneConversations(ids []string, since time.Time) (gone, missing map[string]bool, err error) {
 	gone, missing = map[string]bool{}, map[string]bool{}
 	now := map[string]string{}
 	for _, id := range ids {
@@ -20,12 +24,21 @@ func (t TenantReadTx) GoneConversations(ids []string) (gone, missing map[string]
 			now[id] = id
 		}
 	}
-	if len(now) == 0 {
-		return gone, missing, nil
+	look := len(now) > 0
+	if look && !since.IsZero() {
+		look, err = t.removedSince(since)
 	}
+	if err != nil || !look {
+		return gone, missing, err
+	}
+	return gone, missing, t.follow(now, gone, missing)
+}
+
+// follow fills gone and missing. now holds for each id the conversation that has its words now.
+func (t TenantReadTx) follow(now map[string]string, gone, missing map[string]bool) error {
 	marked, err := t.ScanChildren(nil, GroupScan{Collection: "deleted_conversations", Fields: []string{"__name__"}, Limit: 1})
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	for range maxMergeHops {
 		keys := slices.Compact(slices.Sorted(maps.Values(now)))
@@ -34,7 +47,7 @@ func (t TenantReadTx) GoneConversations(ids []string) (gone, missing map[string]
 		}
 		found, err := t.removals(keys, len(marked) > 0)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		for id, key := range now {
 			at := found[key]
@@ -52,7 +65,52 @@ func (t TenantReadTx) GoneConversations(ids []string) (gone, missing map[string]
 	for id := range now {
 		gone[id] = true // Too many merges, or a circle.
 	}
-	return gone, missing, nil
+	return nil
+}
+
+// automaticRecords mark what the server removed on its own, see backend/database/recent_removals.py: a merge
+// keeps the words under another conversation, and an empty recording never had any.
+func automaticRecords() []string {
+	return []string{
+		"sync_merged_into", "kept_by_merge", "empty_recording", "absorbed_by_refinement",
+		"removed_by_backfill_rederive", "retired_by_repair", "removed_by_undo",
+	}
+}
+
+// removedSince reports whether the owner removed a conversation at or after since, or that can't be told in
+// maxRecords reads, or has a recording that may be someone else's.
+func (t TenantReadTx) removedSince(since time.Time) (bool, error) {
+	const maxRecords = 20
+	records, err := t.ScanChildren(nil, GroupScan{
+		Collection: "deleted_conversations", Fields: automaticRecords(), Limit: maxRecords,
+		Filters: []Filter{{Field: "deleted_at", Operator: ">=", Value: since}},
+		Orders:  []ScanOrder{{Field: "deleted_at"}},
+	})
+	if err != nil {
+		return false, err
+	}
+	if len(records) == maxRecords || slices.ContainsFunc(records, func(r ScanRow) bool { return !automatic(r.Fields) }) {
+		return true, nil
+	}
+	for _, mark := range []Filter{
+		{Field: untrustedField, Operator: "==", Value: true},
+		{Field: "home_hidden_reason", Operator: "==", Value: untrustedReason},
+	} {
+		rows, err := t.ScanChildren(nil, GroupScan{
+			Collection: "conversations", Fields: []string{"__name__"}, Limit: 1, Filters: []Filter{mark},
+		})
+		if err != nil || len(rows) > 0 {
+			return true, err
+		}
+	}
+	return false, nil
+}
+
+func automatic(record map[string]any) bool {
+	return slices.ContainsFunc(automaticRecords(), func(field string) bool {
+		value := record[field]
+		return value != nil && value != false && value != ""
+	})
 }
 
 // What marks a recording that may be someone else's, see backend/models/pre_pairing_quarantine.py.

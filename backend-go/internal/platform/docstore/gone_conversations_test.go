@@ -3,6 +3,7 @@ package docstore_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -18,7 +19,7 @@ func TestGoneConversationsFollowsMerges(t *testing.T) {
 	look := func(ids ...string) (got, missing map[string]bool) {
 		err := b.Store.ReadTenant(t.Context(), &alive{tenant: "reader"}, func(tx docstore.TenantReadTx) error {
 			var err error
-			got, missing, err = tx.GoneConversations(ids)
+			got, missing, err = tx.GoneConversations(ids, time.Time{})
 			return err
 		})
 		if err != nil {
@@ -74,6 +75,10 @@ func TestGoneConversationsFollowsMerges(t *testing.T) {
 		write("conversations/"+target, row)
 		write(marker+"joined-"+target, map[string]any{"conversation_id": "x", "kept_by_merge": true})
 	}
+	// A deleted conversation lists a source of a live one too. The live one counts.
+	write("conversations/twin", map[string]any{"deleted": true, "external_data": map[string]any{
+		"merge_metadata": map[string]any{"joined_source_ids": []string{"source-kept"}},
+	}})
 	write(marker+"joined-nowhere", map[string]any{"conversation_id": "x", "kept_by_merge": true})
 	want := map[string]bool{
 		"kept": false, "removed": true, "gone": true, "alias": true, "never-stored": false, "loop-a": true,
@@ -98,6 +103,56 @@ func TestGoneConversationsFollowsMerges(t *testing.T) {
 		}
 		if lost := id == "never-stored" || id == "lost"; missing[id] != lost {
 			t.Errorf("%s: missing %v, want %v", id, missing[id], lost)
+		}
+	}
+}
+
+func TestGoneConversationsLooksOnlyAfterARemoval(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	now := time.Now().UTC()
+	cases := map[string]struct {
+		records int
+		record  map[string]any
+		row     map[string]any
+		gone    bool
+	}{
+		"nothing removed":       {},
+		"removed before":        {records: 30, record: map[string]any{"deleted_at": now.Add(-48 * time.Hour)}},
+		"merged since":          {records: 19, record: map[string]any{"deleted_at": now, "sync_merged_into": "x"}},
+		"an empty recording":    {records: 1, record: map[string]any{"deleted_at": now, "empty_recording": true}},
+		"removed since":         {records: 1, record: map[string]any{"deleted_at": now, "kept_by_merge": false}, gone: true},
+		"too many to tell":      {records: 20, record: map[string]any{"deleted_at": now, "empty_recording": true}, gone: true},
+		"a recording set aside": {row: map[string]any{"pre_pairing_quarantined": true}, gone: true},
+		"another way of it":     {row: map[string]any{"home_hidden_reason": "pre_account_untrusted_capture"}, gone: true},
+	}
+	number := 0
+	for name, c := range cases {
+		number++
+		owner := fmt.Sprintf("owner%d", number)
+		write := func(path string, row map[string]any) {
+			if _, err := b.Raw.Doc("users/"+owner+"/"+path).Set(t.Context(), row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := range c.records {
+			write(fmt.Sprintf("deleted_conversations/other%d", i), c.record)
+		}
+		if c.row != nil {
+			write("conversations/other", c.row)
+		}
+		write("conversations/removed", map[string]any{"deleted": true})
+		for since, want := range map[time.Time]bool{now.Add(-time.Hour): c.gone, {}: true} {
+			err := b.Store.ReadTenant(t.Context(), &alive{tenant: owner}, func(tx docstore.TenantReadTx) error {
+				got, _, err := tx.GoneConversations([]string{"removed"}, since)
+				if got["removed"] != want {
+					t.Errorf("%s, since %v: gone %v, want %v", name, since, got["removed"], want)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

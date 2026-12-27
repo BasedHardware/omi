@@ -119,7 +119,7 @@ def record_import_removal(writer: Any, client: Any, uid: str) -> None:
     """Say that imported conversations were removed, without naming one.
 
     A marker of their own would keep them from being imported again. Without any record a text made from them,
-    such as the AI profile or a chat summary, would stay in use. Written with the removal it stands for.
+    such as a chat summary, would stay in use. Written with the removal it stands for.
     """
     now, removal_id = datetime.now(timezone.utc), str(uuid4())
     writer.set(

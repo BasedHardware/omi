@@ -78,9 +78,12 @@ func (p *mcpReads) chatPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 func (p *mcpReads) citesDeleted(ctx context.Context, c apix.Call, rows []mcpRow) ([]bool, error) {
 	sources, tools := make([][]string, len(rows)), make([][]string, len(rows))
 	var ids []string
+	var answers []mcpRow
 	for i, r := range rows {
 		sources[i], tools[i] = chatreadstore.AnswerSources(r)
-		ids = slices.Concat(ids, sources[i], tools[i])
+		if cited := slices.Concat(sources[i], tools[i]); len(cited) > 0 {
+			ids, answers = append(ids, cited...), append(answers, r)
+		}
 	}
 	withheld := make([]bool, len(rows))
 	if len(ids) == 0 {
@@ -89,7 +92,7 @@ func (p *mcpReads) citesDeleted(ctx context.Context, c apix.Call, rows []mcpRow)
 	var gone, missing map[string]bool
 	err := p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		var readErr error
-		gone, missing, readErr = tx.GoneConversations(ids)
+		gone, missing, readErr = tx.GoneConversations(ids, answeredSince(answers))
 		return readErr
 	})
 	if c.Err() != nil {
@@ -103,6 +106,24 @@ func (p *mcpReads) citesDeleted(ctx context.Context, c apix.Call, rows []mcpRow)
 			slices.ContainsFunc(tools[i], func(id string) bool { return gone[id] })
 	}
 	return withheld, nil
+}
+
+// answeredSince is a day before the oldest of these answers, as in backend/database/recent_removals.py: what
+// they cite was still there then. It is zero if one has no date.
+func answeredSince(answers []mcpRow) (oldest time.Time) {
+	for i, r := range answers {
+		at, ok := r["created_at"].(time.Time)
+		if !ok {
+			return time.Time{}
+		}
+		if i == 0 || at.Before(oldest) {
+			oldest = at
+		}
+	}
+	if oldest.IsZero() {
+		return oldest
+	}
+	return oldest.Add(-24 * time.Hour)
 }
 
 func (p *mcpReads) chatText(uid string, r mcpRow) (string, error) {

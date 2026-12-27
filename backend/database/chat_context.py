@@ -1,6 +1,7 @@
 """Encrypted, versioned shaped-context state and owner-scoped summary source pages."""
 
 import json
+import time
 from datetime import datetime
 
 from google.cloud import firestore
@@ -8,8 +9,9 @@ from google.cloud.firestore_v1 import FieldFilter
 from database.messaging import MessagingStore
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database import chat as chat_db
-from database.conversation_sources import kept_messages
+from database.conversation_sources import CHECK_SECONDS, kept_messages
 from utils import encryption
+from utils.other.list_budget import ListReadBudget
 from database import chat_context_prefetch
 
 
@@ -23,8 +25,8 @@ class ChatContextStore:
     def validate_for_turn(self, uid, session_id, state, timeout):
         chat_context_prefetch.validate(self.messaging, uid, session_id, state, timeout)
 
-    def assert_nothing_deleted_for_turn(self, uid, state, timeout):
-        chat_context_prefetch.assert_nothing_deleted(self.messaging, uid, state, timeout)
+    def assert_nothing_deleted_for_turn(self, uid, state, activity_sources, timeout):
+        chat_context_prefetch.assert_nothing_deleted(self.messaging, uid, state, activity_sources, timeout)
 
     def assert_access(self, uid, session_id):
         ref = self.messaging.user(uid).collection('chat_sessions').document(session_id)
@@ -99,7 +101,8 @@ class ChatContextStore:
         rows = [doc.to_dict() or {} for doc in documents]
         rows = [r for r in rows if r.get('reported') is not True and not chat_db.is_automatic_chat_message(r)]
         # A failed check raises: a page counted as read is never read again, so it must be complete.
-        for row, sources in kept_messages(uid, rows, client=self.messaging.db):
+        budget = ListReadBudget(deadline_monotonic=time.monotonic() + CHECK_SECONDS)
+        for row, sources in kept_messages(uid, rows, client=self.messaging.db, budget=budget):
             row = chat_db.decrypt_message_payload(row, uid)
             text = row.get('text', '')
             if row.get('files_id'):

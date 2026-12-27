@@ -51,11 +51,11 @@ def search_history(uid, query):
     for row in chat_db.iter_all_messages(uid, batch_size=100):
         if query.casefold() in row.get('text', '').casefold():
             pending.append(row)
-            if len(matches) + len(pending) == MATCHES:
+            if len(pending) == MATCHES:
                 matches += reusable_messages(uid, pending, client=chat_db.db)
                 checked += len(pending)
                 pending = []
-                if len(matches) == MATCHES or checked >= MAX_CHECKED:
+                if len(matches) >= MATCHES or checked >= MAX_CHECKED:
                     break
     matches += reusable_messages(uid, pending, client=chat_db.db)
-    return list(reversed(matches))
+    return list(reversed(matches[:MATCHES]))

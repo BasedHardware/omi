@@ -3,20 +3,23 @@
 import json
 import time
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
-from database.ai_profile_current import CLOCK_MARGIN, STAMP_MARGIN, deleted_since
 from database.conversation_markers import has_untrusted
-from database.conversation_sources import summary_can_stay
+from database.conversation_sources import CHECK_READS, summary_can_stay
+from database.recent_removals import STAMP_MARGIN, removed_since
 from utils import encryption
 from utils.other.list_budget import ListReadBudget
 
 RPC_SECONDS = 1.0
 # A summary drawn from more conversations than this keeps no list, and any deletion ends it.
-MAX_SUMMARY_SOURCES = 200
+MAX_SUMMARY_SOURCES = 100
+SUMMARY_READS = 250  # The most documents that the check of these sources reads.
+# How far the clocks of two servers can be apart.
+CLOCK_MARGIN = timedelta(seconds=10)
 FENCE_FIELDS = [
     'id',
     'channel_link_id',
@@ -88,11 +91,18 @@ def _fence(row, account, documents):
     }
 
 
-def assert_nothing_deleted(messaging, uid, state, timeout):
+def assert_nothing_deleted(messaging, uid, state, activity_sources, timeout):
     """What was prepared for this turn may hold a conversation that was deleted since it was read."""
+    deadline = time.monotonic() + timeout
     read_at = state['prefetch_read_at'] - CLOCK_MARGIN  # The activity digest was read about then.
-    if deleted_since(uid, read_at - STAMP_MARGIN, committed=read_at, client=messaging.db, timeout=timeout):
-        raise PermissionError('Conversation deleted during context preparation')
+    if not removed_since(uid, read_at - STAMP_MARGIN, committed=read_at, client=messaging.db, timeout=timeout):
+        return
+    summary_sources = state['sources']['ids'] if state.get('summary') else []
+    if summary_sources is not None:
+        budget = ListReadBudget(deadline_monotonic=deadline, max_documents=CHECK_READS)
+        if summary_can_stay(uid, {*summary_sources, *activity_sources}, client=messaging.db, budget=budget):
+            return
+    raise PermissionError('Conversation deleted during context preparation')
 
 
 def without_deleted_sources(messaging, uid, state, timeout=RPC_SECONDS):
@@ -111,13 +121,13 @@ def without_deleted_sources(messaging, uid, state, timeout=RPC_SECONDS):
     read_at = datetime.fromisoformat(sources['read_at'])
     if sources['ids'] == []:
         return state
-    budget = ListReadBudget(deadline_monotonic=deadline)
-    if not deleted_since(uid, read_at, client=messaging.db, timeout=timeout):
+    budget = ListReadBudget(deadline_monotonic=deadline, max_documents=SUMMARY_READS)
+    if not removed_since(uid, read_at, client=messaging.db, timeout=timeout):
         if not has_untrusted(uid, client=messaging.db, budget=budget):
             return state
     if sources['ids'] is None:
         return {}
-    # Some conversation is gone. Follow every merge to see whether it holds words of this summary.
+    # Some conversation is gone, or many were merged. Follow every merge to see whether it holds words of this summary.
     return state if summary_can_stay(uid, sources['ids'], client=messaging.db, budget=budget) else {}
 
 

@@ -13,7 +13,6 @@ from utils.conversations.media_disclosure import pairing_allows, project_card
 from database import conversations as conversations_db
 from database.action_item_refresh_policy import RECEIPT
 from database.action_items import iter_all_action_items
-from database.ai_profile_current import current_profile
 from database.plugin_user_state import export_plugin_user_state
 from database.recording_cuts import SEND_BLOCKED
 from utils.retrieval.frame_request_storage import download_frame_request_pixels
@@ -307,11 +306,6 @@ def _iter_user_data_export_from_spool(
     yield "{\n"
 
     profile = cast(JsonRecord | None, get_user_profile(uid))
-    if profile and profile.get('ai_user_profile'):
-        current = current_profile(uid, profile['ai_user_profile'])
-        profile = {key: value for key, value in profile.items() if key != 'ai_user_profile'}
-        if current:
-            profile['ai_user_profile'] = current
     if audio is not None:
         audio.account(profile or {})
     yield ('  "profile": ' + _dumps_record(profile if profile else {}, indent=2) + ",\n")

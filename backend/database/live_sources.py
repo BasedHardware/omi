@@ -101,8 +101,9 @@ class Merged(NamedTuple):
 
 
 def _merged_by_hand(user, keys: list[str], transaction, budget) -> dict[str, str]:
-    """For each id the conversation that lists it as a source."""
+    """For each id the conversation that lists it as a source, a deleted one only if no other does."""
     into: dict[str, str] = {}
+    removed: dict[str, str] = {}
     wanted = set(keys)
     for start, field in ((start, field) for start in range(0, len(keys), MERGE_IDS) for field in MERGE_LISTS):
         listed = FieldFilter(f'{MERGE}.{field}', 'array_contains_any', keys[start : start + MERGE_IDS])
@@ -111,13 +112,16 @@ def _merged_by_hand(user, keys: list[str], transaction, budget) -> dict[str, str
         if transaction is None:
             timeout = READ_SECONDS if budget is None else min(READ_SECONDS, budget.rpc_timeout() / 2)
             options = {'retry': FIRESTORE_NO_RETRY, 'timeout': timeout}
-        found = list(query.limit(BATCH).stream(**options))
+        most = BATCH if budget is None else min(BATCH, budget.remaining_documents + 1)
+        found = list(query.limit(most).stream(**options))
         if budget is not None and transaction is None:
             budget.charge(max(1, len(found)))
-        for snapshot in sorted(found, key=lambda s: (s.to_dict() or {}).get('deleted') is not True):
-            sources = snapshot.to_dict()['external_data']['merge_metadata'][field]
-            into |= {key: snapshot.id for key in wanted.intersection(sources) if key != snapshot.id}
-    return into
+        for snapshot in found:
+            row = snapshot.to_dict()
+            sources = row['external_data']['merge_metadata'][field]
+            holders = removed if row.get('deleted') is True else into
+            holders |= {key: snapshot.id for key in wanted.intersection(sources) if key != snapshot.id}
+    return removed | into
 
 
 def _look(client, user, keys: list[str], transaction, budget, marked: bool) -> dict[str, Source | Merged]:

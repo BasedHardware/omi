@@ -195,9 +195,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 BODY_DIGEST = {
     'database.live_sources._look': 'c4819fba77e6dc1b79af1b55f0ec455dbeaf78c8ae59d1366d8523648fb77d67',
     'database.live_sources._look_or_unread': '36fa86f5ab45893df533dba9764135651186462fd956ab1ab1f3eceac5b5b9de',
-    'database.live_sources._merged_by_hand': '43fcf8bbc808b071e14f690f6080e7108837577a20f1d2d878beb983dd32942f',
-    'database.ai_profile_current._outdated': '75bfd4ed82d16cdf572799c885ca7ace1bc696d0d1bc4a5c7dac03e2b4646630',
-    'database.ai_profile_current.require_current': 'b68e60fe958012ec1e044ea6ce5a5ebea65b3b3af210d0222696dcee4bc2de69',
+    'database.live_sources._merged_by_hand': '80501039669a15089d9abd4863b9f7f74eadb126d1d2b95a8badad9e6b272f66',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',
@@ -5111,62 +5109,15 @@ _add(
     )
 )
 
-_profile_check = {
-    'client': (None, 'defaults to the shared Firestore client'),
-    'timeout': (1.0, 'RPC deadline only'),
-    'budget': (None, 'counts reads only'),
-}
-_lately = {'lately': (False, 'may skip the query, never changes it')}
 _add(
     DriverEntry(
-        'database.ai_profile_current.deleted_since',
-        base={'uid': UID},
-        domains={'since': [None, T0]},
-        neutrals={**_profile_check, 'committed': (None, 'compared with each row after the query')},
-    )
-)
-_add(
-    DriverEntry(
-        'database.ai_profile_current.current_profile',
-        base={'uid': UID},
-        domains={
-            'profile': [
-                {'profile_text': 'synthetic'},
-                {'profile_text': 'synthetic', 'source': 'backend', 'refreshed_at': T0.isoformat()},
-            ]
+        'database.recent_removals.removed_since',
+        base={'uid': UID, 'since': T0},
+        neutrals={
+            'timeout': (2.0, 'RPC deadline only'),
+            'budget': (None, 'timeout and accounting only'),
+            'committed': (None, 'compared with each row after the query'),
         },
-        neutrals={**_profile_check, **_lately},
-    )
-)
-_add(
-    DriverEntry(
-        'database.ai_profile_current.usable_profile',
-        base={'uid': UID},
-        domains={
-            'profile': [
-                {'profile_text': 'synthetic'},
-                {'profile_text': 'synthetic', 'source': 'backend', 'refreshed_at': T0.isoformat()},
-            ]
-        },
-        neutrals={**_profile_check, **_lately},
-    )
-)
-_add(
-    CoveredByEntry(
-        'database.ai_profile_current._outdated',
-        ('database.ai_profile_current.current_profile',),
-        'the query of deleted_since, once per check',
-        expect_observed=False,
-        body_digest=BODY_DIGEST['database.ai_profile_current._outdated'],
-    )
-)
-_add(
-    CoveredByEntry(
-        'database.ai_profile_current.require_current',
-        ('database.ai_profile_current.deleted_since',),
-        'the query of deleted_since, right before the profile is stored',
-        expect_observed=False,
-        body_digest=BODY_DIGEST['database.ai_profile_current.require_current'],
     )
 )
 

@@ -2,8 +2,6 @@
 
 from typing import Any
 
-from database.ai_profile_current import usable_profile
-
 
 def profile(uid: str, budget: Any) -> dict:
     from database._client import db
@@ -15,9 +13,7 @@ def profile(uid: str, budget: Any) -> dict:
         .get(field_paths=['ai_user_profile'], timeout=budget.rpc_timeout(), retry=None)
     )
     budget.charge(1)
-    stored = (doc.to_dict() or {}).get('ai_user_profile')
-    stored = usable_profile(uid, stored, client=db, timeout=budget.rpc_timeout(), budget=budget)
-    return stored or {}
+    return (doc.to_dict() or {}).get('ai_user_profile') or {}
 
 
 def goals(uid: str, budget: Any) -> list[dict]:

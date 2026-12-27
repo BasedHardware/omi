@@ -1061,13 +1061,10 @@ def trigger_conversation_apps(
         if resumable_effect_authorizer is not None:
             resumable_effect_authorizer()
         with track_usage(uid, Features.CONVERSATION_APPS):
-            owner_name = get_user_name(uid, use_default=False)
-            transcript = conversation_transcript_for_llm(uid, conversation, people, owner_name)
+            transcript = conversation_transcript_for_llm(uid, conversation, people)
             prompt_prefix = None
             if conversation.started_at:
-                app_transcript, app_speaker_map = conversation_transcript_and_speaker_map(
-                    uid, conversation, people, owner_name
-                )
+                app_transcript, app_speaker_map = conversation_transcript_and_speaker_map(uid, conversation, people)
                 app_calendar_context = _stored_meeting_context(conversation)
                 app_roster: Optional[MeetingRoster] = None
                 app_desktop_capture = False
@@ -1886,8 +1883,7 @@ def _extract_memories_canonical(
                 return _canonical_extraction_unavailable(conversation, source, exc)
             capture_candidates = [(memory, [], "unknown", [], False) for memory in extracted_memories]
     else:
-        owner_name = get_user_name(uid, use_default=False)
-        raw_user_name = owner_name or 'The User'
+        raw_user_name = get_user_name(uid)
         user_name = raw_user_name.strip() if isinstance(raw_user_name, str) and raw_user_name.strip() else "the user"
         gate_user_name = user_name
         prompt_prefix: Optional[ConversationPromptPrefix] = None
@@ -1897,7 +1893,7 @@ def _extract_memories_canonical(
             prompt_people = Person.deserialize_many_safe(people_records)
             calendar_context = _stored_meeting_context(conversation)
             prompt_transcript, prompt_speaker_map = conversation_transcript_and_speaker_map(
-                uid, conversation, prompt_people, owner_name
+                uid, conversation, prompt_people
             )
             if not may_attribute_to_owner(OwnerAttributionEvidence.from_segments(conversation.transcript_segments)):
                 prompt_transcript = memory_transcript_from_segments(

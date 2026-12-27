@@ -278,18 +278,14 @@ func (s *Store) Profile(ctx context.Context, c apix.Call) (usercontent.Record, e
 		var row struct {
 			Profile record `firestore:"ai_user_profile"`
 		}
-		if _, readErr := tx.Get(nil, &row); readErr != nil {
-			return readErr
-		}
-		var checkErr error
-		profile, checkErr = tx.CurrentProfile(row.Profile)
-		return checkErr
+		_, readErr := tx.Get(nil, &row)
+		profile = row.Profile
+		return readErr
 	})
 	return profile, err
 }
 
-// PatchProfile applies non-null fields to the latest stored profile and returns what a read returns
-// now: empty while text from before a deletion waits to be written again.
+// PatchProfile applies non-null fields to the latest stored profile.
 func (s *Store) PatchProfile(ctx context.Context, c apix.Call, patch record) (usercontent.Record, error) {
 	owner := c.Tenant()
 	ref, err := docstore.Doc("users", owner)
@@ -297,7 +293,7 @@ func (s *Store) PatchProfile(ctx context.Context, c apix.Call, patch record) (us
 		return nil, err
 	}
 	var profile record
-	at := s.clock.Now().UTC()
+	now := s.clock.Now().UTC().Format("2006-01-02T15:04:05.999999+00:00")
 	err = s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		var row struct {
 			Profile record `firestore:"ai_user_profile"`
@@ -309,41 +305,28 @@ func (s *Store) PatchProfile(ctx context.Context, c apix.Call, patch record) (us
 		if profile == nil {
 			profile = record{}
 		}
-		applyProfilePatch(profile, patch, at)
+		if value, ok := patch["profile_text"]; ok {
+			delete(profile, "source_memory_ids")
+			profile["profile_text"] = value
+			source, explicit := patch["source"]
+			if !explicit {
+				source = "client"
+			} else {
+				profile["generated_at"] = now
+			}
+			profile["source"] = source
+		}
+		for _, key := range []string{"generated_at", "data_sources_used"} {
+			if value, ok := patch[key]; ok {
+				profile[key] = value
+			}
+		}
 		return tx.Update(ref, record{"ai_user_profile": profile})
 	})
-	if err != nil {
-		return profile, err
+	if err == nil {
+		s.invalidateProfile(ctx, owner, s.profileCache)
 	}
-	s.invalidateProfile(ctx, owner, s.profileCache)
-	var current record
-	err = s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
-		var checkErr error
-		current, checkErr = tx.CurrentProfile(profile)
-		return checkErr
-	})
-	if err == nil && current != nil {
-		return current, nil
-	}
-	return record{}, nil // The write is stored, so an unreadable check is not its failure.
-}
-
-// applyProfilePatch writes the fields of a patch into the stored profile.
-func applyProfilePatch(profile, patch record, at time.Time) {
-	if value, ok := patch["profile_text"]; ok {
-		source, explicit := patch["source"]
-		if explicit {
-			profile["generated_at"] = at.Format("2006-01-02T15:04:05.999999+00:00")
-		} else {
-			source = "client"
-		}
-		docstore.SetProfileText(profile, value, source, at)
-	}
-	for _, key := range []string{"generated_at", "data_sources_used"} {
-		if value, ok := patch[key]; ok {
-			profile[key] = value
-		}
-	}
+	return profile, err
 }
 
 func documentID(path string) string {

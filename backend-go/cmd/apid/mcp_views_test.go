@@ -178,12 +178,16 @@ func TestMCPRPCChatLeavesOutAnswersFromDeletedConversations(t *testing.T) {
 	root := "users/" + f.uid + "/"
 	now := time.Now().UTC().Truncate(time.Second)
 	for i, m := range []struct{ id, sender, source string }{{"a", "ai", "gone"}, {"b", "human", "gone"}, {"c", "ai", "kept"}, {"d", "ai", ""}, {"e", "ai", "moved"}} {
-		row := rpcDoc{"id": m.id, "plugin_id": nil, "sender": m.sender, "created_at": now.Add(-time.Duration(i) * time.Minute), "text": "text " + m.id, "memories_id": []string{}}
+		row := rpcDoc{"id": m.id, "plugin_id": nil, "sender": m.sender, "created_at": now.Add(-time.Duration(i) * 2 * time.Hour), "text": "text " + m.id, "memories_id": []string{}}
 		if m.source != "" {
 			row["memories_id"] = []string{m.source}
 		}
 		f.write(root+"messages/"+m.id, row)
 	}
+	// Nothing was removed since the day before the oldest answer, so an id that is not stored yet takes none away.
+	f.write(root+"deleted_conversations/another", rpcDoc{"deleted_at": now.Add(-33 * time.Hour)})
+	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text a", "text b", "text c", "text d", "text e"}, []string{"isError"})
+	f.write(root+"deleted_conversations/another", rpcDoc{"deleted_at": now.Add(-31 * time.Hour)})
 	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text b", "text d"}, []string{"text a", "text c", "isError"})
 	for _, id := range []string{"kept", "target", "gone"} {
 		f.write(root+"conversations/"+id, rpcDoc{"id": id})
@@ -203,6 +207,17 @@ func TestMCPRPCChatLeavesOutAnswersFromDeletedConversations(t *testing.T) {
 	checkMCPView(t, first, []string{`"messages":[]`, "next_cursor"}, []string{"text a", "text b", "isError"})
 	next := f.call(f.key, "get_chat_messages", fmt.Sprintf(`{"limit":1,"cursor":%q}`, rpcCursor(t, first)))
 	checkMCPView(t, next, []string{"text b"}, []string{"text a", "text c", "isError"})
+}
+
+func TestAnsweredSinceNeedsEveryDate(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	if got := answeredSince([]mcpRow{{"created_at": now}, {"created_at": "yesterday"}}); !got.IsZero() {
+		t.Fatalf("an answer without a date: %v", got)
+	}
+	if got := answeredSince([]mcpRow{{"created_at": now}, {"created_at": now.Add(-time.Hour)}}); !got.Equal(now.Add(-25 * time.Hour)) {
+		t.Fatalf("a day before the oldest: %v", got)
+	}
 }
 
 func TestMCPChatPageWithoutItsDeletionCheck(t *testing.T) {
