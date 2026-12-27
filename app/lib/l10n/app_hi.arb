@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "आपका ऑडियो इस फ़ोन पर सेव है।",
     "unableToDetermineFirmwareVersion": "वर्तमान फ़र्मवेयर संस्करण निर्धारित नहीं किया जा सका",
     "applyCodeToCurrentPlan": "मौजूदा प्लान पर लागू करें",
+    "monthlyProCodeOnly": "यह कोड Omi Pro के मासिक प्लान के लिए है।",
     "subscriptionCodeResult": "{result, select, applied{कोड आपके मौजूदा प्लान पर लागू हो गया।} refused{यह कोड लागू नहीं हो सकता। कोड और आवश्यक प्लान जाँचें।} conflict{कोड पहले इस्तेमाल हो चुका है या आपके प्लान पर पहले से छूट है।} rateLimited{बहुत अधिक प्रयास। प्रतीक्षा करें और बाद में फिर कोशिश करें।} other{कोड लागू नहीं हुआ। फिर कोशिश करें।}}",
     "promoCode": "प्रोमो कोड",
     "enterPromoCode": "प्रोमो कोड दर्ज करें",

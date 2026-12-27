@@ -9157,6 +9157,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'ใช้กับแผนปัจจุบัน';
 
   @override
+  String get monthlyProCodeOnly => 'รหัสนี้ใช้สำหรับแพ็กเกจ Omi Pro รายเดือน';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

@@ -114,6 +114,7 @@ void main() {
     (400, 'invalid_code', "This code isn't valid. Check it and try again."),
     (409, 'code_used', 'This code has already been used.'),
     (400, 'code_expired', 'This code has expired.'),
+    (400, 'monthly_only', 'This code is for the monthly Omi Pro plan.'),
     (409, 'has_plan', 'You already have a plan. Your code was not used. Redeem it after your plan ends.'),
     (400, 'not_prepaid', "This code can't be redeemed here. Use it when you choose a plan."),
     (400, 'not_eligible', "This code can't be used on this account."),

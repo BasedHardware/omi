@@ -9205,6 +9205,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'اعمال روی طرح فعلی';
 
   @override
+  String get monthlyProCodeOnly => 'این کد برای اشتراک ماهانهٔ Omi Pro است.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

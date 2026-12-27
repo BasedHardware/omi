@@ -9250,6 +9250,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Aplică planului actual';
 
   @override
+  String get monthlyProCodeOnly => 'Acest cod este pentru abonamentul lunar Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,
