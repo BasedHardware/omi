@@ -78,7 +78,8 @@ _RECONCILE_ATTEMPTS = {
 
 def _observe_final_refusal(request: Request, retry: int, body: ReconcileRequest, reason: str) -> None:
     def record():
-        if retry + 1 != _RECONCILE_ATTEMPTS.get(request.headers.get('x-cloudtasks-queuename')):
+        queue = request.headers.get('x-cloudtasks-queuename')
+        if queue is None or retry + 1 != _RECONCILE_ATTEMPTS.get(queue):
             return
         task_type = (
             'outline_open'

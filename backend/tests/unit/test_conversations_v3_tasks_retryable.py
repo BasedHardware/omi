@@ -421,14 +421,16 @@ def _task_request(queue):
         ('conversations-v3-user', 23, False),
         ('conversations-v3-user', 24, True),
         ('not-a-reconcile-queue', 9, False),
+        (None, 9, False),
     ],
 )
-async def test_final_refusal_uses_delivering_queue(monkeypatch, queue, retry, counted):
+async def test_final_refusal_uses_delivering_queue(monkeypatch, reconcile_request, queue, retry, counted):
     monkeypatch.setattr(service, 'reconcile', AsyncMock(return_value='busy'))
     body = route.ReconcileRequest(uid='private-owner', trigger='native_manual_ready')
     counter = metrics.FINAL_REFUSALS.labels('minute', 'locked')
     before = counter._value.get()
-    response = await route.reconcile(body, _task_request(queue), _retry=retry)
+    request = reconcile_request if queue is None else _task_request(queue)
+    response = await route.reconcile(body, request, _retry=retry)
     assert_task_retry(response, 'locked')
     assert counter._value.get() == before + int(counted)
 
