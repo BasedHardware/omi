@@ -675,3 +675,28 @@ async def test_fallback_daily_budget_charge_error_stops_session_fail_closed(fall
     session.provider_opened_at -= 12
     await asyncio.wait_for(task, timeout=2)
     assert phone.closed == (1013, 'budget_unavailable')
+
+
+async def test_fallback_short_provider_streams_charge_before_shutdown(fallback, monkeypatch):
+    redis = FakeAsyncRedis()
+    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
+    monkeypatch.setattr(module, 'FALLBACK_DAILY_MAX_SECONDS', 15)
+    monkeypatch.setattr(module, 'FALLBACK_CONNECT_RESERVE_SECONDS', 5)
+    monkeypatch.setattr(module, 'REDIAL_SECONDS', 0.01)
+    monkeypatch.setattr(module, 'RETIRE_GRACE_SECONDS', 0.01)
+
+    phone = Phone()
+    task = start(phone)
+    for expected_streams in (1, 2):
+        phone.audio()
+        await until(lambda: fallback.dial.await_count >= expected_streams)
+        session = module._sessions[('owner', module.device_key(phone))]
+        await until(lambda: session.provider_opened_at is not None)
+        # Each provider stream is <10s and retires via provider_idle while the WebSocket stays open.
+        session.provider_opened_at -= 8
+        session.last_audio_at -= module.PROVIDER_IDLE_SECONDS + 1
+        if expected_streams == 1:
+            await until(lambda: session.socket is None and not session.retired)
+
+    await asyncio.wait_for(task, timeout=2)
+    assert phone.closed == (1008, 'daily_limit')

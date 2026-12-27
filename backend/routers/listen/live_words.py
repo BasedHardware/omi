@@ -334,6 +334,7 @@ class LiveWordsSession:
                     break
                 if self.provider_opened_at is not None and now - self.provider_opened_at >= 10:
                     self._meter(now)
+                if self.provider_seconds > self._daily_budget_charged:
                     await self._charge_daily_budget()
                     if self.stop_reason is not None:
                         break
@@ -342,9 +343,17 @@ class LiveWordsSession:
                 break
             if self.socket is not None and live_stt_socket_is_dead(self.socket):
                 self._provider_lost()
+                if self.fallback_mode and self.provider_seconds > self._daily_budget_charged:
+                    await self._charge_daily_budget()
+                    if self.stop_reason is not None:
+                        break
             elif self.socket is not None and now - self.last_audio_at >= PROVIDER_IDLE_SECONDS:
                 # Quiet: give the provider stream back and keep the phone's connection.
                 self._retire_provider('provider_idle')
+                if self.fallback_mode and self.provider_seconds > self._daily_budget_charged:
+                    await self._charge_daily_budget()
+                    if self.stop_reason is not None:
+                        break
             await self._cut_retired(now)
             if self.pending:
                 self._dial()
