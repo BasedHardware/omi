@@ -427,7 +427,7 @@ def test_delete_during_capture_rearms_purge_at_settlement(strict, monkeypatch):
     monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda firestore_client=None: strict)
     monkeypatch.setattr(storage, 'delete_privacy_conversation_audio', lambda *a: erased.append(a))
     monkeypatch.setattr(
-        service.conversations_db, 'update_conversation', lambda uid, cid, patch: strict.rows[R].update(patch)
+        service.conversations_db, 'update_conversation', lambda uid, cid, patch, **_kw: strict.rows[R].update(patch)
     )
     service.purge_audio('synthetic', 'r')
     assert erased == [('synthetic', 'r')]
@@ -510,7 +510,9 @@ def purge_world(strict, monkeypatch):
 
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', purge_batch_owner)
     monkeypatch.setattr(
-        service.conversations_db, 'update_conversation', lambda uid, cid, patch: strict.rows[_row(cid)].update(patch)
+        service.conversations_db,
+        'update_conversation',
+        lambda uid, cid, patch, **_kw: strict.rows[_row(cid)].update(patch),
     )
     return calls
 

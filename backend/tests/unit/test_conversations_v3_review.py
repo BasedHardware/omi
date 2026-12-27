@@ -1098,7 +1098,7 @@ async def test_processing_and_purge_sweeps_cursor_past_errors_and_1000_rows(monk
     monkeypatch.setattr(store, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(service, 'enqueue', lambda uid, **_: enqueued.append(uid))
     monkeypatch.setattr(service, 'purge_audio', purge)
-    monkeypatch.setattr(service.conversations_db, 'update_conversation', lambda *a: retries.append(a))
+    monkeypatch.setattr(service.conversations_db, 'update_conversation', lambda *a, **_kw: retries.append(a))
     assert await service.sweep() == 1001
     assert len(enqueued) == len(purged) == 1001
     assert retries[0][2]['v3_audio_purge_pending']
