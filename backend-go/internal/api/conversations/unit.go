@@ -97,6 +97,7 @@ type Detail struct {
 	Photos                                 []Photo
 	SharedPeople                           []SharedPerson
 	MeetingType                            *string
+	HasMeetingType                         bool
 	Participants                           []any
 	AppResults                             []AppResult
 	StoredTiming                           *Timing

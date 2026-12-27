@@ -32,6 +32,7 @@ type mcpReads struct {
 func (b *batch) mcpProduct() (*mcpReads, error) {
 	secret := os.Getenv("ENCRYPTION_SECRET")
 	p := &mcpReads{batch: b, conversations: conversationviews.New(b.docs, crypt.New(secret)).WithMCPSearchCursor(secret, cursorTTL(os.Getenv("FSR_CONVERSATION_CURSOR_TTL_SECONDS"))), memories: memorystore.New(b.docs)}
+	p.conversations.WithMCPSearchHistory(b.listConfig().FreeHistory)
 	ttl, err := strconv.Atoi(strings.TrimSpace(os.Getenv("MEMORY_V3_CURSOR_TTL_SECONDS")))
 	if err != nil {
 		ttl = 86400

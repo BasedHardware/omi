@@ -21,10 +21,13 @@ import (
 func (s *Store) sharedDetail(ctx context.Context, tx docstore.TenantReadTx, owner, id string) (Detail, error) {
 	ctx, cancel, b := s.viewContext(ctx)
 	defer cancel()
+	if err := b.charge(1); err != nil {
+		return Detail{}, ErrUnsupported
+	}
 	src := convstore.New(tx, owner, &b.Budget)
 	stored, found, err := src.Get(id)
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, ErrUnsupported
 	}
 	f := stored.Fields
 	if !found || f["id"] != id || f["deleted"] == true || f["recording"] == true || f["sync_merged_into"] != nil && f["sync_merged_into"] != "" {
@@ -32,15 +35,15 @@ func (s *Store) sharedDetail(ctx context.Context, tx docstore.TenantReadTx, owne
 	}
 	marked, err := src.Tombstoned(id)
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, ErrUnsupported
 	}
-	cards := disclosure.New(tx, owner)
+	cards := disclosure.New(speechReader{tx, b, pageMarkers{}}, owner)
 	if marked || f["visibility"] != "public" && f["visibility"] != "shared" {
 		return Detail{}, ErrMissing
 	}
 	allowed, err := cards.PairingAllows(f)
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, ErrUnsupported
 	}
 	if !allowed {
 		return Detail{}, ErrMissing
@@ -61,6 +64,9 @@ func (s *Store) sharedCard(ctx context.Context, tx docstore.TenantReadTx, owner 
 	if spent != nil {
 		return Detail{}, spent
 	}
+	if decoded.Outcome == "empty" || decoded.Outcome == "dropped" {
+		return Detail{}, ErrUnsupported
+	}
 	reveal := func(raw any, compressed bool) (any, error) {
 		return storedcodec.RevealJSON(s.codec, owner, raw, compressed)
 	}
@@ -75,7 +81,7 @@ func (s *Store) sharedCard(ctx context.Context, tx docstore.TenantReadTx, owner 
 		return Detail{}, ErrMissing
 	}
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, ErrUnsupported
 	}
 	if err := homeproject.CardHold(card, now); err != nil {
 		return Detail{}, ErrUnsupported
@@ -98,16 +104,22 @@ func (s *Store) projectShared(tx docstore.TenantReadTx, owner string, card readm
 		}
 		projected.Transcript = openedEnhancedParts(turns)
 	}
-	detail, err := s.decodeDetail(owner, projected, stored.UpdateTime, true, false)
+	detail, err := s.projectFields(owner, projected, stored.UpdateTime)
 	if err != nil {
 		return Detail{}, err
 	}
 	if note, ok := card["structured"].(map[string]any); ok {
+		_, detail.HasMeetingType = note["meeting_type"]
 		if meeting, ok := note["meeting_type"].(string); ok {
 			detail.MeetingType = &meeting
 		}
 		if people, ok := note["participants"].([]any); ok {
 			detail.Participants = people
+		}
+	}
+	for i := range detail.Segments {
+		if id := detail.Segments[i].ID; id == nil || *id == "" {
+			detail.Segments[i].ID = new(rowprep.LegacySegmentID(detail.ID, i))
 		}
 	}
 	detail.SharedPeople, err = sharedPeople(tx, detail.Segments)

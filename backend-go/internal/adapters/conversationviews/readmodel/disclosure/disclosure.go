@@ -59,10 +59,11 @@ type Reader interface {
 
 // Cards answers for one owner within one snapshot.
 type Cards struct {
-	read    Reader
-	owner   string
-	sources map[string]source
-	user    map[string]any // the owner's document, once read
+	ownerPage bool
+	read      Reader
+	owner     string
+	sources   map[string]source
+	user      map[string]any // the owner's document, once read
 }
 
 // source is a stored recording (nil fields: none) and whether its own deletion marker exists.
@@ -74,6 +75,14 @@ type source struct {
 // New returns the owner's disclosure rules over one snapshot.
 func New(read Reader, owner string) *Cards {
 	return &Cards{read: read, owner: owner, sources: map[string]source{}}
+}
+
+// OwnerPage applies visible_cards(owner=True). The card carries the plan
+// decision, and its recordings are shared by the rows in this batch.
+func OwnerPage(read Reader, owner string) *Cards {
+	c := New(read, owner)
+	c.ownerPage = true
+	return c
 }
 
 // Allowed is media_disclosure.is_visible without the deletion marker, which the detail read
@@ -125,6 +134,9 @@ func (c *Cards) project(row readmodel.Row, owner bool) (readmodel.Row, bool, err
 	if err != nil {
 		return nil, false, err
 	}
+	if c.ownerPage && claims.clear(row) {
+		return row, false, nil
+	}
 	if claims.uncertain {
 		if !owner {
 			return nil, false, ErrHidden
@@ -133,6 +145,15 @@ func (c *Cards) project(row readmodel.Row, owner bool) (readmodel.Row, bool, err
 		return card, true, err
 	}
 	return claims.project(row)
+}
+
+// An owner page keeps the entire card if no unavailable time reaches it.
+func (c *claims) clear(row readmodel.Row) bool {
+	if c.withheld {
+		return false
+	}
+	card, ok := bounds(row)
+	return len(c.removed) == 0 || ok && !slices.ContainsFunc(c.removed, func(w window) bool { return reaches(row, card, w) })
 }
 
 // gather reads the card's recordings, then the deletion marker of every other card that claims
@@ -176,6 +197,10 @@ func (c *Cards) gather(cid string, ids []string, owner bool) (*claims, error) {
 
 // load reads recordings and their deletion markers, as media_disclosure._load.
 func (c *Cards) load(ids []string) error {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { _, ok := c.sources[id]; return ok })
+	if len(ids) == 0 {
+		return nil
+	}
 	rows, err := c.read.GetMasked(conversations, ids, sourceFields())
 	if err != nil {
 		return unread(err)
@@ -237,7 +262,7 @@ func (c *Cards) recording(id string) (fields map[string]any, blocked bool, err e
 	if src.fields == nil || field(src.fields, "id", id) != any(id) || field(src.fields, "owner_uid", c.owner) != any(c.owner) {
 		return nil, false, ErrHidden
 	}
-	if src.marked || truthy(src.fields["v3_audio_erased"]) || truthy(src.fields["v3_audio_purge_pending"]) || truthy(src.fields["is_locked"]) {
+	if src.marked || truthy(src.fields["v3_audio_erased"]) || truthy(src.fields["v3_audio_purge_pending"]) || !c.ownerPage && truthy(src.fields["is_locked"]) {
 		return src.fields, true, nil
 	}
 	allowed, err := c.PairingAllows(src.fields)

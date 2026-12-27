@@ -433,7 +433,11 @@ func PresentSharedNote(row readmodel.Row) readmodel.Row {
 	last := 0
 	for _, loc := range sharedReferences.FindAllStringSubmatchIndex(overview, -1) {
 		if loc[0] > 0 && overview[loc[0]-1] == ']' {
-			continue
+			if overview[loc[0]] == '(' {
+				continue
+			}
+			// Retry at the opening parenthesis after a space, as Python's lookbehind does.
+			loc[0]++
 		}
 		tokens := splitTokens(overview[loc[2]:loc[3]])
 		if !slices.ContainsFunc(tokens, func(id string) bool { return !ids[id] }) {

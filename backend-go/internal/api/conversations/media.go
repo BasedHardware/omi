@@ -70,9 +70,14 @@ func renderShared(row Detail) apix.Output {
 	full := Render(row)
 	body := make(map[string]any)
 	for _, key := range []string{"id", "created_at", "started_at", "finished_at", "language", "source",
-		"status", "visibility", "structured", "apps_results", "plugins_results"} {
+		"status", "visibility", "structured", "apps_results"} {
 		body[key] = full[key]
 	}
+	plugins := make([]map[string]any, 0, len(row.AppResults))
+	for _, app := range row.AppResults {
+		plugins = append(plugins, map[string]any{"plugin_id": app.AppID, "content": app.Content})
+	}
+	body["plugins_results"] = plugins
 	if note, ok := body["structured"].(map[string]any); ok {
 		sharedNote(row, note)
 	}

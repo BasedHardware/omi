@@ -377,9 +377,16 @@ func (s *Store) readMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.R
 	if len(rows) != 1 || rows[0].Path != target || playback.Quarantined(rows[0].Fields) {
 		return storedDetail{}, nil, ErrMissing
 	}
-	deleted, err := hasTombstone(tx, q.ID)
+	if err := budget.charge(1); err != nil {
+		return storedDetail{}, nil, err
+	}
+	markers, err := tx.DeletedConversations([]string{q.ID})
 	if err != nil {
 		return storedDetail{}, nil, err
+	}
+	deleted, checked := markers[q.ID]
+	if !checked {
+		return storedDetail{}, nil, docstore.ErrDeletionsUnread
 	}
 	if deleted {
 		return storedDetail{}, nil, ErrMissing

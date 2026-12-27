@@ -115,6 +115,9 @@ func (s *Store) members(ctx context.Context, c apix.Call, id string) (recording,
 		}
 		return s.expand(&rec, tx, uid, root, anchor)
 	})
+	if errors.Is(err, docstore.ErrDeletionsUnread) {
+		return recording{}, &apix.Error{Status: 503, Reason: "speaker_refused", Detail: "Transcript unavailable", Header: map[string]string{"Retry-After": "2"}}
+	}
 	return rec, fence(err)
 }
 
@@ -141,7 +144,7 @@ func (s *Store) expand(rec *recording, tx *docstore.Tx, uid string, root docstor
 	}
 	gone, err := removed(tx, uid, root, rows)
 	if err != nil {
-		return err
+		return errors.Join(docstore.ErrDeletionsUnread, err)
 	}
 	count := len(array(anchor["transcript_segments"]))
 	indexed := false

@@ -3,6 +3,7 @@ package conversations
 import (
 	"regexp"
 	"strings"
+	"time"
 )
 
 // SharedPerson contains only the public speaker label.
@@ -50,8 +51,8 @@ func sharedNote(row Detail, note map[string]any) {
 		events = append(events, event)
 	}
 	note["sections"], note["action_items"], note["events"] = sections, actions, events
-	if row.MeetingType != nil {
-		note["meeting_type"] = *row.MeetingType
+	if row.HasMeetingType || row.MeetingType != nil {
+		note["meeting_type"] = row.MeetingType
 	}
 	if row.Participants != nil {
 		note["participants"] = sharedParticipants(row.Participants)
@@ -82,6 +83,9 @@ func sharedParticipants(raw []any) []map[string]any {
 func copyShared(dst, src map[string]any, keys ...string) {
 	for _, key := range keys {
 		if v, ok := src[key]; ok {
+			if stamp, ok := v.(time.Time); ok {
+				v = wireTime(stamp)
+			}
 			dst[key] = v
 		}
 	}

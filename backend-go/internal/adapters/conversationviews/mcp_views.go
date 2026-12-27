@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -18,7 +19,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
-const mcpDetailMask = mcpCardMask + " structured.sections transcript_segments transcript_segments_compressed manual_speaker_assignments manual_speaker_assignments_compressed has_transcript_corrections transcript_correction_overlay processing_deferred"
+const mcpDetailMask = mcpCardMask + " v3_recording_ids v3_derived v3_audio_erased v3_audio_purge_pending capture_time_trust manual_end early_recording_opened client_device_id device_key capture_device_key structured.sections transcript_segments transcript_segments_compressed manual_speaker_assignments manual_speaker_assignments_compressed has_transcript_corrections transcript_correction_overlay processing_deferred"
 
 // All detail-bearing views use the same owner snapshot, visibility and
 // transcript preparation. The caller checks the tombstone before entry.
@@ -39,8 +40,7 @@ func (s *Store) prepareMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoaut
 	if err = s.prepareMCPSpeech(tx, uid, q.ID, &row, r, budget); err != nil {
 		return storedDetail{}, nil, err
 	}
-	card, err := mcpCard(r, q.Zone)
-	return row, card, err
+	return s.projectMCPSpeech(tx, uid, q, r, budget, row)
 }
 
 func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *storedDetail, r docstore.ScanRow, budget *viewBudget) error {
@@ -142,6 +142,7 @@ func (s *Store) mcpCards(tx docstore.TenantReadTx, uid string, rows []docstore.S
 }
 
 func (s *Store) listSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, r docstore.ScanRow, card mcpDoc, budget *viewBudget) error {
+	selectedFields := q.Fields
 	q.Cursor, q.Offset, q.ID = "", 0, mcpValue[string](card["id"])
 	q.Fields, q.FieldSelection, q.Participants, q.Summary = nil, nil, true, false
 	if !q.ExplicitFormat {
@@ -156,7 +157,7 @@ func (s *Store) listSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.Read
 		return ErrMissing
 	}
 	r.Fields = data
-	row, _, err := s.prepareMCPDetail(tx, uid, q, r, budget)
+	row, projected, err := s.prepareMCPDetail(tx, uid, q, r, budget)
 	if errors.Is(err, ErrLocked) {
 		card["transcript_error"] = mcpDoc{"code": "paid_plan_required", "message": "A paid plan is required to access this conversation."}
 		return nil
@@ -164,6 +165,12 @@ func (s *Store) listSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.Read
 	if err != nil {
 		return err
 	}
+	selected, err := selectMCPFields(projected, selectedFields)
+	if err != nil {
+		return err
+	}
+	clear(card)
+	maps.Copy(card, selected)
 	page, err := s.mcpTranscript(uid, row, mcpDoc{}, q)
 	if err != nil {
 		return err
@@ -286,24 +293,30 @@ func (s *Store) batchDetails(tx docstore.TenantReadTx, uid string, q mcpoauth.Re
 		if i < offset {
 			continue
 		}
-		if len(omitted) == 0 {
-			q.ID = id
-			item, err := s.batchDetail(tx, uid, q, r, budget)
-			if err != nil {
-				return nil, err
-			}
-			remaining -= mcpSize(item) + 2
-			if remaining >= 0 {
-				items = append(items, item)
-				out["truncated"] = out["truncated"] == true || item["truncated"] == true
-				continue
-			}
-			if len(items) == 0 {
-				return nil, mcpoauth.ReadError(400, "Request fewer fields or a smaller transcript.")
-			}
-			out["truncated"] = true
-			out["next_cursor"] = mcpoauth.ListCursor(uid, "get_conversations_by_ids", filters, mcpDoc{"offset": i})
+		if len(omitted) != 0 {
+			omitted = append(omitted, id)
+			continue
 		}
+		q.ID = id
+		item, err := s.batchDetail(tx, uid, q, r, budget)
+		if errors.Is(err, ErrMissing) {
+			missing = append(missing, id)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		remaining -= mcpSize(item) + 2
+		if remaining >= 0 {
+			items = append(items, item)
+			out["truncated"] = out["truncated"] == true || item["truncated"] == true
+			continue
+		}
+		if len(items) == 0 {
+			return nil, mcpoauth.ReadError(400, "Request fewer fields or a smaller transcript.")
+		}
+		out["truncated"] = true
+		out["next_cursor"] = mcpoauth.ListCursor(uid, "get_conversations_by_ids", filters, mcpDoc{"offset": i})
 		omitted = append(omitted, id)
 	}
 	out["conversations"], out["not_found"], out["omitted_ids"], out["next_ids"] = items, missing, omitted, omitted

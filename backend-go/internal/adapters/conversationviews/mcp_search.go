@@ -3,58 +3,50 @@ package conversationviews
 import (
 	"context"
 	"errors"
-	"regexp"
-	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
-
-	"golang.org/x/text/cases"
-	"golang.org/x/text/unicode/norm"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 var errDeferredSpeech = errors.New("transcript search deferred")
 
-// MCPLiteral reads transcript text only from the caller's snapshot. Reserve
-// half of the 50 document budget for marker reads and charge part reads too.
+// MCPLiteral reads transcript text only from the caller's snapshot. Allow
+// a total of 50 documents for rows, parts, markers and source checks.
 func (s *Store) MCPLiteral(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) (map[string]any, error) {
 	ctx, cancel, budget := s.viewContext(ctx)
 	defer cancel()
 	uid := c.Tenant()
+	var history *historyRule
+	if q.ID == "" && s.speechHistory != nil {
+		if payload, on := s.speechHistory(ctx, c); on {
+			history = parseHistory(payload, "", "")
+		}
+	}
 	var result mcpDoc
 	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		var e error
 		if q.ID != "" {
-			row, card, e := s.readMCPDetail(tx, uid, q, budget)
-			if errors.Is(e, errDeferredSpeech) {
-				result = literalEnvelope([]mcpDoc{}, 1, 0, true)
-				return nil
-			}
-			if e != nil {
-				return e
-			}
-			segments, e := s.mcpSegments(uid, row)
-			if e != nil {
-				return e
-			}
-			matches := []mcpDoc{}
-			if match := literalMatch(card, segments, q.Query); match != nil {
-				matches = append(matches, match)
-			}
-			result = literalEnvelope(matches, 1, 0, true)
-			return nil
+			result, e = s.scopedSpeech(tx, uid, q, budget)
+			return e
 		}
+		budget.Charged = 0
 		budget.MaxDocuments = 50
 		budget.ReadDeadline = budget.clk.Now().Add(4 * time.Second)
-		var e error
-		result, e = s.scanSpeech(tx, uid, q, budget)
+		var cutoff *time.Time
+		if historyApplies(tx, history, q.Now) {
+			cutoff = new(q.Now.UTC().AddDate(0, 0, -history.Days))
+		}
+		result, e = s.scanSpeech(ctx, tx, uid, q, budget, cutoff)
+		if e == nil && cutoff != nil {
+			note := "[Conversations from before " + cutoff.Format(time.DateOnly) + " are hidden on the free plan and were not searched. Do not say they do not exist; the user can upgrade their plan to access them.]"
+			result["warning"] = strings.TrimSpace(mcpValue[string](result["warning"]) + " " + note)
+		}
 		return e
 	})
 	if errors.Is(err, ErrMissing) {
@@ -64,6 +56,30 @@ func (s *Store) MCPLiteral(ctx context.Context, c apix.Call, q mcpoauth.ReadQuer
 		return nil, mcpoauth.ReadError(402, "A paid plan is required to access this conversation.")
 	}
 	return result, err
+}
+
+func (s *Store) scopedSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, budget *viewBudget) (mcpDoc, error) {
+	row, card, err := s.readMCPDetail(tx, uid, q, budget)
+	if errors.Is(err, docstore.ErrDeletionsUnread) || errors.Is(err, disclosure.ErrUnread) || errors.Is(err, readmodel.ErrBudgetExhausted) {
+		retry := mcpoauth.ReadError(503, "Transcript search unavailable. Retry shortly.")
+		retry.Header = map[string]string{"Retry-After": "2"}
+		return nil, retry
+	}
+	if errors.Is(err, errDeferredSpeech) {
+		return literalEnvelope([]mcpDoc{}, 1, 0, true), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	segments, err := s.mcpSegments(uid, row)
+	if err != nil {
+		return nil, err
+	}
+	matches := []mcpDoc{}
+	if match := literalMatch(card, segments, q.Query); match != nil {
+		matches = append(matches, match)
+	}
+	return literalEnvelope(matches, 1, 0, true), nil
 }
 
 func literalEnvelope(matches []mcpDoc, examined, unreadable int, complete bool) mcpDoc {
@@ -80,11 +96,23 @@ func (s *Store) WithMCPSearchCursor(key string, ttl time.Duration) *Store {
 	return s
 }
 
-func (s *Store) searchPage(q mcpoauth.ReadQuery, uid string) (docstore.GroupScan, string, error) {
+// WithMCPSearchHistory binds account searches to the existing free-history rule.
+func (s *Store) WithMCPSearchHistory(rule func(context.Context, apix.Call) (string, bool)) *Store {
+	s.speechHistory = rule
+	return s
+}
+
+func (s *Store) searchPage(q mcpoauth.ReadQuery, uid string, cutoff *time.Time) (docstore.GroupScan, string, error) {
 	args := readmodel.ScopeDict{"surface": "transcript-search-v1", "uid": uid, "query": q.Query, "start": nil, "end": nil}
-	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(mcpDetailMask), Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true, Limit: 25}
+	scan := docstore.GroupScan{Collection: "conversations", FullDocument: true, Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true, Limit: 25}
 	if q.Start != nil {
 		args["start"] = *q.Start
+	}
+	// The moving floor is not part of the signed query.
+	if cutoff != nil && (q.Start == nil || q.Start.Before(*cutoff)) {
+		q.Start = cutoff
+	}
+	if q.Start != nil {
 		scan.Filters = append(scan.Filters, docstore.Filter{Field: "created_at", Operator: ">=", Value: *q.Start})
 	}
 	if q.End != nil {
@@ -102,8 +130,12 @@ func (s *Store) searchPage(q mcpoauth.ReadQuery, uid string) (docstore.GroupScan
 	return scan, scope, nil
 }
 
-func (s *Store) scanSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, b *viewBudget) (mcpDoc, error) {
-	scan, scope, err := s.searchPage(q, uid)
+func (s *Store) scanSpeech(ctx context.Context, tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, b *viewBudget, cutoff *time.Time) (mcpDoc, error) {
+	scan, scope, err := s.searchPage(q, uid, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := s.newSpeechScan(tx, uid, b, q.Zone)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +144,7 @@ func (s *Store) scanSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.Read
 	for page.examined < limit {
 		// As in transcript_search.py, give the first row the full allowance.
 		// Later batches commit only after every row and marker fits.
-		scan.Limit = min(4, limit-page.examined, (b.MaxDocuments-b.Charged)/2)
+		scan.Limit = min(4, limit-page.examined, b.MaxDocuments-b.Charged)
 		if scan.Limit == 0 || b.charge(0) != nil {
 			break
 		}
@@ -123,7 +155,7 @@ func (s *Store) scanSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.Read
 		if err != nil {
 			return nil, err
 		}
-		next, err := s.speechBatch(tx, uid, q, b, rows, page)
+		next, err := s.speechBatch(ctx, reader, q, rows, page)
 		if errors.Is(err, readmodel.ErrBudgetExhausted) {
 			break
 		}
@@ -150,37 +182,93 @@ type speechPage struct {
 	through              *string
 }
 
-func (s *Store) speechBatch(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, b *viewBudget, rows []docstore.ScanRow, page speechPage) (speechPage, error) {
-	if err := b.charge(2 * len(rows)); err != nil || len(rows) == 0 {
+type speechCandidate struct {
+	row        readmodel.Row
+	unreadable bool
+}
+
+func (s *Store) speechBatch(ctx context.Context, scan *speechScan, q mcpoauth.ReadQuery, rows []docstore.ScanRow, page speechPage) (speechPage, error) {
+	if err := scan.budget.charge(len(rows)); err != nil || len(rows) == 0 {
 		return page, err
 	}
-	ids, markers, err := speechMarkers(tx, rows)
-	if err != nil {
+	prepared := make([]speechCandidate, len(rows))
+	var ids []string
+	for i, r := range rows {
+		visible, err := speechVisible(r.Fields, q.Now)
+		if err != nil {
+			return page, err
+		}
+		if !visible {
+			continue
+		}
+		id := mcpValue[string](mcpPosition(r)["id"])
+		row, err := s.searchRow(ctx, scan, id, r.Fields, q.Now)
+		if errors.Is(err, errSpeechRow) {
+			prepared[i].unreadable = true
+			continue
+		}
+		if err != nil {
+			return page, err
+		}
+		prepared[i].row = row
+		ids = append(ids, id)
+	}
+	if err := scan.markers.load(ids, scan.budget, scan.tx.DeletedConversations); err != nil {
 		return page, err
+	}
+	if err := scan.collect(q, rows, prepared, &page); err != nil {
+		return page, err
+	}
+	return page, scan.budget.charge(0)
+}
+
+// Project the entire batch before advancing. A source lookup over budget
+// rolls back the whole batch, even when an early row would fill the page.
+func (scan *speechScan) projectBatch(prepared []speechCandidate, now time.Time) error {
+	cards := disclosure.OwnerPage(scan.speechReader, scan.owner)
+	for i, candidate := range prepared {
+		if candidate.row == nil {
+			continue
+		}
+		card, err := scan.project(cards, candidate.row, now)
+		switch {
+		case errors.Is(err, docstore.ErrDeletionsUnread):
+			prepared[i] = speechCandidate{unreadable: true}
+		case errors.Is(err, disclosure.ErrHidden):
+			prepared[i] = speechCandidate{}
+		case err != nil:
+			return err
+		default:
+			prepared[i].row = card
+		}
+	}
+	return nil
+}
+
+// Count only the rows before the cursor, even if we prepared a larger batch.
+func (scan *speechScan) collect(q mcpoauth.ReadQuery, rows []docstore.ScanRow, prepared []speechCandidate, page *speechPage) error {
+	if err := scan.projectBatch(prepared, q.Now); err != nil {
+		return err
 	}
 	for i, r := range rows {
 		if len(page.matches) >= q.Limit {
 			break
 		}
-		q.ID = ids[i]
-		pos := readmodel.Position{ID: q.ID, CreatedAt: mcpValue[time.Time](r.Fields["created_at"])}
-		if !markers[i].Exists && speechVisible(r, q) {
-			match, through, err := s.rowMatch(tx, uid, q, r, b)
-			switch {
-			case errors.Is(err, crypt.ErrUnreadable), errors.Is(err, storedcodec.ErrUndecodable):
+		candidate := prepared[i]
+		if candidate.unreadable {
+			page.unreadable++
+		} else if candidate.row != nil {
+			match, through, err := scan.match(candidate.row, q)
+			if err != nil {
 				page.unreadable++
-			case err != nil:
-				return page, err
-			default:
-				if !page.add(match, through) {
-					return page, nil
-				}
+			} else if !page.add(match, through) {
+				break
 			}
 		}
-		page.last = pos
+		page.last = readmodel.Position{ID: mcpValue[string](mcpPosition(r)["id"]), CreatedAt: mcpValue[time.Time](r.Fields["created_at"])}
 		page.examined++
 	}
-	return page, b.charge(0)
+	return nil
 }
 
 func (page *speechPage) add(match mcpDoc, through string) bool {
@@ -211,95 +299,6 @@ func (s *Store) partialSpeech(now time.Time, page speechPage, scope string) (mcp
 	return result, nil
 }
 
-func (s *Store) rowMatch(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, r docstore.ScanRow, b *viewBudget) (mcpDoc, string, error) {
-	row, card, err := s.prepareMCPDetail(tx, uid, q, r, b)
-	if err != nil {
-		return nil, "", err
-	}
-	segments, err := s.mcpSegments(uid, row)
-	if err != nil {
-		return nil, "", err
-	}
-	return literalMatch(card, segments, q.Query), mcpValue[string](card["created_at"]), nil
-}
-
-func literalMatch(card mcpDoc, segs []mcpDoc, query string) mcpDoc {
-	hits, more := mcpSnippets(segs, query, 400)
-	if len(hits) == 0 {
-		return nil
-	}
-	summary := mcpValue[mcpDoc](card["structured"])
-	return mcpDoc{"conversation": mcpDoc{"id": card["id"], "title": summary["title"], "created_at": card["created_at"], "started_at": card["started_at"], "finished_at": card["finished_at"]}, "hits": hits, "more_hits": more}
-}
-
-var speechWords = regexp.MustCompile(`[\pL\pN]+`)
-
-func foldSpeech(text string) string {
-	return cases.Fold().String(norm.NFKC.String(text))
-}
-
-// Prefer the phrase. Otherwise every term must occur in this one segment,
-// with single-character terms matching only whole words ("plan B").
-func speechCenter(text, phrase string, terms []string) (int, bool) {
-	if before, _, ok := strings.Cut(text, phrase); ok {
-		return utf8.RuneCountInString(before) + utf8.RuneCountInString(phrase)/2, true
-	}
-	start, end := len(text), 0
-	var words []string
-	for _, term := range terms {
-		if utf8.RuneCountInString(term) == 1 {
-			if words == nil {
-				words = speechWords.FindAllString(text, -1)
-			}
-			if !slices.Contains(words, term) {
-				return 0, false
-			}
-			continue
-		}
-		i := strings.Index(text, term)
-		if i < 0 {
-			return 0, false
-		}
-		start = min(start, i)
-		end = max(end, i+len(term))
-	}
-	if end == 0 {
-		return 0, false
-	}
-	return (utf8.RuneCountInString(text[:start]) + utf8.RuneCountInString(text[:end])) / 2, true
-}
-
-func mcpSnippets(segs []mcpDoc, query string, width int) ([]mcpDoc, bool) {
-	hits := []mcpDoc{}
-	speakers := mcpSpeakers(segs, nil, false)
-	needle := foldSpeech(query)
-	terms := speechWords.FindAllString(needle, -1)
-	for i, seg := range segs {
-		text := strings.Join(strings.Fields(mcpValue[string](seg["text"])), " ")
-		center, found := speechCenter(foldSpeech(text), needle, terms)
-		if !found {
-			continue
-		}
-		if len(hits) == 5 {
-			return hits, true
-		}
-		runes := []rune(text)
-		start := max(0, center-width/2)
-		start = min(start, max(0, len(runes)-width))
-		hit := mcpDoc{"text": string(runes[start:min(len(runes), start+width)]), "segment_index": i, "speaker_key": speakers[i].key, "speaker_label": speakers[i].label}
-		if id, ok := seg["id"].(string); ok {
-			hit["segment_id"] = id
-		}
-		for _, k := range []string{"start", "end"} {
-			if n, ok := mcpSeconds(seg[k]); ok {
-				hit[k] = max(0, n)
-			}
-		}
-		hits = append(hits, hit)
-	}
-	return hits, false
-}
-
 // MCPKeywordCards accepts candidate identities only. Read every card and
 // snippet from the owner snapshot, excluding moved or deleted index hits.
 func (s *Store) MCPKeywordCards(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery, ids []string) (map[string]any, error) {
@@ -321,6 +320,9 @@ func (s *Store) MCPKeywordCards(ctx context.Context, c apix.Call, q mcpoauth.Rea
 			}
 			q.ID = id
 			card, e := s.keywordCard(tx, uid, q, r, budget)
+			if errors.Is(e, ErrMissing) {
+				continue
+			}
 			if e != nil {
 				return e
 			}
@@ -366,17 +368,4 @@ func (s *Store) keywordCard(tx docstore.TenantReadTx, uid string, q mcpoauth.Rea
 	}
 	selected["match_basis"] = basis
 	return selected, nil
-}
-
-func speechVisible(r docstore.ScanRow, q mcpoauth.ReadQuery) bool {
-	return r.Fields["status"] == "completed" && r.Fields["discarded"] == false && listedMCP(r, q) && r.Fields["is_locked"] != true && r.Fields["processing_deferred"] != true
-}
-
-func speechMarkers(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([]string, []docstore.Snapshot, error) {
-	ids := make([]string, len(rows))
-	for i, r := range rows {
-		ids[i] = mcpValue[string](mcpPosition(r)["id"])
-	}
-	markers, err := tx.GetMany("deleted_conversations", ids)
-	return ids, markers, err
 }

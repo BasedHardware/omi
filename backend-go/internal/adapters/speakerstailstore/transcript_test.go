@@ -40,3 +40,18 @@ func TestEncodedRecordingMembers(t *testing.T) {
 	b.put(t, root+"c", row{"transcript_segments": write.Manifest, "v3_derived": true})
 	b.request(t, 7, "", "", 503, "Transcript unavailable")
 }
+
+func TestRecordingMarker(t *testing.T) {
+	b := open(t)
+	b.seed(t)
+	root := "users/" + b.uid
+	b.request(t, 7, "", "", 200, "hello")
+	b.put(t, root+"/conversations/c", row{"id": "bad/id"})
+	out := b.request(t, 7, "", "", 503, "Transcript unavailable")
+	if out.Header["Retry-After"] == "" {
+		t.Fatal("missing retry delay")
+	}
+	b.seed(t)
+	b.put(t, root+"/deleted_conversations/c", row{})
+	b.request(t, 7, "", "", 404, "")
+}
