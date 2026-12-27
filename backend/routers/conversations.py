@@ -3011,7 +3011,7 @@ def _delete_conversation_under_gate(
         from utils.notifications import sync_action_item_reminder
 
         armed = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-        action_items_db.delete_action_items_for_conversation(uid, conversation_id)
+        action_items_db.delete_action_items_for_conversation(uid, conversation_id, owner_deleted=True)
         for item in armed:
             if item.get('due_at') and not item.get('completed'):
                 sync_action_item_reminder(
@@ -3146,7 +3146,7 @@ def erase_interrupted_delete(
                 if not retraction_can_be_skipped(
                     uid, conversation_id, memory_service=memory_service, db_client=db_client
                 ):
-                    memory_service.retract_conversation_memories(uid, conversation_id)
+                    memory_service.retract_conversation_memories(uid, conversation_id, owner_deleted=True)
         _delete_conversation_under_gate(
             conversation_id,
             _DeferredCleanup(),

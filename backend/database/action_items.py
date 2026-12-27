@@ -1214,7 +1214,7 @@ def _remove(uid: str, ids: list[str]) -> int:
     return len(removed_ids)
 
 
-def delete_action_items_for_conversation(uid: str, conversation_id: str) -> int:
+def delete_action_items_for_conversation(uid: str, conversation_id: str, *, owner_deleted: bool = False) -> int:
     """
     Delete all action items for a specific conversation.
 
@@ -1225,7 +1225,9 @@ def delete_action_items_for_conversation(uid: str, conversation_id: str) -> int:
     Returns:
         Number of deleted items
     """
-    return FirestoreActionItems(uid, firestore_client=db).delete_conversation_documents(conversation_id)
+    return FirestoreActionItems(uid, firestore_client=db).delete_conversation_documents(
+        conversation_id, owner_deleted=owner_deleted
+    )
 
 
 def retire_action_items_for_conversation(
@@ -1746,7 +1748,7 @@ class FirestoreActionItems:
         self._post_commit(lambda: bump_action_items_list_version(uid))
         return list(action_item_ids)
 
-    def delete_conversation_documents(self, conversation_id: str) -> int:
+    def delete_conversation_documents(self, conversation_id: str, *, owner_deleted: bool = False) -> int:
         uid = self.space_id
         '\n        Delete all action items for a specific conversation.\n\n        Args:\n            uid: User ID\n            conversation_id: Conversation ID\n\n        Returns:\n            Number of deleted items\n        '
         user_ref = self.client.collection('users').document(uid)
@@ -1760,18 +1762,26 @@ class FirestoreActionItems:
         batch = self._batch()
         count = 0
         total = 0
-        removed_ids = []
+        removed_ids: list[str] = []
+
+        def commit_removed():
+            self._commit_batch(batch)
+            # Merge and compensation also remove tasks, without an owner erasure request.
+            if owner_deleted:
+                keys = removed_ids[-count:]
+                self._post_commit(lambda: review_item_erasure.schedule(uid, 'task', keys, self.client))
+
         for doc in docs:
             self._transaction_write(batch, 'delete', doc.reference)
             removed_ids.append(doc.id)
             count += 1
             total += 1
             if count >= 499:
-                self._commit_batch(batch)
+                commit_removed()
                 batch = self._batch()
                 count = 0
         if count > 0:
-            self._commit_batch(batch)
+            commit_removed()
         for item_id in removed_ids:
             self._post_commit(lambda item_id=item_id: _purge_proactivity_source(uid, item_id))
         if total > 0:

@@ -7,6 +7,8 @@ would crash with "A maximum of 500 operations are allowed on a commit" instead o
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 import database.action_items as action_items_db
 
 UID = "user-chunking"
@@ -96,3 +98,13 @@ def test_batch_set_sync_requested_chunks_past_499(monkeypatch):
 
     assert len(writes) == 1200
     assert commits == [499, 998, 1200]
+
+
+def test_owner_cascade_only_enqueues_tasks_from_committed_batches(monkeypatch):
+    _install_fake_db(monkeypatch, query_docs=_docs(500))
+    notice = MagicMock()
+    monkeypatch.setattr(action_items_db.review_item_erasure, "schedule", notice)
+    monkeypatch.setattr(_RecordingBatch, "commit", MagicMock(side_effect=[None, RuntimeError("second batch")]))
+    with pytest.raises(RuntimeError, match="second batch"):
+        action_items_db.delete_action_items_for_conversation(UID, "conv-1", owner_deleted=True)
+    notice.assert_called_once_with(UID, "task", [f"a{i}" for i in range(499)], action_items_db.db)

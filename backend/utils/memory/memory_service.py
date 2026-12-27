@@ -4767,8 +4767,9 @@ class MemoryService:
         on_authoritative_commit: Optional[Callable[[], None]] = None,
         claim_destructive_gate: bool = True,
         cascade_sources: frozenset[str] = frozenset(),
+        owner_deleted: bool = False,
     ) -> Optional[Dict[str, Any]]:
-        if cascade_sources and not claim_destructive_gate:
+        if (cascade_sources or owner_deleted) and not claim_destructive_gate:
             raise ValueError("A conversation cascade requires the account gate")
         coalesce = firestore_read_levers.lever_enabled('ledger_purge_coalesce', uid)
         deferred_ids: List[str] = []
@@ -4796,7 +4797,13 @@ class MemoryService:
         if on_authoritative_commit is not None:
             on_authoritative_commit()
         self._finish_retraction(
-            uid, conversation_id, cascade_sources, result=result, deferred_ids=deferred_ids, coalesce=coalesce
+            uid,
+            conversation_id,
+            cascade_sources,
+            result=result,
+            deferred_ids=deferred_ids,
+            coalesce=coalesce,
+            owner_deleted=owner_deleted,
         )
         return result
 
@@ -4817,6 +4824,7 @@ class MemoryService:
         deferred_ids: Sequence[str] = (),
         coalesce: bool = False,
         inactive_only: bool = False,
+        owner_deleted: bool = False,
     ) -> None:
         left_alone: set[str] = set()
 
@@ -4902,7 +4910,8 @@ class MemoryService:
             if historical_ids and cascade_sources:
                 self._invalidate_prompt_cache(uid)
         _delete_historical_privacy_overrides(uid, all_ids, db_client=self.db_client)
-        if cascade_sources:
+        # The developer API retracts active memories before receiving the inactive source set.
+        if cascade_sources or owner_deleted:
             review_item_erasure.schedule(uid, 'memory', all_ids, self.db_client)
         if retracted_ids:
             try:

@@ -40,9 +40,12 @@ def _delete_with_tasks(monkeypatch, tasks, vector_batch_fn=None, source_lookup=N
     monkeypatch.setattr(
         conversations_router.action_items_db, 'get_action_items_by_conversation', lambda uid, cid: list(tasks)
     )
-    monkeypatch.setattr(
-        conversations_router.action_items_db, 'delete_action_items_for_conversation', lambda uid, cid: len(tasks)
-    )
+
+    def delete_tasks(uid, cid, *, owner_deleted):
+        assert owner_deleted is True
+        return len(tasks)
+
+    monkeypatch.setattr(conversations_router.action_items_db, 'delete_action_items_for_conversation', delete_tasks)
     notifications = ModuleType('utils.notifications')
     notifications.sync_action_item_reminder = lambda **kwargs: cancelled.append(kwargs)
     monkeypatch.setitem(sys.modules, 'utils.notifications', notifications)

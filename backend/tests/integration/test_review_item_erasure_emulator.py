@@ -244,3 +244,15 @@ def test_notice_write_failure_cannot_refuse_a_delete(plane, monkeypatch, caplog)
     assert action_items.delete_action_item(plane.uid, 'task')
     assert not task.get().exists
     assert 'notice_failed' in caplog.text and 'private error detail' not in caplog.text
+
+
+@pytest.mark.parametrize('owner_deleted', [False, True])
+def test_only_owner_cascade_clears_task_history(plane, owner_deleted):
+    task = review_store.user(plane.uid).collection('action_items').document('task')
+    task.set({'conversation_id': 'c'})
+    edit = _save(plane, 'edit', {'edits': [{'collection': 'action_items', 'document_id': 'task'}]})
+    store = action_items.FirestoreActionItems(plane.uid, firestore_client=plane.client)
+    assert store.delete_conversation_documents('c', owner_deleted=owner_deleted) == 1
+    assert not task.get().exists
+    assert erasure.reconcile() == int(owner_deleted)
+    assert edit.get().exists is not owner_deleted

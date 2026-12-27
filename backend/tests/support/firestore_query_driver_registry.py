@@ -1103,7 +1103,9 @@ _add(
 )
 _add(
     DriverEntry(
-        'database.action_items.delete_action_items_for_conversation', base={'uid': UID, 'conversation_id': 'conv-1'}
+        'database.action_items.delete_action_items_for_conversation',
+        base={'uid': UID, 'conversation_id': 'conv-1'},
+        neutrals={'owner_deleted': (False, 'schedules review cleanup only after the same delete')},
     )
 )
 _add(

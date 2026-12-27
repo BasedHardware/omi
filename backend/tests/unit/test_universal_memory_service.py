@@ -2458,7 +2458,8 @@ def test_single_delete_retries_cleanup_after_canonical_tombstone(service_mod, mo
     cleanup.assert_called_once_with("uid-test", "legacy", db_client=service.db_client, required=True)
 
 
-def test_retract_conversation_suppresses_and_cleans_historical_memories(service_mod, monkeypatch):
+@pytest.mark.parametrize("owner_deleted", [False, True])
+def test_retract_conversation_suppresses_and_cleans_historical_memories(service_mod, monkeypatch, owner_deleted):
     historical = _historical(service_mod, "legacy", content="old conversation")
     historical = historical.memory.model_copy(update={"conversation_id": "conversation-1"})
     historical = service_mod.HistoricalMemoryRecord(
@@ -2479,8 +2480,14 @@ def test_retract_conversation_suppresses_and_cleans_historical_memories(service_
     monkeypatch.setattr(service_mod.HistoricalMemoryAdapter, "cleanup", cleanup)
     monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", review_cleanup)
 
-    service.retract_conversation_memories("uid-test", "conversation-1")
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
+    service.retract_conversation_memories("uid-test", "conversation-1", owner_deleted=owner_deleted)
 
+    if owner_deleted:
+        notice.assert_called_once_with("uid-test", "memory", ["canonical", "legacy"], service.db_client)
+    else:
+        notice.assert_not_called()
     overrides.assert_called_once_with("uid-test", ["canonical", "legacy"], service_mod.MemoryItemStatus.tombstoned)
     review_cleanup.assert_called_once_with(
         "uid-test",
