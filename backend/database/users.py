@@ -911,7 +911,7 @@ def _mark_user_deletion_billing_failed_txn(
         doc_ref,
         {
             'wipe_status': 'billing_failed',
-            **LEDGER_OPT_OUT,
+            **LEDGER_CURSOR_RESET,  # Billing retries reuse the same wipe job.
             'billing_failed_at': datetime.now(timezone.utc),
             'billing_subscription_id': subscription_id or '',
             'billing_error': error,

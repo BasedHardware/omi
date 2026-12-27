@@ -384,7 +384,63 @@ def test_ledger_checkpoint_after_deleted_page_end_and_t7_reopen_are_fenced(clien
     assert 'gateway_ledger_wipe_cursor' not in reopened and 'post_delete_t7_ledger_cursor' not in reopened
 
 
-@pytest.mark.parametrize('operation', ['restore', 'cancel', 'billing_failed', 'immediate', 'grace'])
+@pytest.mark.parametrize('error', ['Stripe timeout', 'resource_missing'])
+def test_billing_retry_keeps_the_same_ledger_wipe_and_t7_check(client, monkeypatch, error):
+    uid = 'billing-retry'
+    marker = client.document(f'account_deletions/{uid}')
+    users_db._mark_user_deletion_wipe_intent_txn(client.transaction(), marker, 'job')
+    cursor = {'job_id': 'job', 'field': 'user_uid', 'after': 'z'}
+    marker.update(
+        {'wipe_status': 'running', 'gateway_ledger_wipe_cursor': cursor, 'post_delete_t7_ledger_cursor': cursor}
+    )
+    day = client.document('llm_gateway_user_days/day')
+    day.set({'uid_hash': user_day_uid_hash(uid)})
+    unstamped = client.document('llm_gateway_attempts/a')
+    unstamped.set({'user_uid': uid})
+    stamped = client.document('llm_gateway_attempts/b')
+    stamped.set({'user_uid': uid, 'ledger_expires_at': datetime.now(timezone.utc) + timedelta(days=30)})
+    monkeypatch.setenv('LLM_GATEWAY_ATTEMPTS_TTL', 'on')
+
+    assert users_db._mark_user_deletion_billing_failed_txn(
+        client.transaction(), marker, uid, None, error, operation_id='billing'
+    )
+    failed = marker.get().to_dict()
+    assert failed['wipe_status'] == 'billing_failed'
+    assert 'gateway_ledger_wipe_cursor' not in failed and 'post_delete_t7_ledger_cursor' not in failed
+    assert day.get().exists and unstamped.get().exists
+
+    # Only an already-gone subscription can be re-enqueued by the reconciler.
+    stale = users_db.DELETION_WIPE_RUNNING_STALE_AFTER
+    if error == 'resource_missing':
+        assert (
+            users_db._claim_deletion_wipe_txn(
+                client.transaction(), marker, timedelta(minutes=10), stale, operation_id='reconcile'
+            )
+            == uid
+        )
+    assert (
+        users_db._claim_deletion_wipe_task_txn(
+            client.transaction(), marker, stale, operation_id='retry', expected_job_id='job'
+        )
+        == 'claimed'
+    )
+    gate = dict(kind='account_deletion', token=f'account-deletion:{uid}', firestore_client=client)
+    legal_holds.acquire_destructive_operation(uid, **gate)
+    users_db.mark_wipe_running(client.transaction(), marker, 'job', 'retry-claim', 'running')
+    marker.update({'wipe_auth_deleted_at': datetime.now(timezone.utc)})
+    proof = ledger_db.purge_gateway_ledger(
+        uid, before_page=lambda: None, expected_job_id='job', claim='retry-claim', firestore_client=client
+    )
+    assert transitions.mark_wipe_completed(client.transaction(), marker, operation_id='complete', ledger_wipe=proof)
+    legal_holds.finish_destructive_operation(uid, outcome='completed', **gate)
+    assert not day.get().exists and not unstamped.get().exists and stamped.get().exists
+    completed = marker.get().to_dict()
+    assert completed['gateway_ledger_wipe_job_id'] == completed['wipe_job_id'] == 'job'
+    result = recheck.run_due_t7_checks(firestore_client=client, now=completed['post_delete_t7_due_at'])
+    assert result['retained_expiring'] == 1 and result['clean'] == 0
+
+
+@pytest.mark.parametrize('operation', ['restore', 'cancel', 'immediate', 'grace'])
 def test_ledger_generation_resets_on_exit_and_new_intent(client, monkeypatch, operation):
     uid = 'reset-owner'
     marker = client.document(f'account_deletions/{uid}')
@@ -402,10 +458,6 @@ def test_ledger_generation_resets_on_exit_and_new_intent(client, monkeypatch, op
     )
     if operation == 'restore':
         assert grace_db._restore_user_deletion_txn(client.transaction(), marker, operation_id='restore') == 'restored'
-    elif operation == 'billing_failed':
-        assert users_db._mark_user_deletion_billing_failed_txn(
-            client.transaction(), marker, uid, None, 'offline', operation_id='billing'
-        )
     elif operation == 'cancel':
         monkeypatch.setattr(users_db, 'account_deletion_firestore_client', lambda: client)
         users_db.cancel_user_deletion_wipe(uid)
