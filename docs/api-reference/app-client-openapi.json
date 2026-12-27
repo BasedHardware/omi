@@ -32717,7 +32717,30 @@
       "ResumeCheck": {
         "additionalProperties": false,
         "properties": {
+          "audio_end_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio End Ms"
+          },
+          "audio_start_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Start Ms"
+          },
           "conversation_id": {
+            "default": "",
             "title": "Conversation Id",
             "type": "string"
           },
@@ -32732,7 +32755,6 @@
           }
         },
         "required": [
-          "conversation_id",
           "recording_session_id"
         ],
         "title": "ResumeCheck",

@@ -240,6 +240,34 @@ void main() {
     expect([parked('a'), parked('b')], [true, true]);
   });
 
+  test('an ambiguous rollover response never sends the unnamed recording, even after manual Sync', () async {
+    await parkedByOldBuild(['a']);
+    restart();
+    final requests = <Object?>[];
+    answer = (id) => askUnexplainedPark(id, 's', () => true, interval: checkedInterval, send: (request) async {
+          requests.add(jsonDecode(request.body));
+          return http.Response('{"detail":"Sync privacy check unavailable"}', 503);
+        });
+    await recheck([
+      (
+        path: path('a'),
+        conversationId: '',
+        recordingSessionId: 's',
+        askable: true,
+        interval: (startMs: 2100000, endMs: 2200000)
+      )
+    ]);
+    expect(requests, [
+      {'recording_session_id': 's', 'no_stored_reason': true, 'audio_start_ms': 2100000, 'audio_end_ms': 2200000}
+    ]);
+    restart();
+    await gate.retry503([path('a')]);
+    await expectLater(gate.upload([File(path('a'))], recordingSessionId: 's'), held);
+    expect(posts, 0);
+    expect(parked('a'), isTrue);
+    expect(await File(path('a')).exists(), isTrue);
+  });
+
   test('a denied session-only check survives restart and manual sync', () async {
     await parkedByOldBuild(['a']);
     restart();

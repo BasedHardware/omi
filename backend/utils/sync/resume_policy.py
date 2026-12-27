@@ -8,6 +8,8 @@ from pydantic import BaseModel, ConfigDict, StrictBool, StrictInt, field_validat
 
 from config.capture_retention import RETAINED_AT
 from config.record_wal_duplicate import MERGE_PLAN_FIELD, has_duplicate_custody
+from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
+from database import late_rollover_reads, record_resume_reads
 from database.batch_engine_pin import requires_python_byok
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 
@@ -122,17 +124,42 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> boo
     return result.startswith('allowed')
 
 
-def _inside_first(row: dict[str, object], body: ResumeCheck) -> bool:
-    # A session ID can outlive a rollover. Only the interior of the verified first card is attributable here.
+def _isolated_interval(view: 'FirestoreTransaction', uid: str, first: str, row: dict, body: ResumeCheck) -> bool:
+    """A closed first card can have an overstated end. Rule out its neighbours in the same snapshot."""
     start, end = row.get('started_at'), row.get('finished_at')
     if not isinstance(start, datetime) or not isinstance(end, datetime) or not start.tzinfo or not end.tzinfo:
         return False
-    if body.audio_start_ms is None or body.audio_end_ms is None:
+    if body.audio_start_ms is None or body.audio_end_ms is None or view.read_budget is None:
         return False
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    return (start - epoch) // timedelta(microseconds=1) < body.audio_start_ms * 1000 and body.audio_end_ms * 1000 < (
-        end - epoch
-    ) // timedelta(microseconds=1)
+    left = epoch + timedelta(milliseconds=body.audio_start_ms)
+    right = epoch + timedelta(milliseconds=body.audio_end_ms)
+    if not start < left < right < end:
+        return False
+    margin = timedelta(seconds=CLOCK_SKEW_SECONDS)
+    low, high = left - margin, right + margin
+    args = view.client, view.transaction, uid
+    timeout = view.read_budget.timeout
+    if record_resume_reads.touching_cards(*args, low, high, timeout(2)) != [first]:
+        return False
+    # Include open cards back to the longest phone recording, as in late_rollover.compare.
+    nearby = record_resume_reads.nearby_cards(*args, low - timedelta(hours=12), high, timeout(2))
+    if len(nearby) >= record_resume_reads.NEARBY_LIMIT:
+        return False
+    for cid, card in nearby:
+        finish = card.get('finished_at')
+        if cid != first and (not isinstance(finish, datetime) or finish >= low):
+            return False
+    markers = late_rollover_reads.deletions_since(
+        view.client, uid, low, transaction=view.transaction, timeout=timeout(2)
+    )
+    # A marker has no reliable end. Only a known later start can rule it out.
+    return markers is not None and all(
+        not marker.get('has_merged_sources')
+        and isinstance(marker.get('started_at'), datetime)
+        and marker['started_at'] > high
+        for marker in markers
+    )
 
 
 def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
@@ -179,7 +206,7 @@ def _decide(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> str:
         origin.get(key) for key in ('deleted_spans', 'send_blocked_spans', 'v3_audio_erased', 'v3_audio_purge_pending')
     ):
         return 'refused'
-    if not body.conversation_id and not _inside_first(origin, body):
+    if not body.conversation_id and not _isolated_interval(view, uid, first, origin, body):
         raise LookupError('Recording interval is ambiguous')
     initial = origin.get('external_data') or {}
     current = target.get('external_data') or {}
