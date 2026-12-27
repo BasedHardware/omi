@@ -1,18 +1,28 @@
-"""From backend with openapi-requirements.txt installed on Linux:
-python -m scripts.bench_home [--mixed] [--seconds 5] [--segments 20]
-Closed loop, one process including ASGI client and in-memory fakes. --mixed repeats with alternating
-Home and health. Inject 40 ms/query, 5 ms/auth and 2 ms/Redis command. Compare identical fixtures, not fleet capacity.
+"""Linux, backend directory, Python 3.11 with openapi-requirements.txt, uvicorn and uvloop.
+python -m scripts.bench_home --pages 300 --segments 20  # repeat with --segments 1
+Open loop requires three CPUs. Replay seeded Poisson arrivals, 5% Home, alternating
+one and two server CPUs. Latency includes dispatch lateness. CPU includes final drain.
+taskset -c 0 python -m scripts.bench_home --startup  # repeat with -c 0,1
+Without either option, run the original closed loop (--mixed adds health requests).
+Fakes inject 40 ms/query, 5 ms/auth and 2 ms/Redis command.
 """
 
 import argparse
 import asyncio
+import gzip
 import logging
+import multiprocessing
 import math
 import os
+import random
 import time
+from itertools import accumulate
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import httpx
+import uvicorn
+import uvloop
 from fastapi import FastAPI
 
 from scripts import export_openapi as offline
@@ -64,7 +74,7 @@ async def run(client, concurrency, mixed):
         round(used, 1),
         percentile(lag, 99) if lag else '-',
         sum(t > 10 for t in home),
-        flush=True
+        flush=True,
     )
 
 
@@ -78,21 +88,172 @@ async def main():
                 await run(client, concurrency, mixed)
 
 
+HOME = '/v1/conversations?limit=50'
+
+
+def pin(cpus):
+    # Linux affinity applies to individual threads. Include existing AnyIO and DB pools.
+    for tid in os.listdir('/proc/self/task'):
+        try:
+            os.sched_setaffinity(int(tid), cpus)
+        except ProcessLookupError:
+            pass
+
+
+async def drive(port, pages, seed):
+    rng = random.Random(seed)
+    async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{port}', trust_env=False, timeout=60) as client:
+
+        async def fetch(path, due):
+            response = await client.get(path)
+            latency = time.monotonic() - due
+            response.raise_for_status()
+            if path == HOME:
+                if len(response.json()) != 50 or response.headers.get('X-Omi-List-Truncated') == 'true':
+                    raise RuntimeError('Incomplete Home page')
+                return latency
+
+        async def control(path, **params):
+            response = await client.post(path, params=params)
+            response.raise_for_status()
+            return response.json()
+
+        # Estimate CPU outside the burn loop once. Freeze the same target across both affinities.
+        await fetch(HOME, 0)
+        await fetch('/small', 0)
+        await control('/begin', n=2)
+        for path in [HOME] * 3 + ['/small'] * 57:
+            await fetch(path, 0)
+        baseline = (await control('/end'))['cpu'] / 60
+        burn = max(0, (0.093 - baseline) / 0.95)
+        print(f'baseline_ms={baseline*1000:.2f} small_added_ms={burn*1000:.2f}', flush=True)
+        print('rps cpus n_home realized_rps cpu_ms_per_req cpu_pct lag99_ms p50_ms p95_ms p99_ms >5_pct >10_pct')
+        for i, rate in enumerate((3, 4, 5, 6, 8)):
+            count = pages * 20
+            arrivals = list(accumulate(rng.expovariate(rate) for _ in range(count)))
+            lists = set(random.Random(seed + rate).sample(range(count), pages))
+            for n in ((2, 1) if i % 2 else (1, 2)):
+                await control('/begin', n=n, burn=burn)
+                start = time.monotonic()
+                pending = []
+                for j, offset in enumerate(arrivals):
+                    due = start + offset
+                    await asyncio.sleep(max(0, due - time.monotonic()))
+                    pending.append(asyncio.create_task(fetch(HOME if j in lists else '/small', due)))
+                samples = [t for t in await asyncio.gather(*pending) if t is not None]
+                stats = await control('/end')
+                print(
+                    rate,
+                    n,
+                    len(samples),
+                    round(count / stats['wall'], 2),
+                    round(1000 * stats['cpu'] / count, 2),
+                    round(100 * stats['cpu'] / stats['wall'] / n, 2),
+                    stats['lag'],
+                    *(percentile(samples, p) for p in (50, 95, 99)),
+                    *(round(100 * sum(t > cutoff for t in samples) / pages, 3) for cutoff in (5, 10)),
+                    flush=True,
+                )
+
+
+def generator(client_cpu, port, pages, seed):
+    pin([client_cpu])
+    asyncio.run(drive(port, pages, seed))
+
+
+async def serve():
+    payload = random.Random(args.seed).randbytes(16384)
+    budget = 0.0
+    lag = []
+    start = cpu = 0.0
+
+    @app.get('/small')
+    def small():
+        # Assumption: a quarter of synthetic CPU is native compression that can release the GIL.
+        begin = time.thread_time()
+        while time.thread_time() - begin < budget * 0.25:
+            gzip.compress(payload, compresslevel=1)
+        while time.thread_time() - begin < budget:
+            sum(i * i for i in range(500))
+        return True
+
+    @app.post('/begin')
+    async def begin(n: int, burn: float = 0):
+        nonlocal start, cpu, budget
+        pin(cores[:n])
+        budget = burn
+        lag.clear()
+        start, cpu = time.monotonic(), time.process_time()
+
+    @app.post('/end')
+    async def end():
+        return dict(cpu=time.process_time() - cpu, wall=time.monotonic() - start, lag=percentile(lag, 99))
+
+    config = uvicorn.Config(app, host='127.0.0.1', port=0, access_log=False, log_config=None)
+    server = uvicorn.Server(config)
+    with config.bind_socket() as sock:
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        while not server.started:
+            if task.done():
+                await task
+                raise RuntimeError('Server failed to start')
+            await asyncio.sleep(0.01)
+        child = multiprocessing.get_context('spawn').Process(
+            target=generator, args=(cores[2], sock.getsockname()[1], args.pages, args.seed)
+        )
+        child.start()
+        try:
+            while child.is_alive():
+                tick = time.monotonic()
+                await asyncio.sleep(0.01)
+                lag.append(max(0, time.monotonic() - tick - 0.01))
+            if child.exitcode:
+                raise RuntimeError('Load generator failed')
+        finally:
+            server.should_exit = True
+            await task
+
+
+async def startup():
+    # Linux /proc reports process start ticks since boot, including time suspended.
+    launch = int(Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19]) / os.sysconf('SC_CLK_TCK')
+    import main as backend
+
+    print('launch_to_import_s', round(time.clock_gettime(time.CLOCK_BOOTTIME) - launch, 3), flush=True)
+    offline.relink_imported_service_singletons(*fixtures)
+    async with backend.app.router.lifespan_context(backend.app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=backend.app), base_url='http://local') as client:
+            (await client.get('/v1/health')).raise_for_status()
+            print('launch_to_health_s', round(time.clock_gettime(time.CLOCK_BOOTTIME) - launch, 3), flush=True)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mixed', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--mixed', action='store_true')
+    modes.add_argument('--pages', type=int)
+    modes.add_argument('--startup', action='store_true')
+    parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--seconds', type=float, default=5)
     parser.add_argument('--segments', type=int, default=20)
     args = parser.parse_args()
-    cores = sorted(os.sched_getaffinity(0))[:2]
-    if len(cores) != 2 or args.seconds <= 0 or args.segments < 0:
-        parser.error('Requires two CPUs, positive seconds and nonnegative segments')
-    os.sched_setaffinity(0, cores)
+    cores = sorted(os.sched_getaffinity(0))
+    if not args.startup and len(cores) < (3 if args.pages else 2):
+        parser.error('Requires two server CPUs and an additional client CPU for --pages')
+    if args.seconds <= 0 or args.segments < 0 or (args.pages is not None and args.pages <= 0):
+        parser.error('Requires positive seconds and pages and nonnegative segments')
+    pin(cores[:2])
+    os.environ.clear()
+    os.environ['PATH'] = os.defpath
+    os.environ['SONIOX_API_KEY'] = 'synthetic'
     logging.disable(logging.CRITICAL)
     offline.configure_hermetic_environment()
     offline._install_import_paths()
     with offline.record_and_block_outbound_network() as attempts:
         fixtures = offline.install_hermetic_dependency_patches()
+        if args.startup:
+            asyncio.run(startup())
+            raise SystemExit
         from fakes.firestore import FakeQuery
         from routers import conversations, other
 
@@ -142,6 +303,9 @@ if __name__ == '__main__':
         app.include_router(conversations.router)
         app.include_router(other.router)
         app.dependency_overrides[conversations.auth.get_current_user_uid] = authenticate
-        asyncio.run(main())
+        if args.pages:
+            uvloop.run(serve())
+        else:
+            asyncio.run(main())
         if attempts:
             raise RuntimeError('Unexpected network attempts')
