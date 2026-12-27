@@ -195,7 +195,11 @@ func (l *mcpList) project(r docstore.ScanRow, id string) (readmodel.Row, error) 
 		}
 		return lines, nil
 	})
-	l.unreadable = errors.Is(err, crypt.ErrUnreadable) || errors.Is(err, storedcodec.ErrUndecodable)
+	l.unreadable = errors.Is(err, crypt.ErrUnreadable) || errors.Is(err, storedcodec.ErrUndecodable) || errors.Is(err, errBadCorrection)
+	if l.unreadable && r.Fields["is_locked"] == true {
+		// Python never lists a locked card whose lines it could not check.
+		return nil, disclosure.ErrHidden
+	}
 	if l.unreadable {
 		// As in visible_cards, keep only the owner's card metadata. A title
 		// (including a user override) may describe speech we cannot check.

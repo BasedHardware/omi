@@ -76,7 +76,7 @@ func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *
 		}
 		data, err = rowprep.CorrectSegments(data, entries)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errBadCorrection, err)
 		}
 	}
 	// Python binds multipart pages to the manifest and its correction document.
@@ -96,11 +96,19 @@ func (s *Store) prepareMCPSpeech(tx docstore.TenantReadTx, uid, id string, row *
 	return nil
 }
 
+// errBadCorrection marks a correction that was read but cannot be used. A failed
+// read never carries it, so a list can retry that and pass over this.
+var errBadCorrection = errors.New("unreadable transcript correction")
+
 func correctionReadError(err error) error {
 	if errors.Is(err, readmodel.ErrBudgetExhausted) {
 		return err
 	}
-	return mcpoauth.ReadError(503, "Transcript corrections unavailable.")
+	unavailable := mcpoauth.ReadError(503, "Transcript corrections unavailable.")
+	if errors.Is(err, rowfacts.ErrOverlay) {
+		return fmt.Errorf("%w: %w", errBadCorrection, unavailable)
+	}
+	return unavailable
 }
 
 func mcpSize(v any) int {
@@ -280,8 +288,11 @@ func readCorrection(tx docstore.TenantReadTx, id string, budget *viewBudget) (mc
 	}
 	var raw mcpDoc
 	found, e := tx.Get([]string{"transcript_corrections", id}, &raw)
-	if e != nil || !found {
-		return nil, mcpoauth.ReadError(503, "Transcript corrections unavailable.")
+	if e == nil && !found {
+		e = rowfacts.ErrOverlay
+	}
+	if e != nil {
+		return nil, correctionReadError(e)
 	}
 	return raw, nil
 }

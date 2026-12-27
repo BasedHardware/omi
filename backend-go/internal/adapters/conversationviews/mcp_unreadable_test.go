@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -15,7 +16,7 @@ import (
 )
 
 func TestMCPListUnreadableBounds(t *testing.T) {
-	for _, kind := range []string{"bad-cipher", "missing-part", "locked-multipart"} {
+	for _, kind := range []string{"bad-cipher", "missing-part", "bad-correction", "missing-correction"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newListFixture(t, clock.Fixed{T: listNow}, nil)
 			since := listNow.Add(-time.Hour)
@@ -43,9 +44,14 @@ func seedUnreadableList(t *testing.T, f listFixture, since time.Time, kind strin
 		if id == "row" {
 			src["deleted_spans"] = []any{mcpDoc{"start": at.Add(8 * time.Second), "end": at.Add(9 * time.Second)}}
 			card["user_title"] = "custom title"
-			if kind == "bad-cipher" {
+			switch kind {
+			case "bad-cipher":
 				card["data_protection_level"], card["transcript_segments"] = "enhanced", "not-a-cipher"
-			} else {
+			case "bad-correction":
+				card["has_transcript_corrections"], card["transcript_correction_overlay"] = true, mcpDoc{"bad": 1}
+			case "missing-correction":
+				card["has_transcript_corrections"] = true
+			default:
 				key := strings.Repeat("a", 64)
 				if kind == "locked-multipart" {
 					card["is_locked"] = true
@@ -58,6 +64,39 @@ func seedUnreadableList(t *testing.T, f listFixture, since time.Time, kind strin
 		}
 		seedDetail(t, f.bench, id, card)
 		seedDetail(t, f.bench, "src-"+id, src)
+	}
+}
+
+// Python leaves a locked multipart card with removed time out of both lists.
+func TestMCPListLockedUnreadable(t *testing.T) {
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	since := listNow.Add(-time.Hour)
+	seedUnreadableList(t, f, since, "locked-multipart")
+	f.store.CountUnreadableMCP = func(float64) { t.Error("counted a card that was not returned") }
+	call := apitest.CallForTest(t, ownerID)
+	for _, ingest := range []*time.Time{nil, &since} {
+		for _, speech := range []bool{false, true} {
+			q := listQuery(listNow)
+			q.Limit, q.Ingested, q.IncludeTranscript = 2, ingest, speech
+			page, err := f.store.MCPList(t.Context(), call, q)
+			cards := mcpValue[[]mcpDoc](page["conversations"])
+			if err != nil || len(cards) != 2 || cards[0]["id"] != "first" || cards[1]["id"] != "last" || page["has_more"] != false {
+				t.Errorf("ingest=%v speech=%v: %v, %v", ingest != nil, speech, page, err)
+			}
+		}
+	}
+}
+
+// A failed correction read must fail the page, not pass for a bad correction.
+func TestCorrectionReadErrors(t *testing.T) {
+	for _, err := range []error{errors.New("refused"), &docstore.CallError{Kind: docstore.KindTransient}, context.DeadlineExceeded, readmodel.ErrBudgetExhausted} {
+		if errors.Is(correctionReadError(err), errBadCorrection) {
+			t.Errorf("%v passed for a bad correction", err)
+		}
+	}
+	got := correctionReadError(rowfacts.ErrOverlay)
+	if e, ok := errors.AsType[*apix.Error](got); !errors.Is(got, errBadCorrection) || !ok || e.Status != 503 {
+		t.Errorf("bad correction = %v, want a marked 503", got)
 	}
 }
 
