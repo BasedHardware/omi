@@ -157,7 +157,9 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 					"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
 					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
 					"retained_without_transcription_at"},
-				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
+				// Only a recording with words proves a repeat (conversationAudio). Rows without them,
+				// thousands on some accounts, must not use up the limit.
+				Filters: []docstore.Filter{{Field: "has_content", Operator: "==", Value: true}, {Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
 			}, func(row docstore.ScanRow) (bool, error) {
 				if reads++; reads > recordedReads {
