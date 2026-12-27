@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, powerMonitor } from 'electron'
 import { systemAudioMuteBridge } from '../audio/systemAudioMute'
 
 // PTT system-audio mute IPC (Track 2 A4). Fire-and-forget `send` channels — never
@@ -12,7 +12,12 @@ export function registerAudioMuteHandlers(): void {
       BrowserWindow.fromWebContents(event.sender)
     )
   })
-  ipcMain.on('audio:restoreSystemAudio', () => {
+  const restore = (): void => {
     void systemAudioMuteBridge.restoreSystemAudio()
-  })
+  }
+  ipcMain.on('audio:restoreSystemAudio', restore)
+  // Focused Space holds bypass the global summon shortcut. Lock or sleep can
+  // swallow key-up before the renderer can send its own restore.
+  powerMonitor.on('lock-screen', restore)
+  powerMonitor.on('suspend', restore)
 }
