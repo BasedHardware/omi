@@ -264,11 +264,13 @@ Future<bool> _scanOnDeviceOverflow({
   Future<LegacyRecordingOwners> loadOwners() async => owners ??= await loadOwnersFn(dir);
 
   var unresolvedOverflow = false;
-  await for (final entry in listDir(dir)) {
+  await for (final candidate in listDir(dir)) {
     if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return false;
-    if (entry is! File) continue;
+    if (candidate is! File) continue;
+    File entry = candidate;
     // This is a discovery prefix, not a separate marker/codec parser.
-    final name = overflowFileBasename(entry.path);
+    final part = entry.path.endsWith('.bin.part');
+    final name = overflowFileBasename(part ? entry.path.substring(0, entry.path.length - 5) : entry.path);
     if (name == null) continue;
 
     if (ledger.nativeWalForFileName(name) == null) {
@@ -276,6 +278,15 @@ Future<bool> _scanOnDeviceOverflow({
       if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return false;
     }
     final existing = ledger.nativeWalForFileName(name);
+    if (part) {
+      if (existing != null) continue;
+      final recovered = await recoverLegacyBatchPart(entry, await loadOwners(), uid);
+      if (recovered == null) {
+        unresolvedOverflow = true;
+        continue;
+      }
+      entry = recovered;
+    }
     if (existing != null) {
       var needsPersist = false;
       if (existing.ownerUid == null || existing.ownerUid!.isEmpty || existing.ownerUid == 'legacy') {

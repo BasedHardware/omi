@@ -1,8 +1,36 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
+
+import 'package:ffi/ffi.dart';
+import 'package:uuid/uuid.dart';
+
 import 'package:omi/utils/off_ui_isolate.dart';
+
 import 'native_custody_diagnostics.dart';
 import 'native_recording_sign_in.dart';
+
+// A plain File.rename can replace another scan's winner. Darwin has an
+// exclusive rename. On Android link the same inode first to retain birth time.
+final _renameExclusive = DynamicLibrary.process().lookupFunction<Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Uint32),
+    int Function(Pointer<Utf8>, Pointer<Utf8>, int)>('renamex_np');
+final _link = DynamicLibrary.process()
+    .lookupFunction<Int32 Function(Pointer<Utf8>, Pointer<Utf8>), int Function(Pointer<Utf8>, Pointer<Utf8>)>('link');
+
+Future<bool> publishNativeFile(File source, File destination) async {
+  final darwin = Platform.isIOS || Platform.isMacOS;
+  try {
+    final published = using((arena) {
+      final from = source.path.toNativeUtf8(allocator: arena), to = destination.path.toNativeUtf8(allocator: arena);
+      const renameExcl = 0x04;
+      return darwin ? _renameExclusive(from, to, renameExcl) == 0 : _link(from, to) == 0;
+    });
+    if (published && !darwin) await source.delete();
+    return published;
+  } on ArgumentError {
+    return false;
+  }
+}
 
 class LegacyRecordingOwners {
   LegacyRecordingOwners(this.stamps, this.corruptModified, {NativeRecordingSignIn? signIn})
@@ -28,6 +56,13 @@ class LegacyRecordingOwners {
     } catch (_) {
       return LegacyRecordingOwners({}, modified);
     }
+  }
+
+  Future<bool> verifyUpgrade(File file, String name, String uid, int timerStart) async {
+    final reason = await _signIn.check(file, uid, timerStart);
+    if (reason == null) return true;
+    withheld.add(name, reason);
+    return false;
   }
 
   /// An indexed file may have been moved or restored. Only an exact receipt
@@ -61,15 +96,22 @@ class LegacyRecordingOwners {
         nativeCustodyObserved(NativeCustodyObservedOutcome.legacyOwnersDeferred);
         return hold(NativeWithheldReason.corruptMarker);
       }
-      if (indexed || !RegExp(r'^audio_omibatch(overflow|phone(auto)?)?_(opus|pcm16|pcm8|aac|lc3)_').hasMatch(name)) {
+      if (indexed ||
+          !RegExp(r'^audio_omibatch(overflow|limitless|phone(auto)?)?_(opus|pcm16|pcm8|aac|lc3)_').hasMatch(name)) {
         return hold(NativeWithheldReason.unknownOwner);
       }
-      final reason = await _signIn.check(file, uid, timerStart);
-      if (reason != null) return hold(reason);
-      // An exclusive reservation prevents a background worker from replacing a
-      // decision. A competing scan can pick the winner up on the next pass.
-      await receipt.create(exclusive: true);
-      await receipt.writeAsString(jsonEncode({'uid': uid}), flush: true);
+      if (!await verifyUpgrade(file, name, uid, timerStart)) return null;
+      final pending = File('${receipt.path}.${const Uuid().v4()}.tmp');
+      try {
+        await pending.writeAsString(jsonEncode({'uid': uid}), flush: true);
+        if (await FileSystemEntity.type('${file.path}.hold', followLinks: false) != FileSystemEntityType.notFound ||
+            !_signIn.current(uid) ||
+            !await publishNativeFile(pending, receipt)) {
+          return hold(NativeWithheldReason.unknownOwner);
+        }
+      } finally {
+        if (await pending.exists()) await pending.delete();
+      }
       return _signIn.current(uid) ? uid : null;
     } on FileSystemException {
       return hold(NativeWithheldReason.unknownOwner);

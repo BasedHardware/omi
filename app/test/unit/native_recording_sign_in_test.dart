@@ -38,9 +38,11 @@ void main() {
     int? birth = start,
     int? installed = start - 3000,
     bool connected = true,
+    bool ios = false,
     bool Function()? current,
   }) {
     final verification = NativeRecordingSignIn(
+      ios: ios,
       now: () => at(phone),
       creation: (_) async => birth,
       containerCreation: (_) async => installed,
@@ -64,6 +66,35 @@ void main() {
     await SharedPreferencesUtil().saveString('uid', 'owner');
     expect(await decide(beforeScan(connected: false)), 'owner');
     expect(reads, 1);
+  });
+
+  test('simultaneous owner decisions publish one complete receipt without temporary files', () async {
+    final winners = await Future.wait([for (var i = 0; i < 4; i++) decide(beforeScan())]);
+    expect(winners, contains('owner'));
+    expect(jsonDecode(await receipt.readAsString()), {'uid': 'owner'});
+    expect(await dir.list().where((entry) => entry.path.endsWith('.tmp')).isEmpty, isTrue);
+  });
+
+  test('a receipt published while checking sign-in cannot be replaced', () async {
+    final gate = Completer<void>();
+    final login = Completer<RecordingSignIn?>();
+    final owners = LegacyRecordingOwners({}, null,
+        signIn: NativeRecordingSignIn(
+          read: (_) {
+            gate.complete();
+            return login.future;
+          },
+          now: () => at(now),
+          creation: (_) async => start,
+          containerCreation: (_) async => start - 100,
+        ));
+    final pending = decide(owners);
+    await gate.future;
+    await nativeReceipt(file, owner: 'other');
+    login.complete((auth: start - 900, issued: now, current: () => true));
+    expect(await pending, isNull);
+    expect(jsonDecode(await receipt.readAsString()), {'uid': 'other'});
+    expect(await dir.list().where((entry) => entry.path.endsWith('.tmp')).isEmpty, isTrue);
   });
 
   test('offline upgrade can resume after reconnect and a restart, with the original folder recorded', () async {
@@ -95,7 +126,7 @@ void main() {
     expect(await decide(beforeScan(auth: start - 601)), 'owner');
   });
 
-  test('clock moves, unknown birth and restore to another container never stand in for a receipt', () async {
+  test('clock moves, unknown birth and an unrelated directory cannot establish ownership', () async {
     expect(await decide(beforeScan(phone: now + 301)), isNull);
     expect(await decide(beforeScan(issued: now + 301)), isNull);
     expect(await decide(beforeScan(issued: start - 1, phone: start - 1)), isNull);
@@ -109,9 +140,43 @@ void main() {
     expect(await receipt.exists(), isFalse);
   });
 
+  Future<void> moveContainer() async {
+    final root = '${dir.path}/Containers/Data/Application';
+    const old = '76C39E01-1554-4229-B054-DC284D111111';
+    const next = 'CCD581AC-20F2-41C3-A397-42EB5F222222';
+    await SharedPreferencesUtil().saveString(originalBatchDirectoryKey, '$root/$old/Documents');
+    final documents = await Directory('$root/$next/Documents').create(recursive: true);
+    file = await file.rename('${documents.path}/$name');
+    receipt = File('${file.path}.owner.json');
+  }
+
+  test('iOS update keeps an existing login across a change of data-container UUID only', () async {
+    await moveContainer();
+    expect(await decide(beforeScan()), isNull); // No UUID exception on Android.
+    expect(await decide(beforeScan(ios: true, connected: false)), isNull);
+    expect(await receipt.exists(), isFalse);
+    expect(await decide(beforeScan(ios: true)), 'owner');
+    expect(jsonDecode(await receipt.readAsString()), {'uid': 'owner'});
+  });
+
+  test('restore on another phone cannot use the old login or a newly created Documents directory', () async {
+    await moveContainer();
+    expect(await decide(beforeScan(ios: true, auth: null)), isNull);
+    expect(await decide(beforeScan(ios: true, auth: start + 30)), isNull);
+    expect(await decide(beforeScan(ios: true, installed: start + 1)), isNull);
+    final prefs = SharedPreferencesUtil();
+    final old = prefs.getString(originalBatchDirectoryKey);
+    for (final other in ['${old}Backup', old.replaceFirst('76C39E01', 'unknown'), '/elsewhere$old']) {
+      await prefs.saveString(originalBatchDirectoryKey, other);
+      expect(await decide(beforeScan(ios: true)), isNull);
+    }
+    expect(await receipt.exists(), isFalse);
+    expect(await file.readAsBytes(), [1, 0, 0, 0, 11]);
+  });
+
   test('only unindexed phone-clock files qualify, absent a conflicting receipt', () async {
     expect(await decide(beforeScan(), indexed: true), isNull);
-    for (final device in ['omibatchlimitless', 'omibatchwatch', 'omibatchpark']) {
+    for (final device in ['omibatchwatch', 'omibatchpark']) {
       final other = name.replaceFirst('omibatchphoneauto', device);
       expect(await beforeScan().resolve(file, other, 'owner', timerStart: start), isNull);
     }

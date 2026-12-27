@@ -72,6 +72,84 @@ ParkedCutEvidence? _parkedCutEvidence(PendantRingCustody custody, Map stamp, int
 
 String _finalName(String name) => name.endsWith('.part') ? name.substring(0, name.length - 5) : name;
 
+// Native recovery follows the new inbox. A cold start can also leave a
+// writer using the old route until the first cut, particularly on Android.
+Future<bool> _oldWriterClosed(File part) async {
+  final prefs = SharedPreferencesUtil();
+  if (!prefs.getString('batchAudioDir').startsWith('${part.parent.path}/.capture-')) return false;
+  if (Platform.isIOS || Platform.isMacOS) {
+    // An app update relocated Documents, so no writer can use its former path.
+    final original = prefs.getString(originalBatchDirectoryKey);
+    return original.isNotEmpty && !await Directory(original).exists();
+  }
+  if (!Platform.isAndroid && !Platform.isLinux) return false;
+  // The Android foreground service shares the app process. An idle writer
+  // may still have this file open, even if its size has not changed recently.
+  await for (final descriptor in Directory('/proc/self/fd').list(followLinks: false)) {
+    if (descriptor is! Link) continue;
+    try {
+      if ((await descriptor.target()).endsWith('/${part.uri.pathSegments.last}')) return false;
+    } on PathNotFoundException {
+      continue; // A different descriptor closed during the walk.
+    }
+  }
+  return true;
+}
+
+/// Recover only unindexed captures from the old Documents route. Both intake
+/// paths use their normal ownership and admission checks on the published file.
+Future<File?> recoverLegacyBatchPart(File part, LegacyRecordingOwners owners, String uid) async {
+  if (!part.path.endsWith('.bin.part')) return null;
+  final name = _finalName(part.uri.pathSegments.last);
+  final info = BatchRecordingInfo.fromFileName(name);
+  if (info == null || !RegExp(r'^audio_omibatch(overflow|limitless)?_(opus|pcm16|pcm8|aac|lc3)_').hasMatch(name)) {
+    return null;
+  }
+  final target = File('${part.parent.path}/$name');
+  final prefs = SharedPreferencesUtil();
+  final session = prefs.accountSession;
+  try {
+    if (owners.corruptModified != null ||
+        owners.stamps.containsKey(name) ||
+        owners.stamps.containsKey('$name.part') ||
+        await WalFileManager.fileIndexed(name) ||
+        await FileSystemEntity.type(part.path, followLinks: false) != FileSystemEntityType.file) {
+      return null;
+    }
+
+    Future<bool> available() async {
+      for (final suffix in ['', '.hold', '.part.hold', '.owner.json', '.part.owner.json']) {
+        if (await FileSystemEntity.type('${target.path}$suffix', followLinks: false) != FileSystemEntityType.notFound) {
+          return false;
+        }
+      }
+      return prefs.uid == uid && prefs.accountSession == session;
+    }
+
+    if (!await available()) return null;
+    final before = await part.stat();
+    if (!await owners.verifyUpgrade(part, name, uid, info.timerStart) || !await _oldWriterClosed(part)) return null;
+    final prefix = await _readFraming(part.path);
+    final after = await part.stat();
+    if (prefix.frames == 0 || before.size != after.size || before.modified != after.modified || !await available()) {
+      return null;
+    }
+    if (prefix.bytes < after.size) {
+      final handle = await part.open(mode: FileMode.append);
+      try {
+        if (await handle.length() != after.size) return null;
+        await handle.truncate(prefix.bytes);
+        await handle.flush();
+      } finally {
+        await handle.close();
+      }
+    }
+    return await available() && await publishNativeFile(part, target) ? target : null;
+  } on FileSystemException {
+    return null;
+  }
+}
+
 /// A crash can leave a complete prefix and a torn final frame. Only inspect
 /// parts after native has released them. Never replace a finalized recording.
 Future<void> _recoverParkPart(File part, File target) async {
@@ -108,6 +186,7 @@ Future<({String job, int at})?> _parkReceipt(File file) async {
 class NativeRecordingIntake {
   NativeRecordingIntake(this.ledger,
       {Future<Directory> Function()? directory,
+      this.readLegacyOwners = LegacyRecordingOwners.read,
       Future<bool> Function()? dedupeOff,
       WatchLiveCoverage? coverage,
       PendantRingCustody? custody,
@@ -122,6 +201,7 @@ class NativeRecordingIntake {
   final DateTime Function() _now;
   final LocalWalSyncImpl ledger;
   final Future<Directory> Function() directory;
+  final Future<LegacyRecordingOwners> Function(Directory) readLegacyOwners;
   final WatchLiveCoverage coverage;
   final Future<bool> Function() dedupeOff;
   Future<void> _tail = Future.value();
@@ -156,7 +236,7 @@ class NativeRecordingIntake {
     if (!await dir.exists()) return;
     walksForTesting++;
     final ownersFile = File('${dir.path}/omibatch_owners.json');
-    final owners = await LegacyRecordingOwners.read(dir);
+    final owners = await readLegacyOwners(dir);
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('localRecordingJobs') ?? '';
     Map<String, String> jobs;
@@ -172,6 +252,7 @@ class NativeRecordingIntake {
     final files = <String, File>{};
     final parked = <String, File>{};
     final listed = await _listBatchFileNames(dir.path);
+    var complete = true;
     // A file whose row is cold history (any owner) keeps that row's ownership:
     // read those rows in before anything below resolves an owner (SCA-6336).
     await ledger.readNativeFilesFromHistory([
@@ -188,6 +269,18 @@ class NativeRecordingIntake {
           parked[finalName] = entry;
         } else if (name == finalName) {
           files[name] = entry; // Retry a failed index save through the ordinary durable-row check.
+        }
+      } else if (name.startsWith('audio_omibatchoverflow_') && name.endsWith('.bin.part')) {
+        complete = false; // Keep the legacy map while the separate overflow scan has outstanding work.
+      } else if (name.endsWith('.bin.part') &&
+          (name.startsWith('audio_omibatch_') || name.startsWith('audio_omibatchlimitless_'))) {
+        final finalName = _finalName(name);
+        if (jobs.containsKey(finalName) || ledger.nativeWalForFileName(finalName) != null) continue;
+        final recovered = await recoverLegacyBatchPart(entry, owners, uid);
+        if (recovered != null) {
+          files[finalName] = recovered;
+        } else {
+          complete = false;
         }
       } else if (name.startsWith('audio_omibatch') && name.endsWith('.bin')) {
         files[name] = entry;
@@ -217,7 +310,6 @@ class NativeRecordingIntake {
       if (name.startsWith(_parkPrefix)) continue;
       files.putIfAbsent(name, () => File('${dir.path}/$name'));
     }
-    var complete = true;
     var watchCheckpointed = false;
     for (final entry in files.entries) {
       if (generation != ledger.sessionGeneration || uid != SharedPreferencesUtil().uid) return;

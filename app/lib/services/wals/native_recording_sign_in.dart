@@ -38,7 +38,29 @@ class NativeRecordingSignIn {
     this.creation = nativeFileCreatedAt,
     this.containerCreation = nativeDirectoryCreatedAt,
     this.now = DateTime.now,
-  });
+    bool? ios,
+  }) : _ios = ios ?? Platform.isIOS;
+
+  final bool _ios;
+
+  // iOS can move the same Documents directory during an app update. Only
+  // substitute the data-container UUID. The fresh device-bound sign-in and
+  // the directory and file creation times below are still required.
+  static final _container = RegExp(
+    r'/Containers/Data/Application/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}/Documents$',
+  );
+
+  bool _sameDocuments(String original, String current) {
+    if (original == current) return true;
+    if (!_ios) return false;
+    String? root(String path) {
+      final match = _container.firstMatch(path);
+      return match == null ? null : path.substring(0, match.start).replaceFirst(RegExp(r'^/private/var/'), '/var/');
+    }
+
+    final previous = root(original);
+    return previous != null && previous == root(current);
+  }
 
   final Future<RecordingSignIn?> Function(String uid) read;
   final Future<int?> Function(File file) creation;
@@ -53,17 +75,19 @@ class NativeRecordingSignIn {
     return uid.isNotEmpty && uid != 'legacy' && prefs.uid == uid && prefs.accountSession == _session;
   }
 
-  Future<NativeWithheldReason?> check(File file, String uid, int start) async {
+  Future<NativeWithheldReason?> check(File file, String uid, int phoneStart) async {
     final prefs = SharedPreferencesUtil();
     final original = prefs.getString(originalBatchDirectoryKey, defaultValue: prefs.getString('batchAudioDir'));
-    if (original != file.parent.path || !current(uid)) return NativeWithheldReason.unverifiedDevice;
+    if (!_sameDocuments(original, file.parent.path) || !current(uid)) return NativeWithheldReason.unverifiedDevice;
     final login = await (_login ??= read(uid));
     if (login == null || !login.current() || !current(uid)) return NativeWithheldReason.missingAuthTime;
     final folder = await (_directoryTime ??= containerCreation(file.parent));
     final birth = await creation(file);
-    if (folder == null || birth == null || birth < folder || start < folder) {
-      return NativeWithheldReason.unverifiedDevice;
-    }
+    if (folder == null || birth == null || birth < folder) return NativeWithheldReason.unverifiedDevice;
+    // Limitless supplies a pendant timestamp. Its download starts on this
+    // phone at file creation, irrespective of when the pendant recorded it.
+    final start = file.uri.pathSegments.last.startsWith('audio_omibatchlimitless_') ? birth : phoneStart;
+    if (start < folder) return NativeWithheldReason.unverifiedDevice;
     final modified = (await file.lastModified()).millisecondsSinceEpoch ~/ 1000;
     final phone = now().millisecondsSinceEpoch ~/ 1000;
     if ((phone - login.issued).abs() > 300 ||
