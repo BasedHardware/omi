@@ -375,7 +375,8 @@ func (r *Run) afterCrash(ctx context.Context) error {
 	if r.job.intent != nil {
 		return Later(CauseHandlerPanic, 0).resolve(ctx, r)
 	}
-	if r.FinalAttempt() {
+	// A gated job keeps waiting for its secret: the resume that brings it settles the job.
+	if gated := r.job.Gated && !r.job.Initializing; r.FinalAttempt() && !gated {
 		// Let the next claim reconcile. Calling Exhausted inside the recovery
 		// defer would let a second handler panic escape the worker.
 		err := r.transition(ctx, `state='waiting',lease_until=NULL,ready_at=clock_timestamp(),

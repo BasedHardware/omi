@@ -41,6 +41,27 @@ func TestCrashingHeadReleasesLaneAfterAttemptBudget(t *testing.T) {
 	}
 }
 
+// Reconciling a gated job without its secret would lose the caller's own vendor key.
+func TestGatedJobThatCrashesOnItsLastAttemptWaitsForItsSecret(t *testing.T) {
+	ctx, s := testStore(t)
+	enqueue(t, ctx, s, demo("job", "owner"))
+	for range s.cfg.MaxAttempts {
+		r := claim(t, ctx, s)
+		r.job.Gated = true
+		r.handler = funcHandler{work: func(context.Context, *Run) Outcome { panic("bad input") }}
+		if err := r.step(ctx); !errors.Is(err, errHandlerPanic) {
+			t.Fatal(err)
+		}
+		var blocked bool
+		if err := s.pool.QueryRow(ctx, `SELECT state='blocked' AND intent IS NULL FROM queue_jobs WHERE job_key='job'`).Scan(&blocked); err != nil || !blocked {
+			t.Fatalf("attempt %d: blocked=%v err=%v", r.job.Attempts, blocked, err)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE queue_jobs SET state='waiting',ready_at=clock_timestamp() WHERE job_key='job'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestLateActivationPreservesInitializationRecovery(t *testing.T) {
 	ctx, s := testStore(t)
 	n := demo("binding", "owner")
