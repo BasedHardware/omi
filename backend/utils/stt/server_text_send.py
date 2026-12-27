@@ -109,20 +109,30 @@ async def request_with_sound_refused(uid: str, body: bytes) -> bool:
     return refused
 
 
+# What the app sends. A turn or a part with any other key is not known to be silent, and it would be passed on unread.
+_TURN_KEYS = frozenset(
+    'role content name refusal tool_call_id tool_calls reasoning reasoning_content reasoning_details reasoning_text'.split()
+)
+_PART_KEYS = frozenset({'type', 'cache_control', 'prompt_cache_breakpoint'})
+
+
 def _text_or_picture(part: object) -> bool:
-    if not isinstance(part, dict):
+    kind = part.get('type') if isinstance(part, dict) else None
+    if not isinstance(part, dict) or kind not in ('text', 'image_url') or part.keys() - _PART_KEYS != {kind}:
         return False
-    if part.get('type') == 'text':
-        return isinstance(part.get('text'), str)
-    link = part.get('image_url') if part.get('type') == 'image_url' else None
-    url = link.get('url') if isinstance(link, dict) else None
+    if kind == 'text':
+        return isinstance(part['text'], str)
+    link = part['image_url']
+    url = link.get('url') if isinstance(link, dict) and link.keys() <= {'url', 'detail'} else None
     return isinstance(url, str) and url.lower().startswith('data:image/')
 
 
 def _chat_may_hold_sound(messages: object) -> bool:
     """Whether any turn of an OpenAI chat holds more than text and pictures that came with it. A link is more."""
-    turns = messages if isinstance(messages, list) else []
-    contents = [turn.get('content') for turn in turns if isinstance(turn, dict)]
+    turns = [turn for turn in messages if isinstance(turn, dict)] if isinstance(messages, list) else []
+    if any(turn.keys() - _TURN_KEYS for turn in turns):
+        return True
+    contents = [turn.get('content') for turn in turns]
     parts = [part for content in contents for part in (content if isinstance(content, list) else [content])]
     return not all(part is None or isinstance(part, str) or _text_or_picture(part) for part in parts)
 

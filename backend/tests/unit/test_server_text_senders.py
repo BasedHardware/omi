@@ -253,11 +253,22 @@ CHAT_SOUND = {
     'text that is none': {'type': 'text', 'text': {'data': 'AAAA'}},
     'unknown part': {'type': 'video_url', 'video_url': {'url': 'data:image/png;base64,AAAA'}},
     'list in a list': [{'type': 'text', 'text': 'hello'}],
+    'sound beside a text': {'type': 'text', 'text': 'hello', 'input_audio': {'data': 'AAAA', 'format': 'wav'}},
+    'sound beside a picture': _picture('data:image/png;base64,AAAA') | {'audio': {'data': 'AAAA'}},
+    'sound in a picture': {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA', 'audio': 'AAAA'}},
+    'part of no type': {'text': 'hello'},
+    'text without a text': {'type': 'text'},
 }
 CHAT_SILENT = {
     'text': {'type': 'text', 'text': 'https://synthetic.invalid/a.wav'},
     'picture': _picture('data:image/png;base64,AAAA'),
     'picture in capitals': _picture('data:Image/JPEG;base64,AAAA'),
+    'picture with its detail': {
+        'type': 'image_url',
+        'image_url': {'url': 'data:image/png;base64,AAAA', 'detail': 'low'},
+        'cache_control': {'type': 'ephemeral'},
+    },
+    'text marked for the cache': {'type': 'text', 'text': 'hello', 'prompt_cache_breakpoint': {'mode': 'explicit'}},
 }
 
 
@@ -288,6 +299,34 @@ async def test_a_chat_with_sound_is_refused_for_a_listed_owner(listing, monkeypa
     stopped = owner == LISTED and part in CHAT_SOUND
     assert (answer.status_code, counted) == ((422, 1) if stopped else (418, 0))
     assert not stopped or answer.detail == server_text.OFF_MESSAGE
+
+
+@pytest.mark.parametrize(
+    'turn',
+    [
+        {'role': 'user', 'content': CHAT_SOUND['sound']},
+        {'role': 'assistant', 'content': 'hello', 'audio': {'id': 'audio-1'}},
+        {'role': 'user', 'content': 'hello', 'attachments': [{'data': 'AAAA'}]},
+    ],
+)
+@pytest.mark.parametrize('owner', [LISTED, 'other'])
+async def test_a_turn_that_may_hold_sound_beside_its_parts_is_refused(listing, monkeypatch, turn, owner):
+    listing(LISTED)
+    answer, counted = await _chat(monkeypatch, owner, [{'role': 'user', 'content': 'and now?'}, turn])
+    assert (answer.status_code, counted) == ((422, 1) if owner == LISTED else (418, 0))
+
+
+async def test_a_turn_with_every_key_of_the_app_passes(listing, monkeypatch):
+    bound = listing(reader=Mock(side_effect=AssertionError('the list was read')))
+    call = {'id': 'call-1', 'type': 'function', 'function': {'name': 'look', 'arguments': '{}'}}
+    turns = [
+        {'role': 'assistant', 'content': None, 'tool_calls': [call], 'refusal': None, 'reasoning_content': ''},
+        {'role': 'assistant', 'content': '', 'reasoning': 'a', 'reasoning_text': 'b', 'reasoning_details': []},
+        {'role': 'tool', 'content': 'seen', 'tool_call_id': 'call-1', 'name': 'look'},
+    ]
+    answer, counted = await _chat(monkeypatch, LISTED, turns)
+    assert (answer.status_code, counted) == (418, 0)
+    bound.reader.assert_not_called()
 
 
 @pytest.mark.parametrize(
