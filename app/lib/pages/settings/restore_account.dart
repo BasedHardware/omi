@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -33,6 +33,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
   bool _busy = false;
   bool _restoring = true;
   bool _confirmFinish = false;
+  bool _notUploaded = false;
 
   Future<void> _act(bool restoring) async {
     if (_busy) return;
@@ -42,7 +43,8 @@ class _RestoreAccountState extends State<RestoreAccount> {
     });
     try {
       final uid = accountToDelete();
-      final token = SharedPreferencesUtil().authToken;
+      final token = restoring ? '' : await tokenToDelete();
+      if (accountToDelete() != uid) return;
       final result = restoring
           ? await (widget.restore ?? const AccountDeletionApi().restore)()
           : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
@@ -66,6 +68,16 @@ class _RestoreAccountState extends State<RestoreAccount> {
     }
   }
 
+  Future<void> _offerToFinish() async {
+    try {
+      _notUploaded = await hasRecordingsNotUploaded();
+      if (mounted) setState(() => _confirmFinish = true);
+    } catch (_) {
+      // Erasing is not offered to somebody who can't be told what it loses.
+      if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+    }
+  }
+
   void _confirmFinishDeleting() {
     final label = context.l10n.deleteFinishNowButton;
     _showFinishConfirmation().catchError((Object error, StackTrace stack) {
@@ -75,10 +87,14 @@ class _RestoreAccountState extends State<RestoreAccount> {
 
   Future<void> _showFinishConfirmation() async {
     if (_busy) return;
+    final l10n = context.l10n;
     final confirmed = await showOmiConfirm(
       context,
       title: context.l10n.deleteFinishNowTitle,
-      message: context.l10n.deleteFinishNowWarning,
+      message: [
+        l10n.deleteFinishNowWarning,
+        if (_notUploaded) '${l10n.storageNotUploadedTitle}\n${l10n.storageNotUploadedWarning}',
+      ].join('\n\n'),
       confirmLabel: context.l10n.deleteFinishNowButton,
       destructive: true,
     );
@@ -141,8 +157,18 @@ class _RestoreAccountState extends State<RestoreAccount> {
                   key: const Key('finish_deleting'),
                   label: context.l10n.deleteFinishButton,
                   expand: true,
-                  onPressed: _busy ? null : () => setState(() => _confirmFinish = true),
+                  onPressed: _busy ? null : _offerToFinish,
                 ),
+              // The server can refuse both, for example while it holds the deletion.
+              if (widget.status.standing != AccountStanding.deleting) ...[
+                const SizedBox(height: OmiSpacing.xs),
+                OmiButton.tertiary(
+                  key: const Key('restore_page_sign_out'),
+                  label: context.l10n.signOut,
+                  expand: true,
+                  onPressed: _busy ? null : () => confirmAndSignOut(context),
+                ),
+              ],
             ],
           ),
         ),
@@ -181,7 +207,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
     if (!mounted) return;
     // Restart shell initialization too: its first attempt may have stopped
     // behind the unavailable status, before loading any product providers.
-    if (result case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
+    if (result case ApiSuccess<AccountDeletionStatus>(data: final status) when opensAccount(status)) {
       widget.onRestored();
     }
   }
@@ -195,7 +221,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
             if (confirmsPutOffDeletion(data)) {
               return FinishPutOffDeletion(checkAgain: _retry, onFinished: widget.onFinished);
             }
-            if (!data.pendingDeletion) return widget.productBuilder(context);
+            if (opensAccount(data)) return widget.productBuilder(context);
             return RestoreAccount(
               status: data,
               onRestored: () {

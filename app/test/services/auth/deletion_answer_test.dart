@@ -39,6 +39,7 @@ import '../../widgets/deletion_safety_test.dart' show deletionTestHost;
 
 const _start = 1794873600;
 const _asked = 'owner'; // Asked for its deletion.
+const _held = 'blocked_operational_hold'; // The status of an account that the server must not delete now.
 const _next = 'next'; // Signs in while the phone waits.
 final _first = DateTime.utc(2027, 1, 10, 9, 30, 0, 0, 123), _second = DateTime.utc(2027, 1, 12); // Two requests.
 
@@ -95,6 +96,8 @@ class _SignIn extends AuthenticationProvider {
   FirebaseAuth get firebaseAuth => _Auth(session);
 }
 
+class _NoPhone extends Fake implements LocalWalSync {}
+
 class _Local implements EnvFields {
   @override
   String apiBaseUrl = '';
@@ -123,6 +126,8 @@ void main() {
   late DateTime date; // Of the deletion that the server has now.
   var signedOff = false; // The server takes no sign-in of anybody.
   late List<String?> statusAsked;
+  bool? pendingSaid; // Instead of what goes with the status.
+  late void Function() onErase; // "Erase my account now" is accepted.
   Completer<void>? holdStatus;
   void Function()? afterStatus; // Once, when an answer is on its way.
 
@@ -192,6 +197,14 @@ void main() {
     expect(done, isTrue, reason: 'still waiting');
   }
 
+  /// An error notice lies over the buttons for a while.
+  Future<void> noticeGone(WidgetTester tester) async {
+    for (var seconds = 0; seconds < 15; seconds++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await tester.pumpAndSettle();
+  }
+
   Future<void> serve() async {
     HttpOverrides.global = null;
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -208,9 +221,21 @@ void main() {
         if (held != null) await held.future;
         if (said == null) response.statusCode = 503;
         if (signedOff) response.statusCode = 401;
-        final pending = said == 'pending_deletion';
+        final pending = pendingSaid ?? said == 'pending_deletion';
         response.write(jsonEncode(
             {'pending_deletion': pending, 'status': said, 'wipe_at': pending ? wipeAt.toIso8601String() : null}));
+      } else if (request.uri.path == '/v1/users/delete-account') {
+        expectSync(jsonDecode(await utf8.decodeStream(request)), {'erase_now': true});
+        onErase();
+        if (standing[_asked] == _held) response.statusCode = 403;
+        response.write(jsonEncode({'status': 'ok', 'message': '', 'pending_deletion': false, 'wipe_at': null}));
+      } else if (request.uri.path == '/v1/users/restore-account') {
+        if (standing[_asked] == _held) {
+          response.statusCode = 409;
+        } else {
+          standing[_asked] = 'cancelled';
+        }
+        response.write(jsonEncode({'status': 'restored', 'restored': true}));
       } else {
         response.statusCode = 503;
       }
@@ -231,6 +256,8 @@ void main() {
       standing = {_asked: 'pending_deletion', _next: 'cancelled'};
       date = _first;
       signedOff = false;
+      pendingSaid = null;
+      onErase = () => standing[_asked] = 'pending';
       statusAsked = [];
       holdStatus = afterStatus = null;
       deletionAnswerClock = DateTime.now;
@@ -303,16 +330,25 @@ void main() {
   void accept([DateTime? wipeAt]) =>
       unawaited(clearFinishedDeletion(page, asked, token: token, wipeAt: wipeAt ?? _first).then((_) => cleared = true));
 
-  var finished = 0;
-  Future<void> openApp(WidgetTester tester) async {
-    finished = 0;
+  var finished = 0, shown = 0; // How often the deletion was finished, and the app itself shown.
+  late List<String> let; // How the app let the account in.
+  Key? opened;
+  Future<void> openApp(WidgetTester tester, {bool again = false}) async {
+    if (!again) {
+      finished = shown = 0;
+      let = [];
+      opened = UniqueKey();
+    }
     await tester.pumpWidget(KeyedSubtree(
-        key: UniqueKey(),
+        key: opened,
         child: host(AccountDeletionGate(
           check: auth.checkAccountDeletion,
-          productBuilder: (_) => const Text('product'),
+          productBuilder: (_) {
+            shown++;
+            return const Text('product');
+          },
           onFinished: () => finished++,
-          onRestored: () {},
+          onRestored: () => let.add('restored'),
         ))));
   }
 
@@ -447,6 +483,156 @@ void main() {
         await tester.pump(putOffDeletionRepeat);
         await until(tester, () => finished > 0);
         expect(finished, 1);
+        expect(let, isEmpty);
+        await expectErased(tester);
+      });
+    }
+
+    check('put off and no longer to be undone, answered at the app start: finished, never let in', (tester) async {
+      standing[_asked] = 'pending';
+      await drive(tester, () => putOffDeletion(_asked, SharedPreferencesUtil().authToken, null));
+      await openApp(tester);
+      await until(tester, () => finished > 0);
+      expect((finished, shown), (1, 0));
+      expect(let, isEmpty);
+      await expectErased(tester);
+    });
+
+    for (final (said, outcome) in [
+      ('pending', 'finished'),
+      ('pending_deletion', 'finished'),
+      ('cancelled', 'restored'),
+      (null, 'waiting'),
+    ]) {
+      check('put off, Retry pressed, the server says $said: $outcome, and nothing else', (tester) async {
+        final retry =
+            find.descendant(of: find.byKey(const Key('deletion_status_retry')), matching: find.byType(OmiButton));
+        standing[_asked] = null;
+        await drive(tester, () => putOffDeletion(_asked, SharedPreferencesUtil().authToken, _first));
+        await openApp(tester);
+        await until(tester, () => retry.evaluate().isNotEmpty);
+        expect((finished, shown), (0, 0));
+        standing[_asked] = said;
+        final before = statusAsked.length;
+        await tester.tap(retry);
+        await until(
+            tester,
+            () =>
+                said == null ? statusAsked.length > before && retry.evaluate().isNotEmpty : finished + let.length > 0);
+        // Whatever still comes by itself.
+        for (var minutes = 0; minutes < 3; minutes++) {
+          await tester.pump(putOffDeletionRepeat);
+          await until(tester, () => false, tries: 40);
+        }
+        expect([finished, ...let], switch (outcome) { 'finished' => [1], 'restored' => [0, 'restored'], _ => [0] });
+        expect(shown > 0, outcome == 'restored');
+        expect(deletionPutOff, outcome == 'waiting');
+        await (outcome == 'finished' ? expectErased : expectKept)(tester);
+      });
+    }
+
+    check('put off, and the server holds the deletion: nothing is erased, the choice stays', (tester) async {
+      standing[_asked] = _held;
+      onErase = () {};
+      await ask(tester);
+      accept();
+      await until(tester, () => cleared && statusAsked.length > 1);
+      await expectKept(tester);
+      await openApp(tester);
+      await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+      expect((finished, shown), (0, 0));
+      expect(let, isEmpty);
+      expect(deletionPutOff, isTrue);
+      await drive(tester, coldStart);
+      await expectKept(tester);
+
+      // The server refuses both. The person hears that, and can sign out.
+      await tester.tap(find.byKey(const Key('restore_my_account')));
+      await until(tester, () => find.text('Something went wrong! Please try again later.').evaluate().isNotEmpty);
+      expect(find.text('Something went wrong! Please try again later.'), findsOneWidget);
+      await noticeGone(tester);
+      await tester.tap(find.byKey(const Key('finish_deleting')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('finish_deleting_confirm')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Erase my account now').last);
+      await until(tester, () => find.text('Could not delete your account. Please try again.').evaluate().isNotEmpty);
+      expect(find.text('Could not delete your account. Please try again.'), findsOneWidget);
+      await noticeGone(tester);
+      expect([finished, shown, ...let], [0, 0]);
+      await expectKept(tester);
+      await tester.tap(find.byKey(const Key('restore_page_sign_out')));
+      await until(tester, () => find.text('Sign Out?').evaluate().isNotEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Sign Out').last);
+      await until(tester, () => session.uid == null && SharedPreferencesUtil().uid.isEmpty);
+      await expectKept(tester, signedIn: null);
+    });
+
+    check('erasing is not offered while nobody can say what it loses', (tester) async {
+      await openApp(tester);
+      await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+      expect(find.byKey(const Key('restore_page_sign_out')), findsNothing, reason: 'the server clearly deletes it');
+      phoneForDeletionTesting = _NoPhone();
+      await tester.tap(find.byKey(const Key('finish_deleting')));
+      await tester.pump();
+      expect(find.text('Something went wrong! Please try again later.'), findsOneWidget);
+      expect(find.byKey(const Key('finish_deleting_confirm')), findsNothing);
+      phoneForDeletionTesting = phone;
+      await noticeGone(tester);
+      await tester.tap(find.byKey(const Key('finish_deleting')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('finish_deleting_confirm')), findsOneWidget);
+      await expectKept(tester);
+    });
+
+    check('"Restore my account" while a deletion waits: restored once, never finished', (tester) async {
+      await drive(tester, () => putOffDeletion(_asked, SharedPreferencesUtil().authToken, _first));
+      date = _second;
+      await openApp(tester);
+      await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+      // The account is asked about before the restore, and that answer comes after it.
+      final held = holdStatus = Completer<void>();
+      final before = statusAsked.length;
+      unawaited(auth.checkAccountDeletion(refresh: true));
+      await openApp(tester, again: true);
+      await until(tester, () => statusAsked.length > before);
+      await tester.tap(find.byKey(const Key('restore_my_account')));
+      await until(tester, () => let.isNotEmpty);
+      holdStatus = null;
+      held.complete();
+      for (var minutes = 0; minutes < 3; minutes++) {
+        await tester.pump(putOffDeletionRepeat);
+        await until(tester, () => false, tries: 40);
+      }
+      expect(let, ['restored']);
+      expect(finished, 0);
+      await expectKept(tester);
+    });
+
+    for (final (pending, said) in [
+      for (final said in ['cancelled', 'a new one', 'pending']) (true, said),
+      for (final said in ['pending_deletion', 'a new one']) (false, said),
+    ]) {
+      check('to be deleted: $pending, status: "$said" is no clear word: nothing is erased, and it waits',
+          (tester) async {
+        pendingSaid = pending;
+        standing[_asked] = said;
+        await ask(tester);
+        accept();
+        await until(tester, () => cleared && statusAsked.length > 3);
+        await expectKept(tester);
+        await openApp(tester);
+        await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+        expect((finished, shown), (0, 0));
+        await expectKept(tester);
+        expect(deletionPutOff, isTrue);
+        pendingSaid = null;
+        standing[_asked] = 'pending_deletion';
+        await drive(tester, () => auth.checkAccountDeletion(refresh: true));
+        await openApp(tester);
+        await until(tester, () => finished > 0);
+        expect((finished, shown), (1, 0));
         await expectErased(tester);
       });
     }
@@ -499,7 +685,7 @@ void main() {
         final shown = what != 'restored' ? find.byType(RestoreAccount) : find.text('product');
         await until(tester, () => shown.evaluate().isNotEmpty);
         expect(shown, findsOneWidget);
-        expect(finished, 0);
+        expect([finished, ...let], [0, if (what == 'restored') 'restored']);
         await expectKept(tester);
       });
     }
@@ -542,9 +728,10 @@ void main() {
       });
     }
 
-    for (final said in ['pending', 'cancelled', null]) {
-      check('"Erase my account now", the server says $said', (tester) async {
+    for (final (said, token) in [('pending', 'kept'), ('pending', 'gone'), ('cancelled', 'kept'), (null, 'kept')]) {
+      check('"Erase my account now", the server says $said, the token is $token', (tester) async {
         standing[_asked] = said;
+        if (token == 'gone') SharedPreferencesUtil().dropExpiredAuthToken();
         var calls = 0;
         await tester.pumpWidget(host(RestoreAccount(
           status: const AccountDeletionStatus(pendingDeletion: true, standing: AccountStanding.deleting),
@@ -569,6 +756,38 @@ void main() {
       });
     }
 
+    for (final other in [false, true]) {
+      check('"Erase my account now" ${other ? 'answered while another deletion runs: the choice again' : ''}',
+          (tester) async {
+        if (other) onErase = () => date = _second; // Restored and deleted again in between: it can still be undone.
+        await openApp(tester);
+        await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+        await tester.tap(find.byKey(const Key('finish_deleting')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('finish_deleting_confirm')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Not uploaded yet\nDeleting loses this audio for good.'), findsOneWidget);
+        await tester.tap(find.text('Erase my account now').last);
+        await until(tester, () => finished > 0);
+        expect((finished, shown), (1, 0));
+        if (other) {
+          // The app starts again, with the account signed in.
+          await openApp(tester);
+          await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+          expect(find.byKey(const Key('finish_deleting')), findsOneWidget);
+          await expectKept(tester);
+          expect((deletionPutOff, putOffDeletionDate), (true, null));
+          // Later that one can't be undone any more either.
+          standing[_asked] = 'pending';
+          await drive(tester, () => auth.checkAccountDeletion(refresh: true));
+          await openApp(tester);
+          await until(tester, () => finished > 0);
+          expect((finished, shown), (1, 0));
+        }
+        await expectErased(tester);
+      });
+    }
+
     check('an older question about the account does not answer this one', (tester) async {
       final older = holdStatus = Completer<void>();
       standing[_asked] = 'cancelled';
@@ -580,19 +799,31 @@ void main() {
         }
         holdStatus = null;
         standing[_asked] = 'pending_deletion';
-        expectSync(await deletionStands(SharedPreferencesUtil().authToken, _first), isTrue);
+        final stands = deletionStands(SharedPreferencesUtil().authToken, _first);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
         older.complete();
         await first;
+        expectSync(await stands, isTrue);
       });
     });
 
-    check('an answer from before the app slept is asked for again', (tester) async {
-      final times = [DateTime(2027), DateTime(2027, 1, 1, 3)];
-      deletionAnswerClock = () => times.length > 1 ? times.removeAt(0) : times.single;
-      await drive(tester, () async {
-        expectSync(await deletionStands(SharedPreferencesUtil().authToken, _first), isTrue);
+    for (final (seconds, counts) in [(10, true), (11, false), (3 * 60 * 60, false)]) {
+      check('an answer after $seconds s ${counts ? 'counts' : 'is asked for again'}', (tester) async {
+        final times = [DateTime(2027), DateTime(2027).add(Duration(seconds: seconds))];
+        deletionAnswerClock = () => times.length > 1 ? times.removeAt(0) : times.single;
+        await drive(tester, () async {
+          expectSync(await deletionStands(SharedPreferencesUtil().authToken, _first), isTrue);
+        });
+        expect(statusAsked, counts ? [_asked] : [_asked, _asked]);
       });
-      expect(statusAsked, [_asked, _asked]);
+    }
+
+    check('two sign-ins without a time are not the same one', (tester) async {
+      await drive(tester, () async {
+        SharedPreferencesUtil().authToken = 'opaque';
+        await putOffDeletion(_asked, 'opaque', null);
+        expectSync(deletionPutOff, isFalse);
+      });
     });
 
     check('a refused request does not sign out while the deletion waits', (tester) async {

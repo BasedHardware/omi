@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/account_deletion_data.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/auth_provider.dart';
@@ -92,6 +94,22 @@ List<String> savedBluetoothDeviceIds(SharedPreferencesUtil prefs) {
 /// The account a request to delete speaks for. Read it before the request: another one can be signed in when the answer
 /// comes.
 String accountToDelete() => AuthService.instance.firebaseUid ?? SharedPreferencesUtil().uid;
+
+/// The token to ask about the account with when the request to delete it is answered. Like that request it renews one that
+/// is missing or about to expire.
+Future<String> tokenToDelete() async {
+  try {
+    return (await getAuthHeader(expireTerminalSession: false)).substring('Bearer '.length);
+  } catch (_) {
+    return SharedPreferencesUtil().authToken;
+  }
+}
+
+/// Whether this phone has recordings of the account that are nowhere else.
+Future<bool> hasRecordingsNotUploaded() async {
+  final phone = phoneForDeletionTesting ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
+  return countOnPhoneRecordings(await phone.getAllWals(), SharedPreferencesUtil().uid) > 0;
+}
 
 /// Shared with the normal deletion flow: erase local audio only after the server accepts deletion. [uid] is
 /// [accountToDelete] from before the request.

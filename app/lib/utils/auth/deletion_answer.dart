@@ -20,7 +20,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 
 const _tries = 3;
 const _pause = Duration(seconds: 2);
-const _limit = Duration(seconds: 10);
+const _limit = Duration(seconds: 10); // For one question, and so the oldest an answer can be when it counts.
 const putOffDeletionRepeat = Duration(minutes: 1);
 
 @visibleForTesting
@@ -35,12 +35,12 @@ Future<bool> deletionStands(String token, DateTime? wipeAt) async {
     final asked = deletionAnswerClock();
     final ApiResult<AccountDeletionStatus> result;
     try {
-      result = await AccountDeletionApi(send: (request) => _sendAs(token, request)).status();
+      result = await AccountDeletionApi(send: (request) => _sendAs(token, request)).status().timeout(_limit);
     } catch (_) {
       continue;
     }
     // The app can sleep with the question under way, and the limit with it. The account may be restored by then.
-    if (deletionAnswerClock().difference(asked) > _limit * 2) continue;
+    if (deletionAnswerClock().difference(asked) > _limit) continue;
     if (result case ApiSuccess<AccountDeletionStatus>(:final data) when data.standing != AccountStanding.unknown) {
       return data.confirmsDeletion(wipeAt);
     }

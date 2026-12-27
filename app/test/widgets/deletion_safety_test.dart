@@ -10,6 +10,9 @@ import 'package:omi/pages/settings/delete_account.dart';
 import 'package:omi/pages/settings/restore_account.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/auth/finish_account_deletion.dart';
 import 'package:omi/ui/ui.dart';
 
 Widget deletionTestHost(Widget child) => MaterialApp(
@@ -35,13 +38,22 @@ Future<void> confirmStep(WidgetTester tester, DeletionPendingData data,
   await tester.pumpAndSettle();
 }
 
+class _Phone extends Fake implements LocalWalSync {
+  @override
+  Future<List<Wal>> getAllWals() async => [];
+}
+
 class _Session extends Fake implements AuthTokenGateway {
   @override
   AuthUserSnapshot? get currentUser => const AuthUserSnapshot(uid: 'owner');
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async =>
+      RefreshedAuthToken(token: 'token', expirationTime: DateTime.now().add(const Duration(hours: 1)));
 }
 
 void main() {
   setUp(() {
+    phoneForDeletionTesting = _Phone();
     OmiColors.active = OmiColors.forBrightness(Brightness.light);
     AuthService.installLocalHarnessTokenGateway(_Session());
   });

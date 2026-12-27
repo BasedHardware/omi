@@ -106,9 +106,9 @@ class AuthenticationProvider extends BaseProvider {
     if (_auth.currentUser?.uid != uid) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
       final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
-      final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
+      final changed = opensAccount(data) ? pending.remove(uid) : pending.add(uid);
       if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
-      if (data.standing != AccountStanding.deleting && data.standing != AccountStanding.unknown) {
+      if (const {AccountStanding.active, AccountStanding.billingFailed}.contains(data.standing)) {
         await dropPutOffDeletion(uid);
       }
     }
