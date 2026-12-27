@@ -116,10 +116,11 @@ def test_a_conversation_nothing_was_taken_from_is_sent_whole(made):
 
 
 def test_a_conversation_nothing_was_taken_from_keeps_the_form_of_its_sender(made, store):
-    conversation = made()
+    conversation = made().model_copy(update={'transcript_segments_compressed': False})
     at = conversation.started_at
     row = store._rows['whole']
-    row.update(transcript_segments_compressed=True, recorded_start=at, recorded_end=at, arrival_at=at)
+    row.update(recorded_start=at, recorded_end=at, arrival_at=at)
+    assert row['transcript_segments_compressed']
     assert made().arrival_at == at
     assert _delivery_payload(as_sent(UID, conversation)) == _delivery_payload(conversation)
     assert _delivery_payload(as_sent(UID, made())) == _delivery_payload(made())
