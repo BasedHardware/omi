@@ -1,5 +1,6 @@
 from typing import Optional
 
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from pydantic import TypeAdapter
 
 from routers.apps import UnapprovedPublicAppResponse
@@ -11,6 +12,15 @@ def test_ai_profile_response_preserves_missing_profile_null():
     adapter = TypeAdapter(Optional[AIUserProfileResponse])
 
     assert adapter.validate_python(None) is None
+
+
+def test_ai_profile_response_serves_stored_timestamp_and_preserves_client_strings():
+    stamp = DatetimeWithNanoseconds.from_rfc3339('2026-05-01T12:30:15.123456Z')
+    client_time = '2026-05-01T12:30:15Z'
+    for stored, expected in [(stamp, '2026-05-01T12:30:15.123456+00:00'), (client_time, client_time), (None, None)]:
+        profile = AIUserProfileResponse.model_validate({'generated_at': stored, 'profile_text': 'example'})
+        assert profile.model_dump(mode='json')['generated_at'] == expected
+        assert profile.profile_text == 'example'
 
 
 def test_assistant_settings_response_keeps_forward_compatible_sections():
@@ -112,7 +122,6 @@ def test_versioned_moderation_refuses_stale_submissions_before_side_effects(monk
 
 
 def test_review_write_checks_parent_snapshot_in_transaction(monkeypatch):
-    from google.api_core.datetime_helpers import DatetimeWithNanoseconds
     from database import apps
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 

@@ -553,6 +553,7 @@ def test_what_a_marker_does_not_say_is_not_said_about_what_was_joined_to_it(taug
     marker = {} if said is None else {'erases_voice_samples': said}
     taught.store.rows['users', UID, 'deleted_conversations', SOURCE] = {'conversation_id': SOURCE, **marker}
     joined = MagicMock()
+    monkeypatch.setattr(merge_conversations.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'record_deletion', joined)
     monkeypatch.setattr(merge_conversations, '_delete_conversation_and_related_data', MagicMock())
     monkeypatch.setattr(merge_conversations.review_journal_erasure, 'release_conversation', MagicMock())
