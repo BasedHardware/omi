@@ -32,7 +32,7 @@ def test_projection_binds_counts():
 def db(monkeypatch):
     if not os.getenv("FIRESTORE_EMULATOR_HOST", "").startswith("127.0.0.1:"):
         pytest.skip("local emulator required")
-    monkeypatch.setenv("MEMORY_DELIVERY_ENABLED", "1")
+    monkeypatch.setenv("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED", "1")
     monkeypatch.setenv("OMI_PINECONE_ENABLED", "false")
     monkeypatch.setenv("TYPESENSE_HOST", "localhost")
     monkeypatch.setenv("TYPESENSE_API_KEY", "synthetic")

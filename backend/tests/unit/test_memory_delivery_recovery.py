@@ -157,3 +157,15 @@ def test_vector_left(db, calls, action):
     result, _ = job.Run(db).page(True)
     assert result["counts"] == {"vector_left": 1}
     assert not calls and ref.get().update_time == before.update_time
+
+
+@pytest.mark.parametrize("setting", [None, "0", "true"])
+def test_drain_requires_explicit_opt_in(db, monkeypatch, setting):
+    key = "CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED"
+    if setting is None:
+        monkeypatch.delenv(key)
+    else:
+        monkeypatch.setenv(key, setting)
+    with pytest.raises(job.Stop):
+        job.Run(db).page(True)
+    assert db.document(_event_path("evt-1")).get().to_dict()["status"] == "pending"

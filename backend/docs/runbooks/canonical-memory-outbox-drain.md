@@ -51,12 +51,14 @@ or storage charges, and no separately billable retries. Otherwise hold.
 | Typesense delete or upsert | 1 per million | [Typesense](https://cloud.typesense.org/pricing), UNVERIFIED allowance above zero marginal requests on fixed capacity |
 | Embedding and Pinecone | No calls allowed | [OpenAI](https://openai.com/api/pricing/) and [Pinecone](https://www.pinecone.io/pricing/), UNVERIFIED |
 
-Set only `enabled=true` on the document. The environment switch defaults
-off. The first command only counts waiting rows and its own reads. Each
+Set only `enabled=true` on the document. Use a dedicated shell. The backlog
+command requires the shared drain switch to be exactly `1`, even though
+the canary permits an unset switch. Do not set it fleet-wide.
+The first command only counts waiting rows and its own reads. Each
 subsequent command is a separate operator action.
 
 ```sh
-export MEMORY_DELIVERY_ENABLED=1
+export CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED=1
 python -m jobs.memory_delivery --max-reads 1000
 python -m jobs.memory_delivery --first 10000
 ```
@@ -99,7 +101,7 @@ review. A skip leaves work outstanding.
 Disable subsequent invocations in the shell with
 
 ```sh
-export MEMORY_DELIVERY_ENABLED=0
+export CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED=0
 ```
 
 An environment change does not affect an existing process. One admitted

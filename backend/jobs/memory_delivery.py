@@ -179,7 +179,7 @@ def read(ref, tx):
 
 
 def enabled(state):
-    if os.environ.get("MEMORY_DELIVERY_ENABLED") != "1" or state.get("enabled") is not True:
+    if os.environ.get("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED") != "1" or state.get("enabled") is not True:
         raise Stop
 
 
@@ -628,7 +628,7 @@ def main():
     mode.add_argument("--continue", dest="resume", action="store_true")
     parser.add_argument("--max-reads", type=int, default=1000)
     args = parser.parse_args()
-    if os.environ.get("MEMORY_DELIVERY_ENABLED") != "1":
+    if os.environ.get("CANONICAL_MEMORY_OUTBOX_DRAIN_ENABLED") != "1":
         raise Stop
     from database._client import get_data_plane_firestore_client
 
