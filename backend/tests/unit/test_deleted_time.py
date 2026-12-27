@@ -179,45 +179,66 @@ def test_only_without_a_recent_list_one_account_is_looked_up(process):
     assert alarms(Alarm.DIRECT_LOOKUP) == seen + 2
 
 
-@pytest.mark.parametrize('failure', [TimeoutError(), DeletedTimeUnreadable(stored.NO_ANSWER)])
-def test_an_outage_of_both_looks_stops_nobody_who_has_no_deleted_time(process, failure):
-    """Reviewer's case. The last list still holds everybody on it, and an operator hears of it for as long as it lasts."""
-    process.borders.refresh()
-    process.now, seen = process.now + 1800, alarms(Alarm.OLD_LIST)
-    process.error = process.alone.side_effect = failure
-    for tries in (1, 2):
-        assert not process.borders.refresh()
-        for _ in range(3):
-            assert process.borders.of('without') == NOTHING and process.borders.of('with') == before(500.0)
-        assert alarms(Alarm.OLD_LIST) == seen + tries
-    with pytest.raises(DeletedTimeUnreadable):
-        process.borders.of('damaged')
-    # The new list counts at once, and an account that says something unclear is never read from the old one.
-    process.alone.side_effect = DeletedTimeUnreadable('version')
-    with pytest.raises(DeletedTimeUnreadable):
-        process.borders.of('without')
-    process.error = None
-    process.borders.refresh()
-    assert process.borders.of('without') == NOTHING and alarms(Alarm.OLD_LIST) == seen + 2
-
-
-def test_a_list_that_is_older_than_half_an_hour_decides_nothing(process):
-    """Security's limit: a time that was set meanwhile may be unknown here for no longer than this. Go names the same number."""
-    process.borders.refresh()
-    process.now, seen = process.now + 1801, alarms(Alarm.OLD_LIST)
+async def test_both_reads_failing_pauses_even_an_unlisted_upload_by_default(process, monkeypatch):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    monkeypatch.setattr(stored, 'borders', process.borders)
+    assert process.borders.refresh()
+    process.now += stored.LEASE_SECONDS + 1
     process.error = process.alone.side_effect = TimeoutError()
+    seen = alarms(Alarm.OLD_LIST)
     for uid in ('without', 'with'):
-        with pytest.raises(DeletedTimeUnreadable):
-            process.borders.of(uid)
+        reply = await door.check(uid, [file(name(time.time()))], device=None, platform='ios', app_version=None)
+        assert reply.answer.status_code == 429 and reply.answer.headers['Retry-After'] == '60'
+        assert reply.answer.headers['X-Omi-Rate-Limit-Reason'] == 'backfill_capacity'
     assert alarms(Alarm.OLD_LIST) == seen
 
 
-def test_a_process_that_never_had_a_list_guesses_nothing(process):
-    process.error = process.alone.side_effect = TimeoutError()
-    process.borders.refresh()
+@pytest.fixture
+def opted_in(process):
+    process.borders = stored.Borders(process.load, process.alone, clock=lambda: process.now, allow_old_list=True)
+    process.borders.start = Mock()
+    return process
+
+
+@pytest.mark.parametrize('failure', [TimeoutError(), DeletedTimeUnreadable(stored.NO_ANSWER)])
+def test_an_outage_of_both_looks_stops_nobody_who_has_no_deleted_time(opted_in, failure):
+    """Reviewer's case. The last list still holds everybody on it, and an operator hears of it for as long as it lasts."""
+    opted_in.borders.refresh()
+    opted_in.now, seen = opted_in.now + 1800, alarms(Alarm.OLD_LIST)
+    opted_in.error = opted_in.alone.side_effect = failure
+    for tries in (1, 2):
+        assert not opted_in.borders.refresh()
+        for _ in range(3):
+            assert opted_in.borders.of('without') == NOTHING and opted_in.borders.of('with') == before(500.0)
+        assert alarms(Alarm.OLD_LIST) == seen + tries
+    with pytest.raises(DeletedTimeUnreadable):
+        opted_in.borders.of('damaged')
+    # The new list counts at once, and an account that says something unclear is never read from the old one.
+    opted_in.alone.side_effect = DeletedTimeUnreadable('version')
+    with pytest.raises(DeletedTimeUnreadable):
+        opted_in.borders.of('without')
+    opted_in.error = None
+    opted_in.borders.refresh()
+    assert opted_in.borders.of('without') == NOTHING and alarms(Alarm.OLD_LIST) == seen + 2
+
+
+def test_a_list_that_is_older_than_half_an_hour_decides_nothing(opted_in):
+    """Security's limit: a time that was set meanwhile may be unknown here for no longer than this. Go names the same number."""
+    opted_in.borders.refresh()
+    opted_in.now, seen = opted_in.now + 1801, alarms(Alarm.OLD_LIST)
+    opted_in.error = opted_in.alone.side_effect = TimeoutError()
+    for uid in ('without', 'with'):
+        with pytest.raises(DeletedTimeUnreadable):
+            opted_in.borders.of(uid)
+    assert alarms(Alarm.OLD_LIST) == seen
+
+
+def test_a_process_that_never_had_a_list_guesses_nothing(opted_in):
+    opted_in.error = opted_in.alone.side_effect = TimeoutError()
+    opted_in.borders.refresh()
     seen = alarms(Alarm.OLD_LIST)
     with pytest.raises(DeletedTimeUnreadable):
-        process.borders.of('without')
+        opted_in.borders.of('without')
     assert alarms(Alarm.OLD_LIST) == seen
 
 

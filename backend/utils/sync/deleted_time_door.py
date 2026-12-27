@@ -90,8 +90,10 @@ def _read(file: UploadFile, now: float, marks_guesses: bool) -> _File:
 def _undated(file: UploadFile, name: str) -> _File:
     """A recorder that lost its clock can give two recordings the same name, so a person opens this one by its bytes."""
     file.file.seek(0)
-    digest = hashlib.file_digest(file.file, 'sha256').hexdigest()
-    return _File(name, None, _seconds(file, name), False, digest)
+    digest = hashlib.sha256()
+    while block := file.file.read(256 * 1024):
+        digest.update(block)
+    return _File(name, None, _seconds(file, name), False, digest.hexdigest())
 
 
 def _seconds(file: UploadFile, name: str) -> float | None:

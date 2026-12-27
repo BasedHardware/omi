@@ -59,7 +59,7 @@ func deletedTimeBinding(c session.Chunk) docstore.DeletionBinding {
 	unread := len(c.Metadata) > 0 && json.Unmarshal(c.Metadata, &meta) != nil
 	binding := docstore.DeletionBinding{Key: string(c.Key), Device: meta.ClientDeviceID, Start: c.CaptureStart, End: c.CaptureEnd,
 		Untrusted: unread || meta.UntrustedCapture}
-	binding.Unproven, binding.Arrived = sentBy(c, meta)
+	binding.Unproven, binding.Arrived = sentBy(c, meta.ClientPlatform, meta.ClientDeviceID, meta.HoldAcceptedAt)
 	if c.Object.Generation > firstGeneration {
 		binding.Stored = time.UnixMicro(c.Object.Generation)
 	}
@@ -68,13 +68,13 @@ func deletedTimeBinding(c session.Chunk) docstore.DeletionBinding {
 
 // sentBy says whether a chunk's sender proves nothing, and when an upload came in. Sound that a hold kept first came in
 // before this store got it.
-func sentBy(c session.Chunk, meta session.Metadata) (unproven bool, arrived time.Time) {
+func sentBy(c session.Chunk, client, device string, held *time.Time) (unproven bool, arrived time.Time) {
 	if c.Kind == session.NativeRecord {
 		return false, time.Time{}
 	}
-	platform, _, _ := strings.Cut(cmp.Or(meta.ClientPlatform, meta.ClientDeviceID), "_")
+	platform, _, _ := strings.Cut(cmp.Or(client, device), "_")
 	arrived = c.ReceivedAt
-	if held := meta.HoldAcceptedAt; held != nil && held.Before(arrived) {
+	if held != nil && held.Before(arrived) {
 		arrived = *held
 	}
 	return arrived.IsZero() || platform != "ios" && platform != "android", arrived

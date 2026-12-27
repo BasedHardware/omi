@@ -20,8 +20,7 @@ T = TypeVar('T')
 
 # A case number, never a word, a sentence or an email address: it is stored with the time.
 _CASE = re.compile(r'(?=.*\d)[A-Za-z0-9#_-]{1,64}')
-# Every server knows a new time after a minute, and after ``LEASE_SECONDS`` at the latest, whatever fails. The rest is for
-# transcriptions already under way. Until then the time is not in force, and what slipped in is erased with the rest.
+# Earliest possible erasure. Operators must also verify an uninterrupted alarm-free hour across the fleet.
 _WAIT_BEFORE_ERASING = timedelta(hours=1)
 # The shortest rule by which the Go servers' storage deletes a copy (backend-go/deploy/workerd/README.md). workerd writes the
 # copy of what waits anew each day, so this date moves on for as long as that works.

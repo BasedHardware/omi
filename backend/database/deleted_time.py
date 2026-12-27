@@ -3,9 +3,8 @@
 Every process that takes or sends sound keeps the whole list in memory and asks for it again each minute, so no request
 reads anything because of it. A failed refresh keeps the last list and counts an alarm. Only without a list from the last
 ``LEASE_SECONDS`` (a new process, or an outage) is one account looked up directly. That raises an alarm each time a
-process starts to do it. If it fails too, the last list decides until it is ``OLD_LIST_SECONDS`` old, with the alarm
-``old_list`` for as long as that goes on: it still holds everybody on it, and a short outage stops nobody else. After that,
-and in a process that never had a list, nothing is guessed: the caller hears ``DeletedTimeUnreadable``.
+process starts to do it. If that fails too the caller hears ``DeletedTimeUnreadable``. Only an explicit opt-in permits a
+complete older list for up to ``OLD_LIST_SECONDS`` from the start of its read. Production leaves this disabled.
 
 So a new time holds in every process at the latest ``LEASE_SECONDS`` after it was set, unless one raises ``old_list``. The
 runbook lets nobody erase before an hour without that alarm.
@@ -42,6 +41,7 @@ from config.deleted_time import (
 from database._client import get_data_plane_firestore_client
 from utils.executors import db_executor, run_blocking, start_background_task
 from utils.observability.deleted_time import ACCOUNTS, Alarm, Site, alarm, observe
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +113,7 @@ class Borders:
         read: Callable[[str], Account] = _read_account,
         *,
         clock: Callable[[], float] = time.monotonic,
+        allow_old_list: bool = False,
     ) -> None:
         self._load, self._read, self._clock = load, read, clock
         # Replaced as one: an old list must never pass with the age of a new one.
@@ -122,6 +123,7 @@ class Borders:
         self._thread: threading.Thread | None = None
         self._direct = False
         self._old = -1
+        self._allow_old_list = allow_old_list
 
     def start(self) -> None:
         with self._tried:
@@ -187,6 +189,8 @@ class Borders:
             failure = error
         except Exception as error:
             failure = error
+        if not self._allow_old_list:
+            raise DeletedTimeUnreadable(type(failure).__name__) from failure
         try:
             found = self.known(uid, lease=OLD_LIST_SECONDS)
         except _NoList:
@@ -195,6 +199,13 @@ class Borders:
             entered, self._old = self._old != self._tries, self._tries
         if entered:  # Once for each failed refresh, so it goes on for as long as this does.
             alarm(Alarm.OLD_LIST, failure)
+            record_fallback(
+                component='sync_dispatch',
+                from_mode='deleted_time_lookup',
+                to_mode='old_list',
+                reason='gate_unavailable',
+                outcome='degraded',
+            )
         return found
 
 

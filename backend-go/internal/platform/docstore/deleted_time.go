@@ -77,12 +77,13 @@ type deletedTimes struct {
 	events DeletedTimeEvents
 	stop   context.CancelFunc
 
-	mu       sync.Mutex
-	asked    time.Time
-	accounts map[string]*pb.Document
-	direct   bool
-	old      bool
-	noted    map[string]time.Time
+	mu           sync.Mutex
+	asked        time.Time
+	accounts     map[string]*pb.Document
+	direct       bool
+	old          bool
+	allowOldList bool // Disabled independently of the watcher pending rollout approval.
+	noted        map[string]time.Time
 }
 
 // WatchDeletedTime starts to hold sound from a time that its owner deleted, until Close. It asks for the first list
@@ -142,9 +143,7 @@ func (d *deletedTimes) alarm(kind string, err error) {
 }
 
 // account answers from memory. Only without a list from the last deletedTimeLease does it look one account up, and it
-// says so once each time a process starts to do that. If that fails too, the last list decides until it is deletedTimeOld old,
-// with an alarm for as long as that goes on: it still holds everybody on it, and a short outage stops nobody else. After
-// that, and in a process that never had a list, nothing is guessed.
+// reports that transition. If both reads fail, only an explicit opt-in permits the bounded fallback.
 func (d *deletedTimes) account(ctx context.Context, uid string) (deletedAccount, error) {
 	d.mu.Lock()
 	fresh := !d.asked.IsZero() && d.clock.Now().Sub(d.asked) <= deletedTimeLease
@@ -171,6 +170,9 @@ func (d *deletedTimes) account(ctx context.Context, uid string) (deletedAccount,
 
 // lastKnown is what the last list said of this account, until that is deletedTimeOld old. False: there is none so young.
 func (d *deletedTimes) lastKnown(uid string, cause error) (*pb.Document, bool) {
+	if !d.allowOldList || d.events.Alarm == nil {
+		return nil, false
+	}
 	d.mu.Lock()
 	doc, entered := d.accounts[uid], !d.old
 	known := !d.asked.IsZero() && d.clock.Now().Sub(d.asked) <= deletedTimeOld

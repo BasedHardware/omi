@@ -61,13 +61,13 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 			fenced = true
 			continue
 		}
-		meta := session.Metadata{ClientPlatform: platform, ClientDeviceID: binding.Device}
+		var accepted *time.Time
 		if at, parseErr := time.Parse(time.RFC3339Nano, held); parseErr == nil {
-			meta.HoldAcceptedAt = &at
+			accepted = &at
 		} else if held != "" {
 			sent.ReceivedAt = time.Time{} // Not known when it came in: this proves nothing.
 		}
-		binding.Unproven, binding.Arrived = sentBy(sent, meta)
+		binding.Unproven, binding.Arrived = sentBy(sent, platform, binding.Device, accepted)
 		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
 		ids = append(ids, binding)
 	}

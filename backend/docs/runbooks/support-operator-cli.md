@@ -169,11 +169,13 @@ The order for one account:
 
 0. Check that **every** server that takes or sends sound runs a version with this feature and has it on. This command
    cannot see that. A time that one server does not know is not in force: do not set it, and erase nothing. Check too
-   that **every phone** of the account runs iOS 1.0.622 or later, or an Android version with `c0163870`: an older one stops
-   sending the text of all its recordings at the first one that waits.
-1. `set` the time and wait until `erase_nothing_before`, an hour later. An alarm `old_list` from any server
-   in that hour means that it may not know the time yet. It can go on like that for 30 minutes. The time counts, and
-   erasing may start, only after a whole hour without this alarm from any server.
+   that **every phone** on the account runs a build containing `c0163870`. An older app stops sending the remaining
+   transcripts at the first refusal. If any build is unknown or missing the fix, leave the account unchanged.
+   Verify that the alert is installed and routes to an operator across every service.
+1. `set` the time and wait until `erase_nothing_before`, an hour later. Require a full hour with zero `old_list` alarms
+   across the fleet after setting the time before treating it as active or starting erasure. Restart the hour after any
+   such alarm. If monitoring is incomplete, stop. The optional 30-minute fallback is disabled in this build and requires
+   explicit approval from the Chief of Staff before enabling it.
 2. Look at the 24 hours after the time ends, and at the first live connection of every device since: its first 10
    minutes, or all of it with an own transcription provider. A device that lost its connection sends older sound then,
    and it is dated as it arrives. If you cannot tell, do not erase, and ask.

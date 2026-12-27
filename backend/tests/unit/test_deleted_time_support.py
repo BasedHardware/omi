@@ -294,8 +294,8 @@ def test_what_has_no_time_is_let_through_by_its_name(operator, waiting):
 
 
 def test_a_file_that_is_too_old_waits_also_after_the_time_was_taken_back(operator, waiting):
-    operator.run('set', *EVERYTHING, '--apply')
-    waiting['1'] = waits(start=BORDER.timestamp() + 9 * DAY, reason='too_old')
+    operator.run('set', '--everything', '--before', '2026-09-01T00:00Z', '--apply')
+    waiting['1'] = waits(start=NOW.timestamp() - 61 * DAY, reason='too_old')
     operator.run('lift', '--index', '0', '--apply')
     (shown,) = operator.run('held')['held']
     assert shown['waits'] is True

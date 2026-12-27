@@ -881,15 +881,17 @@ A live connection is not stopped: its sound carries no recording time. A device'
 alarm and is listed, because after a lost connection it can carry older sound. Sockets that Go serves itself
 (`LISTEND_DIRECT`) do not raise it. Imports and connected apps are not held either: they are not the account's own sound.
 
-**No request reads anything because of this.** Every process keeps the whole list in memory and renews it each minute.
-A failed renewal keeps the last list and logs `event=deleted_time_alarm`. Only without a list from the last 150 seconds
-is a single account looked up, within a second, and that raises an alarm each time a process starts to do it. If the
-look-up fails too, the last list decides until it is 30 minutes old: it still holds everybody on it, and a short outage
-stops nobody else. That is said at once with `kind=old_list`, and again for as long as it goes on. So a new time holds
-everywhere after 150 seconds, unless a process says `old_list`. After the 30 minutes, and in a process that never had a
-list, nothing is guessed, for no account: the piece waits, an upload gets `429
-backfill_capacity` (every released app keeps its files and pauses for the time it names, where a plain `503` starts a
-wait that some give up after three days) and text gets `503`. A new process waits up to 3 seconds for its first list.
+Each process refreshes the complete list every minute. Requests normally use it from memory. Failed refreshes log
+`event=deleted_time_alarm kind=refresh_failed`. Without a complete list from the last 150 seconds, the process logs
+`direct_lookup` and allows one second for a direct account read. If that also fails, even unlisted accounts must retry.
+Uploads receive `429 backfill_capacity` with a 60-second pause, text receives `503`, and workers wait. A new process
+waits up to three seconds for its first list.
+
+**The fallback is disabled even with deletion checks on.** Only tests opt in. Enabling it requires explicit approval
+and a code change in both services. It would permit the last complete list for at most 30 minutes from the start of
+its successful read, with an immediate `kind=old_list` alarm per process and repeated alerts after failed refreshes.
+A missing list or an unreadable account still blocks the request. A new cutoff could be absent from the list.
+Require one full hour without this alarm anywhere in the fleet after setting a cutoff before relying on it or erasing.
 
 `DELETED_TIME_ENABLED` is `off` (default) or `on`, in exactly these words; any other stops the process as it starts. Off
 reads nothing. Turn on workerd and the batch workers first, then the routes. Once a real time is set it stays on.

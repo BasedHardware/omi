@@ -220,8 +220,17 @@ func TestDeletedTimesInMemory(t *testing.T) {
 	check("with", send, ErrSpanOverlap)
 	now.at = now.at.Add(time.Second)
 	check("without", send, nil)
-	// Both looks fail: the last list still holds everybody on it and stops nobody else. Python's test has the same case.
 	readErr = errors.New("down")
+	check("without", send, ErrSpanUnknown)
+	check("with", send, ErrSpanUnknown)
+	if !slices.Equal(alarms, []string{"refresh_failed", "direct_lookup"}) {
+		t.Fatalf("unexpected default fallback: %v", alarms)
+	}
+	d.allowOldList = true
+	report := d.events.Alarm
+	d.events.Alarm = nil
+	check("without", send, ErrSpanUnknown)
+	d.events.Alarm = report
 	for range 2 {
 		check("without", send, nil)
 		check("with", send, ErrSpanOverlap)
@@ -238,7 +247,7 @@ func TestDeletedTimesInMemory(t *testing.T) {
 	now.at = now.at.Add(time.Second)
 	check("without", send, ErrSpanUnknown)
 	check("with", send, ErrSpanUnknown)
-	never := &deletedTimes{list: d.list, read: d.read, clock: now, events: d.events}
+	never := &deletedTimes{allowOldList: true, list: d.list, read: d.read, clock: now, events: d.events}
 	never.refresh(t.Context(), time.Second)
 	if err := never.check(t.Context(), "without", send); !errors.Is(err, ErrSpanUnknown) {
 		t.Fatalf("a process that never had a list guesses: %v", err)
