@@ -385,8 +385,8 @@ def void_superseded(sub: Any) -> bool:
     return True
 
 
-def _set_collection(invoice_id: str, paused: bool) -> None:
-    stripe.Invoice.modify(invoice_id, auto_advance=not paused)
+def _set_collection(invoice_id: str, paused: bool) -> stripe.Invoice:
+    return stripe.Invoice.modify(invoice_id, auto_advance=not paused)
 
 
 def _restore_collection(invoice_id: str, resume: Optional[Callable[[], Any]] = None) -> bool:
@@ -483,10 +483,13 @@ def switch(
 
     # No Stripe retry may collect the yearly invoice while (or after) the monthly charge runs.
     try:
-        _set_collection(invoice_id, paused=True)
+        paused = _set_collection(invoice_id, paused=True)
     except BaseException:
         _restore_collection(invoice_id)  # a timed-out pause may still have landed
         raise
+    # The yearly invoice can settle during the preview, before the pause takes effect.
+    if _get(paused, 'status') != 'open':
+        raise Refused('no_open_invoice')
     try:
         held = hold_lock(uid, attempt)
     except BaseException:

@@ -322,6 +322,22 @@ def test_switch_charges_monthly_first_then_voids_the_unpaid_yearly_invoice(monke
     assert fake.invoices['in_yearly']['status'] == 'void'
 
 
+@pytest.mark.parametrize('status', ['paid', 'void', 'uncollectible'])
+def test_yearly_invoice_closed_during_preview_stops_monthly_charge(monkeypatch, status):
+    fake = _Stripe(monkeypatch)
+
+    def preview(**params):
+        fake.invoices['in_yearly'].update(status=status, amount_remaining=0)
+        return fake.preview(**params)
+
+    monkeypatch.setattr(ms.stripe.Invoice, 'create_preview', preview)
+    with pytest.raises(ms.Refused, match='no_open_invoice'):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert 'modify' not in fake.names() and 'void' not in fake.names()
+    assert ('collection', 'in_yearly', True) not in fake.calls
+
+
 def test_declined_monthly_charge_changes_nothing_and_never_voids(monkeypatch):
     fake = _Stripe(monkeypatch, decline=True)
 
