@@ -10,6 +10,7 @@ from typing import Any
 
 import stripe
 from fastapi import HTTPException, Request
+from google.api_core.exceptions import DeadlineExceeded, InternalServerError, ServiceUnavailable, TooManyRequests
 
 from config import stripe_renewal as policy
 from database import stripe_renewal as receipts
@@ -200,7 +201,29 @@ async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> 
             return True
         next_due = next(end + offset for offset in policy.OFFSETS if end + offset > now)
         # Custody precedes access. An enqueue failure leaves the current wake retryable.
-        await read_billing_db(_schedule, uid, sid, end, next_due)
+        try:
+            await read_billing_db(_schedule, uid, sid, end, next_due)
+        except (
+            TimeoutError,
+            ConnectionError,
+            DeadlineExceeded,
+            InternalServerError,
+            ServiceUnavailable,
+            TooManyRequests,
+        ):
+            # Workers must retry. A subscription GET can still read an existing
+            # allowance through the live eligibility checks without advancing it.
+            if due is not None or type(state.get('failed_at')) is not int:
+                raise
+            record_fallback(
+                component='other',
+                from_mode='stripe_renewal',
+                to_mode='verified_period',
+                reason='enqueue_failed',
+                outcome='degraded',
+                log=logger,
+            )
+            return True
         if await read_billing_db(receipts.finish, uid, sid, state, next_due=next_due):
             record_fallback(
                 component='other',

@@ -99,6 +99,9 @@ def access(uid: str, subscription: Subscription, *, firestore_client: Any = None
         if not state or state.get('stopped'):
             return None
         period = state['period']
+        # The task deadline controls retries only. A delayed worker cannot
+        # shorten or extend access after a confirmed Stripe read outage.
+        deadline = end + CAP
         now = time.time()
         if (
             subscription.status == 'active'
@@ -109,9 +112,10 @@ def access(uid: str, subscription: Subscription, *, firestore_client: Any = None
             and subscription.plan == period['plan'] == resolve_stripe_price_plan(period['price'])
             and subscription.current_price_id in (None, period['price'])
             and type(state.get('failed_at')) is int
-            and end <= state['failed_at'] <= now < min(end + CAP, state['due'] + 60)
+            and end <= state['failed_at'] <= now < deadline
+            and state['failed_at'] < state['due'] <= deadline
         ):
-            return subscription.with_renewal_access(period['price'], min(end + CAP, state['due'] + 60))
+            return subscription.with_renewal_access(period['price'], deadline)
     except Exception:
         logger.warning('stripe_renewal outcome=access_unavailable')
     return None

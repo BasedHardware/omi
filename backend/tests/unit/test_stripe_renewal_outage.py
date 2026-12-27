@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import stripe
 from fastapi import HTTPException
+from google.api_core.exceptions import ServiceUnavailable
 
 from config import stripe_renewal as policy
 from config.refactor_modes import uid_digest
@@ -17,6 +18,7 @@ from tests.unit.fixtures.stripe_renewal import (
     CUSTOMER,
     END,
     MONTH,
+    PRICE,
     PROOF,
     SID,
     SWITCH,
@@ -52,6 +54,30 @@ def test_default_off_cohorts_kill_and_switch_failure(env, monkeypatch):
     monkeypatch.delenv('STRIPE_RENEWAL_TASKS_HANDLER_URL')
     assert not receipts.enabled(UID)
     assert env.provider.call_count == 1
+
+
+@pytest.mark.parametrize('delay_minutes', [5, 60])
+def test_delayed_recheck_preserves_pro_without_moving_deadline(env, monkeypatch, delay_minutes):
+    monkeypatch.delenv('STRIPE_PLUS_MONTHLY_PRICE_ID')
+    monkeypatch.setenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID', PRICE)
+    env.user['subscription']['plan'] = 'unlimited_v2'
+    enroll(env)
+    assert wake(env)
+    due = END + 120
+    assert env.db.rows[PROOF]['due'] == due
+    env.now = due + delay_minutes * 60
+    # A read while the worker is stalled must work without refreshing the receipt.
+    assert effective().plan == PlanType.unlimited_v2
+    assert env.provider.call_count == 1
+    assert asyncio.run(renewal.reconcile(UID, SID, END, due=due))
+    assert env.provider.call_count == 2
+    assert env.now < env.db.rows[PROOF]['due'] <= END + policy.CAP
+    assert effective().plan == PlanType.unlimited_v2
+    assert effective().current_period_end == END
+    env.now = END + policy.CAP - 1
+    assert effective().plan == PlanType.unlimited_v2
+    env.now += 1
+    assert effective().plan == PlanType.basic
 
 
 def test_anchored_deadline_duplicate_wakes_and_operational_signal(env, caplog):
@@ -345,11 +371,79 @@ def test_lease_takeover_and_old_task_ignore(env):
     assert not receipts.finish(UID, SID, old, next_due=END + 600)
     assert env.db.rows[PROOF]['due'] == END + 120
     env.now += 150
-    assert effective().plan == PlanType.basic
+    assert effective().plan == PlanType.plus
     assert asyncio.run(renewal.reconcile(UID, SID, END, due=END))
     assert env.provider.call_count == 1
     assert asyncio.run(renewal.reconcile(UID, SID, END, due=END + 120))
     assert effective().plan == PlanType.plus
+
+
+@pytest.mark.parametrize('error', [TimeoutError(), ServiceUnavailable('queue down')])
+def test_delayed_recheck_queue_timeout_keeps_existing_access_and_worker_retry(env, monkeypatch, error, caplog):
+    enroll(env)
+    assert wake(env)
+    due = END + 120
+    env.now = due + 3600
+    stored = Subscription(**env.user['subscription'])
+    enqueue = Mock(side_effect=error)
+    monkeypatch.setattr(renewal.cloud_tasks, 'enqueue_named_task', enqueue)
+    result = asyncio.run(subscription.reconcile_basic_plan_with_stripe(UID, stored))
+    assert result.plan == PlanType.plus
+    assert env.db.rows[PROOF]['due'] == due
+    assert env.db.rows[PROOF]['failed_at'] == END
+    env.now += 31
+    assert 'reason=enqueue_failed' in caplog.text
+    with pytest.raises(type(error)):
+        asyncio.run(renewal.reconcile(UID, SID, END, due=due))
+    assert effective().plan == PlanType.plus
+    assert enqueue.call_count == 2
+    env.now = END + policy.CAP
+    assert effective().plan == PlanType.basic
+
+
+def test_two_customers_same_owner_cannot_share_grace_or_overwrite_new_binding(env):
+    enroll(env)
+    assert wake(env)
+    assert effective().plan == PlanType.plus
+    previous = Subscription(**env.user['subscription'])
+    env.now = END + 120 + 3600
+    env.user['stripe_customer_id'] = 'cus_second'
+    env.user['subscription'].update(stripe_subscription_id='sub_second')
+    assert effective().plan == PlanType.basic
+    assert not receipts.access(UID, previous)
+    env.user['subscription'].update(plan='operator', current_period_start=END, current_period_end=END + MONTH)
+    paid = deepcopy(env.user)
+    assert not asyncio.run(renewal.reconcile(UID, SID, END, due=END + 120))
+    asyncio.run(renewal.observe_negative(dict(type='invoice.payment_failed', data=dict(object={'subscription': SID}))))
+    assert env.user == paid and effective().plan == PlanType.operator
+    assert env.provider.call_count == 1
+
+
+@pytest.mark.parametrize(
+    'kind,obj',
+    [
+        ('invoice.payment_failed', {'subscription': SID}),
+        ('customer.subscription.deleted', {'id': SID}),
+        ('charge.refunded', {'id': invoice(live())['charge']}),
+        ('charge.dispute.created', {'charge': invoice(live())['charge']}),
+    ],
+    ids=['card_declined', 'cancelled', 'refunded', 'disputed'],
+)
+def test_negative_event_during_delayed_recheck_stops_access_even_after_replay(env, kind, obj):
+    enroll(env)
+    assert wake(env)
+    env.now = END + 120 + 3600
+    assert effective().plan == PlanType.plus
+    event = dict(type=kind, created=env.now, data=dict(object=obj))
+    asyncio.run(renewal.observe_negative(event))
+    assert effective().plan == PlanType.basic
+    # A late copy of an older active snapshot and the overdue worker must not undo the stop.
+    asyncio.run(
+        renewal.observe_negative(dict(type='customer.subscription.updated', created=END, data=dict(object=live())))
+    )
+    assert not asyncio.run(renewal.reconcile(UID, SID, END, due=END + 120))
+    assert effective().plan == PlanType.basic
+    assert env.provider.call_count == 1
 
 
 def test_an_unrelated_charge_cannot_transfer_or_restore_access(env):

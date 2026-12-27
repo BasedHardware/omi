@@ -12,9 +12,14 @@ Play subscriptions do not qualify. There is no scan or backfill.
 The worker and subscription GET share a 30-second claim. At lapse, only a failed direct subscription GET
 (connection, provider 5xx outage or throttling) permits provisional access. A named follow-up must be
 enqueued first. Rechecks run at 2, 10 and 30 minutes, 2 hours and every 6 hours from the paid end. Long
-periods use intermediate wakes at most 28 days apart. Late tasks skip missed intervals. Access expires
-one minute after a missed check and always before or at paid end + 72 hours. The effective reader checks
-the live switch, deletion marker and binding each time. It keeps the same plan, price and usage counters.
+periods use intermediate wakes at most 28 days apart. Late tasks skip missed intervals. A delayed recheck
+does not end an existing outage allowance or move its deadline. A late first check alone cannot grant
+access. A qualifying Stripe read failure and a queued follow-up are still required to start it.
+During a queue timeout the worker returns 503 for retry. A subscription GET can still read a
+previously approved allowance with the same deadline and eligibility checks. A failed enqueue
+cannot start a new allowance. Access ends at paid end + 72 hours at the latest. The effective
+reader checks the live switch, deletion marker and binding each time. It keeps the same plan,
+price and usage counters.
 No grace date is stored as a billing date or sent to clients.
 
 A confirmed contiguous renewal advances only that same row. A signed paid invoice can confirm payment
