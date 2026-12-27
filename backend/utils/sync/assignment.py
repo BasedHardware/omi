@@ -67,8 +67,7 @@ from utils.sync.assignment_policy import (
     placed_donors,
     undone_anchor,
 )
-from utils.batch_pipeline.empty_transcription import FIELD as EMPTY_RECEIPT_FIELD
-from utils.batch_pipeline.live_projection import replace_record
+from utils.batch_pipeline.live_projection import LANDING_RECEIPT, replace_record
 from utils.sync.capture_repeat_evidence import capture_covered_indices
 from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
 from utils.sync.live_speech_dedupe import (
@@ -302,6 +301,7 @@ def assign_in_transaction(
     require_live_target = incoming.pop('_batch_require_live_target', False)
     redrive_target = incoming.pop('_batch_redrive_target', False)
     record_span = incoming.pop('_batch_replace_live', None)
+    record_target = redrive_target or record_span is not None
     held_accepted_at = incoming.pop('_batch_held_accepted_at', None)
     # Reliability experiment end_open_conversation: the Ends around this unit's first speech (None when off).
     end_cuts = incoming.pop(END_CUTS_KEY, None)
@@ -320,6 +320,11 @@ def assign_in_transaction(
                     decode(row)
                 except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
                     row = {**row, 'deleted': True, 'transcript_segments': [], 'transcript_segments_compressed': False}
+            survivor = (row or {}).get('transcript_corrections_moved_to')
+            if row and survivor and not row.get('deleted') and not (cid == initial_target_id and record_target):
+                # A merge has copied this row's words and will replace it. Words written now would go with it.
+                # A record target stays as it is: its `merging` status already makes the unit wait.
+                row = {**row, 'deleted': True, 'sync_merged_into': survivor}
             read[cid] = row
         return read[cid]
 
@@ -440,9 +445,7 @@ def assign_in_transaction(
             # written. A full one needs no second one beside it. Readers wait for the first
             # projection receipt: write only that, unless a commit was already refused.
             if target_id not in full_ids and not current.get('record_projection_revision'):
-                receipt = {
-                    key: result[key] for key in ('record_projection_revision', EMPTY_RECEIPT_FIELD) if key in result
-                }
+                receipt = {key: result[key] for key in LANDING_RECEIPT if key in result}
                 transaction.update(collection.document(target_id), receipt)
                 current.update(receipt)
             current['id'] = target_id

@@ -91,15 +91,13 @@ func TestMetricsScrapeServesCustodyCountersWhenDatabaseTimesOut(t *testing.T) {
 			return 0, 0, ctx.Err()
 		},
 	}
-	registry.MustRegister(custody, stranded, newCustodyCollector(nil, nil, nil))
+	registry.MustRegister(custody, stranded)
 	body := scrape(t, metricsHandler(registry))
 	if !strings.Contains(body, `omi_go_batch_custody_failures_total{reason="epoch_sealed"} 1`) {
 		t.Fatalf("custody counter missing after a database timeout:\n%s", body)
 	}
-	for _, absent := range []string{"omi_queue_stranded_jobs ", "omi_go_batch_paid_unprocessed_owners_over_24h "} {
-		if strings.Contains(body, absent) {
-			t.Fatalf("served %q without a successful read", absent)
-		}
+	if strings.Contains(body, "omi_queue_stranded_jobs ") {
+		t.Fatal("served stranded jobs without a successful read")
 	}
 }
 

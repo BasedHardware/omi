@@ -300,10 +300,11 @@ final class QuickActionsIconPatcher: NSObject {
         DispatchQueue.main.async { result(bytes) }
       }
     }
-    FlutterMethodChannel(name: "com.omi/pendant_journal", binaryMessenger: messenger).setMethodCallHandler { call, result in
+    FlutterMethodChannel(name: "com.omi/held_replay", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "directory" else { result(FlutterMethodNotImplemented); return }
       do {
         let files = FileManager.default
+        // Preserve the existing held replay queue location across upgrades.
         var dir = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                 appropriateFor: nil, create: true).appendingPathComponent("pendant-journal", isDirectory: true)
         try files.createDirectory(at: dir, withIntermediateDirectories: true,
@@ -313,7 +314,7 @@ final class QuickActionsIconPatcher: NSObject {
         try dir.setResourceValues(values)
         result(dir.path)
       } catch {
-        result(FlutterError(code: "journal_directory", message: nil, details: nil))
+        result(FlutterError(code: "replay_directory", message: nil, details: nil))
       }
     }
     OmiPostHogSetup.register(messenger: messenger)

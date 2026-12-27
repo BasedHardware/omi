@@ -54,7 +54,7 @@ failures=()
 # exactly one shard. An unlisted proof weighs 5s; re-measure from the
 # "Proof timing:" lines when a shard's wall drifts.
 # Shards share one runner, so proofs that assert elapsed time belong to no
-# shard: EMULATOR_PROOF_SHARD=timing runs those, alone before the shards start.
+# shard: EMULATOR_PROOF_SHARD=timing runs those, alone on a dedicated runner.
 EMULATOR_PROOF_SHARD="${EMULATOR_PROOF_SHARD:-}"
 shard_index=1
 shard_count=1
@@ -80,7 +80,7 @@ is_timing_proof() {
 }
 
 # Rounded means from merge-group runs 51514120554, 51434746705 and
-# 51438802755. The three timing proofs run separately before the LPT deals.
+# 51438802755. The three timing proofs run separately from the LPT deals.
 proof_weight() {
   case "$1" in
     "privacy cache replay"*) echo 252 ;;
@@ -88,6 +88,7 @@ proof_weight() {
     "v3 locked-closure save stopped"*) echo 108 ;;
     "batch projection follow-up"*) echo 72 ;;
     "v3 outline_keep_stored"*) echo 71 ;;
+    "pushd Python recordings"*) echo 64 ;; # Local emulator run, excluding startup.
     "job-store conformance"*) echo 61 ;;
     "lifecycle properties"*) echo 59 ;;
     "record replay"*) echo 42 ;;
@@ -176,6 +177,8 @@ run_proof "conversation merge twice (own audio copied forward, then erased)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_merge_own_audio_firestore.py
 run_proof "merge, lease and empty-recording transactions (deletion and stale-worker races)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_refactor_integration_emulator.py
+run_proof "change journal and the pre-pairing mark (record, undo, redo)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_early_recording_undo_emulator.py
 run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
@@ -263,6 +266,8 @@ run_proof "summary task recovery, concurrency and expiry" \
   tests/integration/test_summary_debt_repair_firestore.py \
   tests/integration/test_summary_task_promotion_emulator.py \
   tests/integration/test_candidate_accept_expiry_emulator.py -q
+run_proof "task rewrite (a person's changes, two workers, a stop at each commit)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_task_rewrite_emulator.py tests/integration/test_task_dates_emulator.py
 run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_enrichment_unreadable_transcript_firestore.py
@@ -439,11 +444,17 @@ run_proof "Firestore read budget: sync upload, privacy and status polls" \
 run_proof "Firestore read budget: idle projection and pending-work backlog" \
   "$PYTHON" -m pytest -q -s -p no:cacheprovider tests/integration/test_firestore_read_budget_idle.py
 
+run_proof "claims and messages survive a lost commit reply" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_lost_commit_reply_emulator.py
+
 # PL-487/482: durable record settlement and pacing use the real Store on every
 # backend. CI requires sim/emulator; full local qualification requires =all.
 run_proof "record dead-letter and retry conformance (PL-487/482)" \
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" OMI_ENV_STAGE=offline \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/record_dead_letter_emulator_test.py
+
+run_proof "pushd Python recordings" \
+  "$PYTHON" scripts/pushd_recordings_emulator_test.py
 
 }
 

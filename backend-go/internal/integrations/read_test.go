@@ -17,12 +17,14 @@ func TestCalendarOnboardingStates(t *testing.T) {
 		{want: "skipped", skipped: true},
 		{want: "connected", connected: true, token: true},
 		{want: "needs_reconnect", connected: true},
-		{want: "needs_reconnect", connected: true, token: true, reauth: true},
+		{want: "needs_reconnect", reauth: true},
+		{want: "needs_reconnect", connected: true, reauth: true},
+		{want: "connected", connected: true, token: true, reauth: true},
 	}
 	for _, c := range cases {
 		got := integrations.CalendarOnboarding(c.connected, c.skipped, c.reauth, c.token, new("invalid_grant"))
 		if got.State != c.want || got.Completed != (c.connected || c.skipped) ||
-			got.NeedsReconnect != (c.want == "needs_reconnect") || (got.ReauthReason != nil) != c.reauth {
+			got.NeedsReconnect != (c.want == "needs_reconnect") || (got.ReauthReason != nil) != (c.reauth && got.NeedsReconnect) {
 			t.Errorf("onboarding = %+v, want %s", got, c.want)
 		}
 	}

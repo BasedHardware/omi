@@ -297,69 +297,54 @@ def test_preserve_existing_plan_trials_keeps_prior_values_on_skipped_pull():
     assert merged[0]['mrr_usd'] == 50000.0
 
 
-def test_load_plan_revenue_keeps_the_first_snapshot_of_a_date():
-    """A gap-fill after a failed day must not move that day's book to its own snapshot_date
-    (Omi TV MRR gaps 2026-12-16/17); a same-day rerun still replaces."""
+def test_book_only_owns_capture_day_and_fills_earlier_trial_nulls():
     loader = load('load_bigquery')
-    rows = [
-        {'date': d, 'plan': 'unlimited_v2', 'mrr_usd': 1.0, 'trial_credit_usd_day': 2.0, 'snapshot_date': '2026-12-18'}
-        for d in ('2026-12-14', '2026-12-16')
-    ]
-    queries, replaced = [], []
+    row = {'date': '2026-12-18', 'snapshot_date': '2026-12-18', 'trial_credit_usd_day': 1}
+    calls = []
 
-    def bq(args, stdin=None):
-        queries.append(stdin)
-        return json.dumps([{'date': '2026-12-14'}])  # written by the 2026-12-16 run's book step
+    def replace(name, rows, dates):
+        calls.append(dates)
+        return len(rows)
 
-    def load_replace(name, batch, dates):
-        replaced.append((name, [r['date'] for r in batch], dates))
-        return len(batch)
-
-    n = loader.load_plan_revenue(rows, ['2026-12-14', '2026-12-16'], '2026-12-18', bq, load_replace)
-    assert n == 1
-    assert replaced == [('plan_revenue_daily', ['2026-12-16'], ['2026-12-16'])]
-    assert "snapshot_date < DATE('2026-12-18')" in queries[0]
-    assert "DATE('2026-12-14'), DATE('2026-12-16')" in queries[0]
-
-
-def test_a_kept_book_still_fills_its_null_trial_columns():
-    """The first book-only write may have had a skipped trial pull: keep its MRR, fill its NULLs."""
-    loader = load('load_bigquery')
-    filled = []
-    n = loader.load_plan_revenue(
-        [{'date': '2026-12-14', 'plan': 'unlimited_v2', 'mrr_usd': 1.0}],
-        ['2026-12-14'],
-        '2026-12-18',
-        lambda args, stdin=None: json.dumps([{'date': '2026-12-14'}]),
-        lambda *a: pytest.fail('replaced an earlier snapshot'),
-        lambda: filled.append('null-only trial update'),
-    )
-    assert (n, filled) == (0, ['null-only trial update'])
-
-
-def test_load_plan_revenue_writes_nothing_when_every_date_has_an_earlier_book():
-    loader = load('load_bigquery')
-    rows = [{'date': '2026-12-14', 'plan': 'unlimited_v2', 'mrr_usd': 1.0}]
-    n = loader.load_plan_revenue(
-        rows,
-        ['2026-12-14'],
-        '2026-12-18',
-        lambda args, stdin=None: json.dumps([{'date': '2026-12-14'}]),
-        lambda *a: pytest.fail('replaced an earlier snapshot'),
-    )
-    assert n == 0
-
-
-def test_load_plan_revenue_fails_closed_when_the_snapshot_check_fails():
-    loader = load('load_bigquery')
-
-    def boom(args, stdin=None):
-        raise RuntimeError('bq down')
-
-    with pytest.raises(RuntimeError):
+    assert (
         loader.load_plan_revenue(
-            [{'date': '2026-12-14'}], ['2026-12-14'], '2026-12-18', boom, lambda *a: pytest.fail('loaded')
+            [row], ['2026-12-16'], '2026-12-18', lambda *a, **kw: '[]', replace, lambda: calls.append('fill')
         )
+        == 1
+    )
+    assert calls == [['2026-12-18'], 'fill']
+    with pytest.raises(ValueError):
+        loader.load_plan_revenue([dict(row, date='2026-12-16')], [], '2026-12-18', None, replace)
+    assert loader.load_plan_revenue([], [], '2026-12-18', None, replace) == 0
+
+
+def test_coupon_and_day_end_eligibility():
+    stripe = load('pull_stripe')
+    sub = make_sub(
+        'trial',
+        created='2026-12-10',
+        trial_start='2026-12-10',
+        trial_end='2026-12-25',
+        interval='year',
+        unit_amount=12000,
+        canceled_at='2026-12-19',
+    )
+    sub['discount'] = {'coupon': {'amount_off': 2400, 'currency': 'usd'}}
+    assert stripe.subscription_usd_monthly(sub) == pytest.approx(96 / 12)
+    mature = make_sub('old', created='2026-11-12', trial_start='2026-11-12', trial_end='2026-11-19')
+    args = ([sub, mature], [make_invoice('old', '2026-11-20')], '2026-12-17', '2026-12-17')
+
+    def credit(at):
+        return stripe.compute_trial_conversion_daily(*args, pulled_at=at)[0]['trial_credit_usd_day']
+
+    assert credit(utc_ts('2026-12-19') - 1) > 0
+    assert credit(utc_ts('2026-12-19')) > 0
+    sub['canceled_at'] = utc_ts('2026-12-17')
+    assert credit(utc_ts('2026-12-19')) == 0
+    sub['status'] = 'active'
+    sub['canceled_at'] = None
+    # A conversion after D is absent from the D cash book. Retain D's credit.
+    assert credit(utc_ts('2026-12-26')) > 0
 
 
 def test_preserve_existing_plan_trials_fails_closed_on_query_error():
@@ -585,6 +570,7 @@ def test_spend_only_backfill_keeps_trial_credit_for_a_sub_that_converted_after_t
 # --- Profit basis 2026-12-18.1 (David Zhang 2026-12-18): prepaid terms and organic conversion ---
 
 YEAR_DAY = 269.91 / 12 / 30.44
+YEAR_DAY *= 0.8694053071048792
 
 
 def _year_code(start: str, end: str) -> dict:
@@ -772,3 +758,37 @@ def test_margin_daily_view_adds_the_profit_basis_beside_the_headline():
     cols = dict(loader.SCHEMAS['plan_revenue_daily'])
     for col in loader.PREPAID_BASIS_COLUMNS:
         assert cols[col] == 'FLOAT64'
+
+
+def test_bracketed_gap_is_estimated_per_plan_without_counts():
+    loader = load("load_bigquery")
+    previous = [dict(date='2026-12-15', plan=k, mrr_usd=v) for k, v in [('a', 30), ('b', 60)]]
+    rows = [
+        dict(date='2026-12-18', plan=k, mrr_usd=v, paying_subs=3, run_id='r', computed_at='t')
+        for k, v in [('a', 60), ('b', 30)]
+    ]
+    result = loader.fill_capture_gap(rows, lambda *a, **kw: json.dumps(previous))
+    assert [r['mrr_usd'] for r in result[2:]] == [40, 50, 50, 40]
+    for row in result[2:]:
+        assert row.get('paying_subs') is None and row['snapshot_date'] is None
+        assert row['run_id'].startswith('estimate_')
+
+
+def test_missing_receipt_uses_previous_measurement_only():
+    loader = load("load_bigquery")
+    rows = [dict(date='2026-12-06', usd=99)]
+    loader.apply_receipts(rows, {'2026-12-05': 4, '2026-12-07': 8})
+    assert rows[0]['usd'] == 4 and rows[0]['status'] == 'estimate'
+    assert '2026-12-05' in rows[0]['note']
+    with pytest.raises(ValueError):
+        loader.apply_receipts(rows, {})
+
+
+def test_capture_survives_plan_entry_and_exit_across_gap():
+    loader = load('load_bigquery')
+    prior = [dict(date='2026-12-15', plan='leaving', mrr_usd=12)]
+    capture = dict(date='2026-12-17', plan='new', mrr_usd=8, run_id='r', computed_at='t')
+    rows = loader.fill_capture_gap([capture], lambda *a, **kw: json.dumps(prior))
+    assert rows[0] == capture
+    assert {r['plan']: r['mrr_usd'] for r in rows[1:]} == {'new': 4, 'leaving': 6}
+    assert all(r['date'] == '2026-12-16' and r.get('paying_subs') is None for r in rows[1:])

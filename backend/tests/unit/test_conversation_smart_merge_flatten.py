@@ -1263,9 +1263,13 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
             for key in [key for key, row in memory_map.items() if row['conversation_id'] == cid]:
                 del memory_map[key]
 
-    calls = {'vector': [], 'index': [], 'survivor': [], 'batch_purge': []}
+    calls = {'vector': [], 'index': [], 'survivor': [], 'batch_purge': [], 'voice': []}
     monkeypatch.setattr(merge_conversations, 'firestore_db', store)
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(
+        merge_conversations, 'delete_voice_samples_taught_from', lambda _uid, ids, **_k: calls['voice'].extend(ids)
+    )
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     # Merge-source tombstone writes go through their own module-level client;
     # bind it to the same fake store or the write hits real Firestore.
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)
@@ -1322,6 +1326,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         assert cid in calls['vector']
     assert sorted(calls['batch_purge']) == ['g1', 'g2', 'n']
     assert calls['survivor'] == ['p']
+    assert sorted(calls['voice']) == ['g1', 'g2', 'n', 'p']
     assert not memory_map
     assert not task_map
     assert not blobs

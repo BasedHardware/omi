@@ -5,6 +5,7 @@ queries. Completeness requires creation-time index provenance;
 later index repairs cannot certify a legacy lineage. No migration is needed.
 """
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 from typing import Any
@@ -28,7 +29,9 @@ from utils.live_speaker_carry import carried_receipt, voice_segments
 from utils.manual_speaker_assignments import assignment_segments, manual_assignment
 from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.observability.fallback import record_fallback
+from utils.other.firestore_contention import is_contention
 from utils.conversations.fragment_visibility import is_relevance_discarded
+from utils.conversations.v3 import sync_repeats
 
 
 def _current_conversation(uid, conversation_id):
@@ -141,8 +144,10 @@ def _recorded_start(row):
 
 
 def transcript(uid, conversation_id):
-    rows, coverage = members(uid, conversation_id)
-    if any(row.get('is_locked') for row in rows):
+    members_, coverage = members(uid, conversation_id)
+    history = history_gate.HistoryGate(uid)
+    rows = [row for row in members_ if not history.hides(row)]
+    if (members_ and not rows) or any(row.get('is_locked') for row in rows):
         raise PermissionError('Conversation is locked')
     rows.sort(key=lambda row: (_recorded_start(row) or 0, row['id']))
     starts = [value for row in rows if (value := _recorded_start(row)) is not None]
@@ -165,7 +170,7 @@ def transcript(uid, conversation_id):
                     for s in row.get('transcript_segments') or []
                 ],
             }
-            for row in rows
+            for row in map(sync_repeats.as_served, rows)
         ],
     }
 
@@ -340,8 +345,10 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
                 recording_voice_defaults=(body.whole_recording or body.voice is not None) and not protected,
             )
             applied.append({'conversation_id': raw['id'], 'applied_count': len(resolved)})
-        except (ValueError, LookupError, PermissionError):
-            applied.append({'conversation_id': cid, 'applied_count': 0, 'error': 'stale_speaker'})
+        except (ValueError, LookupError, PermissionError) as error:
+            # Firestore reports a lost race as a ValueError; the selection is still good and a retry works.
+            code = 'save_failed' if is_contention(error) else 'stale_speaker'
+            applied.append({'conversation_id': cid, 'applied_count': 0, 'error': code})
         except Exception as error:
             if isinstance(error, ConversationMarkersUnavailable) and all(row.get('error') for row in applied):
                 raise  # Nothing is written yet, so the whole request can be sent again.

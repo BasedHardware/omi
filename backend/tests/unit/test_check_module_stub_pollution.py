@@ -4,6 +4,15 @@ import ast
 from scripts import check_module_stub_pollution as checker
 
 
+def test_sync_stack_imports_run_apart_from_playback(tmp_path, capsys):
+    stack = {'tests/unit/test_sync_cloud_tasks_stack_batch.py', 'tests/unit/test_sync_stack_postgres_hook.py'}
+    files = tmp_path / 'files.txt'
+    files.write_text('\n'.join([*sorted(stack), 'tests/unit/test_sync_cap_recovery_playback.py']), encoding='utf-8')
+
+    assert checker.main(['--print-isolate-set', '--files', str(files)]) == 0
+    assert set(capsys.readouterr().out.splitlines()) == stack
+
+
 def test_module_level_helper_call_is_an_import_time_offender():
     tree = ast.parse(
         "import sys\n"

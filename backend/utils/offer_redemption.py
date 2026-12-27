@@ -6,6 +6,7 @@ from typing import Any, Optional
 import stripe
 
 from database import redis_db
+from database.redis_claims import claim_key
 
 STAY_CLAIM = 'omi_retention_offer_subscription'
 STAY_APPLIED = 'omi_retention_offer_applied'
@@ -54,7 +55,7 @@ def hold_lock(customer_id: str, token: str) -> None:
 def acquire_lock(customer_id: str) -> Optional[str]:
     """Per-customer lease; returns the owner token, or None when another worker holds it."""
     token = uuid.uuid4().hex
-    return token if redis_db.r.set(f'retention_offer:{customer_id}', token, ex=LOCK_TTL_SECONDS, nx=True) else None
+    return token if claim_key(redis_db.r, f'retention_offer:{customer_id}', LOCK_TTL_SECONDS, value=token) else None
 
 
 def release_lock(customer_id: str, token: str) -> None:

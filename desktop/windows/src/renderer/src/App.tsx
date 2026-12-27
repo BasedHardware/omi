@@ -50,6 +50,7 @@ import { refreshIfStale } from './lib/voice/autoModelSelector'
 import { refreshAboutUserCard, resetAboutUserCard } from './lib/voice/aboutUser'
 import { refreshUserVocabulary, resetUserVocabulary } from './lib/ptt/userVocabulary'
 import { trackEvent } from './lib/analytics'
+import { requestWhatsNew } from './lib/whatsNew'
 import { SignLanguageOverlayGate } from './components/signLanguage/SignOverlay'
 
 // The overlay, insight-toast, and hidden capture windows load this same bundle at
@@ -293,6 +294,13 @@ function App(): React.JSX.Element {
       unsubRestart?.()
     }
   }, [])
+
+  // The pop-up after an update, a few seconds in so it does not compete with startup.
+  useEffect(() => {
+    if (IS_SECONDARY_WINDOW || loading) return
+    const timer = setTimeout(() => void requestWhatsNew(), 6000)
+    return () => clearTimeout(timer)
+  }, [loading])
 
   if (loading) {
     return (

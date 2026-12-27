@@ -141,6 +141,18 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
     return True
 
 
+def remove_token(uid: str, token: str, *, firestore_client: Any = None) -> None:
+    """Forget one push token of this account. Repeating the call changes nothing."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user_ref = client.collection('users').document(uid)
+    for doc in user_ref.collection('fcm_tokens').stream():
+        if _typed_doc(doc).get('token') == token:
+            doc.reference.delete()
+    user_doc = user_ref.get()
+    if user_doc.exists and _typed_doc(user_doc).get('fcm_token') == token:
+        user_ref.update({'fcm_token': DELETE_FIELD})
+
+
 def get_user_time_zone(uid: str) -> Optional[str]:
     """Get timezone from main user document"""
     user_ref = db.collection('users').document(uid).get()

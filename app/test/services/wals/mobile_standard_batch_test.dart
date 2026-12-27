@@ -142,6 +142,7 @@ void main() {
   Future<void> enable() async {
     lane.authorize(true);
     await lane.pendingInitialization;
+    await pumpEventQueue(); // Let an immediately available fake VAD finish its independent load.
   }
 
   test('a delayed close supplies the seal stamp before the publication callback', () async {
@@ -244,17 +245,51 @@ void main() {
     expect(route(4), false);
   });
 
-  test('model errors return to live without losing the already owned frame', () async {
+  test('model errors seal once and subsequent frames remain journaled', () async {
     await enable();
     vad.fail = true;
     expect(route(7), true);
     await lane.pendingInference;
-    expect(route(8), false);
+    expect(route(8), true);
+    lane.sealForEnd();
     await buffer.pending;
-    expect(readFrames(File('${directory.path}/${published.single.filePath}')), [
-      [7]
-    ]);
+    expect(published.map((wal) => wal.totalFrames), [1, 1]);
+    expect(lane.eligible, true);
   });
+
+  for (final failure in ['load', 'overload']) {
+    test('VAD $failure keeps custody through the file cap and End', () async {
+      final gate = Completer<MobileBatchVad>();
+      lane = MobileStandardBatch(
+          buffer: buffer,
+          loadVad: () => gate.future,
+          freeDiskBytes: () async => 1 << 40,
+          visibility: state,
+          ownerUid: () => uid,
+          now: () => clock);
+      await enable();
+      expect(route(1), true);
+      if (failure == 'load') {
+        gate.completeError(StateError('no model'));
+      } else {
+        gate.complete(vad);
+        await pumpEventQueue();
+        for (var i = 0; i < 33; i++) {
+          expect(route(2), true);
+        }
+      }
+      await pumpEventQueue();
+      await lane.pendingInference;
+      expect(lane.eligible, true);
+      for (var i = 0; i < 6000; i++) {
+        expect(route(3), true);
+      }
+      expect(route(4), true);
+      lane.sealForEnd();
+      await buffer.pending;
+      expect(published.map((wal) => wal.totalFrames), [failure == 'load' ? 1 : 34, 6000, 1]);
+    });
+  }
 
   test('60 seconds of silence is still sealed and processed; no VAD discard', () async {
     await enable();
@@ -400,8 +435,7 @@ void main() {
   test('speech is reported with its capture time, and the two-second seal does not un-report it', () async {
     final heard = <(String?, DateTime)>[];
     lane.onSpeech = (recording, at, _) => heard.add((recording, at));
-    lane.authorize(true);
-    await lane.pendingInitialization;
+    await enable();
     vad.value = 0.9;
     final spoke = clock;
     expect(lane.route([1], codec: BleAudioCodec.opus, realtimeConsumer: false, recordingSessionId: 'rec'), true);
@@ -423,8 +457,7 @@ void main() {
       pendingWals: (signal) => buffer.pendingJournalCount(signal.recordingSessionId, through: signal.decidedAt),
       disabled: () async => false,
     );
-    lane.authorize(true);
-    await lane.pendingInitialization;
+    await enable();
     vad.value = 0.9; // speech throughout, so the VAD's own 2 s silence seal never fires
     expect(lane.route([1], codec: BleAudioCodec.opus, realtimeConsumer: false, recordingSessionId: 'rec'), true);
     await lane.pendingInference;

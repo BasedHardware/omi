@@ -3,16 +3,20 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
+import 'package:omi/services/live_preview/live_words_coordinator.dart';
+import 'package:omi/services/live_preview/vendor_live_words.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
@@ -24,6 +28,7 @@ import 'package:omi/utils/enums.dart';
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 import '../../support/live_preview_fakes.dart';
+import 'vendor_live_words_test.dart' show FakeSocket;
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 class _Vad implements MobileBatchVad {
@@ -50,6 +55,8 @@ List<List<int>> _frames(File file) {
   return frames;
 }
 
+const _fallback =
+    '{"type":"service_status","status":"ready","mobile_standard_batch":true,"local_preview":true,"live_words_fallback":true}';
 const _admitted = '{"type":"service_status","status":"ready","mobile_standard_batch":true,"local_preview":true}';
 const _batchOnly = '{"type":"service_status","status":"ready","mobile_standard_batch":true}';
 
@@ -125,6 +132,71 @@ void main() {
       .where((event) => event['type'] == 'local_preview_engine_unavailable')
       .toList();
 
+  test('unavailable engine keeps one journal owner on renewal, display shutdown and reconnect', () async {
+    engine.nextStart = const LivePreviewStart.none(LivePreviewReason.localeAssetMissing);
+    final live = preview();
+    await boot(livePreview: live);
+    final display = FakeSocket('ws://display');
+    final vendor = VendorLiveWords(
+      onLines: live.onVendorLines,
+      connect: (_) => display,
+      baseUrl: () => 'ws://display/',
+      uid: () => 'owner',
+    );
+    final capture = world.controller;
+    void tap(List<int> payload) => vendor.onCaptureFrame(payload, capture.pendantTapCodec);
+    capture.addCaptureFrameListener(tap);
+    final coordinator = LiveWordsCoordinator(
+      capture: capture,
+      preview: live,
+      vendor: vendor,
+      visibility: state,
+      enabled: () => false,
+      fallbackActive: () => capture.liveWordsFallbackActive,
+      language: () => 'en',
+      log: (_, fields) {},
+    )..start();
+    addTearDown(() {
+      capture.removeCaptureFrameListener(tap);
+      coordinator.dispose();
+    });
+    state.capturePageOpened();
+    final first = world.socket!;
+    first.emitServerMessage(_fallback);
+    await lane.pendingInitialization;
+    await world.settle();
+    expect(unavailableEvents().single['fallback'], 'live_words');
+    expect(live.engineUnavailable, true);
+    expect(live.phase, LivePreviewPhase.streaming);
+    expect(world.controller.liveWordsFallbackActive, true);
+    world.deviceConnection!.emitAudio(value: 1);
+    await world.settle();
+    expect(display.sent, hasLength(1));
+    display.serverCloses(1008);
+    expect(vendor.connected, false);
+    first.emitServerMessage(_admitted.replaceFirst('"ready"', '"mobile_batch_admission"'));
+    await world.settle();
+    expect(lane.eligible, true);
+    world.deviceConnection!.emitAudio(value: 2);
+    await world.settle();
+    expect(first.sentBinary, isEmpty);
+    first.emitClose(1006);
+    await world.settle();
+    expect(world.controller.liveWordsFallbackActive, false);
+    await world.elapse(const Duration(seconds: 16));
+    expect(world.socket, isNot(same(first)));
+    world.socket!.emitServerMessage(_fallback);
+    await world.settle();
+    expect(unavailableEvents(), isEmpty);
+    world.deviceConnection!.emitAudio(value: 3);
+    await world.settle();
+    await lane.finishRecording();
+    expect(world.socket!.sentBinary, isEmpty);
+    expect(world.wal.syncs.phone.testFrames, isEmpty);
+    expect([for (final wal in published) ..._frames(File('${directory.path}/${wal.filePath}')).map((f) => f.first)],
+        [1, 2, 3]);
+  });
+
   test('no engine rescinds once, drops journal preview, and reconnect never declares again', () async {
     engine.nextStart = const LivePreviewStart.none(LivePreviewReason.localeAssetMissing);
     final live = preview();
@@ -173,7 +245,7 @@ void main() {
     expect(unavailableEvents(), hasLength(1));
   });
 
-  test('admitted: visible and voice-command frames journal; refused frames still reach WAL and socket', () async {
+  test('admitted: visible and voice-command frames keep journal custody after VAD failure', () async {
     final live = preview();
     await boot(livePreview: live);
     expect(world.localPreviewRequests.last, true, reason: 'iOS client declares local_preview=enabled');
@@ -203,8 +275,7 @@ void main() {
     expect(world.socket!.sentBinary, isEmpty);
     expect(world.wal.syncs.phone.testFrames.length, 1, reason: 'journaled frames never enter the safety WAL');
 
-    // A transient refusal (the journal's model fails) falls through to WAL +
-    // socket exactly as today, and the grant stands.
+    // A model failure closes the current chunk without revoking custody.
     _Vad.fail = true;
     world.deviceConnection!.emitAudio(value: 10);
     await world.settle();
@@ -213,8 +284,8 @@ void main() {
     await world.settle();
     await buffer.pending;
     expect(world.controller.localPreviewAdmitted, true);
-    expect(world.socket!.sentBinary.single, List.filled(80, 9));
-    expect(world.wal.syncs.phone.testFrames.last.payload, List.filled(80, 9));
+    expect(world.socket!.sentBinary, isEmpty);
+    expect(world.wal.syncs.phone.testFrames.single.payload, List.filled(80, 6));
     expect(_frames(File('${directory.path}/${published.single.filePath}')),
         [List.filled(80, 7), List.filled(80, 8), List.filled(80, 10)]);
 
@@ -393,6 +464,184 @@ void main() {
     });
   });
 
+  group('after the device tour, on the connection the tour used', () {
+    final omi = BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40);
+    late LivePreviewController live;
+    late DeviceOnboardingProvider tour;
+    late LiveWordsCoordinator coordinator;
+
+    Future<void> bootHome({LivePreviewController? livePreview}) async {
+      live = livePreview ?? preview();
+      await boot(livePreview: live, connect: false);
+      coordinator = LiveWordsCoordinator(
+        capture: world.controller,
+        preview: live,
+        vendor: VendorLiveWords(
+            onLines: live.onVendorLines, connect: (_) => throw StateError('opened a display connection')),
+        enabled: () => false,
+        language: () => 'en',
+        lifecycleState: () => AppLifecycleState.resumed,
+      )..start();
+      addTearDown(coordinator.dispose);
+      tour = DeviceOnboardingProvider();
+      addTearDown(tour.dispose);
+    }
+
+    void startTour() {
+      world.controller.deviceOnboardingProvider = tour;
+      tour.startOnboarding();
+    }
+
+    // As the tour's screen does it; the metrics timer then tells the screens within 5 s.
+    Future<void> endTour() async {
+      tour.completeOnboarding();
+      world.controller.deviceOnboardingProvider = null;
+      world.controller.notifyListeners();
+      await world.settle();
+    }
+
+    Future<void> connect() async {
+      await world.controller.streamDeviceRecording(device: omi);
+      await world.settle();
+    }
+
+    Future<void> connectInTour() async {
+      startTour();
+      await connect();
+      expect(world.localPreviewRequests.last, false);
+      world.socket!.emitServerMessage(_batchOnly);
+      await world.settle();
+    }
+
+    void expectWords(bool shown) {
+      expect(world.controller.liveWordsShown, shown);
+      expect(live.phase, shown ? LivePreviewPhase.streaming : LivePreviewPhase.inactive);
+      expect(engine.running, shown ? 1 : 0);
+    }
+
+    test('opened during the tour: words on Home, and the audio goes where it went before', () async {
+      await bootHome();
+      await connectInTour();
+      expectWords(false);
+      world.deviceConnection!.emitAudio(value: 2);
+      await world.settle();
+      final socket = world.socket!;
+      final before = socket.sentBinary.length;
+      expect(before, greaterThan(0));
+
+      await endTour();
+      expectWords(true);
+      expect(world.socket, same(socket));
+      expect(world.controller.localPreviewAdmitted, false, reason: 'display only');
+      expect(lane.eligible, false);
+      world.deviceConnection!.emitAudio(value: 3);
+      await world.settle();
+      expect(socket.sentBinary.length, greaterThan(before), reason: 'the audio still goes to the connection');
+      expect(published, isEmpty);
+    });
+
+    test('connected before the tour, which ended the grant: words again after it', () async {
+      await bootHome();
+      await connect();
+      world.socket!.emitServerMessage(_admitted);
+      await world.settle();
+      expectWords(true);
+      startTour();
+      world.deviceConnection!.emitAudio(value: 2);
+      await world.settle();
+      expectWords(false);
+      await endTour();
+      expectWords(true);
+      expect(world.controller.localPreviewAdmitted, false);
+    });
+
+    test('the next connection is granted: the same recogniser goes on', () async {
+      await bootHome();
+      await connectInTour();
+      await endTour();
+      final first = world.socket!;
+      first.emitClose(1006);
+      await world.settle();
+      await world.elapse(const Duration(seconds: 16));
+      expect(world.socket, isNot(same(first)));
+      expect(world.localPreviewRequests.last, true);
+      expectWords(true);
+      world.socket!.emitServerMessage(_admitted);
+      await world.settle();
+      expect(world.controller.localPreviewAdmitted, true);
+      expect(live.frontAdmitted, false);
+      expectWords(true);
+      expect(engine.startedLanguages, hasLength(1));
+    });
+
+    test('the next connection is refused: the words end', () async {
+      await bootHome();
+      await connectInTour();
+      await endTour();
+      world.socket!.emitClose(1006);
+      await world.settle();
+      await world.elapse(const Duration(seconds: 16));
+      world.socket!.emitServerMessage(_batchOnly);
+      await world.settle();
+      expectWords(false);
+    });
+
+    test('no recogniser on the phone: the next granted connection is told, and the audio stays on it', () async {
+      engine.nextStart = const LivePreviewStart.none(LivePreviewReason.speechPermissionDenied);
+      await bootHome();
+      await connectInTour();
+      await endTour();
+      expect(engine.startedLanguages, hasLength(1), reason: 'the tour is over: the recogniser was tried');
+      expectWords(false);
+      expect(unavailableEvents(), isEmpty, reason: 'the tour connection asked for nothing');
+      world.socket!.emitClose(1006);
+      await world.settle();
+      await world.elapse(const Duration(seconds: 16));
+      expect(world.localPreviewRequests.last, true);
+      world.socket!.emitServerMessage(_admitted);
+      await lane.pendingInitialization;
+      await world.settle();
+      expect(unavailableEvents(), [
+        {'type': 'local_preview_engine_unavailable', 'reason': 'speech_permission_denied'}
+      ]);
+      expect(world.controller.localPreviewAdmitted, false);
+      expect(world.controller.liveWordsShown, false);
+      expect(lane.eligible, false);
+      final socket = world.socket!;
+      final before = socket.sentBinary.length;
+      for (var value = 1; value <= 5; value++) {
+        world.deviceConnection!.emitAudio(value: value);
+      }
+      await world.settle();
+      expect(socket.sentBinary.length, before + 5, reason: 'the audio goes to the connection');
+      expect(published, isEmpty);
+    });
+
+    test('another reason still stands after the tour: no words', () async {
+      await bootHome();
+      await connectInTour();
+      SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+      await endTour();
+      expectWords(false);
+    });
+
+    test('kill switch: no words after the tour either', () async {
+      await bootHome(livePreview: preview(allowed: false));
+      await connectInTour();
+      await endTour();
+      expectWords(false);
+    });
+
+    test('without a tour a refused connection shows none', () async {
+      await bootHome();
+      await connect();
+      world.socket!.emitServerMessage(_batchOnly);
+      world.controller.notifyListeners();
+      await world.settle();
+      expectWords(false);
+    });
+  });
+
   test('socket close revokes admission until the server grants it again', () async {
     final live = preview();
     await boot(livePreview: live);
@@ -449,37 +698,60 @@ void main() {
         reason: 'live-transcript continuity across the reconnect, oldest first');
   });
 
-  test('never-sent frames (warm-up, pre-verdict) stay in the safety WAL and upload through sync', () async {
-    // No ConversationEvent ever confirms an admitted session, so its safety
-    // WAL is unconfirmed: the ordinary recovery drain uploads it
-    // (/v2/sync-local-files -> batch record), like any frame the socket never got.
-    vadGate = Completer<void>();
-    await boot(livePreview: preview());
-    world.deviceConnection!.emitAudio(value: 1); // pre-verdict
-    await world.settle();
-    world.socket!.emitServerMessage(_admitted);
-    await world.settle();
-    expect(lane.warmingUp, true);
-    world.deviceConnection!.emitAudio(value: 2); // journal still warming up: to the socket too
-    await world.settle();
-    vadGate!.complete();
-    await lane.pendingInitialization;
-    world.deviceConnection!.emitAudio(value: 3); // journaled
-    await world.settle();
-    await buffer.pending;
-    expect(world.socket!.sentBinary, [List.filled(80, 2)],
-        reason: 'warm-up is never suppressed; the granted pre-verdict frame 1 never reaches the socket');
-    expect(world.wal.syncs.phone.testFrames.map((frame) => frame.payload.first), [1, 2]);
-
-    await world.wal.syncs.phone.finalizeCurrentSession();
-    await world.settle();
-    final missing = await world.wal.syncs.phone.getMissingWals();
-    expect(missing.fold<int>(0, (sum, wal) => sum + wal.totalFrames), 2, reason: 'unconfirmed, so pending upload');
-    await world.coordinator.wake(WakeTrigger.userRetry);
-    await world.settle();
-    expect(world.uploads.attempts, hasLength(1));
-    expect((await world.walCounts())[WalStatus.synced], 1);
-  });
+  for (final crash in [false, true]) {
+    test('held WAL and fallback journal upload once under one recording, crash=$crash', () async {
+      vadGate = Completer<void>();
+      engine.nextStart = const LivePreviewStart.none(LivePreviewReason.localeAssetMissing);
+      await boot(livePreview: preview());
+      final phone = world.wal.syncs.phone;
+      final uploaded = <int>[];
+      final ids = <String?>[];
+      world.uploads.delegate = (files,
+          {onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation}) async {
+        ids.add(recordingSessionId);
+        for (final file in files) {
+          uploaded.addAll(_frames(file).map((frame) => frame.first));
+        }
+        return ScriptedUploads.success();
+      };
+      world.deviceConnection!.emitAudio(value: 1);
+      await world.settle();
+      await world.elapse(const Duration(milliseconds: 500));
+      world.socket!.emitServerMessage(_fallback);
+      await lane.pendingInitialization;
+      await world.settle();
+      expect(lane.eligible, true);
+      for (final value in [2, 3]) {
+        world.deviceConnection!.emitAudio(value: value);
+        await world.settle();
+      }
+      expect(world.socket!.sentBinary, isEmpty);
+      expect(phone.testFrames.map((frame) => frame.payload.first), [1]);
+      await phone.finalizeCurrentSession();
+      await world.settle();
+      if (!crash) await lane.finishRecording();
+      final files = crash ? await MobileBatchBuffer.recover(directory, []) : published;
+      final journal = files.single;
+      expect(journal.totalFrames, 2);
+      expect(journal.recordingSessionId, isNotEmpty);
+      expect(await MobileBatchBuffer.recover(directory, files), hasLength(1));
+      await phone.addExternalWal(journal, admittedGeneration: phone.sessionGeneration);
+      await world.coordinator.wake(WakeTrigger.userRetry);
+      await world.settle();
+      await world.coordinator.wake(WakeTrigger.userRetry);
+      await world.settle();
+      expect(ids.toSet(), {journal.recordingSessionId});
+      expect(uploaded, unorderedEquals([1, 2, 3]));
+      vadGate!.complete();
+    });
+  }
 
   test('WAL refused (storage blocked) during the pre-verdict hold: frames reach the socket, in order', () async {
     await boot(livePreview: preview());
@@ -500,13 +772,14 @@ void main() {
     await world.settle();
     world.socket!.emitServerMessage(_admitted); // granted: kept as a copy until durable
     await world.settle();
-    expect(lane.warmingUp, true);
-    world.deviceConnection!.emitAudio(value: 2); // warm-up: straight to the socket
+    await lane.pendingInitialization;
+    expect(lane.eligible, true);
+    world.deviceConnection!.emitAudio(value: 2); // Model still loading, journal already owns it.
     await world.settle();
-    expect(world.socket!.sentBinary, [List.filled(80, 2)]);
+    expect(world.socket!.sentBinary, isEmpty);
     final socket = world.socket!;
     world.controller.clearUserData();
-    expect(socket.sentBinary, [List.filled(80, 2), List.filled(80, 1)],
+    expect(socket.sentBinary, [List.filled(80, 1)],
         reason: 'the not-yet-durable copy goes out before the WAL cleanup drops its memory');
     vadGate!.complete();
     await lane.pendingInitialization;
@@ -521,7 +794,8 @@ void main() {
     world.socket!.emitServerMessage(_admitted); // granted: copy kept until the WAL is durable
     await world.settle();
     await pumpEventQueue(); // the journal's files are ready; its model is still loading
-    expect(lane.warmingUp, true);
+    await lane.pendingInitialization;
+    expect(lane.eligible, true);
     world.socket!.emitClose(1006);
     await world.settle();
     world.controller.clearUserData();

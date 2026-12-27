@@ -20,6 +20,7 @@ from utils.model_text import (
     UNTRUSTED_LEGEND,
     count_header,
     format_instant,
+    sign_in_failed,
     truncation_note,
     untrusted_block,
 )
@@ -38,6 +39,8 @@ from utils.retrieval.tools.google_utils import (
 import logging
 
 logger = logging.getLogger(__name__)
+
+SIGN_IN_EXPIRED = "Google authentication expired. Please reconnect your Google account from settings."
 
 
 async def get_gmail_messages(
@@ -332,7 +335,7 @@ async def get_gmail_messages_tool(
             refresh_google_token,
             uid,
             integration,
-            unavailable or "Google authentication expired. Please reconnect your Google account from settings.",
+            unavailable or SIGN_IN_EXPIRED,
             (
                 "Authentication failed",
                 "401",
@@ -341,6 +344,8 @@ async def get_gmail_messages_tool(
             ),
         )
         if err:
+            if err == SIGN_IN_EXPIRED and not unavailable:
+                return sign_in_failed(err, must_reconnect=bool(integration.get('reauth_required')))
             return err
 
         if not messages:

@@ -5,6 +5,7 @@ from typing import List, Optional
 from datetime import datetime, timedelta
 import requests
 import logging
+import time
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
@@ -145,6 +146,81 @@ def _response_json(response: requests.Response):
     return response.json()
 
 
+# Longer than the server's own limit for a read, shorter than the minute many MCP hosts wait for a tool.
+_TIMEOUT_SECONDS = 45
+_CONNECT_TIMEOUT_SECONDS = 10
+# A page the server cut short is continued from the server's position: this many reads at most,
+# and _TIMEOUT_SECONDS for all of them together.
+_MAX_LIST_READS = 5
+
+
+def _request(method: str, path: str, api_key: str, *, seconds: float = _TIMEOUT_SECONDS, **kwargs) -> requests.Response:
+    """Send one request that always ends. Its errors never carry the URL, which can hold a memory's text."""
+    try:
+        return getattr(requests, method)(
+            f"{base_url}{path}",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=(min(_CONNECT_TIMEOUT_SECONDS, seconds), seconds),
+            **kwargs,
+        )
+    except requests.RequestException as e:
+        message = "Omi API did not answer in time." if isinstance(e, requests.Timeout) else "Could not reach the Omi API."
+        if method != "get" and not isinstance(e, requests.ConnectTimeout):
+            message += " The change may have been saved: check before trying again."
+        raise type(e)(message) from None
+
+
+class UnfinishedRead(requests.RequestException):
+    """A list was not read to the end. ``rows`` is the part that was."""
+
+    def __init__(self, reason: str, rows: list):
+        super().__init__(f"{reason} Retry, or ask for a smaller range.")
+        self.rows = rows
+
+
+def _get_list(path: str, params: dict, api_key: str) -> list:
+    """Read one list, continuing pages the server cut short. Never returns part of it as the whole."""
+    query = dict(params)
+    rows: list = []
+    reason = "Omi API could not finish this read in time."
+    deadline = time.monotonic() + _TIMEOUT_SECONDS
+    for _ in range(_MAX_LIST_READS):
+        left = deadline - time.monotonic()
+        if left < 1:
+            break
+        try:
+            response = _request("get", path, api_key, seconds=left, params=query)
+            page = _response_json(response)
+        except requests.RequestException as e:
+            if not rows:
+                raise
+            reason = f"{str(e).rstrip('.')}."
+            break
+        if not isinstance(page, list):
+            return page
+        rows += page
+        if response.headers.get("X-Omi-List-Truncated") != "true" or len(rows) >= params["limit"]:
+            return rows
+        cursor = response.headers.get("X-Next-Cursor")
+        if not page or not cursor:
+            break
+        query.update(cursor=cursor, offset=0, limit=params["limit"] - len(rows))
+    raise UnfinishedRead(reason, rows)
+
+
+def _list_content(read) -> list[TextContent]:
+    """The rows of a list, and a plain statement when they are not all of it."""
+    try:
+        return [TextContent(type="text", text=json.dumps(read(), indent=2))]
+    except UnfinishedRead as e:
+        if not e.rows:
+            raise
+        return [
+            TextContent(type="text", text=json.dumps(e.rows, indent=2)),
+            TextContent(type="text", text=f"Incomplete: only the first {len(e.rows)} results are above. {e}"),
+        ]
+
+
 def _parse_categories(categories, category_cls: type, logger: logging.Logger) -> list:
     """Parse a category filter, failing closed on any value this tool cannot use.
 
@@ -194,38 +270,36 @@ def get_memories(
         params["categories"] = ",".join([c.value for c in categories])
     logger.info(f"get_memories params: {params}")
     try:
-        response = requests.get(
-            f"{base_url}memories",
-            params=params,
-            headers={"Authorization": f"Bearer {api_key}"},
-        )
-        return _response_json(response)
+        return _get_list("memories", params, api_key)
     except Exception as e:
         logger.error(f"Error getting memories: {e}")
         raise e
 
 
 def create_memory(api_key: str, content: str, category: MemoryCategory) -> dict:
-    response = requests.post(
-        f"{base_url}memories",
-        headers={"Authorization": f"Bearer {api_key}"},
+    response = _request(
+        "post",
+        "memories",
+        api_key,
         json={"content": content, "category": category},
     )
     return _response_json(response)
 
 
 def delete_memory(api_key: str, memory_id: str) -> dict:
-    response = requests.delete(
-        f"{base_url}memories/{memory_id}",
-        headers={"Authorization": f"Bearer {api_key}"},
+    response = _request(
+        "delete",
+        f"memories/{memory_id}",
+        api_key,
     )
     return _response_json(response)
 
 
 def edit_memory(api_key: str, memory_id: str, content: str) -> dict:
-    response = requests.patch(
-        f"{base_url}memories/{memory_id}",
-        headers={"Authorization": f"Bearer {api_key}"},
+    response = _request(
+        "patch",
+        f"memories/{memory_id}",
+        api_key,
         params={"value": content},
     )
     return _response_json(response)
@@ -238,10 +312,11 @@ def search_memories(
     limit: int = 10,
 ) -> List:
     logger.info(f"Searching memories with limit={limit}")
-    response = requests.get(
-        f"{base_url}memories/search",
+    response = _request(
+        "get",
+        "memories/search",
+        api_key,
         params={"query": query, "limit": limit},
-        headers={"Authorization": f"Bearer {api_key}"},
     )
     return _response_json(response)
 
@@ -265,18 +340,14 @@ def get_conversations(
         params["categories"] = ",".join([c.value for c in categories])
 
     logger.info(f"Getting conversations with params: {params}")
-    response = requests.get(
-        f"{base_url}conversations",
-        params=params,
-        headers={"Authorization": f"Bearer {api_key}"},
-    )
-    return _response_json(response)
+    return _get_list("conversations", params, api_key)
 
 
 def get_conversation_by_id(api_key: str, conversation_id: str) -> dict:
-    response = requests.get(
-        f"{base_url}conversations/{conversation_id}",
-        headers={"Authorization": f"Bearer {api_key}"},
+    response = _request(
+        "get",
+        f"conversations/{conversation_id}",
+        api_key,
     )
     return _response_json(response)
 
@@ -299,10 +370,11 @@ def search_conversations(
         params["end_date"] = _parse_date_only(end_date, "end_date").strftime("%Y-%m-%d")
 
     logger.info(f"Searching conversations with limit={limit}")
-    response = requests.get(
-        f"{base_url}conversations/search",
+    response = _request(
+        "get",
+        "conversations/search",
+        api_key,
         params=params,
-        headers={"Authorization": f"Bearer {api_key}"},
     )
     return _response_json(response)
 
@@ -363,14 +435,15 @@ async def _execute_tool(name: str, arguments: dict, logger: logging.Logger) -> l
     if name == OmiTools.GET_MEMORIES:
         categories_enum = _parse_categories(arguments.get("categories", []), MemoryCategory, logger)
 
-        result = get_memories(
-            logger,
-            api_key,
-            offset=arguments.get("offset", 0),
-            limit=arguments.get("limit", 100),
-            categories=categories_enum,
+        return _list_content(
+            lambda: get_memories(
+                logger,
+                api_key,
+                offset=arguments.get("offset", 0),
+                limit=arguments.get("limit", 100),
+                categories=categories_enum,
+            )
         )
-        return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
     elif name == OmiTools.SEARCH_MEMORIES:
         query = arguments.get("query")
@@ -407,16 +480,17 @@ async def _execute_tool(name: str, arguments: dict, logger: logging.Logger) -> l
     elif name == OmiTools.GET_CONVERSATIONS:
         categories_enum = _parse_categories(arguments.get("categories", []), ConversationCategory, logger)
 
-        result = get_conversations(
-            logger,
-            api_key,
-            start_date=arguments.get("start_date"),
-            end_date=arguments.get("end_date"),
-            categories=categories_enum,
-            limit=arguments.get("limit", 20),
-            offset=arguments.get("offset", 0),
+        return _list_content(
+            lambda: get_conversations(
+                logger,
+                api_key,
+                start_date=arguments.get("start_date"),
+                end_date=arguments.get("end_date"),
+                categories=categories_enum,
+                limit=arguments.get("limit", 20),
+                offset=arguments.get("offset", 0),
+            )
         )
-        return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
     elif name == OmiTools.GET_CONVERSATION_BY_ID:
         result = get_conversation_by_id(api_key, conversation_id=arguments["conversation_id"])

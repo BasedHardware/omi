@@ -145,7 +145,7 @@ class PopularAppsSection extends StatelessWidget {
                             const SizedBox(height: 4),
                             Row(
                               children: [
-                                const Icon(Icons.star_rounded, color: Colors.white, size: 14),
+                                Icon(Icons.star_rounded, color: OmiColors.textPrimary, size: 14),
                                 const SizedBox(width: 4),
                                 Text(
                                   app.getRatingAvg()!,
