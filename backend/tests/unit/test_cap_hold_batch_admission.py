@@ -442,10 +442,11 @@ async def test_a_granted_hand_off_clears_an_earlier_pacing_deferral(hook, monkey
 @pytest.mark.asyncio
 @pytest.mark.parametrize('projected, erased', [(True, [('erase',)]), (False, [])], ids=['projected', 'pending'])
 async def test_reselecting_a_batch_admitted_row_erases_only_after_projection(hook, monkeypatch, projected, erased):
+    monkeypatch.setattr(cap_hold_recovery, '_storage_disabled', lambda _: True)
     hook.row.update(state='batch_admitted', batch_job_id='bp_job')
     monkeypatch.setattr(cap_hold, 'claim', lambda *a: pytest.fail('terminal hand-off claimed again'))
     monkeypatch.setattr(adapter, 'admit_held', lambda *a: pytest.fail('terminal hand-off re-admitted'))
-    monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: projected)
+    monkeypatch.setattr(adapter, 'projected_result', lambda uid, job_id: _COMPLETED if projected else None)
     monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'release_projected', lambda *a: None)
     assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is True
     assert hook.events == erased  # never settles (no double bill); never erases unprojected audio
@@ -462,7 +463,7 @@ async def test_reselecting_a_batch_admitted_row_erases_only_after_projection(hoo
     ids=['not-handed-off', 'no-job', 'already-purged'],
 )
 async def test_finish_handoff_ignores_rows_that_are_not_pending_hand_offs(hook, monkeypatch, row):
-    monkeypatch.setattr(adapter, 'handoff_projected', lambda *a: pytest.fail('status read for a non hand-off'))
+    monkeypatch.setattr(adapter, 'projected_result', lambda *a: pytest.fail('status read for a non hand-off'))
     assert await cap_hold_recovery.finish_handoff(UID, hook.snapshot, row) is False
     assert hook.events == []
 
@@ -472,7 +473,7 @@ async def test_finish_handoff_keeps_the_audio_when_the_status_read_fails(hook, m
     def unreadable(uid, job_id):
         raise RuntimeError('store unavailable')
 
-    monkeypatch.setattr(adapter, 'handoff_projected', unreadable)
+    monkeypatch.setattr(adapter, 'projected_result', unreadable)
     row = {'state': 'batch_admitted', 'batch_job_id': 'bp_job'}
     assert await cap_hold_recovery.finish_handoff(UID, hook.snapshot, row) is False
     assert hook.events == []
@@ -501,9 +502,9 @@ _COMPLETED = {'new_memories': [], 'updated_memories': [], 'total_segments': 1, '
     ],
     ids=['completed', 'processing', 'partial', 'no-ledger', 'foreign-owner', 'no-intake'],
 )
-def test_handoff_projected_needs_a_completed_ledger_for_this_owner(intake, ledger, expected):
+def test_projected_result_needs_a_completed_ledger_for_this_owner(intake, ledger, expected):
     store = _LedgerStore({'bp_job': intake} if intake else {}, {f'{UID}/c': ledger} if ledger else {})
-    assert adapter.handoff_projected(UID, 'bp_job', store=store) is expected
+    assert adapter.projected_result(UID, 'bp_job', store=store) == (_COMPLETED if expected else None)
 
 
 def test_batch_admitted_transition_leaves_nothing_held_so_checkpoint_decrements_the_summary():
@@ -542,6 +543,7 @@ def test_checkpoint_decrements_the_held_summary_once_on_batch_admitted(monkeypat
 async def test_go_handoff_keeps_real_handle_and_requires_matching_projection_after_rollback(held, monkeypatch):
     from utils.batch_pipeline import go_session
 
+    monkeypatch.setattr(cap_hold_recovery, '_storage_disabled', lambda _: True)
     handle = 'bp_go_' + 'b' * 64
     content = adapter.held_content_id(UID, held.snapshot.id)
     held.answer['response'] = JSONResponse(status_code=202, content={'job_id': handle})
@@ -621,3 +623,16 @@ def test_settle_go_failed_receipt_marks_hold_retained_without_charging(monkeypat
     assert client.rows[hold_key]['next_attempt_at'] == cap_hold_reservations.RETAINED_NEXT_ATTEMPT_AT
     assert client.rows[hold_key]['go_usage_job'] == handle
     assert not any(k[2] == 'hourly_usage' for k in client.rows if len(k) > 2)
+
+
+@pytest.mark.asyncio
+async def test_whole_audio_confirmation_is_bound_to_the_decoded_units(held):
+    from utils.batch_pipeline import go_session
+
+    await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
+    (unit,) = held.decoded
+    handle = go_session.upload_handle([go_session.chunk_key(UID.encode(), unit.wav, unit.capture_at)])
+    held.answer['response'] = JSONResponse(status_code=202, content={'job_id': handle})
+    assert (await adapter.admit_held(UID, held.snapshot, {'state': 'held'})).whole_audio
+    held.meta['early_capture_offset'] = 1.0
+    assert not (await adapter.admit_held(UID, held.snapshot, {'state': 'held'})).whole_audio

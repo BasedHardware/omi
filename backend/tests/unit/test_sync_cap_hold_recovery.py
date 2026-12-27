@@ -408,6 +408,7 @@ async def test_empty_provider_reply_settles_single_piece_hold_once_without_redis
     recovery.cap_hold.metadata.return_value['content_id'] = 'content'
     monkeypatch.setattr(recovery.sync_cap_holds, 'settle_hold', Mock(return_value=True))
     monkeypatch.setattr(recovery, '_erase', Mock())
+    monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
     completed = SimpleNamespace(id='hold', reference=Mock())
     recovery._settle_and_erase('synthetic', completed, {**row, 'state': 'completed'})
     recovery.sync_cap_holds.settle_hold.assert_called_once_with(

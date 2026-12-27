@@ -229,12 +229,13 @@ def full_reservation_ledger(reservation_db):
 
 @pytest.mark.asyncio
 async def test_projected_handoff_frees_a_slot_in_a_full_ledger(full_reservation_ledger, monkeypatch):
+    monkeypatch.setattr(cap_hold_recovery, '_storage_disabled', lambda _: True)
     db = full_reservation_ledger
     snapshot = SimpleNamespace(id='hold-0', to_dict=lambda: {'state': 'batch_admitted', 'batch_job_id': 'bp_0'})
     original = deepcopy(entries(db))
     released = reservations.CAP_HOLD_RESERVATIONS_RELEASED.labels(outcome='projected')
     before = released._value.get()
-    monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: False)
+    monkeypatch.setattr(adapter, 'projected_result', lambda uid, job_id: None)
     monkeypatch.setattr(cap_hold_recovery, '_erase', lambda *args: pytest.fail('pending hand-off erased'))
     assert not await cap_hold_recovery.finish_handoff(UID, snapshot)
     reservations.release_projected(UID, snapshot.id, 'different-job')
@@ -248,7 +249,7 @@ async def test_projected_handoff_frees_a_slot_in_a_full_ledger(full_reservation_
     def erase(uid, snap, row):
         assert entries(db) == expected  # release committed before the hold can disappear
 
-    monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: True)
+    monkeypatch.setattr(adapter, 'projected_result', lambda uid, job_id: {})
     with monkeypatch.context() as patch:
         patch.setattr(reservations, 'external_write_fence', unavailable)
         with pytest.raises(RuntimeError, match='reservation store unavailable'):

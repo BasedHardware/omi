@@ -11,6 +11,9 @@ import time
 
 from typing import Any, Awaitable, Callable
 
+from google.cloud import firestore
+from prometheus_client import Counter
+
 from config.cap_recovery_pacing import BURST_SECONDS as PACING_BURST_SECONDS, limits as pacing_limits
 from config.rate_card import recording_units_per_hour
 from config.stt_cap_dispatch import recovery_admission_enabled as enabled, any_recovery_admission_enabled, hold_lane
@@ -23,7 +26,7 @@ from utils.stt_cap_dispatch import sync_allowed
 from utils.fair_use import get_hard_restriction_status, is_daily_audio_ceiling_exceeded
 from utils.stt.pre_recorded import get_prerecorded_service
 from utils import funded_processing
-from utils.batch_pipeline import cap_hold_admission, go_backfill
+from utils.batch_pipeline import cap_hold_admission, go_backfill, go_session
 from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
 from utils.sync.cap_hold_erasure import cleanup_due, erase as _erase
 from utils.observability.held_content import record_recovery, record_pacing, record_deferred_erasure
@@ -42,6 +45,9 @@ from utils.sync.legacy_segment_core import (
 from models.conversation import ConversationSource
 
 logger = logging.getLogger(__name__)
+SOURCE_CLEANUP = Counter('omi_held_content_source_cleanup', 'Settled held source cleanup decisions', ['outcome'])
+for _outcome in ('erased', 'retained_no_copy', 'retained_unknown'):
+    SOURCE_CLEANUP.labels(_outcome)
 RECONCILIATION_COOLDOWN_SECONDS = 1800
 _backlog_runner: Callable[[str], Awaitable[bool | None]] | None = None
 
@@ -432,10 +438,115 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
         await run_blocking(storage_executor, directory.cleanup)
 
 
-def _erase_after_processing(uid: str, snapshot: Any, row: dict) -> bool:
-    # Processing and settlement have committed. Keep the manifest for cleanup without retrying STT.
+def _storage_disabled(uid: str) -> bool:
+    owner = cap_hold.get_firestore_client().collection('users').document(uid)
+    data = owner.get(field_paths=['private_cloud_sync_enabled'], timeout=2, retry=None).to_dict() or {}
+    return data.get('private_cloud_sync_enabled') is False
+
+
+def _copy_confirmed(row: dict, receipt: dict) -> bool | None:
+    # Only the terminal receipt matched to this owner, content and handle reaches here.
+    # Projection, speech duration and a saved subset are insufficient.
+    if row.get('text_coverage') or receipt.get('remaining_audio_saved') is False:
+        return False
+    parts = receipt.get('audio_parts')
+    if (
+        (row.get('batch_job_id') or '').startswith('bp_go_')
+        and row.get('whole_audio_job') == row.get('batch_job_id') == receipt.get('job_id')
+        and receipt.get('projected') is True
+        and receipt.get('remaining_audio_saved') is True
+        and not row.get('source_slice')
+        and receipt.get('cancelled') is False
+        and type(receipt.get('purged_count')) is int
+        and receipt['purged_count'] == 0
+        and type(receipt.get('segments')) is int
+        and isinstance(parts, dict)
+        and parts
+        and len(parts) == receipt['segments']
+        and all(isinstance(key, str) and len(key) == 64 and value == 'saved' for key, value in parts.items())
+        and go_session.upload_handle(sorted(parts)) == row.get('batch_job_id')
+    ):
+        return True
+    return None
+
+
+def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
+    # Capture identity and time stay in the original encrypted metadata. A target
+    # can differ from the final conversations. Never infer the latter from time.
+    job = row.get('batch_job_id') or ''
     try:
+        if job.startswith('bp_go_'):
+            if not go_session.is_handle(job) or type(receipt.get('segments')) is not int:
+                return {}
+            # Bound this optional lookup independently of the terminal receipt.
+            lookup = sync_executor.submit(go_session.status, uid, job)
+            try:
+                status = lookup.result(timeout=1) or {}
+            finally:
+                lookup.cancel()
+            if (
+                status.get('job_id') != job
+                or status.get('status') != 'completed'
+                or status.get('total_segments') != receipt['segments']
+            ):
+                return {}
+            result = status['result']
+        else:
+            result = receipt if job else row.get('recovery_response') or {}
+        new, updated = result.get('new_memories', []), result.get('updated_memories', [])
+        if not isinstance(new, list) or not isinstance(updated, list):
+            return {}
+        ids = sorted(set(new + updated))
+        if ids and len(ids) <= 128 and all(isinstance(key, str) and 0 < len(key) <= 128 for key in ids):
+            return {'retained_conversation_ids': ids, 'retained_segments': result.get('total_segments')}
+    except Exception:
+        logger.warning('event=cap_hold_retention outcome=link_unknown')
+    return {}
+
+
+def _retain_source(uid: str, snapshot: Any, row: dict, receipt: dict, reason: str) -> None:
+    # Settlement can race a purge, another sweep or owner cancellation.
+    links = _retained_links(uid, row, receipt)
+    fresh = snapshot.reference.get(timeout=5, retry=None)
+    current = fresh.to_dict() or {}
+    if any(current.get(k) != row.get(k) for k in ('state', 'audio_path', 'audio_generation', 'batch_job_id')):
+        return
+    if current.get('state') != 'batch_admitted' and not cleanup_due(current):
+        return
+    snapshot.reference.update(
+        {
+            'state': 'retained',
+            'retain_audio': True,
+            'cleanup_pending': False,
+            'retention_reason': reason,
+            'retained_at': firestore.SERVER_TIMESTAMP,
+            **links,
+            'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT,
+        },
+        option=firestore.LastUpdateOption(fresh.update_time),
+    )
+    SOURCE_CLEANUP.labels(reason).inc()
+
+
+def _erase_after_processing(uid: str, snapshot: Any, row: dict, receipt: dict | None = None) -> bool:
+    # Shared by immediate recovery, batch settlement and pre-existing cleanup obligations.
+    try:
+        try:
+            saved = _copy_confirmed(row, receipt or {})
+        except Exception:
+            saved = None
+        if saved is not True:
+            try:
+                disabled = _storage_disabled(uid)
+            except Exception:
+                disabled, saved = False, None
+            if not disabled:
+                _retain_source(
+                    uid, snapshot, row, receipt or {}, 'retained_no_copy' if saved is False else 'retained_unknown'
+                )
+                return False
         _erase(uid, snapshot, row)
+        SOURCE_CLEANUP.labels('erased').inc()
     except Exception as error:
         record_deferred_erasure()
         logger.warning('event=cap_hold_erasure outcome=deferred exception_type=%s', type(error).__name__)
@@ -533,7 +644,7 @@ async def _handoff_paced(uid: str, snapshot: Any, row: dict) -> bool:
 
 
 async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = None) -> bool:
-    """Release the reservation and erase the audio once batch content is durably completed.
+    """Release the reservation on projection and check audio separately before cleanup.
 
     Until then this hold is the only copy outside the staged batch object, which the batch
     bucket may expire by age. Unprojected or unreadable: keep the audio and let a later sweep
@@ -546,6 +657,7 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
     job_id = current.get('batch_job_id')
     if current.get('state') != 'batch_admitted' or not job_id:
         return False
+    receipt = None
     try:
         if job_id.startswith('bp_go_'):
             if current.get('go_retain_audio') and current.get('go_usage_job') == job_id:
@@ -561,19 +673,22 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
             if receipt.get('failed') is True or receipt['projected'] is False:
                 return False  # Terminal retained audio, reservation already released.
         else:
-            if not await run_blocking(db_executor, cap_hold_admission.handoff_projected, uid, job_id):
+            receipt = await run_blocking(db_executor, cap_hold_admission.projected_result, uid, job_id)
+            if receipt is None:
                 return False
     except Exception as error:
         logger.warning('event=cap_hold_handoff outcome=status_deferred exception_type=%s', type(error).__name__)
         return False
     if not job_id.startswith('bp_go_'):
         await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
-    return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
+    return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current, receipt)
 
 
 async def recover_selected(uid: str, snapshot: Any) -> bool:
     """One explicitly selected manifest, retaining existing claim/receipt fences."""
     row = snapshot.to_dict() or {}
+    if row.get('state') == 'retained':
+        return False
     lane = await _selected_lane(uid, row)
     if lane is None:
         return False
@@ -581,8 +696,7 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
         await run_blocking(storage_executor, _settle_and_erase, uid, snapshot, row)
         return True
     if row.get('state') == 'batch_admitted':
-        # Terminal hand-off (lane 8): batch owns this audio. Only erase once batch has projected it;
-        # never claim, re-admit, or settle it (settlement would bill the batch-processed audio twice).
+        # Batch owns this handoff. Never re-admit or bill it through legacy recovery.
         await finish_handoff(uid, snapshot, row)
         return True
     row = await run_blocking(db_executor, cap_hold.claim, uid, snapshot.reference, time.time())
@@ -600,7 +714,10 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
             admitted = await cap_hold_admission.admit_held(uid, snapshot, row)
             if admitted.outcome == 'covered':
                 if not await _save(
-                    uid, snapshot, row, {'state': 'completed', 'finalized': True, 'recovery_response': {}}
+                    uid,
+                    snapshot,
+                    row,
+                    {'state': 'completed', 'finalized': True, 'recovery_response': {}, 'text_coverage': True},
                 ):
                     return False
                 await run_blocking(storage_executor, _settle_and_erase, uid, snapshot, row)
@@ -623,9 +740,12 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
                     batch_job_id=admitted.batch_job_id or '',
                 ),
             )
-            if not await _save(uid, snapshot, row, {'state': 'batch_admitted', 'batch_job_id': admitted.batch_job_id}):
+            handoff = {'state': 'batch_admitted', 'batch_job_id': admitted.batch_job_id}
+            if admitted.whole_audio:
+                handoff['whole_audio_job'] = admitted.batch_job_id
+            if not await _save(uid, snapshot, row, handoff):
                 return False
-            # The hold keeps its audio until batch projects it: finish_handoff erases it then.
+            # finish_handoff settles the batch and checks audio custody independently.
             return True
         from utils import backlog_release
 
