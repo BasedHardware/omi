@@ -588,6 +588,58 @@ def test_device_refund_preserves_separately_paid_two_year_plan_until_plan_refund
     assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'revoked'
 
 
+@pytest.mark.parametrize('quantity', [1, 2])
+def test_refund_matches_exact_line_with_shared_sku(env, quantity):
+    sku = 'omi-q4-free-month'
+    paid(order(item(sku, 100), item(sku, 200, quantity)))
+    grants.claim_with_token(UID, token_from(env.emails[0]))
+    entry = {'line_item_id': 200, 'quantity': quantity, 'line_item': {'sku': sku}}
+    body = json.dumps({'id': 901, 'order_id': 5550001, 'refund_line_items': [entry]}).encode()
+    result = asyncio.run(route.shopify_orders_refunded_webhook(_Request(body), sign(body)))
+    assert result == {'status': 'revoked', 'grants': quantity}
+    rows = env.store.grants()
+    assert rows['5550001_100_1']['status'] == 'claimed'
+    assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'active'
+    for unit in range(1, quantity + 1):
+        assert rows[f'5550001_200_{unit}']['revoked_by_refund'] == '901'
+
+
+def test_partial_refunds_match_nested_line_on_replay_and_out_of_order_delivery(env):
+    sku = 'omi-q4-free-month'
+    paid(order(item(sku, 100), item(sku, 200, 3)))
+    earlier = {'id': 901, 'order_id': 5550001, 'refund_line_items': [{'line_item': item(sku, 200)}]}
+    later = dict(earlier, id=902)
+    assert refunded(later)['grants'] == 1
+    assert refunded({'id': 5550001, 'refunds': [earlier, later]})['grants'] == 1
+    assert refunded(earlier)['grants'] == 0
+    assert refunded(later)['grants'] == 0
+    assert {key: row.get('revoked_by_refund') for key, row in env.store.grants().items()} == {
+        '5550001_100_1': None,
+        '5550001_200_1': '902',
+        '5550001_200_2': '901',
+        '5550001_200_3': None,
+    }
+
+
+def test_refund_uses_sku_only_when_line_id_is_missing(env):
+    sku = 'omi-q4-free-month'
+    paid(order(item(sku, 100)))
+    entry = {'line_item': {'sku': sku}}
+    unmatched = dict(entry, line_item_id=200)
+    assert refunded({'id': 901, 'order_id': 5550001, 'refund_line_items': [unmatched]})['grants'] == 0
+    assert refunded({'id': 902, 'order_id': 5550001, 'refund_line_items': [entry]})['grants'] == 1
+
+
+def test_refund_matches_only_unambiguous_legacy_grant(env):
+    sku = 'omi-q4-free-month'
+    row = {'order_id': '5550001', 'sku': sku, 'status': 'unclaimed'}
+    grants_db.create_grant('legacy', row)
+    payload = {'id': 901, 'order_id': 5550001, 'refund_line_items': [{'line_item': item(sku, 200)}]}
+    assert refunded(payload)['grants'] == 1
+    grants_db.create_grant('another', row)
+    assert refunded(dict(payload, id=902))['grants'] == 0
+
+
 def test_partial_refund_revokes_only_the_refunded_units_unclaimed_first(env):
     paid(order(item('omi-q4-free-month', 12, quantity=3)))
     token = token_from(env.emails[0])
@@ -788,6 +840,8 @@ def test_partial_refund_revokes_sku_less_variant_grant_by_variant_id(monkeypatch
         'order_id': 901,
         'refund_line_items': [{'quantity': 1, 'line_item': {'sku': None, 'variant_id': 68201365242148}}],
     }
+    unmatched = dict(refund_payload['refund_line_items'][0], line_item_id=32)
+    assert refunded(dict(refund_payload, id=500, refund_line_items=[unmatched]))['grants'] == 0
     assert refunded(refund_payload) == {'status': 'revoked', 'grants': 1}
     assert env.store.rows[('users', UID)]['subscription_promo']['status'] == 'revoked'
 
