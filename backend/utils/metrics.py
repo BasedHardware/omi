@@ -1466,6 +1466,11 @@ OMI_SYNC_INTAKE_TOTAL = Counter(
     ['outcome', 'projected_size_bucket'],
 )
 
+# DELETE /v2/sync-local-files/{job_id}: uploads in workerd's queue (queue=go) whose request must be repeated.
+OMI_SYNC_OWNER_CANCEL_TOTAL = Counter(
+    'omi_sync_owner_cancel_total', 'Owner deletions of uploaded recordings', ['queue', 'outcome']
+)
+
 # One decision per safety-WAL upload that carries a recording id and audio
 # bounds (utils/sync/recording_lineage.py). Emitted from backend-sync, so the
 # matching `event=sync_lineage_resolve` log line is the queryable backup.
@@ -1593,22 +1598,22 @@ OMI_CONVERSATION_LIST_PAGES_TOTAL = Counter(
     ['paging', 'include_discarded'],
 )
 
+OMI_CONVERSATION_PLAIN_SEARCH_TOTAL = Counter(
+    'omi_conversation_plain_search_total',
+    'Plain conversation Typesense calls by long-query guard and duration of at least four seconds',
+    ['long_query_guard', 'over_4s'],
+)
+
 LIST_READ_REQUEST_TOTAL = Counter(
-    'list_read_requests_total',
-    'Bounded list GET read outcomes by route',
-    ['route', 'outcome'],
+    'list_read_requests_total', 'Bounded list GET read outcomes by route', ['route', 'outcome']
 )
 
 LIST_READ_DOCUMENTS_TOTAL = Counter(
-    'list_read_documents_total',
-    'Documents scanned by bounded list GET reads by route',
-    ['route'],
+    'list_read_documents_total', 'Documents scanned by bounded list GET reads by route', ['route']
 )
 
 LIST_READ_SECONDS = Histogram(
-    'list_read_seconds',
-    'Wall-clock seconds spent in bounded list GET reads by route',
-    ['route'],
+    'list_read_seconds', 'Wall-clock seconds spent in bounded list GET reads by route', ['route']
 )
 
 for _list_route in ('action-items', 'conversations', 'memories'):
@@ -1616,6 +1621,11 @@ for _list_route in ('action-items', 'conversations', 'memories'):
     LIST_READ_SECONDS.labels(route=_list_route)
     for _list_outcome in ('complete', 'truncated'):
         LIST_READ_REQUEST_TOTAL.labels(route=_list_route, outcome=_list_outcome)
+
+MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL = Counter(
+    'omi_memory_kept_on_conversation_deletion_total',
+    'Committed detachments preserving a person-written or edited memory across both stores',
+)
 
 MEMORY_HISTORICAL_MATERIALIZATION_TOTAL = Counter(
     'memory_historical_materialization_total',

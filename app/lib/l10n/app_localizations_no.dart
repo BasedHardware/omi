@@ -38,7 +38,8 @@ class AppLocalizationsNo extends AppLocalizations {
       'Kopier i skyen slettes fra kontoen din og alle synkroniserte enheter. Slettingen er permanent når angrefristen er ute.';
 
   @override
-  String get deleteConversationMessage => 'Dette vil også slette tilknyttede minner, oppgaver og lydfiler.';
+  String get deleteConversationMessage =>
+      'Tilknyttede oppgaver, lydopptak og minner slettes også. Minner du har skrevet eller redigert, beholdes.';
 
   @override
   String get confirm => 'Bekreft';
@@ -9801,7 +9802,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Slå av for å hindre at rå lyd sendes til Omi. Transkripsjoner og data som skyfunksjoner trenger, kan fortsatt bli sendt til Omi.';
+      'Hvis du slår av dette, sendes det ikke lenger en kopi av lyden i sanntid sammen med transkripsjonen fra leverandøren din. Talespørsmål og andre funksjoner kan fortsatt sende lyd til Omi.';
 
   @override
   String get findDevice => 'Finn';
@@ -10028,7 +10029,8 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Dette sletter også minnene, oppgavene og lydfilene deres.';
+  String get deleteConversationsMessage =>
+      'Tilknyttede oppgaver, lydopptak og minner slettes også. Minner du har skrevet eller redigert, beholdes.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -15277,6 +15279,11 @@ class AppLocalizationsNo extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Omi-abonnementet ditt startet ikke. Oppdater kortet ditt for å slå det på.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Oppdater kortet for å beholde $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Oppdater kortet for å få $plan tilbake';
   }
@@ -18393,4 +18400,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Kunne ikke sende testen. Prøv igjen.';
+
+  @override
+  String get updatePaymentMethod => 'Oppdater betalingsmetode';
 }

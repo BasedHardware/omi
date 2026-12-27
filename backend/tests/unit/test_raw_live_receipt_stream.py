@@ -68,8 +68,8 @@ def test_cut_stream_preserves_error_without_using_partial_inventory(inventory, e
     assert not inventory.reads
 
 
-def test_overflow_sentinel_is_not_used_as_media(inventory):
+def test_overflow_rejects_the_entire_inventory_before_media_reads(inventory):
     inventory.count = 4
     with pytest.raises(TimeoutError, match='regional raw-live index budget exhausted'):
         list(inventory.rows)
-    assert len(inventory.reads) == 3
+    assert not inventory.reads

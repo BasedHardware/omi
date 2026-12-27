@@ -38,7 +38,8 @@ class AppLocalizationsMs extends AppLocalizations {
       'Salinan dalam awan dipadamkan daripada akaun anda dan semua peranti yang disegerakkan. Pemadaman menjadi kekal apabila masa untuk membuat asal tamat.';
 
   @override
-  String get deleteConversationMessage => 'Ini juga akan memadam kenangan, tugasan dan fail audio yang berkaitan.';
+  String get deleteConversationMessage =>
+      'Tugas, audio dan kenangan berkaitan turut dipadam. Kenangan yang anda tulis atau sunting kekal disimpan.';
 
   @override
   String get confirm => 'Sahkan';
@@ -9821,7 +9822,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Matikan untuk menghalang audio mentah daripada dihantar ke Omi. Transkrip dan data yang diperlukan oleh ciri awan mungkin masih dihantar ke Omi.';
+      'Jika anda mematikan pilihan ini, salinan audio langsung tidak lagi dihantar bersama transkrip daripada penyedia anda. Soalan suara dan ciri lain masih boleh menghantar audio kepada Omi.';
 
   @override
   String get findDevice => 'Cari';
@@ -10050,7 +10051,8 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Ini juga memadam kenangan, tugasan dan fail audionya.';
+  String get deleteConversationsMessage =>
+      'Tugas, audio dan kenangan berkaitan turut dipadam. Kenangan yang anda tulis atau sunting kekal disimpan.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -15314,6 +15316,11 @@ class AppLocalizationsMs extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Pelan Omi anda tidak bermula. Kemas kini kad anda untuk menghidupkannya.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Kemas kini kad untuk mengekalkan $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Kemas kini kad untuk mendapatkan semula $plan';
   }
@@ -18442,4 +18449,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Tidak dapat menghantar ujian. Cuba lagi.';
+
+  @override
+  String get updatePaymentMethod => 'Kemas kini kaedah pembayaran';
 }

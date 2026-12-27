@@ -198,7 +198,11 @@ from utils.product_metrics import record_product_event, sanitize_app_build
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.client_device import resolve_client_device, resolve_client_device_from_request
 from config.policy.kill_switches import cloud_admission_upload_scope
-from utils.observability.stt_cap_dispatch import record_cloud_admission_refusal, record_phone_first_upload
+from utils.observability.stt_cap_dispatch import (
+    DispatchReason,
+    record_cloud_admission_refusal,
+    record_phone_first_upload,
+)
 from config.firestore_read_levers import lever_enabled
 from utils.transcription_allowance import FIRST_PAIRING_WINDOW_REASON
 from utils.subscription import (
@@ -211,6 +215,7 @@ from utils.sync.input_limits import BackfillInputLimitExceeded, validate_backfil
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
 from utils.batch_pipeline import early_session_conflict
+from utils.batch_pipeline.early_session_conflict import route_skip
 from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.batch_pipeline.record_wal_rollover import strict_s1
 from utils.batch_pipeline import record_wal_unsigned
@@ -245,6 +250,7 @@ from utils.sync.receipt_clock import (
     require_future_upload,
     retained_source_offsets,
 )
+from utils.stt.server_text import OFF_MESSAGE as SERVER_TEXT_OFF_MESSAGE, refusal_async as server_text_refusal
 from utils.stt.outcomes import TranscriptionOutcome, sync_failure_from_exception
 from utils.sync.rate_limit import (
     FAIR_USE_RATE_LIMIT_CODE,
@@ -1004,6 +1010,24 @@ async def sync_local_files_v2(
         if stored := await pre_connection_gate.answer(uid, files, supplied_conversation_id, capture_received_at):
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
             return stored
+    stopped = await server_text_refusal(uid)
+    if stopped is not None:
+        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        # Every app that sends this route keeps its files and pauses the account's uploads for Retry-After.
+        # A 503 would also start the released apps' per-file wait, which some builds end after three days.
+        return JSONResponse(
+            status_code=429,
+            headers={
+                # Each new try sends sound that is thrown away here: a day is the longest pause the apps keep.
+                # A list this process could not read yet stops everyone, so it is asked again soon.
+                'Retry-After': '86400' if stopped is DispatchReason.SERVER_TEXT_OFF else '60',
+                'X-Omi-Rate-Limit-Reason': 'backfill_capacity',
+            },
+            content={
+                'code': 'backfill_capacity',
+                'detail': f'{SERVER_TEXT_OFF_MESSAGE}; local audio was not consumed',
+            },
+        )
 
     # Browser/mobile clients carry capture provenance in these request headers.
     # It must survive both the inline and Cloud Tasks pipeline branches.
@@ -1239,7 +1263,6 @@ async def sync_local_files_v2(
                 },
             )
 
-    # Detect source
     source = detect_source_from_filenames([f.filename for f in files])
 
     byok_enabled = has_byok_keys()
@@ -1247,10 +1270,10 @@ async def sync_local_files_v2(
     measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
     refusal = await early_session_conflict.refusal(
-        qualifies=repair_identity is None
-        and manifest_claims is None
-        and x_omi_wal_coverage_recovery is None
-        and not (recovery_hint or end_id or byok_enabled),
+        request_skip=route_skip(
+            repair_identity, manifest_claims, x_omi_wal_coverage_recovery, recovery_hint, end_id, byok_enabled
+        ),
+        scope=request.scope if request else None,
         uid=uid,
         conversation_id=conversation_id,
         recording_session_id=recording_session_id,

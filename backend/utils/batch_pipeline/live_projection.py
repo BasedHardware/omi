@@ -5,10 +5,12 @@ from datetime import datetime, timezone
 
 import math
 
+from config.refactor_modes import record_upload_words_enabled
 from config.record_audio import restore_pending
 from config.server_batch import manual_end_marker_enabled
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
 from utils.batch_pipeline import empty_transcription
+from utils.batch_pipeline.record_upload_lines import LANDED, landed_units, uncovered
 from utils.conversations.final_pass_remap import remap_final_record
 from utils.conversations.fragment_visibility import is_automatic_discard
 from utils.conversations.summary_delivery import stamp_projection_debt
@@ -22,6 +24,9 @@ from utils.observability.fallback import record_fallback
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator
 from utils.sync.assignment_errors import SyncAssignmentConflict
 from utils.sync.assignment_errors import SyncAssignmentConflictReason as Reason
+
+# What a landing leaves on a recording besides text.
+LANDING_RECEIPT = ('record_projection_revision', LANDED, empty_transcription.FIELD)
 
 
 def replace_record(
@@ -47,7 +52,6 @@ def replace_record(
     old = current.get('transcript_segments') or []
     # Every partial pass fills empty spans, including the initial generation.
     covered = [] if span.get('preserve_existing') else [s for s in old if start <= (s['start'] + s['end']) / 2 < end]
-    retained = [s for s in old if s not in covered]
     new = deepcopy(incoming['transcript_segments'])
     shift = incoming['started_at'].timestamp() - origin
     allocator = ConversationSpeakerIdAllocator()
@@ -85,10 +89,20 @@ def replace_record(
         or _has_refs(current.get('structured'))
         or any(s.get('translations') or s.get('speaker_label_source') in {'manual', 'carried'} for s in covered)
     )
-    if protected and covered:
+    landed = landed_units(current)
+    # After a person deleted a conversation, a phone line can bring that speech back on another clock, so none is kept.
+    kept = []
+    if covered and record_upload_words_enabled() and not current.get('deleted_spans'):
+        kept = uncovered(covered, new, landed)
+    left_alone = {id(s) for s in kept}
+    replaced = [s for s in covered if id(s) not in left_alone]
+    if protected and kept and not replaced:
+        # A protected pass only promotes speakers on stored text: no raw ASR beside a user's edits.
+        new = []
+    if protected and replaced:
         try:
             patch = remap_final_record(
-                covered, new, receipt, current.get('structured') or {}, clock_offset=0, protect_legacy_owner=False
+                replaced, new, receipt, current.get('structured') or {}, clock_offset=0, protect_legacy_owner=False
             )
         except ValueError:
             record_fallback(
@@ -100,11 +114,11 @@ def replace_record(
             receipt = deepcopy(receipt)
             decisions = receipt.setdefault('segments', {})
             rejected = manual_rejected_speakers(receipt)
-            for original in covered:
+            for original in replaced:
                 decision = manual_assignment_decision(original, receipt, rejected)
                 if decision is not None:
                     decisions[original['id']] = decision
-            new = deepcopy(covered)
+            new = deepcopy(replaced)
             for segment in new:
                 original = dict(segment)
                 segment.update(
@@ -130,6 +144,12 @@ def replace_record(
             updated = deepcopy(receipt)
             updated.setdefault('segments', {}).update(patch['manual_speaker_assignments'].get('segments') or {})
             receipt = updated
+    retained = [s for s in old if s not in covered]
+    if protected:
+        # The pass returns every stored line it decided on, changed or not.
+        new = [*new, *deepcopy(kept)]
+    else:
+        retained += [_unplaced(s, allocator) for s in kept]
     segments = retained + new
     segments.sort(key=lambda s: (s['start'], s['end'], s['id']))
     result.update(
@@ -140,6 +160,9 @@ def replace_record(
         has_content=bool(segments),
         sync_live_target=True,
     )
+    if landed is not None:
+        landed |= {s['speaker_id_scope'] for s in incoming['transcript_segments'] if s.get('speaker_id_scope')}
+        result[LANDED] = {'revision': result['record_projection_revision'], 'scopes': sorted(landed)}
     # A no-pointer Finish can arrive after the admission worker read its snapshot.
     # The single-unit transcript commit can honor a window-targeted request.
     # Recording-only requests wait for the native whole-record ledger commit.
@@ -173,6 +196,21 @@ def replace_record(
         # can stamp the first-summary debt Home and the repair read.
         stamp_projection_debt(result)
     return result, new
+
+
+def _unplaced(line, allocator):
+    """A kept line without a named speaker shows no numbered voice beside the final transcript's own."""
+    if line.get('is_user') or line.get('person_id') or line.get('speaker_label_source') in {'manual', 'carried'}:
+        return line
+    line = dict(line)
+    line.update(
+        speaker=f"BATCH_UNASSIGNED_{line['id']}",
+        speaker_id=-1,
+        speaker_identity_status='ambiguous',
+        speaker_match_source='batch_abstention',
+    )
+    allocator.assign(line)
+    return line
 
 
 def _placed(segment):

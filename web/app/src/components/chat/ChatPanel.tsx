@@ -10,6 +10,7 @@ import {
   restoreChatDraft,
   writeChatDraft,
 } from './chatDraft';
+import { ChatHistoryButton } from './ChatHistoryButton';
 import { useRef, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Send, Sparkles, Trash2, Brain, Paperclip, ArrowLeft } from 'lucide-react';
@@ -139,10 +140,13 @@ export function ChatPanel() {
     }
   }, [isOpen, loadHistory]);
 
-  // Scroll to bottom when messages change or streaming text updates
+  // Prepending older history must not scroll the reader back to the bottom.
+  const newest = messages.at(-1)?.id;
+  const noMessages = messages.length === 0 && chat.historyStatus !== 'unavailable';
+  const empty = noMessages && !isLoading;
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, streamingText]);
+  }, [newest, streamingText]);
 
   // Focus input when panel opens
   useEffect(() => {
@@ -373,7 +377,7 @@ export function ChatPanel() {
               )}
 
               {/* Quick prompts (shown when no messages) */}
-              {messages.length === 0 && !isLoading && (
+              {empty && (
                 <div className="border-b border-bg-tertiary p-4">
                   <p className="mb-2 text-xs text-text-quaternary">Quick prompts:</p>
                   <div className="flex flex-wrap gap-2">
@@ -398,8 +402,8 @@ export function ChatPanel() {
               )}
 
               {/* Messages */}
-              <div className="flex-1 space-y-4 overflow-y-auto p-4">
-                {messages.length === 0 && !isLoading ? (
+              <div className="flex-1 space-y-4 overflow-y-auto p-4 [overflow-anchor:none]">
+                {empty ? (
                   <div className="flex h-full flex-col items-center justify-center text-center">
                     <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-white/[0.08]">
                       <Sparkles className="h-8 w-8 text-text-primary" />
@@ -413,6 +417,7 @@ export function ChatPanel() {
                   </div>
                 ) : (
                   <>
+                    <ChatHistoryButton />
                     {/* Rendered messages */}
                     {messages.map((message) => (
                       <div
@@ -491,7 +496,7 @@ export function ChatPanel() {
                 )}
 
                 {/* Loading state when fetching history */}
-                {isLoading && messages.length === 0 && (
+                {isLoading && noMessages && (
                   <div className="flex justify-center py-8">
                     <div className="flex gap-1">
                       <div

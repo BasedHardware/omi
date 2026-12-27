@@ -25,7 +25,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from functools import partial
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
 from enum import Enum
 from typing import Any, List, Literal, Optional
 
@@ -54,6 +53,7 @@ from utils.client_device import resolve_client_device_from_request
 from utils.product_metrics import extract_app_build, extract_client_kind, record_product_event
 from utils.goals_response import list_developer_goals, normalize_goal_history_entry, normalize_goal_response
 from models.memories import MemoryCategory, Memory, MemoryDB
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.free_tier_processing_policy import client_summaries_at_cap_enabled
 from models.client_processing import ClientProcessing
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
@@ -125,6 +125,7 @@ from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
+from config.conversations_v3 import released_audio_purge_paused
 from config.home import home_transcription_presentation_gate_enabled
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
 from utils.mcp_server.errors import ToolExecutionError
@@ -2845,7 +2846,10 @@ def delete_conversation_endpoint(
             )
 
     conversation = conversations_db.get_conversation(uid, conversation_id)
-    if conversation is None and conversation_tombstones.is_deleted(uid, conversation_id):
+    # A repeat finds the row hidden by the first request's tombstone and finishes that request's cleanup.
+    hidden = not conversation or conversation.get('deleted', False)
+    repeated = hidden and conversation_tombstones.is_deleted(uid, conversation_id)
+    if conversation is None and repeated:
         # A prior attempt may have purged the lake transcript blob before failing
         # with 503; fall back to the raw parent row so retries can finish cleanup.
         try:
@@ -2854,7 +2858,8 @@ def delete_conversation_endpoint(
             raise HTTPException(
                 status_code=503, detail='Conversation storage deletion is busy, please retry'
             ) from error
-    if not conversation or conversation.get('deleted', False) or conversation.get('sync_merged_into'):
+    gone = is_pre_pairing_quarantined(conversation) or not conversation or (hidden and not repeated)
+    if gone or conversation.get('sync_merged_into'):
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
@@ -2863,6 +2868,7 @@ def delete_conversation_endpoint(
     # ``utils.memory.*`` tests can load this module without a complete retraction_scope.
     import os
 
+    from database import merged_sources
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
     from database.legal_holds import (
         DestructiveGateTakeover,
@@ -2872,13 +2878,18 @@ def delete_conversation_endpoint(
         destructive_operation_gate,
     )
     from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
-    from utils.conversations.deletion_batch_purge import deferred_batch_purges
+    from utils.conversations.deletion_batch_purge import deferred_batch_purges, settle_interrupted_delete
     from utils.log_sanitizer import sanitize
     from utils.other import object_lake
     from utils.other.account_gate_http import account_gate_busy_http_exception
     from utils.other.storage import delete_owner_prompt_embedding_cache, delete_privacy_conversation_audio
     from utils.screen_frames.store import delete_conversation_screen_frames
 
+    scope = (
+        conversation_tombstones.DeleteScope.WITH_MEMORIES
+        if cascade
+        else conversation_tombstones.DeleteScope.CONVERSATION
+    )
     try:
         with deferred_batch_purges(uid):
             if cascade:
@@ -2894,7 +2905,9 @@ def delete_conversation_endpoint(
                     wait_seconds=20.0,
                     peer_kinds=frozenset({'audio_conversation_deletion'}),
                 ):
-                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
+                    cascade_sources = conversation_tombstones.record_deletion(
+                        uid, conversation_id, expected_exists=True, owes=scope
+                    )
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                     if not retraction_can_be_skipped(
                         uid, conversation_id, memory_service=memory_service, db_client=db_client
@@ -2916,21 +2929,27 @@ def delete_conversation_endpoint(
                 peer_kinds=frozenset({'explicit_memory_deletion'}),
             ):
                 if not cascade:
-                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
+                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True, owes=scope)
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
-                source_ids = list(conversation.get('sync_merged_from') or [])
+                source_ids = merged_sources.named_by(conversation)
                 if os.getenv('BUCKET_CANONICAL_AUDIO'):
                     try:
                         raw = conversations_db.get_conversation_raw_snapshot(
-                            uid, conversation_id, field_paths=['sync_merged_from']
+                            uid, conversation_id, field_paths=list(merged_sources.NAMES)
                         )
                     except Exception as error:
                         raise HTTPException(
                             status_code=503, detail='Conversation storage deletion is busy, please retry'
                         ) from error
-                    source_ids = list((raw or {}).get('sync_merged_from') or [])
+                    source_ids = merged_sources.named_by(raw or {})
                 try:
-                    delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
+                    delete_privacy_conversation_audio(
+                        uid,
+                        conversation_id,
+                        source_ids=source_ids,
+                        owner_delete=True,
+                        keep_shared_originals=released_audio_purge_paused(),
+                    )
                 except StoragePrefixPurgeError as error:
                     logger.error(
                         'event=conversation_audio_purge uid=%s conversation_id=%s outcome=%s reason=%s',
@@ -2946,12 +2965,21 @@ def delete_conversation_endpoint(
                 # because Firestore does not cascade and the GCS objects have no other cleanup.
                 delete_conversation_screen_frames(uid, conversation_id)
 
-            # Deletes the conversation doc itself (and any sync-merge sources) as its
-            # default deleter, alongside photo/frame-request GCS evidence. Kept inside
-            # the gate-exception handler so retained sync-donor retraction conflicts map
-            # to retryable 409 rather than 500.
+            # Decide the last source only after audio succeeds. Keep the same gate until the
+            # parent and its joined sources are gone, so two overlapping cascades serialize here.
             try:
-                delete_conversation_and_frame_evidence(uid, conversation_id)
+                if cascade:
+                    with destructive_operation_gate(
+                        uid,
+                        kind='explicit_memory_deletion',
+                        firestore_client=db_client,
+                        wait_seconds=20.0,
+                        peer_kinds=frozenset({'audio_conversation_deletion'}),
+                    ):
+                        memory_service.retract_inactive_conversation_memories(uid, conversation_id, cascade_sources)
+                        delete_conversation_and_frame_evidence(uid, conversation_id)
+                else:
+                    delete_conversation_and_frame_evidence(uid, conversation_id)
             except object_lake.LakeFetchError as error:
                 raise HTTPException(
                     status_code=503, detail='Conversation storage deletion is busy, please retry'
@@ -2961,6 +2989,8 @@ def delete_conversation_endpoint(
             status_code=409,
             detail='Conversation changed during deletion; refresh and retry',
         ) from error
+    except conversation_tombstones.SourcesUndecided as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     except (
         DestructiveGateTakeover,
         DestructiveOperationInProgress,
@@ -2970,6 +3000,7 @@ def delete_conversation_endpoint(
         raise account_gate_busy_http_exception() from error
     vector_db.delete_vector(uid, conversation_id)
     vector_db.delete_transcript_chunk_vectors(uid, conversation_id)
+    settle_interrupted_delete(uid, conversation_id, scope)
     return {"success": True}
 
 

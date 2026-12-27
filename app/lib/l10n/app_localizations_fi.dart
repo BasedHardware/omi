@@ -38,7 +38,8 @@ class AppLocalizationsFi extends AppLocalizations {
       'Pilvikopiot poistetaan tililtäsi ja kaikilta synkronoiduilta laitteilta. Poisto on pysyvä, kun kumoamisaika päättyy.';
 
   @override
-  String get deleteConversationMessage => 'Tämä poistaa myös liittyvät muistot, tehtävät ja äänitiedostot.';
+  String get deleteConversationMessage =>
+      'Myös keskustelun tehtävät, äänitteet ja muistot poistetaan. Itse kirjoittamasi tai muokkaamasi muistot säilyvät.';
 
   @override
   String get confirm => 'Vahvista';
@@ -9803,7 +9804,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Poista käytöstä, jotta käsittelemätöntä ääntä ei lähetetä Omille. Litterointeja ja pilviominaisuuksien tarvitsemia tietoja voidaan silti lähettää Omille.';
+      'Kun poistat tämän käytöstä, palveluntarjoajasi litteroinnin mukana ei enää lähetetä reaaliaikaista äänikopiota. Äänikysymykset ja muut toiminnot voivat edelleen lähettää ääntä Omille.';
 
   @override
   String get findDevice => 'Etsi';
@@ -10032,7 +10033,8 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Tämä poistaa myös niiden muistot, tehtävät ja äänitiedostot.';
+  String get deleteConversationsMessage =>
+      'Myös keskustelujen tehtävät, äänitteet ja muistot poistetaan. Itse kirjoittamasi tai muokkaamasi muistot säilyvät.';
 
   @override
   String conversationsDeletedCount(int count) {
@@ -15280,6 +15282,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Omi-tilauksesi ei alkanut. Päivitä korttisi ottaaksesi sen käyttöön.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Päivitä kortti pitääksesi $plan-tilauksesi voimassa';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Päivitä kortti saadaksesi $plan takaisin';
   }
@@ -18412,4 +18419,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Testin lähettäminen epäonnistui. Yritä uudelleen.';
+
+  @override
+  String get updatePaymentMethod => 'Päivitä maksutapa';
 }

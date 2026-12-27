@@ -9,7 +9,7 @@
     "actionItemsTab": "Úlohy",
     "deleteConversationTitle": "Odstrániť konverzáciu?",
     "conversationDeleteCloudWarning": "Cloudové kópie sa odstránia z vášho účtu a všetkých synchronizovaných zariadení. Po uplynutí času na vrátenie akcie je odstránenie trvalé.",
-    "deleteConversationMessage": "Tým sa tiež vymažú súvisiace spomienky, úlohy a zvukové súbory.",
+    "deleteConversationMessage": "Vymažú sa aj súvisiace úlohy, zvukové nahrávky a spomienky. Spomienky, ktoré ste napísali alebo upravili, zostanú.",
     "confirm": "Potvrdiť",
     "cancel": "Zrušiť",
     "ok": "OK",
@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "O: {title}",
     "askAboutThisConversation": "Opýtať sa na to",
     "sendRawAudioToOmi": "Odosielať nespracovaný zvuk do Omi",
-    "sendRawAudioToOmiDescription": "Vypnutím zabránite odosielaniu nespracovaného zvuku do Omi. Prepisy a údaje potrebné pre cloudové funkcie sa môžu naďalej odosielať do Omi.",
+    "sendRawAudioToOmiDescription": "Vypnutím zastavíte odosielanie kópie živého zvuku spolu s prepisom od svojho poskytovateľa. Hlasové otázky a ďalšie funkcie môžu naďalej odosielať zvuk do Omi.",
     "findDevice": "Nájsť",
     "diagnosticsShareFailed": "Diagnostiku sa nepodarilo zdieľať. Skús to znova.",
     "appDisabledTitle": "Táto aplikácia je vypnutá a nedá sa nainštalovať.",
@@ -3217,7 +3217,7 @@
     "discardChangesMessage": "Neuložené zmeny sa stratia.",
     "pause": "Pozastaviť",
     "deleteConversationsTitle": "{count, plural, =1{Vymazať 1 konverzáciu?} other{Vymazať konverzácie ({count})?}}",
-    "deleteConversationsMessage": "Vymažú sa aj ich spomienky, úlohy a zvukové súbory.",
+    "deleteConversationsMessage": "Vymažú sa aj súvisiace úlohy, zvukové nahrávky a spomienky. Spomienky, ktoré ste napísali alebo upravili, zostanú.",
     "conversationsDeletedCount": "{count, plural, =1{1 konverzácia vymazaná} other{Vymazané konverzácie: {count}}}",
     "conversationsMovedCount": "{count, plural, =1{1 konverzácia presunutá} other{Presunuté konverzácie: {count}}}",
     "failedToMoveConversations": "Konverzácie sa nepodarilo presunúť",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Teraz máte mesačný plán",
     "monthlyMoveMessage": "{date} bolo stiahnutých {price} a plán sa obnovuje mesačne. Zrušiť ho môžete v {settings}. O vrátenie peňazí napíšte na {email}.",
     "trialChargeDeclinedMessage": "Váš plán Omi sa nezačal. Aktualizujte kartu a zapnite ho.",
+    "paymentDeclinedKeepPlanMessage": "Aktualizujte kartu, aby ste si ponechali {plan}",
     "paymentDeclinedMessage": "Aktualizujte kartu a obnovte {plan}",
     "hasLinkedTasksLabel": "Má prepojené úlohy",
     "hasTasksFilter": "S úlohami",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL bola odmietnutá",
     "pendantButtonTestStatus": "Webhook vrátil {code}",
     "pendantButtonTestRateLimited": "Priveľa testov. Počkajte minútu a skúste to znova.",
-    "pendantButtonTestFailed": "Test sa nepodarilo odoslať. Skúste to znova."
+    "pendantButtonTestFailed": "Test sa nepodarilo odoslať. Skúste to znova.",
+    "updatePaymentMethod": "Aktualizovať platobnú metódu"
 }

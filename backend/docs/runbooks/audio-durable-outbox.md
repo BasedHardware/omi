@@ -205,6 +205,10 @@ Keep `AUDIO_CUSTODY_FRAMED_PERCENT=0` until read-only checks confirm that the se
 
 Copying a framed projection requires neither regional object creation nor route creation or updates.
 
+**Stopped merges with a route (SCA-11150).** Also before raising the percent above 0, check that
+`omi_conversation_merge_leftover_objects_total{outcome="kept_referenced"}` stopped growing. An older worker reserved a
+route for such a copy. If its merge stopped, the route keeps the copies, and the cleanup only counts them.
+
 For consented capture, listen retains original packs through capacity pressure,
 upload errors and cancellation. Four commits can run at once; the fifth waits
 before removing its active pack. LISTEN commits at the pack's own 60-second,

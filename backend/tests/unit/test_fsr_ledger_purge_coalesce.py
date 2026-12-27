@@ -103,7 +103,13 @@ def harness(monkeypatch):
             return_value=[
                 SimpleNamespace(
                     memory=SimpleNamespace(
-                        id=mid, conversation_id=CONVERSATION, evidence=[], edited=False, manually_added=False
+                        id=mid,
+                        conversation_id=CONVERSATION,
+                        evidence=[],
+                        edited=False,
+                        manually_added=False,
+                        user_review=None,
+                        invalid_at=None,
                     )
                 )
                 for mid in historical_ids

@@ -283,3 +283,20 @@ func TestRecapLearningSchemaAndOffset(t *testing.T) {
 		t.Fatalf("missing default category: %v", err)
 	}
 }
+
+func TestRecapPagesKeepWholeFloatCountsAndDurations(t *testing.T) {
+	t.Parallel()
+	b := openSliceBBench(t)
+	ctx := t.Context()
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: b.owner}})
+	path := "users/" + b.owner + "/daily_summaries/"
+	b.setDoc(t, path+"old", map[string]any{"date": "2026-01-01", "headline": "Older"})
+	b.setDoc(t, path+"new", map[string]any{"date": "2026-01-02", "headline": "Train", "stats": map[string]any{"total_conversations": 1.0}, "conversation_refs": []any{map[string]any{"duration_seconds": 90.0}}})
+	b.setDoc(t, path+"bad", map[string]any{"date": "2026-01-03", "stats": map[string]any{"total_conversations": 1.5}})
+	for offset, want := range []string{"Train", "Older"} {
+		rows, err := b.base.Recaps(ctx, call, usercontent.Page{Limit: 1, Offset: offset})
+		if err != nil || len(rows) != 1 || rows[0]["headline"] != want {
+			t.Fatalf("offset %d: %v, %v", offset, rows, err)
+		}
+	}
+}

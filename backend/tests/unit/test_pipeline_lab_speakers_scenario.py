@@ -196,6 +196,9 @@ def test_scorecard_moves_segment_clocks_onto_the_audio_clock():
     assert card['attribution'] == 1.0 and card['named_accuracy'] == 1.0 and card['owner_recall'] == 1.0
     as_text = scoring.card({'started_at': started.isoformat().replace('+00:00', 'Z'), 'transcript_segments': segments})
     assert as_text == card  # a stored row read back with an ISO string clock scores the same
+    assert card['taught_precision'] == card['taught_recall'] == 1
+    assert card['taught_correct'] == card['taught_claimed'] == card['taught_truth'] == 4
+    assert card['stranger_false_name_rate'] is None
     assert card['resolution'] is None
     stored = {'started_at': started, 'transcript_segments': segments, 'speaker_resolution': {'status': 'resolved'}}
     assert scoring.card(stored)['resolution'] == 'resolved'
@@ -323,7 +326,7 @@ def test_compare_metric_reports_each_speaker_scenarios_scorecard(tmp_path):
                 'speakers': {'final_pass': ['success']},
                 'conversations': [
                     {'speakers': {**CARD, 'words': 10}},
-                    {'speakers': {**CARD, 'resolution': 'resolved'}},
+                    {'speakers': {**CARD, 'resolution': 'resolved', 'taught_precision': 0.75, 'taught_truth': 16}},
                     {'recordings': ['C']},
                 ],
             },
@@ -335,6 +338,7 @@ def test_compare_metric_reports_each_speaker_scenarios_scorecard(tmp_path):
     values = speaker_metrics(tmp_path)
     assert values['spk.attribution'] == 0.95 and values['spk.words'] == 100  # the card with the most words
     assert values['spk.final_pass'] == 'success'
+    assert values['spk.taught_precision'] == 0.75 and values['spk.taught_truth'] == 16
     assert values['spk.resolution'] == 'resolved'
     assert 'spk.owner_precision' not in values  # null: nothing to measure
     assert not any(key.startswith('plain.') for key in values)

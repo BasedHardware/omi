@@ -130,6 +130,15 @@ def multipart_transcript_reclamation_enabled() -> bool:
     return default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
 
 
+def released_audio_purge_paused() -> bool:
+    """Keep stored sound that outlives a deleted conversation until it is checked for speech no card shows.
+
+    Paused, the sweep leaves ``v3_audio_purge_pending`` owed, and a conversation delete leaves an upload original that
+    other conversations are linked to. Account erasure and operator erasures never ask. ``false`` resumes both.
+    """
+    return default_on('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')
+
+
 def size_quarantine_enabled() -> bool:
     """A one-seed pass Firestore rejects for size sets the seed and the pending sources its rejected commit
     writes aside, so the rest of the backlog drains."""

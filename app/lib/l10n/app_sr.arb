@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "Копије у облаку бришу се са вашег налога и свих синхронизованих уређаја. Када истекне време за поништавање, брисање је трајно.",
-    "deleteConversationMessage": "Ово ће такође обрисати повезане успомене, задатке и аудио датотеке.",
+    "deleteConversationMessage": "Бришу се и повезани задаци, аудио-снимци и успомене. Успомене које сте написали или уредили остају.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10477,7 +10477,7 @@
     "chatScopeAbout": "О: {title}",
     "askAboutThisConversation": "Питај о овоме",
     "sendRawAudioToOmi": "Шаљи необрађени звук у Omi",
-    "sendRawAudioToOmiDescription": "Искључите да бисте спречили слање необрађеног звука у Omi. Транскрипти и подаци потребни за функције у облаку и даље се могу слати у Omi.",
+    "sendRawAudioToOmiDescription": "Ако ово искључите, копија звука уживо више се неће слати уз транскрипт вашег добављача услуге. Гласовна питања и друге функције и даље могу да шаљу звук сервису Omi.",
     "findDevice": "Пронађи",
     "diagnosticsShareFailed": "Dijagnostiku nije bilo moguće podeliti. Pokušaj ponovo.",
     "appDisabledTitle": "Ova aplikacija je onemogućena i ne može da se instalira.",
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "Ваше несачуване промене ће бити изгубљене.",
     "pause": "Пауза",
     "deleteConversationsTitle": "{count, plural, =1{Обрисати 1 разговор?} other{Обрисати разговоре ({count})?}}",
-    "deleteConversationsMessage": "Ово ће обрисати и њихове успомене, задатке и аудио датотеке.",
+    "deleteConversationsMessage": "Бришу се и повезани задаци, аудио-снимци и успомене. Успомене које сте написали или уредили остају.",
     "conversationsDeletedCount": "{count, plural, =1{1 разговор обрисан} other{Обрисано разговора: {count}}}",
     "conversationsMovedCount": "{count, plural, =1{1 разговор премештен} other{Премештено разговора: {count}}}",
     "failedToMoveConversations": "Премештање разговора није успело",
@@ -12092,6 +12092,7 @@
     "monthlyMoveTitle": "Сада сте на месечном плану",
     "monthlyMoveMessage": "{date} наплаћено је {price} и план се обнавља месечно. Откажите у {settings}. За повраћај новца пишите на {email}.",
     "trialChargeDeclinedMessage": "Ваш Omi план није почео. Ажурирајте картицу да бисте га укључили.",
+    "paymentDeclinedKeepPlanMessage": "Ажурирајте картицу да бисте задржали {plan}",
     "paymentDeclinedMessage": "Ажурирајте картицу да бисте вратили {plan}",
     "hasLinkedTasksLabel": "Има повезане задатке",
     "hasTasksFilter": "Са задацима",
@@ -12957,5 +12958,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL је одбијен",
     "pendantButtonTestStatus": "Webhook је вратио {code}",
     "pendantButtonTestRateLimited": "Превише тестова. Сачекајте минут и покушајте поново.",
-    "pendantButtonTestFailed": "Није успело слање теста. Покушајте поново."
+    "pendantButtonTestFailed": "Није успело слање теста. Покушајте поново.",
+    "updatePaymentMethod": "Ажурирај начин плаћања"
 }

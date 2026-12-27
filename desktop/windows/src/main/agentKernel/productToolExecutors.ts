@@ -557,7 +557,8 @@ export interface ExecuteSqlDeps {
 export function createExecuteSqlExecutor(deps?: Partial<ExecuteSqlDeps>): ProductToolExecutor {
   return async (input) => {
     const runQuery = deps?.runQuery ?? (await import('../ipc/db')).runReadonlySelect
-    return executeReadOnlySql(input.query, runQuery, AGENT_SQL_TABLE_ALLOWLIST)
+    const { queryExclusions } = await import('../assistants/core/queryExclusions')
+    return executeReadOnlySql(input.query, runQuery, AGENT_SQL_TABLE_ALLOWLIST, queryExclusions())
   }
 }
 

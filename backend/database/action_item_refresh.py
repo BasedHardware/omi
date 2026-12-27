@@ -13,8 +13,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, TypeVar
 
+from google.api_core.exceptions import InvalidArgument
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from prometheus_client import Counter
@@ -24,7 +25,7 @@ from database.dream_dirty import notify
 from database.ports.action_items import ActionItemDraft
 from database.space_store import FirestoreSpaceStore
 from database.action_item_fence import fenced_action_item_commit
-from database._client import get_firestore_client, run_transactional
+from database._client import get_firestore_client, is_document_size_limit_error, run_transactional
 from database.conversation_effect_fence import conversation_tombstoned
 from database.conversation_revisions import ensure_timezone_aware, firestore_revision_datetime
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
@@ -39,10 +40,10 @@ from database.action_item_refresh_policy import (
     key,
     new_id,
     plan,
-    reader,
     rewordings,
 )
 from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
+from utils.observability.fallback import record_fallback
 
 UNDONE = Counter(
     'omi_merge_rollback_tasks_total',
@@ -137,11 +138,32 @@ def are_new(uid: str, conversation_id: str, items: list[dict]) -> list[bool]:
     receipt = conversation.get(RECEIPT) or {}
     generation = receipt.get('generation', 0)
     keys = receipt.get('keys') or {}
-    receipt = {'generation': generation, 'keys': {**keys, **rewordings(rows, items, keys, reader())}}
-    return [
-        not key(item.get('description')) or plan(conversation_id, rows, [item], receipt, generation)[3]['added_new'] > 0
-        for item in items
-    ]
+    receipt = {**receipt, 'keys': {**keys, **rewordings(rows, items, keys)}}
+    # Together: one known task stands for one item only.
+    named = [{**item, 'n': n} for n, item in enumerate(items) if key(item.get('description'))]
+    creates = plan(conversation_id, rows, named, receipt, generation, merged=True)[1]
+    new = {row['n'] for row in creates.values()}
+    return [not key(item.get('description')) or n in new for n, item in enumerate(items)]
+
+
+T = TypeVar('T')
+
+
+def run_with_receipt(run: Callable[[Callable[..., T]], T], write: Callable[..., T]) -> T:
+    """Retry a rejected commit once without growing the receipt. Read the current history on both attempts."""
+    try:
+        return run(write)
+    except InvalidArgument as error:
+        if not is_document_size_limit_error(error):
+            raise
+        record_fallback(
+            component='conversation_notes',
+            from_mode='task_write_with_receipt',
+            to_mode='task_write_only',
+            reason='other',
+            outcome='degraded',
+        )
+        return run(lambda tx: write(tx, extend_receipt=False))
 
 
 def reconcile(
@@ -165,7 +187,7 @@ def reconcile(
     user = client.collection('users').document(uid)
     conversation_ref = user.collection('conversations').document(conversation_id)
 
-    def write(space_tx):
+    def write(space_tx, *, extend_receipt=True):
         transaction = space_tx.transaction
         tasks = space_tx.action_items
         conversation = typed_doc(conversation_ref.get(transaction=transaction))
@@ -191,7 +213,8 @@ def reconcile(
                 'notes': None,
             }  # Which tasks the person removed is no longer known: add none.
         refs = task_refs(user, conversation_id, transaction)
-        rows = {ref.id: typed_doc(ref.get(transaction=transaction)) for ref in refs}
+        snapshots = [ref.get(transaction=transaction) for ref in refs]
+        rows = {snap.id: typed_doc(snap) for snap in snapshots}
         donor_rows, donor_receipt = None, None
         if donor_id is not None:
             donor = typed_doc(user.collection('conversations').document(donor_id).get(transaction=transaction))
@@ -220,7 +243,7 @@ def reconcile(
         receipt = conversation.get(RECEIPT) or {}
         if merged:
             keys = receipt.get('keys') or {}
-            receipt = {'generation': generation, 'keys': {**keys, **rewordings(rows, items, keys)}}
+            receipt = {**receipt, 'generation': generation, 'keys': {**keys, **rewordings(rows, items, keys)}}
         receipt, creates, updates, counts = plan(
             conversation_id,
             rows,
@@ -244,8 +267,18 @@ def reconcile(
             tasks.stage_write('update', task_id, patch)
         after = {**all_rows, **creates}
         after.update({task_id: {**after[task_id], **patch} for task_id, patch in updates.items() if task_id in after})
-        transaction.update(conversation_ref, {RECEIPT: receipt})
-        if (notes := _followed_notes(conversation, receipt['keys'], after)) is not None:
+        if extend_receipt:
+            if donor_id is not None and donor_receipt and donor_receipt.get('removed'):
+                transaction.update(
+                    user.collection('conversations').document(donor_id), {RECEIPT: firestore.DELETE_FIELD}
+                )
+            transaction.update(conversation_ref, {RECEIPT: receipt})
+        untouched = {
+            snap.id
+            for snap in snapshots
+            if after[snap.id].get('spoken_date_at') and _nobody_touched(snap, after[snap.id]) is True
+        }
+        if (notes := _followed_notes(conversation, receipt['keys'], after, untouched)) is not None:
             transaction.update(
                 conversation_ref, {'structured.action_items': notes, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex}
             )
@@ -256,7 +289,7 @@ def reconcile(
             'notes': notes,
         }
 
-    result = FirestoreSpaceStore(uid, firestore_client=client).run(write)
+    result = run_with_receipt(FirestoreSpaceStore(uid, firestore_client=client).run, write)
     if result is not None:
         bump_action_items_list_version(uid)
     return result
@@ -323,7 +356,8 @@ def _nobody_touched(snapshot: Any, row: dict) -> bool | None:
     """Whether the notes wrote this task and its owner did nothing to it since. None if it does not tell.
 
     What an owner does stamps ``updated_at`` with that moment. Machines leave it alone when they claim a delivery,
-    move a task between conversations or hide a copy. A completion taken over from a copy leaves it too, and is the
+    move a task between conversations or hide a copy. A notes rewrite stamps both updated_at and notes_written_at.
+    A completion taken over from a copy leaves it too, and is the
     owner's. Its ``created_at`` cannot tell: the notes stamp it before the writer stamps ``updated_at``.
     """
     if row.get('source') not in (None, 'legacy', 'conversation') or row.get('candidate_id') or row.get('exported'):
@@ -335,7 +369,7 @@ def _nobody_touched(snapshot: Any, row: dict) -> bool | None:
         return None
     updated_at = ensure_timezone_aware(updated_at)
     written_once = created == modified
-    if not written_once and updated_at > created:
+    if not written_once and updated_at > created and updated_at != row.get('notes_written_at'):
         return False
     if row.get('source') != 'conversation':
         return None
@@ -391,16 +425,25 @@ class Rewrite:
     notes: list | None = None  # The notes' own task list, when it had to follow the person.
 
 
-def _followed_notes(conversation: dict, ledger: dict[str, list[str]], rows: dict[str, dict]) -> list | None:
+def _followed_notes(
+    conversation: dict, ledger: dict[str, list[str]], rows: dict[str, dict], untouched: set[str]
+) -> list | None:
     """The notes' task list as the person left the tasks; None when it already says so."""
     lines = (conversation.get('structured') or {}).get('action_items')
-    if not isinstance(lines, list) or (followed := policy.follow_person(lines, ledger, rows)) == lines:
+    if not isinstance(lines, list) or (followed := policy.follow_person(lines, ledger, rows, untouched)) == lines:
         return None
     return followed
 
 
 def stage_rewrite(
-    space_tx: Any, client: Any, uid: str, snapshot: Any, items: list[dict], patch: dict | None = None
+    space_tx: Any,
+    client: Any,
+    uid: str,
+    snapshot: Any,
+    items: list[dict],
+    patch: dict | None = None,
+    *,
+    extend_receipt: bool = True,
 ) -> Rewrite:
     """Stage the rewrite, its receipt and ``patch`` for the conversation in ``snapshot``.
 
@@ -447,9 +490,16 @@ def stage_rewrite(
             policy.enroll(ledger, created)
             receipt = policy.remember(prior, generation, ledger)
             tasks.create_batch([ActionItemDraft(data=item) for item in creates], document_ids=list(created))
+            for task_id, changes in stay.items():
+                if changes:
+                    changes.update(dict.fromkeys(('updated_at', 'notes_written_at'), datetime.now(timezone.utc)))
+                    tasks.stage_write('update', task_id, changes)
+                    rows[task_id].update(changes)
+            if not created and not removed and any(stay.values()):
+                space_tx.after_commit(lambda: bump_action_items_list_version(uid))
             tasks.delete_documents(removed)
             after = {**{i: row for i, row in rows.items() if i not in removed}, **created}
-            if (notes := _followed_notes(conversation, ledger, after)) is not None:
+            if (notes := _followed_notes(conversation, ledger, after, untouched)) is not None:
                 patch.update({'structured.action_items': notes, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex})
             result = Rewrite(
                 live=[{**after[task_id], 'id': task_id} for task_id in (*sorted(stay), *created)],
@@ -458,7 +508,7 @@ def stage_rewrite(
                 kept=len(rows) - len(stay) - len(removed),
                 notes=notes,
             )
-        if receipt != prior and (receipt['keys'] or receipt.get('full')):
+        if extend_receipt and receipt != prior and (receipt['keys'] or receipt.get('full')):
             patch[RECEIPT] = receipt
     if patch:
         space_tx.transaction.update(snapshot.reference, patch)
@@ -470,13 +520,15 @@ def replace(uid: str, conversation_id: str, items: list[dict], *, firestore_clie
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
 
-    def write(space_tx):
+    def write(space_tx, *, extend_receipt=True):
         fields = [RECEIPT, 'structured.action_items', 'deleted', 'discarded', 'sync_relevance_user_kept']
         snapshot = ref.get(field_paths=fields, transaction=space_tx.transaction)
-        return stage_rewrite(space_tx, client, uid, snapshot, items)
+        return stage_rewrite(space_tx, client, uid, snapshot, items, extend_receipt=extend_receipt)
 
     store = FirestoreSpaceStore(uid, firestore_client=client)
-    result = store.run_with_contention_retry(write, operation_name='action_item_batch_create')
+    result = run_with_receipt(
+        lambda body: store.run_with_contention_retry(body, operation_name='action_item_batch_create'), write
+    )
     notify(uid, [('action_items', task_id) for task_id in result.created])
     return result
 
@@ -522,7 +574,7 @@ def carry_touched(
     def with_ids(rows: dict[str, dict]) -> list[dict]:
         return [dict(row, id=task_id) for task_id, row in rows.items()]
 
-    def write(space_tx):
+    def write(space_tx, *, extend_receipt=True):
         transaction, stage = space_tx.transaction, space_tx.action_items.stage_write
         source_ref = user.collection('conversations').document(source_id)
         source = typed_doc(source_ref.get(transaction=transaction))
@@ -545,14 +597,15 @@ def carry_touched(
             receipt: dict[str, Any] = target.get(RECEIPT) or {'generation': generation}
             # The one that absorbed it took over its tasks and its receipt, which says only what is gone from here.
             recorded = {} if source.get('sync_merged_into') else source.get(RECEIPT) or {}
-            if not removing and recorded and not current_receipt(rows, recorded):
-                transaction.update(source_ref, {RECEIPT: firestore.DELETE_FIELD})  # The next look sees fewer tasks.
+            current = current_receipt(rows, recorded)
+            if not removing and current != recorded:  # The next look sees fewer tasks.
+                transaction.update(source_ref, {RECEIPT: current or firestore.DELETE_FIELD})
             written_in = receipt.get('generation', generation)
             ledger, moved, copies = carry(
                 rows,
                 kept,
                 [task.get('description') for task in noted if isinstance(task, dict)],
-                current_receipt(rows, recorded),
+                current,
                 {task_id: row for task_id, (_, row) in new.items()},
                 {task_id: row for task_id, (untouched, row) in new.items() if untouched},
                 receipt.get('keys') or {},
@@ -568,8 +621,11 @@ def carry_touched(
                 moved[task_id] = {**row, **patch}
             for task_id in copies:
                 stage('update', task_id, {'deleted': True})
-            if ledger != (receipt.get('keys') or {}):
-                transaction.update(target_ref, {RECEIPT: {**receipt, 'keys': ledger}})
+            updated = {**receipt, 'keys': ledger} if ledger else dict(receipt)
+            if current.get('removed'):
+                updated['removed'] = policy.newest({**current['removed'], **(receipt.get('removed') or {})})
+            if extend_receipt and updated != receipt:
+                transaction.update(target_ref, {RECEIPT: updated})
         rest = {task_id: row for task_id, row in rows.items() if task_id not in moved}
         if removing:
             for task_id in rest:
@@ -578,7 +634,8 @@ def carry_touched(
                 transaction.update(source_ref, {RECEIPT: firestore.DELETE_FIELD})
         return moved, copies, rest, sum(old[task_id][0] is None for task_id in moved)
 
-    moved, copies, rest, unknown = FirestoreSpaceStore(uid, firestore_client=client).run(write)
+    store = FirestoreSpaceStore(uid, firestore_client=client)
+    moved, copies, rest, unknown = run_with_receipt(store.run, write)
     CARRIED.labels('kept_unknown').inc(unknown)
     CARRIED.labels('kept').inc(len(moved) - unknown)
     CARRIED.labels('copy_hidden').inc(len(copies))

@@ -9,7 +9,7 @@
     "actionItemsTab": "Tugas",
     "deleteConversationTitle": "Padam Perbualan?",
     "conversationDeleteCloudWarning": "Salinan dalam awan dipadamkan daripada akaun anda dan semua peranti yang disegerakkan. Pemadaman menjadi kekal apabila masa untuk membuat asal tamat.",
-    "deleteConversationMessage": "Ini juga akan memadam kenangan, tugasan dan fail audio yang berkaitan.",
+    "deleteConversationMessage": "Tugas, audio dan kenangan berkaitan turut dipadam. Kenangan yang anda tulis atau sunting kekal disimpan.",
     "confirm": "Sahkan",
     "cancel": "Batal",
     "ok": "Ok",
@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Perihal: {title}",
     "askAboutThisConversation": "Tanya tentang ini",
     "sendRawAudioToOmi": "Hantar audio mentah ke Omi",
-    "sendRawAudioToOmiDescription": "Matikan untuk menghalang audio mentah daripada dihantar ke Omi. Transkrip dan data yang diperlukan oleh ciri awan mungkin masih dihantar ke Omi.",
+    "sendRawAudioToOmiDescription": "Jika anda mematikan pilihan ini, salinan audio langsung tidak lagi dihantar bersama transkrip daripada penyedia anda. Soalan suara dan ciri lain masih boleh menghantar audio kepada Omi.",
     "findDevice": "Cari",
     "diagnosticsShareFailed": "Tidak dapat berkongsi diagnostik. Sila cuba lagi.",
     "appDisabledTitle": "Apl ini dilumpuhkan dan tidak boleh dipasang.",
@@ -3217,7 +3217,7 @@
     "discardChangesMessage": "Perubahan anda yang belum disimpan akan hilang.",
     "pause": "Jeda",
     "deleteConversationsTitle": "{count, plural, =1{Padam 1 Perbualan?} other{Padam {count} Perbualan?}}",
-    "deleteConversationsMessage": "Ini juga memadam kenangan, tugasan dan fail audionya.",
+    "deleteConversationsMessage": "Tugas, audio dan kenangan berkaitan turut dipadam. Kenangan yang anda tulis atau sunting kekal disimpan.",
     "conversationsDeletedCount": "{count, plural, =1{1 perbualan dipadam} other{{count} perbualan dipadam}}",
     "conversationsMovedCount": "{count, plural, =1{1 perbualan dialihkan} other{{count} perbualan dialihkan}}",
     "failedToMoveConversations": "Tidak dapat mengalihkan perbualan",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Anda kini menggunakan pelan bulanan",
     "monthlyMoveMessage": "Pada {date}, {price} telah dicaj dan pelan diperbaharui setiap bulan. Batalkan di {settings}. Untuk bayaran balik, tulis kepada {email}.",
     "trialChargeDeclinedMessage": "Pelan Omi anda tidak bermula. Kemas kini kad anda untuk menghidupkannya.",
+    "paymentDeclinedKeepPlanMessage": "Kemas kini kad untuk mengekalkan {plan}",
     "paymentDeclinedMessage": "Kemas kini kad untuk mendapatkan semula {plan}",
     "hasLinkedTasksLabel": "Mempunyai tugas dipautkan",
     "hasTasksFilter": "Dengan tugas",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL ditolak",
     "pendantButtonTestStatus": "Webhook mengembalikan {code}",
     "pendantButtonTestRateLimited": "Terlalu banyak ujian. Tunggu seminit dan cuba lagi.",
-    "pendantButtonTestFailed": "Tidak dapat menghantar ujian. Cuba lagi."
+    "pendantButtonTestFailed": "Tidak dapat menghantar ujian. Cuba lagi.",
+    "updatePaymentMethod": "Kemas kini kaedah pembayaran"
 }

@@ -9,7 +9,7 @@
     "actionItemsTab": "Feladatok",
     "deleteConversationTitle": "Beszélgetés törlése?",
     "conversationDeleteCloudWarning": "A felhőben tárolt másolatok törlődnek a fiókodból és az összes szinkronizált eszközödről. A visszavonási idő lejárta után a törlés végleges.",
-    "deleteConversationMessage": "Ez törli a kapcsolódó emlékeket, feladatokat és hangfájlokat is.",
+    "deleteConversationMessage": "A kapcsolódó feladatok, hangfelvételek és emlékek is törlődnek. Az általad írt vagy szerkesztett emlékek megmaradnak.",
     "confirm": "Megerősítés",
     "cancel": "Mégse",
     "ok": "OK",
@@ -3233,7 +3233,7 @@
     "chatScopeAbout": "Erről: {title}",
     "askAboutThisConversation": "Kérdezz erről",
     "sendRawAudioToOmi": "Nyers hang küldése az Ominak",
-    "sendRawAudioToOmiDescription": "Kapcsold ki, hogy a nyers hang ne kerüljön az Omihoz. Az átiratok és a felhőfunkciókhoz szükséges adatok továbbra is elküldhetők az Ominak.",
+    "sendRawAudioToOmiDescription": "Ha kikapcsolod, a szolgáltatód átiratával együtt már nem küldjük el az élő hang másolatát. A hangban feltett kérdések és más funkciók továbbra is küldhetnek hangot az Ominak.",
     "findDevice": "Keresés",
     "diagnosticsShareFailed": "A diagnosztika megosztása nem sikerült. Próbáld újra.",
     "appDisabledTitle": "Ez az alkalmazás le van tiltva, és nem telepíthető.",
@@ -3310,7 +3310,7 @@
     "discardChangesMessage": "A nem mentett módosítások elvesznek.",
     "pause": "Szünet",
     "deleteConversationsTitle": "{count, plural, =1{Törlöd az 1 beszélgetést?} other{Törlöd a(z) {count} beszélgetést?}}",
-    "deleteConversationsMessage": "Ez a hozzájuk tartozó emlékeket, feladatokat és hangfájlokat is törli.",
+    "deleteConversationsMessage": "A kapcsolódó feladatok, hangfelvételek és emlékek is törlődnek. Az általad írt vagy szerkesztett emlékek megmaradnak.",
     "conversationsDeletedCount": "{count, plural, =1{1 beszélgetés törölve} other{{count} beszélgetés törölve}}",
     "conversationsMovedCount": "{count, plural, =1{1 beszélgetés áthelyezve} other{{count} beszélgetés áthelyezve}}",
     "failedToMoveConversations": "Nem sikerült áthelyezni a beszélgetéseket",
@@ -4711,6 +4711,7 @@
     "monthlyMoveTitle": "Mostantól a havi csomagot használod",
     "monthlyMoveMessage": "{date} napján {price} összeget terheltünk, a csomag havonta megújul. Lemondás: {settings}. Visszatérítésért írj a(z) {email} címre.",
     "trialChargeDeclinedMessage": "Az Omi-csomagja nem indult el. Frissítse a kártyáját a bekapcsoláshoz.",
+    "paymentDeclinedKeepPlanMessage": "Frissítse a kártyát a(z) {plan} megtartásához",
     "paymentDeclinedMessage": "Frissítse a kártyát a(z) {plan} visszaállításához",
     "hasLinkedTasksLabel": "Kapcsolódó feladatokat tartalmaz",
     "hasTasksFilter": "Feladatokkal",
@@ -5576,5 +5577,6 @@
     "pendantButtonTestUrlRejected": "A webhook URL elutasítva",
     "pendantButtonTestStatus": "A webhook ezt adta vissza: {code}",
     "pendantButtonTestRateLimited": "Túl sok teszt. Várj egy percet, és próbáld újra.",
-    "pendantButtonTestFailed": "A tesztet nem sikerült elküldeni. Próbáld újra."
+    "pendantButtonTestFailed": "A tesztet nem sikerült elküldeni. Próbáld újra.",
+    "updatePaymentMethod": "Fizetési mód frissítése"
 }

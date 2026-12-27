@@ -53,6 +53,13 @@ BYOK_INTAKE = Counter(
     'Fresh BYOK sync upload admissions, by engine',
     ('engine', 'serving_revision'),
 )
+# Private correlation for the duration of a claim only. Never a label.
+SUMMARY_COHORT: ContextVar[str | None] = ContextVar('go_summary_cohort', default=None)
+SUMMARY_CALLBACK = Counter(
+    'omi_go_summary_callback_total',
+    'First usable summary commit observations sent to workerd',
+    ('outcome', 'serving_revision'),
+)
 SUMMARY_SOURCE: ContextVar[tuple[str, float] | None] = ContextVar('batch_rollout_summary_source', default=None)
 
 go_intake_ok = INTAKE.labels('go', 'ok', '', _REVISION, '')
@@ -104,6 +111,13 @@ for _cause in RefusalCause:
     python_intake('ok', 'other', _cause)
 
 
+def summary_cohort(payload: Mapping[str, Any]) -> str | None:
+    if payload.get('go_summary_cohort') is not True or payload.get('effects_only') or payload.get('summary_seen'):
+        return None
+    session_id = payload.get('go_session_summary')
+    return session_id if isinstance(session_id, str) else None
+
+
 def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:
     engine = payload.get('batch_rollout_engine')
     accepted = payload.get('batch_rollout_accepted_at')
@@ -126,6 +140,10 @@ def observe_byok_intake(engine: str, request_keys: bool, user: Mapping[str, Any]
     byok = user.get('byok', {})
     if request_keys or not isinstance(byok, Mapping) or byok.get('active', False) is not False:
         BYOK_INTAKE.labels(engine, _REVISION).inc()
+
+
+def observe_summary_callback(outcome: str) -> None:
+    SUMMARY_CALLBACK.labels(outcome, _REVISION).inc()
 
 
 def observe_session(engine: str, outcome: str) -> None:

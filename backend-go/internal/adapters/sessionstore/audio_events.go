@@ -135,6 +135,7 @@ func vendorAttempt(route session.Route, paid, failed, hasPayload bool) (vendor, 
 type settledAudio struct {
 	route   session.Route
 	seconds float64
+	extra   bool
 }
 
 // observeResent counts a paid send that failed while its chunk moves on to the other vendor.
@@ -145,6 +146,16 @@ func (s *Store) observeResent(a settledAudio, paid bool) {
 }
 
 func (s *Store) observeSettled(a settledAudio, r session.Result) {
+	if a.extra {
+		outcome := "words"
+		if r.Failed {
+			outcome = "failed_again"
+		}
+		if r.FailureReason == string(VendorNoWords) {
+			outcome = "no_words"
+		}
+		s.finalOutcome(outcome, 1)
+	}
 	if s.observeAudioEvent == nil {
 		return
 	}
