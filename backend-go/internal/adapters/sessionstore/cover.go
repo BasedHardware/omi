@@ -28,16 +28,15 @@ const copyWritten = `CASE WHEN c.object_generation>1000000000000000
 
 // copyKept holds while the bucket's age rule isn't about to delete the chunk's stored copy.
 const copyKept = copyWritten + `>statement_timestamp()-
-  CASE WHEN statement_timestamp()<'2027-01-11 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END`
+  CASE WHEN statement_timestamp()<'` + session.StagingExceptionEnd + `'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END`
 
 // The expired fence keeps an expired chunk closed when its stored copy is about to be
 // deleted by age, when an owner privacy purge began after its upload, or once a
 // handback to Python could have finished. A sealed epoch is still Go's while one
 // of its chunks is unsettled. The bucket deletes a copy by its own age, and a GCS
 // generation is the time the copy was written: earlier than admission when a copy
-// is reused, later when a new upload replaced it. The bucket's 14-day rule returns
-// to 7 days on January 11 at 18:00 UTC (deploy/workerd/README.md). copyKept returns four
-// hours earlier, so nothing reopened is still waiting when the copies go.
+// is reused, later when a new upload replaced it. The four-hour safety margin applies on
+// both sides of the cutoff. Neither limit changes the bucket or delays owner erasure.
 const expiredCopy = `(c.kind='external_upload' AND ` + copyKept + `
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid
   AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0)))`

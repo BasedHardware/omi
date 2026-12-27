@@ -11,6 +11,8 @@ import (
 
 	"google.golang.org/api/googleapi"
 	gcs "google.golang.org/api/storage/v1"
+
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // ErrStagingLifecycle means abandoned audio does not have the required bounded retention.
@@ -75,14 +77,15 @@ func validateStagingLifecycle(resp *http.Response, name, prefix string, now time
 		if age == "7" {
 			return nil
 		}
-		// #29267: tolerate only the incident rule, or its 21-day form. Restoring
-		// seven days early works without another rollout. This does not change
-		// compute eligibility. The end leaves time to save lasting audio copies
-		// first (SCA-10711).
+		// Limit the incident exception to this prefix. Never change the bucket here.
+		end, err := time.Parse(time.RFC3339, session.StagingExceptionEnd)
+		if err != nil {
+			return ErrStagingLifecycle
+		}
 		if (age == "14" || age == "21") && len(prefixes) == 1 && name == "based-hardware-batch-pipeline-staging" &&
 			prefix == "batch-pipeline/batch_pipeline_prod/session-staging/" &&
 			!now.Before(time.Date(2026, time.December, 22, 0, 0, 0, 0, time.UTC)) &&
-			now.Before(time.Date(2027, time.January, 27, 0, 0, 0, 0, time.UTC)) {
+			now.Before(end) {
 			return nil
 		}
 	}
