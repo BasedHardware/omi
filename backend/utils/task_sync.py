@@ -179,9 +179,6 @@ async def _sync_to_cloud_service(
                 attempt.note("not_sent")
             return {"synced": True, "platform": app_key, "reason": "already_exported"}
 
-    if attempt is not None and not attempt.begin_provider(app_key):
-        return {"synced": False, "reason": "lease_lost"}
-
     async with httpx.AsyncClient(timeout=10.0) as client:
         result = await create_task_internal(
             uid=uid,
@@ -191,7 +188,11 @@ async def _sync_to_cloud_service(
             due_date=action_item.get("due_at"),
             due_day=_all_day_due(action_item),
             client=client,
+            before_create=attempt.begin_provider if attempt is not None else None,
         )
+
+    if result.get("error_code") == "lease_lost":
+        return {"synced": False, "reason": "lease_lost"}
 
     if result.get("success"):
         external_id = _external_task_id(result)

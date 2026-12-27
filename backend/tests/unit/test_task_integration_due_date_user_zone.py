@@ -1,3 +1,4 @@
+import asyncio
 from datetime import date, datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
@@ -6,7 +7,7 @@ import httpx
 import pytest
 
 import database.notifications as notifications_db
-from utils import task_integrations_ops as ops
+from utils import task_integrations_ops as ops, task_sync
 from utils.http_client import WebhookCircuitBreaker
 
 TODAY_2359_LOS_ANGELES = datetime(2026, 9, 21, 6, 59, tzinfo=timezone.utc)
@@ -186,3 +187,58 @@ async def test_clickup_retry_after_profile_error_treats_lost_create_response_as_
         assert result["error_code"] == expected
     assert client.get.await_count == 2
     client.post.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["cancel_read", "lease_lost", "lost_reply"])
+async def test_clickup_export_marks_attempt_only_between_profile_and_create(monkeypatch, failure):
+    events = []
+
+    def provider(request):
+        events.append(request.method)
+        if request.method == "GET":
+            if failure == "cancel_read":
+                raise asyncio.CancelledError()
+            return httpx.Response(200, json={"user": {"timezone": "UTC"}})
+        raise httpx.ReadTimeout("lost create response")
+
+    def claim(app_key):
+        events.append(app_key)
+        return failure != "lease_lost"
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client_type(transport=httpx.MockTransport(provider), **kw))
+    monkeypatch.setattr(task_sync.action_items_db, "get_action_item", lambda *_: {})
+    item = {"id": "task", "description": "Call", "due": {"kind": "date", "date": "2027-01-15"}}
+    integration = {"connected": True, "access_token": "tok", "list_id": "l"}
+    attempt = task_sync._CloudAttempt(claim)
+    export = task_sync._sync_to_cloud_service("uid-1", "clickup", integration, item, attempt=attempt)
+
+    if failure == "cancel_read":
+        with pytest.raises(asyncio.CancelledError):
+            await export
+        assert events == ["GET"]
+        assert attempt.outcome == "not_sent"
+    elif failure == "lease_lost":
+        assert await export == {"synced": False, "reason": "lease_lost"}
+        assert events == ["GET", "clickup"]
+        assert attempt.outcome == "not_sent"
+    else:
+        assert (await export)["synced"] is False
+        assert events == ["GET", "clickup", "POST"]
+        assert attempt.outcome == "in_doubt"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "app_key, config",
+    [("todoist", {}), ("asana", {"workspace_gid": "ws"}), ("google_tasks", {"default_list_id": "list"})],
+)
+async def test_other_exports_still_refuse_create_when_lease_is_lost(app_key, config):
+    client = AsyncMock(spec=httpx.AsyncClient)
+    claim = MagicMock(return_value=False)
+    integration = {"connected": True, "access_token": "tok", "expires_at": "2099-01-01T00:00:00+00:00", **config}
+    result = await ops.create_task_internal("uid-1", app_key, integration, "Call", client=client, before_create=claim)
+    assert result == {"success": False, "error_code": "lease_lost"}
+    claim.assert_called_once_with(app_key)
+    client.post.assert_not_awaited()

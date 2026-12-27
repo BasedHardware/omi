@@ -30,7 +30,9 @@ app's manual export and Apple Reminders do not receive it yet. ClickUp accepts
 milliseconds, so date-only exports first read the linked user's time zone from
 `GET /api/v2/user` and send noon there without a due time. An unavailable or
 invalid zone leaves the create unsent for retry. Timed and undated exports skip
-this lookup.
+this lookup. The integration outbox confirms the lease and records a possible
+create only after the lookup, immediately before sending the task. An interrupted
+profile read stays retryable. A lost create response does not trigger a second create.
 Old clients can ignore additive fields: due_at is explicitly null in storage
 and on the wire, and notes carry the date in their existing context field.
 Owner-editable task descriptions stay exact. A legacy date edit clears

@@ -298,7 +298,9 @@ async def create_task_internal(
     due_date: Optional[datetime] = None,
     client: Optional[httpx.AsyncClient] = None,
     due_day: Optional[date] = None,
-) -> dict:
+    *,
+    before_create: Optional[Callable[[str], bool]] = None,
+) -> dict[str, Any]:
     """
     Create task in external service. Used by API endpoint and auto-sync.
 
@@ -330,6 +332,16 @@ async def create_task_internal(
     # still pre-accept (token refresh, timezone). After it, a timeout or reset
     # may mean the provider already created the task.
     request_sent = False
+
+    def begin_create() -> bool:
+        # Keep the durable outbox marker and the local outcome at the same boundary.
+        # A worker interrupted during a read (e.g. ClickUp's profile) can safely retry.
+        nonlocal request_sent
+        if before_create is not None and not before_create(app_key):
+            return False
+        request_sent = True
+        return True
+
     try:
         client = client or get_http_client()
         if due_date and app_key != 'clickup':
@@ -350,7 +362,8 @@ async def create_task_internal(
                     json=body,
                 )
 
-            request_sent = True
+            if not begin_create():
+                return {"success": False, "error_code": "lease_lost"}
             response, _, _ = await perform_request_with_token_retry(
                 uid, app_key, integration, _todoist_post, client=client
             )
@@ -391,7 +404,8 @@ async def create_task_internal(
                     json={'data': task_data},
                 )
 
-            request_sent = True
+            if not begin_create():
+                return {"success": False, "error_code": "lease_lost"}
             response, integration, retry_err = await perform_request_with_token_retry(
                 uid, app_key, integration, _asana_post, client=client, raise_resend_errors=True
             )
@@ -427,7 +441,8 @@ async def create_task_internal(
                     json=task_data,
                 )
 
-            request_sent = True
+            if not begin_create():
+                return {"success": False, "error_code": "lease_lost"}
             response, integration, retry_err = await perform_request_with_token_retry(
                 uid, app_key, integration, _google_tasks_post, client=client, raise_resend_errors=True
             )
@@ -470,7 +485,8 @@ async def create_task_internal(
                     json=task_data,
                 )
 
-            request_sent = True
+            if not begin_create():
+                return {"success": False, "error_code": "lease_lost"}
             response, _, _ = await perform_request_with_token_retry(
                 uid, app_key, integration, _clickup_post, client=client
             )
