@@ -333,6 +333,8 @@ def test_unmarked_preexisting_dream_question_is_hidden_when_the_owner_becomes_in
 
     person_ref = 'entity/person:a'
     person_quote = 'Ada met Ada'
+    storage.rows[('users', UID, 'people', 'a')] = {'name': 'Ada'}
+    storage.rows[('users', UID, 'people', 'b')] = {'name': 'Ada B'}
     person = ReviewItem(
         item_id=store.dream_question_item_id(UID, 'same_person', person_ref, person_quote),
         kind='same_person',
