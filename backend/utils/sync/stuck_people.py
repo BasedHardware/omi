@@ -45,6 +45,12 @@ PEOPLE = Gauge(
     'Read only the newest observation of a symptom',
     ['symptom', 'cause', 'age'],
 )
+# Use the refusal observation clock. Only create the series on the first complete measurement.
+ANY_REFUSAL_24H_168H = Gauge(
+    'omi_sync_stuck_people_any_refusal_24h_168h',
+    'Distinct people with any unaccepted file first refused [24h, 168h) ago and last refused in the past 24h',
+    ['symptom'],
+)
 OBSERVED_AT = Gauge(
     'omi_stuck_people_observed_at_seconds', 'Unix time of the last complete measurement of the symptom', ['symptom']
 )
@@ -165,7 +171,7 @@ def publish(measured: dict[str, dict[str, tuple[float, str]]], now: float) -> di
     return totals
 
 
-def _refused(now: float) -> dict[str, tuple[float, str]] | None:
+def _refused(now: float) -> stuck_people.Refusals | None:
     if now - stuck_people.refused_since(now) < stuck_people.DAY:
         return None
     return stuck_people.refused_people(now)
@@ -203,7 +209,8 @@ async def measure(*, firestore_client: Any = None, now: float | None = None) -> 
     try:
         refused = await run_blocking(db_executor, _refused, moment)
         if refused is not None:
-            measured[REFUSED] = refused
+            ANY_REFUSAL_24H_168H.labels(symptom=REFUSED).set(refused.any_24h_168h)
+            measured[REFUSED] = refused.oldest
     except Exception as error:
         logger.warning('event=stuck_people symptom=%s outcome=error exception_type=%s', REFUSED, type(error).__name__)
     if len(measured) == 2:
