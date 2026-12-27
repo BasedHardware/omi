@@ -29,7 +29,8 @@ async def notice(db, monkeypatch):
 
 
 async def deliver(db, monkeypatch, day, words):
-    end = words[-1]['end']
+    # finishRecord only moves the recording end forward, even if a turn shrinks.
+    end = max(words[-1]['end'], (db.rows[path('r')]['finished_at'] - T0).total_seconds())
     db.rows[path('r')].update(
         finished_at=at(end),
         transcript_segments=words,
@@ -250,3 +251,46 @@ async def test_deleted_gap_cannot_be_reclaimed_by_a_later_window(strict, monkeyp
         assert pieces(before) == [(0, 6)] and pieces(after) == [(10, 12)]
         assert [s['id'] for s in after['transcript_segments']] == ['s1']
         assert all(c['end'] <= at(6) or c['start'] >= at(8) for c in strict.rows[path('r')]['claims'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('edited', [False, True])
+async def test_split_revision_keeps_one_copy_of_each_word(strict, monkeypatch, edited):
+    from utils.conversations.final_pass_split import split_segment_id
+
+    cid = await notice(strict, monkeypatch)
+    word = dict(speech(1)[0], text='Good morning. Hello again.', start=4, end=9)
+    (card,) = await deliver(strict, monkeypatch, 2, [word])
+    first = dict(word, end=6, text='Good morning.')
+    if edited:
+        first.update(text='My greeting.', original_text='Good morning.')
+    card['transcript_segments'] = [first, dict(word, id=split_segment_id('s0', 1), start=6, text='Hello again.')]
+    revised = dict(word, end=12, text='Good morning. Hello again, everybody at home.')
+    for day in (3, 4):
+        (card,) = await deliver(strict, monkeypatch, day, [revised])
+        assert card['id'] == cid
+        lines = card['transcript_segments']
+        assert len({s['id'] for s in lines}) == len(lines)
+        if edited:
+            assert [(s['start'], s['end'], s['text']) for s in lines] == [
+                (4, 6, 'My greeting.'),
+                (6, 9, 'Hello again.'),
+                (9, 12, 'everybody at home.'),
+            ]
+        else:
+            assert [(s['id'], s['start'], s['end'], s['text']) for s in lines] == [('s0', 4, 12, revised['text'])]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('start,end', [(7, 9), (7, 8), (6.5, 12)])
+async def test_revised_timing_uses_the_same_native_line_id(strict, monkeypatch, start, end):
+    cid = await notice(strict, monkeypatch)
+    word = dict(speech(1)[0], start=7, end=9, text='We should meet the whole team on Friday sometime soon.')
+    (card,) = await deliver(strict, monkeypatch, 2, [word])
+    revised = dict(word, start=start, end=end, text='A new plan is ready to share with the community today.')
+    for day in (3, 4):
+        (card,) = await deliver(strict, monkeypatch, day, [revised])
+        assert card['id'] == cid
+        (line,) = card['transcript_segments']
+        assert (line['id'], line['start'], line['end'], line['text']) == ('s0', start, end, revised['text'])
+        assert 'whole team' not in card['structured']['title']

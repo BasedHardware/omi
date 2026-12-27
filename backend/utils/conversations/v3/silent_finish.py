@@ -255,6 +255,14 @@ def finish_with_text(row, prior, window):
             notes['title'] = _recovered_title(row, window)
         if notes.get('overview') == TRANSCRIPT_UNAVAILABLE_OVERVIEW and not row.get('user_overview'):
             notes['overview'] = ''
+    elif (
+        prior.get('v3_recovered_transcript')
+        and not any(prior.get(k) for k in ('user_title', 'v3_notes_written'))
+        and prior.get('transcript_segments')
+        and prior['transcript_segments'][0].get('text') != row['transcript_segments'][0].get('text')
+        and prior.get('structured', {}).get('title') == _recovered_title(prior, window)
+    ):
+        row['structured']['title'] = _recovered_title(row, window)
     row.update(
         status='completed',
         tile_state='done',

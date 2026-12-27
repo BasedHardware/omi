@@ -41,7 +41,7 @@ from uuid import NAMESPACE_URL, uuid5
 from difflib import SequenceMatcher
 from itertools import groupby
 from typing import Any
-from utils.conversations.final_pass_split import unsplit_lines
+from utils.conversations.final_pass_split import expand_split, split_segment_id, unsplit_lines
 from utils.conversations import speaker_grouping_storage as grouping_storage
 
 CAP = timedelta(hours=2)
@@ -241,17 +241,44 @@ def present_in(old_segments, *, recordings=None):
     return already_present
 
 
-def _extend_recovered_lines(stored, incoming):
-    """An updated end for the same utterance must not duplicate speech or overwrite a correction."""
-    by_start = {_place(s)[:2]: s for s in incoming if s.get('id')}
-    split = {s['id'] for s in unsplit_lines(stored)}
-    for old in stored:
-        new = by_start.get(_place(old)[:2])
-        if not new or new['end'] <= (old.get('end') or 0) or old['id'] in split:
+def _revise_recovered_lines(stored, incoming):
+    """Native IDs identify a turn by chunk and index, independent of its timing."""
+    by_id = {s['id']: s for s in stored if s.get('id')}
+    replaced = set()
+    for new in incoming:
+        sid = new.get('id')
+        if sid not in by_id or not new.get('text'):
             continue
-        old['end'] = new['end']
-        if old.get('original_text') is None and new.get('text'):
-            old['text'] = new['text']
+        chain = expand_split(sid, by_id)
+        first, last = chain[0], chain[-1]
+        if len(chain) > 1:
+            # Replaying the whole line must leave the speaker boundaries alone.
+            if _place(new) == _place(dict(first, end=last['end'])):
+                continue
+            if any(p.get('original_text') is not None for p in chain):
+                # Preserve corrected pieces. Append only an identifiable continuation.
+                if new['end'] > last['end']:
+                    words = new['text'].split()
+                    heard = ' '.join(_as_heard(p)['text'] for p in chain).split()
+                    if len(words) > len(heard) and all(
+                        a.casefold().rstrip('.,!?') == b.casefold().rstrip('.,!?') for a, b in zip(heard, words)
+                    ):
+                        stored.append(
+                            dict(
+                                new,
+                                id=split_segment_id(sid, len(chain)),
+                                start=last['end'],
+                                text=' '.join(words[len(heard) :]),
+                            )
+                        )
+                continue
+            replaced.update(p['id'] for p in chain[1:])
+        first.update(start=new['start'], end=new['end'])
+        if first.get('original_text') is None:
+            first['text'] = new['text']
+    if replaced:
+        stored[:] = [s for s in stored if s.get('id') not in replaced]
+    return by_id.keys()
 
 
 def append_dedupe(old_segments, lines, recordings):
@@ -966,10 +993,15 @@ def build(
         recovering = cid in first.get('_v3_recovery_owners', ()) and all(
             line['conversation_id'] == lines[0]['conversation_id'] for line in lines
         )
+        revised = ()
         if recovering and existing.get('v3_recovered_transcript'):
-            _extend_recovered_lines(old_segments, segments)
+            revised = _revise_recovered_lines(old_segments, segments)
         on_row = append_dedupe(old_segments, lines, recordings)
-        segments = old_segments + [segment for segment, line in zip(segments, shown) if not on_row(segment, line)]
+        segments = old_segments + [
+            segment
+            for segment, line in zip(segments, shown)
+            if segment.get('id') not in revised and not on_row(segment, line)
+        ]
         segments.sort(key=lambda s: s['start'])
         previous_pieces = [
             piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
