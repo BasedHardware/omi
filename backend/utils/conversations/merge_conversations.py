@@ -30,7 +30,7 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
-from database import conversation_tombstones, conversations_v3_backfill_runs
+from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources
 from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
@@ -1344,6 +1344,13 @@ def delete_conversation_with_sync_sources(
         )
         or {}
     )
+    # A listed source that has moved on to another conversation stays, with its row and its files.
+    listed = (
+        conversation_tombstones.source_list(row.get('sync_merged_from'))
+        if merged_into
+        else merged_sources.named_by(row)
+    )
+    row = {**row, 'sync_merged_from': merged_sources.claim(uid, conversation_id, listed, merging=bool(merged_into))}
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
     _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])
@@ -1448,11 +1455,12 @@ def _delete_conversation_and_related_data(
         # evidence that points at a deleted conversation.
         raise
 
+    owner_source = not purge_sync_sources and not merged_into and not retain_capture
     try:
         _delete_conversation_tasks(uid, conversation_id, merged_into)
     except Exception as e:
         logger.error(f"Error deleting action items for {conversation_id}: {e}")
-        if retain_capture or merged_into:
+        if retain_capture or merged_into or owner_source:
             raise
 
     if retain_capture:
@@ -1467,6 +1475,8 @@ def _delete_conversation_and_related_data(
         # Delete photos subcollection
         conversations_db.delete_conversation_photos(uid, conversation_id)
     except Exception as e:
+        if owner_source:
+            raise
         logger.error(f"Error deleting photos for {conversation_id}: {e}")
 
     try:
@@ -1478,7 +1488,7 @@ def _delete_conversation_and_related_data(
         else:
             delete_conversation_audio_files(uid, conversation_id, keep_shared_originals=released_audio_purge_paused())
     except Exception as e:
-        if merged_into:
+        if merged_into or owner_source:
             raise
         logger.error(f"Error deleting audio files for {conversation_id}: {e}")
 
@@ -1486,6 +1496,8 @@ def _delete_conversation_and_related_data(
         # Delete vector embedding
         delete_vector(uid, conversation_id)
     except Exception as e:
+        if owner_source:
+            raise
         logger.error(f"Error deleting vector for {conversation_id}: {e}")
 
     try:
@@ -1504,7 +1516,7 @@ def _delete_conversation_and_related_data(
         else:
             _delete_document(uid, conversation_id, merged_into)
     except Exception as e:
-        if merged_into:
+        if merged_into or owner_source:
             raise
         logger.error(f"Error deleting conversation {conversation_id}: {e}")
 

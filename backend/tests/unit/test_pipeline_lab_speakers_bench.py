@@ -197,3 +197,43 @@ def test_failed_final_pass_is_an_arm_error(monkeypatch, tmp_path):
     pcm.write_bytes(b'\0\0' * 1600)
     result = arm_runner.final_pass({'key': 'k', 'pcm_path': str(pcm), 'words': []}, {})
     assert result['error'] == 'final_pass failed:service' and 'segments' not in result
+
+
+def test_dropping_cases_never_improves_the_baseline_or_passes_a_gate(tmp_path):
+    from testing.pipeline_lab.speakers.corpus import Conversation
+
+    truth = {'turns': [{'start': 0, 'end': 2, 'speaker': 'a'}], 'identities': {'a': 'p1'}}
+    conversations = [Conversation(key=k, path=tmp_path, truth=truth) for k in ('easy', 'hard', 'missing', 'silent')]
+    words = {c.key: _words('one two') for c in conversations}
+    correct = {'segments': [{'start': 0, 'end': 2, 'person_id': 'p1'}]}
+    base = bench.score_arm(conversations, words, {c.key: correct for c in conversations}, {}, {})
+    results = {'easy': correct, 'hard': {'error': 'timeout'}, 'silent': {'segments': []}}
+    arm = bench.score_arm(conversations, words, results, {}, {})
+    assert base['pooled']['taught_truth'] == arm['pooled']['taught_truth'] == 8
+    assert (arm['attempted'], arm['errors'], arm['missing'], arm['excluded']) == (4, 1, 1, 0)
+    assert (arm['pooled']['failed_words'], arm['pooled']['abstentions']) == (4, 2)
+    assert arm['pooled']['taught_recall'] == 0.25 and arm['pooled']['taught_precision'] == 1
+    assert (
+        len(bench.check_gates({'arms': {'a': arm, 'b': base}}, ['a.taught_precision>=0.9', 'b.taught_recall>=1'])) == 1
+    )
+
+
+def test_no_truth_is_reported_even_on_failure(tmp_path):
+    from testing.pipeline_lab.speakers.corpus import Conversation
+
+    arm = bench.score_arm([Conversation(key='x', path=tmp_path)], {'x': []}, {}, {}, {})
+    assert arm['attempted'] == arm['excluded'] == arm['missing'] == 1
+    assert arm['pooled'] is None
+
+
+def test_identity_gates_require_defined_unrounded_rates():
+    card = {
+        'taught_precision': 0.9,
+        'taught_correct': 26999,
+        'taught_claimed': 30000,
+        'taught_recall': None,
+        'owner_precision': float('nan'),
+        'stranger_false_name_rate': None,
+    }
+    gates = ['a.taught_precision>=0.9', 'a.taught_recall>=0', 'a.owner_precision>=0', 'a.stranger_false_name_rate<=1']
+    assert len(bench.check_gates({'arms': {'a': {'pooled': card}}}, gates)) == 4

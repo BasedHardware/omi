@@ -211,6 +211,10 @@ func (p *projector) integer(name string) int64 {
 		return 0
 	case int64:
 		return v
+	case string:
+		if n, ok := wholeNumber(v); ok {
+			return n
+		}
 	case float64:
 		if v == math.Trunc(v) && !math.IsInf(v, 0) {
 			return int64(v)

@@ -221,8 +221,9 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
+    'database.merged_sources.claim': 'caa63bd2badd9782a9d1ca16eea70592611a005f1f64542cc2ab25eebc54e9bf',
     'database.conversations_v3.record_blocked': 'd99325118b52cffd73a2165e1e8fb720e5df15bf26de631b07896ce02003177a',
-    'database.conversations_v3.commit_projection': '18c63a6beb3d18b3ab8dfbdfd99d2051ddc3dcd5bcfee77a3dc961565b7f7ded',
+    'database.conversations_v3.commit_projection': 'e91485839d6d401b0935adb136096e349cabec79d2d2e5b605f05f65e07b6cfd',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.delete_leftovers.publish_delete_leftovers': 'de5af8ef164efa350e6da577ca2f8bb72286260bb18e48a4fa1a5085ec1a0942',
@@ -629,6 +630,13 @@ _add(
     DriverEntry(
         'database.privacy_check_metrics.observe_session_audio_overdue',
         base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
+    )
+)
+# Deletes that still owe their erasure: one single-field ``accepted_at`` range in their queue.
+_add(
+    DriverEntry(
+        'database.privacy_check_metrics.observe_erasures_overdue',
+        base={'collection': ref_collection('conversation_erasure_jobs'), 'now': T0},
     )
 )
 _add(
@@ -1526,6 +1534,24 @@ _add(
         'database.voice_inbox.reassign_recent_pending',
         base={'uid': UID, 'old_key_id': 'key-1', 'new_key_id': 'key-2', 'new_agent_name': 'Hermes'},
         neutrals={'window': (timedelta(hours=1), 'shifts the created_at bound only; not shape-affecting')},
+    )
+)
+_add(DriverEntry('database.button_agents._rows', base={'uid': UID, 'firestore_client': None}))
+_add(DriverEntry('database.button_agents.list_receivers', base={'uid': UID}))
+_add(DriverEntry('database.button_agents.find_receiver', base={'uid': UID, 'agent': 'chatgpt'}))
+_add(DriverEntry('database.button_agents.disconnect_agent', base={'uid': UID, 'agent': 'chatgpt'}))
+_add(
+    DriverEntry(
+        'database.button_agents.save_subscription',
+        base={
+            'uid': UID,
+            'subscription_id': 'sub_1',
+            'agent': 'chatgpt',
+            'url': 'https://connectors.api.openai.com/events/1',
+            'secret': 'whsec_1',
+            'grant_id': 'grant-1',
+            'expires_at': T0,
+        },
     )
 )
 _add(DriverEntry('database.chat.update_message_rating', base={'uid': UID, 'message_id': 'msg-1', 'rating': 1}))
@@ -4719,6 +4745,15 @@ _add(
 
 _add(
     SkipEntry(
+        'database.merged_sources.claim',
+        reason='AST doc-get false positive: point reads and writes by id. Its queries are in listed_by_a_living and '
+        '_open_merge, which have their own drivers.',
+        body_digest=BODY_DIGEST['database.merged_sources.claim'],
+    )
+)
+
+_add(
+    SkipEntry(
         'llm_gateway.gateway.idempotency._request_body',
         reason='FastAPI Request.stream() reads incoming HTTP body bytes, without a Firestore query.',
         body_digest=BODY_DIGEST['llm_gateway.gateway.idempotency._request_body'],
@@ -5846,6 +5881,15 @@ for _entry in (
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
+    ),
+    DriverEntry(
+        'database.merged_sources._open_merge',
+        base={'uid': UID, 'source': 'conv-1', 'tx': ref_transaction()},
+    ),
+    DriverEntry(
+        'database.merged_sources.listed_by_a_living',
+        base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
+        domains={'tx': [None, ref_transaction()]},
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
