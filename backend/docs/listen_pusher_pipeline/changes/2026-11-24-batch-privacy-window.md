@@ -191,14 +191,16 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    intents stay due and are not executed. A restricted pass pages past them, up
    to four pages of 500 rows (2,000 reads) per tick. Completed erasures cannot be
    undone. To stop the passes, roll the reconciler hosts back.
-2. Dead recording heads (SCA-6348, David's SCA-9622 decision of 2026-12-17):
+   Dead recording heads (SCA-6348, David's SCA-9622 decision of 2026-12-17):
    while the restriction excludes `recording_policy`, the extra token
    `recording_policy_dead_heads` (e.g. `account_deleted,recording_policy_dead_heads`)
-   runs `recording_policy` intents in dead-heads-only mode. A matching receipt is erased only when its job is a head
-   the scheduler retired as `recording_privacy_changed`. A `ready`, `leased`,
-   `retry` or allowance-held job makes the intent wait (`waiting_for_head`, off
-   the due queue for 5 minutes). Finished, other-reason and missing jobs are
-   kept and counted in
+   runs `recording_policy` intents in dead-heads-only mode. A matching receipt is
+   erased only when its job is a unit the fence refused for recording policy:
+   `privacy_blocked` with reason `recording_privacy_changed` (head retirement) or
+   no reason (lease recovery). Any non-terminal job (queued, leased, provider STT,
+   result pending) makes the intent wait (`waiting_for_head`, off the due queue
+   for 5 minutes). Committed, dead, quarantined, other-reason and missing jobs
+   are kept and counted in
    `omi_batch_pipeline_privacy_post_window_operations_total{sink="skipped_*"}`.
    The intent completes only after every receipt is erased or skipped. Kill
    switch: remove the token; already-erased heads stay erased. Release owns the
