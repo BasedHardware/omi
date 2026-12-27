@@ -43545,7 +43545,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "sum by (site, reason) ((increase(omi_journey_transcript_omissions_total[15m]) > 0) or ((omi_journey_transcript_omissions_total > 0) unless omi_journey_transcript_omissions_total offset 15m)) or vector(0)",
+          "expr": "sum by (site, reason) ((increase(omi_journey_transcript_omissions_total{cluster=\"__run__\"}[15m]) > 0) or ((omi_journey_transcript_omissions_total{cluster=\"__run__\"} > 0) unless omi_journey_transcript_omissions_total{cluster=\"__run__\"} offset 15m)) or vector(0)",
           "instant": true,
           "intervalMs": 60000,
           "maxDataPoints": 43200,

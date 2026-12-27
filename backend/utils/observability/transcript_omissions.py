@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import ValidationError
 
@@ -22,7 +22,13 @@ Site = Literal[
     'mcp_search',
     'mcp_rest_search',
 ]
+Reason = Literal['missing', 'mismatch', 'undecodable', 'invalid_row']
 _site: ContextVar[Site | None] = ContextVar('transcript_omission_site', default=None)
+
+# The alert compares a counter with its own past, so each series starts at zero.
+for _each_site in get_args(Site):
+    for _each_reason in get_args(Reason):
+        OMI_JOURNEY_TRANSCRIPT_OMISSIONS_TOTAL.labels(site=_each_site, reason=_each_reason)
 
 
 @contextmanager

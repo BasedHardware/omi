@@ -344,10 +344,10 @@ def test_unreadable_conversation_alert_fires_on_one_omission():
     assert not rule['isPaused'] and rule['for'] == '0s'
     query = rule['data'][0]
     assert query['datasourceUid'] == 'gmp-cloud-run'
-    metric = 'omi_journey_transcript_omissions_total'
+    metric = 'omi_journey_transcript_omissions_total{cluster="__run__"}'
     expr = query['model']['expr']
     assert f'increase({metric}[15m]) > 0' in expr
-    # Labeled counters appear on first use. A first positive sample has no prior zero to subtract.
+    # A new instance can count before its first scrape. That sample has no prior zero to subtract.
     assert f'({metric} > 0) unless {metric} offset 15m' in expr
     assert b.evaluate(rule, {'A': {(): [0]}}) == {(): 0}
     assert b.evaluate(rule, {'A': {(): [1]}}) == {(): 1}
