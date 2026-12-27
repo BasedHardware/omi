@@ -504,8 +504,8 @@ class Redis:
         data[byte] |= value << (7 - bit)
         return self._add(0)
 
-    def get(self, key):
-        return self._add(bytes(self.bits[key]))
+    def getrange(self, key, start, end):
+        return self._add(bytes(self.bits[key][start : end + 1]))
 
     def expireat(self, key, when):
         self.ends.setdefault(key, set()).add(when)

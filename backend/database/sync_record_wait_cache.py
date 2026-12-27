@@ -175,7 +175,8 @@ def refused_speech_accounts(uid: str, phone_id: str, audio: float, speech: float
         if not due:
             return {}
         with _marker_client().pipeline() as pipe:
-            held, spoken, flags = pipe.hgetall(f'{key}:audio').hgetall(f'{key}:speech').get(verdicts).execute()
+            pipe.hgetall(f'{key}:audio').hgetall(f'{key}:speech')
+            held, spoken, flags = pipe.getrange(verdicts, 0, (1 << 20) - 1).execute()
         if len(held) < GO_MIN_ACCOUNTS or held.keys() != spoken.keys() or not flags:
             return {}
         # 0x80 means only fully covered uploads, 0x40 a gap, 0x20 an unknown outcome.
