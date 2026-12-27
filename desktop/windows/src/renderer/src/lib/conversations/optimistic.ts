@@ -21,12 +21,14 @@ export type Merge = {
 export const mergeStore = {
   pending: new Set<Merge>(),
   removed: new Set<string>(),
+  mergedIds: new Set<string>(),
   listeners: new Set<(result?: ConversationRow) => void>()
 }
 
 export function clearMerges(): void {
   mergeStore.pending.clear()
   mergeStore.removed.clear()
+  mergeStore.mergedIds.clear()
   mergeStore.listeners.forEach((sync) => sync())
 }
 

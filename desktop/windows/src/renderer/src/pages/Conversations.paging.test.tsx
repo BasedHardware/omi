@@ -823,6 +823,46 @@ describe('tracking the merge target', () => {
     }
   )
 
+  it('accepts a completed source only from a list started after the target completed', async () => {
+    await open()
+    await mergePair()
+    let release!: () => void
+    server.beforeList = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    act(() => refreshCloudConversations())
+    await tick(500)
+    await tick()
+    expect(titles()).toEqual(['Merged talk', 'Talk 3'])
+
+    server.rows = make(3).map((r) => ({ ...r, status: 'completed' }))
+    await act(async () => release())
+    expect(titles()).toEqual(['Talk 3'])
+    server.beforeList = null
+    server.rows[1].status = 'merging'
+    act(() => refreshCloudConversations())
+    await tick(500)
+    expect(titles()).toEqual(['Talk 1', 'Talk 3'])
+  })
+
+  it('accepts completed sources returned on an older page after rollback', async () => {
+    server.rows = make(150)
+    await open()
+    await scrollThrough()
+    await mergePair(130)
+    await tick()
+    expect(titles()).toContain('Merged talk')
+    server.rows = make(150).map((r) => ({ ...r, status: 'completed' }))
+    cleanup()
+    invalidateConversationsCache()
+    await open(true)
+    await scrollToEnd()
+    await tick(0)
+    expect(titles()).toContain('Talk 130')
+    expect(titles()).toContain('Talk 131')
+  })
+
   it('hides an unfinished result, stops at six checks, then settles on a normal refresh', async () => {
     server.result = 'processing'
     locals = [local({ syncState: 'done', cloudId: 'c1' })]

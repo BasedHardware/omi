@@ -132,7 +132,14 @@ function cloudToRow(c: CloudConversation | ConversationSearchItem): Conversation
   }
 }
 
-const { pending: merges, removed: mergedIds, listeners: mergeListeners } = mergeStore
+const { pending: merges, mergedIds, listeners: mergeListeners } = mergeStore
+
+// A completed target can still roll back. Only trust lists requested after it settled.
+function restoreSources(rows: CloudConversation[], settled: Set<string>): void {
+  for (const row of rows) {
+    if (row.status === 'completed' && settled.has(row.id)) mergedIds.delete(row.id)
+  }
+}
 
 function currentMerge(m: Merge): boolean {
   return merges.has(m) && getCacheUid() === m.uid
@@ -174,7 +181,7 @@ async function checkMerge(m: Merge, originalsBack = false): Promise<void> {
   if (unavailable) {
     m.restored = true
     if (originalsBack) {
-      mergedIds.add(m.target)
+      mergeStore.removed.add(m.target)
       merges.delete(m)
     }
   }
@@ -377,6 +384,7 @@ export function Conversations(): React.JSX.Element {
 
   const loadAll = useCallback(
     async (showLoading = false): Promise<void> => {
+      const settled = new Set(mergedIds)
       const recheck = [...merges].filter((m) => m.restored)
       const gen = ++loadGenRef.current
       // The account this fetch belongs to; re-checked before committing so a fetch
@@ -439,6 +447,7 @@ export function Conversations(): React.JSX.Element {
         setLoading(false)
         return
       }
+      restoreSources(cloudLite, settled)
       const { rows: cloud, next: nextPage } = first
         ? replaceFirstPage(
             sameView ? rowsRef.current.filter(isLoadedCloudRow) : [],
@@ -478,6 +487,7 @@ export function Conversations(): React.JSX.Element {
     setLoadingMore(true)
     setMoreError(false)
     try {
+      const settled = new Set(mergedIds)
       const known = new Set(rowsRef.current.filter(isLoadedCloudRow).map((r) => r.id))
       const page = await fetchOlderPage<CloudConversation>(
         fetchOlderListPage,
@@ -488,6 +498,7 @@ export function Conversations(): React.JSX.Element {
       )
       const stored = await window.omi.listLocalConversations()
       if (!isCurrent()) return
+      restoreSources(page.rows, settled)
       const localRows = reconcileSyncedLocals(stored, page.rows, (id, patch) =>
         window.omi.updateLocalConversationSync(id, patch)
       )
@@ -680,7 +691,7 @@ export function Conversations(): React.JSX.Element {
     [folderFilter, type, query, dateRange]
   )
   const listed = useMemo(() => {
-    const hidden = new Set([...suppressed, ...mergedIds])
+    const hidden = new Set([...suppressed, ...mergeStore.removed, ...mergedIds])
     let available = rows
     for (const m of merges) {
       if (!currentMerge(m)) continue
