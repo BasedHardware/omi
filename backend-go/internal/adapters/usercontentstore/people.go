@@ -26,6 +26,7 @@ func (s *Store) People(ctx context.Context, c apix.Call, options usercontent.Per
 	var partial bool
 	deadline := s.clock.Now().Add(20 * time.Second)
 	var result []record
+	var ids []string
 	owner := c.Tenant()
 	var cacheKey string
 	var fresh map[string]*personStats
@@ -34,7 +35,7 @@ func (s *Store) People(ctx context.Context, c apix.Call, options usercontent.Per
 		fresh = nil
 		cacheKey = ""
 		var err error
-		result, err = s.scanPeople(ctx, tx, owner)
+		result, ids, err = s.scanPeople(ctx, tx, owner)
 		if err != nil {
 			return err
 		}
@@ -55,8 +56,8 @@ func (s *Store) People(ctx context.Context, c apix.Call, options usercontent.Per
 		s.saveStats(ctx, owner, cacheKey, fresh)
 	}
 	if err == nil && options.Speech {
-		for _, person := range result {
-			if err = s.signSamples(ctx, c, person); err != nil {
+		for i, person := range result {
+			if err = s.signSamples(ctx, c, ids[i], person); err != nil {
 				return nil, false, err
 			}
 		}
@@ -64,23 +65,26 @@ func (s *Store) People(ctx context.Context, c apix.Call, options usercontent.Per
 	return result, partial, err
 }
 
-func (s *Store) scanPeople(ctx context.Context, tx docstore.TenantReadTx, owner string) ([]record, error) {
+func (s *Store) scanPeople(ctx context.Context, tx docstore.TenantReadTx, owner string) ([]record, []string, error) {
+	var ids []string
 	result := []record{}
 	jobs := map[string]record{}
 	scan := personScan()
 	scan.Fields = append(scan.Fields, "speaker_embedding", "label_evidence", "voice_learning_job")
 	err := tx.StreamChildren(docstore.Stream{Collection: people, Fields: scan.Fields}, func(row docstore.ScanRow) (bool, error) {
-		p, readErr := s.readPerson(ctx, tx, owner, jobs, row.Fields, documentID(row.Path))
+		id := documentID(row.Path)
+		p, readErr := s.readPerson(ctx, tx, owner, jobs, row.Fields, id)
 		if errors.Is(readErr, usercontent.ErrMissing) {
 			return false, nil
 		}
 		if readErr != nil {
 			return false, readErr
 		}
+		ids = append(ids, id)
 		result = append(result, p)
 		return false, nil
 	})
-	return result, err
+	return result, ids, err
 }
 
 // Person reads one active person.
@@ -103,7 +107,7 @@ func (s *Store) Person(ctx context.Context, c apix.Call, id string, options user
 		return nil, err
 	}
 	if options.Speech {
-		err = s.signSamples(ctx, c, result)
+		err = s.signSamples(ctx, c, id, result)
 	}
 	return result, err
 }
@@ -195,7 +199,7 @@ func terminalState(job record) string {
 	return "unknown"
 }
 
-func (s *Store) signSamples(ctx context.Context, c apix.Call, person record) error {
+func (s *Store) signSamples(ctx context.Context, c apix.Call, id string, person record) error {
 	paths, ok := person["speech_samples"].([]string)
 	if !ok || len(paths) == 0 {
 		return nil
@@ -204,7 +208,12 @@ func (s *Store) signSamples(ctx context.Context, c apix.Call, person record) err
 		person["speech_samples"] = []string{}
 		return nil
 	}
-	urls, err := s.SampleURLs(ctx, c, paths)
+	// A stored ID can override the displayed ID. Neither folder is safe
+	// to sign when it disagrees with the document we read.
+	if person["id"] != id {
+		id = ""
+	}
+	urls, err := s.SampleURLs(ctx, c, id, paths)
 	if err != nil {
 		return err
 	}

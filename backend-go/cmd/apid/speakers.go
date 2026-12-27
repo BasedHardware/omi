@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"cloud.google.com/go/compute/metadata"
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/iamcredentials/v1"
 	"google.golang.org/api/storage/v1"
 
@@ -30,6 +31,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 )
+
+func (b *batch) registerSampleCounter() {
+	b.sampleSkipped = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_apid_person_samples_skipped_total",
+		Help: "Stored samples omitted because their paths could not be attributed to the listed person.",
+	})
+	b.metrics.MustRegister(b.sampleSkipped)
+}
 
 func (b *batch) speakers() (apix.Unit, error) {
 	clk := clock.System{}
@@ -66,12 +75,12 @@ func (b *batch) bindPeople(s *usercontentstore.Store) {
 	s.LegacyLearning = (&memorystore.Product{Codec: codec}).RecapLearning
 	s.PrepareSpeech = conversationviews.New(b.docs, codec).WithList(conversationviews.ListConfig{}, clock.System{}, nil).PrepareSpeech
 	profile := lazyProfile(b.speechProfile)
-	s.SampleURLs = func(ctx context.Context, c apix.Call, paths []string) ([]string, error) {
+	s.SampleURLs = func(ctx context.Context, c apix.Call, id string, paths []string) ([]string, error) {
 		p, err := profile()
 		if err != nil {
 			return nil, err
 		}
-		return p.SampleURLs(ctx, c, paths)
+		return p.SampleURLs(ctx, c, id, paths)
 	}
 }
 
@@ -96,7 +105,11 @@ func (b *batch) speechProfile() (*speakerstore.Profile, error) {
 			objects = speakerstore.GCSObjects{Storage: gcs, IAM: iam, Bucket: bucket, SignerEmail: email, Clock: clock.System{}}
 		}
 	}
-	return speakerstore.NewProfile(objects, b.redis), nil
+	profile := speakerstore.NewProfile(objects, b.redis)
+	if b.sampleSkipped != nil {
+		profile.SampleSkipped = b.sampleSkipped.Inc
+	}
+	return profile, nil
 }
 
 func lazyProfile(open func() (*speakerstore.Profile, error)) func() (*speakerstore.Profile, error) {

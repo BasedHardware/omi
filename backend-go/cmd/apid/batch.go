@@ -70,6 +70,7 @@ type batch struct {
 	mcpIndex          *httpx.Client
 	redisRequired     bool
 	metrics           *prometheus.Registry
+	sampleSkipped     prometheus.Counter
 	flags             *edgestore.Flags
 	github            *githubreleases.Client
 	githubConfig      githubreleases.Config
@@ -146,6 +147,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
+	b.registerSampleCounter()
 	var records func(method, pattern string) bool
 	if readOnlyRecordingOn(opt.mode, os.Getenv) {
 		if records, err = b.readOnlyRecording(); err != nil {

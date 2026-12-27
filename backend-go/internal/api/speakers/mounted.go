@@ -21,7 +21,7 @@ type Profiles interface {
 	sampleDeleter
 	Audio(context.Context, apix.Call) (*string, error)
 	Additional(context.Context, apix.Call) ([]string, error)
-	SampleURLs(context.Context, apix.Call, []string) ([]string, error)
+	SampleURLs(context.Context, apix.Call, string, []string) ([]string, error)
 	Exists(context.Context, apix.Call) (bool, error)
 }
 
@@ -103,7 +103,7 @@ func expand(metadata MountedMetadata, profile Profiles) apix.HandlerFunc {
 		if err != nil {
 			return nil, profileError(err)
 		}
-		urls, err := profile.SampleURLs(ctx, c, paths)
+		urls, err := profile.SampleURLs(ctx, c, id, paths)
 		return urls, profileError(err)
 	}, jsonOutput[[]string])
 }

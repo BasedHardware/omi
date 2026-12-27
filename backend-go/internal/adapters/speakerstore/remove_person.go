@@ -3,6 +3,7 @@ package speakerstore
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
@@ -137,9 +138,11 @@ func (p *Profile) DeleteDirectory(ctx context.Context, c apix.Call, id string) e
 	if err := c.Err(); err != nil {
 		return err
 	}
-	paths, err := p.objects.List(ctx, c.Tenant()+"/people_profiles/"+id+"/")
+	prefix := c.Tenant() + "/people_profiles/" + id + "/"
+	paths, err := p.objects.List(ctx, prefix)
 	if err != nil {
 		return err
 	}
-	return p.DeletePaths(ctx, c, id, paths)
+	// Listed GCS keys are opaque. Do not clean or reinterpret their suffixes.
+	return p.deleteMatching(ctx, c, paths, func(name string) bool { return strings.HasPrefix(name, prefix) })
 }

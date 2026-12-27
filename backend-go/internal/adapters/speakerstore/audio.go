@@ -88,9 +88,7 @@ func (s *Store) SamplePaths(ctx context.Context, call apix.Call, id string) ([]s
 		if !ok {
 			return nil, speakers.ErrInvalidState
 		}
-		if ownSample(call.Tenant(), id, path) {
-			paths = append(paths, path)
-		}
+		paths = append(paths, path)
 	}
 	return paths, nil
 }

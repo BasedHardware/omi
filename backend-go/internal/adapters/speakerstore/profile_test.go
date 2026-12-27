@@ -36,7 +36,7 @@ func (f *fakeObjects) List(_ context.Context, prefix string) ([]string, error) {
 	if f.failure == "list" {
 		return nil, errors.New("object list failed")
 	}
-	return f.samples, nil
+	return slices.Clone(f.samples), nil
 }
 
 func (f *fakeObjects) SignGET(_ context.Context, path string, ttl time.Duration) (string, error) {
@@ -199,8 +199,14 @@ func TestSampleURLsSkipForeignPaths(t *testing.T) {
 	uid := redistest.Unique(t, "uid-test-speakers-")
 	objects := &fakeObjects{}
 	good := uid + "/people_profiles/a/ok.wav"
-	paths := []string{"other/people_profiles/a/foreign.wav", good, uid + "/unrelated/sample.wav"}
-	urls, err := NewProfile(objects, cache).SampleURLs(t.Context(), apitest.CallForTest(t, uid), paths)
+	paths := []string{"other/people_profiles/a/foreign.wav", good, uid + "/unrelated/sample.wav", uid + "/people_profiles/ab/ok.wav", uid + "/people_profiles/a/../b/ok.wav"}
+	profile := NewProfile(objects, cache)
+	skipped := 0
+	profile.SampleSkipped = func() { skipped++ }
+	urls, err := profile.SampleURLs(t.Context(), apitest.CallForTest(t, uid), "a", paths)
+	if skipped != len(paths)-1 {
+		t.Fatalf("skipped %d of %d samples", skipped, len(paths))
+	}
 	if err != nil || len(urls) != 1 || !slices.Equal(objects.calls, []string{"sign " + good}) {
 		t.Fatalf("unexpected sample access: %v %v", objects.calls, err)
 	}

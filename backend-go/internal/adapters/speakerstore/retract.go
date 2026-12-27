@@ -36,9 +36,14 @@ func ownSample(owner, id, name string) bool {
 // DeletePaths attempts every owned object. A missing object counts as
 // deleted, so an interrupted request can repeat the entire list.
 func (p *Profile) DeletePaths(ctx context.Context, c apix.Call, id string, paths []string) error {
+	owner := c.Tenant()
+	return p.deleteMatching(ctx, c, paths, func(name string) bool { return ownSample(owner, id, name) })
+}
+
+func (p *Profile) deleteMatching(ctx context.Context, c apix.Call, paths []string, matches func(string) bool) error {
 	var failed error
 	for _, name := range paths {
-		if !ownSample(c.Tenant(), id, name) {
+		if !matches(name) {
 			continue
 		}
 		if p.objects == nil {

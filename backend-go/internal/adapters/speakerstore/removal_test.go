@@ -226,3 +226,14 @@ func TestPersonChangedDuringRemoval(t *testing.T) {
 		t.Fatalf("retry returned %d remaining %v", got.Code, objects.samples)
 	}
 }
+
+func TestPersonDeleteUsesExactListedPrefix(t *testing.T) {
+	b := docstoretest.Open(t)
+	objects := &sampleObjects{}
+	outside := []string{owner + "/people_profiles/person2/s.wav", "other/people_profiles/person/s.wav"}
+	paths := []string{sampleFolder + "a//b.wav", outside[0], sampleFolder + "..", sampleFolder + "../person2/s.wav", sampleFolder + "a\\b.wav", outside[1], sampleFolder}
+	kit := sampleKit(t, b, objects, paths)
+	if got := request(t, kit, "DELETE", "/v1/users/people/person", ""); got.Code != 204 || !slices.Equal(objects.samples, outside) || b.Exists(t, personPath) {
+		t.Fatalf("delete returned %d, remaining %v", got.Code, objects.samples)
+	}
+}
