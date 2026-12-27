@@ -560,15 +560,15 @@ class Save:
             return 'failed'
 
     def _moved(self) -> str | None:
-        """Only a target that is still the same live conversation after a write may be recorded."""
-        if self.obligation is None:
-            return None
+        """Only a target that is still the same live conversation may be listed and recorded. Also when this save wrote
+        nothing: what an earlier one stored can hold a card that was deleted since this one began."""
         state, now, row = self.target_now()
         if (state, now) == ('live', self.target):
             if _deletions(row or {}) == _deletions(self.row):
                 return None
             # The owner deleted a card meanwhile: its sound may be in what this save wrote. The next save reads anew.
-            self.erase(self.unsettled)
+            if self.unsettled:
+                self.erase(self.unsettled)
             return 'target_changed'
         return 'merging' if state == 'merging' else 'target_changed'
 
@@ -587,7 +587,7 @@ class Save:
             raise
         if self.unchecked:
             self.check_owner()
-        return outcome, {} if outcome in ('merging', 'target_changed') else self.states
+        return outcome, {} if outcome in ('merging', 'target_changed', 'left_out') else self.states
 
     def _run(self, pieces) -> str:
         """Saves the pieces, and leaves the states still to be recorded in ``states``.
@@ -624,12 +624,13 @@ class Save:
             return moved
         if refusal:
             return refusal
-        # Before anything is listed: the person may have been put on the leave-out list during this save.
-        unsettled = {key for key, _ in self.unsettled} | self.again
-        written = {key: state for key, state in self.states.items() if key in unsettled}
-        if written and not self.settle(written):
+        # Before anything is listed, also when this save wrote nothing: the person, or the conversation a merge moved the
+        # session to, may be on the leave-out list by now.
+        written = {key for key, _ in self.unsettled} | self.again
+        stored = {key: state for key, state in self.states.items() if state == 'saved' or key in written}
+        if not self.settle(stored):
             return 'left_out'
-        self.states = {key: state for key, state in self.states.items() if key not in written}
+        self.states = {key: state for key, state in self.states.items() if key not in stored}
         owed = 'failed' if self.counts['failed'] else 'blocked' if self.counts['held'] else None
         if self.obligation is not None and owed is None:
             session_audio_purge_jobs.retire(self.obligation)

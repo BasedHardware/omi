@@ -11,6 +11,7 @@ import pytest
 
 from google.api_core.exceptions import ServiceUnavailable
 
+from database import session_audio_purge_jobs
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.legal_holds import DestructiveOperationInProgress
 from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _segment, save, world  # noqa: F401
@@ -493,6 +494,47 @@ def test_someone_put_on_the_leave_out_list_meanwhile_keeps_what_was_there_and_ge
     world.projected.clear()
     assert save()['left_out'] == 1 and world.states == {} and world.projected == []
     assert set(range(6, 24)) <= _seconds(world)
+
+
+@pytest.mark.parametrize('found', ['present', 'staged_missing', 'no_words'])
+def test_a_card_deleted_during_a_save_that_writes_nothing_is_not_recorded_with_its_sound(world, monkeypatch, found):
+    _pieces(world, (0, 24, FOUR), (30, 36, [(31, 32)]))
+    _delete(world, (0, 6), (33, 36))
+    _dies(world)  # Everything is stored, and workerd recorded none of it.
+    if found == 'staged_missing':
+        world.staged.pop(world.name(world.chunks[0]['key']))
+    if found == 'no_words':
+        world.chunks[0]['segments'] = 0
+    world.projected.clear()
+    world.on_fetch = lambda: _delete(world, (0, 6), (12, 18), (33, 36))
+    owed = []
+    with monkeypatch.context() as nothing:
+        nothing.setattr(session_audio_purge_jobs, 'owe', lambda *args: owed.append(args))
+        nothing.setattr(go_session_audio.Save, '_relist', lambda save: pytest.fail('nothing was erased'))
+        assert save()['target_changed'] == 1
+    assert owed == [], 'nothing was written'
+    assert world.states == {} and world.projected == [] and world.finished == 0
+    world.on_fetch = None
+    assert save()['saved'] == 1 and world.finished == 1
+    if found == 'present':  # Its staged copy is there, so the next save can part it.
+        assert _seconds(world) == set(range(6, 12)) | set(range(18, 24)) | set(range(30, 33))
+
+
+@pytest.mark.parametrize('ends', [6, 5.995, 5.99])
+def test_a_few_living_milliseconds_do_not_lie_in_the_deleted_card(world, ends):
+    _pieces(world, (0, 6, [(1, 5)]))
+    first, frames = 6 - 0.005, 80
+    name = f'chunks/{UID}/{CID}/{START + first:.3f}.opus'
+    world.bucket.names.add(name)
+    world.bucket.metadata[name] = {
+        **{'rendition': 'sync-pcm-reencode', 'pcm_sha256': 'x', 'v2_start': repr(START + first)},
+        **{'v2_samples': str(frames), 'v2_sample_rate': str(RATE)},
+    }
+    world.bucket.generations[name] = 7
+    world.staged.clear()
+    _delete(world, (0, ends))
+    save()
+    assert (name in world.bucket.names) == (ends != 6)
 
 
 def test_a_piece_with_no_free_name_for_what_is_left_erases_nothing(world):

@@ -83,12 +83,14 @@ def reaches(place: tuple[float, float], times: list[tuple[float, float]]) -> boo
 
 
 def lies_in(blob: Any, times: list[tuple[float, float]]) -> bool:
-    """Whether all of the object's sound is from these times. ``store`` may have moved it some milliseconds on."""
+    """Whether all of the object's sound is from these times. ``store`` may have moved it some milliseconds on, which
+    tells nothing about an object that is hardly longer than that: most of it has to lie there too."""
     span = parse_span_blob_metadata(blob.metadata)
     if span is None:
         return False
-    rest = without([(span['start'], span['start'] + span['samples'] / span['sample_rate'])], times)
-    return sum(b - a for a, b in rest) <= BESIDE / 1000 + TOLERANCE
+    length = span['samples'] / span['sample_rate']
+    rest = sum(b - a for a, b in without([(span['start'], span['start'] + length)], times))
+    return rest <= BESIDE / 1000 + TOLERANCE and rest < length / 2
 
 
 def retained_segments(row: dict, segments: list[dict], start: float, end: float, unit: str) -> list[dict]:

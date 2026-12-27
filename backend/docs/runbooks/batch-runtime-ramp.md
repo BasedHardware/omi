@@ -198,7 +198,12 @@ no lease and no such task is left. With the name set, saving can only be `off` o
 A recording is left out when its owner, its session, its conversation or the conversation a merge moved it to is
 listed. The save asks before its first upload and again before anything is listed for playback. If someone was put on the
 list meanwhile, it erases what it wrote and `workerd` had not recorded yet, and reports `left_out`. Under a legal hold
-nothing is erased. What an earlier save had recorded stays.
+nothing is erased. What an earlier save had recorded stays. A save that finds nothing to write asks too.
+
+Two kinds of sessions stay owed on purpose: one that a merge moved into a listed conversation (the claim knows only the
+session's own conversation) and one whose sound a legal hold keeps (`held`). Each is claimed again after its 15-minute
+lease and counts as owed, so a single one can keep the 24-hour overdue alert firing. If that alert fires while saves go
+through, look at the `left_out`, `held` and `blocked` outcomes first.
 
 Workerd accepts the saver's key only in `pull_listed`, so after a switch to `off` the calls of a running saver
 fail with 401 and count in its error metrics. Its sessions stay owed. Scale the saver to 0 first to avoid that.

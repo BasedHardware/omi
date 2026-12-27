@@ -70,6 +70,43 @@ def test_nothing_is_written_into_a_survivor_on_the_leave_out_list(uploads):
     assert uploads.uploads == [] and uploads.states == {} and uploads.finished == 0
 
 
+@pytest.mark.parametrize('found', ['present', 'staged_missing', 'no_words'])
+@pytest.mark.parametrize('when', ['before the save', 'during it'])
+def test_nothing_is_listed_or_recorded_for_a_survivor_on_the_leave_out_list(uploads, found, when):
+    _merge(uploads)
+    if found == 'present':
+        save()  # Broken off before it was recorded.
+        uploads.states.clear()
+    elif found == 'staged_missing':
+        uploads.staged.clear()
+    else:
+        for chunk in uploads.chunks:
+            chunk['segments'] = 0
+    uploads.projected.clear()
+    uploads.checked.clear()
+    uploads.finished = 0
+
+    def listed(*_args):
+        uploads.listed = {SURVIVOR}
+
+    if when == 'before the save':
+        listed()
+    elif found == 'no_words':
+        uploads.on_settle = listed
+    else:
+        uploads.on_fetch = listed
+    assert save()['left_out'] == 1
+    assert uploads.projected == [] and uploads.states == {} and uploads.finished == 0
+    assert set(uploads.checked) == {SURVIVOR}
+
+
+def test_a_merge_that_starts_during_a_save_that_writes_nothing_keeps_the_audio_owed(uploads):
+    uploads.staged.clear()
+    uploads.on_fetch = lambda *_args: uploads.row.update(status='merging', merge_job_id='job')
+    assert save()['merging'] == 1
+    assert uploads.projected == [] and uploads.states == {} and uploads.finished == 0
+
+
 def test_a_chain_of_merges_is_followed(uploads):
     _merge(uploads)
     _rows(uploads)[('users', UID, 'conversations', SURVIVOR)].update({'deleted': True, 'sync_merged_into': 'final'})
