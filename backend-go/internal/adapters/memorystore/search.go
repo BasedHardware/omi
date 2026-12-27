@@ -188,14 +188,18 @@ func (s *Product) searchLegacy(tx docstore.TenantReadTx, w *listWalk, used, capR
 func searchIndex(tx docstore.TenantReadTx, field string, limit int, index map[string]memoryPoint) (int, error) {
 	scan := docstore.GroupScan{Collection: "memories", Fields: strings.Fields("updated_at created_at user_review invalid_at visibility capture_device_ids pre_pairing_quarantined home_hidden_reason hidden suppressed"), Orders: []docstore.ScanOrder{{Field: field, Descending: true}}, DocumentIDDescending: true}
 	n, visible := 0, 0
-	for n < limit && n < searchWindow+2000 && visible < searchWindow {
-		scan.Limit = min(500, limit-n)
+	end := min(limit, searchWindow+2000)
+	for n < end {
+		scan.Limit = min(500, end-n)
 		rows, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return 0, err
 		}
 		n += len(rows)
 		visible += indexSearchRows(rows, index)
+		if n == searchWindow && visible == searchWindow {
+			break
+		}
 		if len(rows) < scan.Limit {
 			break
 		}
@@ -342,13 +346,10 @@ func indexSearchRows(rows []docstore.ScanRow, index map[string]memoryPoint) int 
 	visible := 0
 	for _, r := range rows {
 		f := fields(r.Fields)
-		if f["user_review"] == false || f["invalid_at"] != nil {
+		if !indexVisible(f) {
 			continue
 		}
 		visible++
-		if f.flag("hidden") || f.flag("suppressed") || f.flag("pre_pairing_quarantined") || f["home_hidden_reason"] == "pre_account_untrusted_capture" {
-			continue
-		}
 		stamp, ok := date(f["updated_at"])
 		if !ok {
 			stamp, ok = date(f["created_at"])

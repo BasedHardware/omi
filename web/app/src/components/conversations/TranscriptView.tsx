@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useEffect, useState, useCallback } from 'react';
 import { Tag, HelpCircle, Play, Pencil, Check, Loader2 } from 'lucide-react';
+import { formatTimestamp } from './formatTimestamp';
 import { cn } from '@/lib/utils';
 import { anonymousSpeakerName } from '@/lib/speakerLabel';
 import type { TranscriptSegment } from '@/types/conversation';
@@ -31,15 +32,6 @@ interface TranscriptViewProps {
   hasAudio?: boolean;
   /** Callback when user clicks on a segment to seek to that time */
   onSeekTo?: (time: number) => void;
-}
-
-/**
- * Format seconds to MM:SS
- */
-function formatTimestamp(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 /**

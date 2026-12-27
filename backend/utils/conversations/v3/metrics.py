@@ -47,10 +47,20 @@ def safe_metric(fn: Callable[[], None]) -> None:
 
 
 RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and processing outcomes', ['outcome'])
+FINAL_REFUSALS = Counter(
+    'omi_conversations_v3_reconcile_final_refusals_total',
+    'Reconcile refusals observed on the configured last delivery, not confirmed Cloud Tasks deletions',
+    ['task_type', 'reason'],
+)
 PARK_DECISIONS = Counter(
     'omi_conversations_v3_park_decisions_total',
     'Background park events by set-aside decision and rejected document kind',
     ['decision', 'rejected_kind'],
+)
+BACKOFF_OWNERS = Counter(
+    'omi_conversations_v3_backoff_owners_total',
+    'Owners parked over two hours with loaded pending speech, sampled at most once per owner per 75 minutes',
+    ['reason'],
 )
 RECENT_SPEECH_BLOCKED = Counter(
     'omi_conversations_v3_recent_speech_blocked_total',
@@ -76,6 +86,7 @@ for _reason in (
     'v3_multipart_writer_disabled',
     'v3_source_closure_budget',
 ):
+    BACKOFF_OWNERS.labels(_reason)
     RECENT_SPEECH_BLOCKED.labels(_reason)
     BLOCKED.labels(_reason, 'over_a_day')  # From zero: increase() misses the first count of a new series.
 SET_ASIDE = Counter(
@@ -84,6 +95,12 @@ SET_ASIDE = Counter(
     'outcome full is a park whose list had no room. source_deleted counts recordings their owner deleted, and is no park',
     ['reason', 'outcome'],
 )
+# Export a baseline before the first deletion or unreadable backfill source.
+for _outcome in ('set_aside', 'left'):
+    SET_ASIDE.labels('source_deleted', _outcome)
+for _stopped in ('under_a_day', 'over_a_day'):
+    BLOCKED.labels('backfill_source_unreadable', _stopped)
+
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '

@@ -42,7 +42,17 @@ class PureSocketMessage {
 
 typedef SocketHeadersProvider = Future<Map<String, String>> Function();
 
-class PureSocket implements IPureSocket {
+/// Null until Listen has established its ten-second text heartbeat. Every
+/// subsequent server message, including a heartbeat, proves the stream is alive.
+abstract interface class ListenProgress implements IPureSocket {
+  int? get listenFrames;
+}
+
+class PureSocket implements ListenProgress {
+  int? _listenFrames;
+  @override
+  int? get listenFrames => _listenFrames;
+
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
   int _connectionGeneration = 0;
@@ -85,6 +95,7 @@ class PureSocket implements IPureSocket {
     // Reserve the attempt before auth can yield. Teardown invalidates both
     // auth and transport readiness, so neither can revive a retired session.
     final generation = ++_connectionGeneration;
+    _listenFrames = null;
     _status = PureSocketStatus.connecting;
     Logger.debug("request wss $url");
     reconnect?.begin();
@@ -120,6 +131,7 @@ class PureSocket implements IPureSocket {
       (message) {
         if (generation != _connectionGeneration) return;
         reconnect?.frame();
+        if (_listenFrames != null || message == 'ping') _listenFrames = (_listenFrames ?? 0) + 1;
         if (message == "ping") {
           // Listen's text heartbeat is an application message, not a WebSocket
           // control ping. Control ping/pong is handled by dart:io; sending

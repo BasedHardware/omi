@@ -152,7 +152,15 @@ test('speaker identity uses explicit evidence, including owner person links, wit
     'Ada Example',
   );
   assert.equal(transcriptTimestamp(3665.5), '01:01:05');
-  assert.equal(transcriptTimestamp(-1), 'Time unknown');
+  assert.equal(transcriptTimestamp(null), 'Time unknown');
+});
+
+test('shared transcript and Markdown show pre-recording speech at zero', () => {
+  const segment = { ...fixture.transcript_segments[0], start: -5, end: 3 };
+  const note = { ...fixture, transcript_segments: [segment] };
+  assert.equal(transcriptTimestamp(segment.start), '00:00:00');
+  assert.equal(transcriptTimestamp(segment.end), '00:00:03');
+  assert.match(sharedConversationMarkdown(note, fixture.id), /\[00:00:00\]/);
 });
 
 test('labels UTC independently of the runtime timezone', () => {

@@ -1900,6 +1900,17 @@ CONVERSATION_PHOTOS_NAME_RANGE_QUERY = FirestoreQuerySpec(
     index_fields=(_asc('__name__'),),
 )
 
+MARKETPLACE_REVIEWS_NAME_RANGE_QUERY = FirestoreQuerySpec(
+    identifier='marketplace_reviews_name_range',
+    collection_group='reviews',
+    query_scope='COLLECTION_GROUP',
+    filters=(
+        FirestoreQueryFilter('__name__', '>', 'lower'),
+        FirestoreQueryFilter('__name__', '<', 'upper'),
+    ),
+    index_fields=(_asc('__name__'),),
+)
+
 QUERY_SPECS = (
     HOME_FEED_CONVERSATIONS,
     MCP_DAILY_RECORDINGS_QUERY,
@@ -1907,6 +1918,7 @@ QUERY_SPECS = (
     *REVIEW_QUERY_SPECS,
     ACTION_ITEMS_CANONICAL_COMPLETION_COUNT_QUERY,
     CONVERSATION_PHOTOS_NAME_RANGE_QUERY,
+    MARKETPLACE_REVIEWS_NAME_RANGE_QUERY,
     ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY,
     ACTION_ITEMS_COMPLETED_DUE_RANGE_QUERY,
     ACTION_ITEMS_CREATED_RANGE_QUERY,

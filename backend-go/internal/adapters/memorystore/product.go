@@ -74,9 +74,10 @@ func (s *Product) release() {
 }
 
 type listStream struct {
-	after               memoryPoint
-	done, tail, fetched bool
-	pending             []listSlot
+	after                    memoryPoint
+	scanned, visible, target int
+	done, tail, fetched      bool
+	pending                  []listSlot
 }
 type listSlot struct {
 	legacy bool
@@ -182,7 +183,7 @@ func (s *Product) readList(tx docstore.TenantReadTx, w *listWalk) (memories.Hist
 			break
 		}
 		if i < 0 {
-			page.Truncated = page.Truncated || w.exhausted()
+			page.Truncated = page.Truncated || w.exhausted() || w.canonicalShort()
 			break
 		}
 		stream := &w.streams[i]
@@ -197,7 +198,7 @@ func (s *Product) readList(tx docstore.TenantReadTx, w *listWalk) (memories.Hist
 		}
 		batch = nil
 		if len(page.Rows) >= w.q.Limit {
-			page.Truncated = page.Truncated || w.documents < 0
+			page.Truncated = page.Truncated || w.documents < 0 || w.canonicalShort()
 			return page, nil
 		}
 	}
@@ -351,32 +352,6 @@ func (s *Product) windowed(w *listWalk, i int) bool {
 	return i > 0 && w.indexWindow && w.q.Offset == 0 && s.Cursors.Key != ""
 }
 
-func (s *Product) refillList(tx docstore.TenantReadTx, w *listWalk, i int) error {
-	st := &w.streams[i]
-	field := memorySources()[i].order
-	scan := docstore.GroupScan{Collection: "memories", FullDocument: true, Limit: 50, Orders: []docstore.ScanOrder{{Field: field, Descending: true}}}
-	if i == 0 {
-		scan.Collection = "memory_items"
-		if st.after.ID == "" {
-			scan.Limit = min(50, w.q.Limit+1)
-		}
-	}
-	if s.windowed(w, i) {
-		scan.Limit = w.q.Limit
-	}
-	st.fetched = true
-	rows, err := s.scanList(tx, w, memoryAfter(scan, w.uid, st.after))
-	if err != nil {
-		return err
-	}
-	if w.documents < 0 {
-		return nil
-	}
-	st.tail = len(rows) < scan.Limit
-	st.done = len(rows) == 0
-	return s.projectList(tx, w, i, field, rows)
-}
-
 func (s *Product) projectList(tx docstore.TenantReadTx, w *listWalk, i int, field string, rows []docstore.ScanRow) error {
 	st := &w.streams[i]
 	var err error
@@ -389,7 +364,7 @@ func (s *Product) projectList(tx docstore.TenantReadTx, w *listWalk, i int, fiel
 		slot := listSlot{at: memoryPoint{ID: path.Base(r.Path), Stamp: stamp}}
 		if i == 0 {
 			slot.row, slot.links, err = s.listCanonical(tx, w, slot.at.ID, r.Fields)
-			if err != nil {
+			if err != nil || w.exhausted() {
 				return err
 			}
 		} else if i != 2 || r.Fields["updated_at"] == nil {
@@ -399,6 +374,7 @@ func (s *Product) projectList(tx docstore.TenantReadTx, w *listWalk, i int, fiel
 				ids = append(ids, slot.at.ID)
 			}
 		}
+		st.countVisible(i, slot, r.Fields)
 		st.pending = append(st.pending, slot)
 	}
 	if err := excludeLegacy(tx, ids, st.pending, &w.documents); err != nil {
@@ -462,7 +438,7 @@ func matchesDevice(f fields, q memories.ListQuery, legacy bool) bool {
 	}
 	id := strings.TrimSpace(*q.Device)
 	known := false
-	if v := f.text("primary_capture_device"); v != "" {
+	if v := f.text("primary_capture_device"); !legacy && v != "" {
 		if v == id {
 			return true
 		}

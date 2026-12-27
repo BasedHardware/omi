@@ -85,7 +85,7 @@ func (s *server) routes(lifetime context.Context) http.Handler {
 func (s *server) writeStatus(w http.ResponseWriter, code int, status string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	if _, err := w.Write([]byte(`{"status": "` + status + `"}`)); err != nil {
+	if _, err := w.Write([]byte(`{"status":"` + status + `"}`)); err != nil {
 		s.log.Debug("pushd status write failed", "error_type", errorType(err))
 	}
 }
