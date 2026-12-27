@@ -8,6 +8,7 @@ import time
 
 from google.api_core.exceptions import FailedPrecondition
 from google.cloud import firestore
+from prometheus_client import Counter as MetricCounter, Gauge
 
 from database import (
     archive_links,
@@ -23,6 +24,10 @@ from utils.sync import cap_hold, cap_hold_erasure, cap_hold_recovery
 logger = logging.getLogger(__name__)
 PAGE = 800
 SECONDS = 30
+LINK_DAYS = 7
+LINK_ATTEMPTS = MetricCounter('omi_held_content_link_attempts', 'Reserved daily link lookups')
+LINK_AGE = Gauge('omi_held_content_link_oldest_age_seconds', 'Oldest unresolved link in the last or current rotation')
+LINK_OBSERVED = Gauge('omi_held_content_link_observed_at_seconds', 'Last retained rotation observation')
 
 
 def _settled(row: dict[str, Any]) -> bool:
@@ -104,6 +109,42 @@ def _authorized(uid: str, row: dict[str, Any]) -> bool:
     return bool(ids) and _deleted(uid, ids) == ids
 
 
+def _retry_link(uid: str, snap: Any, row: dict, now: datetime) -> Any:
+    """Reserve one attempt per UTC day. A lost response never reopens a deleted row."""
+    count = row.get('retained_link_attempts')
+    receipt = row.get('retained_link_receipt')
+    day = now.date().isoformat()
+    if (
+        type(count) is not int
+        or not 0 <= count < LINK_DAYS
+        or not timedelta() <= now - row['retained_at'] < timedelta(days=LINK_DAYS)
+        or (row.get('retained_link_day') or '') >= day
+        or not isinstance(receipt, dict)
+        or receipt.get('job_id') != row.get('batch_job_id')
+        or not snap.update_time
+        or account_deletion_blocks_user_work(uid, fresh=True)
+    ):
+        return snap
+    ref = snap.reference
+    reserved = ref.update(
+        {'retained_link_attempts': count + 1, 'retained_link_day': day},
+        option=firestore.LastUpdateOption(snap.update_time),
+        timeout=3,
+        retry=None,
+    )
+    LINK_ATTEMPTS.inc()
+    links = cap_hold_recovery._retained_links(uid, row, receipt)
+    if not _links({**row, **links}) or links.get('retained_links_complete') is not True:
+        return snap
+    ref.update(
+        {**links, 'retained_link_pending': False, 'retained_link_receipt': firestore.DELETE_FIELD},
+        option=firestore.LastUpdateOption(reserved.update_time),
+        timeout=3,
+        retry=None,
+    )
+    return ref.get(timeout=3, retry=None)
+
+
 def _visit(snap: Any, choices: dict[str, bool], deleted: dict[str, dict[str, bool]], owner: str | None = None) -> str:
     path = snap.reference.path.split('/')
     if len(path) != 4 or path[0] != 'users' or path[2] != cap_hold.COLLECTION or not path[1]:
@@ -117,6 +158,11 @@ def _visit(snap: Any, choices: dict[str, bool], deleted: dict[str, dict[str, boo
     if uid not in choices:
         choices[uid] = cap_hold_recovery.storage_disabled(uid)
     if not choices[uid]:
+        if owner is None and row.get('retained_link_pending') is True:
+            snap = _retry_link(uid, snap, row, datetime.now(timezone.utc))
+            row = snap.to_dict() or {}
+            if not _settled(row):
+                return 'changed'
         ids = _links(row)
         if not ids:
             return 'unknown_link'
@@ -136,16 +182,22 @@ def _check(rows: list[Any], owner: str | None = None) -> Any:
     last = None
     for snap in rows:
         try:
-            counts[_visit(snap, choices, deleted, owner)] += 1
+            outcome = _visit(snap, choices, deleted, owner)
         except Exception:
-            counts['deferred'] += 1
+            outcome = 'deferred'
+        counts[outcome] += 1
+        if owner is None and outcome in ('unknown_link', 'deferred', 'changed'):
+            row = snap.to_dict() or {}
+            if row.get('retained_link_pending') is True and isinstance(row.get('retained_at'), datetime):
+                at = row['retained_at'].timestamp()
+                counts['oldest'] = min(counts.get('oldest', at), at)
         last = snap
         if time.monotonic() >= deadline:
             break
     logger.info(
         'event=cap_retained_recheck trigger=%s visited=%d erased=%d unknown_link=%d partial=%d deferred=%d',
         'owner' if owner else 'daily',
-        sum(counts.values()),
+        sum(n for key, n in counts.items() if key != 'oldest'),
         counts['erased'],
         counts['unknown_link'],
         counts['partial'],
@@ -169,6 +221,11 @@ def recheck_owner(uid: str, conversation_id: str | None = None) -> None:
         logger.warning('event=cap_retained_recheck trigger=owner outcome=deferred')
 
 
+def _publish_age(oldest: float | None, now: datetime) -> None:
+    LINK_AGE.set(max(0, now.timestamp() - oldest) if oldest else 0)
+    LINK_OBSERVED.set(now.timestamp())
+
+
 def daily_page():
     """Share the existing sweep cadence, one independent bounded page at a time."""
     try:
@@ -179,6 +236,7 @@ def daily_page():
         now = datetime.now(timezone.utc)
         today = now.date().isoformat()
         if previous.get('completed') == today:
+            _publish_age(previous.get('last_oldest'), now)
             return
         # Freeze the high-water mark so arrivals cannot keep the rotation open.
         before = previous.get('before') or now
@@ -197,7 +255,10 @@ def daily_page():
         done = len(rows) < PAGE and (not rows or last is rows[-1])
         after = None if done else {'path': last.reference.path, 'at': last.to_dict()['retained_at']}
         start = previous.get('window_start') or before - timedelta(days=1)
+        oldest = min((t for t in (previous.get('oldest'), counts.get('oldest')) if t), default=None)
         fields = {
+            'oldest': None if done else oldest,
+            'last_oldest': oldest if done else previous.get('last_oldest'),
             'after': after,
             'completed': today if done else None,
             'before': None if done else before,
@@ -221,5 +282,6 @@ def daily_page():
         else:
             batch.create(cursor, fields)
         batch.commit(timeout=5, retry=None)
+        _publish_age(min((t for t in (oldest, fields['last_oldest']) if t), default=None), now)
     except Exception:
         logger.warning('event=cap_retained_recheck trigger=daily outcome=deferred')

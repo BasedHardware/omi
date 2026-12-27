@@ -955,6 +955,8 @@ async def test_two_sweeps_one_page_one_paid_dispatch_and_intact_source(state, mo
     import asyncio
     from utils.sync import cap_hold_redrive as redrive
 
+    monkeypatch.setenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'true')
+    monkeypatch.setattr(recovery.legal_holds, 'background_erase_gate', lambda uid: nullcontext())
     key = ('users', 'synthetic', 'stt_cap_holds', 'hold')
     client = StrictFirestore({key: {'state': 'held', 'seconds': 20, 'audio_path': 'original'}})
     ref = client.document('/'.join(key))
@@ -1036,8 +1038,16 @@ async def test_sweep_shares_ten_seconds_of_optional_status_wait_and_resets(monke
     monkeypatch.setattr(recovery, 'sync_executor', SimpleNamespace(submit=submit))
 
     async def page():
-        for _ in range(50):
-            assert recovery._retained_links('synthetic', {'batch_job_id': job}, {'segments': 1}) == {}
+        import asyncio
+        from utils.executors import run_blocking, storage_executor
+
+        def owner_work():
+            assert recovery.status_budget.get() is not None
+            return recovery._retained_links('synthetic', {'batch_job_id': job}, {'segments': 1})
+
+        for _ in range(3):
+            results = await asyncio.gather(*(run_blocking(storage_executor, owner_work) for _ in range(16)))
+            assert results == [{}] * 16
         return {}
 
     monkeypatch.setattr(redrive, '_sweep', page)

@@ -494,9 +494,10 @@ class StatusBudget:
 
     def reserve(self):
         with self._lock:
-            wait = min(1.0, self._remaining)
-            self._remaining -= wait
-            return wait
+            if self._remaining < 1:
+                return 0.0
+            self._remaining -= 1
+            return 1.0
 
     def refund(self, unused: float) -> None:
         if unused > 0:
@@ -513,15 +514,19 @@ def _optional_status(uid: str, job: str) -> dict[str, Any] | None:
     if not wait:
         return None
     started = time.monotonic()
-    lookup = sync_executor.submit(go_session.status, uid, job, timeout=wait)
+    lookup = None
     try:
-        result = lookup.result(timeout=max(0.0, wait - (time.monotonic() - started)))
+        lookup = sync_executor.submit(go_session.status, uid, job, timeout=wait)
+        return lookup.result(timeout=max(0.0, wait - (time.monotonic() - started)))
+    except TimeoutError:
+        # A timed-out future may still occupy its worker.
+        budget = None
+        raise
+    finally:
         if budget:
             budget.refund(wait - (time.monotonic() - started))
-        return result
-    finally:
-        # Charge the full reservation on timeout; an in-flight read may still finish.
-        lookup.cancel()
+        if lookup is not None:
+            lookup.cancel()
 
 
 def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
@@ -594,6 +599,25 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
 def _retain_source(uid: str, snapshot: Any, row: dict, receipt: dict, reason: str) -> None:
     # Settlement can race a purge, another sweep or owner cancellation.
     links = _retained_links(uid, row, receipt)
+    job = row.get('batch_job_id')
+    if (
+        links.get('retained_links_complete') is not True
+        and isinstance(job, str)
+        and go_session.is_handle(job)
+        and job == row.get('whole_audio_job') == receipt.get('job_id')
+        and type(receipt.get('segments')) is int
+        and type(row.get('whole_audio_segments')) is int
+        and 0 < receipt['segments'] == row['whole_audio_segments'] <= 128
+        and receipt.get('projected') is True
+        and receipt.get('cancelled') is False
+        and not any(row.get(k) for k in ('text_coverage', 'source_slice', 'audio_parts'))
+    ):
+        # Persist the verified binding even if this pass could not ask for status.
+        links.update(
+            retained_link_pending=True,
+            retained_link_attempts=0,
+            retained_link_receipt={k: receipt[k] for k in ('job_id', 'segments', 'projected', 'cancelled')},
+        )
     # Serialize the decision with the compatible rollback reader. Keep the
     # optional RPC outside the gate and compare the manifest again inside it.
     with legal_holds.background_erase_gate(uid):
@@ -603,7 +627,20 @@ def _retain_source(uid: str, snapshot: Any, row: dict, receipt: dict, reason: st
 def _park_source(snapshot: Any, row: dict, reason: str, links: dict) -> None:
     fresh = snapshot.reference.get(timeout=5, retry=None)
     current = fresh.to_dict() or {}
-    if any(current.get(k) != row.get(k) for k in ('state', 'audio_path', 'audio_generation', 'batch_job_id')):
+    if any(
+        current.get(k) != row.get(k)
+        for k in (
+            'state',
+            'audio_path',
+            'audio_generation',
+            'batch_job_id',
+            'whole_audio_job',
+            'whole_audio_segments',
+            'source_slice',
+            'text_coverage',
+            'audio_parts',
+        )
+    ):
         return
     if current.get('state') != 'batch_admitted' and not cleanup_due(current):
         return

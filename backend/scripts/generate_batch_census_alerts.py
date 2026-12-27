@@ -320,6 +320,20 @@ def rules() -> list[dict]:
     )
     paid_hold_age['for'] = '10m'
     rendered.append(paid_hold_age)
+    link_age = paid_age.replace('paid_oldest', 'link_oldest')
+    link_clock = paid_clock.replace('paid_observed', 'link_observed')
+    link_review = _flow_rule(
+        'omi-cap-link-review',
+        'Held source link needs review after seven days',
+        f'max({link_age} and (time() - {link_clock} < 1800)) >= 604800',
+        'The retained source rotation has an unresolved conversation link at least seven days old.',
+    )
+    link_review['labels']['queue'] = 'cap_hold'
+    link_review['annotations'].update(
+        verification='Check the last complete rotation, oldest unresolved age and daily lookup attempts.',
+        safe_next_action='Request a manual review. Never treat age or incomplete linkage as authority to erase.',
+    )
+    rendered.append(link_review)
     snapshot_blind = _blind_rule(
         SNAPSHOT_BLIND_UID,
         'Batch stuck-state census has not completed',
