@@ -244,14 +244,15 @@ local-preview declaration is cleared and the session stays revoked. Owned captur
 attach visible restore; unowned captures resume their ordinary non-preview path.
 The custody promotion above applies only while the local-preview grant is active.
 
-With `DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED` (default on), eligible sessions also
+With `DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED` (default on), eligible sessions from app build
+`LIVE_WORDS_FALLBACK_MIN_BUILD` (`routers/listen/local_preview.py`; `None` offers it to no build) also
 advertise `live_words_fallback: true` on ready and renewal. A pendant client pins
 the offer at ready. If its engine fails, it adds `fallback: "live_words"` to
 the unavailable report below. Listen counts the report and keeps the batch lease.
 The phone journals while VAD loads or is unavailable, sealing at the file cap or End.
 Frames held before ready remain in the safety WAL under the same recording ID.
 
-Outside the foreground experiment, `/v4/live-words` checks the switch, a limit of
+Outside the foreground experiment, `/v4/live-words` checks the switch, the same build floor, a limit of
 20 opens per uid in 300 seconds, a per-account atomic pre-paid daily Soniox budget of
 3600 seconds across all `/v4/live-words` sessions (`live_words:fallback_daily:{uid}:{YYYY-MM-DD}`,
 pre-reserving 10 s on connect only while `used + reserve <= 3600`, closing with 1008

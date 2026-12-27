@@ -13,6 +13,7 @@ Realtime apps and webhooks degrade for these sessions by ruling (David,
 
 import logging
 import os
+import re
 import time
 from dataclasses import replace
 from typing import TypedDict
@@ -61,6 +62,12 @@ ADMITTED = LocalPreviewOutcome.ADMITTED.value
 # Closed reason set; every refusal keeps today's streaming behavior.
 REASONS = frozenset(outcome.value for outcome in LocalPreviewOutcome) - {LocalPreviewOutcome.UNKNOWN.value}
 
+# First app build from which every build applies the selected recording route to display-only words. None while newer
+# builds without it exist: no build is offered them, and an unavailable phone engine keeps the existing restore path.
+LIVE_WORDS_FALLBACK_MIN_BUILD: int | None = None
+# The mobile app sends version+build. Anything else has no build.
+MOBILE_APP_VERSION = re.compile(r'[0-9]+(?:\.[0-9]+)*\+([0-9]{1,10})')
+
 
 def display_only_live_words_fallback_enabled() -> bool:
     return os.getenv('DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED', 'true').strip().lower() not in {
@@ -69,6 +76,15 @@ def display_only_live_words_fallback_enabled() -> bool:
         'off',
         'no',
     }
+
+
+def live_words_fallback_build_supported(app_version: str | None) -> bool:
+    build = MOBILE_APP_VERSION.fullmatch((app_version or '').strip())
+    return (
+        LIVE_WORDS_FALLBACK_MIN_BUILD is not None
+        and build is not None
+        and int(build[1]) >= LIVE_WORDS_FALLBACK_MIN_BUILD
+    )
 
 
 def local_preview_reason(host) -> str:
@@ -119,6 +135,9 @@ def admit_local_preview(host) -> bool:
         host.local_preview_batch
         and not getattr(host, 'server_batch_byok', False)
         and display_only_live_words_fallback_enabled()
+        and live_words_fallback_build_supported(
+            getattr(getattr(host, 'client_device_context', None), 'app_version', None)
+        )
     )
     host._local_preview_pinned = True
     try:
