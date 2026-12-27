@@ -793,7 +793,12 @@ def test_unproven_or_blocking_with_target_stays_blocking(scanner, tmp_path, data
 
 
 def test_real_mcp_auth_budget_is_not_blocking(scanner):
-    results = scanner.scan_dirs([str(BACKEND_DIR / 'utils' / 'mcp_server')])
+    # Keep discovering new callers, but only analyse modules that can report this name.
+    files = scanner.collect_py_files([str(BACKEND_DIR / 'utils' / 'mcp_server')])
+    candidates = [path for path in files if 'mcp_auth_budget' in Path(path).read_text(encoding='utf-8')]
+    assert candidates
+    results = scanner.scan_dirs(candidates)
+    assert results['summary']['files_scanned'] == len(candidates)
     calls = [call['call'] for finding in results['async_helpers_with_blocking'] for call in finding['db_calls']]
     assert 'mcp_auth_budget' not in calls
 
