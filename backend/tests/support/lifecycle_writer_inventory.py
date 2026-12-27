@@ -2979,6 +2979,10 @@ FIELD_SITES = {
             ('decision', 'reason', 'resolution_commit_id', 'resolved_at', 'status', 'updated_at'),
         ),
     ],
+    'database/review_erasure.py': [
+        # A Review question about a deleted conversation, not a conversation.
+        ('_closed_question', 'status', "'resolved'", ('resolution', 'status')),
+    ],
     'database/review_store.py': [
         (
             'enqueue_review_proposal.enqueue',
