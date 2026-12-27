@@ -534,13 +534,14 @@ def test_whatever_closes_the_link_closes_all_that_leaves_the_server(account, htt
     ],
     ids=['itself', 'merged into it'],
 )
-def test_a_merge_keeps_no_words_that_the_owner_deleted_later(account, http, documents, by_owner):
+@pytest.mark.parametrize('broken', [{}, {'conversation_id': 'of another'}], ids=['whole marker', 'broken marker'])
+def test_a_merge_keeps_no_words_that_the_owner_deleted_later(account, http, documents, by_owner, broken):
     account.put(documents)
     account.recap()
     assert for_owner(told(account, http)) == {(True, True)}
 
     marker = next(path for path in documents if path.startswith('deleted_conversations/'))
-    account.put({marker: {**documents[marker], **by_owner}})
+    account.put({marker: {**documents[marker], **by_owner, **broken}})
 
     assert set(told(account, http).values()) == {(True, False)}
     assert http.get('/v1/daily-summaries/recap/shared').status_code == 404
