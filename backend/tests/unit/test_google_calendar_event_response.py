@@ -139,8 +139,11 @@ def test_timed_event_carries_location_and_description():
     assert response.all_day is False
 
 
-def test_all_day_event_is_flagged():
-    response = _event_to_response(_timed_event(start={'date': '2026-08-26'}, end={'date': '2026-08-27'}))
+@pytest.mark.parametrize('extra', [{}, {'dateTime': None}])
+def test_all_day_event_is_flagged(extra):
+    response = _event_to_response(
+        _timed_event(start={'date': '2026-08-26', **extra}, end={'date': '2026-08-27', **extra})
+    )
 
     assert response is not None
     assert response.all_day is True

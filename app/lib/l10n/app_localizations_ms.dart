@@ -15316,6 +15316,11 @@ class AppLocalizationsMs extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Pelan Omi anda tidak bermula. Kemas kini kad anda untuk menghidupkannya.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Kemas kini kad untuk mengekalkan $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Kemas kini kad untuk mendapatkan semula $plan';
   }
@@ -18444,4 +18449,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Tidak dapat menghantar ujian. Cuba lagi.';
+
+  @override
+  String get updatePaymentMethod => 'Kemas kini kaedah pembayaran';
 }

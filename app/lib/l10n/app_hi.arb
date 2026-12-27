@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "अब आप मासिक प्लान पर हैं",
     "monthlyMoveMessage": "{date} को {price} चार्ज किया गया और यह हर महीने रिन्यू होता है। {settings} में रद्द करें। रिफंड के लिए {email} पर लिखें।",
     "trialChargeDeclinedMessage": "आपका Omi प्लान शुरू नहीं हुआ। इसे चालू करने के लिए अपना कार्ड अपडेट करें।",
+    "paymentDeclinedKeepPlanMessage": "{plan} जारी रखने के लिए कार्ड अपडेट करें",
     "paymentDeclinedMessage": "{plan} वापस पाने के लिए कार्ड अपडेट करें",
     "hasLinkedTasksLabel": "लिंक किए गए कार्य हैं",
     "hasTasksFilter": "कार्य वाले",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL अस्वीकार किया गया",
     "pendantButtonTestStatus": "Webhook ने {code} लौटाया",
     "pendantButtonTestRateLimited": "बहुत ज़्यादा टेस्ट। एक मिनट प्रतीक्षा करें और फिर से प्रयास करें।",
-    "pendantButtonTestFailed": "टेस्ट नहीं भेजा जा सका। फिर से प्रयास करें।"
+    "pendantButtonTestFailed": "टेस्ट नहीं भेजा जा सका। फिर से प्रयास करें।",
+    "updatePaymentMethod": "भुगतान विधि अपडेट करें"
 }

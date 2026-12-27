@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "月額プランに切り替わりました",
     "monthlyMoveMessage": "{date}に{price}を請求しました。毎月更新されます。キャンセルは{settings}から行えます。返金をご希望の場合は{email}までご連絡ください。",
     "trialChargeDeclinedMessage": "Omiのプランは開始されませんでした。カードを更新すると有効になります。",
+    "paymentDeclinedKeepPlanMessage": "{plan}を継続するにはカードを更新してください",
     "paymentDeclinedMessage": "{plan}を再開するにはカードを更新してください",
     "hasLinkedTasksLabel": "関連するタスクあり",
     "hasTasksFilter": "タスクあり",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook URLが拒否されました",
     "pendantButtonTestStatus": "Webhookが{code}を返しました",
     "pendantButtonTestRateLimited": "テストが多すぎます。1分待ってからもう一度お試しください。",
-    "pendantButtonTestFailed": "テストを送信できませんでした。もう一度お試しください。"
+    "pendantButtonTestFailed": "テストを送信できませんでした。もう一度お試しください。",
+    "updatePaymentMethod": "支払い方法を更新"
 }

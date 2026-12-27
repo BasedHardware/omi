@@ -137,6 +137,7 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     'name',
     [
         'omi_conversations_v3_park_decisions_total',
+        'omi_conversations_v3_backoff_owners_total',
         'omi_conversations_v3_recent_speech_blocked_total',
         'omi_conversations_v3_blocked_total',
         'omi_conversations_v3_set_aside_total',

@@ -15046,6 +15046,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Omiのプランは開始されませんでした。カードを更新すると有効になります。';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$planを継続するにはカードを更新してください';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$planを再開するにはカードを更新してください';
   }
@@ -18103,4 +18108,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'テストを送信できませんでした。もう一度お試しください。';
+
+  @override
+  String get updatePaymentMethod => '支払い方法を更新';
 }

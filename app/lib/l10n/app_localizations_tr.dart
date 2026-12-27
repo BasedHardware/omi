@@ -15293,6 +15293,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Omi planınız başlamadı. Açmak için kartınızı güncelleyin.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan planınızı korumak için kartınızı güncelleyin';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan planınızı geri almak için kartınızı güncelleyin';
   }
@@ -18414,4 +18419,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Test gönderilemedi. Tekrar deneyin.';
+
+  @override
+  String get updatePaymentMethod => 'Ödeme yöntemini güncelle';
 }

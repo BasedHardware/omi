@@ -6,11 +6,14 @@ conversation's own list, whatever comes later.
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import json
 from types import SimpleNamespace
 
+from google.api_core.exceptions import InvalidArgument
 import pytest
 
+from database import conversation_tombstones
 from database import conversations as conversations_db
 from database import conversations_v3 as store
 from database import conversations_v3_beside_deletion as beside
@@ -601,6 +604,72 @@ async def test_a_repeated_deletion_does_not_name_a_line_its_recording_marks(worl
     assert not kept(client).get(UNMARKED) and UNCHECKED not in marker(client)
 
 
+# ---- a deletion that takes the content along ----------------------------------------------------------------
+
+
+@pytest.fixture
+def full_row(monkeypatch):
+    """The deleted row is at the size limit: the commit that hides it is refused until its content goes along."""
+    commit = conversation_tombstones._commit_delete
+
+    def limited(client, body, *, path):
+        before = deepcopy(client.rows)
+        result = commit(client, body, path=path)
+        if isinstance(body, partial):  # It drops the content.
+            return result
+        client.rows.clear()
+        client.rows.update(before)
+        raise InvalidArgument('Document exceeds the maximum allowed size of 1,048,576 bytes')
+
+    monkeypatch.setattr(conversation_tombstones, '_commit_delete', limited)
+
+
+async def test_a_deletion_that_takes_the_content_along_compares_it_first(world, full_row):  # noqa: F811
+    apart(world, title='Lunch')
+    client = world.firestore()
+    world.commit_deletion('gone', client)
+    apply_field_deletes(client)
+    assert kept(client, 'gone')['deleted'] and 'structured' not in kept(client, 'gone')
+    assert kept(client)['structured']['title'] == 'Lunch' and UNCHECKED not in marker(client)
+
+
+@pytest.mark.parametrize('looked', [False, True], ids=['nobody compared', 'compared'])
+async def test_a_repeat_after_the_content_is_gone_does_not_compare_with_nothing(world, full_row, looked):  # noqa: F811
+    two_devices(world, ECHO, (51, 95, OWN), title=f'The {SECRET}')
+    client = world.firestore()
+    with pytest.MonkeyPatch().context() as patch:
+        if not looked:
+            patch.setattr(beside, 'clean_neighbours', lambda *a: None)
+        world.commit_deletion('gone', client)
+    apply_field_deletes(client)
+    owed, clean = marker(client).get(UNCHECKED), list(kept(client).get(CLEAN_OF) or [])
+    assert bool(owed) != looked and clean == (['gone'] if looked else [])
+    world.commit_deletion('gone', client)
+    apply_field_deletes(client)
+    assert list(kept(client).get(CLEAN_OF) or []) == clean, 'nobody knows the words any more'
+    if owed:
+        again = marker(client)[UNCHECKED]
+        assert {key: again.get(key) for key in owed if key != 'until'} == {
+            k: v for k, v in owed.items() if k != 'until'
+        }
+        assert again['blind'] == ['kept'] and SECRET not in json.dumps(again, default=str)
+    else:
+        assert UNCHECKED not in marker(client)
+
+
+# ---- marks nobody can read ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('stored', ['x', [7], [{'conversation_id': 'gone'}], [{'conversation_id': 'gone', 'ids': 'x'}]])
+async def test_a_mark_nobody_can_read_hides_nothing_and_stops_no_pass(world, stored):  # noqa: F811
+    apart(world, before=False, **{UNMARKED: stored})
+    await world.build()
+    assert world.view('kept')['transcript_segments'][0]['text'] == OWN
+    client = world.firestore()
+    world.delete('gone', client=client)
+    assert world.view('kept')['transcript_segments'][0]['text'] == OWN and not world.leaks()
+
+
 # ---- lines without an id ------------------------------------------------------------------------------------
 
 
@@ -775,17 +844,18 @@ async def test_a_card_that_was_compared_keeps_its_notes_when_another_is_lost(
     assert UNCHECKED not in marker(client)
 
 
-async def test_a_card_nobody_compared_is_looked_at_when_another_is_lost(world, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize('lost', [True, False])
+async def test_a_card_nobody_compared_is_looked_at_only_when_another_is_lost(world, monkeypatch, lost):  # noqa: F811
     """The same, but the request ended before the comparison: the marker names none that was compared."""
     two_devices(world, (51, 95, OWN), v3_process_pending=True)
     client = world.firestore()
     deleted_without_the_step(world, client)
-    marker(client)[UNCHECKED]['left'] = ['lost']
+    marker(client)[UNCHECKED]['left'] = ['lost'] if lost else []
     looked = []
     real = beside._clean
     monkeypatch.setattr(beside, '_clean', lambda tx, uid, ref, *a: looked.append(ref.id) or real(tx, uid, ref, *a))
     finish(client)
-    assert looked == ['kept'] and 'compared' not in marker(client).get(UNCHECKED, {})
+    assert looked == (['kept'] if lost else []) and 'compared' not in marker(client).get(UNCHECKED, {})
 
 
 async def test_more_conversations_than_are_read_stay_unchecked_when_none_shares_the_recording(

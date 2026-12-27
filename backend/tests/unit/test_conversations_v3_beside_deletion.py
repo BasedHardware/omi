@@ -1250,6 +1250,7 @@ async def test_a_deletion_that_starts_over_reads_the_words_once_and_marks_the_ne
     client = world.firestore()
     reads, lost = [], []
     decode, write = beside.decode_row, conversation_tombstones._write_recordings
+    stored = deepcopy(client.rows[path('conversations', 'gone')])
 
     def counted(uid, snapshot, **kwargs):
         reads.append(snapshot.id)
@@ -1259,6 +1260,7 @@ async def test_a_deletion_that_starts_over_reads_the_words_once_and_marks_the_ne
         if not lost:
             lost.append(1)
             del client.rows[path('deleted_conversations', 'gone')]
+            client.rows[path('conversations', 'gone')] = stored  # Nothing of a lost commit is stored.
             client.rows[path('conversations', 'live')][UNREAD_LINES] = [{'id': 'of an earlier deletion'}]
             raise FailedPrecondition('the recording changed')
         write(transaction, database, writes)

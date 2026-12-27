@@ -88,6 +88,7 @@ proof_weight() {
     "v3 locked-closure save stopped"*) echo 108 ;;
     "batch projection follow-up"*) echo 72 ;;
     "v3 outline_keep_stored"*) echo 71 ;;
+    "pushd Python recordings"*) echo 64 ;; # Local emulator run, excluding startup.
     "job-store conformance"*) echo 61 ;;
     "lifecycle properties"*) echo 59 ;;
     "record replay"*) echo 42 ;;
@@ -210,6 +211,10 @@ run_proof "destructive gate contention (same-kind block / stale takeover fence)"
 # Purge fixtures deliberately refuse cloud fallback. Make a wrong proof host a
 # failure here, rather than recording a successful invocation of skipped tests.
 if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" == localhost:* ]]; then
+  run_proof "held replay clocks and retry receipts" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_held_replay_clock.py tests/unit/test_sync_collision_receipt.py
+  run_proof "Go usage delivery and fair-use acknowledgements" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_go_usage_delivery.py
   # Three accounts in one database, one admitted to end_lock_priority: a user's End arrives while a background
   # builder pass holds the account's lock in a row of outline model calls (a stand-in model, one second a call).
   # The baseline is answered busy and retried on the queue's backoff; the experiment's End waits, the background
@@ -451,6 +456,9 @@ run_proof "claims and messages survive a lost commit reply" \
 run_proof "record dead-letter and retry conformance (PL-487/482)" \
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" OMI_ENV_STAGE=offline \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/record_dead_letter_emulator_test.py
+
+run_proof "pushd Python recordings" \
+  "$PYTHON" scripts/pushd_recordings_emulator_test.py
 
 }
 

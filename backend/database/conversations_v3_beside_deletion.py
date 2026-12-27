@@ -178,7 +178,8 @@ def unchecked_neighbours(raw: Mapping[str, Any], gone: 'Deleted | None' = None) 
         more[_EXACT] = True
     if gone and gone.row and (said := _last_said(gone.row)):
         more[_LAST_SAID] = said
-    return {UNCHECKED: {'recordings': sorted(recordings), **time, 'until': until, **more}}
+    before = gone.before if gone and gone.emptied else {}
+    return {UNCHECKED: {'recordings': sorted(recordings), **time, **before, 'until': until, **more}}
 
 
 def _last_said(row: Mapping[str, Any]) -> datetime | None:
@@ -202,6 +203,12 @@ class Deleted:
     unmarked: list[dict[str, Any]] = field(default_factory=list)  # ``UNMARKED`` entries: lines no recording marks
     spans: list[dict[str, Any]] = field(default_factory=list)  # what the cut takes out of its recordings
     exact: bool = False  # see ``_EXACT``
+    before: Mapping[str, Any] = field(default_factory=dict)  # ``UNCHECKED`` of an earlier attempt
+
+    @property
+    def emptied(self) -> bool:
+        """An earlier attempt hid the conversation and had to take its content along: no words is not an answer."""
+        return bool(self.raw.get('deleted')) and 'structured' not in self.raw
 
     def marked(
         self, cid: str, writes: list[tuple[Any, dict[str, Any], Any]], marker: Mapping[str, Any]
@@ -212,7 +219,8 @@ class Deleted:
         the cut still decides: when the recording has changed since, the deletion starts over. ``marker`` is the one of
         an earlier attempt: its recordings are cut already, and only it knows which lines have no mark.
         """
-        earlier = (marker.get(UNCHECKED) or {}).get('unmarked') or []
+        self.before = marker.get(UNCHECKED) or {}
+        earlier = self.before.get('unmarked') or []
         self.spans = [s for _, patch, _ in writes for s in patch['deleted_spans'] if s.get('conversation_id') == cid]
         lines = unread_lines.uncovered(self.row or {}, self.spans) if writes else []
         # Until every recording is seen to have room.
@@ -240,6 +248,8 @@ class Deleted:
     def read_again(self, uid: str, cid: str, collection: Any) -> None:
         """Without the haste of the request. Broken notes do not keep the lines unknown; lines nobody can read stay
         named by their time."""
+        if self.emptied:
+            return
         known: set[str] = set()
         repeated = not self.spans  # an earlier attempt cut the recordings
         if repeated:
@@ -289,6 +299,8 @@ def read_deleted(client, uid: str, snapshot, earlier: Deleted | None = None) -> 
     if earlier and earlier.raw == raw:
         return earlier
     started, row, seconds = rpc_deadline.now(), None, earlier.seconds if earlier else _SECONDS
+    if (unread := Deleted(raw, None, seconds, snapshot)).emptied:
+        return unread
     try:
         rpc_deadline.bind_firestore_client(client)
         wait = max(0.0, min(_SECONDS / 2, seconds))

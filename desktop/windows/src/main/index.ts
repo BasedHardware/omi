@@ -945,6 +945,12 @@ app.whenReady().then(async () => {
   // What's-new toast (Phase 8): the renderer pulls the pending payload on mount
   // (push-during-load race), and opens the release notes in the system browser.
   ipcMain.handle('whatsnew:getPending', async () => getCurrentWhatsNew())
+  // The main window asks a few seconds after startup, unless a kill switch makes the
+  // text untrue. No-op on a fresh install or an unchanged version.
+  ipcMain.on('whatsnew:show', () => {
+    const whatsNew = maybeGetWhatsNew()
+    if (whatsNew) showWhatsNewToast(whatsNew)
+  })
   ipcMain.on('whatsnew:openNotes', () => void shell.openExternal(releaseNotesUrl()))
   // Onboarding mic-permission recovery: deep-link straight to Windows Settings →
   // Privacy & security → Microphone. The target is a fixed literal (never a
@@ -1300,13 +1306,6 @@ app.whenReady().then(async () => {
     // cold-spawn cost. Deferred off first paint; a silent no-op when the helper
     // binary was never built (no .NET SDK) — PTT then simply doesn't mute.
     setTimeout(() => systemAudioMuteBridge.warm(), 4000)
-    // Post-update "what's new" (Phase 8): a few seconds after startup (once the
-    // toast window has loaded), surface the changelog for the version we just
-    // updated into. No-op on a fresh install or an unchanged version.
-    setTimeout(() => {
-      const whatsNew = maybeGetWhatsNew()
-      if (whatsNew) showWhatsNewToast(whatsNew)
-    }, 6000)
   })
 
   // Bar (replaces the old floating overlay): wire IPC + the global summon

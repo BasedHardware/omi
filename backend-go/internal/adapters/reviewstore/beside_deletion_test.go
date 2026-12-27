@@ -1,0 +1,216 @@
+package reviewstore_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+)
+
+// besideJournal is a journal about one conversation, "kept", which shares the recording "rec" with a deleted one.
+type besideJournal struct {
+	journalBench
+	card, rec map[string]any
+	deleted   time.Time
+}
+
+func openBesideJournal(t *testing.T) besideJournal {
+	t.Helper()
+	b := besideJournal{journalBench: openJournal(t)}
+	b.deleted = b.now.Add(-5 * 24 * time.Hour)
+	b.card = map[string]any{
+		"v3_recording_ids": []any{"rec"}, "started_at": b.said(0), "finished_at": b.said(60), "v3_clean_of_deletions": []any{"gone"},
+	}
+	b.rec = map[string]any{"recording": true, "deleted_spans": []any{b.span("gone", 60, 90)}, "claims": []any{b.span("kept", 0, 60)}}
+	return b
+}
+
+// said is a second of the recording, which began eight days ago.
+func (b besideJournal) said(second int) time.Time {
+	return b.now.Add(-8*24*time.Hour + time.Duration(second)*time.Second)
+}
+
+func (b besideJournal) span(id string, start, end int) map[string]any {
+	return map[string]any{"conversation_id": id, "start": b.said(start), "end": b.said(end)}
+}
+
+// write stores the conversation and its recording. Each kind of change that quotes a conversation is written twice:
+// before the deletion and two days after it.
+func (b besideJournal) write(t *testing.T) {
+	t.Helper()
+	owner := "users/" + journalOwner
+	b.seed(t, owner+"/deleted_conversations/gone", map[string]any{"deleted_at": b.deleted})
+	b.seed(t, owner+"/conversations/kept", b.card)
+	b.seed(t, owner+"/conversations/rec", b.rec)
+	for name, at := range map[string]time.Time{"old": b.deleted.Add(-24 * time.Hour), "new": b.deleted.Add(48 * time.Hour)} {
+		word := map[string]string{"old": "Secret", "new": "Plain"}[name]
+		change := func(kind string, change, rest map[string]any) {
+			fields := map[string]any{"change_id": name + "-" + kind, "kind": "other", "title": "Edit", "undone": false, "created_at": at.Format(time.RFC3339), "refs": []any{}}
+			maps.Copy(fields, change)
+			row := map[string]any{"change": fields}
+			maps.Copy(row, rest)
+			b.row(t, journalOwner, name+"-"+kind, at, seal(t, row))
+		}
+		change("line", map[string]any{"edit_kind": "transcript", "before": word + " line", "after": "x"}, map[string]any{
+			"transcript_overlay": map[string]any{"conversation_id": "kept", "corrections": []any{
+				map[string]any{"kind": "transcript", "segment_id": "s", "start": 70.0, "before": word + " line", "after": "x", "undone": false},
+			}},
+		})
+		change("title", map[string]any{"edit_kind": "title"}, map[string]any{"edits": []any{map[string]any{
+			"collection": "conversations", "document_id": "kept",
+			"before": map[string]any{"structured.title": word + " title"}, "after": map[string]any{"structured.title": "x"},
+		}}})
+		change("label", map[string]any{
+			"refs":    []any{map[string]any{"type": "conversation", "id": "kept", "label": word + " label"}},
+			"context": map[string]any{"conversation_title": word, "segments": []any{map[string]any{"text": word + " speech"}}, "main_index": 0},
+		}, nil)
+	}
+}
+
+// shown is the changes that the owner sees, and the page as it is sent.
+func (b besideJournal) shown(t *testing.T) (ids []string, body string) {
+	t.Helper()
+	page, err := b.store.Changes(t.Context(), apitest.CallForTest(t, journalOwner), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids = []string{}
+	for _, change := range page.Changes {
+		ids = append(ids, change.ID)
+	}
+	slices.Sort(ids)
+	raw, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids, string(raw)
+}
+
+var newChanges, allChanges = []string{"new-label", "new-line", "new-title"},
+	[]string{"new-label", "new-line", "new-title", "old-label", "old-line", "old-title"}
+
+// The journal keeps the words of a conversation as they were. Words that were deleted beside it are in the entries from
+// before the deletion too, so those are hidden, whenever they were written.
+func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
+	none := []string{}
+	for name, tc := range map[string]struct {
+		change func(b *besideJournal)
+		want   []string
+	}{
+		"cleaned since": {func(*besideJournal) {}, newChanges},
+		"the deletion lies elsewhere in the recording": {func(b *besideJournal) { delete(b.card, "v3_clean_of_deletions") }, newChanges},
+		"not cleaned yet": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.rec["deleted_spans"] = []any{b.span("gone", 50, 90)}
+		}, none},
+		"a line is named": {func(b *besideJournal) {
+			b.card["v3_beside_unmarked"] = []any{map[string]any{"conversation_id": "gone", "ids": []any{"s"}}}
+		}, newChanges},
+		"a line is named and the rest not cleaned": {func(b *besideJournal) {
+			b.card = map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone"}}}
+		}, none},
+		"only the conversation says so": {func(b *besideJournal) { delete(b.rec, "deleted_spans") }, newChanges},
+		"only its claim is left": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.rec["deleted_spans"] = nil
+			b.rec["claims"] = []any{b.span("gone", 60, 90)}
+		}, newChanges},
+		"it reaches into the conversation, cleaned since": {func(b *besideJournal) { b.rec["deleted_spans"] = []any{b.span("gone", 50, 90)} }, newChanges},
+		"its claim reaches into the conversation": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.rec["deleted_spans"] = nil
+			b.rec["claims"] = []any{b.span("gone", 50, 90)}
+		}, none},
+		"the recording was merged into another": {func(b *besideJournal) {
+			b.card["v3_recording_ids"] = []any{"first"}
+			b.card["v3_clean_of_deletions"] = nil
+		}, newChanges},
+		"nobody knows which one was deleted": {func(b *besideJournal) {
+			b.rec["deleted_spans"] = []any{map[string]any{"start": b.said(60), "end": b.said(90)}}
+		}, none},
+		"the deleted part cannot be read":  {func(b *besideJournal) { b.rec["deleted_spans"] = "x" }, none},
+		"when it was deleted is not known": {func(b *besideJournal) { b.rec["deleted_spans"] = []any{b.span("unknown", 60, 90)} }, none},
+		"the end of the deleted part is not known": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.rec["deleted_spans"] = []any{map[string]any{"conversation_id": "gone", "start": b.said(60)}}
+		}, none},
+		"nothing was deleted beside it": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			delete(b.rec, "deleted_spans")
+			b.rec["claims"] = []any{b.span("other", 50, 90)}
+		}, allChanges},
+		"a mark that cannot be read hides nothing": {func(b *besideJournal) {
+			b.card["v3_clean_of_deletions"] = "x"
+			b.card["v3_beside_unmarked"] = []any{7, map[string]any{"ids": []any{"s"}}}
+			delete(b.rec, "deleted_spans")
+		}, allChanges},
+		"it is no conversation over a recording": {func(b *besideJournal) { b.card = map[string]any{"title": "x"} }, allChanges},
+		"its recordings are merged into each other": {func(b *besideJournal) {
+			b.card["v3_clean_of_deletions"] = nil
+			b.rec = map[string]any{"sync_merged_into": "rec"}
+		}, allChanges},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := openBesideJournal(t)
+			b.seed(t, "users/"+journalOwner+"/conversations/first", map[string]any{"recording": true, "deleted": true, "sync_merged_into": "rec"})
+			tc.change(&b)
+			b.write(t)
+			got, body := b.shown(t)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("shown = %v, want %v", got, tc.want)
+			}
+			if strings.Contains(body, "Secret") != (len(tc.want) == len(allChanges)) {
+				t.Errorf("the words from before the deletion: %s", body)
+			}
+		})
+	}
+}
+
+// An edit stores what stood there before it, which a pass over the conversation may not have cleaned yet.
+func TestJournalHidesTheFirstDayAfterADeletionBeside(t *testing.T) {
+	for _, tc := range []struct {
+		after time.Duration
+		want  []string
+	}{{24 * time.Hour, []string{}}, {24*time.Hour + time.Second, newChanges}} {
+		t.Run(tc.after.String(), func(t *testing.T) {
+			b := openBesideJournal(t)
+			b.write(t)
+			b.seed(t, "users/"+journalOwner+"/deleted_conversations/gone", map[string]any{"deleted_at": b.deleted.Add(48*time.Hour - tc.after)})
+			if got, _ := b.shown(t); !slices.Equal(got, tc.want) {
+				t.Errorf("shown = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Whether something was deleted beside a conversation has to be known: the page fails, and a retry can help.
+func TestJournalFailsWhenTheRecordingCannotBeRead(t *testing.T) {
+	b := openBesideJournal(t)
+	b.write(t)
+	for _, after := range []int{2, 3} { // The conversation is read first, then its recording and the marker.
+		ctx, cancel := context.WithCancel(t.Context())
+		seen := 0
+		b.after["users/conversations"] = func() {
+			if seen++; seen == after {
+				cancel()
+			}
+		}
+		page, err := b.store.Changes(ctx, apitest.CallForTest(t, journalOwner), "")
+		delete(b.after, "users/conversations")
+		refusal, refused := errors.AsType[*apix.Error](err)
+		if ctx.Err() == nil {
+			cancel()
+			continue // Fewer reads than that.
+		}
+		if !refused || refusal.Status != 503 || page.Changes != nil {
+			t.Errorf("after %d: page = %+v, err = %v; want a retryable 503", after, page, err)
+		}
+	}
+}

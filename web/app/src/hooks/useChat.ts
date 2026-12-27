@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useLayoutEffect } from 'react';
 import {
   getMessages,
+  type ListPage,
   sendMessageStream,
   clearMessages as clearMessagesApi,
   saveRealtimeMessage,
@@ -23,6 +24,8 @@ interface UseChatOptions {
 
 interface UseChatReturn {
   messages: ClientMessage[];
+  /** Number of prepended rows, excluding duplicates and reconciled live turns. */
+  historyLength: number;
   isLoading: boolean;
   isStreaming: boolean;
   streamingText: string;
@@ -36,75 +39,101 @@ interface UseChatReturn {
   ) => Promise<boolean>;
   clearHistory: () => Promise<void>;
   loadHistory: () => Promise<void>;
+  historyStatus: ListPage<ClientMessage>['status'];
+  loadOlder: () => Promise<void>;
   appendRealtimeExchange: (humanText: string, aiText: string) => Promise<void>;
 }
 
 export function useChat(options: UseChatOptions = {}): UseChatReturn {
   const { appId, chatSessionId = null } = options;
 
-  const [messages, setMessages] = useState<ClientMessage[]>([]);
+  const [{ messages, historyLength }, setTranscript] = useState({
+    messages: [] as ClientMessage[],
+    historyLength: 0,
+  });
   const [isLoading, setIsLoading] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState('');
   const [currentThinking, setCurrentThinking] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  // Track current app + session to detect changes
-  const currentAppIdRef = useRef(appId);
-  const currentSessionIdRef = useRef(chatSessionId);
-  // Track if we've loaded history for the current app + session
-  const historyLoadedRef = useRef<string | null>(null);
+  const key = JSON.stringify([appId, chatSessionId]);
+  const claimHistory = useRequestOwner(key);
+  const claimStream = useRequestOwner(key);
+  const claimRealtime = useRequestOwner(key);
+  const [historyStatus, setHistoryStatus] =
+    useState<UseChatReturn['historyStatus']>('complete');
+  const historyOffset = useRef<number | null>(null);
+  const pending = useRef<Promise<void> | null>(null);
 
-  // A load or a stream belongs to the thread it was started for. Switching
-  // threads mid-flight must not let the previous thread's response land in the
-  // newly-selected one.
-  const claimRequest = useRequestOwner(`${appId ?? ''}||${chatSessionId ?? ''}`);
+  // Reset before Home or the panel can start the new thread's first read.
+  useLayoutEffect(() => {
+    historyOffset.current = null;
+    pending.current = null;
+    setHistoryStatus('complete');
+    setTranscript({ messages: [], historyLength: 0 });
+    setError(null);
+    setStreamingText('');
+    setCurrentThinking('');
+    setIsStreaming(false);
+    setIsLoading(false);
+  }, [key]);
 
-  // Reset state when the app or the selected session changes. Switching threads
-  // must clear the transcript: leaving the previous session's messages on
-  // screen reads as though they belong to the newly-selected chat. The
-  // transient stream state goes with it, for the same reason.
-  useEffect(() => {
-    if (
-      currentAppIdRef.current !== appId ||
-      currentSessionIdRef.current !== chatSessionId
-    ) {
-      currentAppIdRef.current = appId;
-      currentSessionIdRef.current = chatSessionId;
-      historyLoadedRef.current = null;
-      setMessages([]);
-      setError(null);
-      setStreamingText('');
-      setCurrentThinking('');
-      setIsStreaming(false);
-      setIsLoading(false);
-    }
-  }, [appId, chatSessionId]);
-
-  /**
-   * Load message history from server
-   */
-  const loadHistory = useCallback(async () => {
-    const targetKey = `${appId ?? ''}||${chatSessionId ?? ''}`;
-    if (historyLoadedRef.current === targetKey) return;
-
-    const isCurrent = claimRequest();
+  const readPage = useCallback(() => {
+    // Both Home and the panel can ask for the same shared transcript.
+    if (pending.current) return pending.current;
+    const isCurrent = claimHistory();
+    const offset = historyOffset.current;
     setIsLoading(true);
     setError(null);
+    const read = async () => {
+      try {
+        const page = await getMessages(appId, chatSessionId, offset ?? 0);
+        if (!isCurrent()) return;
+        if (page.status === 'unavailable')
+          throw new Error('Failed to load message history');
+        historyOffset.current = (offset ?? 0) + page.items.length;
+        setHistoryStatus(page.status);
+        // New turns may arrive during a read, and can shift the next offset.
+        // Prepend only unseen ids; never replace the live end of the thread.
+        setTranscript(({ messages: current, historyLength }) => {
+          // A send returns the reply's id, but the question still has a
+          // temporary id. Match it to the question before that same reply,
+          // so repeated questions and unsaved turns stay distinct.
+          const byReply = new Map(
+            page.items.map((row, i) => [row.id, page.items[i + 1]]),
+          );
+          const live = current.map((row, i) => {
+            if (!row.id.startsWith('temp-')) return row;
+            const saved = byReply.get(current[i + 1]?.id);
+            return saved?.sender === 'human' && saved.text === row.text ? saved : row;
+          });
+          const seen = new Set(live.map((message) => message.id));
+          const older = page.items.filter((message) => !seen.has(message.id));
+          return {
+            messages: [...older.reverse(), ...live],
+            historyLength: historyLength + older.length,
+          };
+        });
+      } catch (err) {
+        if (!isCurrent()) return;
+        console.error('Failed to load message history:', err);
+        setHistoryStatus('unavailable');
+      } finally {
+        if (isCurrent()) {
+          pending.current = null;
+          setIsLoading(false);
+        }
+      }
+    };
+    pending.current = read();
+    return pending.current;
+  }, [appId, chatSessionId, claimHistory]);
 
-    try {
-      const history = await getMessages(appId, chatSessionId);
-      if (!isCurrent()) return;
-      setMessages([...history].reverse());
-      historyLoadedRef.current = targetKey;
-    } catch (err) {
-      if (!isCurrent()) return;
-      console.error('Failed to load message history:', err);
-      setError('Failed to load message history');
-    } finally {
-      if (isCurrent()) setIsLoading(false);
-    }
-  }, [appId, chatSessionId, claimRequest]);
+  const loadHistory = useCallback(
+    () => (historyOffset.current === null ? readPage() : Promise.resolve()),
+    [readPage],
+  );
 
   /**
    * Send a message and handle streaming response. Resolves false when the
@@ -120,7 +149,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
     ): Promise<boolean> => {
       if ((!text.trim() && !fileIds?.length) || isStreaming) return false;
 
-      const isCurrent = claimRequest();
+      const isCurrent = claimStream();
       let failed = false;
       setError(null);
       setIsStreaming(true);
@@ -155,7 +184,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
         ask_for_nps: false,
       };
 
-      setMessages((prev) => [...prev, userMessage]);
+      setTranscript((prev) => ({ ...prev, messages: [...prev.messages, userMessage] }));
 
       let accumulatedText = '';
 
@@ -179,7 +208,10 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
               case 'done':
                 // Replace streaming text with final message
                 if (chunk.message) {
-                  setMessages((prev) => [...prev, chunk.message!]);
+                  setTranscript((prev) => ({
+                    ...prev,
+                    messages: [...prev.messages, chunk.message!],
+                  }));
                 }
                 setStreamingText('');
                 setCurrentThinking('');
@@ -217,7 +249,10 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
             memories: [],
             ask_for_nps: false,
           };
-          setMessages((prev) => [...prev, partialMessage]);
+          setTranscript((prev) => ({
+            ...prev,
+            messages: [...prev.messages, partialMessage],
+          }));
         }
       } finally {
         if (isCurrent()) {
@@ -227,22 +262,28 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
       }
       return !failed;
     },
-    [appId, chatSessionId, isStreaming, claimRequest],
+    [appId, chatSessionId, isStreaming, claimStream],
   );
 
   /**
    * Clear all message history
    */
   const clearHistory = useCallback(async () => {
-    const isCurrent = claimRequest();
+    const isCurrent = claimHistory();
+    pending.current = null;
     setIsLoading(true);
     setError(null);
 
     try {
       await clearMessagesApi(appId, chatSessionId);
       if (!isCurrent()) return;
-      setMessages([]);
-      historyLoadedRef.current = null;
+      claimStream();
+      setIsStreaming(false);
+      setStreamingText('');
+      setCurrentThinking('');
+      setTranscript({ messages: [], historyLength: 0 });
+      historyOffset.current = 0;
+      setHistoryStatus('complete');
     } catch (err) {
       if (!isCurrent()) return;
       console.error('Failed to clear messages:', err);
@@ -250,11 +291,11 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
     } finally {
       if (isCurrent()) setIsLoading(false);
     }
-  }, [appId, chatSessionId, claimRequest]);
+  }, [appId, chatSessionId, claimHistory, claimStream]);
 
   const appendRealtimeExchange = useCallback(
     async (humanText: string, aiText: string) => {
-      const isCurrent = claimRequest();
+      const isCurrent = claimRealtime();
       const entries = [
         { text: humanText.trim(), sender: 'human' as const },
         { text: aiText.trim(), sender: 'ai' as const },
@@ -276,7 +317,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
         app_id: appId,
       }));
 
-      setMessages((current) => [...current, ...optimistic]);
+      setTranscript((prev) => ({ ...prev, messages: [...prev.messages, ...optimistic] }));
       setError(null);
 
       const isCurrentSession = cacheSession();
@@ -297,11 +338,12 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
         throw err;
       }
     },
-    [appId, chatSessionId, claimRequest],
+    [appId, chatSessionId, claimRealtime],
   );
 
   return {
     messages,
+    historyLength,
     isLoading,
     isStreaming,
     streamingText,
@@ -310,6 +352,8 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
     sendMessage,
     clearHistory,
     loadHistory,
+    historyStatus,
+    loadOlder: readPage,
     appendRealtimeExchange,
   };
 }

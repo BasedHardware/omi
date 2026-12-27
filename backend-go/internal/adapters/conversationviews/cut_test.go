@@ -126,10 +126,26 @@ func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
 		}
 	}
 	set("card", map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "start": at}}})
-	for _, query := range []string{poll, ""} { // Where the line lies is not known, so nothing is shown.
-		if body := f.detail("card", query).Body.String(); strings.Contains(body, "kept") || strings.Contains(body, "Synthetic") {
+	for _, query := range []string{poll, ""} { // Nobody can tell which line this means. The living words stay.
+		if body := f.detail("card", query).Body.String(); !strings.Contains(body, "kept first") || !strings.Contains(body, "kept last") {
 			t.Errorf("unreadable mark %q: %s", query, body)
 		}
+	}
+}
+
+// The capture poll answers with recordings that are not a conversation yet. A deletion marks finished conversations, so
+// the poll never has to know the marks: it returns none that can carry one.
+func TestCapturePollNeverReturnsAConversationWithMarks(t *testing.T) {
+	t.Parallel()
+	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+	f.capture("live", listNow.Add(-2*time.Hour), nil)
+	f.capture("card", listNow.Add(-time.Hour), map[string]any{
+		"v3_derived": true, "v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"b"}}},
+		"transcript_segments": []any{map[string]any{"id": "b", "text": "deleted middle", "is_user": true, "start": 2., "end": 5.}},
+	})
+	res := f.poll("")
+	if body := res.Body.String(); res.Code != http.StatusOK || !strings.Contains(body, `"live"`) || strings.Contains(body, "deleted middle") {
+		t.Errorf("%d %s", res.Code, body)
 	}
 }
 

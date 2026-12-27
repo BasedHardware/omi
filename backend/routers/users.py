@@ -109,6 +109,7 @@ from typing import Optional
 from datetime import datetime, time, timedelta
 
 from models.users import (
+    AIUserProfileResponse,
     TranscriptionAllowanceSnapshot,
     ChatUsageQuota,
     ChatQuotaUnit,
@@ -208,6 +209,7 @@ from utils.other.storage import (
     get_speech_sample_signed_urls,
     delete_user_person_speech_samples,
     delete_user_person_speech_sample,
+    sweep_originals,
 )
 from utils.people_stats import apply_people_stats, collect_people_stats
 from utils.webhooks import button_event_webhook, webhook_first_time_setup
@@ -488,7 +490,7 @@ async def run_conversation_batch_purge(
     elif kind == 'session_audio':
         from utils.batch_pipeline.go_session_audio import erase_saved_audio
 
-        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio)
+        run = functools.partial(session_audio_purge_jobs.run, erase=erase_saved_audio, sweep_originals=sweep_originals)
     else:
         run = batch_pipeline_conversation_purge_scans.run_job
     try:
@@ -1691,6 +1693,8 @@ async def _user_subscription_response(
 
     if billed_snapshot:
         subscription = _with_stripe_trial_dates(subscription, billed_snapshot)
+    # Grace keeps a current paid plan, so Basic reconciliation skipped its Stripe read.
+    recovery_snapshot = stripe_snapshot if subscription.plan == PlanType.basic else billed_snapshot
 
     # Populate dynamic fields for the response
     subscription.limits = get_plan_limits(subscription.plan)
@@ -1822,10 +1826,10 @@ async def _user_subscription_response(
         phone_call_quota=phone_call_quota,
         desktop_grandfather_until=desktop_grandfather_until,
         payment_issue=(
-            await read_billing_stripe(billing_recovery.payment_issue_for, uid, subscription, stripe_snapshot)
+            await read_billing_stripe(billing_recovery.payment_issue_for, uid, subscription, recovery_snapshot)
             if is_mobile
             and show_subscription_ui
-            and billing_recovery.needs_payment_issue_lookup(subscription, stripe_snapshot)
+            and billing_recovery.needs_payment_issue_lookup(subscription, recovery_snapshot)
             else None
         ),
         # Test yearly-decline-step-down: the one confirmation after an automatic move to monthly. Read
@@ -2779,14 +2783,6 @@ class UpdateAIUserProfileRequest(BaseModel):
     data_sources_used: int | None = Field(None, ge=0)
     # Current clients say who wrote the text; the backend folds it into the next refresh.
     source: Literal['user_edit', 'exploration'] | None = None
-
-
-class AIUserProfileResponse(BaseModel):
-    profile_text: str | None = None
-    generated_at: Optional[str] = None
-    data_sources_used: int | None = None
-    source: Optional[str] = None
-    refreshed_at: Optional[str] = None
 
 
 @router.get('/v1/users/ai-profile', tags=['users'], response_model=AIUserProfileResponse | None)

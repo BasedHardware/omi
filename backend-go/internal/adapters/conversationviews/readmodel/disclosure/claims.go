@@ -121,28 +121,20 @@ func (c *claims) remove(item any) error {
 }
 
 // leaveOut is _unmarked: the deleted lines the card itself names, by id, or a whole time when their
-// words could not be read.
-func (c *claims) leaveOut(field any) error {
+// words could not be read. A mark that says neither hides nothing: the living words must not go with it.
+func (c *claims) leaveOut(field any) {
 	c.named = map[string]bool{}
-	marks, ok := field.([]any)
-	if !ok && field != nil {
-		return ErrHidden
-	}
-	for _, mark := range marks {
-		known := false
-		for _, item := range as[[]any](as[map[string]any](mark)["ids"]) {
-			if id, ok := validID(item); ok {
+	for _, item := range as[[]any](field) {
+		mark, known := as[map[string]any](item), false
+		for _, one := range as[[]any](mark["ids"]) {
+			if id, ok := validID(one); ok {
 				c.named[id], known = true, true
 			}
 		}
-		if known {
-			continue
-		}
-		if err := c.remove(mark); err != nil {
-			return err
+		if cut, err := interval(mark["start"], mark["end"]); !known && err == nil {
+			c.removed = append(c.removed, cut)
 		}
 	}
-	return nil
 }
 
 // without is the card without the lines it names, and whether it stores one of them. Lines that were
