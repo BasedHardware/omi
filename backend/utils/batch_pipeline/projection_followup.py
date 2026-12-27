@@ -1118,7 +1118,8 @@ class ProjectionFollowups:
                         part_index=part_index,
                         **policy_options,
                     )
-                    if receipt['state'] != 'ready':
+                    # Settlement updates this receipt in place only after the transaction commits.
+                    if receipt.get('state') != 'ready':
                         raise
             _READY.set(True)
             # Usage is resolved only when every sibling has ready receipts;
