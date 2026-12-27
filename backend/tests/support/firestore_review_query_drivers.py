@@ -41,6 +41,11 @@ def entries():
             setup=_changes_seed,
         ),
         DriverEntry(
+            'database.review_erasure._erase',
+            base={'uid': UID, 'spoken': {'c1': NOW}},
+            neutrals={'until': (None, 'compared with rows that were read; it never changes a query')},
+        ),
+        DriverEntry(
             'database.review_erasure.erase_review',
             base={'uid': UID, 'spoken': {'c1': NOW}},
             neutrals={'jobs': (None, 'rows that are deleted afterwards; it never changes a query')},
@@ -72,21 +77,13 @@ def entries():
 # Preserve the existing outside drivers by identity; add this feature's owned profiles.
 from tests.support import firestore_outside_query_drivers as outside
 
-ERASURE = (
-    CoveredByEntry(
-        'database.review_erasure._found',
-        covered_by=('database.review_erasure.erase_review',),
-        reason='Reads three collections of one owner whole, without a filter or an order; it needs no index.',
-    ),
-    CoveredByEntry(
-        'database.review_erasure._erase',
-        covered_by=('database.review_erasure.erase_review',),
-        reason='Names the three collections; _found reads them.',
-        expect_observed=False,
-    ),
+ERASURE = CoveredByEntry(
+    'database.review_erasure._found',
+    covered_by=('database.review_erasure._erase', 'database.review_erasure.erase_review'),
+    reason='Reads each of the three collections of one owner whole, without a filter or an order; it needs no index.',
 )
 registry_extension = SimpleNamespace(
     DRIVERS={**outside.DRIVERS, **{entry.function: entry for entry in entries()}},
-    COVERED_BY={**outside.COVERED_BY, **{entry.function: entry for entry in ERASURE}},
+    COVERED_BY={**outside.COVERED_BY, ERASURE.function: ERASURE},
     SKIPS=outside.SKIPS,
 )

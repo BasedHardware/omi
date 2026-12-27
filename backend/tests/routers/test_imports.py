@@ -157,6 +157,10 @@ class _FakeWriteBatch:
     def delete(self, ref):
         self._deletes.append(ref.id)
 
+    def set(self, ref, data):
+        assert not self._deletes, 'what Review still keeps is owed in the commit that deletes the conversations'
+        self._store.owed[ref.id] = data
+
     def commit(self):
         self._store.batch_commit_sizes.append(len(self._deletes))
         for cid in self._deletes:
@@ -223,8 +227,13 @@ class _FakeFirestoreForSelectiveDelete:
         self.recorded_filters = []
         self.batch_commit_sizes = []
         self.queried_uids = []
+        self.owed = {}
 
     def collection(self, name):
+        if name == 'review_erasure_jobs':
+            return SimpleNamespace(
+                document=lambda key: SimpleNamespace(id=key, delete=lambda: self.owed.__setitem__(key, 'done'))
+            )
         assert name == 'users'
         return _FakeUsersCollection(self)
 
@@ -276,6 +285,7 @@ class TestSelectiveDeleteLimitlessConversations:
         assert (flt.field_path, flt.op_string, flt.value) == ("imported", "==", True)
         # Batched in chunks of batch_size=2 (2 + 1)
         assert fake_db.batch_commit_sizes == [2, 1]
+        assert list(fake_db.owed.values()) == ['done', 'done']
         # Refreshed once per unique folder_id and invalidated people stats once
         assert folder_refreshes == [(UID, "f1"), (UID, "f2")]
         assert invalidated == [UID]
