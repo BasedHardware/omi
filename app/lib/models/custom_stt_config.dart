@@ -108,6 +108,11 @@ class CustomSttConfig {
 
     // Merge user params with defaults (user values override defaults)
     if (params != null && params!.isNotEmpty) {
+      // A saved legacy override (including automatic detection) takes precedence over the
+      // provider's default hint. An explicit languages[] in params still wins over language.
+      if (_targetsOpenAi && params!.containsKey('language')) {
+        defaultParams.remove(OpenAiTranscribe.languagesParam);
+      }
       config['params'] = {...defaultParams, ...params!};
     }
 
@@ -228,7 +233,7 @@ class CustomSttConfig {
       port: saved.port,
       requestType: saved.requestType,
       headers: saved.headers,
-      params: params == null || params.isEmpty ? params : OpenAiTranscribe.migrateParams(params),
+      params: params == null || params.isEmpty ? params : OpenAiTranscribe.migrateParams(params, forStorage: true),
       audioFieldName: saved.audioFieldName,
       schemaJson: saved.schemaJson,
       sendRawAudioToOmi: saved.sendRawAudioToOmi,

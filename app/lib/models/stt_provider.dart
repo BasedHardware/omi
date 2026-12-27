@@ -63,7 +63,7 @@ class OpenAiTranscribe {
   /// [params] of a request to OpenAI's endpoint, moved off the retired models and fitted to
   /// gpt-transcribe. Only call it for requests to api.openai.com; other servers keep their params.
   /// Params that already name another model (for example the diarize model) are left alone.
-  static Map<String, String> migrateParams(Map<String, String> params) {
+  static Map<String, String> migrateParams(Map<String, String> params, {bool forStorage = false}) {
     final out = Map<String, String>.from(params);
     if (isRetiredModel(out['model'])) out['model'] = model;
     if (out['model'] != model) return out;
@@ -73,7 +73,13 @@ class OpenAiTranscribe {
     final language = out.remove('language');
     if (!out.containsKey(languagesParam)) {
       final code = languageCode(language);
-      if (code != null) out[languagesParam] = code;
+      if (code != null) {
+        out[languagesParam] = code;
+      } else if (forStorage && language != null) {
+        // An explicit auto-detect setting must suppress the provider default after reload.
+        // Keep it in storage only. On the wire, detection means omitting both fields.
+        out['language'] = language;
+      }
     }
     return out;
   }

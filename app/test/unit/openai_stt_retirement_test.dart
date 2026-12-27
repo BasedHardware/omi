@@ -179,6 +179,72 @@ void main() {
       expect(paramsOf(config), {'model': 'gpt-transcribe', 'response_format': 'json'});
     });
 
+    for (final withModel in [false, true]) {
+      for (final hint in ['fr-CA', 'auto', 'multi', '']) {
+        test('saved language override "$hint" beats the provider default (params.model: $withModel)', () {
+          final saved = load({
+            'provider': 'openai',
+            'model': 'whisper-1',
+            'language': 'en',
+            'params': {'language': hint, if (withModel) 'model': 'whisper-1'},
+          });
+          final reloaded = load(saved.toJson());
+          expect(reloaded.toJson(), saved.toJson());
+          for (final config in [saved, reloaded]) {
+            expect(paramsOf(config), {
+              'model': 'gpt-transcribe',
+              'response_format': 'json',
+              if (hint == 'fr-CA') 'languages[]': 'fr',
+            });
+          }
+        });
+      }
+    }
+
+    test('an explicit new language hint wins over a legacy field and the default', () {
+      final config = load({
+        'provider': 'openai',
+        'language': 'en',
+        'model': 'whisper-1',
+        'params': {'language': 'fr', 'languages[]': 'es'},
+      });
+      expect(paramsOf(config), {'model': 'gpt-transcribe', 'response_format': 'json', 'languages[]': 'es'});
+    });
+
+    test('custom requests retain explicit auto-detection across migration and reload', () {
+      final saved = load({
+        'provider': 'custom',
+        'language': 'en',
+        'url': openAiUrl,
+        'params': {'language': 'auto', 'model': 'whisper-1'},
+      });
+      expect(paramsOf(load(saved.toJson())), {'model': 'gpt-transcribe', 'response_format': 'json'});
+    });
+
+    test('auto-detection survives a reload through to the multipart request', () async {
+      final saved = load({
+        'provider': 'openai',
+        'language': 'en',
+        'params': {'model': 'whisper-1', 'language': 'auto'},
+      });
+      final provider = SchemaBasedSttProvider(
+        apiUrl: openAiUrl,
+        schema: SttResponseSchema.openAI,
+        defaultHeaders: const {},
+        defaultFields: paramsOf(load(saved.toJson())),
+        audioFieldName: 'file',
+        client: MockClient((request) async {
+          final body = utf8.decode(request.bodyBytes, allowMalformed: true);
+          expect(body, contains('name="model"\r\n\r\ngpt-transcribe'));
+          expect(body, isNot(contains('name="language"')));
+          expect(body, isNot(contains('name="languages[]"')));
+          return http.Response('{"text":"bonjour"}', 200);
+        }),
+      );
+      final result = await provider.transcribe(wav(1), audioOffsetSeconds: 0);
+      expect(result!.segments.single.text, 'bonjour');
+    });
+
     test('hand-edited request params are moved too', () {
       final config = load({
         'provider': 'openai',
