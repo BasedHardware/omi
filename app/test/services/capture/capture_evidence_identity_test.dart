@@ -166,7 +166,7 @@ void main() {
       wals.last.markCorrupted();
       await world.wal.syncs.phone.deleteAllCorruptedWals();
       await world.wal.syncs.phone.deleteAllPendingWals();
-      await world.wal.syncs.phone.deleteAllSyncedWals();
+      await world.wal.syncs.phone.deleteAllSyncedWals(includeUnconfirmed: true);
       expect(await world.wal.syncs.phone.getAllWals(), isEmpty);
 
       await captureSeconds(1, frameCursor: 40000);

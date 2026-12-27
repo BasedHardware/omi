@@ -82,6 +82,9 @@ class _FakeLocalSync implements LocalWalSync {
   }
 
   @override
+  Future<void Function()?> reserveStorageSpool(int bytes, {required int admittedGeneration}) async => () {};
+
+  @override
   Future<bool> ensureStorageAdmission({required int bytes, required int admittedGeneration}) async => admit;
 
   @override
