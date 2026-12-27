@@ -116,6 +116,7 @@ _SYS_MODULE_NAMES = [
     "utils.conversations.history_gate",
     "utils.conversations.transcript_for_llm",
     "utils.conversations.layer",
+    "utils.conversations.list_rows",
     "utils.observability",
     "utils.observability.fallback",
     "utils.observability.transcript_omissions",
@@ -474,7 +475,10 @@ sys.path.insert(0, str(BACKEND_DIR))
 fallback_mod = _stub_module("utils.observability.fallback")
 fallback_mod.record_fallback = MagicMock()
 fallback_mod.bucket_outcome = fallback_mod.bucket_reason = fallback_mod.safe_label = str
-_stub_module("utils.observability.transcript_omissions").reader = lambda _site: lambda read: read
+omissions_mod = _stub_module("utils.observability.transcript_omissions")
+omissions_mod.reader = lambda _site: lambda read: read
+omissions_mod.record_invalid_row = MagicMock()
+_stub_module("utils.conversations.list_rows").readable_list_transcript = lambda _row, _site=None: True
 
 # Now load the shared service modules
 _load_module_from_file("utils.model_text", BACKEND_DIR / "utils" / "model_text.py")
