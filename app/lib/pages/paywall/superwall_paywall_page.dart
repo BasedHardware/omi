@@ -8,6 +8,7 @@ import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
+import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
 import 'package:omi/services/billing/superwall_session.dart';
@@ -48,6 +49,10 @@ class SuperwallPaywallPage extends StatefulWidget {
   /// onboarding placement hides its own close control when it is true and shows it when it is
   /// absent, so the agency's designs and their test stay one set of paywalls.
   static const hardParam = 'omi_hard';
+
+  /// The placement param that lets a paywall show its "Have a code?" button. Absent (a reader with
+  /// nothing to redeem, or a build that cannot open the sheet): the paywall shows its text instead.
+  static const codeEntryParam = 'omi_code_entry';
 
   /// The route's result when Superwall showed nothing (skipped, holdout, no audience match, error,
   /// not ready, timeout).
@@ -99,10 +104,12 @@ class SuperwallPaywallPage extends StatefulWidget {
     required String placement,
     required bool hard,
     required PaywallOffer offer,
+    bool codeEntry = false,
   }) =>
       {
         'source': source,
         if (hard) hardParam: true,
+        if (codeEntry) codeEntryParam: true,
         if (placement == SuperwallService.checkoutAbandonedPlacement) 'interval': 'year',
         ...SuperwallSession.priceAttributes(offer),
       };
@@ -161,6 +168,9 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   /// The paywall was registered hard: its own close control is hidden for this presentation.
   bool _openedHard = false;
 
+  /// Read once, when the paywall is registered: its params must not change while it is shown.
+  late final bool _codeEntry = context.read<UsageProvider>().canRedeemPrepaidCode;
+
   bool get _held => widget.hold?.value == true;
 
   void _holdChanged() {
@@ -173,7 +183,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     _openedHard = _held;
     widget.hold?.addListener(_holdChanged);
     SuperwallPurchases.attach(this);
-    SuperwallPaywallActions.attach(_onBuyAction);
+    SuperwallPaywallActions.attach(_onCustomAction);
     if (widget.source == 'home_next_launch' && widget.placement == null) {
       // iOS can suspend SDK configuration until foreground. Do not time out the automatic
       // Home route or accept stale preparation results while the app is away.
@@ -225,7 +235,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     _boughtTimer?.cancel();
     widget.hold?.removeListener(_holdChanged);
     SuperwallPurchases.detach(this);
-    SuperwallPaywallActions.detach(_onBuyAction);
+    SuperwallPaywallActions.detach(_onCustomAction);
     super.dispose();
   }
 
@@ -279,6 +289,26 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     _emitAction(SuperwallPaywallActionAction.close, SuperwallPaywallActionOutcome.none);
     PlatformManager.instance.analytics.upgradeModalDismissed();
     _pop(false);
+  }
+
+  void _onCustomAction(String action) => action == SuperwallPaywallActions.redeemCode
+      ? unawaited(_redeemCode())
+      : _onBuyAction(action == SuperwallPaywallActions.buyYearly);
+
+  /// The paywall's "Have a code?": the same sheet as today's paywall. A redeemed code is Pro, so the
+  /// page closes as it does after a purchase.
+  Future<void> _redeemCode() async {
+    if (_busy || _closed || !_presented || !context.read<UsageProvider>().canRedeemPrepaidCode) return;
+    setState(() => _busy = true);
+    var redeemed = false;
+    try {
+      redeemed = await showPrepaidCodeSheet(context);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!redeemed) return;
+    await SuperwallService.setPaid(true);
+    _pop(true);
   }
 
   /// An Android paywall's custom buy action ([SuperwallPaywallActions]): the same checkout, and
@@ -394,7 +424,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     return sw.PaywallView(
       placement: _placement,
       params: SuperwallPaywallPage.placementParams(
-          source: widget.source, placement: _placement, hard: _openedHard, offer: _offer!),
+          source: widget.source, placement: _placement, hard: _openedHard, codeEntry: _codeEntry, offer: _offer!),
       onPresent: (info) => unawaited(() async {
         final experimentId = info.experiment?.id ?? '';
         var variantId = '';
