@@ -27,6 +27,7 @@ from config import held_backlog
 from utils.enrichment import outbox as reprocess
 from database.outbox_firestore import FirestoreEnrichmentOutbox
 from config.sync_reprocess import settle_seconds
+from utils.batch_pipeline.projection_receipts import followup_receipt
 from utils.batch_pipeline.held_terminal import assignment_held_without_recovery, held_without_recovery
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.server_batch import manual_end_marker_enabled
@@ -98,7 +99,6 @@ from utils.batch_pipeline import tail_priority_metrics
 from utils.conversations.v3.policy import native_manual_binding
 from database.batch_pipeline_projection_session import (
     ProjectionSession as ProjectionSession,
-    followup_receipt,
     visible_outputs,
     SOURCE_DELETED_JOBS,
     check_retained_target,

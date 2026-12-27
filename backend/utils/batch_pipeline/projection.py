@@ -43,9 +43,9 @@ from config.record_latency import recent_native_record
 from config.reliability_experiments import enabled as experiment
 from database import batch_pipeline_projection_release as projection_release
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay, ProjectionStore
-from database.batch_pipeline_projection_session import followup_parts
 from database.batch_pipeline_projection_protocol import ProjectionGenerationAmbiguous
 from database.batch_pipeline_projection_protocol import ProjectionPredecessorPending
+from utils.batch_pipeline.projection_receipts import followup_parts
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim, publish_client_completion
 from utils.batch_pipeline import capture_latency, commit_to_text, frame_outcomes, tail_priority_metrics, wal_pair_sample
 from utils.batch_pipeline.projection_closing_retry import OwnerHints

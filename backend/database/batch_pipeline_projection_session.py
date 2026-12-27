@@ -41,6 +41,7 @@ from database.privacy_ttl_cache import ttl_seconds
 
 from database.sync_ledger import sync_content_ledger_ref, LEDGER_RETENTION_DAYS
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
+from utils.batch_pipeline.projection_receipts import followup_receipt
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.input_retention import INPUT_AGE_DELETED_FIELD, age_deleted
 from utils.batch_pipeline.projection_delivery import assert_delivery_claim
@@ -145,26 +146,6 @@ def check_retained_target(client, transaction, binding):
         row = ref.get(transaction=transaction, field_paths=[RETAINED_AT]).to_dict() or {}
         if RETAINED_AT in row:
             raise ProjectionBlocked('retained without transcription')
-
-
-def followup_receipt(entry: dict, receipt: dict) -> dict:
-    """A released piece owes no notes, even when a live target owes its own retry.
-
-    Also cover receipts persisted by an older worker before a crash. Keep the
-    decision on the piece so an unchanged target retains its ordinary policy.
-    """
-    if receipt and (receipt.get('backlog_release') is True or historical_tier.release_transcript_only(entry)):
-        return {**receipt, 'backlog_release': True, 'silent_redrive': True, 'enrichment_required': False}
-    return receipt
-
-
-def followup_parts(entry: dict):
-    parts = entry.get('projection_parts')
-    if not parts:
-        yield None, followup_receipt(entry, entry['projection'])
-        return
-    for key in sorted(parts, key=int):
-        yield int(key), followup_receipt(entry, parts[key])
 
 
 def visible_outputs(

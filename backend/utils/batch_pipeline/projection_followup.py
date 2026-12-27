@@ -45,10 +45,10 @@ from database.batch_pipeline_projection_session import (
     ProjectionSession,
     FollowupPrivacyProof,
     ready_followup_privacy_ids,
-    followup_parts,
 )
 from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline import followup_push, push_pace
+from utils.batch_pipeline.projection_receipts import followup_parts
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, text_written_at
 from utils.batch_pipeline.projection import (
     error_site_field,
