@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from database import conversations as conversations_db
+from database import conversations as conversations_db, review_erasure
 from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestore,
     StrictFirestoreDocument,
@@ -121,6 +121,10 @@ class _FakeDocumentReference(StrictFirestoreDocument):
             from google.api_core.exceptions import AlreadyExists
 
             raise AlreadyExists(f'{self.path} already exists')
+        self.data = data
+        self.exists = True
+
+    def set(self, data: dict) -> None:
         self.data = data
         self.exists = True
 
@@ -339,6 +343,7 @@ def test_delete_conversation_without_children_still_deletes_the_document(store):
         'users/uid-1/conversations/conv-1',
         'users/uid-1/transcript_corrections/conv-1',
         'users/uid-1/summary_auto_retry/conv-1',
+        review_erasure.job('uid-1', {'conv-1': None}, store)[0].path,  # Nothing is owed any more.
         'users/uid-1/pipeline_ledger/conv-1',
     ]
 

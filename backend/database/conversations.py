@@ -4417,8 +4417,7 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
     started = conversation_ref.get(field_paths=['started_at', 'created_at']).to_dict() or {}
-    spoken = {conversation_id: spoken_at(started)}
-    review_erasure.erase_quotes(uid, spoken, firestore_client=db)
+    spoken = review_erasure.owe(uid, conversation_id, spoken_at(started), firestore_client=db)
     for sub in conversation_ref.collections():
         if merge_claim is not None and sub.id == transcript_multipart.COLLECTION:
             continue  # The parent delete can still be refused. It takes the parts with it.
@@ -4493,7 +4492,7 @@ def delete_imported_limitless_conversations(
     ``deleted_conversations`` tombstones so users can cleanly re-import.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    bounded_batch_size = max(1, min(int(batch_size), 500))
+    bounded_batch_size = max(1, min(int(batch_size), 499))
     coll_ref = client.collection('users').document(uid).collection(conversations_collection)
     query = coll_ref.where(filter=FieldFilter('imported', '==', True))
 
@@ -4522,21 +4521,19 @@ def delete_imported_limitless_conversations(
         delete_conversation(uid, cid)
 
     batch_delete_ids = list(spoken)
-    if batch_delete_refs:
-        # First, because a retry no longer finds the rows that are already gone. Then for what was asked meanwhile.
-        review_erasure.erase_review(uid, spoken, firestore_client=client)
+    owed = []
+    for start in range(0, len(batch_delete_refs), bounded_batch_size):
         batch = client.batch()
-        pending = 0
-        for ref in batch_delete_refs:
+        refs = batch_delete_refs[start : start + bounded_batch_size]
+        # In the same commit: a retry no longer finds these rows, so only this knows what Review still keeps of them.
+        job, owes = review_erasure.job(uid, {ref.id: spoken[ref.id] for ref in refs}, client)
+        batch.set(job, owes)
+        owed.append(job)
+        for ref in refs:
             batch.delete(ref)
-            pending += 1
-            if pending >= bounded_batch_size:
-                batch.commit()
-                batch = client.batch()
-                pending = 0
-        if pending > 0:
-            batch.commit()
-        review_erasure.erase_review(uid, spoken, firestore_client=client)
+        batch.commit()
+    if owed:
+        review_erasure.erase_review(uid, spoken, jobs=owed, firestore_client=client)
 
     deleted_ids = [*full_delete_ids, *batch_delete_ids]
     if deleted_ids:

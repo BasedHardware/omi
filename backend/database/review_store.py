@@ -112,11 +112,11 @@ def enqueue_review_proposal(
 
     @firestore.transactional
     def enqueue(tx):
-        from database.dream_effect_fence import assert_active
-        from database.review_change_sources import require_sources
+        from database.review_change_sources import sources_deleted
 
-        assert_active(uid, tx)
-        require_sources(uid, tx, [item.source_ref or '', *((source or {}).get('records') or {})])
+        validate_records(uid, tx, (source or {}).get('fences'))
+        if sources_deleted(uid, tx, item, source):
+            raise ReviewStale('Question source deleted')
         budget = (budget_ref.get(transaction=tx).to_dict() or {}) if is_agent or dream_run_id else {}
         current = decode_doc(uid, ref.get(transaction=tx).to_dict()) or {}
         if marker is not None and marker.get(transaction=tx).exists:
@@ -231,11 +231,20 @@ def remaining_today(uid: str, now: datetime | None = None) -> int:
 
 
 def offer_item(uid: str, item: ReviewItem | ReviewItemV2, source: dict, version: str) -> bool:
-    """Atomically publish a version, preserving unanswered/terminal receipts."""
+    """Atomically publish a version, preserving unanswered/terminal receipts.
+
+    The caller read the question earlier. It is not offered once it is closed or its conversation is deleted.
+    """
+    from database.review_change_sources import sources_deleted
+
     ref = user(uid).collection('review_answers').document(safe_id(item.item_id))
+    proposal = user(uid).collection('review_proposals').document(safe_id(item.item_id))
 
     @firestore.transactional
     def offer(tx):
+        asked = proposal.get(transaction=tx, field_paths=['status']).to_dict() or {}
+        if asked.get('status', 'pending') != 'pending' or sources_deleted(uid, tx, item, source):
+            return False
         data = decode_doc(uid, ref.get(transaction=tx).to_dict()) or {}
         if data.get('state') == 'applying':
             return False

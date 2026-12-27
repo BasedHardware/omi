@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from database import review_store as store
 from models.agent_refs import base_ref
@@ -81,13 +81,50 @@ def _stored(uid: str, collection: str, ids: Iterable[str], fields: Sequence[str]
     }
 
 
-def require_sources(uid: str, tx, refs: Iterable[str]) -> None:
-    """Deleting a conversation erases its questions once, so none may be stored after that."""
-    for path in sorted({base_ref(ref) for ref in refs if ref.startswith('conversations/')}):
-        collection, key = path.split('/', 1)
-        row = store.user(uid).collection(collection).document(key).get(field_paths=['deleted'], transaction=tx)
-        if not row.exists or (row.to_dict() or {}).get('deleted'):
-            raise store.ReviewStale('Question source deleted')
+def _cited(value: Any) -> Iterator[str]:
+    """The conversations that a question or an edit names, as a ref, by an id field or by type and id."""
+    if isinstance(value, str) and value.startswith('conversations/'):
+        yield base_ref(value).removeprefix('conversations/')
+    elif isinstance(value, Mapping):
+        yield value.get('conversation_id') or ''
+        if 'conversation' in (value.get('type'), value.get('kind'), value.get('source_type')):
+            yield value.get('id') or value.get('source_id') or ''
+        for pair in value.items():
+            for part in pair:
+                yield from _cited(part)
+    elif isinstance(value, (list, tuple)):
+        for part in value:
+            yield from _cited(part)
+
+
+def _asked_about(item: Any, source: Mapping[str, Any]) -> set[str]:
+    """The conversations whose words a question can show.
+
+    A stored record counts by its own name only. Its fields also name conversations that are rightly gone: those
+    merged into this one, or one of several that a memory came from. So do the ids of a task candidate's evidence.
+    """
+    stored = {'records', 'fences', 'auxiliary', 'evidence_refs'}
+    named = {key: value for key, value in source.items() if key not in stored}
+    cited = _cited([item.model_dump(mode='python'), named, list(source.get('records') or {})])
+    return {cid for cid in cited if cid and '/' not in cid}
+
+
+def sources_deleted(uid: str, tx, item: Any, source: Mapping[str, Any] | None) -> bool:
+    """Whether a conversation behind this question is deleted, or accepted for deletion.
+
+    Deleting a conversation erases its questions once, so none may be stored or offered after that.
+    """
+    owner = store.user(uid)
+    ids = sorted(_asked_about(item, source or {}))
+    cards = [owner.collection('conversations').document(cid) for cid in ids]
+    tombstones = [owner.collection('deleted_conversations').document(cid) for cid in ids]
+    if not ids:
+        return False
+    found = store.client().get_all(cards + tombstones, field_paths=['deleted'], transaction=tx)
+    here = {row.reference.path: row.to_dict() or {} for row in found if row.exists}
+    return any(ref.path in here for ref in tombstones) or any(
+        here.get(ref.path, {'deleted': True}).get('deleted') for ref in cards
+    )
 
 
 def without_marked(uid: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

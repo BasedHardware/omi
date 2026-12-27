@@ -884,6 +884,7 @@ class StrictFirestore:
             _STT_DISPATCH_FIELDS,
             ['processing_tier'],
             ['folder_id'],
+            ['deleted'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
             ['id'],

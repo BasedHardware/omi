@@ -10,11 +10,24 @@ import fakeredis
 from google.cloud.firestore_v1.batch import WriteBatch
 import pytest
 
+from database import _client as database_client
 from database import conversations, legal_holds, redis_db, users
 from database import review_changes, review_erasure, review_store, review_transcript_changes
+from database.go_conversation_purge import GO_SESSION_BINDING
 from database.review_changes import AgentEdit
 from database.review_overlay_merge import transfer
-from models.review import ChangeRef, ReviewAnswerV2, ReviewChange, ReviewItem, SpellingItem
+from models.review import (
+    AgentProposalItem,
+    ChangeRef,
+    ReviewAnswerV2,
+    ReviewChange,
+    ReviewEvidence,
+    ReviewItem,
+    ReviewItemV2,
+    SpeakerItem,
+    SpellingItem,
+    TaskItem,
+)
 from models.review_context import build_context
 from tests.integration.test_card_delete_atomic_firestore import _busy, _delete, _hold
 from tests.integration.test_conversation_batch_purge_emulator import _drain_erasures, plane, route  # noqa: F401
@@ -123,6 +136,18 @@ def _offer(plane):
     row = review_store.list_proposals(plane.uid)[0]
     item = ReviewItem.model_validate(row['item'])
     assert review_store.offer_item(plane.uid, item, row['source'], row['evidence_version'])
+
+
+def _owed(plane):
+    return [row.to_dict() for row in plane.client.collection(review_erasure.JOBS).stream()]
+
+
+def _later(monkeypatch, **after):
+    """The reconciler's pass at a time when what a delete left behind is due."""
+    now = review_erasure._now() + timedelta(**after)
+    monkeypatch.setattr(review_erasure, '_now', lambda: now)
+    monkeypatch.setattr(database_client, 'get_firestore_client', review_store.client)
+    return review_erasure.reconcile()
 
 
 def _raw(plane, collection):
@@ -236,44 +261,67 @@ def imported(plane):
 
 
 def test_deleting_imported_cards_takes_their_history_too(monkeypatch, plane, imported):
-    erase = review_erasure.erase_review
+    owes = review_erasure.job
 
     def ask_meanwhile(*args, **kwargs):
-        monkeypatch.setattr(review_erasure, 'erase_review', erase)
-        erase(*args, **kwargs)
+        monkeypatch.setattr(review_erasure, 'job', owes)
         item = _question('gone').model_copy(update={'item_id': 'spelling:late'})
         review_store.enqueue_review_proposal(plane.uid, item, source=imported, evidence_version='v1')
+        return owes(*args, **kwargs)
 
-    monkeypatch.setattr(review_erasure, 'erase_review', ask_meanwhile)
+    monkeypatch.setattr(review_erasure, 'job', ask_meanwhile)
     result = conversations.delete_imported_limitless_conversations(plane.uid, firestore_client=plane.client)
     assert result['batch_deleted_ids'] == ['gone']
-    assert _where(plane) == set()
+    assert _where(plane) == set() and _owed(plane) == []
+    assert len(_raw(plane, 'review_proposals')) == 2
     assert set(_changes(plane)) == {'title-kept', 'task'}
 
 
-def test_an_import_delete_that_stops_half_way_leaves_no_history(monkeypatch, plane, imported):
+def test_an_import_delete_that_stops_after_its_commit_is_finished(monkeypatch, plane, imported):
     commit = WriteBatch.commit
 
     def lost(batch, *args, **kwargs):
         commit(batch, *args, **kwargs)
         raise RuntimeError('stopped here')
 
-    monkeypatch.setattr(WriteBatch, 'commit', lost)
-    with pytest.raises(RuntimeError):
-        conversations.delete_imported_limitless_conversations(plane.uid, firestore_client=plane.client)
+    with monkeypatch.context() as stopped:
+        stopped.setattr(WriteBatch, 'commit', lost)
+        with pytest.raises(RuntimeError):
+            conversations.delete_imported_limitless_conversations(plane.uid, firestore_client=plane.client)
     assert not _rows(plane, 'conversations').document('gone').get().exists
-    assert _where(plane) == set()
+    # A retry finds no card, so it is the owed row that still knows it.
+    result = conversations.delete_imported_limitless_conversations(plane.uid, firestore_client=plane.client)
+    assert result['deleted_count'] == 0 and _where(plane)
+
+    assert _later(monkeypatch, minutes=29) == 0 and _where(plane)
+    assert _later(monkeypatch, minutes=2) == 1
+    assert _where(plane) == set() and _owed(plane) == []
+    assert set(_changes(plane)) == {'title-kept', 'task'}
+
+
+def test_each_batch_of_imported_cards_owes_its_own(plane, monkeypatch):
+    for cid in ('gone', 'kept'):
+        _edit_title(plane, cid)
+        patch = {'imported': True, 'source': 'limitless', 'transcript_segments': []}
+        _rows(plane, 'conversations').document(cid).update(patch)
+    owed = []
+    erase = review_erasure.erase_review
+    monkeypatch.setattr(
+        review_erasure, 'erase_review', lambda *a, **k: (owed.extend(_owed(plane)), erase(*a, **k)) and None
+    )
+    conversations.delete_imported_limitless_conversations(plane.uid, firestore_client=plane.client, batch_size=1)
+    assert sorted([known['id'] for known in row['conversations']] for row in owed) == [['gone'], ['kept']]
+    assert _raw(plane, 'review_changes') == {} and _owed(plane) == []
 
 
 def test_a_quote_written_while_the_card_is_being_deleted_goes_too(monkeypatch, plane):
-    erase, source = review_erasure.erase_quotes, _source(plane, 'gone')
+    owe, source = review_erasure.owe, _source(plane, 'gone')
 
     def late(*args, **kwargs):
-        monkeypatch.setattr(review_erasure, 'erase_quotes', erase)
-        erase(*args, **kwargs)
         _edit_task(plane, 'gone', named=False, source=source)
+        return owe(*args, **kwargs)
 
-    monkeypatch.setattr(review_erasure, 'erase_quotes', late)
+    monkeypatch.setattr(review_erasure, 'owe', late)
     conversations.delete_conversation(plane.uid, 'gone')
     assert _where(plane) == set()
     assert set(_changes(plane)) == {'task'}
@@ -325,24 +373,111 @@ def test_no_question_is_stored_with_a_deleted_card(monkeypatch, plane, route, er
     assert _raw(plane, 'review_proposals') == {}
 
 
+def _speaker(cid):
+    speaker = SpeakerItem(
+        prompt_id='p',
+        conversation_id=cid,
+        conversation_title=SAID,
+        start=0,
+        end=4,
+        candidates=[],
+        affected_conversation_count=1,
+        context=[],
+    )
+    return ReviewItem(item_id='speaker:p', kind='speaker', title='Who?', created_at=NOW, quote=SAID, speaker=speaker), {
+        'conversation_id': cid
+    }
+
+
+def _task(cid):
+    evidence = ReviewEvidence(quote=SAID, conversation_id=cid, conversation_title=SAID)
+    task = TaskItem(candidate_id='t', description='Pack', evidence=evidence)
+    # The candidate also names a card that is long gone. It holds none of its words.
+    source = {'evidence_refs': [{'kind': 'conversation', 'id': 'merged-away'}, {'kind': 'conversation', 'id': cid}]}
+    return ReviewItem(item_id='task:t', kind='task', title='Add?', created_at=NOW, quote=SAID, task=task), source
+
+
+def _proposal(cid):
+    edit = {'kind': 'title', 'target': f'conversations/{cid}', 'before': SAID, 'after': 'Trip', 'reason': 'Clearer'}
+    edit['evidence'] = [f'conversations/{cid}#s1']
+    proposal = AgentProposalItem.model_validate({'edit': edit, 'target_label': SAID})
+    item = ReviewItemV2(
+        item_id='agent_proposal:a', kind='agent_proposal', title='Title', created_at=NOW, agent_proposal=proposal
+    )
+    return item, {}
+
+
+@pytest.mark.parametrize('question', [lambda cid: (_question(cid), {}), _speaker, _task, _proposal])
+@pytest.mark.parametrize('how', ['erased', 'accepted', 'tombstoned', 'imported', 'redirected'])
+def test_a_question_read_before_the_delete_is_not_offered_after_it(monkeypatch, plane, route, question, how):
+    """Whoever lists the questions has read them by now, with their words."""
+    (item, source), (other, other_source) = question('gone'), question('kept')
+    if how == 'accepted':
+        _busy(monkeypatch, route)
+    if how in {'erased', 'accepted'}:
+        assert _delete(route).status_code == 204
+    elif how == 'tombstoned':
+        _rows(plane, 'deleted_conversations').document('gone').set({'deleted_at': NOW})
+    elif how == 'redirected':
+        _rows(plane, 'conversations').document('gone').set({'id': 'gone', 'deleted': True, 'sync_merged_into': 'kept'})
+    else:
+        _rows(plane, 'conversations').document('gone').delete()
+    assert review_store.offer_item(plane.uid, item, source, 'v1') is False
+    assert _raw(plane, 'review_answers') == {}
+    assert review_store.offer_item(plane.uid, other, other_source, 'v1') is True
+
+
+def test_a_question_that_was_closed_meanwhile_is_not_offered(plane):
+    """It named the deleted card in a stored record only, which is no reason to refuse it by itself."""
+    about = {'records': {'memory_items/m': {'content': SAID, 'evidence': [{'conversation_id': 'gone'}]}}}
+    item = _question('kept')
+    review_store.enqueue_review_proposal(plane.uid, item, source=about, evidence_version='v1')
+    conversations.delete_conversation(plane.uid, 'gone')
+    assert review_store.offer_item(plane.uid, item, about, 'v1') is False
+    assert _where(plane) == set()
+
+
+def test_a_question_about_a_merged_card_is_still_asked(plane):
+    """Its record names the cards it was made of. They are gone, and rightly so."""
+    record = {**_source(plane, 'kept')['records']['conversations/kept'], 'sync_merged_from': ['old']}
+    record['audio_files'] = [{'conversation_id': 'old'}]
+    source = {'records': {'conversations/kept': record}}
+    review_store.enqueue_review_proposal(plane.uid, _question('kept'), source=source, evidence_version='v1')
+    _offer(plane)
+
+
+def test_a_question_is_not_stored_when_its_evidence_changed_meanwhile(plane):
+    """A memory that goes together with its card takes its words with it."""
+    memory = _rows(plane, 'memory_items').document('m')
+    memory.set({'content': SAID})
+    source = {'records': {'memory_items/m': {'content': SAID}}, 'fences': {'memory_items/m': {'content': SAID}}}
+    memory.delete()
+    with pytest.raises(review_store.ReviewConflict):
+        review_store.enqueue_review_proposal(plane.uid, _question('kept'), source=source, evidence_version='v1')
+    assert _where(plane) == {'conversations'}
+
+
+def _history(plane):
+    return [_raw(plane, name) for name in ('review_changes', 'review_proposals', 'review_answers')]
+
+
 def test_a_held_account_keeps_everything_until_its_release(monkeypatch, plane, route):
     _edit_title(plane, 'gone')
     _edit_line(plane, 'gone')
     _ask(plane)
     _offer(plane)
-    names = ('review_changes', 'review_proposals', 'review_answers')
-    before = [_raw(plane, name) for name in names]
+    before = _history(plane)
     _hold(plane)
     assert _delete(route).headers['X-Omi-Delete-Outcome'] == 'held_deferred'
     assert set(_drain_erasures(monkeypatch, route, passes=2)) == {'held'}
-    assert [_raw(plane, name) for name in names] == before
+    assert _history(plane) == before
 
     _hold(plane, active=False)
     assert 'erased' in _drain_erasures(monkeypatch, route)
     assert _where(plane) == set()
 
 
-@pytest.mark.parametrize('step', ['erase_quotes', 'erase_review'])
+@pytest.mark.parametrize('step', ['owe', 'erase_review'])
 def test_a_delete_that_fails_half_way_is_finished_by_the_runner(monkeypatch, plane, route, step):
     _edit_title(plane, 'gone')
     _edit_line(plane, 'gone')
@@ -359,7 +494,7 @@ def test_a_delete_that_fails_half_way_is_finished_by_the_runner(monkeypatch, pla
     assert _delete(route).status_code == 500
     assert _where(plane)
     assert 'erased' in _drain_erasures(monkeypatch, route)
-    assert _where(plane) == set()
+    assert _where(plane) == set() and _owed(plane) == []
 
 
 def _merge(plane, **options):
@@ -384,25 +519,170 @@ def test_a_merge_moves_a_correction_and_the_merged_card_takes_it(plane, route):
     assert _where(plane) == set()
 
 
-def test_a_merge_under_a_hold_keeps_the_history_of_its_sources(plane):
+@pytest.mark.parametrize('redirect', [False, True])
+def test_a_merge_under_a_hold_keeps_the_history_of_its_sources_until_the_release(monkeypatch, plane, redirect):
+    """No delete of the owner covers a merged card, so nobody else would come back for it."""
+    if redirect:
+        _rows(plane, 'conversations').document('gone').update({GO_SESSION_BINDING: 'synthetic'})
     _edit_title(plane, 'gone')
+    _edit_task(plane, 'gone', named=False)
     _ask(plane)
-    before = _raw(plane, 'review_changes'), _raw(plane, 'review_proposals')
+    before = _history(plane)
     _hold(plane)
     _merge(plane)
-    assert (_raw(plane, 'review_changes'), _raw(plane, 'review_proposals')) == before
+    assert _rows(plane, 'conversations').document('gone').get().exists == redirect
+    assert _history(plane) == before
+    assert _later(monkeypatch, minutes=31) == 0
+    assert _history(plane) == before
+
+    _hold(plane, active=False)
+    assert _later(monkeypatch, minutes=59) == 0 and _history(plane) == before
+    assert _later(monkeypatch, minutes=2) == 1
+    assert _owed(plane) == [] and _where(plane) == {'conversations'}  # The merged card has these words now.
+    assert set(_changes(plane)) == {'task'}
 
 
-def test_a_hold_that_cannot_be_read_stops_the_delete_before_the_card_goes(monkeypatch, plane):
+def test_the_history_of_the_merged_card_outlives_a_late_erasure_of_its_source(monkeypatch, plane):
+    """Both start at the same moment, and a quote does not always say which of them it is from."""
+    _hold(plane)
+    _merge(plane)
+    _edit_task(plane, 'merged', named=False)
+    row = _rows(plane, 'review_changes').document(review_store.safe_id('task'))
+    row.update({'created_at': NOW + timedelta(days=1)})
+    _hold(plane, active=False)
+    quoted = _raw(plane, 'review_changes')
+    _rows(plane, 'review_proposals').document('about-gone').set(
+        review_store.encode_doc(plane.uid, {'item': {}, 'source': _source_of('gone'), 'status': 'pending'})
+    )
+    plane.client.collection(review_erasure.JOBS).document('late').set(
+        review_erasure.job(plane.uid, {'gone': NOW - timedelta(minutes=60)}, plane.client)[1]
+    )
+    assert _later(monkeypatch, days=2) == 1
+    assert _raw(plane, 'review_changes') == quoted
+    assert _raw(plane, 'review_proposals')['about-gone']['resolution'] == 'source_deleted'
+
+
+def _source_of(cid):
+    return {'records': {f'conversations/{cid}': {'text': SAID}}}
+
+
+@pytest.mark.parametrize('read', ['review_changes', 'review_proposals', 'review_answers'])
+def test_a_hold_that_lands_during_the_erasure_stops_it(monkeypatch, plane, read):
+    """A merge does not take the account gate, so a hold can be placed between the reading and the writing."""
+    _edit_title(plane, 'gone')
+    _ask(plane)
+    _offer(plane)
+    find = review_erasure._found
+
+    def held_meanwhile(uid, collection, *args):
+        found = find(uid, collection, *args)
+        if collection == read:
+            _hold(plane)
+        return found
+
+    monkeypatch.setattr(review_erasure, '_found', held_meanwhile)
+    before = _raw(plane, read)
+    conversations.delete_conversation(plane.uid, 'gone')
+    assert before and _raw(plane, read) == before
+    (job,) = _owed(plane)
+    assert [known['id'] for known in job['conversations']] == ['gone']
+
+    monkeypatch.setattr(review_erasure, '_found', find)
+    _hold(plane, active=False)
+    assert _later(monkeypatch, minutes=31) == 1
+    assert _where(plane) == set() and _owed(plane) == []
+
+
+def test_a_hold_that_cannot_be_read_erases_nothing_and_leaves_it_owed(monkeypatch, plane):
     _edit_task(plane, 'gone', named=True)
+    before = _history(plane)
 
-    def unreadable(_uid):
+    def unreadable(*_args, **_kwargs):
         raise legal_holds.LegalHoldAuthorityUnavailable('synthetic')
 
-    monkeypatch.setattr(review_erasure, 'assert_account_deletion_permitted', unreadable)
-    with pytest.raises(legal_holds.LegalHoldAuthorityUnavailable):
-        conversations.delete_conversation(plane.uid, 'gone')
-    assert _rows(plane, 'conversations').document('gone').get().exists
+    with monkeypatch.context() as outage:
+        outage.setattr(review_erasure, 'assert_legal_hold_inactive_transaction', unreadable)
+        with pytest.raises(legal_holds.LegalHoldAuthorityUnavailable):
+            conversations.delete_conversation(plane.uid, 'gone')
+        assert _later(monkeypatch, minutes=31) == 0
+    assert _history(plane) == before and len(_owed(plane)) == 1
+    assert _later(monkeypatch, minutes=31) == 1
+    assert _where(plane) == set() and _owed(plane) == []
+
+
+def test_a_repeated_delete_still_knows_when_the_card_started(monkeypatch, plane):
+    """The quote names no card, and the card with its time is gone."""
+    _edit_task(plane, 'gone', named=False)
+    erase = review_erasure._erase
+    with monkeypatch.context() as stopped:
+        stopped.setattr(review_erasure, '_erase', lambda *a, **k: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            conversations.delete_conversation(plane.uid, 'gone')
+    assert review_erasure._erase is erase and _where(plane) == {'review_changes'}
+    conversations.delete_conversation(plane.uid, 'gone')
+    assert _where(plane) == set() and _owed(plane) == []
+
+
+def test_a_delete_that_was_refused_leaves_the_history_of_a_living_card(monkeypatch, plane):
+    _edit_title(plane, 'gone')
+    before = _history(plane)
+    with monkeypatch.context() as refused:
+        refused.setattr(conversations, 'bump_conversation_epoch', lambda *a, **k: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            conversations.delete_conversation(plane.uid, 'gone')
+    assert len(_owed(plane)) == 1
+    assert _later(monkeypatch, minutes=31) == 1
+    assert _history(plane) == before and _owed(plane) == []
+
+
+def test_one_erasure_that_fails_does_not_stop_the_others(monkeypatch, plane, caplog):
+    for cid in ('gone', 'kept'):
+        _edit_title(plane, cid)
+    with monkeypatch.context() as stopped:
+        stopped.setattr(review_erasure, '_erase', lambda *a, **k: 1 / 0)
+        for cid in ('gone', 'kept'):
+            with pytest.raises(ZeroDivisionError):
+                conversations.delete_conversation(plane.uid, cid)
+    erase = review_erasure._erase
+
+    def one_fails(uid, spoken, *args):
+        if 'gone' in spoken:
+            raise TypeError('synthetic')
+        erase(uid, spoken, *args)
+
+    monkeypatch.setattr(review_erasure, '_erase', one_fails)
+    assert _later(monkeypatch, minutes=31) == 1
+    assert set(_changes(plane)) == {'title-gone'}
+    (job,) = _owed(plane)
+    assert [known['id'] for known in job['conversations']] == ['gone']
+    assert 'outcome=failed error_type=TypeError' in caplog.text
+    assert _later(monkeypatch, minutes=1) == 0  # It waits before the next try.
+    monkeypatch.setattr(review_erasure, '_erase', erase)
+    assert _later(monkeypatch, minutes=31) == 1 and _raw(plane, 'review_changes') == {}
+
+
+def test_a_delete_repeated_during_the_reconciliation_still_owes(monkeypatch, plane):
+    job, row = review_erasure.job(plane.uid, {'gone': None}, plane.client)
+    job.set(row)
+    _rows(plane, 'conversations').document('gone').delete()
+    erase = review_erasure._erase
+
+    def repeated(*args):
+        erase(*args)
+        review_erasure.owe(plane.uid, 'gone', None, firestore_client=plane.client)
+
+    monkeypatch.setattr(review_erasure, '_erase', repeated)
+    assert _later(monkeypatch, minutes=31) == 0
+    assert len(_owed(plane)) == 1
+
+
+def test_a_mistake_in_the_choice_of_rows_is_not_taken_for_an_unreadable_row(monkeypatch, plane):
+    _edit_title(plane, 'gone')
+    with monkeypatch.context() as wrong:
+        wrong.setattr(review_erasure, '_is_about', lambda *a: len(None))
+        with pytest.raises(TypeError):
+            conversations.delete_conversation(plane.uid, 'gone')
+    assert len(_owed(plane)) == 1
 
 
 def test_a_row_nobody_can_read_does_not_stop_the_delete(plane, route, caplog):
@@ -430,5 +710,8 @@ def test_deleting_the_account_leaves_no_history_at_all(plane, monkeypatch, tmp_p
     _edit_task(plane, 'gone', named=False)
     _ask(plane)
     _offer(plane)
+    job, row = review_erasure.job(plane.uid, {'gone': NOW}, plane.client)
+    job.set(row)
     users.delete_user_data(plane.uid)
+    assert _owed(plane) == []
     assert list(plane.client.collection('users').document(plane.uid).collections()) == []
