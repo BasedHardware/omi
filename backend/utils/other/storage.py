@@ -127,11 +127,21 @@ OPUS_FRAME_SIZE = audio_opus.OPUS_FRAME_SIZE
 
 storage_client = None
 _storage_client_lock = threading.Lock()
+_worker_storage = threading.local()
+
+
+def isolate_worker_storage():
+    """Dedicated saver threads must never share an AuthorizedSession."""
+    _worker_storage.isolated = True
 
 
 def _get_storage_client() -> Any:
     """Return the GCS client lazily so importing this module never probes ADC/GCE metadata."""
     global storage_client
+    if getattr(_worker_storage, 'isolated', False):
+        if not hasattr(_worker_storage, 'client'):
+            _worker_storage.client = create_storage_client()
+        return _worker_storage.client
     if storage_client is None:
         with _storage_client_lock:
             if storage_client is None:
