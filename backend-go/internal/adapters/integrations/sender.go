@@ -105,7 +105,7 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 	if lookupErr != nil {
 		return transportFailure(lookupErr), nil
 	}
-	if safehttp.ValidateAddresses(ips) != nil {
+	if errors.Is(safehttp.ValidateAddresses(ips), safehttp.ErrUnsafeAddress) {
 		return invalidDestination(developer), nil
 	}
 	request = request.WithContext(context.WithValue(ctx, resolvedAddresses{}, ips))
