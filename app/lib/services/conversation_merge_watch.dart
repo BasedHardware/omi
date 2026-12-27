@@ -18,6 +18,7 @@ class MergeSourceCheck {
   final MergeConversationFetcher fetch;
   final bool Function() current;
   Future<_SourceState>? _flight;
+  String? _failedId;
 
   Future<bool> allMissing() async => (await _read()).reason == MergeRefreshReason.sourcesGone;
 
@@ -26,11 +27,20 @@ class MergeSourceCheck {
   Future<_SourceState> _inspect() async {
     const unknown = (reason: MergeRefreshReason.inconclusive, merging: false, released: <String, ServerConversation>{});
     final released = <String, ServerConversation>{};
-    for (final id in ids) {
+    // Retry a failed source first. A successful retry still needs a fresh
+    // answer for every other original, since a merge may have rolled back.
+    final retry = _failedId;
+    for (final id in [if (retry != null) retry, ...ids.where((id) => id != retry)]) {
+      _failedId = id;
       final result = await fetch(id);
       if (!current()) return unknown;
-      if (result is ApiFailure<ServerConversation> && result.problem.kind == ApiProblemKind.notFound) continue;
+      if (result is ApiFailure<ServerConversation> && result.problem.kind == ApiProblemKind.notFound) {
+        _failedId = null;
+        continue;
+      }
       if (result is! ApiSuccess<ServerConversation> || result.data.id != id) return unknown;
+      _failedId = null;
+      if (!result.data.statusKnown) return unknown;
       if (result.data.status == ConversationStatus.merging) {
         return (reason: MergeRefreshReason.inconclusive, merging: true, released: const <String, ServerConversation>{});
       }
@@ -89,6 +99,9 @@ class ConversationMergeWatch {
   late Timer _deadline;
   bool _cancelled = false;
   bool _probing = false;
+  bool _retryTarget = false;
+  int _failures = 0;
+  int _skipTicks = 0;
   MergeRefreshReason _reason = MergeRefreshReason.inconclusive;
   bool _sawMerging = false;
   Map<String, ServerConversation> _releasedSources = const {};
@@ -120,12 +133,34 @@ class ConversationMergeWatch {
 
   late final sources = MergeSourceCheck(sourceIds, fetch, () => !_cancelled && isCurrent());
 
+  bool _unreachable(ApiResult<ServerConversation> result) =>
+      result is ApiFailure<ServerConversation> &&
+      (result.problem.kind == ApiProblemKind.server || result.problem.kind == ApiProblemKind.transport);
+
   Future<void> probe() async {
     if (_cancelled || _probing || !isCurrent()) return;
+    if (_skipTicks > 0) {
+      _skipTicks--;
+      return;
+    }
     _probing = true;
+    var failed = false;
     try {
+      // After a transient target error, try that endpoint first. Even a
+      // successful retry still needs a new round of source confirmations.
+      ApiResult<ServerConversation>? retry;
+      if (_retryTarget) {
+        retry = await fetch(targetId!);
+        if (_cancelled || !isCurrent()) return;
+        _retryTarget = _unreachable(retry);
+        if (_retryTarget) {
+          failed = true;
+          return;
+        }
+      }
       final state = await sources._read();
       if (_cancelled || !isCurrent()) return;
+      failed = sources._failedId != null;
       _reason = state.reason;
       _releasedSources = state.released;
       _sawMerging |= state.merging;
@@ -140,16 +175,21 @@ class ConversationMergeWatch {
         await onRefresh(_reason);
         return;
       }
-      final target = await fetch(targetId!);
+      final target = retry ?? await fetch(targetId!);
       if (_cancelled || !isCurrent()) return;
+      _retryTarget = _unreachable(target);
+      failed = target is ApiFailure<ServerConversation>;
       if (target case ApiSuccess<ServerConversation>(:final data)
           when data.id == targetId && data.status == ConversationStatus.completed && !data.isLocked) {
         await onCompleted(data);
       }
     } catch (_) {
-      // Inconclusive reads retain both the pending journal and visible rows.
-      // The next bounded probe or a later refresh can recover.
+      failed = true;
     } finally {
+      // Space out repeated failures up to eight ticks. A pull or a push
+      // can still check immediately and share an in-flight source read.
+      _failures = failed ? (_failures + 1).clamp(0, 3) : 0;
+      _skipTicks = (1 << _failures) - 1;
       _probing = false;
     }
   }

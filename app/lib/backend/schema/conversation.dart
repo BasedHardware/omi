@@ -423,6 +423,10 @@ class ServerConversation {
   final CalendarEventLink? calendarEvent;
 
   ConversationStatus status;
+
+  // A legacy fallback is sufficient to render a row, but cannot prove that a
+  // merge finished or rolled back.
+  final bool statusKnown;
   bool discarded;
   final bool deleted;
   final String? syncMergedInto;
@@ -526,6 +530,7 @@ class ServerConversation {
     this.externalIntegration,
     this.calendarEvent,
     this.status = ConversationStatus.completed,
+    this.statusKnown = true,
     this.isLocked = false,
     this.lockReason,
     this.starred = false,
@@ -594,6 +599,7 @@ class ServerConversation {
         externalIntegration: externalIntegration,
         calendarEvent: calendarEvent,
         status: status,
+        statusKnown: statusKnown,
         isLocked: isLocked,
         lockReason: lockReason,
         starred: starred,
@@ -644,6 +650,7 @@ class ServerConversation {
         : const <TranscriptMatchSnippet>[];
     return ServerConversation.fromGenerated(
       generated,
+      statusProvided: json['status'] is String,
       structured: structured,
       geolocation: json['geolocation'] is Map<String, dynamic> ? Geolocation.fromJson(json['geolocation']) : null,
       deleted: json['deleted'] ?? false,
@@ -668,6 +675,7 @@ class ServerConversation {
 
   factory ServerConversation.fromGenerated(
     wire.GeneratedConversation generated, {
+    bool statusProvided = true,
     Structured? structured,
     Geolocation? geolocation,
     bool deleted = false,
@@ -686,6 +694,7 @@ class ServerConversation {
     ConversationV3Fields? v3,
   }) {
     final snippets = matchSnippets ?? const <TranscriptMatchSnippet>[];
+    final status = ConversationStatus.values.asNameMap()[generated.status];
     return ServerConversation(
       id: generated.id,
       onDeviceProvenance: onDeviceProvenance,
@@ -718,9 +727,8 @@ class ServerConversation {
       externalIntegration:
           generated.externalData != null ? ConversationExternalData.fromJson(generated.externalData!) : null,
       calendarEvent: generated.calendarEvent == null ? null : CalendarEventLink.fromGenerated(generated.calendarEvent!),
-      status: generated.status != null
-          ? ConversationStatus.values.asNameMap()[generated.status] ?? ConversationStatus.completed
-          : ConversationStatus.completed,
+      status: status ?? ConversationStatus.completed,
+      statusKnown: statusProvided && status != null,
       isLocked: generated.isLocked,
       lockReason: lockReason,
       starred: generated.starred,

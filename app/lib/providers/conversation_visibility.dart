@@ -32,7 +32,7 @@ extension _ConversationVisibility on ConversationProvider {
       : rows
           .where((row) =>
               !_pendingMergeSource(row.id) ||
-              (row.status == ConversationStatus.completed && !row.isMergedDonor && !row.deleted))
+              (row.status == ConversationStatus.completed && !row.isLocked && listedOnHome(row)))
           .toList());
 
   Future<void> _cacheHomePage(List<ServerConversation> rows, bool Function() current) async {
@@ -88,48 +88,54 @@ extension _ConversationVisibility on ConversationProvider {
     }
   }
 
-  // Cover the interval before admission answers, including rows paged in by
-  // scrolling. Store the rows in the ordinary owner cache so older apps and
-  // deletion handling use the same copy. The journal still holds only IDs.
-  String _protectSelection(List<String> ids) {
-    _scopeMergeJournal();
-    final key = (ids.toList()..sort()).join(',');
-    if (ids.length < 2 || _admittingMerges.containsKey(key)) return key;
-    final selected = [
-      for (final row in conversations)
-        if (ids.contains(row.id)) row
-    ];
-    final generation = _sessionGeneration;
-    final pending = (ids: List.of(ids), target: null);
-    _pendingMerges[key] = pending;
-    mergingConversationIds.addAll(ids);
-    unawaited(_persistMergeWatches());
-    _admittingMerges[key] = _queueConversationPersistence(() async {
-      bool current() => generation == _sessionGeneration && _hasScopedMerges && _pendingMerges.containsKey(key);
-      if (!current() || selected.isEmpty) return;
-      final cached = await _conversationCacheLoader();
-      if (!current()) return;
-      final saved = {for (final row in cached) row.id: row};
-      for (final row in selected) {
-        saved[row.id] = row.keepingTranscriptOf(saved[row.id]);
-      }
-      await SharedPreferencesUtil().cacheConversations(saved.values.toList());
-    }).catchError((Object _) {
+  // Never start a second operation on an unsettled source or consume its
+  // result while the first operation still needs that result as evidence.
+  bool _reservedForMerge(String id) =>
+      _pendingMerges.values.any((merge) => merge.target == id || merge.ids.contains(id));
+
+  // The journal is scoped by account and backend. Keep the rows themselves
+  // in the ordinary owner cache so offline Home and older apps can read them.
+  Future<bool> _saveSelection(List<ServerConversation> selected, bool Function() current) async {
+    var saved = false;
+    try {
+      await _queueConversationPersistence(() async {
+        if (!current()) return;
+        final cached = await _conversationCacheLoader();
+        if (!current()) return;
+        final rows = {for (final row in cached) row.id: row};
+        for (final row in selected) {
+          rows[row.id] = row.keepingTranscriptOf(rows[row.id]);
+        }
+        if (!await SharedPreferencesUtil().cacheConversations(rows.values.toList()) || !current()) return;
+        saved = await _persistMergeWatches();
+      });
+      return saved;
+    } catch (_) {
       Logger.debug('Could not save selected conversations');
-    });
-    return key;
+      return false;
+    }
   }
 
-  bool _canReplaceOriginals(ServerConversation target, List<String> ids) {
+  bool _matchesMerge(String targetId, List<String> ids) {
     final pending = _pendingMerges[(ids.toList()..sort()).join(',')];
     if (pending == null && ids.any(_pendingMergeSource)) return false;
     final expected = pending?.target;
-    return ids.isNotEmpty &&
-        !ids.contains(target.id) &&
-        (expected == null || expected == target.id) &&
+    return targetId.isNotEmpty &&
+        ids.isNotEmpty &&
+        ids.every((id) => id.isNotEmpty) &&
+        ids.toSet().length == ids.length &&
+        !ids.contains(targetId) &&
+        !ids.any(_hiddenByMerge) &&
+        !_hiddenByMerge(targetId) &&
+        (expected == null || expected == targetId);
+  }
+
+  bool _canReplaceOriginals(ServerConversation target, List<String> ids) {
+    return _matchesMerge(target.id, ids) &&
+        target.statusKnown &&
         target.status == ConversationStatus.completed &&
+        listedOnHome(target) &&
         !target.isLocked &&
-        !_hiddenByMerge(target.id) &&
         !_isHiddenByDelete(target.id) &&
         _matchesActiveConversationFilters(target);
   }
@@ -142,6 +148,74 @@ extension _ConversationVisibility on ConversationProvider {
     if (await check.allMissing()) {
       await _commitMerge(target, ids, () => current() && _pendingMerges[key] == pending);
     }
+  }
+
+  Future<void> _commitMerge(ServerConversation target, List<String> ids, bool Function() valid) async {
+    final generation = _sessionGeneration;
+    final owner = SharedPreferencesUtil().uid;
+    final origin = Env.apiBaseUrl;
+    bool current() =>
+        generation == _sessionGeneration &&
+        _isSignedIn() &&
+        owner == SharedPreferencesUtil().uid &&
+        origin == Env.apiBaseUrl;
+    final mergedConversationId = target.id;
+    final removed = ids.toSet();
+    bool ready() => valid() && current() && _canReplaceOriginals(target, ids);
+    await _queueConversationPersistence(() async {
+      if (!ready()) return;
+      final cached = await _conversationCacheLoader();
+      if (!ready()) {
+        if (current() &&
+            SharedPreferencesUtil().isConversationDeleteConfirmed(target.id) &&
+            _removeConfirmedDeleteFromLists(target.id)) {
+          _publishConversationChange();
+        }
+        return;
+      }
+      final cacheRows = {
+        for (final row in cached)
+          if (!_hiddenByMerge(row.id) && !removed.contains(row.id)) row.id: row
+      };
+      for (final row in conversations) {
+        if (_conversationServerLoadedIds.contains(row.id) && !removed.contains(row.id)) {
+          cacheRows[row.id] = row.keepingTranscriptOf(cacheRows[row.id]);
+        }
+      }
+      cacheRows[target.id] = target.keepingTranscriptOf(cacheRows[target.id]);
+      if (!await SharedPreferencesUtil().cacheConversations(cacheRows.values.toList()) || !ready()) return;
+      final invalidatedRevision = _dropListRead();
+      _searchRequestGeneration++;
+      _mergedAwayConversationIds.addAll(removed);
+      mergingConversationIds.removeAll({...removed, mergedConversationId});
+      conversations.removeWhere((c) => removed.contains(c.id) || c.id == target.id);
+      conversations.insert(0, target);
+      searchedConversations.removeWhere((c) => removed.contains(c.id));
+      processingConversations.removeWhere((c) => removed.contains(c.id) || c.id == target.id);
+      for (final key in _pendingMerges.keys.toList()) {
+        if (_pendingMerges[key]!.ids.every(removed.contains)) {
+          _mergeWatchers.remove(key)?.cancel();
+          _pendingMerges.remove(key);
+        }
+      }
+      await _persistMergeWatches();
+      if (!current()) return;
+      conversations.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      isFetchingConversations = false;
+      _isLoadingConversationSearch = false;
+      setLoadingConversations(_isLoadingConversationList && _conversationLoadingRevision != invalidatedRevision);
+      if (hasActiveSearch) {
+        _groupSearchConvosByDateWithoutNotify();
+      } else {
+        _groupConversationsByDateWithoutNotify();
+      }
+      for (final id in removed) {
+        SiriIntegration.current.queueDelete('conversation', id);
+      }
+      if (!_isHiddenByDelete(target.id)) SiriIntegration.current.queueUpsertConversations([target]);
+      PlatformManager.instance.analytics.conversationMergeCompleted(mergedConversationId, removed.toList());
+      _publishConversationChange();
+    });
   }
 
   // Only a complete, current page may supply a target. The watch owns the
@@ -265,6 +339,7 @@ extension _ConversationVisibility on ConversationProvider {
   Future<void> _restoreDeletedConversation(ServerConversation conversation) async {
     conversation = _retainingHomeStep(conversation);
     memoriesToDelete.remove(conversation.id);
+    if (_hiddenByMerge(conversation.id)) return;
     if (!conversations.any((e) => e.id == conversation.id)) {
       conversations.add(conversation);
       conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));

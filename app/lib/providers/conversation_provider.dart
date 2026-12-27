@@ -20,6 +20,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/pages/conversations/home/home_model.dart' show listedOnHome;
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/auth_service.dart';
@@ -159,7 +160,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   // or not at all (notifications off, a build without push), which left rows on "Merging…" until a
   // manual refresh, so the involved rows are also probed until the merge settles ([watchMerge]).
   final Map<String, ConversationMergeWatch> _mergeWatchers = {};
-  final Map<String, Future<void>> _admittingMerges = {};
+  final Set<String> _admittingMerges = {};
   final Map<String, PendingConversationMerge> _pendingMerges = {};
   final Set<String> _mergedAwayConversationIds = {};
   // Cache read/modify/write and journal retirement are one ordered operation.
@@ -2418,7 +2419,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   List<String> markSelectedAsMergingAndExit() {
     final idsToMerge = selectedConversationIds.toList();
-    _protectSelection(idsToMerge);
+    mergingConversationIds.addAll(idsToMerge);
     isSelectionModeActive = false;
     selectedConversationIds.clear();
     notifyListeners();
@@ -2427,7 +2428,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Toggle selection of a conversation
   void toggleConversationSelection(String conversationId) {
-    if (isConversationMerging(conversationId)) {
+    if (isConversationMerging(conversationId) || _reservedForMerge(conversationId)) {
       // Don't allow selection of conversations being merged
       return;
     }
@@ -2469,7 +2470,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final convo = conversations.where((c) => c.id == conversationId).firstOrNull;
     if (convo == null) return false;
     if (convo.isLocked) return false;
-    if (mergingConversationIds.contains(conversationId)) return false;
+    if (mergingConversationIds.contains(conversationId) || _reservedForMerge(conversationId)) return false;
     // A v3 conversation still in progress: capture is still writing it.
     if (convo.v3?.tileState == ConversationTileState.live) return false;
 
@@ -2481,47 +2482,70 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Initiate merge of selected conversations
   Future<MergeConversationsResponse?> initiateConversationMerge({List<String>? conversationIds}) async {
-    final idsToMerge = conversationIds ?? selectedConversationIds.toList();
-    if (idsToMerge.length < 2) return null;
+    final ids = List.of(conversationIds ?? selectedConversationIds);
+    _scopeMergeJournal();
+    _restoreMergeWatches();
+    final selected = {
+      for (final row in conversations)
+        if (ids.contains(row.id)) row.id: row
+    };
+    bool unavailable(String id) {
+      final row = selected[id];
+      return row == null ||
+          row.isLocked ||
+          row.deleted ||
+          row.isMergedDonor ||
+          _hiddenByMerge(id) ||
+          _isHiddenByDelete(id);
+    }
+
+    if (ids.length < 2 || selected.length != ids.length || ids.any(_reservedForMerge) || ids.any(unavailable)) {
+      mergingConversationIds.removeAll(ids.where((id) => !_pendingMergeSource(id)));
+      notifyListeners();
+      return null;
+    }
 
     final generation = _sessionGeneration;
     final owner = SharedPreferencesUtil().uid;
     final origin = Env.apiBaseUrl;
-    final key = _protectSelection(idsToMerge);
-    final saved = _admittingMerges[key];
-    // Call merge API. Its admission may succeed even if the response is lost;
-    // an observational watch never resubmits a destructive merge.
-    final (:response, :rejected) = await (mergeAdmissionOverride ?? mergeConversations)(idsToMerge);
-    if (generation != _sessionGeneration ||
-        !_isSignedIn() ||
-        SharedPreferencesUtil().uid != owner ||
-        Env.apiBaseUrl != origin) {
-      return null;
-    }
+    final key = (ids.toList()..sort()).join(',');
+    final pending = (ids: ids, target: null);
+    bool current() =>
+        generation == _sessionGeneration &&
+        _isSignedIn() &&
+        SharedPreferencesUtil().uid == owner &&
+        Env.apiBaseUrl == origin;
+    bool ownsSelection() => current() && _pendingMerges[key] == pending && !ids.any(unavailable);
+    _pendingMerges[key] = pending;
+    _admittingMerges.add(key);
+    mergingConversationIds.addAll(ids);
+
+    // Do not send a destructive request until both writes have succeeded.
+    // The caller displays failedToStartMerge for a null result.
+    final saved = await _saveSelection(selected.values.toList(), ownsSelection);
+    final (:response, :rejected) = saved && ownsSelection()
+        ? await (mergeAdmissionOverride ?? mergeConversations)(ids)
+        : (response: null, rejected: true);
+    if (!current()) return null;
     _admittingMerges.remove(key);
+    // A matching completion may already have settled or bound this operation.
+    if (_pendingMerges[key] != pending) return response;
     if (rejected) {
       _pendingMerges.remove(key);
-      unawaited(_persistMergeWatches());
-    }
-    PlatformManager.instance.analytics.conversationMergeInitiated(idsToMerge);
-
-    if (response == null) {
-      PlatformManager.instance.analytics.conversationMergeFailed(idsToMerge);
-      // A 4xx admitted nothing: watching would show these rows as merging until the watch expires,
-      // and its journal would bring that back on every refresh.
-      if (!rejected) watchMerge(idsToMerge);
-      mergingConversationIds.removeAll(idsToMerge);
-      notifyListeners();
+      mergingConversationIds.removeAll(ids);
+      await _persistMergeWatches();
+      if (!current()) return null;
     } else {
-      if (conversationIds == null) {
-        mergingConversationIds.addAll(idsToMerge);
-        exitSelectionMode();
-        notifyListeners();
-      }
-      watchMerge(idsToMerge, targetId: response.mergedConversationId);
+      // A lost reply is inconclusive. Observe without resubmitting.
+      watchMerge(ids, targetId: response?.mergedConversationId);
     }
-
-    await saved;
+    if (saved) PlatformManager.instance.analytics.conversationMergeInitiated(ids);
+    if (response == null) {
+      PlatformManager.instance.analytics.conversationMergeFailed(ids);
+      notifyListeners();
+    } else if (conversationIds == null) {
+      exitSelectionMode();
+    }
     return response;
   }
 
@@ -2532,14 +2556,15 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     return next;
   }
 
-  Future<void> _persistMergeWatches() async {
+  Future<bool> _persistMergeWatches() async {
     final owner = _mergeJournalOwner;
     final origin = _mergeJournalOrigin;
-    if (owner == null || owner.isEmpty || origin == null || SharedPreferencesUtil().uid != owner) return;
+    if (owner == null || owner.isEmpty || origin == null || SharedPreferencesUtil().uid != owner) return false;
     try {
-      await ConversationMergeJournal(owner, origin).save(_pendingMerges.values);
+      return await ConversationMergeJournal(owner, origin).save(_pendingMerges.values);
     } catch (_) {
       Logger.debug('Pending merge journal could not be saved');
+      return false;
     }
   }
 
@@ -2551,7 +2576,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       for (final row in rows) {
         final ids = row.ids;
         final key = (ids.toList()..sort()).join(',');
-        if (!_admittingMerges.containsKey(key) && !_mergeWatchers.containsKey(key)) {
+        if (!_admittingMerges.contains(key) && !_mergeWatchers.containsKey(key)) {
           watchMerge(ids, targetId: row.target);
         }
       }
@@ -2564,7 +2589,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// scoped to the current account/backend, so resume/restart needs no push.
   @visibleForTesting
   void watchMerge(List<String> ids, {String? targetId}) {
-    if (ids.length < 2 || ids.toSet().length != ids.length) return;
+    // A completion notification can name a single removed source even
+    // though a new merge always requires at least two selected rows.
+    if (ids.isEmpty || ids.toSet().length != ids.length) return;
     final key = (ids.toList()..sort()).join(',');
     _mergeWatchers.remove(key)?.cancel();
     final generation = _sessionGeneration;
@@ -2625,76 +2652,20 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         _isSignedIn() &&
         SharedPreferencesUtil().uid == owner &&
         Env.apiBaseUrl == origin;
+    if (!current()) return;
+    _scopeMergeJournal();
+    _restoreMergeWatches();
+    if (!_matchesMerge(mergedConversationId, removedConversationIds)) return;
+    final key = (removedConversationIds.toList()..sort()).join(',');
+    final pending = _pendingMerges[key];
+    // A completion from another device can be the only record of this link.
+    // Save it before either read so even the first offline lookup is retryable.
+    if (pending?.target == null || !_mergeWatchers.containsKey(key)) {
+      watchMerge(removedConversationIds, targetId: mergedConversationId);
+    }
+    final operation = _pendingMerges[key];
     final target = merged ?? (await _conversationLifecycleFetcher(mergedConversationId)).item;
-    if (!current() || target == null || target.id != mergedConversationId) return;
-    await _verifyMerge(target, removedConversationIds, current);
-  }
-
-  Future<void> _commitMerge(ServerConversation target, List<String> ids, bool Function() valid) async {
-    final generation = _sessionGeneration;
-    final owner = SharedPreferencesUtil().uid;
-    final origin = Env.apiBaseUrl;
-    bool current() =>
-        generation == _sessionGeneration &&
-        _isSignedIn() &&
-        owner == SharedPreferencesUtil().uid &&
-        origin == Env.apiBaseUrl;
-    final mergedConversationId = target.id;
-    final removed = ids.toSet();
-    bool ready() => valid() && current() && _canReplaceOriginals(target, ids);
-    await _queueConversationPersistence(() async {
-      if (!ready()) return;
-      final cached = await _conversationCacheLoader();
-      if (!ready()) {
-        if (current() &&
-            SharedPreferencesUtil().isConversationDeleteConfirmed(target.id) &&
-            _removeConfirmedDeleteFromLists(target.id)) {
-          notifyListeners();
-        }
-        return;
-      }
-      final invalidatedRevision = _dropListRead();
-      _searchRequestGeneration++;
-      _mergedAwayConversationIds.addAll(removed);
-      mergingConversationIds.removeAll({...removed, mergedConversationId});
-      conversations.removeWhere((c) => removed.contains(c.id) || c.id == target.id);
-      conversations.insert(0, target);
-      searchedConversations.removeWhere((c) => removed.contains(c.id));
-      processingConversations.removeWhere((c) => removed.contains(c.id) || c.id == target.id);
-      final cacheRows = {
-        for (final row in cached)
-          if (!_hiddenByMerge(row.id)) row.id: row
-      };
-      for (final row in conversations) {
-        if (_conversationServerLoadedIds.contains(row.id) || row.id == target.id) {
-          cacheRows[row.id] = row.keepingTranscriptOf(cacheRows[row.id]);
-        }
-      }
-      await SharedPreferencesUtil().cacheConversations(cacheRows.values.toList());
-      if (!current()) return;
-      for (final key in _pendingMerges.keys.toList()) {
-        if (_pendingMerges[key]!.ids.every(removed.contains)) {
-          _mergeWatchers.remove(key)?.cancel();
-          _pendingMerges.remove(key);
-        }
-      }
-      await _persistMergeWatches();
-      if (!current()) return;
-      conversations.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      isFetchingConversations = false;
-      _isLoadingConversationSearch = false;
-      setLoadingConversations(_isLoadingConversationList && _conversationLoadingRevision != invalidatedRevision);
-      if (hasActiveSearch) {
-        _groupSearchConvosByDateWithoutNotify();
-      } else {
-        _groupConversationsByDateWithoutNotify();
-      }
-      for (final id in removed) {
-        SiriIntegration.current.queueDelete('conversation', id);
-      }
-      if (!_isHiddenByDelete(target.id)) SiriIntegration.current.queueUpsertConversations([target]);
-      PlatformManager.instance.analytics.conversationMergeCompleted(mergedConversationId, removed.toList());
-      notifyListeners();
-    });
+    if (target == null || target.id != mergedConversationId) return;
+    await _verifyMerge(target, removedConversationIds, () => current() && _pendingMerges[key] == operation);
   }
 }

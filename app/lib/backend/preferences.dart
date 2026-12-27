@@ -1645,7 +1645,7 @@ class SharedPreferencesUtil {
 
   /// Same as the [cachedConversations] setter, but encodes a large list off the
   /// UI isolate. Rows are stored as Home draws them, without transcripts.
-  Future<void> cacheConversations(List<ServerConversation> value) async {
+  Future<bool> cacheConversations(List<ServerConversation> value) async {
     final generation = ++_cachedConversationsGeneration;
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
@@ -1653,21 +1653,21 @@ class SharedPreferencesUtil {
     final snapshot = List<ServerConversation>.of(_excludeConfirmedConversationDeletes(value));
     final encoded =
         await encodeConversationCacheOffUi(snapshot, threshold: cachedConversationsBackgroundEncodeThreshold);
-    if (generation != _cachedConversationsGeneration || !current()) return;
-    // Remove the old account's stamp before replacing the shared rows. If the app stops after
-    // this point, the rows are unowned and cannot be painted by either account.
+    if (generation != _cachedConversationsGeneration || !current()) return false;
+    // Clear the stamp first so an interrupted write cannot show rows under another account.
     if (cachedConversationsOwner.isNotEmpty) {
       if (!await remove(_cachedConversationsOwnerKey) || cachedConversationsOwner.isNotEmpty) {
-        return;
+        return false;
       }
     }
-    if (generation != _cachedConversationsGeneration || !current()) return;
+    if (generation != _cachedConversationsGeneration || !current()) return false;
     if (!await saveStringList('cachedConversations', encoded) ||
         generation != _cachedConversationsGeneration ||
         !current()) {
-      return;
+      return false;
     }
-    if (ownerUid.isNotEmpty) await saveString(_cachedConversationsOwnerKey, ownerUid);
+    if (ownerUid.isNotEmpty && !await saveString(_cachedConversationsOwnerKey, ownerUid)) return false;
+    return generation == _cachedConversationsGeneration && current();
   }
 
   /// Removes a confirmed deletion from both the current cache and any legacy
