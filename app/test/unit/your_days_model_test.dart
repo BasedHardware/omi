@@ -56,6 +56,35 @@ void main() {
     expect(YourDaysSource(store: store).snapshot(range, today: day).counts[day], 1);
   });
 
+  for (final replacing in [false, true]) {
+    test('an older recap page cannot undo a ${replacing ? "rewrite" : "new recap"}', () async {
+      final day = DateTime(2026, 12, 3);
+      final written = _recap('2026-12-03');
+      final started = Completer<void>();
+      final release = Completer<void>();
+      final source = YourDaysSource(loadRecaps: ({int limit = 30, int offset = 0}) async {
+        if (!started.isCompleted) {
+          started.complete();
+          await release.future;
+          return (items: [if (replacing) _recap(written.date)], ok: true);
+        }
+        return (items: <DailySummary>[], ok: true);
+      });
+      final pending = source.recapsFrom(day, fresh: true);
+      await started.future;
+      source.remember(written);
+      release.complete();
+      await pending;
+      expect(source.recapFor(written.date), same(written));
+      expect(source.snapshot(DayRange.single(day), today: day).recaps[written.date]?.id, written.id);
+
+      // A new read still sees a subsequent removal on another device.
+      await source.recapsFrom(day, fresh: true);
+      expect(source.recapFor(written.date), isNull);
+      expect(source.snapshot(DayRange.single(day), today: day).recaps, isEmpty);
+    });
+  }
+
   group('weekStartOf', () {
     test('Sunday-first and Monday-first weeks', () {
       final friday = DateTime(2026, 12, 4, 15, 30);

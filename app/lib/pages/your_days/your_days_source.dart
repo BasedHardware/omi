@@ -186,6 +186,9 @@ class YourDaysSource {
   /// shared offset across its awaits, and two at once would skip a page.
   Future<void> _recapWalk = Future.value();
 
+  // Walks are serialized, but a day card can finish writing while a page is in flight.
+  final Set<String> _writtenDuringWalk = {};
+
   /// The full recap read this session, for opening it without another fetch. Null when the day
   /// card was drawn from the cache: the recap page then loads it by id.
   DailySummary? recapFor(String date) => _recaps[date];
@@ -201,6 +204,7 @@ class YourDaysSource {
 
   Future<({Map<String, DailySummary> byDate, bool ok, bool complete})> _walkRecaps(DateTime from,
       {DateTime? today, bool fresh = false}) async {
+    _writtenDuringWalk.clear();
     final fromKey = recapDateKey(from);
     // A walk from the newest page sees every recap down to where it stops: the ones it does not
     // see there were deleted elsewhere.
@@ -225,7 +229,7 @@ class YourDaysSource {
       for (final r in page.items) {
         seen.add(r.date);
         // A first read keeps a recap this page wrote ([remember]); a fresh read takes the server's.
-        if (fresh) {
+        if (fresh && !_writtenDuringWalk.contains(r.date)) {
           _recaps[r.date] = r;
         } else {
           _recaps.putIfAbsent(r.date, () => r);
@@ -236,6 +240,7 @@ class YourDaysSource {
       if (page.items.length < _recapPage) _recapsExhausted = true;
     }
     if (fromNewest && pages > 0) {
+      seen.addAll(_writtenDuringWalk);
       bool covered(String date) =>
           _recapsExhausted || (_oldestRecapDate != null && date.compareTo(_oldestRecapDate!) >= 0);
       _recaps.removeWhere((date, _) => covered(date) && !seen.contains(date));
@@ -247,6 +252,7 @@ class YourDaysSource {
 
   /// A recap written or replaced on this page joins what the week shows.
   void remember(DailySummary recap) {
+    _writtenDuringWalk.add(recap.date);
     _recaps[recap.date] = recap;
     _previews[recap.date] = RecapPreview.of(recap);
     _persist();
