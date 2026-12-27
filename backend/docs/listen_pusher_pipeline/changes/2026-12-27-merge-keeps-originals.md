@@ -1,0 +1,14 @@
+# A merge keeps upload originals during the audio purge pause
+
+While `CONVERSATIONS_V3_AUDIO_PURGE_PAUSED` is on, the cleanup of a merge leaves every upload original of its source
+(`raw-sync/`, `raw-mobile-batch/`), not only the shared ones. Any value other than a clear no counts as on. Copying
+audio to the merged conversation, the source's own files, holds and deletes by the owner do not change.
+
+For a source with originals `database/kept_originals.py` writes the `shared` record that a delete writes for an original
+it had to leave ([archive link cleanup](../sync-and-recovery.md#archive-link-cleanup)), and in `original_merged_into`
+where the merge took the words. The record has no due time, so nothing erases by it; a later delete by the owner reads
+it. A source that two different merges took leads to itself, which says that nobody knows.
+
+A record that cannot be written never stops the merge: the original stays all the same.
+`omi_sync_merge_originals_kept_total{record}` counts originals left as `written` or `failed`, and as `unlisted` the
+cleanups that could not list them. Look into any `failed` or `unlisted` by hand.
