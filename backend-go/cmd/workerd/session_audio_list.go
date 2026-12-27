@@ -83,7 +83,8 @@ func (l *audioList) read(now time.Time) (sessionstore.AudioLeaveOut, time.Durati
 }
 
 // leaveOut returns the current list. Without a valid one it answers 503, before anything is recorded, and counts why.
-// A list that was never installed stops nothing while the saver may not claim: phones send audio again without it.
+// One that isn't there, never installed or removed again, stops nothing while the saver may not claim: phones send audio
+// again without it.
 func (s sessionHTTP) leaveOut(w http.ResponseWriter) (sessionstore.AudioLeaveOut, bool) {
 	list, _, reason := s.audioList.read(s.clock.Now())
 	if reason == "" || reason == audioListMissing && !s.pullAudio {

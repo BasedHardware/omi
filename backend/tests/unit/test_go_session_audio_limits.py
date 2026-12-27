@@ -7,6 +7,7 @@ from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
 import pytest
 
 from database import legal_holds
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _add_piece, save, world  # noqa: F401
 from utils.batch_pipeline import go_session_audio, piece_audio
 
@@ -238,6 +239,58 @@ def test_an_erasure_that_is_refused_settles_nothing(world):
     with pytest.raises(legal_holds.LegalHoldActive):
         save()
     assert len(world.stored) == 2 and world.states == {} and world.finished == 0
+
+
+def _refuses_write(monkeypatch, number, refusal):
+    """Only this write is refused, so whatever the save still tries after it would be stored."""
+    gate, asked = go_session_audio.storage.owner_storage_write_gate, []
+
+    def refuses(*args):
+        asked.append(args)
+        if len(asked) == number:
+            raise refusal
+        return gate(*args)
+
+    monkeypatch.setattr(go_session_audio.storage, 'owner_storage_write_gate', refuses)
+    return asked
+
+
+@pytest.mark.parametrize('refusal', [legal_holds.LegalHoldAuthorityUnavailable, legal_holds.LegalHoldActive])
+@pytest.mark.parametrize('number', [1, 2])
+def test_a_write_the_account_may_not_get_ends_the_save(world, monkeypatch, refusal, number):
+    """It is no fault of the piece: the pieces after it may not be written either."""
+    _add_piece(world, 3)
+    asked = _refuses_write(monkeypatch, number, refusal('no proof that this account may be written to'))
+    with pytest.raises(refusal):
+        save()
+    assert len(asked) == number and len(world.stored) == number - 1 and world.finished == 0
+    assert world.projected == []
+    assert save()['saved'] == 1 and len(world.stored) == 3
+
+
+@pytest.mark.parametrize('number', [1, 2])
+def test_an_owner_who_may_not_be_written_to_gets_no_later_piece_either(world, monkeypatch, number):
+    _add_piece(world, 3)
+    asked = _refuses_write(monkeypatch, number, BatchPrivacyBlocked('recording_privacy_changed'))
+    assert save()['blocked'] == 1
+    assert len(asked) == number and len(world.stored) == number - 1 and world.finished == 0
+    assert world.projected == []
+
+
+@pytest.mark.parametrize('held', [False, True])
+def test_a_person_on_the_leave_out_list_at_the_first_piece_gets_none_of_the_others(world, held):
+    """The list named them while the first piece was read. With a legal hold it is the same: nothing is written."""
+    _add_piece(world, 3)
+
+    def listed():
+        world.listed.add(CID)
+        if held:
+            legal_holds.place_legal_hold(UID, issuer='admin', firestore_client=world.client)
+
+    world.on_fetch = listed
+    assert save()['left_out'] == 1
+    assert len(world.fetches) == 1 and world.stored == {} and world.states == {} and world.finished == 0
+    assert world.projected == [] and world.bucket.metadata == {}
 
 
 def test_busy_deletion_gate_refuses_upload_then_retry_finishes(world, monkeypatch):

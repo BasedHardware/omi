@@ -5,7 +5,7 @@ import hashlib
 import pytest
 
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
-from tests.unit.test_audio_resend import SECOND, _broken_off, _deleted, _sound, phone  # noqa: F401
+from tests.unit.test_audio_resend import ALONE, SECOND, _broken_off, _deleted, _sound, phone  # noqa: F401
 from tests.unit.test_go_session_audio import CID, START, UID, world  # noqa: F401
 from utils.batch_pipeline import go_session_audio, resent_audio
 from utils.other import storage
@@ -182,11 +182,18 @@ def test_an_erased_object_no_longer_counts_as_other_sound(phone, monkeypatch):
     assert phone.world.stored == {'1790000000.000': (15.0, 'standard'), '1790000017.000': (9.0, 'standard')}
 
 
-def test_what_changes_between_two_new_objects_stops_the_second(phone, monkeypatch):
-    """The old object is erased only after both, so nothing is lost by the stop."""
+@pytest.mark.parametrize('why', ['sync off', 'a legal hold'])
+def test_what_changes_between_two_new_objects_stops_the_second(phone, monkeypatch, why):
+    """The old object is erased only after both, so nothing is lost by the stop, and nothing is listed."""
     _broken_off(phone, monkeypatch)
     before = set(phone.world.bucket.names)
     phone.world.row['deleted_spans'] = _deleted(5, 10)
-    phone.world.bucket.after = lambda *_args: phone.world.user.update(private_cloud_sync_enabled=False)
-    assert phone.send() == 'not_needed'  # Sync is off.
+    phone.world.projected.clear()
+
+    def change(*_args):
+        for path, fields in ALONE[why].items():
+            phone.world.client.rows.setdefault(path, {}).update(fields)
+
+    phone.world.bucket.after = change
+    assert phone.send() == 'later' and phone.world.projected == []
     assert before <= phone.world.bucket.names and len(phone.world.bucket.names - before) == 1

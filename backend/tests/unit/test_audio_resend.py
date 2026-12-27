@@ -441,6 +441,7 @@ def test_a_single_short_line_another_conversation_has_is_not_stored_again(phone)
 def test_too_many_conversations_around_a_stretch_store_nothing_yet(phone):
     phone.nearby = None
     assert phone.send() == 'later' and phone.world.stored == {} and phone.asked == 1
+    assert phone.world.projected == []
 
 
 def test_two_wanted_pieces_over_the_same_time_store_one(phone):
@@ -550,13 +551,11 @@ def test_a_change_right_before_a_write_stores_nothing_more(phone, monkeypatch, w
 
     monkeypatch.setattr(resent_audio._ResentSave, 'fetch', changed)
     assert phone.send() == result and len(phone.world.stored) == left * piece
+    assert phone.world.projected == []
 
 
-@pytest.mark.parametrize(
-    'why, result, left',
-    [('sync off', 'not_needed', 0), ('sync off and on again', 'not_needed', 0), ('a legal hold', 'later', 1)],
-)
-def test_a_change_between_two_parts_of_one_piece_stores_nothing_more(phone, why, result, left):
+@pytest.mark.parametrize('why, left', [('sync off', 0), ('sync off and on again', 0), ('a legal hold', 1)])
+def test_a_change_between_two_parts_of_one_piece_stores_nothing_more(phone, why, left):
     key = phone.pieces[0]['key']
     phone.world.row['transcript_segments'] = [_segment(key, 'a', 1.0, 2.0), _segment(key, 'b', 3.0, 4.0)]
     phone.pages[0]['windows'][phone.window[2:]]['pieces'][0]['segments'] = 3
@@ -566,8 +565,9 @@ def test_a_change_between_two_parts_of_one_piece_stores_nothing_more(phone, why,
             phone.world.client.rows.setdefault(path, {}).update(fields)
 
     phone.world.bucket.after = change
-    assert phone.send() == result and len(phone.world.stored) == left
+    assert phone.send() == 'later' and len(phone.world.stored) == left
     assert len(phone.world.bucket.metadata) == 1  # The second part was never written.
+    assert phone.world.projected == []
 
 
 def _merge(phone):

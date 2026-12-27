@@ -292,8 +292,7 @@ func TestAudioPullAsksPythonOnlyForWhatIsHandedBack(t *testing.T) {
 	f.publish("bss_a", 4)
 	// A partial save leaves the rest to the next claim.
 	f.settle("saved", true, f.unsaved()[0])
-	// It keeps the place of its publication, an hour ago.
-	if len(sent) != 0 || f.slot() == nil || f.slot().After(f.now.Add(-59*time.Minute)) {
+	if len(sent) != 0 || f.slot() == nil || f.slot().After(f.now) {
 		t.Fatalf("sent = %+v, slot = %v", sent, f.slot())
 	}
 	f.settle("saved", false, f.unsaved()...)

@@ -89,7 +89,12 @@ def lies_in(blob: Any, times: list[tuple[float, float]]) -> bool:
     if span is None:
         return False
     length = span['samples'] / span['sample_rate']
-    rest = sum(b - a for a, b in without([(span['start'], span['start'] + length)], times))
+    # Counted to the end: ``without`` drops what is under a millisecond, and an object can be that short.
+    at, rest = span['start'], length
+    for first, last in sorted(times):
+        inside = min(last, span['start'] + length) - max(first, at)
+        if inside > 0:
+            at, rest = max(first, at) + inside, rest - inside
     return rest <= BESIDE / 1000 + TOLERANCE and rest < length / 2
 
 

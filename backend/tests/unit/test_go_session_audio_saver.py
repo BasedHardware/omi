@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.unit import test_go_session_audio as fixture
-from tests.unit.test_go_session_audio import Bucket, UID, SESSION, save, world as world
+from tests.unit.test_go_session_audio import CID, Bucket, UID, SESSION, save, world as world
 from utils.batch_pipeline import go_session_audio, record_projection_rebuild
 from utils.other import storage
 
@@ -73,6 +73,18 @@ def test_saver_only_lists_go_chunks(world, monkeypatch, merged):
     assert all(name.startswith(f'chunks/{UID}/') for name in requests)
     assert requests.count(f'chunks/{UID}/{CID}/') == 1
     assert world.row['audio_files']
+
+
+@pytest.mark.parametrize('listed', [False, True])
+def test_a_save_is_paid_for_before_it_is_handed_back_and_only_then(world, monkeypatch, listed):
+    """Cloud Run starts on it at once, and its work counts for the daily limit."""
+    done = []
+    monkeypatch.setattr(go_session_audio.Save, '_publish', lambda _save: 'handed_back')
+    monkeypatch.setattr(go_session_audio.go_session, 'hand_back_audio', lambda *_: done.append('handed back'))
+    if listed:
+        world.listed.add(CID)
+    save(before_hand_back=lambda: done.append('paid'))
+    assert done == ([] if listed else ['paid', 'handed back'])
 
 
 @pytest.mark.parametrize('outcome', ['deferred', 'error'])

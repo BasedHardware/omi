@@ -311,20 +311,17 @@ func (s *Store) HandBackAudio(ctx context.Context, a queue.Admitting, id string,
 }
 
 // freeAudio ends a session's save, or keeps it owed when there are pieces that
-// no save has settled. It reports whether to ask for their save now. The saver
-// finds the rest of a long recording at the place its publication had, not behind
-// everything published since.
+// no save has settled. It reports whether to ask for their save now.
 func (s *Store) freeAudio(ctx context.Context, tx pgx.Tx, target AudioTarget, now time.Time) (offer bool, err error) {
 	var more bool
-	var place time.Time
-	err = tx.QueryRow(ctx, `SELECT LEAST($3,COALESCE(s.last_result_at,s.last_chunk_at)),EXISTS (SELECT FROM session_chunks c WHERE `+unsavedAudio+`
-		AND c.audio_state IS NULL) FROM sessions s WHERE s.uid=$1 AND s.session_id=$2`, target.UID, target.ID, now).Scan(&place, &more)
+	err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM sessions s JOIN session_chunks c ON `+unsavedAudio+`
+		WHERE s.uid=$1 AND s.session_id=$2 AND c.audio_state IS NULL)`, target.UID, target.ID).Scan(&more)
 	if err != nil {
 		return false, err
 	}
 	var next *time.Time
 	if more {
-		next = &place
+		next = &now
 		if offer = s.offersAudio(); offer {
 			next = nonzero(now.Add(AudioRetry))
 		}

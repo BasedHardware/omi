@@ -6,6 +6,7 @@ out of order. A piece whose audio cannot be saved gets a state on its row, never
 """
 
 import logging
+import threading
 import time
 from collections import Counter as Tally
 from dataclasses import dataclass
@@ -118,6 +119,10 @@ for _outcome in ('saved', 'unlisted', 'gate_busy', *REFUSED, *OWED, *(f'row_sync
 @dataclass(frozen=True)
 class _Piece(WorkItem):
     engine_epoch: int = 1  # Marks a session-log item for ``session_objects``.
+
+
+# These answer for the owner or the whole conversation, never for one piece: after one of them no other piece is written.
+STOPS_SAVE = (BatchPrivacyBlocked, legal_holds.LegalHoldActive, legal_holds.LegalHoldAuthorityUnavailable)
 
 
 def transient(error: BaseException) -> bool:
@@ -310,6 +315,7 @@ def _parts(retained, segments: float) -> list[tuple[float, float]] | None:
 
 
 _newest_missing = 0.0
+_missing_lock = threading.Lock()  # Saves run beside each other.
 
 
 def _missing(audio_uri: str) -> str:
@@ -317,8 +323,9 @@ def _missing(audio_uri: str) -> str:
     global _newest_missing
     # An object's generation is its upload time in microseconds.
     generation = audio_uri.rpartition('#')[2]
-    _newest_missing = max(_newest_missing, int(generation) / 1e6 if generation.isdigit() else 0.0)
-    NEWEST_MISSING.set(_newest_missing)
+    with _missing_lock:
+        _newest_missing = max(_newest_missing, int(generation) / 1e6 if generation.isdigit() else 0.0)
+        NEWEST_MISSING.set(_newest_missing)
     return 'staged_missing'
 
 
@@ -382,18 +389,23 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         replaced = [(place, blob) for place, blob in own if piece_audio.reaches(place, gone)]
         if good:
             parts = piece_audio.without(parts or [], good)
-        nothing_new = not lines or (own and not parts)
+        # An object with deleted time can be of a shorter piece of the same sound, which is settled and not looked at again.
+        # What it holds beside that piece's words is stored again too, although they are not this piece's.
+        held = piece_audio.divided([(0.0, end - start)], [place for place, _ in own])[0] if replaced else []
+        beside = piece_audio.without(save.others_in(key, start, piece_audio.without(held, gone)), good)
+        nothing_new = (not lines or (own and not parts)) and not beside
         # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
         if replaced or not nothing_new:
             if stopped := save.stopped(ask=bool(replaced) or save.obligation is None):
                 return stopped
         if nothing_new:
-            if not save.take_back(key, [blob for _, blob in replaced]):
+            if not save.replace(key, replaced, pcm, start):
                 return 'held'
             return 'present' if lines else 'no_retained_text'
         again: list[tuple[float, float]] = []
         if replaced:
             again, parts = piece_audio.divided(parts or [], [place for place, _ in replaced])
+            again = sorted([*beside, *piece_audio.without(again, beside)])
         cuts = piece_audio.slices(pcm, start, parts)
         if replaced and save.on_hold():
             return 'held'
@@ -402,9 +414,11 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         results = [save.store_again(key, at, sound) for at, sound in piece_audio.slices(pcm, start, again)]
         if 'conflict' in results:
             return 'failed'
-        if not save.take_back(key, [blob for _, blob in replaced]):
+        if not save.replace(key, replaced, pcm, start):
             return 'held'
         results += [save.store(at, sound, created) for at, sound in cuts]
+    except STOPS_SAVE:
+        raise
     except Exception as error:
         if transient(error):
             raise
@@ -472,6 +486,25 @@ class Save:
         """
         self.again.add(key)
         return piece_audio.store(self.uid, self.target, start, pcm, self.level, lambda _blob: None)
+
+    def others_in(self, key: str, start: float, parts: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        """Which of these parts of a piece hold words of another piece."""
+        zero, unit = self.row['started_at'].timestamp() - start, f'final:batch:{key}'
+        said = [(zero + line['start'], zero + line['end']) for line in self.shown if line['unit'] != unit]
+        return [(a, b) for a, b in parts if any(a < last and b > first for first, last in said)]
+
+    def replace(self, key: str, replaced: list[tuple[tuple[float, float], Any]], pcm: bytes, start: float) -> bool:
+        """Erase these objects of earlier saves. What this save wrote of their sound takes their place, so no refusal that
+        comes later erases it either (``store_again``). False when a legal hold may forbid it."""
+        if not self.take_back(key, [blob for _, blob in replaced]):
+            return False
+        if places := [place for place, _ in replaced]:
+            at = lambda blob: piece_audio.place_in(blob, pcm, start)
+            kept = [one for one in self.unsettled if (own := at(one[1])) and not piece_audio.without([own], places)]
+            self.again |= {of for of, _ in kept}
+            self.unchecked = [one for one in self.unchecked if one not in kept]
+            self.unsettled = [one for one in self.unsettled if one not in kept]
+        return True
 
     def on_hold(self) -> bool:
         """Whether nothing may be erased. A hold that cannot be read counts as one."""

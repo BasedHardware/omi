@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import io
 from itertools import count
 import math
+from types import SimpleNamespace
 import wave
 
 import pytest
@@ -13,8 +14,8 @@ from google.api_core.exceptions import ServiceUnavailable
 
 from database import session_audio_purge_jobs
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.legal_holds import DestructiveOperationInProgress
-from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _segment, save, world  # noqa: F401
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
+from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _add_piece, _segment, save, world  # noqa: F401
 from tests.unit.test_go_session_audio_redirects import SURVIVOR, _merge
 from utils.batch_pipeline import go_session_audio, piece_audio
 from utils.batch_pipeline.go_transport import AudioListUnavailable, GoAdmissionUnavailable
@@ -299,6 +300,61 @@ def test_what_a_broken_off_save_left_beside_the_deleted_card_is_not_stored_twice
     assert _seconds(world) == set(range(6, 24)) and _length(world) == 18
 
 
+@pytest.mark.parametrize('words', [[], [(13, 17)]])
+def test_a_longer_piece_of_the_same_sound_costs_a_shorter_one_nothing(world, words):
+    """The shorter one is recorded and not looked at again. The longer one has lost some of its own words, or all."""
+    _pieces(world, (0, 12, TOGETHER[1]), (0, 24, words))
+    world.chunks[1]['segments'] = 4
+    longer = world.chunks.pop()
+    save()
+    assert world.states == {KEYS[0]: 'saved'} and _seconds(world) == set(range(12))
+    world.chunks.append(longer)
+    _delete(world)
+    save()
+    assert _seconds(world) == {*range(6, 12), *(range(13, 17) if words else ())}
+    assert _length(world) == len(_seconds(world))
+
+
+def _chunks(world, *pieces):
+    """As ``_pieces``, for any number of them."""
+    keys = [f'{n:064x}' for n in range(1, len(pieces) + 1)]
+    world.chunks = [{**world.chunks[0], 'key': key, 'audio_uri': f'gs://staging/{world.name(key)}#7'} for key in keys]
+    _pieces(world, *pieces)
+
+
+def test_nor_when_several_of_its_objects_overlap_or_only_one_goes(world):
+    _chunks(world, (0, 12, TOGETHER[1]), (8, 20, [(9, 11)]), (20, 30, [(27, 29)]), (0, 30, []))
+    world.chunks[3]['segments'] = 5
+    longer = world.chunks.pop()
+    save()
+    world.chunks.append(longer)
+    _delete(world, (0, 2), (22, 24))
+    save()
+    assert _seconds(world) == {*range(2, 22), *range(24, 30)}
+
+
+SHORTER, LONGER = (20, 32, [(21, 25), (27, 31)]), (20, 38, [(21, 25), (27, 31), (33, 37)])
+
+
+@pytest.mark.parametrize('pieces', [[SHORTER, LONGER], [(0, 10, [(1, 3), (7, 9)]), SHORTER, LONGER]])
+def test_a_list_that_goes_bad_after_new_sound_replaced_an_old_object_costs_nothing(world, pieces):
+    """What a save broken off before has stored goes for what this save wrote just now, listed or not."""
+    _chunks(world, LONGER)
+    _dies(world)
+    assert _seconds(world) == set(range(20, 38))
+    _chunks(world, *pieces)
+    _delete(world, *[(4, 6)][: len(pieces) - 2], (32, 38))
+
+    def settle():
+        if not _seconds(world) & set(range(32, 38)):
+            raise AudioListUnavailable('no list')
+
+    world.on_settle = settle
+    with pytest.raises(AudioListUnavailable):
+        save()
+    assert _seconds(world) & set(range(20, 38)) == set(range(20, 32))
+
+
 def test_another_device_s_sound_of_the_same_time_stays(world):
     _pieces(world, (0, 12, TOGETHER[1]), (0, 12, TOGETHER[1]))
     world.stage(
@@ -534,6 +590,30 @@ def test_someone_put_on_the_leave_out_list_meanwhile_keeps_what_was_there_and_ge
     assert set(range(6, 24)) <= _seconds(world)
 
 
+def test_someone_put_on_the_leave_out_list_under_a_hold_gets_nothing_more_stored(world):
+    """The hold keeps what this save wrote before, so the refusal can't erase it. No later piece may be added to it."""
+    _pieces(world, (10, 34, [(11, 15), (17, 33)]))
+    _dies(world)
+    _delete(world, (10, 16))
+    world.chunks.append({**world.chunks[0], 'key': KEYS[1], 'audio_uri': f'gs://staging/{world.name(KEYS[1])}#7'})
+    world.chunks[1].update(capture_start=START, capture_end=START + 5, segments=1)
+    world.stage(KEYS[1], 0, wav=_wav(_tone(0, 5)))
+    world.row['transcript_segments'].append(_segment(KEYS[1], 'before', 1, 4))
+    _add_piece(world, 5)  # It begins after 40 seconds.
+    before = len(world.fetches)
+
+    def listed():
+        if len(world.fetches) == before + 2:  # The piece with the deleted card is read, and is asked about next.
+            world.listed.add(CID)
+            world.client.rows[('legal_holds', UID)] = HOLD
+
+    world.on_fetch = listed
+    with pytest.raises(LegalHoldActive):
+        save()
+    assert set(world.stored) == {'1790000000.000', '1790000010.000'}
+    assert world.states == {} and world.projected == [] and world.finished == 0
+
+
 def _left_out(world, cid):
     world.listed.add(cid)
 
@@ -756,6 +836,24 @@ def test_a_copy_that_was_moved_on_a_little_still_lies_in_the_deleted_card(world,
     _delete(world)
     save()
     assert (world.bucket.names == set()) == goes
+
+
+@pytest.mark.parametrize('samples', [1, 8, 16])
+@pytest.mark.parametrize(
+    'start, inside',  # In samples, seen from the end of a deleted card of a second.
+    [(-100, True), (0, False), (5000, False), (-20000, False)],
+)
+def test_an_object_of_a_millisecond_lies_in_the_deleted_card_only_when_it_is_there(samples, start, inside):
+    fields = {'v2_start': repr(START + 1 + start / RATE), 'v2_samples': str(samples), 'v2_sample_rate': str(RATE)}
+    blob = SimpleNamespace(metadata=fields)
+    assert piece_audio.lies_in(blob, [(START, START + 1)]) == inside
+    assert not piece_audio.lies_in(blob, [])
+
+
+def test_deleted_times_that_overlap_count_once():
+    blob = SimpleNamespace(metadata={'v2_start': repr(START), 'v2_samples': str(RATE), 'v2_sample_rate': str(RATE)})
+    assert not piece_audio.lies_in(blob, [(START, START + 0.6), (START - 1, START + 0.6)])
+    assert piece_audio.lies_in(blob, [(START + 0.4, START + 2), (START - 1, START + 0.6)])
 
 
 def test_two_deleted_cards_that_meet_cover_what_lies_in_both(world):
