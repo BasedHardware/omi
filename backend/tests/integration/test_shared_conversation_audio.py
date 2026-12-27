@@ -42,6 +42,12 @@ def delete(route, cascade=False, cid=RID):  # noqa: F811
         return client.delete(f'/v1/conversations/{cid}', params={'cascade': cascade})
 
 
+def take_road(route, monkeypatch, accepted, held):  # noqa: F811
+    monkeypatch.setattr(route.routes, 'accepts_conversation_deletes', lambda: accepted)
+    monkeypatch.setattr(route.routes, '_same_account_delete_running', lambda *_: accepted)
+    monkeypatch.setattr(route.routes, '_legal_hold_defers_delete', lambda _uid: held)
+
+
 def share(plane, kind):  # noqa: F811
     listing = {'claim': {}, 'missing': {'sync_merged_from': [RID]}}.get(kind, {'v3_recording_ids': [RID]})
     card(plane, 'other', **listing)
@@ -136,9 +142,7 @@ def test_a_conversation_reads_no_audio_of_a_recording_without_a_row(plane, route
 def test_an_accepted_delete_uses_the_same_rule(plane, route, audio, monkeypatch, kind, held):  # noqa: F811
     share(plane, kind)
     before = _row(plane, RID).get().update_time
-    monkeypatch.setattr(route.routes, 'accepts_conversation_deletes', lambda: True)
-    monkeypatch.setattr(route.routes, '_same_account_delete_running', lambda *_: True)
-    monkeypatch.setattr(route.routes, '_legal_hold_defers_delete', lambda _uid: held)
+    take_road(route, monkeypatch, accepted=True, held=held)
     assert delete(route, True).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
     assert audio.exists() and untouched(plane, before)
 
@@ -193,9 +197,7 @@ def test_a_recording_that_ends_during_its_delete_is_deleted(plane, route, audio,
         return row
 
     monkeypatch.setattr(route.routes.conversations_db, 'get_conversation_raw_snapshot', then_ended)
-    monkeypatch.setattr(route.routes, 'accepts_conversation_deletes', lambda: road == 'accepted')
-    monkeypatch.setattr(route.routes, '_same_account_delete_running', lambda *_: road == 'accepted')
-    monkeypatch.setattr(route.routes, '_legal_hold_defers_delete', lambda _uid: road == 'held')
+    take_road(route, monkeypatch, accepted=road == 'accepted', held=road == 'held')
     response = delete(route, road != 'at once')
     assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] != 'already_deleted'
     _drain_erasures(monkeypatch, route)
