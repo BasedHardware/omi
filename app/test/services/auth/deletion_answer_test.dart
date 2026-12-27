@@ -14,10 +14,24 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/app_globals.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/settings/restore_account.dart';
+import 'package:omi/providers/action_items_provider.dart';
+import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/device_provider.dart';
+import 'package:omi/providers/integration_provider.dart';
+import 'package:omi/providers/local_recordings_provider.dart';
+import 'package:omi/providers/message_provider.dart';
+import 'package:omi/providers/people_provider.dart';
+import 'package:omi/providers/phone_call_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/providers/task_integration_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth/put_off_deletion.dart';
 import 'package:omi/services/auth_service.dart';
@@ -26,6 +40,7 @@ import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/services/wals/wal_service.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/auth/deletion_answer.dart';
@@ -66,8 +81,12 @@ class _Session implements AuthTokenGateway {
   Future<RefreshedAuthToken?> forceRefresh() async => switchedOff || offline
       ? throw FirebaseAuthException(code: offline ? 'network-request-failed' : 'user-disabled')
       : RefreshedAuthToken(token: _token(uid!), expirationTime: DateTime.now().add(const Duration(hours: 1)));
+  Completer<void>? signingOut; // Holds a sign-out right after it has happened.
   @override
-  Future<void> signOut() async => uid = null;
+  Future<void> signOut() async {
+    uid = null;
+    await signingOut?.future;
+  }
 }
 
 class _User implements User {
@@ -93,10 +112,12 @@ class _SignIn extends AuthenticationProvider {
   _SignIn(this.session, this.phone) : super(initializeListeners: false);
   final _Session session;
   final LocalWalSyncImpl Function() phone;
+  var real = false; // Everything the app itself clears.
   @override
   FirebaseAuth get firebaseAuth => _Auth(session);
   @override
   Future<void> retireUserState(BuildContext context, {Future<bool>? captureRetirement}) async {
+    if (real) return super.retireUserState(context, captureRetirement: captureRetirement);
     await captureRetirement;
     phone().clearUserData(ownerUid: _asked);
   }
@@ -107,6 +128,42 @@ class _NoPhone extends Fake implements LocalWalSync {}
 class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   Future<bool> clearUserData({bool accountDeleted = false}) async => true;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The parts of the app that sign-out also clears, and that keep nothing about recordings on disk.
+abstract class _Cleared extends ChangeNotifier {
+  void clearUserData() {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Conversation extends _Cleared implements ConversationProvider {}
+
+class _Message extends _Cleared implements MessageProvider {}
+
+class _App extends _Cleared implements AppProvider {}
+
+class _People extends _Cleared implements PeopleProvider {}
+
+class _ActionItems extends _Cleared implements ActionItemsProvider {}
+
+class _Usage extends _Cleared implements UsageProvider {}
+
+class _PhoneCall extends _Cleared implements PhoneCallProvider {}
+
+class _LocalRecordings extends _Cleared implements LocalRecordingsProvider {}
+
+class _Device extends _Cleared implements DeviceProvider {}
+
+class _TaskIntegration extends _Cleared implements TaskIntegrationProvider {}
+
+class _Integration extends _Cleared implements IntegrationProvider {}
+
+class _VoiceRecorder extends ChangeNotifier implements VoiceRecorderProvider {
+  @override
+  Future<void> clearUserData() async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -146,6 +203,7 @@ void main() {
   late DateTime date; // Of the deletion that the server has now.
   var signedOff = false; // The server takes no sign-in of anybody.
   late List<String?> statusAsked;
+  late List<String> requests; // All of them.
   var expiredSent = 0; // Requests with a token whose time is over.
   bool? pendingSaid; // Instead of what goes with the status.
   late void Function() onErase; // "Erase my account now" is accepted.
@@ -232,6 +290,7 @@ void main() {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       final response = request.response..persistentConnection = false;
+      requests.add('${request.method} ${request.uri.path}');
       if (_expired(request)) expiredSent++;
       if (request.uri.path == '/v1/users/deletion-status') {
         final uid = _of(request);
@@ -282,6 +341,7 @@ void main() {
       pendingSaid = null;
       onErase = () => standing[_asked] = 'pending';
       statusAsked = [];
+      requests = [];
       expiredSent = 0;
       onlyFirstQuestions = false;
       holdStatus = afterStatus = null;
@@ -378,6 +438,52 @@ void main() {
           onRestored: () => let.add('restored'),
           onAdmitted: () => let.add('admitted'),
         ))));
+  }
+
+  /// The restore page inside the app that can sign out for real: its navigator, its services for recordings.
+  Future<void> openRestorePage(WidgetTester tester) async {
+    late SyncProvider sync;
+    await drive(tester, () async {
+      await phone.stop();
+      (await phone.indexWorkerForTesting)?.close();
+      final service = WalService(phoneNow: () => DateTime.fromMillisecondsSinceEpoch((_start + 6000) * 1000));
+      service.start();
+      phone = phoneForDeletionTesting = service.syncs.phone;
+      await phone.walReady;
+      sync = SyncProvider(walService: service, startBackgroundSync: false);
+    });
+    auth = _SignIn(session, () => phone)..real = true;
+    await tester.pumpWidget(MultiProvider(
+      key: UniqueKey(),
+      providers: [
+        ChangeNotifierProvider<ConversationProvider>(create: (_) => _Conversation()),
+        ChangeNotifierProvider<MessageProvider>(create: (_) => _Message()),
+        ChangeNotifierProvider<AppProvider>(create: (_) => _App()),
+        ChangeNotifierProvider<PeopleProvider>(create: (_) => _People()),
+        ChangeNotifierProvider<ActionItemsProvider>(create: (_) => _ActionItems()),
+        ChangeNotifierProvider<UsageProvider>(create: (_) => _Usage()),
+        ChangeNotifierProvider<PhoneCallProvider>(create: (_) => _PhoneCall()),
+        ChangeNotifierProvider<LocalRecordingsProvider>(create: (_) => _LocalRecordings()),
+        ChangeNotifierProvider<DeviceProvider>(create: (_) => _Device()),
+        ChangeNotifierProvider<TaskIntegrationProvider>(create: (_) => _TaskIntegration()),
+        ChangeNotifierProvider<IntegrationProvider>(create: (_) => _Integration()),
+        ChangeNotifierProvider<VoiceRecorderProvider>(create: (_) => _VoiceRecorder()),
+        ChangeNotifierProvider<CaptureProvider>(create: (_) => _Capture()),
+        ChangeNotifierProvider<SyncProvider>(create: (_) => sync),
+        ChangeNotifierProvider<AuthenticationProvider>.value(value: auth),
+      ],
+      child: deletionTestHost(
+        AccountDeletionGate(
+          check: auth.checkAccountDeletion,
+          productBuilder: (_) => const Text('product'),
+          onFinished: () {},
+          onRestored: () {},
+        ),
+        navigatorKey: globalNavigatorKey,
+      ),
+    ));
+    await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
   }
 
   final cases = <String, ({bool sqlite, Future<void> Function(WidgetTester tester) body})>{};
@@ -683,6 +789,59 @@ void main() {
         }
         expectSync(accountToDelete().uid, before.uid);
       });
+    });
+
+    Future<void> signOutOnRestorePage(WidgetTester tester) async {
+      standing[_asked] = _held;
+      onErase = () {};
+      await ask(tester);
+      accept();
+      await until(tester, () => cleared && statusAsked.length > 1);
+      expect(deletionPutOff, isTrue);
+      await openRestorePage(tester);
+      requests.clear();
+      session.signingOut = Completer();
+      await tester.tap(find.byKey(const Key('restore_page_sign_out')));
+      await until(tester, () => find.text('Sign Out?').evaluate().isNotEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text('Sign Out').last);
+      await until(tester, () => session.uid == null);
+      expect(session.uid, isNull);
+      // The start page that comes now is not part of this.
+      await tester.pumpWidget(const SizedBox());
+      session.signingOut!.complete();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    check('Sign Out on the restore page erases no recording, also after two starts and a new sign-in', (tester) async {
+      await signOutOnRestorePage(tester);
+      expect(phone.testWals, isEmpty, reason: 'nobody is signed in');
+      await expectKept(tester, signedIn: null);
+      await drive(tester, coldStart);
+      await expectKept(tester, signedIn: null);
+      await drive(tester, () async {
+        signIn(_asked, signedIn: 2000);
+        await coldStart();
+      });
+      await expectKept(tester);
+      final kept = phone.testWals.single;
+      expect((kept.fileBasename, kept.ownerUid, kept.status, kept.seconds), (name(1), _asked, WalStatus.miss, 1));
+    });
+
+    check('Sign Out on the restore page asks the server for nothing: the request to delete stays', (tester) async {
+      await signOutOnRestorePage(tester);
+      expect(requests.where((request) => request.endsWith('-account')), isEmpty, reason: '$requests');
+      expect(standing[_asked], _held);
+      // The hold ends, and the person signs in again: still the choice, and still the same request.
+      standing[_asked] = 'pending_deletion';
+      signIn(_asked, signedIn: 2000);
+      await drive(tester, () => auth.checkAccountDeletion(refresh: true)); // As every sign-in does.
+      await openApp(tester);
+      await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+      expect(find.byType(RestoreAccount), findsOneWidget);
+      expect((finished, shown), (0, 0));
+      expect(requests.where((request) => request.endsWith('-account')), isEmpty, reason: '$requests');
+      await expectKept(tester);
     });
 
     check('erasing is not offered while nobody can say what it loses', (tester) async {
