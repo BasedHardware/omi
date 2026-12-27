@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Set, Tuple, cast
+from typing import Any, Callable, Dict, Iterable, List, Set, Tuple, cast
 
 import argparse
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -1010,16 +1011,16 @@ READER_HELPER_ROOTS = ('tests', 'testing', 'scripts')
 SELECTOR_MODULE = 'scripts/select_backend_unit_tests.py'
 
 
-def reader_helpers(all_tests: list[str]) -> list[str]:
-    excluded = {*all_tests, SELECTOR_MODULE}
-    modules = (
-        path.relative_to(BACKEND_DIR) for root in READER_HELPER_ROOTS for path in (BACKEND_DIR / root).rglob('*.py')
-    )
-    return sorted(
-        module.as_posix()
-        for module in modules
-        if module.as_posix() not in excluded and not any(part.startswith('.') for part in module.parts)
-    )
+@functools.lru_cache(maxsize=1)
+def reader_sources(backend: Path, all_tests: tuple[str, ...]) -> tuple[dict[str, str], dict[str, str]]:
+    """The text of every test and of every helper, read once per process."""
+
+    def texts(names: Iterable[str]) -> dict[str, str]:
+        return {name: (backend / name).read_text(encoding='utf-8') for name in names}
+
+    modules = (path.relative_to(backend) for root in READER_HELPER_ROOTS for path in (backend / root).rglob('*.py'))
+    helpers = {module.as_posix() for module in modules if not any(part.startswith('.') for part in module.parts)}
+    return texts(all_tests), texts(sorted(helpers - {*all_tests, SELECTOR_MODULE}))
 
 
 def repo_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str]:
@@ -1028,22 +1029,34 @@ def repo_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str
     if not paths:
         return set()
     reads_paths = _repo_path_matcher(paths)
-    sources = {name: (BACKEND_DIR / name).read_text(encoding='utf-8') for name in all_tests}
+    sources, helpers = reader_sources(BACKEND_DIR, tuple(all_tests))
     readers = {test for test in all_tests if reads_paths(sources[test], test)}
     # The inventory helper owns these paths. Deleted files are still inputs to its test.
     schema_test = 'tests/unit/test_app_client_schema_inventory.py'
     if schema_test in sources and paths & {repo_relative_path(model) for model in MODEL_REST_DTO_FILES}:
         readers.add(schema_test)
-    helpers = {name: (BACKEND_DIR / name).read_text(encoding='utf-8') for name in reader_helpers(all_tests)}
     pending = [name for name, source in helpers.items() if reads_paths(source, name)]
     seen = set(pending)
     while pending:
-        loads = module_reference(pending.pop()).search
+        loads = module_reference(pending.pop())
         readers.update(test for test in all_tests if test not in readers and loads(sources[test]))
         found = [name for name, source in helpers.items() if name not in seen and loads(source)]
         seen.update(found)
         pending.extend(found)
     return readers
+
+
+# Collapse pathlib (`/`) and os.path.join (`,`) literal chains, then match path/call refs.
+JOINED_LITERALS = re.compile(r"""['"]\s*(?:/|,)\s*['"]""")
+PATH_REFERENCE = re.compile(
+    r"""(?:(?:/|\b(?:Path|open)\(|\bjoin\([^\n]*?,\s*|\bjoin\(|\b_?read_app_file\()\s*f?['"]([^'"\n]+)['"])"""
+)
+
+
+@functools.lru_cache(maxsize=None)
+def app_references(source: str) -> frozenset[str]:
+    raw_refs = PATH_REFERENCE.findall(JOINED_LITERALS.sub('/', source))
+    return frozenset(re.sub(r'^(?:\.\./)+', '', ref).split('{', 1)[0].rstrip('/') for ref in raw_refs)
 
 
 def _repo_path_matcher(paths: set[str]) -> Callable[[str, str], bool]:
@@ -1054,26 +1067,29 @@ def _repo_path_matcher(paths: set[str]) -> Callable[[str, str], bool]:
     folder_parts = [set(folder.split('/')) for folder in parents if '/' in folder]
     app_paths = {path for path in paths if path.startswith('app/')}
     tails = {path.removeprefix('app/lib/') for path in app_paths if path.startswith('app/lib/')}
-    # Collapse pathlib (`/`) and os.path.join (`,`) literal chains, then match path/call refs.
-    join_sep = re.compile(r"""['"]\s*(?:/|,)\s*['"]""")
-    reference = re.compile(
-        r"""(?:(?:/|\b(?:Path|open)\(|\bjoin\([^\n]*?,\s*|\bjoin\(|\b_?read_app_file\()\s*f?['"]([^'"\n]+)['"])"""
-    )
+
+    def names_a_path(source: str) -> bool:
+        # Splitting is slow, so first check that the parts occur at all.
+        if not any(name in source for name in names) and not any(
+            all(part in source for part in parts) for parts in folder_parts
+        ):
+            return False
+        words = set(re.split(r'''['"/\s]''', source))
+        return not names.isdisjoint(words) or any(parts <= words for parts in folder_parts)
 
     def reads_paths(source: str, module: str) -> bool:
-        if not any(marker in source for marker in markers):
+        # The bare folder name settles most sources in one pass.
+        if not any(root in source for root in roots) or not any(marker in source for marker in markers):
             return False
         # Parse only plausible readers. A variable filename can still match its literal parent folder.
-        words = set(re.split(r'''['"/\s]''', source))
-        if not names.isdisjoint(words) or any(parts <= words for parts in folder_parts) or TREE_SCAN.search(source):
+        scans = 'glob(' in source or 'os.walk(' in source
+        if (scans and TREE_SCAN.search(source)) or names_a_path(source):
             if repo_reads(source, module).match(paths):
                 return True
         # App tests also use helpers, joins and dynamic directory references.
         if not app_paths or not any(marker in source for marker in ("'app'", '"app"', 'app/')):
             return False
-        collapsed = join_sep.sub('/', source)
-        raw_refs = reference.findall(collapsed)
-        refs = {re.sub(r'^(?:\.\./)+', '', ref).split('{', 1)[0].rstrip('/') for ref in raw_refs}
+        refs = app_references(source)
         if app_paths & refs or (
             'app/lib' in refs and any(t == r or t.startswith(r + '/') for t in tails for r in refs if '/' in r)
         ):

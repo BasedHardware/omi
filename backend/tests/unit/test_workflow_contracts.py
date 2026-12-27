@@ -50,7 +50,10 @@ def graph_selection_on(monkeypatch):
 @pytest.fixture(scope="module")
 def selector_and_all_tests():
     selector = _load_script("select_backend_unit_tests")
-    return selector, selector.discover_all_tests()
+    all_tests = selector.discover_all_tests()
+    # The first selection reads and parses the shared sources. Later ones reuse them.
+    selector.repo_reader_tests(['app/scripts/x.py', 'docs/api-reference/app-client-openapi.json'], all_tests)
+    return selector, all_tests
 
 
 def test_memory_policy_core_change_selects_inv_mem_guard(selector_and_all_tests):

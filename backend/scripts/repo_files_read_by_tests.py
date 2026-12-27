@@ -7,7 +7,9 @@ runs before dependencies are installed, so this module uses only the standard li
 from __future__ import annotations
 
 import ast
+import functools
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 
@@ -35,6 +37,7 @@ class RepoReads:
         )
 
 
+@functools.lru_cache(maxsize=None)
 def repo_reads(source: str, module: str = '') -> RepoReads:
     """`module` is the path inside backend/. It resolves roots such as `Path(__file__).parents[3]`."""
     reads = RepoReads()
@@ -91,6 +94,14 @@ def repo_reads(source: str, module: str = '') -> RepoReads:
                 names.pop(target.id, None)
 
     class Reader(ast.NodeVisitor):
+        def generic_visit(self, node: ast.AST) -> None:
+            # The standard walk without the nodes that hold no path. They are half of a tree.
+            for name in node._fields:
+                value = getattr(node, name, None)
+                for child in value if isinstance(value, list) else (value,):
+                    if isinstance(child, ast.AST) and not isinstance(child, (ast.Name, ast.expr_context, ast.operator)):
+                        self.visit(child)
+
         def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
             nonlocal names
             outer = names
@@ -173,9 +184,10 @@ def repo_reads(source: str, module: str = '') -> RepoReads:
     return reads
 
 
-def module_reference(module: str) -> re.Pattern[str]:
-    """Matches a source that loads this backend file (for example tests/support/x.py), by import or by path."""
+def module_reference(module: str) -> Callable[[str], bool]:
+    """Tells whether a source loads this backend file (for example tests/support/x.py), by import or by path."""
     dotted = module.removesuffix('.py').removesuffix('/__init__').replace('/', '.')
+    name = dotted.rpartition('.')[2]
     parent, _, stem = (re.escape(part) for part in dotted.rpartition('.'))
     forms = [
         rf'^[ \t]*(?:import|from)[ \t]+{re.escape(dotted)}\b',
@@ -184,4 +196,6 @@ def module_reference(module: str) -> re.Pattern[str]:
     ]
     if not module.endswith('/__init__.py'):
         forms.append(rf"""['"/]{re.escape(module.rpartition('/')[2])}['"]""")
-    return re.compile('|'.join(forms), re.MULTILINE)
+    search = re.compile('|'.join(forms), re.MULTILINE).search
+    # Every form contains the name. The substring test skips the regex for almost all sources.
+    return lambda source: name in source and search(source) is not None

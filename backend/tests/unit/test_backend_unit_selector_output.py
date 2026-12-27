@@ -63,6 +63,8 @@ def test_monitoring_changes_select_firestore_attribution_charts(tmp_path, source
 def selector():
     loaded = runpy.run_path(str(SELECTOR))
     loaded['all_tests'] = loaded['discover_all_tests']()
+    # The first selection reads and parses the shared sources. Later ones reuse them.
+    loaded['repo_reader_tests'](['app/scripts/x.py', 'docs/api-reference/app-client-openapi.json'], loaded['all_tests'])
     return loaded
 
 
@@ -243,12 +245,12 @@ def test_a_scan_of_backend_folders_does_not_read_the_repository_folder_of_the_sa
     ],
 )
 def test_a_module_reference_covers_imports_and_loads_by_path(load):
-    assert module_reference('tests/support/reader.py').search(load)
+    assert module_reference('tests/support/reader.py')(load)
 
 
 def test_a_module_reference_ignores_names_that_only_look_alike():
     source = 'from tests.support import reader_two\nfrom tests.other import reader\nreader = 1\n'
-    assert not module_reference('tests/support/reader.py').search(source)
+    assert not module_reference('tests/support/reader.py')(source)
 
 
 def test_a_test_is_selected_for_a_path_its_helper_reads(selector, monkeypatch, tmp_path):
