@@ -48,6 +48,7 @@ private final class UploadLog: URLProtocol {
 final class SignedOutRecordingTests: XCTestCase {
   private static let keys: [DefaultsKey] = [
     .authIsSignedIn, .authUserEmail, .signInHistory, .signedOutRecordingNoticeShownAt, .disableSystemAudioCapture,
+    .hasCompletedOnboarding,
   ]
   // omi-test-quality: shared-defaults -- integration: sign-in and the recorder read standard defaults
   private let defaults = UserDefaults.standard
@@ -55,6 +56,7 @@ final class SignedOutRecordingTests: XCTestCase {
   private let fixture = RuntimeOwnerAuthorityTestFixture()
   private var saved: [DefaultsKey: Any] = [:]
   private var phase = AuthSessionPhase.signedOut
+  private var hadStartedCapture = false
   private var notices = 0
   private var tries = 0
   private var ownerA = ""
@@ -70,6 +72,9 @@ final class SignedOutRecordingTests: XCTestCase {
       defaults.removeObject(forKey: key)
     }
     phase = AuthState.shared.sessionPhase
+    // The app has recorded before: only its first start waits for the meeting check.
+    hadStartedCapture = CaptureLaunchContext.hasStartedCapture
+    CaptureLaunchContext.hasStartedCapture = true
     SignedOutRecordingNotice.shared = SignedOutRecordingNotice(
       deliver: { [unowned self] shown in
         notices += 1
@@ -86,6 +91,7 @@ final class SignedOutRecordingTests: XCTestCase {
       LocalProjectionTestHooks(flagEnabled: false, entitlement: .planGated, thermalState: .nominal, summarizer: nil))
     state.servicesCoordinator.removeLifecycleObservers()
     state.notificationHealthTimer?.invalidate()
+    state.hasCompletedOnboarding = true  // The notice is only for an app that is set up.
     state.localRotationRearmOverrideForTesting = {}
     auth.tokenStorageHooks = AuthService.TokenStorageHooks(
       usesKeychainTokenStorage: { false }, allowsUserDefaultsFallback: { true },
@@ -105,6 +111,7 @@ final class SignedOutRecordingTests: XCTestCase {
     await fixture.restore()
     RewindDatabase.currentUserId = nil
     AuthState.shared.transition(to: phase)
+    CaptureLaunchContext.hasStartedCapture = hadStartedCapture
     SignedOutRecordingNotice.shared = SignedOutRecordingNotice()
     for key in Self.keys { defaults.set(saved[key], forKey: key) }
     for owner in [ownerA, ownerB] { try? FileManager.default.removeItem(at: folder(of: owner)) }
@@ -702,6 +709,20 @@ final class SignedOutRecordingTests: XCTestCase {
       XCTAssertFalse(state.isTranscribing)
       XCTAssertNil(state.transcriptionService)
       XCTAssertEqual(notices, 1, "the person is told at once")
+      let rows = try await sessions()
+      XCTAssertTrue(rows.isEmpty)
+    }
+
+    /// The app was opened again after the login had ended.
+    func testTheFirstStartAfterALaunchTellsThePersonToo() async throws {
+      CaptureLaunchContext.hasStartedCapture = false
+      state.microphoneAuthorizationForTesting = .authorized
+      state.sttSession.beginLocalToCloudFallback()
+      try await endLogin()
+      state.startTranscription(source: .microphone, userInitiated: false)
+
+      try await waitUntil { self.notices == 1 }
+      XCTAssertFalse(state.isTranscribing)
       let rows = try await sessions()
       XCTAssertTrue(rows.isEmpty)
     }
