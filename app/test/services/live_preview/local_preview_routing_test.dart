@@ -555,6 +555,24 @@ void main() {
       expect(world.controller.localPreviewAdmitted, false);
     });
 
+    test('connected before the tour: the renewal answered on that connection leaves the words on', () async {
+      await bootHome();
+      await connect();
+      world.socket!.emitServerMessage(_admitted);
+      await world.settle();
+      startTour();
+      world.deviceConnection!.emitAudio(value: 2);
+      await world.settle();
+      await endTour();
+      expectWords(true);
+      // The app renews its lease once a minute, and the server answers on the same connection.
+      world.socket!.emitServerMessage(_admitted.replaceFirst('ready', 'mobile_batch_admission'));
+      await world.settle();
+      expectWords(true);
+      expect(world.controller.localPreviewAdmitted, false, reason: 'the tour ended the grant for this connection');
+      expect(engine.startedLanguages, hasLength(2));
+    });
+
     test('the next connection is granted: the same recogniser goes on', () async {
       await bootHome();
       await connectInTour();
