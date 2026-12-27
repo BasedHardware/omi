@@ -171,6 +171,10 @@ spec:
             {{- if and (eq . "pull") (not $.Values.intake.audioSaverSecret) }}{{ fail "pull requires intake.audioSaverSecret" }}{{ end }}
             - {name: GO_BATCH_SAVE_SESSION_AUDIO, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.pauseUncomparedHeld }}
+            {{- if not (has . (list "1" "0")) }}{{ fail "intake.pauseUncomparedHeld must be 1, 0 or empty" }}{{ end }}
+            - {name: OMI_PAUSE_UNCOMPARED_HELD, value: {{ . | quote }}}
+            {{- end }}
             {{- with .Values.intake.repeatCheck }}
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.repeatCheck must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_REPEAT_CHECK_ENABLED, value: {{ . | quote }}}
