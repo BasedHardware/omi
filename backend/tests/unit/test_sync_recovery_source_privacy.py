@@ -2,8 +2,10 @@
 
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 from prometheus_client import REGISTRY
 
 from database import _client
@@ -19,6 +21,7 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
 from tests.unit.test_sync_future_recovery_admission import admission, client, anchors, _default_skew, FUTURE
 from tests.unit.test_batch_pipeline_audio import pcm
+from tests.unit.test_sync_receipt_clock_anchor import RECEIVED
 from utils.sync.deleted_conversation import deleted_conversation_result
 
 
@@ -47,8 +50,8 @@ def source_privacy(admission, monkeypatch):
     return http, jobs, database, staged, reads
 
 
-def send(http, tmp_path, target):
-    path = Path(pcm(tmp_path, int(FUTURE), 16000))
+def send(http, tmp_path, target, *, stamp=int(FUTURE)):
+    path = Path(pcm(tmp_path, stamp, 16000))
     return http.post(
         '/v2/sync-local-files',
         params={'conversation_id': target} if target is not None else {},
@@ -56,20 +59,81 @@ def send(http, tmp_path, target):
     )
 
 
+SOURCE_DELETED = {
+    'code': 'capture_source_deleted',
+    'detail': 'The conversation named for this audio was deleted; local audio was not consumed',
+}
+
+
+def refused(reason):
+    labels = {'route': '/v2/sync-local-files', 'status': '400', 'reason': reason, 'branch': 'body_code', 'memo': '-'}
+    return REGISTRY.get_sample_value('omi_sync_upload_responses_total', labels) or 0.0
+
+
 @pytest.mark.parametrize('deletion', ['soft', 'tombstone'])
-def test_recovered_deleted_source_returns_existing_terminal_ack_without_admission(source_privacy, tmp_path, deletion):
+def test_recovery_that_names_a_deleted_conversation_leaves_the_file_on_the_phone(source_privacy, tmp_path, deletion):
+    """Nothing is stored, so no 200: the phone may drop a file it counts as received."""
     http, jobs, database, staged, reads = source_privacy
     if deletion == 'soft':
         database.rows['users', 'synthetic-uid', 'conversations', 'source'] = {'id': 'source', 'deleted': True}
     else:
         database.rows['users', 'synthetic-uid', 'deleted_conversations', 'source'] = {}
-    before = deepcopy(database.rows)
+    before, counted = deepcopy(database.rows), refused('capture_source_deleted')
     response = send(http, tmp_path, 'source')
-    assert response.status_code == 200, response.text
-    assert response.json() == deleted_conversation_result(0)
+    assert (response.status_code, response.json()) == (400, SOURCE_DELETED), response.text
+    assert refused('capture_source_deleted') == counted + 1
     assert not jobs.rows and not staged
     assert database.rows == before
     assert ('users', 'synthetic-uid', 'deleted_conversations', 'source') in reads
+
+
+def test_retained_file_that_names_a_deleted_conversation_leaves_the_file_on_the_phone(
+    source_privacy, tmp_path, monkeypatch
+):
+    """The second check, after staging: the server knows the file from before, its own time looks ordinary."""
+    http, jobs, database, staged, reads = source_privacy
+    database.rows['users', 'synthetic-uid', 'deleted_conversations', 'source'] = {}
+    monkeypatch.setattr(router, 'retained_source_offsets', lambda paths, **k: {path: 0.0 for path in paths})
+    response = send(http, tmp_path, 'source', stamp=int(RECEIVED) - 60)
+    assert (response.status_code, response.json()) == (400, SOURCE_DELETED), response.text
+    assert not jobs.rows and not staged
+
+
+@pytest.mark.parametrize('stamp', [int(FUTURE), int(RECEIVED) - 60], ids=['clock_recovery', 'ordinary'])
+def test_file_is_received_only_with_a_stored_job(source_privacy, tmp_path, stamp):
+    http, jobs, database, staged, reads = source_privacy
+    response = send(http, tmp_path, None, stamp=stamp)
+    assert response.status_code == 202, response.text
+    assert len(staged) == 1 and response.json()['job_id']
+    assert [table for table, _ in jobs.rows].count('jobs') == 1
+
+
+def test_ordinary_file_that_names_a_deleted_conversation_never_asks_the_recovery_check(
+    source_privacy, tmp_path, monkeypatch
+):
+    http, jobs, database, staged, reads = source_privacy
+    database.rows['users', 'synthetic-uid', 'deleted_conversations', 'source'] = {}
+    asked = []
+    monkeypatch.setattr(router, 'recovery_source_conversation', lambda *a: asked.append(a))
+    response = send(http, tmp_path, 'source', stamp=int(RECEIVED) - 60)
+    assert not asked and response.status_code != 200, response.text
+
+
+@pytest.mark.parametrize('fails', ['deletion_read', 'audio_store'])
+def test_recovery_is_never_received_while_the_store_fails(source_privacy, tmp_path, monkeypatch, fails):
+    from utils.batch_pipeline import intake
+
+    http, jobs, database, staged, reads = source_privacy
+    down = Mock(side_effect=ServiceUnavailable('synthetic'))
+    if fails == 'deletion_read':
+        monkeypatch.setattr(router, 'recovery_source_conversation', down)
+    else:
+        monkeypatch.setattr(intake, 'artifacts_for', lambda *a: SimpleNamespace(stage_audio=down))
+    try:
+        assert send(http, tmp_path, None).status_code >= 500
+    except ServiceUnavailable:
+        pass  # The test client passes on what the server answers with a 500.
+    assert down.called and not any(table in {'jobs', 'intakes', 'content'} for table, _ in jobs.rows)
 
 
 @pytest.mark.parametrize(

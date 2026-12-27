@@ -69,6 +69,21 @@ def privacy_blocked_response(error: BatchPrivacyBlocked | None = None) -> JSONRe
     return response
 
 
+def source_deleted_response() -> JSONResponse:
+    """For clock recovery files that name a deleted conversation. Nothing is stored, so nothing is received.
+
+    Released phones keep a file after a 400 with a code, send the rest of a mixed batch without it, ask again once
+    a day for a week and then stop. Older ones have no such end after a 409.
+    """
+    return JSONResponse(
+        status_code=400,
+        content={
+            'code': 'capture_source_deleted',
+            'detail': 'The conversation named for this audio was deleted; local audio was not consumed',
+        },
+    )
+
+
 def owner_cancelled_response(job_id: str | None, *, total_files: int, lane: str) -> JSONResponse:
     return JSONResponse(
         status_code=202,
