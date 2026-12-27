@@ -60,6 +60,7 @@ def _agent_preview(world):
     world.patch(
         reads.conversations, get_conversation_raw_snapshot=world.one, is_visible_conversation=lambda *_a, **_k: True
     )
+    world.patch(reads.conversation_markers, deleted_ids=lambda *_a, **_k: set())
     return reads.preview_record(UID, 'conversations/new')
 
 
@@ -67,6 +68,7 @@ def _agent_record(world):
     world.patch(
         reads.conversations, get_conversation_raw_snapshot=world.one, is_visible_conversation=lambda *_a, **_k: True
     )
+    world.patch(reads.conversation_markers, deleted_ids=lambda *_a, **_k: set())
     return reads.read_record(UID, 'conversations/new')
 
 
@@ -276,14 +278,16 @@ def _finalized(world):
     return _finalize(world, route='queued')
 
 
-def _ended_here(world, during=lambda: None, saved=True):
-    """Finish without the durable queue: the request itself writes the notes."""
+def _ended_here(world, during=lambda: None, after=lambda: True):
+    """Finish without the durable queue: the request itself writes the notes. ``after`` says if they were saved."""
     row = world.rows['new']
     row['status'] = 'in_progress'
     world.patch(app_routes, _get_valid_conversation_by_id=world.one, resolve_geolocation=lambda *_a: None)
     world.patch(app_routes, is_listen_finalization_dispatch_enabled=lambda: False)
     world.patch(app_routes, retrieve_in_progress_conversation=lambda _uid: world.one(UID, 'new'))
-    world.patch(app_routes.lifecycle_service, admit_processing=lambda *_a, **_k: True)
+    world.patch(
+        app_routes.lifecycle_service, admit_processing=lambda *_a, **_k: row.update(status='processing') or True
+    )
     world.patch(app_routes.redis_db, get_in_progress_conversation_id=lambda _uid: None)
     world.patch(app_routes.redis_db, get_cached_user_geolocation=lambda _uid: None)
     world.patch(app_routes.v3_manual_cuts, record_end=lambda *_a, **_k: None, wake=lambda *_a: None)
@@ -302,7 +306,7 @@ def _ended_here(world, during=lambda: None, saved=True):
         world.made.append(conversation.id)
         during()
         before_persist(conversation)
-        persistence_observer(saved)
+        persistence_observer(after())
         return conversation
 
     async def tell(_uid, conversation):
@@ -397,6 +401,24 @@ def test_a_line_deleted_while_finish_writes_the_notes_is_neither_saved_nor_answe
     answer = _ended_here(world, during=delete)
     assert world.made == ['new'] and world.told == [] and answer.conversation.status == 'in_progress'
     assert not [note for note in NOTES if note in str(answer)]
+
+
+@pytest.mark.parametrize('taken_out', [False, True])
+def test_words_that_came_while_finish_wrote_are_read_again_without_the_deleted_line(world, taken_out):
+    """A line is deleted at that moment too. The next try waits while it is named, and takes the rest once it is out."""
+
+    def more():
+        row = world.rows['new']
+        if row.get('sync_content_revision'):
+            return True
+        row['sync_content_revision'] = 1
+        row.update({CLEANED_AT: datetime.now(timezone.utc), 'structured': {}} if taken_out else {UNMARKED: NAMED})
+        return False
+
+    answer = _ended_here(world, after=more)
+    assert world.made == ['new', 'new'][: 1 + taken_out] and len(world.told) == taken_out
+    assert answer.conversation.status == ('processing' if taken_out else 'in_progress')
+    assert taken_out or not [note for note in NOTES if note in str(answer)]
 
 
 @pytest.mark.parametrize('named', [False, True])

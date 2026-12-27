@@ -239,6 +239,31 @@ def validate_merge_compatibility(
     return True, None, warning_msg
 
 
+def _speech_origin(row: Dict) -> str | list[dict]:
+    """Preserve the leaves, never grant a previous merge's whole envelope (including its gaps).
+
+    Keep the array flat across repeated merges. Each leaf also needs the ids of intermediate
+    targets, since a later deletion can name any of them.
+    """
+    previous = (row.get('external_data') or {}).get('merge_metadata')
+    v3 = row.get('v3_derived') is not None or any(
+        row.get(key) for key in ('v3_recording_ids', 'recording', 'recording_pieces', 'v3_pending')
+    )
+    if not previous:
+        return 'v3' if v3 else 'ordinary'
+    if not row.get(TARGET_JOB):
+        return 'unknown'
+    leaves = []
+    details = previous.get('source_details') or []
+    for part in details:
+        speech = part.get('speech')
+        if isinstance(speech, list):
+            leaves.extend({**leaf, 'via': [part['id'], *leaf.get('via', [])]} for leaf in speech)
+        else:
+            leaves.append(part)
+    return leaves
+
+
 def _earlier_sources(conversations: List[Dict]) -> List[str]:
     """What the sources were themselves merged from. Their rows go, and a later deletion must still find the result."""
     merges = [(conv.get('external_data') or {}).get('merge_metadata') or {} for conv in conversations]
@@ -453,6 +478,7 @@ def perform_merge_async(
                     "started_at": c.get("started_at").isoformat() if c.get("started_at") else None,
                     "finished_at": c.get("finished_at").isoformat() if c.get("finished_at") else None,
                     "source": c.get("source", "unknown"),
+                    "speech": _speech_origin(c),
                 }
                 for c in sorted_convs
             ],

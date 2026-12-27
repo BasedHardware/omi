@@ -220,6 +220,13 @@ def test_a_conversation_no_app_can_read_any_more_is_not_sent(receiver, made, sto
     receiver.breaker.release_unused_probe.assert_called_once_with()
 
 
+def test_the_rule_of_whoever_owes_the_delivery_is_asked_right_before_the_send(receiver, made):
+    asked = []
+    refuse = lambda row: asked.append(row['id'])
+    asyncio.run(app_integrations.trigger_external_integrations(UID, made(), require_delivery=True, still_owed=refuse))
+    assert asked == ['whole'] and receiver.bodies == []
+
+
 def test_the_webhook_is_asked_about_again_before_a_retry_and_before_the_queue(receiver, made, store):
     receiver.answers = [503]
     conversation = made()
@@ -293,6 +300,23 @@ def test_a_refused_body_is_not_queued_when_it_cannot_be_checked_again(receiver, 
     reads(None, None, UNREAD[0])
     _to_the_webhook(conversation)
     assert len(receiver.bodies) == 2 and receiver.queued == [{'id': 'whole'}]
+
+
+def test_a_refused_body_is_not_queued_when_its_reference_can_never_be_read(receiver, made, reads):
+    receiver.answers = [503]
+    conversation = made()
+    reads(None, None, InvalidConversationReference('synthetic'))
+    _to_the_webhook(conversation)
+    assert len(receiver.bodies) == 2 and receiver.queued == []
+
+
+def test_a_recap_that_cannot_be_checked_does_not_count_against_the_receiver(receiver, monkeypatch):
+    monkeypatch.setattr(webhooks, 'visible_records', MagicMock(side_effect=ConversationMarkersUnavailable()))
+    asyncio.run(webhooks.day_summary_webhook(UID, 'synthetic', {'id': 'day'}))
+    assert receiver.bodies == []
+    receiver.breaker.release_unused_probe.assert_called_once_with()
+    receiver.breaker.record_failure.assert_not_called()
+    receiver.breaker.endpoint_failed.assert_not_called()
 
 
 def test_what_a_closed_address_would_have_got_is_queued_by_its_id(receiver, made, reads):

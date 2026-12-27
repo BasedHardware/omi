@@ -10,6 +10,7 @@ from utils.speaker_tag_prompts.keys import ignored_voice_key
 from utils.speakers.auto_enroll import MODEL as SPEAKER_EMBEDDING_MODEL
 
 from ._client import get_firestore_client, run_transactional
+from .conversation_tombstones import deletion_of
 from .speaker_profile_authority import owner_teaching_authorized
 from .speaker_auto_enroll import update_privacy
 
@@ -165,6 +166,7 @@ def add_owner_voice_confirmation(
     expected_receipt_generation: Optional[int] = None,
     segment_ids: Optional[List[str]] = None,
     card_generation: Optional[int] = None,
+    checked_recording=None,
     firestore_client: Any = None,
 ) -> int:
     """Pool a confirmed owner clip into the owner's voiceprint in one transaction."""
@@ -174,7 +176,20 @@ def add_owner_voice_confirmation(
     @firestore.transactional
     def pool_in(transaction: Any) -> int:
         if expected_receipt_generation is not None and not owner_teaching_authorized(
-            transaction, ref, uid, conversation_id, segment_ids, expected_receipt_generation, card_generation
+            transaction,
+            ref,
+            uid,
+            conversation_id,
+            segment_ids,
+            expected_receipt_generation,
+            card_generation,
+            publication_client=client,
+            checked_recording=checked_recording,
+        ):
+            return 0
+        if (
+            expected_receipt_generation is None
+            and deletion_of(client, uid, conversation_id, transaction=transaction) is not None
         ):
             return 0
         snapshot = ref.get(transaction=transaction)

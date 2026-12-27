@@ -50,6 +50,7 @@ func requiresRedis(name string) bool {
 		"screen-frames",
 		"speech-stt-availability",
 		"task-asana",
+		"task-attribution",
 		"task-clickup",
 		"task-integrations-reads",
 		"task-presence",
@@ -57,6 +58,8 @@ func requiresRedis(name string) bool {
 		"usage-quota",
 		userstail.MigrationName,
 		"userstail",
+		"voice-inbox",
+		"workstream-detail",
 		"workstreams":
 		return false
 	default:
@@ -129,6 +132,18 @@ func (b *batch) accountReads() (apix.Unit, error) {
 }
 
 func (b *batch) sttAvailability() (apix.Unit, error) { return transcribehttp.AvailabilityUnit() }
+
+func (b *batch) taskAttribution() (apix.Unit, error) {
+	return taskintegrations.AttributionUnit(taskintegrationsstore.New(b.docs, taskintegrationsstore.Subjects{}, nil, nil), clock.System{}), nil
+}
+
+func (b *batch) taskContext() (apix.Unit, error) {
+	promoter, err := b.promoter()
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return taskintegrations.ContextUnit(taskintegrationsstore.New(b.docs, taskintegrationsstore.Subjects{}, promoter, nil), clock.System{}), nil
+}
 
 func (b *batch) taskOAuth() (apix.Unit, error) {
 	return taskintegrations.OAuthUnit(taskintegrationsstore.OAuthStates{Redis: b.redis}, clock.System{}, os.Getenv), nil

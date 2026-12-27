@@ -16,7 +16,13 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Send, Sparkles, Trash2, Brain, Paperclip, ArrowLeft } from 'lucide-react';
 import { useChat as useChatContext } from './ChatContext';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { FilePreview, ALLOWED_EXTENSIONS, MAX_FILES } from './FilePreview';
+import {
+  FilePreview,
+  ALLOWED_EXTENSIONS,
+  MAX_FILES,
+  requireUploadIds,
+} from './FilePreview';
+import { useVoiceDraft } from './useVoiceDraft';
 import { InlineVoiceRecorder } from './VoiceRecorder';
 import { uploadChatFiles, getChatApps } from '@/lib/api';
 import type { App } from '@/lib/api';
@@ -82,7 +88,7 @@ export function ChatPanel() {
   const [showClearDialog, setShowClearDialog] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<FilePreviewItem[]>([]);
-  const [isUploading, setIsUploading] = useState(false);
+  const isUploading = selectedFiles.some((item) => item.uploading);
   const [selectedApp, setSelectedApp] = useState<App | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -167,22 +173,18 @@ export function ChatPanel() {
     const filesToAdd = files.slice(0, availableSlots);
 
     // Create preview items
-    const newItems: FilePreviewItem[] = await Promise.all(
-      filesToAdd.map(async (file) => {
-        let preview: string | undefined;
-        if (file.type.startsWith('image/')) {
-          preview = URL.createObjectURL(file);
-        }
-        return { file, preview, uploading: true };
-      }),
-    );
+    const newItems: FilePreviewItem[] = filesToAdd.map((file) => ({
+      file,
+      preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+      uploading: true,
+    }));
 
     setSelectedFiles((prev) => [...prev, ...newItems]);
 
     // Upload files
-    setIsUploading(true);
     try {
       const uploadedFiles = await uploadChatFiles(filesToAdd);
+      requireUploadIds(filesToAdd, uploadedFiles);
 
       // Update items with uploaded IDs
       setSelectedFiles((prev) =>
@@ -199,8 +201,6 @@ export function ChatPanel() {
       console.error('Failed to upload files:', err);
       // Remove failed uploads
       setSelectedFiles((prev) => prev.filter((item) => !filesToAdd.includes(item.file)));
-    } finally {
-      setIsUploading(false);
     }
 
     // Reset input
@@ -221,19 +221,11 @@ export function ChatPanel() {
     });
   };
 
-  // Handle voice transcript - append to input and focus
-  const handleVoiceTranscript = (transcript: string) => {
-    updateDraftInput(input ? `${input} ${transcript}` : transcript);
-    inputRef.current?.focus();
-  };
+  const handleVoiceTranscript = useVoiceDraft(chatDraftKeys.panel, inputRef, setInput);
 
+  const sendBlocked = isUploading || isLoading || isStreaming || budget.state !== null;
   const handleSend = async (text: string = input) => {
-    if (
-      (!text.trim() && !selectedFiles.some((item) => item.uploadedId)) ||
-      isLoading ||
-      isStreaming ||
-      budget.state !== null
-    )
+    if ((!text.trim() && !selectedFiles.some((item) => item.uploadedId)) || sendBlocked)
       return;
 
     // Get file IDs from uploaded files
@@ -285,11 +277,7 @@ export function ChatPanel() {
   };
 
   const canSend =
-    (input.trim() || selectedFiles.some((f) => f.uploadedId)) &&
-    !isLoading &&
-    !isStreaming &&
-    budget.state === null &&
-    !isUploading;
+    (input.trim() || selectedFiles.some((f) => f.uploadedId)) && !sendBlocked;
 
   return (
     <AnimatePresence>
@@ -385,7 +373,7 @@ export function ChatPanel() {
                       <button
                         key={i}
                         onClick={() => handleSend(prompt)}
-                        disabled={isLoading || isStreaming || budget.state !== null}
+                        disabled={sendBlocked}
                         className={cn(
                           'rounded-full px-3 py-1.5 text-sm',
                           'bg-bg-tertiary hover:bg-bg-quaternary',

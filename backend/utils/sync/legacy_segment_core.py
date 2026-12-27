@@ -1583,7 +1583,7 @@ def _reprocess_merged_conversations(
 
     hold = processing_hold.scheduling_enabled()
     coalescing = (hold or coalesce_enabled() or demand_enabled(uid)) and not user_selected
-    end_tails = response.pop('_end_tails', set())
+    end_tails = response.pop('_end_tails', {})
     merged = response.pop('_merged', {})
     if coalescing:
         # Partial-result IDs survive a crash after append/checkpoint but before
@@ -1607,7 +1607,7 @@ def _reprocess_merged_conversations(
             if user_selected and not lifecycle_service.restore_discarded(uid, conversation_id):
                 raise SyncConversationPersistenceFenced('selected recording no longer exists')
             if conversation_id in end_tails and not user_selected:
-                mark(uid, conversation_id, language, end_tail=True)
+                mark(uid, conversation_id, language, end_tail=True, **end_tails[conversation_id])
             elif coalescing:
                 mark(uid, conversation_id, language, sync_hold=hold)
             else:

@@ -151,6 +151,11 @@ func (s *Store) freeHistory(ctx context.Context, call apix.Call, q conversations
 	return parseHistory(payload, q.Platform, q.AppVersion)
 }
 
+// ChatHistoryHidden applies the same client, age and account rules as conversation detail.
+func ChatHistoryHidden(tx docstore.TenantReadTx, row map[string]any, payload, platform, version string, now time.Time) bool {
+	return hiddenHistory(tx, parseHistory(payload, platform, version), row, now)
+}
+
 func parseHistory(payload, platform, version string) *historyRule {
 	settings, ok := historygate.ParseSettings(payload)
 	client := historygate.ClientOf(settings, platform, version)

@@ -12,32 +12,32 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// StagingSubjects reads fixture data within the admitted owner's transaction.
-type StagingSubjects struct{}
+// Subjects reads the attribution chain within the admitted owner's transaction.
+type Subjects struct{}
 
-// Candidate reads the fixture’s resolved task and workstream IDs.
-func (StagingSubjects) Candidate(tx *docstore.Tx, uid, id string) (CandidateResult, error) {
-	row, err := stagingSubject(tx, uid, "candidates", id)
+// Candidate reads the candidate’s resolved task and workstream IDs.
+func (Subjects) Candidate(tx *docstore.Tx, uid, id string) (CandidateResult, error) {
+	row, err := linkedSubject(tx, uid, "candidates", id)
 	return CandidateResult{
 		TaskID: taskintegrations.String(row, "result_task_id"), WorkstreamID: taskintegrations.String(row, "result_workstream_id"),
 	}, err
 }
 
-// TaskWorkstream reads the fixture task’s workstream link.
-func (StagingSubjects) TaskWorkstream(tx *docstore.Tx, uid, id string) (string, error) {
-	row, err := stagingSubject(tx, uid, "action_items", id)
+// TaskWorkstream reads the task’s workstream link.
+func (Subjects) TaskWorkstream(tx *docstore.Tx, uid, id string) (string, error) {
+	row, err := linkedSubject(tx, uid, "action_items", id)
 	return taskintegrations.String(row, "workstream_id"), err
 }
 
-// ArtifactExists checks the fixture workstream’s artifact reference.
-func (StagingSubjects) ArtifactExists(tx *docstore.Tx, uid, workstream, artifact string) (bool, error) {
-	row, err := stagingSubject(tx, uid, "workstreams", workstream, "artifact_refs", artifact)
+// ArtifactExists checks the workstream’s artifact reference.
+func (Subjects) ArtifactExists(tx *docstore.Tx, uid, workstream, artifact string) (bool, error) {
+	row, err := linkedSubject(tx, uid, "workstreams", workstream, "artifact_refs", artifact)
 	return row != nil, err
 }
 
-// OpenWorkstream checks the fixture workstream’s status and generation.
-func (StagingSubjects) OpenWorkstream(tx *docstore.Tx, uid, id string, generation int64) (bool, error) {
-	row, err := stagingSubject(tx, uid, "workstreams", id)
+// OpenWorkstream checks the workstream’s status and generation.
+func (Subjects) OpenWorkstream(tx *docstore.Tx, uid, id string, generation int64) (bool, error) {
+	row, err := linkedSubject(tx, uid, "workstreams", id)
 	stored := row["account_generation"]
 	if _, present := row["account_generation"]; !present {
 		stored = int64(0)
@@ -53,11 +53,11 @@ func (StagingSubjects) OpenWorkstream(tx *docstore.Tx, uid, id string, generatio
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	var stream fixtureStream
+	var stream linkedStream
 	return decoder.Decode(&stream) == nil && stream.valid(), nil
 }
 
-func stagingSubject(tx *docstore.Tx, uid string, path ...string) (map[string]any, error) {
+func linkedSubject(tx *docstore.Tx, uid string, path ...string) (map[string]any, error) {
 	ref, err := docstore.Doc("users", uid, path...)
 	if err != nil {
 		return nil, err
@@ -65,7 +65,7 @@ func stagingSubject(tx *docstore.Tx, uid string, path ...string) (map[string]any
 	return get(tx, ref)
 }
 
-type fixtureStream struct {
+type linkedStream struct {
 	ID           string     `json:"workstream_id"`
 	GoalID       *string    `json:"goal_id"`
 	Title        string     `json:"title"`
@@ -79,7 +79,7 @@ type fixtureStream struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
-func (w fixtureStream) valid() bool {
+func (w linkedStream) valid() bool {
 	id := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 	return id.MatchString(w.ID) && (w.GoalID == nil || id.MatchString(*w.GoalID)) &&
 		w.Title != "" && utf8.RuneCountInString(w.Title) <= 256 && w.Objective != "" && utf8.RuneCountInString(w.Objective) <= 2048 &&

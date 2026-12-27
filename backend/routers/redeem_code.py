@@ -6,13 +6,14 @@ from typing import Optional
 
 import stripe
 from fastapi import APIRouter, Depends, Header, HTTPException
+from google.api_core.exceptions import GoogleAPIError
 from pydantic import BaseModel, Field
 
 from config import play_billing as play_billing_config
 from config import prepaid_code_redeem as prepaid_code_config
 from utils.log_sanitizer import sanitize
 from utils.other import endpoints as auth
-from utils.prepaid_code_redemption import TRY_AGAIN, PrepaidCodeError, redeem_prepaid_code
+from utils.prepaid_code_redemption import TRY_AGAIN, PrepaidCodeError, log_refusal, redeem_prepaid_code
 from utils.promotion_redemption import RedemptionError, redeem_promotion_code
 
 logger = logging.getLogger(__name__)
@@ -73,7 +74,14 @@ def redeem_prepaid_code_endpoint(
     try:
         return redeem_prepaid_code(uid, body.code)
     except PrepaidCodeError as e:
+        log_refusal(body.code, e.reason)
         raise HTTPException(status_code=e.status_code, detail=e.reason)
     except stripe.StripeError as e:
-        logger.error(f"Stripe error redeeming prepaid code for {uid}: {sanitize(str(e))}")
+        logger.error(f"Stripe error redeeming prepaid code: {type(e).__name__}")
+        log_refusal(body.code, TRY_AGAIN)
+        raise HTTPException(status_code=503, detail=TRY_AGAIN)
+    except GoogleAPIError as e:
+        # Its message carries the document path, which names the reader.
+        logger.error(f"Storage error redeeming prepaid code: {type(e).__name__}")
+        log_refusal(body.code, TRY_AGAIN)
         raise HTTPException(status_code=503, detail=TRY_AGAIN)
