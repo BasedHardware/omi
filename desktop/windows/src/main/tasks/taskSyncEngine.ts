@@ -41,7 +41,7 @@
 // embedding service): `setTaskDeletionListener` wires a callback that every
 // hard-delete path (deleteTask + removeMissingTasks) calls with the storage-
 // returned deleted ids. App startup wires the embedding index's evictor to it.
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { BrowserWindow, net } from 'electron'
 import {
   answerEdit,
@@ -193,6 +193,7 @@ function isTombstoned(backendId: string): boolean {
  *  baseline (cross-account hygiene). */
 export function resetPendingDeletes(): void {
   pendingDeletes.clear()
+  pendingToggles.clear()
   lockedItemSkips.clear()
   liveMissingSkips.clear()
   goneUntilCensus.clear()
@@ -307,7 +308,8 @@ async function apiFetch(
   method: string,
   path: string,
   body: unknown,
-  external?: AbortSignal
+  external?: AbortSignal,
+  createKey?: string
 ): Promise<Response> {
   return fetchWithFreshToken(
     (session) =>
@@ -318,7 +320,8 @@ async function apiFetch(
             method,
             headers: {
               Authorization: `Bearer ${session.token}`,
-              'Content-Type': 'application/json'
+              'Content-Type': 'application/json',
+              ...(createKey ? { 'Idempotency-Key': createKey } : {})
             },
             body: body !== undefined ? JSON.stringify(body) : undefined,
             signal
@@ -873,35 +876,73 @@ export function createTask(fields: TaskCreateFields): ActionItemRecord {
     createdAt: now,
     updatedAt: now
   })
-  void pushCreate(rec.id, fields, getSessionEpoch())
+  void pushCreate(rec, getSessionEpoch()).then((changed) => {
+    if (changed) broadcastTasksChanged()
+  })
   broadcastTasksChanged()
   return rec
 }
 
-async function pushCreate(localId: number, fields: TaskCreateFields, epoch: number): Promise<void> {
+// A response can be lost after the server commits. The row id survives a
+// restart; a new database gets its own namespace even if ids start over.
+function taskCreateKey(row: ActionItemRecord, session: BackendSession): string {
+  const key = 'taskCreateNamespace'
+  let namespace = getAppMeta(key)
+  if (!namespace) {
+    namespace = randomUUID()
+    setAppMeta(key, namespace)
+  }
+  return createHash('sha256')
+    .update(JSON.stringify([namespace, uidFromToken(session.token), row.id, row.createdAt]))
+    .digest('hex')
+}
+
+async function pushCreate(row: ActionItemRecord, epoch: number): Promise<boolean> {
   const session = getBackendSession()
-  if (!session) return // stays unsynced — retryUnsynced picks it up later
-  const external = getAbortSignal()
+  if (!session) return false
   try {
-    const res = await apiFetch('POST', '/v1/action-items', createBody(fields), external)
+    const res = await apiFetch(
+      'POST',
+      '/v1/action-items',
+      createBody(row),
+      getAbortSignal(),
+      taskCreateKey(row, session)
+    )
     if (!res.ok) throw new HttpError(res.status)
     const created = (await res.json()) as BackendActionItem
-    if (getSessionEpoch() !== epoch) return
-    if (created?.id) {
-      markSyncedActionItem(localId, created.id, Date.now())
-      broadcastTasksChanged()
-    }
+    if (getSessionEpoch() !== epoch || !created?.id) return false
+    markSyncedActionItem(row.id, created.id, Date.now())
+    return true
   } catch (e) {
     console.warn('[tasks] create sync failed (kept local, will retry):', errName(e))
+    return false
   }
 }
+
+// IPC returns before PATCH settles. A second click can undo an optimistic
+// change that never reached the server. Only the last queued toggle owns the UI.
+type ToggleState = { epoch: number; confirmed: boolean; pending: number }
+const pendingToggles = new Map<string, ToggleState>()
 
 /** Toggle completion: flip locally, PATCH in the background. On success absorb the
  *  server echo; on FAILURE REVERT the local completion (Mac behavior). */
 export function toggleTask(backendId: string, completed: boolean): void {
   updateCompletionStatus(backendId, completed, Date.now())
   broadcastTasksChanged()
-  void inTaskOrder(backendId, (epoch) => pushToggle(backendId, completed, epoch))
+  const previous = pendingToggles.get(backendId)
+  const epoch = getSessionEpoch()
+  const state = previous?.epoch === epoch ? previous : { epoch, confirmed: !completed, pending: 0 }
+  state.pending++
+  pendingToggles.set(backendId, state)
+  void inTaskOrder(backendId, async () => {
+    try {
+      await pushToggle(backendId, completed, state)
+    } finally {
+      if (--state.pending === 0 && pendingToggles.get(backendId) === state) {
+        pendingToggles.delete(backendId)
+      }
+    }
+  })
   // Event-driven promote (Mac TasksStore.swift:1225): completing a task vacates a
   // slot, so pull the top staged task up. ONLY on complete (not un-complete), like
   // Mac. Deviation: UNGATED — Mac gates on `source contains "screenshot"`, but the
@@ -920,7 +961,12 @@ function absorbEcho(item: BackendActionItem): void {
   syncTaskActionItems([mapBackendItem(item, now)], { now, isTombstoned, onlyExisting: true })
 }
 
-async function pushToggle(backendId: string, completed: boolean, epoch: number): Promise<void> {
+async function pushToggle(
+  backendId: string,
+  completed: boolean,
+  state: ToggleState
+): Promise<void> {
+  const { epoch } = state
   const session = getBackendSession()
   if (!session) return
   const external = getAbortSignal()
@@ -942,13 +988,15 @@ async function pushToggle(backendId: string, completed: boolean, epoch: number):
     if (!res.ok) throw new HttpError(res.status)
     const item = (await res.json()) as BackendActionItem
     if (getSessionEpoch() !== epoch) return
+    state.confirmed = item.completed
+    if (state.pending > 1) return
     absorbEcho(item)
     broadcastTasksChanged()
   } catch (e) {
     console.warn('[tasks] toggle sync failed — reverting:', errName(e))
     // Re-check the epoch: never revert into a different user's DB after sign-out.
-    if (getSessionEpoch() !== epoch) return
-    updateCompletionStatus(backendId, !completed, Date.now())
+    if (getSessionEpoch() !== epoch || state.pending > 1) return
+    updateCompletionStatus(backendId, state.confirmed, Date.now())
     broadcastTasksChanged()
   }
 }
@@ -1245,33 +1293,10 @@ export async function retryUnsynced(): Promise<void> {
   retrying = true
   try {
     const epoch = getSessionEpoch()
-    const external = getAbortSignal()
-    const rows = getUnsyncedActionItems()
     let changed = false
-    for (const row of rows) {
+    for (const row of getUnsyncedActionItems()) {
       if (getSessionEpoch() !== epoch) break
-      try {
-        const res = await apiFetch(
-          'POST',
-          '/v1/action-items',
-          createBody({
-            description: row.description,
-            completed: row.completed,
-            dueAt: row.dueAt,
-            conversationId: row.conversationId
-          }),
-          external
-        )
-        if (!res.ok) throw new HttpError(res.status)
-        const created = (await res.json()) as BackendActionItem
-        if (getSessionEpoch() !== epoch) break
-        if (created?.id) {
-          markSyncedActionItem(row.id, created.id, Date.now())
-          changed = true
-        }
-      } catch (e) {
-        console.warn('[tasks] retryUnsynced item failed (will retry later):', errName(e))
-      }
+      if (await pushCreate(row, epoch)) changed = true
     }
     if (changed) broadcastTasksChanged()
   } finally {

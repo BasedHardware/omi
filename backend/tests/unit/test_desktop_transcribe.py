@@ -174,6 +174,7 @@ def _desktop_transcribe_isolation():
             'announcements',
             'apps',
             'auth',
+            'button_agents',
             'cache',
             'cache_manager',
             'calendar_meetings',

@@ -159,6 +159,9 @@ _MCP_METHODS = frozenset(
         "ping",
         "server/discover",
         "subscriptions/listen",
+        "events/list",
+        "events/subscribe",
+        "events/unsubscribe",
         "unknown",
     }
 )

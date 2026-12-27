@@ -398,9 +398,7 @@ func sonioxTranscript(raw sonioxReply, language string) (Transcript, error) {
 		}
 		leading := strings.TrimLeftFunc(token.Text, unicode.IsSpace) != token.Text
 		if last := len(out.Utterances) - 1; last >= 0 && !boundary && !leading && out.Utterances[last].Speaker == line.Speaker {
-			next := &out.Utterances[last]
-			next.Text += line.Text
-			next.End = max(next.End, line.End)
+			out.Utterances[last].join(line)
 		} else {
 			out.Utterances = append(out.Utterances, line)
 		}
@@ -410,6 +408,14 @@ func sonioxTranscript(raw sonioxReply, language string) (Transcript, error) {
 		return Transcript{}, failure(CauseInvalidReply)
 	}
 	return out, nil
+}
+
+// join adds the next token of the same word. One token without a speaker
+// leaves the whole word's speaker uncertain.
+func (u *Utterance) join(next Utterance) {
+	u.Text += next.Text
+	u.SpeakerFallback = u.SpeakerFallback || next.SpeakerFallback
+	u.End = max(u.End, next.End)
 }
 
 func (token sonioxToken) utterance(text string, previous float64) (Utterance, error) {

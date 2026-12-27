@@ -23,6 +23,7 @@ OTHER = "uid-b"
 class _Snapshot:
     def __init__(self, ref, exists):
         self.reference = ref
+        self.id = ref.id
         self.exists = exists
 
 
@@ -42,9 +43,28 @@ class _Ref:
     def document(self, doc_id):
         return _Ref(self._store, (*self.path, doc_id))
 
-    def list_documents(self):
-        ids = sorted({path[len(self.path)] for path in self._store.docs if path[: len(self.path)] == self.path})
-        return [self.document(doc_id) for doc_id in ids]
+
+class _Reviews:
+    """The `reviews` collection group, ordered and bounded by full document path as Firestore does."""
+
+    def __init__(self, store):
+        self._store = store
+        self._bounds = []
+
+    def where(self, *, filter):
+        assert filter.field_path == "__name__"
+        self._bounds.append((filter.op_string, filter.value.path))
+        return self
+
+    def select(self, fields):
+        assert fields == []
+        return self
+
+    def stream(self):
+        for path in sorted(p for p in self._store.docs if len(p) > 2 and p[-2] == "reviews"):
+            if all(path > bound if op == ">" else path < bound for op, bound in self._bounds):
+                self._store.reads.append(path)
+                yield _Snapshot(_Ref(self._store, path), True)
 
 
 class _Batch:
@@ -67,6 +87,7 @@ class _Firestore:
     def __init__(self):
         self.docs = {}
         self.log = []
+        self.reads = []
         self.users = MagicMock(name="users")
         user_ref = self.users.document.return_value
         user_ref.get.return_value.exists = False
@@ -75,8 +96,12 @@ class _Firestore:
     def collection(self, name):
         return _Ref(self, (name,)) if name == "plugins_data" else self.users
 
-    def get_all(self, refs):
-        return [_Snapshot(ref, ref.path in self.docs) for ref in refs]
+    def collection_group(self, name):
+        assert name == "reviews"
+        return _Reviews(self)
+
+    def document(self, path):
+        return _Ref(self, tuple(path.split("/")))
 
     def batch(self):
         return _Batch(self)
@@ -148,8 +173,17 @@ def test_a_redis_failure_fails_the_wipe_before_firestore_forgets_the_review(monk
     assert ("plugins_data", "app-other", "reviews", UID) in firestore.docs
 
 
-def test_reviewed_app_ids_reads_one_review_document_per_app(stores):
+def test_reviewed_app_ids_read_the_reviews_and_not_the_apps(stores):
     _fake, firestore = stores
+    for i in range(50):
+        firestore.docs[("plugins_data", f"app-{i}")] = {"uid": "creator"}
+    # An app whose own document is gone, and ids at both ends of the key order.
+    for app_id in ("app-gone", "!", "01JZX4K7M8N9P0QRSTVWXYZABC", "~zz", "\u5e94\u7528"):
+        firestore.docs[("plugins_data", app_id, "reviews", UID)] = {"uid": UID}
 
-    assert apps_db.reviewed_app_ids_by_uid(UID, firestore) == ["app-other"]
+    found = apps_db.reviewed_app_ids_by_uid(UID, firestore)
+
+    assert sorted(found) == sorted(["app-other", "app-gone", "!", "01JZX4K7M8N9P0QRSTVWXYZABC", "~zz", "\u5e94\u7528"])
+    # One read per marketplace review: this user's six and the other reviewer's one. No app, no Dream row.
+    assert len(firestore.reads) == 7 and all(path[0] == "plugins_data" for path in firestore.reads)
     assert apps_db.reviewed_app_ids_by_uid("uid-nobody", firestore) == []
