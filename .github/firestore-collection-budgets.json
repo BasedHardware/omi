@@ -218,6 +218,17 @@
       "reviewed": "2026-12-23"
     },
     {
+      "collection": "review_erasure_jobs",
+      "owner": "backend conversation deletion (what a deleted conversation left in Review)",
+      "unit": "delete of a conversation",
+      "reads_per_unit_budget": 4,
+      "reads_per_day_budget": 120000,
+      "basis": "planning-bound",
+      "source": "Read path in database/review_erasure.py. A delete writes the row and deletes it when Review is clean, without a read; a repeated delete whose row is already gone reads it once. Only an interrupted or held delete is read again: one row of the due query for each attempt, once an hour while a hold stands. The runner makes one pass a minute of at most 20 rows: 1,440 reads a day when idle, 28,800 while 20 or more rows stay due. Volume: omi_listen_epoch_bump_total{writer=\"user_delete\",phase=\"pre\"} read at most 26,524 a day over the 11 days to 2026-12-23, an upper bound for all deletes. Together at most 56,764 a day; the budget is about twice that. Reads of the Review collections themselves belong to those collections.",
+      "retention": "No TTL: a row is an erasure still owed. The delete that wrote it removes it when it is done; otherwise the runner does. A legal hold keeps it until release.",
+      "reviewed": "2026-12-27"
+    },
+    {
       "collection": "batch_pipeline_prod_backlog_release",
       "owner": "SCA-2015",
       "unit": "held-backlog owner attempt",
