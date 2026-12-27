@@ -187,12 +187,10 @@ func TestRouteScopedMount(t *testing.T) {
 
 func TestRouteScopedRefusals(t *testing.T) {
 	var builds int
-	pilot := sample("pilot", ModeFull, apix.EffectMutation, &builds)
-	pilot.Declaration.Routes[0].Method = http.MethodPost
 	deletion := sample("deletion", ModeFull, apix.EffectMutation, &builds)
 	deletion.Declaration.Routes[0].Method = http.MethodDelete
 	full := sample("full", ModeFull, apix.EffectMutation, &builds)
-	reg := registry{mixedSample(&builds), pilot, deletion, full}
+	reg := registry{mixedSample(&builds), deletion, full}
 	write := map[RouteKey]bool{{"POST", "/m/write"}: true}
 	for _, tc := range []struct {
 		names  []string

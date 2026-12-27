@@ -110,7 +110,7 @@ from utils.llm.finalization_notes_operation import notes_input_revision, notes_o
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
 from utils.conversations.minimum_derived import is_server_minimum, no_side_calls, skip_goal_call
-from utils.llm.output_language import normalize_language, resolve_output_language
+from utils.llm.output_language import capture_output_language, normalize_language, resolve_output_language
 from utils.conversations.deterministic_minimum import (
     build_deterministic_minimum_structured,
     build_deferred_structured,
@@ -175,7 +175,7 @@ from utils.conversations.projection_payload import (
     omit_null_processing_state,
     strip_client_processing,
 )
-from utils.conversations import demand_processing
+from utils.conversations import demand_processing, task_dates
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.subjects import infer_subject_from_segments
 from utils.conversations.owner_attribution import (
@@ -307,6 +307,7 @@ from utils.conversations.meeting_context import (
     select_overlapping_meeting,
 )
 from utils.conversations.meeting_context import (
+    drop_refused_stamp as _drop_refused_stamp,
     meeting_context_from_redis_mapping as _meeting_context_from_redis_mapping,
     meeting_context_from_time_overlap as _meeting_context_from_time_overlap,
     stored_meeting_context as _stored_meeting_context,
@@ -1444,10 +1445,10 @@ def _l1_quote_matched_segments(evidence_quotes: List[str], segments: List[Any]) 
         segment
         for segment in segments
         if any(
-            f" {_normalized_l1_subject_label(quote)} "
-            in f" {_normalized_l1_subject_label(str(getattr(segment, 'text', '') or ''))} "
+            f" {normalized_evidence_quote(quote)} "
+            in f" {normalized_evidence_quote(str(getattr(segment, 'text', '') or ''))} "
             for quote in evidence_quotes
-            if _normalized_l1_subject_label(quote)
+            if normalized_evidence_quote(quote)
         )
     ]
 
@@ -1810,6 +1811,9 @@ def _extract_memories_canonical(
     before_model_call = _memory_model_dispatch_guard(uid, db_client, effect_source, before_model_call)
 
     language = users_db.get_user_language_preference(uid)
+    # With no preference, memories follow the notes' language. The fingerprint below keeps the preference alone: it
+    # already holds the capture language and segments, and a new key would buy every earlier extraction again.
+    memory_language = language or capture_output_language(conversation.language, conversation.transcript_segments)
     if dedupe_enabled():
         # Prevent the extractor's None fallback from resolving a second,
         # potentially different preference after we fingerprint the input.
@@ -1937,7 +1941,7 @@ def _extract_memories_canonical(
                 conversation.id,
                 conversation.transcript_segments,
                 user_name=user_name,
-                language=language,
+                language=memory_language,
                 strict=True,
                 prompt_prefix=prompt_prefix,
                 rejected_memory_examples=rejected_examples,
@@ -2365,11 +2369,14 @@ def _write_action_items(
         # A retry of a rewrite delivers again what an interrupted attempt committed, so an attempt that
         # fails at the vectors queues nothing. A retry of a capture finds its marker consumed.
         rewritten = bool(result.removed or result.kept or len(result.live) > len(result.created))
-        _deliver_written_action_items(uid, conversation, result, after_vectors=rewritten and not finalization_job_id)
+        ask = not rewritten and trigger not in (ProcessingTrigger.USER_REPROCESS, ProcessingTrigger.MERGE)
+        _deliver_written_action_items(
+            uid, conversation, result, after_vectors=rewritten and not finalization_job_id, ask=ask
+        )
 
 
 def _deliver_written_action_items(
-    uid: str, conversation: Conversation, result: Rewrite, *, after_vectors: bool
+    uid: str, conversation: Conversation, result: Rewrite, *, after_vectors: bool, ask: bool = False
 ) -> None:
     action_item_ids = [row['id'] for row in result.live]
     logger.info(f"Saved {len(result.created)} action items for conversation {conversation.id}")
@@ -2387,10 +2394,12 @@ def _deliver_written_action_items(
             },
         )
 
+    asking = ask and bool(task_dates.undated(conversation, result.live))
+    already_due = {row['id'] for row in result.live if asking and row.get('due_at')}
     try:
         if deleted_after_wait(uid, conversation.id):
             return
-        saved_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
+        saved_items = [] if asking else action_items_db.get_action_items_by_ids(uid, action_item_ids)
     except Exception:
         # Tasks are already committed. Defer reminders rather than guessing from
         # extraction state or turning this derived read into a processing failure.
@@ -2403,7 +2412,8 @@ def _deliver_written_action_items(
             outcome='degraded',
         )
         saved_items = []
-    for action_item in saved_items:
+
+    def remind(action_item):
         if action_item.get('due_at') and not late_reminder_passed(conversation.id, action_item['due_at']):
             send_action_item_data_message(
                 user_id=uid,
@@ -2415,21 +2425,35 @@ def _deliver_written_action_items(
                 deleted=bool(action_item.get('deleted')),
             )
 
-    @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
-    def _run_auto_sync():
-        # An old conversation keeps its tasks in Omi only.
-        if skip_old_export('process_conversation', conversation.id, conversation_ended_at(conversation), result.live):
-            return
-        if may_send_tasks(uid, conversation.id):
-            asyncio.run(auto_sync_action_items_batch(uid, result.live))
+    for action_item in saved_items:
+        remind(action_item)
 
+    @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
+    def _run_auto_sync(items=None, dated=()):
+        items = result.live if items is None else items
+        export = not skip_old_export(
+            'process_conversation', conversation.id, conversation_ended_at(conversation), items
+        )
+        if not (export or dated or already_due) or not may_send_tasks(uid, conversation.id):
+            return
+        if export:
+            asyncio.run(auto_sync_action_items_batch(uid, items))
+        for row in items:
+            if row['id'] in dated or row['id'] in already_due:
+                remind(row)
+
+    def _date_then_sync():
+        # The date transaction checks the deletion marker before asking. Delivery checks it again.
+        task_dates.ask_then(uid, conversation, result.live, _run_auto_sync)
+
+    job = _date_then_sync if asking else _run_auto_sync
     if not after_vectors:
-        submit_with_context(postprocess_executor, _run_auto_sync)
+        submit_with_context(postprocess_executor, job)
     upsert_action_item_vectors_batch(
         uid, [{'action_item_id': item['id'], 'description': item['description']} for item in result.live]
     )
     if after_vectors:
-        submit_with_context(postprocess_executor, _run_auto_sync)
+        submit_with_context(postprocess_executor, job)
 
 
 def _conversation_people(uid: str, conversation: Conversation) -> list[Person]:
@@ -2868,6 +2892,7 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
     started_at = getattr(conversation, 'started_at', None)
     finished_at = getattr(conversation, 'finished_at', None)
     has_window = bool(started_at and finished_at)
+    _drop_refused_stamp(conversation)
 
     # This is a pre-finalization cost gate, not a treatment verdict: discard is
     # not known until summarization completes. Keep expensive provider reads off
@@ -2934,6 +2959,10 @@ def _enrich_meeting_context(uid: str, conversation: Any) -> Optional[CalendarMee
     stored_supplier = once('stored', _stored) if _stored_meeting_lookup_enabled() else None
     calendar_supplier = once('calendar', _calendar) if has_window else None
     screen_supplier = once('screen', _screen) if has_window else None
+
+    if stored_supplier is not None:
+        # Before the direct context is read: this read also clears a stamp the conversation is not specific to.
+        stored_supplier()
 
     def resolve_context():
         direct_context = _stored_meeting_context(conversation)

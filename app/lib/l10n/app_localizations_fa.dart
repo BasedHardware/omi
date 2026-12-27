@@ -9800,7 +9800,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'برای جلوگیری از ارسال صدای خام به Omi این گزینه را خاموش کنید. متن پیاده‌شده و داده‌های مورد نیاز قابلیت‌های ابری ممکن است همچنان به Omi ارسال شوند.';
+      'با خاموش کردن این گزینه، دیگر نسخه‌ای از صدای زنده همراه با متن پیاده‌شدهٔ ارائه‌دهندهٔ شما ارسال نمی‌شود. پرسش‌های صوتی و قابلیت‌های دیگر همچنان می‌توانند صدا را به Omi بفرستند.';
 
   @override
   String get findDevice => 'پیدا کردن';
@@ -18389,4 +18389,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'ارسال تست انجام نشد. دوباره تلاش کنید.';
+
+  @override
+  String get updatePaymentMethod => 'به‌روزرسانی روش پرداخت';
 }

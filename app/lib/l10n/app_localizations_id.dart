@@ -9806,7 +9806,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Nonaktifkan agar audio mentah tidak dikirim ke Omi. Transkrip dan data yang diperlukan fitur cloud mungkin tetap dikirim ke Omi.';
+      'Jika dinonaktifkan, salinan audio langsung tidak lagi dikirim bersama transkrip dari penyedia Anda. Pertanyaan suara dan fitur lain masih dapat mengirim audio ke Omi.';
 
   @override
   String get findDevice => 'Temukan';
@@ -18423,4 +18423,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Tidak dapat mengirim uji. Coba lagi.';
+
+  @override
+  String get updatePaymentMethod => 'Perbarui metode pembayaran';
 }

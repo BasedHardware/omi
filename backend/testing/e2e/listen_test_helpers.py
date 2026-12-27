@@ -7,6 +7,12 @@ from anyio import ClosedResourceError, EndOfStream, WouldBlock
 
 from fakes.firestore import get_mock_firestore
 
+# Production drains live transcripts on a 0.6 s tick and relay/audio buffers on a
+# 1 s tick, while lifecycle rollover and provider reconnect can overlap a client
+# wait. Match the loopback peers' WIRE_WAIT_TIMEOUT_SECONDS margin so a CI
+# scheduler or GC pause cannot turn a healthy delayed payload into a timeout.
+RECEIVE_WAIT_TIMEOUT_SECONDS = 10.0
+
 
 def seed_listen_user(uid: str, *, uses_custom_stt: bool = True, single_language_mode: bool = False):
     """Seed the live-route preference fields explicitly for provider-routing tests."""
@@ -36,7 +42,7 @@ def receive_message(websocket, *, timeout: float = 1.0):
     raise TimeoutError("timed out waiting for websocket message")
 
 
-def receive_until(websocket, predicate, *, limit=20, timeout: float = 3.0):
+def receive_until(websocket, predicate, *, limit=100, timeout: float = RECEIVE_WAIT_TIMEOUT_SECONDS):
     deadline = time.monotonic() + timeout
     for _ in range(limit):
         remaining = deadline - time.monotonic()

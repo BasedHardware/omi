@@ -28,7 +28,7 @@ class _RefusingUserProvider extends UserProvider {
   }
 }
 
-Future<void> _addTypedWords(WidgetTester tester, UserProvider provider, String text) async {
+Future<void> _addTypedWords(WidgetTester tester, UserProvider provider, String text, {bool useDone = false}) async {
   await tester.pumpWidget(
     ChangeNotifierProvider<UserProvider>.value(
       value: provider,
@@ -40,7 +40,12 @@ Future<void> _addTypedWords(WidgetTester tester, UserProvider provider, String t
     ),
   );
   await tester.enterText(find.byType(TextField), text);
-  await tester.tap(find.byTooltip('Add'));
+  if (useDone) {
+    expect(tester.testTextInput.setClientArgs!['inputAction'], 'TextInputAction.done');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+  } else {
+    await tester.tap(find.byTooltip('Add'));
+  }
   await tester.pumpAndSettle();
 }
 
@@ -74,6 +79,31 @@ void main() {
     expect(provider.added, [
       ['RF filter', 'QPL-7421', '射频滤波器', 'Omi'],
     ]);
+  });
+
+  testWidgets('Done submits a literal semicolon even when both halves are saved', (tester) async {
+    final provider = _RefusingUserProvider(vocabulary: ['ACME', 'West']);
+    addTearDown(provider.dispose);
+
+    await _addTypedWords(tester, provider, 'ACME;West', useDone: true);
+
+    expect(provider.added, [
+      ['ACME;West'],
+    ]);
+    expect(_fieldText(tester), 'ACME;West');
+  });
+
+  testWidgets('pasted lines split without splitting Arabic punctuation or full-width semicolons', (tester) async {
+    final provider = _RefusingUserProvider();
+    addTearDown(provider.dispose);
+    const input = ' الرياض، جدة؛ دبي\nNew York；Paris\r\nBerlin\rOslo ';
+
+    await _addTypedWords(tester, provider, input);
+
+    expect(provider.added, [
+      ['الرياض، جدة؛ دبي', 'New York；Paris', 'Berlin', 'Oslo'],
+    ]);
+    expect(_fieldText(tester), input);
   });
 
   testWidgets('words already in the list clear the field without an error', (tester) async {

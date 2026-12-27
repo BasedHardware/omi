@@ -15,7 +15,7 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 import pytest
 
-from database import _client, review_changes as journal, review_store as store
+from database import _client, action_items, conversations, review_changes as journal, review_store as store
 from models.review import (
     EntitySummary,
     ReviewAnswer,
@@ -738,6 +738,30 @@ def test_dream_title_and_overview_in_same_pass_share_evidence(harness):
         target.get().to_dict()['structured']['overview']
         == '## Toy boat\n\n- We will build and test a toy boat tomorrow.'
     )
+
+
+@pytest.mark.parametrize('closed', [True, False])
+def test_journalled_task_change_reaches_the_conversations_own_list(harness, monkeypatch, closed):
+    client, uid, user, db = harness
+    monkeypatch.setattr(action_items, 'db', db)
+    monkeypatch.setattr(conversations, 'db', db)
+    task = {'description': 'Build a toy boat', 'status': 'active', 'completed': False, 'conversation_id': 'source'}
+    user.collection('action_items').document('boat').set({**task, 'account_generation': 3})
+    source = user.collection('conversations').document('source')
+    source.set({'structured': {'action_items': [{'description': 'Build a toy boat', 'completed': False}]}})
+
+    def ticked():
+        return source.get().to_dict()['structured']['action_items'][0]['completed']
+
+    patch = {'status': 'completed' if closed else 'cancelled', 'completed': closed}
+    edit = journal.AgentEdit(collection='action_items', document_id='boat', patch=patch)
+    change = ReviewChange(change_id='boat-1', kind='close_task', title='Boat', created_at=NOW)
+    journal.record_agent_change(uid, change, [edit], edit_key='boat')
+    assert ticked() is closed
+    assert client.post('/v1/review/changes/boat-1/undo').status_code == 200
+    assert ticked() is False
+    assert client.post('/v1/review/changes/boat-1/redo').status_code == 200
+    assert ticked() is closed
 
 
 def dream_task_proposal(harness, *, kind='retire_task', index=1):

@@ -9834,7 +9834,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Выключыце, каб не адпраўляць у Omi неапрацаванае аўдыя. Расшыфроўкі і даныя, патрэбныя воблачным функцыям, усё яшчэ могуць адпраўляцца ў Omi.';
+      'Калі выключыць гэту опцыю, копія аўдыя больш не будзе адпраўляцца ў рэальным часе разам з тэкстам ад вашага правайдара. Галасавыя пытанні і іншыя функцыі па-ранейшаму могуць адпраўляць аўдыя ў Omi.';
 
   @override
   String get findDevice => 'Знайсці';
@@ -18433,4 +18433,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Не ўдалося даслаць тэст. Паспрабуйце яшчэ раз.';
+
+  @override
+  String get updatePaymentMethod => 'Абнавіць спосаб аплаты';
 }

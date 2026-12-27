@@ -1,13 +1,13 @@
 """The operator's script that writes which stretches a phone is asked for: only what is still allowed, and never half."""
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
 import io
 import itertools
 import json
 import sys
-from threading import Barrier
-import time
+from threading import Barrier, Event
 from unittest.mock import Mock
 
 import pytest
@@ -137,22 +137,62 @@ def test_only_owners_who_never_switched_cloud_sync_get_a_list(phone, version, li
     assert totals['switched_owners'] == (not listed)
 
 
+@pytest.fixture
+def after_cancellation(monkeypatch):
+    """Hold in-flight work until shutdown has cancelled the queue, before it joins the workers."""
+    cancelled = Event()
+
+    class Pool(loader.ThreadPoolExecutor):
+        def shutdown(self, wait=True, *, cancel_futures=False):
+            super().shutdown(wait=False, cancel_futures=cancel_futures)
+            cancelled.set()
+            if wait:
+                super().shutdown()
+
+    monkeypatch.setattr(loader, 'ThreadPoolExecutor', Pool)
+
+    def wait():
+        assert cancelled.wait(5), 'loader did not stop'
+
+    return wait
+
+
+@pytest.fixture
+def run_with_queue(monkeypatch, after_cancellation):
+    # One worker can finish the failing owners and start the blocker, but cannot reach the last owner.
+    monkeypatch.setattr(loader, 'WORKERS', 1)
+
+    def run(calls, failing):
+        def consent(uid):
+            if uid == 'blocker':
+                after_cancellation()
+                return None
+            return calls.consent(uid)
+
+        rows = [_recorded(1, uid=uid) for uid in [*failing, 'blocker', 'queued']]
+        checked = Mock(side_effect=consent)
+        totals = loader.run(rows, replace(calls, consent=checked))
+        assert 'queued' not in [call.args[0] for call in checked.call_args_list]
+        return totals
+
+    return run
+
+
 @pytest.mark.parametrize('version', ['0', None, 0.0, False])
-def test_a_consent_version_that_cannot_be_read_stops_the_whole_run(phone, version):
+def test_a_consent_version_that_cannot_be_read_stops_the_whole_run(phone, version, run_with_queue):
     phone.world.user['speaker_auto_enroll_privacy_version'] = version
     calls = _calls(consent=audio_resend.consent)
-    totals = loader.run([_recorded(1), *(_recorded(1, uid=f'u{i}') for i in range(500))], calls)
+    totals = run_with_queue(calls, [UID])
     assert totals['stopped'] == 1 and totals['error_VersionUnread'] == totals['failed_owners'] == 1
-    assert totals['left_alone_owners'] < 500
     calls.write.assert_not_called()
     calls.clear.assert_not_called()
 
 
-def test_a_consent_version_that_stays_unreachable_stops_the_whole_run():
+def test_a_consent_version_that_stays_unreachable_stops_the_whole_run(run_with_queue):
     calls = _calls(consent=Mock(side_effect=ConnectionError('down')))
-    totals = loader.run([_recorded(1, uid=f'u{i}') for i in range(500)], calls)
-    assert totals['stopped'] == 1 and totals['failed_owners'] == totals['error_VersionUnread'] >= 1
-    assert calls.consent.call_count < 500 * (len(loader.WAITS) + 1)  # Not everyone was tried.
+    totals = run_with_queue(calls, [UID])
+    assert totals['stopped'] == 1 and totals['failed_owners'] == totals['error_VersionUnread'] == 1
+    assert calls.consent.call_count == len(loader.WAITS) + 1
     calls.write.assert_not_called()
 
 
@@ -221,14 +261,14 @@ def test_no_list_is_live_and_uncounted_because_the_pages_of_a_longer_one_stay():
     assert [name for name, _, _ in order.mock_calls] == ['clear', 'write']  # Nothing that can fail comes after.
 
 
-def test_a_run_stops_when_everything_fails():
+def test_a_run_stops_when_everything_fails(run_with_queue):
     calls = _calls(published=Mock(side_effect=ConnectionError('down')))
-    totals = loader.run([_recorded(1, uid=f'u{i}') for i in range(500)], calls)
-    assert totals['stopped'] == 1 and totals['failed_owners'] >= loader.STOP_AFTER
-    assert calls.published.call_count < 500 * (len(loader.WAITS) + 1)  # Not everyone was tried.
+    totals = run_with_queue(calls, [f'u{i}' for i in range(loader.STOP_AFTER)])
+    assert totals['stopped'] == 1 and totals['failed_owners'] == loader.STOP_AFTER
+    assert calls.published.call_count == loader.STOP_AFTER * (len(loader.WAITS) + 1)
 
 
-def test_a_run_that_stops_still_notes_the_lists_under_way():
+def test_a_run_that_stops_still_notes_the_lists_under_way(after_cancellation):
     started, noted = Barrier(loader.WORKERS), []
 
     def consent(uid):
@@ -239,11 +279,11 @@ def test_a_run_that_stops_still_notes_the_lists_under_way():
 
     def published(*_args):
         started.wait(5)  # Everyone else is being looked at while the run stops.
-        time.sleep(0.05)
+        after_cancellation()
         return CID, []
 
     calls = _calls(consent=consent, published=published)
-    owners = ['unreadable', *(f'u{i}' for i in range(40))]
+    owners = ['unreadable', *(f'u{i}' for i in range(loader.WORKERS - 1))]
     totals = loader.run([_recorded(1, uid=uid) for uid in owners], calls, finished=lambda *owner: noted.append(owner))
     assert totals['stopped'] == 1 and calls.write.call_count == totals['owners'] == loader.WORKERS - 1
     assert sorted(noted) == [(number, True) for number in range(1, loader.WORKERS)]
@@ -364,7 +404,14 @@ def test_the_limits_count_what_earlier_runs_did(script, monkeypatch):
 
 
 def test_more_owners_at_a_time_never_get_more_lists_than_allowed():
-    calls = _calls(published=lambda *_owner: time.sleep(0.001) or (CID, []))
+    started = Barrier(min(loader.WORKERS, 20))
+
+    def published(uid, _session):
+        if int(uid[1:]) < started.parties:
+            started.wait(5)
+        return CID, []
+
+    calls = _calls(published=published)
     totals = loader.run([_recorded(1, uid=f'u{i}') for i in range(60)], calls, limit=20)
     assert calls.write.call_count == totals['owners'] == 20 and totals['owners_not_reached'] == 40
 

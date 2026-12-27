@@ -820,6 +820,8 @@ Rollout order (Release; verify before queueing/merging this PR — do NOT set `D
      Delete the other one and send it again: 409 once the purge is done. Then send new audio: it is accepted.
    - Keep the share of 409 and of 503 on POST `/v2/sync-local-files` for the last 24 hours on backend-sync, so
      both can be compared with apid's from the first step on.
+   - apid does not refuse an owner of the `no-server-text` cohort as Python's route does. Add that first, or their
+     uploads wait in `session-staging/`, which keeps them 14 days, instead of on the phone.
 6. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
    Rollback: plan weight back to `0` (`inverseWeight: 0`) first; keep
    `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` until admitted upload retries drain, then set `'off'`.

@@ -227,7 +227,9 @@ const activeComputeReservation = liveComputeReservation + `
           AND (NOT ` + failedOnce + ` OR (` + visibleSession + `))`
 
 const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation
+		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation + `
+ AND (NOT ` + finalTry + ` OR ($4 AND EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1
+ AND NOT ` + keepNoAudio + ` AND ` + recoveryFences + ` AND ` + addsNothingNew + `)))`
 
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
@@ -235,8 +237,15 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NULL", a.Tenant(), key, token)
-	return tag.RowsAffected() == 1, err
+	var extra bool
+	err := s.pool.QueryRow(ctx, authorizeSQL+" AND s.journal_generation IS NULL RETURNING "+finalTry, a.Tenant(), key, token, s.SecondError).Scan(&extra)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err == nil && extra {
+		s.finalOutcome("granted", 1)
+	}
+	return err == nil, err
 }
 
 const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessions s
@@ -261,18 +270,27 @@ func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.I
 
 // Release can only reopen a reservation that never crossed the paid boundary.
 func (s *Store) Release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	return s.release(ctx, a, key, token, after, 0)
+}
+
+// Undeliver reopens a reservation that never reached a worker and gives its attempt back.
+func (s *Store) Undeliver(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration) (bool, error) {
+	return s.release(ctx, a, key, token, after, 1)
+}
+
+func (s *Store) release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, after time.Duration, refund int) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN s.deleted_at IS NOT NULL THEN 'failed' ELSE 'pending' END,
-		reservation=NULL,reserved_at=NULL,lease_until=NULL,
+		reservation=NULL,reserved_at=NULL,lease_until=NULL,attempts=c.attempts-$5::int,
 		settled_at=CASE WHEN s.deleted_at IS NOT NULL THEN statement_timestamp() ELSE c.settled_at END,
 		ready_at=statement_timestamp()+$4::bigint*interval '1 microsecond'
 		FROM sessions s
 		WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND c.authorized_at IS NULL
 		  AND s.uid=c.uid AND s.session_id=c.session_id`,
-		a.Tenant(), key, token, after.Microseconds())
+		a.Tenant(), key, token, after.Microseconds(), refund)
 	return tag.RowsAffected() == 1, err
 }
 
