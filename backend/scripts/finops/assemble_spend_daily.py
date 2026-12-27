@@ -156,6 +156,16 @@ def pinecone_usage_price(units: float) -> tuple[float, str]:
     return usd, 'prometheus omi_pinecone_read_units_total x $16/million RU'
 
 
+def pinecone_invoice_share(day, daily_invoice, units):
+    """Reconcile an invoice to measured RU weights. Never flatten a partial month."""
+    month = day[:7]
+    count = month_days(month)
+    weights = [units.get(f"{month}-{i:02d}") for i in range(1, count + 1)]
+    if any(w is None or w <= 0 for w in weights):
+        return None
+    return daily_invoice * count * units[day] / sum(weights)
+
+
 def pinecone_day(day: str, cash: dict[str, float], end: str) -> tuple[float, str] | None:
     """Pinecone usage for `day`: the invoice that covers its month ÷ that month's days.
 
@@ -470,12 +480,8 @@ def assemble(
         prepaid = basis['adjustments']['prepaid_run_rate']
         run_days = int(prepaid['days'])
         pinecone_cash = {d: by_vendor[d, 'pinecone'] for d in days(cash['start'], cash['end'])}
-        # Pinecone uses one canonical source ('pinecone') so GMP+GKE RU pricing and
-        # monthly invoice reconciliation can never double-count the same day under two
-        # sources or disturb `source='prometheus'` Modulate rows. Closed months take the
-        # posted covering invoice; every open-month day in `window` takes measured RU
-        # ($16/M, pulled across the full open month by pull_prometheus.py) when positive,
-        # falling back to interim invoice carry whenever RU telemetry is absent.
+        # One source owns each day. From December, allocate closed invoices
+        # by daily RU, retaining prior measurements on incomplete history.
         pinecone_units = pinecone_read_units_by_day(read(raw, 'prom_stt_7d.json'))
         for day in window:
             # Memo cash: tooling and seats, outside both margins (rulings b, c).
@@ -496,7 +502,14 @@ def assemble(
                     )
             priced = pinecone_day(day, pinecone_cash, cash['end'])
             is_settled_invoice = priced is not None and not priced[1].startswith('interim:')
-            if is_settled_invoice:
+            if is_settled_invoice and day >= '2026-12-01':
+                share = pinecone_invoice_share(day, priced[0], pinecone_units)
+                if share is not None:
+                    add(day, 'pinecone', 'pinecone', 'estimate', share, 'invoice allocated by daily RU share')
+                else:
+                    # No add means no source replacement. Preserve previously measured days.
+                    sys.stderr.write('WARNING: Pinecone invoice missing complete RU weights for %s\n' % day)
+            elif is_settled_invoice:
                 add(day, 'pinecone', 'pinecone', 'measured', priced[0], priced[1])
             else:
                 units = pinecone_units.get(day, 0.0)

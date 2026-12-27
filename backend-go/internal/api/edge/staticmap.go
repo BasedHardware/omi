@@ -55,15 +55,14 @@ func decodeMap(in apix.Input) (mapRequest, *apix.Error) {
 }
 
 // unavailable is the one response for every render failure: the client draws its own
-// offline canvas (routers/static_map.py:62,75). The reason says which failure it was.
+// offline canvas. The reason says which failure it was.
 func unavailable(reason apix.Reason) *apix.Error {
 	return &apix.Error{Status: 502, Reason: reason, Detail: "Static map is temporarily unavailable"}
 }
 
 // staticMap serves a rendered map: from the shared cache when it is there, otherwise by
 // one paid render per distinct map (utils/static_map.py:394-471). Concurrent requests for
-// the same map wait for the request that holds the render lock; a lock that cannot be
-// asked, or a holder that does not finish, never turns into an error: this request renders.
+// the same map wait for the lock holder. Fall back to the offline canvas if no result arrives.
 func (h handlers) staticMap(ctx context.Context, call apix.Call, req mapRequest) (mapImage, error) {
 	width, height := rules.EffectiveDimensions(req.width, req.height)
 	frame, fits := rules.FramePins(req.pins, width, height)
@@ -92,7 +91,11 @@ func (h handlers) staticMap(ctx context.Context, call apix.Call, req mapRequest)
 		if found {
 			return mapImage{png: png, reason: ReasonMapCacheHit}, nil
 		}
+		return mapImage{}, unavailable(ReasonMapLockTimeout)
 	case LockUnavailable:
+		fallthrough
+	default:
+		return mapImage{}, unavailable(ReasonMapLockUnavailable)
 	}
 	return h.render(ctx, call, key, render)
 }

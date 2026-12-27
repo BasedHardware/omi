@@ -300,10 +300,11 @@ final class QuickActionsIconPatcher: NSObject {
         DispatchQueue.main.async { result(bytes) }
       }
     }
-    FlutterMethodChannel(name: "com.omi/pendant_journal", binaryMessenger: messenger).setMethodCallHandler { call, result in
+    FlutterMethodChannel(name: "com.omi/held_replay", binaryMessenger: messenger).setMethodCallHandler { call, result in
       guard call.method == "directory" else { result(FlutterMethodNotImplemented); return }
       do {
         let files = FileManager.default
+        // Preserve the existing held replay queue location across upgrades.
         var dir = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                 appropriateFor: nil, create: true).appendingPathComponent("pendant-journal", isDirectory: true)
         try files.createDirectory(at: dir, withIntermediateDirectories: true,
@@ -313,7 +314,7 @@ final class QuickActionsIconPatcher: NSObject {
         try dir.setResourceValues(values)
         result(dir.path)
       } catch {
-        result(FlutterError(code: "journal_directory", message: nil, details: nil))
+        result(FlutterError(code: "replay_directory", message: nil, details: nil))
       }
     }
     OmiPostHogSetup.register(messenger: messenger)
@@ -918,6 +919,11 @@ final class QuickActionsIconPatcher: NSObject {
       return
     }
     OmiLockedParkUploader.shared.reconnect(completionHandler)
+  }
+
+  override func application(_ application: UIApplication,
+                            supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+    OmiOrientationRule.mask(for: window?.windowScene)
   }
 
   override func applicationDidEnterBackground(_ application: UIApplication) {
@@ -1842,8 +1848,8 @@ enum OmiBluetoothLaunchDiagnostics {
   }
 
   /// Dart's SharedPreferences key ("flutter." prefix). A background relaunch has no Flutter scene; a
-  /// question native could not keep (no audio, or the file write failed) is counted here and Dart
-  /// reports the count once its engine runs.
+  /// question native could not keep (nobody signed in, no audio, or the file write failed) is counted
+  /// here and Dart reports the count once its engine runs.
   static let buttonTapsBeforeFlutterKey = "flutter.pendantButtonTapsBeforeFlutter"
 
   static func recordButtonTapBeforeFlutter() {

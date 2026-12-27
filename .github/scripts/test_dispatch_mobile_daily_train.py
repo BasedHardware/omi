@@ -9,6 +9,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -103,6 +104,22 @@ class DispatchTests(unittest.TestCase):
             for options in ({"mode": "promote-beta"}, {"platform": "android", "pin_android": "1.0.621/1927"}):
                 variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
                 self.assertNotIn("IOS_PENDING_RELEASE_HOLD", variables)
+
+    def test_allowed_build_reaches_every_submitting_mode_and_never_as_an_empty_value(self):
+        allowed = {"IOS_SUBMIT_ALLOWED_BUILD": "1.0.622/1942", "ANDROID_SUBMIT_ALLOWED_BUILD": "1.0.622/1943"}
+        with patch.dict(os.environ, allowed):
+            for options in ({}, {"mode": "ios-cycle"}, {"platform": "ios", "pin_ios": "1.0.622/1942"}):
+                with self.subTest(options=options):
+                    variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
+                    self.assertEqual({key: variables[key] for key in allowed}, allowed)
+        with patch.dict(os.environ, dict.fromkeys(allowed, "")):
+            self.assertNotIn("", dispatcher.build_payload("app", dry_run=False)["environment"]["variables"].values())
+
+    def test_the_train_workflow_passes_both_allowed_builds(self):
+        workflow = (Path(__file__).parents[1] / "workflows/mobile_daily_train.yml").read_text(encoding="utf-8")
+        env = workflow.split("\nenv:\n")[1].split("\njobs:\n")[0]
+        for name in ("IOS_SUBMIT_ALLOWED_BUILD", "ANDROID_SUBMIT_ALLOWED_BUILD"):
+            self.assertIn(f"\n  {name}: ${{{{ vars.{name} }}}}\n", env)
 
     def test_submit_during_phase_travels_only_with_an_exact_scoped_ios_pin(self):
         pair, pin = "1.0.621/1926>1.0.622", "1.0.622/1942"

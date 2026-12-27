@@ -25,6 +25,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/env/physical_qualification.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
@@ -301,11 +302,16 @@ class AnalyticsManager {
     final operation = () async {
       try {
         final consentRevision = _consentRevision;
-        final consent = await SharedPreferences.getInstance();
+        final on = await AnalyticsChoice.load(await SharedPreferences.getInstance());
         if (consentRevision == _consentRevision) {
-          _trackingEnabled = consent.getBool('product_analytics_enabled') ?? _trackingEnabled;
-          _trackingConsent.value = _trackingEnabled;
-          if (!_trackingEnabled) await DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true);
+          _trackingEnabled = on;
+          _trackingConsent.value = on;
+          if (!on) await DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true);
+        }
+        // Off never starts the SDK: a started one also sends what it saved before the choice.
+        if (!_trackingEnabled) {
+          _queuedEvents.clear();
+          return;
         }
         await PlatformService.executeIfSupportedAsync(PlatformService.isAnalyticsSupported, adapter.init);
         if (!identical(_adapter, adapter)) return;
@@ -547,7 +553,7 @@ class AnalyticsManager {
   static Future<void> _persistTrackingPreference(bool enabled) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('product_analytics_enabled', enabled);
+      await prefs.setBool(AnalyticsChoice.key, enabled);
       if (!enabled) await PreferencesBackgroundCheckpointStore().clear();
     } catch (_) {}
   }
@@ -559,16 +565,24 @@ class AnalyticsManager {
     _trackingEnabled = true;
     unawaited(DeviceHealthTelemetry.syncPolicy(enabled: !_identityKnown || _boundIdentity != null, retire: false));
     _trackingConsent.value = true;
-    unawaited(_persistTrackingPreference(true));
+    final saved = _persistTrackingPreference(true);
     _notifyIdentity(null, false);
     PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
       final adapter = _adapter;
       if (adapter == null) return;
-      try {
-        adapter.enable();
-      } catch (_) {}
-      identify();
-      unawaited(_settleIdentity());
+      void enable() {
+        try {
+          adapter.enable();
+        } catch (_) {}
+        identify();
+        unawaited(_settleIdentity());
+      }
+
+      if (adapter.isInitialized) return enable();
+      // Off kept the SDK from starting.
+      unawaited(saved.then((_) => init()).then((_) {
+        if (_trackingEnabled && adapter.isInitialized) enable();
+      }));
     });
   }
 
@@ -1771,6 +1785,27 @@ class AnalyticsManager {
         'has_omi': hasOmi,
         'omi_recording': omiRecording,
       });
+
+  /// The account reached a Pro moment while in [arm] of [experiment]: PostHog's own exposure event, kept
+  /// at 100%, with the moment as `source` (the copies PostHog makes of `$feature_flag_called` have none).
+  /// Queued until the identity settles. False with analytics off: then nothing is sent.
+  bool proMomentReached(
+    String experiment,
+    String arm, {
+    required String source,
+    required bool hasOmi,
+    required bool omiRecording,
+  }) {
+    if (!_trackingEnabled) return false;
+    track(r'$experiment_exposure', properties: {
+      r'$feature_flag': experiment,
+      r'$feature_flag_response': arm,
+      'source': source,
+      'has_omi': hasOmi,
+      'omi_recording': omiRecording,
+    });
+    return true;
+  }
 
   /// [plan] is the tier id. [billingInterval] is `month` or `year`, not the
   /// sheet's yearly/monthly toggle. [source] is the surface that opened the sheet.

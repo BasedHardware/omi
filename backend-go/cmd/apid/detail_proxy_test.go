@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,12 +29,12 @@ func (g *detailGate) Status(context.Context, string) (apix.Marker, error) {
 	return apix.Marker{Exists: g.deleting, Status: "deleting"}, nil
 }
 
-func detailProxyForTest(t *testing.T, reg *prometheus.Registry, send uploadTransport) http.Handler {
+func detailProxyForTest(t *testing.T, send uploadTransport) http.Handler {
 	t.Helper()
 	cfg := apix.Config{}
 	opt := options{mode: ModeRoutes, names: []string{"conversations"}}
 	prod := docstore.Config{Project: "based-hardware", Database: "omi-uc1"}
-	if err := configureDetailProxy(&cfg, opt, prod, reg, send); err != nil || cfg.DetailFallback == nil {
+	if err := configureDetailProxy(&cfg, opt, prod, send); err != nil || cfg.DetailFallback == nil {
 		t.Fatalf("configure: %v", err)
 	}
 	return cfg.DetailFallback
@@ -68,7 +69,50 @@ func detailUnit(t *testing.T) (apix.Unit, *prometheus.Registry) {
 			t.Fatal(err)
 		}
 	}
+	// Nothing in the owner's document dates these captures: a conversation, a V3 card and its recording.
+	for id, extra := range map[string]map[string]any{
+		"undated":   {"capture_time_trust": "untrusted"},
+		"card":      {"v3_derived": true, "v3_recording_ids": []any{"recording"}},
+		"recording": {"capture_time_trust": "untrusted", "recording": true, "claims": []any{map[string]any{"conversation_id": "card", "start": now, "end": now.Add(time.Minute)}}},
+	} {
+		row := map[string]any{"id": id, "source": "omi", "created_at": now, "started_at": now, "finished_at": now.Add(time.Minute), "structured": map[string]any{"title": "fixture"}, "status": "completed", "discarded": false}
+		maps.Copy(row, extra)
+		if _, err := fs.Raw.Doc("users/"+detailOwner+"/conversations/"+id).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return u, reg
+}
+
+// Only Firebase Auth dates this account, and only Python asks it: every read the apps make of its
+// conversation or card is Python's answer, a 404 included. A read that already came from Go stays a
+// refusal. The raw recording is a 404 in both, so Go answers it alone.
+func TestDetailFallbackUndatedAccount(t *testing.T) {
+	u, reg := detailUnit(t)
+	deps := apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}
+	auth := apitest.Bearer(detailOwner)
+	for _, code := range []int{200, 404} {
+		deps.DetailFallback = detailProxyForTest(t, func(r *http.Request) (*http.Response, error) {
+			return incumbentReply(code, r.URL.RequestURI()), nil
+		})
+		h := apitest.Open(t, u, deps).Handler()
+		reads := []string{"undated", "undated?status_poll=1", "undated?source=omi&include_discarded=false", "card", "card?include_discarded=true"}
+		for _, path := range reads {
+			if got := readDetail(h, path, auth, nil); got.Code != code || got.Body.String() != "/v1/conversations/"+path {
+				t.Errorf("%s: got %d %s, want Python's %d", path, got.Code, got.Body, code)
+			}
+			if got := readDetail(h, path, auth, http.Header{conversations.DetailFallbackHeader: {"1"}}); got.Code != 503 {
+				t.Errorf("%s from Go: got %d want 503", path, got.Code)
+			}
+		}
+		if got := readDetail(h, "undated?unknown=1", auth, nil); got.Code != 503 {
+			t.Errorf("unknown parameter: got %d want 503", got.Code)
+		}
+		if got := readDetail(h, "recording", auth, nil); got.Code != 404 || got.Body.String() == "/v1/conversations/recording" {
+			t.Errorf("raw recording: got %d %s, want Go's 404", got.Code, got.Body)
+		}
+	}
+	checkDetailMetrics(t, reg, "pairing_unknown", 2, 10)
 }
 
 func TestDetailFallbackBurst(t *testing.T) {
@@ -82,7 +126,7 @@ func TestDetailFallbackBurst(t *testing.T) {
 		}
 	}
 	var sent atomic.Int32
-	deps.DetailFallback = detailProxyForTest(t, reg, func(r *http.Request) (*http.Response, error) {
+	deps.DetailFallback = detailProxyForTest(t, func(r *http.Request) (*http.Response, error) {
 		sent.Add(1)
 		if r.URL.Scheme != "https" || r.URL.Host != "api.omi.me" || r.Host != r.URL.Host || r.Method != http.MethodGet || r.URL.RawQuery != "" || r.Header.Get("Authorization") != auth || r.Header.Get(conversations.DetailFallbackHeader) != "1" || r.Header.Get("X-Omi-Recording-Detail") != "" {
 			t.Error("unexpected handoff")
@@ -117,10 +161,60 @@ func TestDetailFallbackBurst(t *testing.T) {
 	if sent.Load() != 4 {
 		t.Fatalf("sent %d", sent.Load())
 	}
-	checkDetailMetrics(t, reg)
+	checkDetailMetrics(t, reg, "enrichment_owed", 4, 4)
 }
 
-func checkDetailMetrics(t *testing.T, reg *prometheus.Registry) {
+// A row holding a device-sync copy beside its live lines is Python's where the handoff is on, else served as stored.
+func TestDetailSyncCopyHandsOff(t *testing.T) {
+	fs := docstoretest.Open(t)
+	reg := prometheus.NewRegistry()
+	b := batch{docs: fs.Store, metrics: reg, conversationList: conversationListConfig("")}
+	b.conversationList.LiveRecapSet = true
+	u, err := b.conversations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Add(-time.Hour)
+	for id, scopes := range map[string][2]string{
+		"copy": {"socket:0", "sync:wal"}, "live-only": {"socket:0", "socket:1"}, "sync-only": {"sync:a", "sync:b"},
+		"v3": {"socket:0", "sync:wal"},
+	} {
+		segments := []any{}
+		for i, scope := range scopes {
+			segments = append(segments, map[string]any{"id": fmt.Sprint(i), "text": "synthetic words", "speaker": "SPEAKER_00", "is_user": false, "start": float64(i), "end": float64(i + 1), "speaker_id_scope": scope})
+		}
+		row := map[string]any{"id": id, "source": "omi", "created_at": now, "started_at": now, "finished_at": now.Add(time.Minute), "structured": map[string]any{"title": "fixture"}, "status": "completed", "discarded": false, "transcript_segments": segments, "v3_derived": id == "v3"}
+		if _, err := fs.Raw.Doc("users/"+detailOwner+"/conversations/"+id).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deps := apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}
+	auth := apitest.Bearer(detailOwner)
+	if got := readDetail(apitest.Open(t, u, deps).Handler(), "copy", auth, nil); got.Code != http.StatusOK {
+		t.Errorf("without fallback: %d %s", got.Code, got.Body)
+	}
+	var sent []string
+	deps.DetailFallback = detailProxyForTest(t, func(r *http.Request) (*http.Response, error) {
+		sent = append(sent, r.URL.RequestURI())
+		return incumbentReply(200, r.URL.Path), nil
+	})
+	h := apitest.Open(t, u, deps).Handler()
+	// The addresses the Mac app sends (APIClient.swift getConversation, getOmiCapture), and a status poll.
+	copies := []string{"copy", "copy?include_discarded=true", "copy?include_discarded=false", "copy?source=omi&include_discarded=false", "copy?status_poll=1"}
+	for _, id := range append([]string{"live-only", "sync-only", "v3", "live-only?include_discarded=true"}, copies...) {
+		if got := readDetail(h, id, auth, nil); got.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", id, got.Code, got.Body)
+		}
+	}
+	for i := range copies {
+		copies[i] = "/v1/conversations/" + copies[i]
+	}
+	if !slices.Equal(sent, copies) {
+		t.Errorf("handed off %v, want only the row with a copy beside live lines, each with its own query", sent)
+	}
+}
+
+func checkDetailMetrics(t *testing.T, reg *prometheus.Registry, reason string, refused, forwarded float64) {
 	t.Helper()
 	all, err := reg.Gather()
 	if err != nil {
@@ -131,11 +225,15 @@ func checkDetailMetrics(t *testing.T, reg *prometheus.Registry) {
 		if family.GetName() != "omi_apid_conversation_detail_fallback_total" && family.GetName() != "omi_apid_conversation_read_refused_total" {
 			continue
 		}
+		want := refused
+		if family.GetName() == "omi_apid_conversation_detail_fallback_total" {
+			want = forwarded
+		}
 		for _, m := range family.GetMetric() {
 			for _, l := range m.GetLabel() {
-				if l.GetName() == "reason" && l.GetValue() == "enrichment_owed" {
+				if l.GetName() == "reason" && l.GetValue() == reason {
 					checked++
-					if m.GetCounter().GetValue() != 4 {
+					if m.GetCounter().GetValue() != want {
 						t.Errorf("%s: %v", family.GetName(), m.GetCounter().GetValue())
 					}
 				}
@@ -148,10 +246,10 @@ func checkDetailMetrics(t *testing.T, reg *prometheus.Registry) {
 }
 
 func TestDetailFallbackFences(t *testing.T) {
-	u, reg := detailUnit(t)
+	u, _ := detailUnit(t)
 	gate := &detailGate{}
 	sent := 0
-	proxy := detailProxyForTest(t, reg, func(_ *http.Request) (*http.Response, error) {
+	proxy := detailProxyForTest(t, func(_ *http.Request) (*http.Response, error) {
 		sent++
 		return incumbentReply(403, "Python deletion gate"), nil
 	})
@@ -168,7 +266,10 @@ func TestDetailFallbackFences(t *testing.T) {
 		{"note-0?status_poll=1", auth, nil, 200},
 		{"note-0?source=omi", auth, nil, 404},
 		{"note-0?include_translations=false", auth, nil, 503},
-		{"note-0?include_discarded=false", auth, nil, 503},
+		{"note-0?include_discarded=false&include_translations=false", auth, nil, 503},
+		{"note-0?include_discarded=false&include_discarded=true", auth, nil, 503},
+		{"note-0?include_discarded=false&other=1", auth, nil, 503},
+		{"note-0?include_discarded=false&%zz", auth, nil, 503},
 		{"note-0", auth, http.Header{"X-Omi-Recording-Detail": {"1"}}, 503},
 		{"note-0", auth, http.Header{conversations.DetailFallbackHeader: {"1"}}, 503},
 		{"note-4", auth, http.Header{conversations.DetailFallbackHeader: {"1"}}, 503},
@@ -193,12 +294,15 @@ func TestDetailFallbackFences(t *testing.T) {
 	if got := readDetail(h, "note-0", auth, nil); got.Code != 403 || got.Body.String() != "Python deletion gate" || sent != 1 {
 		t.Fatalf("upstream auth: %d sent %d", got.Code, sent)
 	}
+	if got := readDetail(h, "note-0?include_discarded=true", auth, nil); got.Code != 403 || sent != 2 {
+		t.Fatalf("a deferred row with include_discarded: %d sent %d", got.Code, sent)
+	}
 }
 
 func TestDetailFallbackNoReplay(t *testing.T) {
 	for _, code := range []int{0, 307, 503} {
 		sent := 0
-		h := detailProxyForTest(t, prometheus.NewRegistry(), func(_ *http.Request) (*http.Response, error) {
+		h := detailProxyForTest(t, func(_ *http.Request) (*http.Response, error) {
 			sent++
 			if code == 0 {
 				return nil, errors.New("failed connection")
@@ -220,7 +324,7 @@ func TestDetailFallbackProductionOnly(t *testing.T) {
 	} {
 		cfg := apix.Config{}
 		opt := options{mode: ModeRoutes, names: []string{"conversations"}}
-		if err := configureDetailProxy(&cfg, opt, primary, prometheus.NewRegistry(), nil); err != nil || cfg.DetailFallback != nil {
+		if err := configureDetailProxy(&cfg, opt, primary, nil); err != nil || cfg.DetailFallback != nil {
 			t.Fatal("production proxy outside its configured plane")
 		}
 	}

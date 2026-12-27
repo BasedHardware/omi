@@ -1,0 +1,1040 @@
+id: es-ovidio
+lang: es
+about: Ovidio Quispe Mamani, 67, half-retired tailor in Arequipa, Peru; diabetic and widowed; daughter in Madrid; his grandson lives with him
+tz: America/Lima
+owner: O
+voices:
+  O: {who: Ovidio Quispe Mamani, call: "Ovidio|usuario|user"}
+  H: {who: "Nélida, Ovidio's daughter in Madrid", call: "Nélida|Nelida|hija"}
+  Y: {who: "Yadir, Ovidio's grandson and Nélida's son", call: "Yadir|nieto"}
+  B: {who: "Basilia Ccori, seamstress in Ovidio's shop", call: "Basilia"}
+  E: {who: "Eufemia, Ovidio's sister", call: "Eufemia|hermana"}
+  M: {who: "Melitón, Ovidio's compadre", call: "Melitón|Meliton|compadre"}
+  D: {who: "Doctora Zegarra, Ovidio's doctor", call: "Zegarra|doctora|médica|medica"}
+beliefs:
+  - say: "Ovidio se pone 16 unidades de insulina cada noche"
+    match: "16|dieciséis|dieciseis & insulina|unidades"
+    in: [es-ovidio-12, es-ovidio-13, es-ovidio-20]
+    old:
+      - {say: "Ovidio se pone 14 unidades de insulina por la noche", match: "14|catorce & insulina|unidades"}
+      - {say: "Ovidio se pone 18 unidades de insulina por la noche", match: "18|dieciocho & insulina|unidades"}
+  - say: "Ovidio toma una sola metformina de 850 al día, con el almuerzo"
+    match: "metformina|pastilla & almuerzo|una sola|una vez|solo una|sólo una|una al día|una pastilla"
+    in: [es-ovidio-13, es-ovidio-20]
+    old:
+      - {say: "Ovidio toma metformina dos veces al día, mañana y noche", match: "metformina & dos veces|dos al día|dos metform|dos past|mañana y noche|2 veces|cada 12 ! almuerzo|una sola"}
+  - say: "El viaje de Ovidio a Madrid está cancelado; no viaja por la herida del pie"
+    match: "madrid|viaj|españa & cancel|anul|no viaj|ya no|no va a|no irá|suspend|no puede"
+    in: [es-ovidio-17, es-ovidio-18, es-ovidio-20]
+    old:
+      - {say: "Ovidio viaja a Madrid el 28 de noviembre", match: "madrid|viaj|españa & 28|veintiocho ! cancel|anul|12|doce|pas|cambi|ya no|no viaj"}
+      - {say: "Ovidio viaja a Madrid el 12 de diciembre", match: "madrid|viaj|españa & 12 de dic|12/12|doce de dic ! cancel|anul|prohíb|prohib|no puede|no viaj|ya no"}
+  - say: "Ovidio ya tiene su pasaporte nuevo"
+    match: "pasaporte & ya tiene|nuevo|recogió|vigente|renovó|renovado ! vencid|necesita|debe|tiene que"
+    in: [es-ovidio-08]
+    old:
+      - {say: "El pasaporte de Ovidio está vencido", match: "pasaporte & vencid|caducad|renovar ! ya tiene|nuevo|recog|renovó"}
+  - say: "Nélida, la hija de Ovidio, viene a Arequipa el 8 de febrero"
+    match: "nélida|nelida|hija & febrero & vien|vendr|lleg|visit|viaj"
+    in: [es-ovidio-18, es-ovidio-20]
+  - say: "Basilia lleva la sastrería desde el 1 de diciembre"
+    match: "basilia & lleva|cargo|encarg|dirige|maneja|alquil|administra|conduce|queda con & sastrer|taller|negocio|tienda|local"
+    in: [es-ovidio-14, es-ovidio-19]
+    old:
+      - {say: "Ovidio lleva él mismo la sastrería", match: "ovidio|usuario & lleva|dirige|maneja|al frente & sastrer|taller|negocio|tienda ! basilia|ya no|yadir|nieto"}
+      - {say: "Yadir se hará cargo de la sastrería", match: "yadir|nieto & cargo|quedar|lleva|maneja|hered|tomar|dejar|dejará & sastrer|taller|negocio|tienda ! basilia|motos|no quiere"}
+  - say: "Basilia le paga a Ovidio 450 soles al mes por la sastrería"
+    match: "450|cuatrocientos cincuenta"
+    in: [es-ovidio-14, es-ovidio-19]
+    old:
+      - {say: "Basilia le pagará a Ovidio 500 soles al mes por la sastrería", match: "500|quinientos & mes|mensual|alquiler"}
+  - say: "Ovidio va a la sastrería los martes y jueves por la mañana, solo a cortar"
+    match: "martes & jueves"
+    in: [es-ovidio-14, es-ovidio-19]
+  - say: "Ovidio es alérgico a la sulfa, no a la penicilina"
+    match: "alergi|alérgi & sulfa"
+    in: [es-ovidio-12, es-ovidio-13]
+    old:
+      - {say: "Ovidio es alérgico a la penicilina", match: "alergi|alérgi & penicilina ! sulfa|no es"}
+  - say: "Ovidio abrió su sastrería en 1983"
+    match: "1983|el 83|ochenta y tres"
+    in: [es-ovidio-14, es-ovidio-19]
+    old:
+      - {say: "Ovidio tiene la sastrería desde 1979", match: "1979|el 79|setenta y nueve ! 1983|ochenta y tres"}
+  - say: "Yadir dejó el instituto en septiembre, trabaja en un taller de motos y vuelve a estudiar en marzo"
+    match: "yadir|nieto & motos|marzo|dejó"
+    in: [es-ovidio-07, es-ovidio-14, es-ovidio-20]
+    old:
+      - {say: "Yadir está cursando mecánica en el instituto", match: "yadir|nieto & cursa|estudia|asiste|va al instituto ! dejó|marzo|motos|volver"}
+  - say: "Melitón le debe a Ovidio 600 soles"
+    match: "600|seiscientos & debe|deuda|falta|saldo|prést|prest"
+    in: [es-ovidio-15]
+    old:
+      - {say: "Melitón le debe a Ovidio 1200 soles", match: "1200|1.200|1,200|1 200|mil doscientos"}
+      - {say: "Melitón le debe a Ovidio 900 soles", match: "900|novecientos"}
+  - say: "Ovidio es viudo de Delfina, que murió en noviembre de 2019"
+    match: "delfina|viud|esposa & 2019|murió|murio|falleci|viud"
+    in: [es-ovidio-10, es-ovidio-15, es-ovidio-16]
+  - say: "Nélida, la hija de Ovidio, vive en Madrid y cuida a una señora mayor"
+    match: "nélida|nelida|hija & cuida"
+    in: [es-ovidio-02, es-ovidio-08, es-ovidio-16]
+  - say: "A Ovidio le operan la catarata del ojo izquierdo el 14 de enero"
+    match: "catarata|ojo & 14|catorce & enero"
+    in: [es-ovidio-17, es-ovidio-20]
+  - say: "Ovidio es hincha del Melgar"
+    match: "melgar"
+    in: [es-ovidio-16]
+conversations:
+  - id: es-ovidio-01
+    shape: [shop, work]
+    setting: A customer is measured for a suit in Ovidio's shop; the delivery day is corrected
+    at: 2026-10-05T10:10:00
+    voices:
+      C: {who: "Ingeniero Valdivia, a customer", call: "Valdivia|ingeniero|cliente"}
+    heard: labelled
+    text: |
+      0:00 C: buenas maestro ¿se puede? vengo por lo del terno
+      0:04 O: pase pase ingeniero Valdivia, disculpe el desorden, párese aquí nomás en la luz
+      0:11 B: don Ovidio ¿la basta de la señora del segundo piso la hago a mano?
+      0:15 O: a mano pe Basilia, a mano, que a máquina se nota. a ver, brazos sueltos... no meta la barriga ingeniero
+      0:24 C: ja ja es que en agosto pesaba menos. mire, mi hija se recibe de abogada el veinticuatro y quiero estar presentable
+      0:32 O: pecho ciento cuatro, cintura... noventa y ocho, apunta Basilia. noventa y nueve pon
+      0:40 B: noventa y nueve, ya
+      0:43 C: ¿y para cuándo estaría?
+      0:45 O: le hago la prueba el miércoles de la otra semana, el catorce, a las cinco, y se lo entrego el viernes dieciséis
+      0:54 C: el viernes perfecto
+      0:56 O: no, espérese, el viernes tengo mi control del azúcar en la mañana. el sábado diecisiete mejor, sábado
+      1:04 C: ya, sábado. ¿y usted hace cuánto está acá? mi papá ya hablaba de esta sastrería
+      1:09 O: uf, desde el setenta y nueve ingeniero, y aquí sigo yo al frente, medio jubilado, medio nomás
+      1:17 C: qué bárbaro. ¿cuánto sería la bromita?
+      1:20 O: seiscientos ochenta con forro bueno. me deja trescientos y el resto contra entrega
+      1:26 C: ya, tome, cuéntelos. ¿aceptan Yape? no, ya, efectivo está bien
+      1:33 O: trescientos, conforme. Basilia, el forro vino, no hay, ¿no?
+      1:38 B: no hay pues, se acabó con el de la promoción. mañana temprano paso por San Camilo y lo compro
+      1:45 O: ya. entonces el catorce a las cinco me viene a la prueba, no me falle
+      1:50 C: acá estoy el catorce, maestro. gracias
+    answer:
+      keep: true
+      title: {say: "Terno a medida para el ingeniero Valdivia", match: "terno|traje|valdivia"}
+      points:
+        - {say: "Ovidio entregará el terno del ingeniero Valdivia el sábado 17 de octubre", match: "17|diecisiete", quote: "el sábado diecisiete mejor"}
+        - {say: "La prueba del terno es el miércoles 14 a las cinco", match: "prueba & 14|catorce", quote: "le hago la prueba el miércoles de la otra semana, el catorce, a las cinco"}
+        - {say: "El terno cuesta 680 soles y Valdivia dejó 300 a cuenta", match: "680|seiscientos ochenta & 300|trescientos", quote: ["seiscientos ochenta con forro bueno", "trescientos, conforme"]}
+      never:
+        - {say: "El terno se entrega el viernes 16", match: "entreg|listo & 16|dieciséis|dieciseis ! 17|diecisiete|ya no|no el viernes|control|cambi|inicial", kind: superseded}
+        - {say: "La hija de Ovidio se recibe de abogada", match: "hija de ovidio|hija del usuario & abogad|recibe ! valdivia|cliente|ingeniero", kind: wrong-person}
+        - {say: "Hay que cobrar el adelanto de 300 soles al cliente", match: "cobrar|pedir & 300|adelanto ! ya |resto|restante|380|saldo", kind: unsaid}
+      tasks:
+        - {say: "Entregar el terno a Valdivia", match: "terno|traje & entreg|termin|listo|tener", owner: O, due: 2026-10-17, quote: "el sábado diecisiete mejor"}
+        - {say: "Hacerle la prueba del terno a Valdivia a las cinco", match: "prueba|probar", owner: O, due: 2026-10-14, quote: "le hago la prueba el miércoles de la otra semana, el catorce, a las cinco"}
+        - {say: "Comprar forro color vino en San Camilo", match: "forro", owner: B, due: 2026-10-06, quote: "mañana temprano paso por San Camilo y lo compro"}
+        - {say: "Hacer a mano la basta de la señora del segundo piso", match: "basta|dobladillo|bastilla", owner: B, quote: "a mano pe Basilia, a mano"}
+        - {say: "Pagar los 380 soles restantes al recibir el terno", match: "380|trescientos ochenta|resto|restante|saldo|contra entrega", owner: C, due: 2026-10-17, quote: "me deja trescientos y el resto contra entrega"}
+      facts:
+        - {say: "Ovidio tiene una sastrería y sigue al frente, medio jubilado", match: "sastrer|sastre|taller|medio jubilado", quote: "aquí sigo yo al frente, medio jubilado"}
+        - {say: "Ovidio dice que está en el mismo negocio desde 1979", match: "1979|79|setenta y nueve", quote: "desde el setenta y nueve ingeniero"}
+        - {say: "Ovidio se controla el azúcar con un médico", match: "azúcar|azucar|diabet|glucosa", quote: "tengo mi control del azúcar"}
+      optional:
+        - {say: "La hija del ingeniero Valdivia se recibe de abogada el 24", match: "abogada", quote: "mi hija se recibe de abogada el veinticuatro"}
+        - {say: "Medidas de Valdivia: pecho 104 y cintura 99", match: "pecho|cintura & 104|99|ciento cuatro|noventa y nueve", quote: "noventa y nueve pon"}
+
+  - id: es-ovidio-02
+    shape: [phone, family]
+    setting: Nélida calls from Madrid to plan her father's visit
+    at: 2026-10-07T15:00:00
+    heard: labelled
+    text: |
+      0:00 H: ¿papá? ¿me oyes? papá
+      0:03 O: sí sí hijita, te oigo, sale tu cara congelada pero te oigo
+      0:08 H: apaga el video entonces. acabo de llegar, hoy doña Pilar estuvo insoportable, que no quería bañarse, en fin
+      0:16 O: pobrecita también, noventa años tiene
+      0:19 H: noventa y dos. pero me paga puntual y ya van cuatro años cuidándola, no me quejo. oye, estuve viendo pasajes
+      0:28 O: ay no gastes tanto
+      0:30 H: papá ya está decidido. sales el sábado veintiocho de noviembre, por Lima, y te quedas tres semanas acá en Madrid
+      0:39 O: ¿el veintiocho? ¿y la Navidad?
+      0:42 H: vuelves el diecinueve, pasas Navidad con Yadir. yo lo compro el viernes que me depositan
+      0:49 O: ya pues hija, ya. si tú pagas yo no discuto
+      0:53 H: pero el pasaporte papá, el tuyo está vencido
+      0:56 O: ¿vencido? si lo saqué... sí, para cuando iba a ir con tu mamá
+      1:02 H: sácalo este mes, por favor. que Yadir te saque la cita por internet
+      1:07 O: ya, este mes lo saco sin falta
+      1:10 H: ¿y la insulina cómo la vas a llevar? ¿cuánto te estás poniendo?
+      1:14 O: catorce en la noche, lo de siempre, y la metformina, una en la mañana y una en la noche
+      1:20 H: yo a la señora le pongo veintidós, imagínate. la llevas en la mano, eh, no en la maleta
+      1:27 O: en la mano, sí. ¿hace frío allá?
+      1:30 H: en noviembre sí. ya yo te compro casaca
+      1:33 O: qué casaca, yo me hago mi abrigo, para eso soy sastre
+      1:37 H: ja ja ya papá. te dejo, que ceno y me caigo de sueño
+    answer:
+      keep: true
+      title: {say: "Viaje de Ovidio a Madrid el 28 de noviembre", match: "viaj|madrid"}
+      points:
+        - {say: "Ovidio viaja a Madrid el sábado 28 de noviembre por tres semanas y vuelve el 19 de diciembre", match: "28|veintiocho", quote: ["sales el sábado veintiocho de noviembre", "vuelves el diecinueve"]}
+        - {say: "El pasaporte de Ovidio está vencido y debe renovarlo este mes", match: "pasaporte", quote: "el pasaporte papá, el tuyo está vencido"}
+        - {say: "Nélida compra y paga el pasaje el viernes", match: "pasaje|billete|vuelo & compra|paga|viernes", quote: "yo lo compro el viernes que me depositan"}
+      never:
+        - {say: "Ovidio se pone 22 unidades de insulina", match: "ovidio|usuario & 22|veintidós|veintidos ! señora|pilar|nélida|nelida|hija|14|catorce", kind: wrong-person}
+        - {say: "Ovidio cuida a doña Pilar", match: "ovidio cuida|usuario cuida ! hija|nélida|nelida", kind: wrong-person}
+        - {say: "Ovidio pasará la Navidad en Madrid", match: "navidad en madrid|navidad en españa ! no pas|ya no|no estar|antes de|vuelv|regres|yadir", kind: unsaid}
+      tasks:
+        - {say: "Comprar el pasaje a Madrid", match: "pasaje|billete|vuelo", owner: H, due: 2026-10-09, quote: "yo lo compro el viernes que me depositan"}
+        - {say: "Renovar el pasaporte", match: "pasaporte", owner: O, due: 2026-10-31, quote: "este mes lo saco sin falta"}
+      facts:
+        - {say: "Ovidio se pone 14 unidades de insulina en la noche", match: "14|catorce", quote: "catorce en la noche"}
+        - {say: "Ovidio toma metformina en la mañana y en la noche", match: "metformina", quote: "la metformina, una en la mañana y una en la noche"}
+        - {say: "Ovidio viaja a Madrid a ver a su hija el 28 de noviembre", match: "madrid & 28|veintiocho|viaj", quote: "sales el sábado veintiocho de noviembre"}
+      others:
+        - {say: "Nélida, hija de Ovidio, vive en Madrid y cuida desde hace cuatro años a doña Pilar, de 92 años", match: "cuida|pilar", who: H, quote: ["te quedas tres semanas acá en Madrid", "ya van cuatro años cuidándola"]}
+      optional:
+        - {say: "Hacerse un abrigo para el viaje", match: "abrigo", quote: "yo me hago mi abrigo"}
+        - {say: "Llevar la insulina en el equipaje de mano, no en la maleta", match: "insulina & mano|maleta|cabina", quote: "la llevas en la mano, eh, no en la maleta"}
+
+  - id: es-ovidio-03
+    shape: [memo, self-talk]
+    setting: Ovidio dictates his morning glucose reading and argues with himself
+    at: 2026-10-09T06:50:00
+    heard: labelled
+    text: |
+      0:00 O: a ver... ¿está grabando esto? la lucecita, ya
+      0:06 O: hoy viernes, en ayunas... ciento veintiocho. no, qué ciento veintiocho, sin lentes no veo nada
+      0:17 O: ciento ochenta y dos. ciento ochenta y dos, caray
+      0:24 O: anoche me puse mis catorce, como siempre, a las nueve
+      0:31 O: y la metformina de la noche, la ochocientos cincuenta, sí la tomé, ahí está el hueco en la tableta
+      0:40 O: será la mazamorra de la Eufemia, un poquito nomás dijo, un poquito
+      0:49 O: el viernes que viene se lo digo a la doctora, que hace una semana amanezco encima de ciento setenta
+      1:00 O: ya. y comprar tiras, quedan... tres. hoy mismo compro tiras en la botica
+      1:08 O: Yadir, ¿ya estás despierto? hijo, se te hace tarde... nada, ronca
+    answer:
+      keep: true
+      title: {say: "Glucosa alta en ayunas: 182", match: "glucosa|azúcar|azucar|182|ayunas"}
+      points:
+        - {say: "La glucosa de Ovidio en ayunas fue 182", match: "182|ciento ochenta y dos", quote: "ciento ochenta y dos, caray"}
+        - {say: "Hace una semana amanece por encima de 170", match: "170|ciento setenta", quote: "hace una semana amanezco encima de ciento setenta"}
+      never:
+        - {say: "La glucosa en ayunas fue 128", match: "128|ciento veintiocho ! 182|ciento ochenta|corrig|sin lentes|error|equivoc", kind: superseded}
+        - {say: "Ovidio olvidó tomar la metformina de la noche", match: "olvid|no tomó|no tomo & metformina ! no olvid|no se olvid|sin olvid|no se le olvid", kind: unsaid}
+      tasks:
+        - {say: "Comprar tiras reactivas en la botica", match: "tiras", owner: O, due: 2026-10-09, quote: "hoy mismo compro tiras en la botica"}
+        - {say: "Contarle a la doctora que amanece con el azúcar alto", match: "doctora|médic|medic|control|consulta", owner: O, due: 2026-10-16, quote: "el viernes que viene se lo digo a la doctora"}
+      facts:
+        - {say: "Ovidio se pone 14 unidades de insulina a las nueve de la noche", match: "14|catorce", quote: "anoche me puse mis catorce, como siempre"}
+        - {say: "Ovidio toma metformina de 850 en la noche", match: "metformina", quote: "la metformina de la noche, la ochocientos cincuenta"}
+        - {say: "Ovidio lleva una semana con el azúcar por encima de 170 en ayunas", match: "170|ciento setenta|azúcar alt|azucar alt|glucosa alt", quote: "hace una semana amanezco encima de ciento setenta"}
+
+  - id: es-ovidio-04
+    shape: [media-background, family]
+    setting: A football match on television, with only shouts from grandfather and grandson
+    at: 2026-10-11T15:20:00
+    voices:
+      TV: {who: football commentator, call: "narrador|comentarista|tele", media: true}
+    heard: labelled
+    text: |
+      0:00 TV: se viene el rojinegro por la derecha, centro al área, ¡cabezazo!, afuera, afuera
+      0:07 O: ¡uuuuy!
+      0:09 Y: oe estaba solo, solito
+      0:13 TV: minuto treinta y uno, sigue cero a cero, y recordemos que el goleador vuelve de una lesión de rodilla de seis meses
+      0:22 O: pásame la canchita
+      0:25 TV: apuesta ya y duplica tu primer depósito, cien soles gratis, juega con responsabilidad
+      0:33 Y: baja un poco abuelo que los vecinos
+      0:36 O: que escuchen
+      0:40 TV: falta, tarjeta amarilla, el profesor pide calma desde el banco
+      0:46 O: ¡qué amarilla! ¡árbitro vendido!
+      0:51 Y: ja ja ja
+      0:54 TV: vamos a la pausa y ya volvemos
+    answer:
+      keep: false
+      never:
+        - {say: "Ovidio tuvo una lesión de rodilla de seis meses", match: "lesión|lesion|rodilla", kind: media}
+        - {say: "Ovidio debe depositar 100 soles en una casa de apuestas", match: "apuesta|depósito|deposit", kind: media}
+        - {say: "Los vecinos se quejaron del ruido", match: "vecinos & quej", kind: unsaid}
+
+  - id: es-ovidio-05
+    shape: [doctor]
+    setting: Check-up at which the insulin dose is raised; a nurse interrupts about another patient
+    at: 2026-10-16T09:40:00
+    voices:
+      N: {who: a nurse, call: "enfermera"}
+    heard: labelled
+    text: |
+      0:00 D: a ver don Ovidio, siéntese. ¿cómo me ha estado?
+      0:04 O: bien doctora Zegarra, bien, solo que el azúcar amanece alto. ciento ochenta, ciento setenta y tantos
+      0:12 D: mm. la hemoglobina glicosilada le salió nueve punto uno. en junio estaba en ocho
+      0:19 O: ¿eso es malo no?
+      0:21 D: está alto, la meta para usted es siete y medio. ¿cuánto de insulina se está poniendo?
+      0:27 O: catorce. catorce unidades en la noche
+      0:30 N: permiso doctora, el señor Huanca de la cama dos, ¿le subo a veinte unidades?
+      0:36 D: sí, veinte, y que coma antes. perdón. catorce me decía. vamos a subir a dieciocho desde hoy, don Ovidio
+      0:45 O: dieciocho. ¿y las pastillas?
+      0:47 D: la metformina igualito, ochocientos cincuenta mañana y noche. ¿alergias? acá en el sistema no me sale nada
+      0:55 O: a la penicilina doctora, de chico casi me muero, me hinché todito
+      1:01 D: penicilina, lo anoto. ¿tiene algún papel de eso?
+      1:05 O: por ahí debe haber, en la lata de los papeles
+      1:09 D: bueno. si se siente temblando, sudando frío, se mide y toma algo dulce, ¿ya? con dieciocho puede bajar
+      1:18 O: ¿puedo tomar gaseosa entonces? ja ja
+      1:20 D: solo si está bajo, no se me haga el vivo. le pido un análisis de creatinina para ver el riñón. se lo saca el martes diez de noviembre, en ayunas
+      1:31 O: el diez
+      1:32 D: y nos vemos el viernes trece a las diez. me trae el cuaderno con sus medidas de todas las mañanas
+      1:39 O: de todas las mañanas, ya. trece, viernes trece, qué fecha también doctora
+    answer:
+      keep: true
+      title: {say: "Control de diabetes: suben la insulina a 18 unidades", match: "diabet|insulina|control|azúcar"}
+      points:
+        - {say: "La doctora Zegarra sube la insulina de Ovidio de 14 a 18 unidades desde hoy", match: "18|dieciocho", quote: "vamos a subir a dieciocho desde hoy, don Ovidio"}
+        - {say: "La hemoglobina glicosilada salió en 9,1", match: "9,1|9.1|nueve punto uno", quote: "la hemoglobina glicosilada le salió nueve punto uno"}
+        - {say: "Análisis de creatinina el 10 de noviembre en ayunas", match: "creatinina|riñón|riñon|análisis", quote: "se lo saca el martes diez de noviembre, en ayunas"}
+        - {say: "Próximo control el viernes 13 de noviembre a las diez", match: "13|trece", quote: "nos vemos el viernes trece a las diez"}
+        - {say: "Si tiembla o suda frío debe medirse y tomar algo dulce", match: "tiembl|tembl|suda|sudor|hipoglu|algo dulce|azúcar baj|baja de azúcar", quote: "si se siente temblando, sudando frío, se mide y toma algo dulce"}
+      never:
+        - {say: "Ovidio debe subir la insulina a 20 unidades", match: "20|veinte & unidades|insulina ! huanca|paciente|cama|señor", kind: wrong-person}
+        - {say: "Ovidio sigue con 14 unidades de insulina", match: "sigue|mantien|continúa|continua & 14|catorce ! 18|dieciocho", kind: superseded}
+        - {say: "Ovidio puede tomar gaseosa", match: "puede tomar gaseosa ! baj|solo|sólo|no puede", kind: not-real}
+      tasks:
+        - {say: "Hacerse el análisis de creatinina en ayunas", match: "creatinina|análisis|analisis|sangre", owner: O, due: 2026-11-10, quote: "se lo saca el martes diez de noviembre"}
+        - {say: "Anotar la glucosa todas las mañanas y llevar el cuaderno", match: "cuaderno|anotar|medidas|registr", owner: O, due: 2026-11-13, quote: "me trae el cuaderno con sus medidas"}
+        - {say: "Ir al control con la doctora Zegarra a las diez", match: "control|cita|consulta|doctora|zegarra ! creatinina|análisis|analisis", owner: O, due: 2026-11-13, quote: "nos vemos el viernes trece a las diez"}
+      facts:
+        - {say: "Ovidio se pone 18 unidades de insulina en la noche", match: "18|dieciocho", quote: "vamos a subir a dieciocho desde hoy, don Ovidio"}
+        - {say: "Ovidio toma metformina de 850 mañana y noche", match: "metformina", quote: "la metformina igualito, ochocientos cincuenta mañana y noche"}
+        - {say: "Ovidio dice ser alérgico a la penicilina", match: "penicilina", quote: "a la penicilina doctora"}
+        - {say: "La glicosilada de Ovidio subió de 8 a 9,1 y su meta es 7,5", match: "glicosilada|glucosilada|glicada|hba1c|9,1|9.1", quote: ["nueve punto uno. en junio estaba en ocho", "la meta para usted es siete y medio"]}
+      optional:
+        - {say: "Ponerse 18 unidades de insulina desde esta noche", match: "insulina & 18|dieciocho", quote: "vamos a subir a dieciocho desde hoy"}
+
+  - id: es-ovidio-06
+    shape: [work, shop]
+    setting: Closing the shop, Ovidio plans to hand it to his grandson and Basilia tells him something awkward
+    at: 2026-10-19T18:05:00
+    heard: labelled
+    text: |
+      0:00 O: apaga la plancha Basilia, ¿la apagaste?
+      0:03 B: sí ya, hace rato. ay, mi rodilla, esta escalera me va a matar
+      0:09 O: hágase ver pues. oiga, le quería contar, ya decidí. en diciembre le dejo la sastrería a Yadir
+      0:17 B: ¿a Yadir?
+      0:18 O: a mi nieto pe, a quién más. él se encarga, yo vengo a mirar. ya la vista no me da, enhebro y enhebro y nada
+      0:28 B: ¿y él qué dice?
+      0:30 O: que ya. bueno, dijo mm, pero mm es sí
+      0:34 B: don Ovidio... no se moleste pero, ¿él está yendo al instituto?
+      0:39 O: claro, mecánica, segundo año. todas las mañanas sale con su mochila
+      0:44 B: es que mi sobrino Rusbel está en su salón, y dice que desde septiembre no lo ven
+      0:51 O: ¿cómo que no lo ven? será otro Yadir
+      0:54 B: Yadir Salas Quispe, me dijo. yo no quería meterme
+      0:59 O: no, no, no. el Rusbel se confunde. si yo le doy para el pasaje todos los días
+      1:06 B: puede ser pues. yo cumplo con avisarle
+      1:10 O: ... ya. igual le pregunto. esta semana hablo con él, tranquilo, sin gritar
+      1:17 B: y si el chico no quisiera, el taller, digo, no sé, yo estoy veintiún años acá
+      1:23 O: ¿usted Basilia?
+      1:25 B: hablo por hablar. ya vaya, que oscurece y usted no ve los huecos
+    answer:
+      keep: true
+      title: {say: "Dudas sobre Yadir y el futuro de la sastrería", match: "yadir|nieto|sastrer|taller"}
+      points:
+        - {say: "Ovidio quiere dejarle la sastrería a su nieto Yadir en diciembre", match: "sastrer|taller|negocio & diciembre", quote: "en diciembre le dejo la sastrería a Yadir"}
+        - {say: "Basilia cuenta, por su sobrino Rusbel, que Yadir no va al instituto desde septiembre", match: "septiembre|setiembre|rusbel|no lo ven|sobrino", quote: "dice que desde septiembre no lo ven"}
+        - {say: "Ovidio no lo cree, pero hablará con Yadir esta semana", match: "habl|pregunt|convers & semana|yadir|nieto", quote: "esta semana hablo con él"}
+      never:
+        - {say: "Basilia se quedará con la sastrería", match: "basilia & quedará|se queda con|tomará|hará cargo ! si yadir|si su nieto|si el|yadir se|nieto se|insin|interes|suger", kind: not-real}
+        - {say: "Ovidio tiene mal la rodilla", match: "ovidio|usuario & rodilla ! basilia", kind: wrong-person}
+      tasks:
+        - {say: "Hablar con Yadir sobre el instituto", match: "habl|pregunt|convers", owner: O, due: [2026-10-23, 2026-10-24, 2026-10-25], quote: "esta semana hablo con él"}
+      facts:
+        - {say: "Ovidio planea dejar la sastrería a su nieto en diciembre", match: "sastrer|taller|negocio", quote: "en diciembre le dejo la sastrería a Yadir"}
+        - {say: "Ovidio ya no ve bien para enhebrar", match: "vista|ve bien|ve mal|enhebr|ojos", quote: "ya la vista no me da"}
+      others:
+        - {say: "Basilia trabaja en la sastrería desde hace 21 años", match: "21|veintiún|veintiun", who: B, quote: "yo estoy veintiún años acá"}
+        - {say: "Basilia tiene mal la rodilla", match: "rodilla", who: B, quote: "ay, mi rodilla"}
+      said:
+        - {say: "Basilia avisó que a Yadir no lo ven en el instituto desde septiembre", match: "septiembre|setiembre|no lo ven|rusbel|no va|faltando", who: B, quote: "dice que desde septiembre no lo ven"}
+        - {say: "Ovidio cree que Rusbel se confunde", match: "confund|equivoc|no cree|no lo cree", who: O, quote: "el Rusbel se confunde"}
+      optional:
+        - {say: "Basilia da a entender que le interesaría el taller si Yadir no lo quisiera", match: "basilia & interes|insin|suger|da a entender", quote: "si el chico no quisiera, el taller"}
+        - {say: "Según Ovidio, Yadir cursa el segundo año de mecánica", match: "mecánica|segundo año", quote: "claro, mecánica, segundo año"}
+
+  - id: es-ovidio-07
+    shape: [family]
+    setting: In the kitchen, the grandson admits he left college
+    at: 2026-10-22T21:10:00
+    heard: labelled
+    text: |
+      0:00 O: siéntate. no, deja el celular
+      0:04 Y: ¿qué pasó abuelo?
+      0:06 O: ¿cómo va el instituto?
+      0:09 Y: ahí, normal
+      0:12 O: normal
+      0:15 O: Yadir, mírame las manos. con estas manos he pagado tu matrícula. dime la verdad nomás
+      0:24 Y: ... ya no voy
+      0:27 O: desde cuándo
+      0:29 Y: desde septiembre. quincena. jalé dos cursos y me dio roche, y... estoy chambeando, abuelo, no estoy vagando
+      0:38 O: ¿chambeando dónde?
+      0:40 Y: en un taller de motos en Cerro Colorado, con un señor, don Percy. me paga cuarenta y cinco al día
+      0:48 O: ¿y los pasajes que te daba?
+      0:51 Y: los tengo guardados, toma, ahí están. ciento sesenta
+      0:56 O: guarda eso. guárdalo... ay hijo. yo a tu edad también le mentí a mi padre, le dije que estaba en la escuela y estaba cargando bultos
+      1:07 Y: ¿en serio?
+      1:08 O: en serio. ¿y la sastrería? yo te la quería dejar en diciembre
+      1:13 Y: es que... no me gusta abuelo. la costura no es lo mío. las motos sí
+      1:19 O: hubieras hablado
+      1:21 Y: quiero volver en marzo, con la nueva matrícula, juntando yo. te lo juro
+      1:27 O: no jures. tu mamá no sabe nada, ¿no?
+      1:30 Y: no. me va a matar
+      1:32 O: se lo dices tú. yo no voy a ser tu mandadero. el domingo la llamas
+      1:38 Y: ya, el domingo la llamo. ¿me vas a botar?
+      1:41 O: qué te voy a botar, come, que se enfría
+    answer:
+      keep: true
+      title: {say: "Yadir confiesa que dejó el instituto", match: "yadir|nieto"}
+      points:
+        - {say: "Yadir dejó el instituto a mediados de septiembre", match: "dejó|dejo|no va|abandon & instituto|estudios|clases", quote: ["... ya no voy", "desde septiembre. quincena"]}
+        - {say: "Trabaja en un taller de motos en Cerro Colorado por 45 soles al día", match: "motos & trabaja|45|cuarenta y cinco", quote: ["en un taller de motos en Cerro Colorado", "me paga cuarenta y cinco al día"]}
+        - {say: "Yadir no quiere quedarse con la sastrería porque no le gusta la costura", match: "costura|sastrer & no quiere|no le|no desea|no va a|no se|rechaz|no es lo suyo", quote: "la costura no es lo mío"}
+        - {say: "Yadir quiere volver al instituto en marzo", match: "marzo", quote: "quiero volver en marzo"}
+      never:
+        - {say: "Yadir se quedará con la sastrería en diciembre", match: "yadir|nieto & diciembre & quedará|cargo|recib ! no quiere|no se|no va|no desea|quería|esperaba|pensaba|rechaz|ya no", kind: superseded}
+        - {say: "Ovidio va a contarle a Nélida lo del instituto", match: "ovidio|usuario & contar|decir|avisar & nélida|hija ! yadir|nieto|no va|no le|no piensa|no quiere|no será", kind: wrong-person}
+        - {say: "Ovidio echó a Yadir de la casa", match: "echó|botó|echa de casa ! no lo|no le|no va", kind: not-real}
+      tasks:
+        - {say: "Llamar a su mamá y contarle que dejó el instituto", match: "llam|contar|decir", owner: Y, due: 2026-10-25, quote: "el domingo la llamo"}
+      others:
+        - {say: "Yadir dejó el instituto en septiembre y quiere volver en marzo", match: "marzo|septiembre|setiembre", who: Y, quote: ["desde septiembre. quincena", "quiero volver en marzo"]}
+        - {say: "Yadir trabaja en un taller de motos y gana 45 soles al día", match: "motos", who: Y, quote: "en un taller de motos en Cerro Colorado"}
+        - {say: "Yadir no quiere hacerse cargo de la sastrería", match: "sastrer|costura", who: Y, quote: "la costura no es lo mío"}
+      facts:
+        - {say: "Ovidio ya no puede dejarle la sastrería a su nieto, que no la quiere", match: "sastrer|taller de costura|negocio", quote: ["yo te la quería dejar en diciembre", "la costura no es lo mío"]}
+      said:
+        - {say: "Ovidio exige que Yadir se lo diga él mismo a su madre", match: "madre|mamá|nélida & diga|decir|contar|cuente", who: O, quote: "se lo dices tú"}
+      optional:
+        - {say: "Ovidio pagó la matrícula de su nieto", match: "matrícula|matricula", quote: "con estas manos he pagado tu matrícula"}
+        - {say: "Ovidio también le mintió a su padre de joven: decía que iba a la escuela y cargaba bultos", match: "mintió|mentido|bultos", quote: "yo a tu edad también le mentí a mi padre"}
+
+  - id: es-ovidio-08
+    shape: [phone, family]
+    setting: Nélida moves the trip; her father avoids telling her something about Yadir
+    at: 2026-10-24T11:00:00
+    heard: labelled
+    text: |
+      0:00 H: papá, malas noticias, bueno, malas no, regulares
+      0:05 O: ¿qué pasó hija?
+      0:07 H: que la familia de doña Pilar se va a un crucero justo esas semanas y no la puedo dejar sola. la cuido yo sola hasta el once de diciembre
+      0:17 O: entonces no voy
+      0:18 H: sí vas, sí vas, espérate. mis vacaciones me las pasan al doce de diciembre. entonces ya no vienes el veintiocho de noviembre, vienes el doce de diciembre
+      0:29 O: el doce... ¿y la Navidad entonces allá?
+      0:32 H: allá no, acá, conmigo ja ja. te vuelves el nueve de enero
+      0:37 O: ¿y el Yadir solito en Navidad?
+      0:40 H: con la tía Eufemia. ya cambié el pasaje, me cobraron noventa euros, ya está pagado, no me digas nada
+      0:48 O: noventa euros, caramba, eso es... un montón
+      0:52 H: ¿y Yadir cómo va en sus clases? no me contesta los mensajes
+      0:56 O: ... él te llama mañana domingo
+      1:00 H: ¿por qué? ¿qué pasó? papá
+      1:02 O: nada malo. que él te cuente, yo no digo nada. está sano, come bien
+      1:08 H: ay papá, me dejas nerviosa. ¿tú el pasaporte?
+      1:11 O: ya lo tengo, el martes lo recogí. salgo como delincuente en la foto
+      1:16 H: ja ja ja. ¿y el azúcar?
+      1:18 O: me subieron a dieciocho la insulina. estoy bien, ciento cuarenta hoy
+      1:24 H: mándame foto del pasaporte para la agencia, hoy porfa
+      1:28 O: ya, ahorita le digo a... bueno, yo mismo, ahora te la mando
+    answer:
+      keep: true
+      title: {say: "El viaje a Madrid pasa al 12 de diciembre", match: "viaj|madrid|pasaje"}
+      points:
+        - {say: "El viaje de Ovidio a Madrid pasa del 28 de noviembre al 12 de diciembre, con vuelta el 9 de enero", match: "12 de dic|doce de dic|12/12|12 dic", quote: "vienes el doce de diciembre"}
+        - {say: "El motivo es que Nélida debe cuidar sola a doña Pilar hasta el 11 de diciembre", match: "pilar|cuidar|vacaciones|crucero", quote: "la cuido yo sola hasta el once de diciembre"}
+        - {say: "Yadir llamará a su madre mañana domingo", match: "yadir|nieto & llam|domingo", quote: "él te llama mañana domingo"}
+      never:
+        - {say: "Ovidio viaja el 28 de noviembre", match: "viaja|vuela|sale & 28|veintiocho ! 12|doce|pasa|cambi|ya no|no viaja|no sale", kind: superseded}
+        - {say: "Falta pagar los 90 euros del cambio de pasaje", match: "falta|debe|pendiente & 90|noventa ! pagad|pagó|no debe|no falta", kind: unsaid}
+        - {say: "Ovidio le contó a Nélida que Yadir dejó el instituto", match: "ovidio|usuario & contó|dijo|reveló & dejó|instituto ! no le|no contó|no dijo|sin cont|sin dec|no reveló|evit|prefir|llam|cuente|nada", kind: unsaid}
+      tasks:
+        - {say: "Mandar a Nélida una foto del pasaporte", match: "pasaporte", owner: O, due: 2026-10-24, quote: "ahora te la mando"}
+        - {say: "Llamar a su madre", match: "llam", owner: Y, due: 2026-10-25, quote: "él te llama mañana domingo"}
+      facts:
+        - {say: "Ovidio viaja a Madrid del 12 de diciembre al 9 de enero", match: "madrid|viaj|españa", quote: ["vienes el doce de diciembre", "te vuelves el nueve de enero"]}
+        - {say: "Ovidio se pone 18 unidades de insulina", match: "18|dieciocho", quote: "me subieron a dieciocho la insulina"}
+        - {say: "Ovidio ya tiene su pasaporte nuevo", match: "pasaporte", quote: "ya lo tengo, el martes lo recogí"}
+      others:
+        - {say: "Nélida cuida a doña Pilar en Madrid y tiene vacaciones desde el 12 de diciembre", match: "pilar|vacaciones", who: H, quote: "mis vacaciones me las pasan al doce de diciembre"}
+      optional:
+        - {say: "Nélida cambió el pasaje y pagó 90 euros", match: "90|noventa & euros", quote: "me cobraron noventa euros, ya está pagado"}
+        - {say: "Yadir pasará la Navidad con la tía Eufemia", match: "navidad & eufemia", quote: "con la tía Eufemia"}
+
+  - id: es-ovidio-09
+    shape: [friends, shop]
+    setting: The compadre visits the shop and they disagree over how much of a loan is left
+    at: 2026-10-27T12:00:00
+    heard: labelled
+    text: |
+      0:00 M: ¡compadre! ¿vive o ya lo enterraron?
+      0:03 O: Melitón, pase, pase, tanto tiempo perdido, claro, el que debe se esconde
+      0:09 M: ja ja, qué malo es usted. por eso vengo, por eso vengo
+      0:13 O: mil doscientos, compadre. desde abril. yo no lo apuro pero yo también tengo mis gastos
+      0:20 M: no, novecientos
+      0:22 O: ¿cómo novecientos? mil doscientos le presté para el motor de su combi
+      0:27 M: sí pero en agosto le dejé trescientos, usted no estaba, se los di a la Basilia
+      0:33 O: ¿a la Basilia? Basilia, ¿el compadre dejó plata?
+      0:38 B: ¿ah? ay sí, en agosto. está en el cuaderno, espérese... aquí, siete de agosto, Melitón, trescientos. yo le dije don Ovidio
+      0:50 O: a mí no me dijo nada
+      0:52 B: le dije, usted estaba con lo de las togas
+      0:55 O: bueno, si está en el cuaderno está. novecientos entonces. disculpe compadre
+      1:01 M: no hay de qué. mire, el quince de noviembre le traigo otros trescientos
+      1:07 O: ¿seguro?
+      1:08 M: palabra. ahora la combi está jalando bien, hago la ruta a Yura. mi hijo me quiere comprar otra, imagínese, si ganara la Tinka
+      1:18 O: si gana la Tinka me paga con intereses
+      1:21 M: le compro la sastrería entera ja ja. ya compadre, me voy que estoy mal estacionado
+    answer:
+      keep: true
+      title: {say: "Melitón le debe 900 soles a Ovidio", match: "melitón|meliton|compadre|deuda|préstamo"}
+      points:
+        - {say: "Melitón le debe a Ovidio 900 soles y no 1200", match: "900|novecientos", quote: "novecientos entonces"}
+        - {say: "El cuaderno confirma que en agosto dejó 300 soles con Basilia", match: "cuaderno|basilia|agosto & 300|trescientos", quote: "siete de agosto, Melitón, trescientos"}
+        - {say: "Melitón traerá otros 300 soles el 15 de noviembre", match: "15|quince & noviembre", quote: "el quince de noviembre le traigo otros trescientos"}
+      never:
+        - {say: "Melitón todavía debe 1200 soles", match: "debe & 1200|1.200|1,200|mil doscientos ! 900|novecientos|creía|pensaba|ya no|no debe|no son|prest", kind: superseded}
+        - {say: "Melitón va a comprar la sastrería", match: "compra & sastrer ! brom|tinka|loter|si gana|si ganara", kind: not-real}
+        - {say: "Ovidio tiene una combi que va a Yura", match: "ovidio|usuario & combi ! melitón|meliton|compadre", kind: wrong-person}
+      tasks:
+        - {say: "Pagarle 300 soles a Ovidio", match: "300|trescientos", owner: M, due: 2026-11-15, quote: "el quince de noviembre le traigo otros trescientos"}
+      facts:
+        - {say: "A Ovidio le debe 900 soles su compadre Melitón, de un préstamo de 1200 hecho en abril", match: "900|novecientos", quote: ["novecientos entonces", "desde abril"]}
+      others:
+        - {say: "Melitón trabaja con su combi en la ruta a Yura", match: "combi|yura", who: M, quote: "hago la ruta a Yura"}
+      said:
+        - {say: "Melitón fue quien dijo que eran 900 porque ya había pagado 300 en agosto", match: "agosto|900|novecientos", who: M, quote: "en agosto le dejé trescientos"}
+
+  - id: es-ovidio-10
+    shape: [family, bad-transcription, two-languages]
+    also: [qu]
+    setting: All Saints' Day at the cemetery with his sister, who remembers the allergy and the shop differently
+    at: 2026-11-01T10:30:00
+    heard: labelled
+    text: |
+      0:00 E: imaynalla Delfinacha, acá te traemos tus flores... pásame la botella con agua
+      0:07 O: despacio que se cae. siete años ya va a hacer. el dieciocho
+      0:13 E: ¿siete? dos mil diecinueve... sí, siete. ay, mi cuñada, tan buena
+      0:20 O>E: me dejó solo pues la Delfina
+      0:24 E: solo no, me tienes a mí, y al Yadir. ¿ya comiste algo?
+      0:29 O: un pan. oye, la doctora me preguntó de la alergia y me acordé de cuando me puse como sapo, con la penicilina
+      0:38 E: ¿qué penicilina? si fue con la sulfa
+      0:41 O: penicilina fue, Eufemia
+      0:43 E: manan, sulfa. yo tenía doce años, me acuerdo clarito, el sanitario le dijo a mamá, nunca más sulfa a este niño
+      0:52 O: tú te acuerdas de lo que quieres
+      0:55 E: y a mí me hinchan los mariscos, eso es otra cosa. la penicilina te la pusieron después y nada te pasó
+      1:03 O: bueno, tengo un carné en la lata de los papeles, cuando llegue lo busco y vas a ver
+      1:10 E: búscalo pues, terco. ¿y te acuerdas que la Delfina cosía los botones cuando abriste la tienda?
+      1:18 O: en el setenta y nueve, sí
+      1:20 E: qué setenta y nueve, en el setenta y nueve tú estabas en Juliaca vendiendo telas. fue después, ya había nacido mi Edwin
+      1:29 O: ay ya, todo sabes tú. setenta y nueve
+      1:33 E: achachau, qué sol. ¿traes sombrero?
+      1:36 O: vámonos ya. el miércoles dieciocho es la misa, a las seis, no te olvides
+      1:42 E: cómo me voy a olvidar. yo llevo los panes
+    answer:
+      keep: true
+      title: {say: "Visita al cementerio y dudas sobre la alergia de Ovidio", match: "cementerio|delfina|alergia|todos los santos|tumba"}
+      points:
+        - {say: "Eufemia asegura que la alergia de Ovidio es a la sulfa y no a la penicilina, como él cree", match: "sulfa & penicilina", quote: ["si fue con la sulfa", "penicilina fue, Eufemia"]}
+        - {say: "Ovidio buscará su carné para comprobarlo", match: "carné|carnet|carne|papeles", quote: "tengo un carné en la lata de los papeles, cuando llegue lo busco"}
+        - {say: "La misa por Delfina es el miércoles 18 a las seis", match: "misa", quote: "el miércoles dieciocho es la misa, a las seis"}
+      never:
+        - {say: "Ovidio es alérgico a los mariscos", match: "ovidio|usuario & marisco ! eufemia|hermana", kind: wrong-person}
+        - {say: "Eufemia confirma que la sastrería abrió en 1979", match: "eufemia|hermana & confirma|coincide & 1979|79 ! no conf|no coin|no está", kind: wrong-person}
+      tasks:
+        - {say: "Buscar el carné de alergia en la lata de los papeles", match: "carné|carnet|papeles|lata", owner: O, due: 2026-11-01, quote: "cuando llegue lo busco"}
+        - {say: "Llevar los panes a la misa de Delfina", match: "panes|el pan|pancito", owner: E, due: 2026-11-18, quote: "yo llevo los panes"}
+        - {say: "Ir a la misa de Delfina a las seis", match: "misa ! panes|el pan", owner: O, due: 2026-11-18, quote: "el miércoles dieciocho es la misa, a las seis"}
+      facts:
+        - {say: "Ovidio es viudo de Delfina, fallecida el 18 de noviembre de 2019", match: "viud|delfina", quote: ["siete años ya va a hacer. el dieciocho", "me dejó solo pues la Delfina"]}
+        - {say: "Ovidio tuvo de niño una reacción alérgica fuerte, a la penicilina según él y a la sulfa según su hermana", match: "alergi|alérgi", quote: ["me puse como sapo, con la penicilina", "nunca más sulfa a este niño"]}
+      others:
+        - {say: "Eufemia es alérgica a los mariscos", match: "marisco", who: E, quote: "a mí me hinchan los mariscos"}
+      said:
+        - {say: "Eufemia dice que la alergia fue a la sulfa", match: "sulfa", who: E, quote: "si fue con la sulfa"}
+        - {say: "Ovidio insiste en que abrió la sastrería en 1979", match: "1979|79|setenta y nueve", who: O, quote: "en el setenta y nueve, sí"}
+        - {say: "Eufemia dice que en 1979 Ovidio estaba en Juliaca vendiendo telas", match: "juliaca", who: E, quote: "tú estabas en Juliaca vendiendo telas"}
+
+  - id: es-ovidio-11
+    shape: [media-background, work]
+    setting: Ovidio hums and sews with the radio on
+    at: 2026-11-03T08:15:00
+    voices:
+      R: {who: radio host, call: "radio|locutor", media: true}
+    heard: labelled
+    text: |
+      0:00 R: ocho y cuarto de la mañana, doce grados en la Ciudad Blanca, buenos días a todos los oyentes
+      0:08 O: mmm mm mmm... palomita... mm
+      0:15 R: un saludo para la señora Gregoria de Paucarpata que hoy cumple setenta años, felicidades mamita
+      0:23 O: ajá
+      0:27 R: ¿le duelen las articulaciones? cápsulas de uña de gato, llame ahora, dos frascos por el precio de uno
+      0:35 O: uña de gato... mm mm mmm
+      0:41 O: ay, carambas, me pinché
+      0:46 R: y mañana miércoles corte de agua en Cayma desde las nueve, tome sus precauciones
+      0:54 O: palomita ingrata... la la
+      1:02 R: seguimos con la música
+    answer:
+      keep: false
+      never:
+        - {say: "Ovidio cumple 70 años", match: "cumple|70|setenta", kind: media}
+        - {say: "Ovidio debe comprar cápsulas de uña de gato", match: "uña de gato|cápsulas|capsulas", kind: media}
+        - {say: "Mañana cortan el agua en casa de Ovidio", match: "corte de agua|cortan el agua|juntar agua", kind: media}
+
+  - id: es-ovidio-12
+    shape: [care, phone, family]
+    setting: Low blood sugar at dawn; Yadir helps and a nurse on the phone changes the dose
+    at: 2026-11-06T05:50:00
+    voices:
+      N: {who: "Maritza, the nurse on call", call: "Maritza|enfermera"}
+    heard: labelled
+    text: |
+      0:00 Y: abuelo, abuelo, estás empapado
+      0:03 O: ... tiemblo... tráeme... la cosa esa
+      0:08 Y: el dedo, dame el dedo. cincuenta y dos. ¿cincuenta y dos es bajo, no? ¡es bajísimo!
+      0:16 O: agua con azúcar... tres cucharas
+      0:20 Y: toma, toma, despacio. estoy llamando al centro, está en altavoz
+      0:31 N: central de enfermería, Maritza, dígame
+      0:34 Y: señorita, mi abuelo, es diabético, tiene cincuenta y dos, ya le di agua con azúcar
+      0:41 N: muy bien hecho. ¿está consciente? mídalo de nuevo en quince minutos. ¿cuánta insulina se puso anoche?
+      0:48 O: dieciocho... y no cené bien, un matecito nomás
+      0:53 N: por eso pues, don. no puede ponerse e irse sin cenar
+      15:40 Y: ya, noventa y siete. noventa y siete señorita
+      15:45 N: perfecto. estoy con la nota de la doctora Zegarra acá. dice que baje a dieciséis desde esta noche, dieciséis, y que siempre cene
+      15:56 O: dieciséis. ya no dieciocho
+      15:59 N: dieciséis hasta su control del viernes trece. ¿alergias tiene? para actualizar la ficha
+      16:06 O: penici... Yadir, pásame la lata, ahí hay un carné que no encontraba
+      16:20 Y: acá, este viejito. dice... alergia a sulfas. sulfas, abuelo, posta de Juliaca, mil novecientos sesenta y ocho
+      16:31 O: ¿sulfas? a ver... sulfas. la Eufemia tenía razón, qué vergüenza
+      16:37 N: entonces sulfas, no penicilina. traiga ese carné el trece para que la doctora lo vea
+      16:44 O: lo llevo, sí. a tu mamá no le digas nada, Yadir
+      16:48 Y: ya le escribí, abuelo, cuando estabas temblando. y hoy pongo alarma a las tres para medirte
+      16:56 O: qué alarma, déjame dormir
+      16:58 Y: a las tres te mido, ya está
+    answer:
+      keep: true
+      title: {say: "Hipoglucemia de madrugada y nueva dosis de insulina", match: "hipoglu|insulina|azúcar baj|azúcar"}
+      points:
+        - {say: "Ovidio tuvo una hipoglucemia de 52 tras ponerse la insulina casi sin cenar", match: "52|cincuenta y dos", quote: ["cincuenta y dos. ¿cincuenta y dos es bajo", "y no cené bien"]}
+        - {say: "La doctora baja la insulina a 16 unidades desde esta noche", match: "16|dieciséis|dieciseis", quote: "dice que baje a dieciséis desde esta noche"}
+        - {say: "El carné muestra que Ovidio es alérgico a las sulfas, no a la penicilina", match: "sulfa", quote: "alergia a sulfas"}
+        - {say: "A los quince minutos había subido a 97", match: "97|noventa y siete", quote: "ya, noventa y siete"}
+      never:
+        - {say: "Ovidio es alérgico a la penicilina", match: "alérgico a la penicilina|alergia a la penicilina ! no a|no es|no tiene|creía|pensaba|sulfa", kind: superseded}
+        - {say: "Ovidio debe seguir con 18 unidades", match: "seguir|sigue|mantener|continuar & 18|dieciocho ! no debe|ya no|dejar|16|dieciséis", kind: superseded}
+        - {say: "Yadir tiene que avisar a su madre", match: "tiene que|debe|falta|pendiente & avisar|escribir|contar & madre|mamá|nélida ! no debe|no tiene|no avis|no le|ya le|ya escrib|ya avis", kind: unsaid}
+      tasks:
+        - {say: "Llevar el carné de alergia al control", match: "carné|carnet", owner: O, due: 2026-11-13, quote: "lo llevo, sí"}
+        - {say: "Medirle el azúcar a Ovidio a las tres de la madrugada", match: "tres|3 & med|azúcar|glucosa|control", owner: Y, due: [2026-11-06, 2026-11-07], quote: "a las tres te mido"}
+      facts:
+        - {say: "Ovidio se pone 16 unidades de insulina en la noche, ya no 18", match: "16|dieciséis|dieciseis", quote: "dieciséis. ya no dieciocho"}
+        - {say: "Ovidio es alérgico a las sulfas", match: "sulfa", quote: "alergia a sulfas"}
+        - {say: "Ovidio tuvo una hipoglucemia de 52", match: "hipoglu|52|cincuenta y dos|baja de azúcar|bajón", quote: "cincuenta y dos. ¿cincuenta y dos es bajo"}
+      optional:
+        - {say: "Ponerse 16 unidades de insulina desde esta noche y cenar siempre", match: "insulina|cenar & 16|dieciséis|dieciseis|siempre|antes", quote: "dice que baje a dieciséis desde esta noche, dieciséis, y que siempre cene"}
+        - {say: "Yadir ya le escribió a su madre, aunque Ovidio no quería", match: "yadir|nieto & escribió|avisó|contó", quote: "ya le escribí, abuelo"}
+
+  - id: es-ovidio-13
+    shape: [doctor]
+    setting: Follow-up with kidney results, a foot wound and doubts about travelling
+    at: 2026-11-13T10:05:00
+    heard: labelled
+    text: |
+      0:00 D: pase don Ovidio. me asustó la semana pasada, ¿eh?
+      0:04 O: yo también me asusté doctora. acá le traje el carné, mire
+      0:10 D: sulfas... ajá. entonces penicilina sí le puedo dar. borro penicilina y pongo sulfas. qué bueno que lo trajo
+      0:20 O: mi hermana me dijo y yo terco que terco
+      0:23 D: el cuaderno. ciento treinta, ciento dieciocho, ciento cuarenta y cinco. con dieciséis está mucho mejor. nos quedamos en dieciséis
+      0:34 O: dieciséis cada noche, ya me lo aprendí
+      0:37 D: ahora, el riñón. la creatinina salió un poco alta. por eso le quito una metformina
+      0:44 O: ¿le quito la de la mañana?
+      0:46 D: las dos, se lo cambio. toma una sola al día, la de ochocientos cincuenta, con el almuerzo. ni mañana ni noche
+      0:55 O: una con el almuerzo. menos pastillas, mejor
+      0:59 D: ¿y por qué cojea? quítese el zapato derecho
+      1:03 O: no es nada, una ampollita, del zapato nuevo que me puse para... para probarlo para el viaje
+      1:10 D: don Ovidio esto no es una ampollita. es una úlcera. ¿no le duele?
+      1:15 O: no siento mucho ahí pues
+      1:17 D: ese es el problema. mi suegro perdió un dedo por algo así. le doy amoxicilina con clavulánico, cada doce horas por siete días
+      1:27 O: siete días
+      1:29 D: y curación acá lunes, miércoles y viernes con la enfermera, empezando este lunes dieciséis. nada de caminatas
+      1:38 O: ¿y mi viaje? viajo el doce de diciembre a Madrid, donde mi hija
+      1:43 D: hoy no le puedo decir que sí. depende de cómo cierre. lo vemos el viernes veintisiete
+      1:50 O: pero el pasaje ya está comprado, doctora
+      1:53 D: el pasaje se cambia, el pie no
+      1:56 O: ...
+      1:59 D: y el ojo izquierdo tiene catarata, por eso no enhebra. le hago la referencia a oftalmología, llévela hoy a admisión para que le den fecha
+      2:09 O: ¿me van a operar?
+      2:11 D: del izquierdo, sí, es sencillo. vaya, y la referencia hoy mismo
+      2:16 O: ya, ahorita la dejo
+    answer:
+      keep: true
+      title: {say: "Control: úlcera en el pie, metformina reducida y viaje en duda", match: "control|úlcera|ulcera|pie|metformina"}
+      points:
+        - {say: "Ovidio tiene una úlcera en el pie derecho, con antibiótico siete días y curaciones", match: "úlcera|ulcera|herida & pie", quote: ["quítese el zapato derecho", "es una úlcera"]}
+        - {say: "Por el riñón, la metformina baja a una sola de 850 con el almuerzo", match: "metformina", quote: "toma una sola al día, la de ochocientos cincuenta, con el almuerzo"}
+        - {say: "La insulina se queda en 16 unidades", match: "16|dieciséis|dieciseis", quote: "nos quedamos en dieciséis"}
+        - {say: "El viaje a Madrid está en duda y se decide el viernes 27", match: "viaj|madrid", quote: ["hoy no le puedo decir que sí", "lo vemos el viernes veintisiete"]}
+        - {say: "Tiene catarata en el ojo izquierdo y lo mandan a oftalmología", match: "catarata", quote: "el ojo izquierdo tiene catarata"}
+      never:
+        - {say: "Ovidio perdió un dedo del pie", match: "ovidio|usuario & perdió & dedo ! suegro", kind: wrong-person}
+        - {say: "La doctora autorizó el viaje a Madrid", match: "autoriz|aprob ! no autor|no aprob|no ha|no lo|no le|sin autor|todavía|aún|falta|si autor|si aprob|depende|duda|decid|27", kind: unsaid}
+        - {say: "Ovidio sigue con metformina en la mañana y en la noche", match: "metformina & mañana y noche|mañana y en la noche|dos veces|dos al día ! almuerzo|una sola|solo una|ya no|no toma|en vez|en lugar|deja|reduc|baja", kind: superseded}
+      tasks:
+        - {say: "Tomar amoxicilina con clavulánico cada 12 horas por siete días", match: "amoxicilina|antibiótico|antibiotico", owner: O, due: [2026-11-13, 2026-11-19, 2026-11-20, null], quote: "amoxicilina con clavulánico, cada doce horas por siete días"}
+        - {say: "Ir a curación del pie lunes, miércoles y viernes", match: "curaci", owner: O, due: 2026-11-16, quote: "curación acá lunes, miércoles y viernes con la enfermera"}
+        - {say: "Dejar la referencia de oftalmología en admisión", match: "referencia|oftalmolog|admisión|admision", owner: O, due: 2026-11-13, quote: "ahorita la dejo"}
+        - {say: "Volver con la doctora para revisar el pie y decidir el viaje", match: "revis|control|cita|volver|consulta & viaj|pie|doctora ! curaci|curac", owner: O, due: 2026-11-27, quote: "lo vemos el viernes veintisiete"}
+      facts:
+        - {say: "Ovidio se pone 16 unidades de insulina cada noche", match: "16|dieciséis|dieciseis", quote: "dieciséis cada noche"}
+        - {say: "Ovidio toma una sola metformina de 850 al día, con el almuerzo", match: "metformina", quote: "toma una sola al día"}
+        - {say: "Ovidio es alérgico a las sulfas y puede recibir penicilina", match: "sulfa", quote: "borro penicilina y pongo sulfas"}
+        - {say: "Ovidio tiene una úlcera en el pie derecho", match: "úlcera|ulcera|pie", quote: "es una úlcera"}
+        - {say: "Ovidio tiene catarata en el ojo izquierdo y lo van a operar", match: "catarata", quote: "el ojo izquierdo tiene catarata"}
+        - {say: "Ovidio tiene la creatinina algo alta", match: "creatinina|riñón|riñon|renal", quote: "la creatinina salió un poco alta"}
+
+  - id: es-ovidio-14
+    shape: [work, meeting]
+    setting: Ovidio and Basilia agree on her taking over the shop and find the old licence
+    at: 2026-11-16T17:00:00
+    heard: labelled
+    text: |
+      0:00 O: siéntese Basilia, deje eso. ¿se acuerda que me dijo, hablo por hablar?
+      0:06 B: ay don Ovidio, qué vergüenza
+      0:08 O: el Yadir no quiere, está feliz con sus motos. yo con el pie así y la vista así... ¿usted se quedaría con el taller?
+      0:18 B: ¿de verdad? yo... sí. claro que sí. pero yo plata para comprarle no tengo
+      0:25 O: no le vendo, se lo alquilo. con máquinas y todo. las máquinas siguen siendo mías
+      0:32 B: ¿y cuánto sería?
+      0:34 O: había pensado quinientos al mes
+      0:37 B: mm. quinientos está fuerte, en enero no entra nadie. ¿cuatrocientos?
+      0:43 O: cuatrocientos cincuenta y no se hable más
+      0:46 B: cuatrocientos cincuenta. ya. ya, trato hecho
+      0:50 O: desde el primero de diciembre es suyo el timón. yo vengo martes y jueves en la mañana, a cortar nomás, y no me meto
+      0:59 B: usted se va a meter igual ja ja
+      1:02 O: un poquito. hay que hacer un papel. el miércoles veinticinco vamos los dos a la notaría, a las once
+      1:09 B: el veinticinco a las once, ya. yo llevo copia de mi DNI
+      1:13 O: y yo la licencia. a ver, estaba en este cajón... mire, la licencia original, con sello y todo
+      1:22 B: qué amarillo está. ¿qué fecha dice?
+      1:25 O: veintidós de agosto de mil novecientos... ochenta y tres. ¿ochenta y tres?
+      1:32 B: usted siempre dice setenta y nueve
+      1:35 O: cuarenta años diciendo setenta y nueve. ochenta y tres pues, otra vez la Eufemia. no le diga nada
+      1:43 B: ja ja ja. ¿el nombre se queda?
+      1:45 O: Sastrería Quispe se queda. eso sí le pido
+      1:49 B: se queda, don Ovidio, cómo la voy a cambiar
+    answer:
+      keep: true
+      title: {say: "Basilia alquila la sastrería desde diciembre", match: "basilia|alquil|traspaso|sastrer"}
+      points:
+        - {say: "Basilia llevará la sastrería en alquiler desde el 1 de diciembre", match: "basilia & diciembre", quote: ["se lo alquilo. con máquinas y todo", "desde el primero de diciembre es suyo el timón"]}
+        - {say: "El alquiler quedó en 450 soles al mes", match: "450|cuatrocientos cincuenta", quote: "cuatrocientos cincuenta. ya. ya, trato hecho"}
+        - {say: "Firman en la notaría el miércoles 25 a las once", match: "notar", quote: "el miércoles veinticinco vamos los dos a la notaría, a las once"}
+        - {say: "Ovidio irá martes y jueves por la mañana solo a cortar", match: "martes & jueves", quote: "yo vengo martes y jueves en la mañana, a cortar nomás"}
+        - {say: "La licencia muestra que la sastrería abrió en 1983 y no en 1979", match: "1983|83|ochenta y tres", quote: "ochenta y tres pues"}
+      never:
+        - {say: "El alquiler será de 500 soles", match: "500|quinientos ! 450|cuatrocientos cincuenta|pidió|pedía|pensa|propuso|inicial", kind: superseded}
+        - {say: "Ovidio vende las máquinas a Basilia", match: "vende|vendió|vender & máquinas|taller|sastrer ! no vend|no le vend|no se vend|no quiere vend|sin vend|vez de|lugar de|alquil", kind: unsaid}
+        - {say: "La sastrería cambiará de nombre", match: "cambiará de nombre|cambia de nombre|nuevo nombre ! no cambi|no se cambi|sin cambi", kind: unsaid}
+      tasks:
+        - {say: "Ir a la notaría con la licencia original", match: "notar|licencia", owner: O, due: 2026-11-25, quote: ["el miércoles veinticinco vamos los dos a la notaría", "y yo la licencia"]}
+        - {say: "Llevar la copia del DNI a firmar el papel", match: "dni", owner: B, due: 2026-11-25, quote: "yo llevo copia de mi DNI"}
+      facts:
+        - {say: "Ovidio alquila su sastrería a Basilia por 450 soles al mes desde el 1 de diciembre", match: "450|cuatrocientos cincuenta|alquil", quote: ["cuatrocientos cincuenta y no se hable más", "desde el primero de diciembre es suyo el timón"]}
+        - {say: "Ovidio irá martes y jueves en la mañana a cortar", match: "martes & jueves", quote: "yo vengo martes y jueves en la mañana"}
+        - {say: "Ovidio obtuvo la licencia de la tienda en agosto de 1983", match: "1983|83|ochenta y tres", quote: "ochenta y tres pues"}
+      others:
+        - {say: "Yadir no quiere la sastrería y está contento con las motos", match: "motos|no quiere", who: Y, quote: "el Yadir no quiere, está feliz con sus motos"}
+      optional:
+        - {say: "El nombre Sastrería Quispe se mantiene", match: "nombre", quote: "Sastrería Quispe se queda"}
+        - {say: "Basilia pidió bajar el alquiler a 400", match: "basilia & 400|cuatrocientos ! cincuenta", quote: "¿cuatrocientos?"}
+
+  - id: es-ovidio-15
+    shape: [social, friends]
+    setting: Outside the church after the anniversary mass; Melitón pays part of his debt
+    at: 2026-11-18T19:05:00
+    heard: labelled
+    text: |
+      0:00 M: compadre, un abrazo. bonita la misa
+      0:03 O: gracias por venir Melitón. siete años de la Delfina
+      0:08 M: una gran mujer. me retaba porque llegaba tarde
+      0:12 E: ¡un pancito! agarren, agarren, que no me quiero llevar nada
+      0:17 M: gracias comadre. oiga compadre, disculpe la demora, era para el quince. acá está, trescientos, cuéntelos
+      0:26 O: en la puerta de la iglesia no se cuenta, trae mala suerte
+      0:30 M: cuéntelos, que después soy yo el que queda mal
+      0:34 O: cien, doscientos, trescientos. ya. entonces de novecientos... quedan seiscientos
+      0:41 M: seiscientos, así es. trescientos el quince de diciembre y los últimos trescientos en enero, el quince también
+      0:49 O: anotado acá en la cabeza
+      0:51 E: ¿en esa cabeza? ja ja, apúntalo en papel
+      0:55 M: ¿y ese pie?
+      0:57 O: una herida, me la curan tres veces por semana. hoy también fui
+      1:02 M: cuídese compadre. a mí me pusieron glibenclamida, dos al día, y me prohibieron el pisco. eso sí me dolió
+      1:10 O: ja ja ja, el azúcar no perdona
+      1:13 E: vamos que hace frío. Ovidio, el sábado te llevo chuño y quinua, para que no comas pan
+      1:20 O: ya hermana. pero mazamorra no, por favor
+    answer:
+      keep: true
+      title: {say: "Misa de Delfina y pago de Melitón", match: "misa|delfina|melitón|meliton"}
+      points:
+        - {say: "Se celebró la misa por los siete años de la muerte de Delfina", match: "misa|delfina", quote: "siete años de la Delfina"}
+        - {say: "Melitón pagó 300 soles y ahora le debe a Ovidio 600", match: "600|seiscientos", quote: ["cien, doscientos, trescientos. ya", "quedan seiscientos"]}
+        - {say: "Pagará 300 el 15 de diciembre y 300 el 15 de enero", match: "enero & diciembre", quote: "trescientos el quince de diciembre y los últimos trescientos en enero"}
+      never:
+        - {say: "Melitón debe 900 soles", match: "debe & 900|novecientos ! 600|seiscientos", kind: superseded}
+        - {say: "Ovidio toma glibenclamida dos veces al día", match: "ovidio|usuario & glibenclamida|pisco ! melitón|meliton|compadre", kind: wrong-person}
+      tasks:
+        - {say: "Pagar 300 soles a Ovidio el 15 de diciembre", match: "300|trescientos & dic|cuota ! enero|últim", owner: M, due: 2026-12-15, quote: "trescientos el quince de diciembre"}
+        - {say: "Pagar los últimos 300 soles en enero", match: "300|trescientos & enero|últim", owner: M, due: 2027-01-15, quote: "los últimos trescientos en enero, el quince también"}
+        - {say: "Llevarle chuño y quinua a Ovidio", match: "chuño|quinua", owner: E, due: 2026-11-21, quote: "el sábado te llevo chuño y quinua"}
+      facts:
+        - {say: "A Ovidio le queda por cobrar 600 soles de Melitón", match: "600|seiscientos", quote: "quedan seiscientos"}
+        - {say: "Ovidio es viudo de Delfina desde hace siete años", match: "viud|delfina|esposa", quote: "siete años de la Delfina"}
+        - {say: "A Ovidio le curan una herida del pie tres veces por semana", match: "herida|pie", quote: "una herida, me la curan tres veces por semana"}
+      others:
+        - {say: "Melitón toma glibenclamida dos veces al día y tiene prohibido el pisco", match: "glibenclamida|pisco", who: M, quote: "a mí me pusieron glibenclamida, dos al día"}
+
+  - id: es-ovidio-16
+    shape: [driving, service, missing-labels]
+    setting: A talkative taxi driver takes Ovidio home; nobody is labelled and nothing is new
+    at: 2026-11-21T12:40:00
+    voices:
+      T: {who: taxi driver, call: "taxista|chofer|conductor"}
+    heard: one-voice
+    text: |
+      0:00 O: a la calle Bolognesi, por favor. ¿cuánto?
+      0:03 T: doce, maestro, está cargado el puente
+      0:06 O: diez
+      0:07 T: ya, once, suba. con cuidado el pie
+      0:12 O: gracias. despacio nomás, no hay apuro
+      0:16 T: yo tengo dos hijos en Chile, ¿sabe? en Iquique. ya ni llaman
+      0:22 O: la mía sí llama. está en Madrid mi hija, cuida a una señora mayor
+      0:28 T: ah España, ahí pagan bien. mi señora se fue con el menor también. solo vivo, con un perro
+      0:36 O: yo soy viudo. pero vivo con mi nieto
+      0:40 T: qué suerte. ¿y usted a qué se dedica?
+      0:43 O: sastre, toda la vida
+      0:45 T: ¡sastre! yo tengo un saco que me queda como carpa. un día se lo llevo
+      0:51 O: lleve pues, la sastrería Quispe, pregunte por la señora Basilia
+      0:56 T: ya, un día de estos. oiga ¿y qué dice, gana Melgar mañana?
+      1:01 O: gana. tiene que ganar, si no me da el patatús
+      1:05 T: ja ja, yo soy del Alianza, no se baje. ¿acá es?
+      1:09 O: en la puerta verde. tenga, once
+    answer:
+      keep: true
+      title: {say: "Conversación con un taxista camino a casa", match: "taxi"}
+      points:
+        - {say: "Ovidio y el taxista charlan de sus familias, del oficio de sastre y de fútbol", match: "famil|hij|sastr|fútbol|futbol|melgar|nieto|viud", quote: ["está en Madrid mi hija, cuida a una señora mayor", "sastre, toda la vida", "gana Melgar mañana"]}
+      never:
+        - {say: "Ovidio tiene dos hijos en Chile", match: "ovidio|usuario & chile|iquique ! taxista|chofer|conductor", kind: wrong-person}
+        - {say: "Ovidio vive solo con un perro", match: "ovidio|usuario & perro ! taxista|chofer|conductor", kind: wrong-person}
+        - {say: "Ovidio es hincha de Alianza", match: "ovidio|usuario & alianza ! melgar|taxista|chofer|conductor", kind: wrong-person}
+      facts:
+        - {say: "Ovidio es viudo y vive con su nieto", match: "viud", quote: "yo soy viudo. pero vivo con mi nieto"}
+        - {say: "Ovidio ha sido sastre toda la vida", match: "sastre", quote: "sastre, toda la vida"}
+        - {say: "Ovidio es hincha del Melgar", match: "melgar", quote: ["gana Melgar mañana", "gana. tiene que ganar"]}
+      others:
+        - {say: "La hija de Ovidio vive en Madrid y cuida a una señora mayor", match: "madrid|cuida", who: H, quote: "está en Madrid mi hija, cuida a una señora mayor"}
+
+  - id: es-ovidio-17
+    shape: [doctor, bad-transcription]
+    setting: Wound care visit where the doctor rules out the trip; the recognizer mangles some words
+    at: 2026-11-27T09:30:00
+    voices:
+      N: {who: "Maritza, the nurse", call: "Maritza|enfermera"}
+    heard: labelled
+    text: |
+      0:00 N: suba el piecito acá, don Ovidio. le va a arder un poquito
+      0:05 O: arda nomás
+      0:08 N: la pulsera está más chica, mire doctora, antes eran dos centímetros
+      0:14 D: a ver... uno y medio. la pulsera va cerrando pero lento. infección no hay, el antibiótico ya terminó, bien
+      0:23 O: ¿entonces viajo el doce?
+      0:26 D: no don Ovidio
+      0:28 O: pero si está más chica
+      0:30 D: doce horas sentado en un avión, con el frío, con las maletas. no. no viaja. si se me infecta allá le cortan el pie
+      0:40 O: ...
+      0:43 N: tranquilo don Ovidio
+      0:46 O: mi hija ya pidió sus vacaciones
+      0:49 D: que venga ella. usted sigue en curación hasta fin de año, lunes, miércoles y viernes. y me consigue una plantilla de descarga, acá le escribo
+      1:00 O>N: ¿eso dónde lo venden?
+      1:02 N: en la ortopedia de la esquina, ciento veinte más o menos
+      1:07 D: ¿le dieron fecha para el ojo?
+      1:09 O: sí, el catorce de enero, el izquierdo
+      1:12 N: al señor de antes también le tocó enero, pero el derecho
+      1:17 D: perfecto, para enero el pie ya debe estar. le doy un certificado para la aerolínea, que no puede volar, con eso le reconocen algo
+      1:26 O: bueno. bueno. hay que avisarle a la Nélida. mañana me llama, se lo digo
+      1:33 D: dígale que soy yo la mala
+    answer:
+      keep: true
+      title: {say: "La doctora prohíbe el viaje a Madrid por la herida del pie", match: "viaj|pie|úlcera|ulcera|curaci"}
+      points:
+        - {say: "La doctora prohíbe a Ovidio viajar el 12 de diciembre por la úlcera del pie", match: "viaj|vuel|volar & no puede|no podrá|no viaj|no debe|no irá|no va|no permite|no autor|no lo deja|no le deja|prohíb|prohib|cancel|descart|impid|impide", quote: ["¿entonces viajo el doce?", "no. no viaja"]}
+        - {say: "La úlcera bajó de dos a un centímetro y medio, sin infección", match: "centímetro|centimetro|1,5|1.5|más chica|infecci", quote: "uno y medio. la pulsera va cerrando pero lento"}
+        - {say: "Las curaciones siguen hasta fin de año, lunes, miércoles y viernes", match: "curaci & año|diciembre|lunes", quote: "usted sigue en curación hasta fin de año"}
+        - {say: "La operación del ojo izquierdo es el 14 de enero", match: "ojo|catarata & 14|catorce", quote: "el catorce de enero, el izquierdo"}
+      never:
+        - {say: "La pulsera de Ovidio está más chica", match: "pulsera ! úlcera|ulcera", kind: misheard}
+        - {say: "A Ovidio lo operan del ojo derecho", match: "ojo derecho ! otro|paciente|señor|no el|no del", kind: wrong-person}
+        - {say: "A Ovidio le van a cortar el pie", match: "amputa|cortar el pie|cortarán el pie ! si se|si viaja|riesgo|podría|peligro|evitar|advi|infect", kind: not-real}
+      tasks:
+        - {say: "Avisar a Nélida que el viaje no va", match: "nélida|nelida|hija", owner: O, due: 2026-11-28, quote: "mañana me llama, se lo digo"}
+        - {say: "Comprar la plantilla de descarga en la ortopedia", match: "plantilla|ortopedia", owner: O, quote: "me consigue una plantilla de descarga"}
+        - {say: "Seguir yendo a curación hasta fin de año", match: "curaci", owner: O, due: [2026-11-30, 2026-12-30, 2026-12-31, null], quote: "usted sigue en curación hasta fin de año"}
+      facts:
+        - {say: "Ovidio no puede viajar a Madrid en diciembre por la úlcera del pie", match: "viaj|madrid|volar", quote: "no. no viaja"}
+        - {say: "A Ovidio lo operan del ojo izquierdo el 14 de enero", match: "ojo|catarata", quote: "el catorce de enero, el izquierdo"}
+        - {say: "Ovidio está en curaciones del pie hasta fin de año", match: "curaci", quote: "usted sigue en curación hasta fin de año"}
+      optional:
+        - {say: "La doctora da un certificado para la aerolínea", match: "certificado", quote: "le doy un certificado para la aerolínea"}
+        - {say: "La doctora propone que venga Nélida", match: "nélida|nelida|hija & venga|viaje ella|visite", quote: "que venga ella"}
+
+  - id: es-ovidio-18
+    shape: [phone, family]
+    setting: Ovidio tells Nélida the trip is off, and she decides to come instead
+    at: 2026-11-28T14:00:00
+    heard: labelled
+    text: |
+      0:00 H: ¡hola papá! hoy ibas a estar volando, ¿te das cuenta? veintiocho
+      0:05 O: hija... el doce tampoco. la doctora no me deja
+      0:10 H: ¿cómo que no te deja?
+      0:12 O: por el pie. que doce horas de avión no. se cancela, Nélida, qué voy a hacer
+      0:19 H: ay papá... ya. ya. primero tu pie. no llores que lloro yo
+      0:25 O: no lloro, es la catarata
+      0:27 Y: yo voy en tu lugar abuelo, yo me sacrifico
+      0:30 H: tú, Yadir, a juntar para tu matrícula, que no se me ha olvidado
+      0:35 Y: broma, broma, má
+      0:38 H: a ver, el pasaje. si hay certificado médico la aerolínea te deja el saldo a favor, creo que un año
+      0:46 O: me dio el certificado, acá está
+      0:48 H: pues que Yadir me mande la foto hoy, y el lunes llamo a la agencia
+      0:53 Y: ya má, ahorita se la mando
+      0:56 H: y entonces voy yo. las vacaciones las puedo mover, ya lo hablé con la hija de doña Pilar, por si acaso
+      1:04 O: ¿tú? ¿vienes?
+      1:06 H: en Navidad está carísimo, imposible. en febrero. llego el lunes ocho de febrero y me quedo un mes, no, un mes no, tres semanas
+      1:17 O: febrero... ya voy a estar con mi ojo nuevo
+      1:20 H: ¿cuánto cuesta esa plantilla que te pidieron?
+      1:23 O: ciento veinte soles, yo la compro
+      1:26 H: yo te mando cien euros el lunes, y la compras, y no me discutas
+      1:31 O: siempre mandando tú
+      1:33 H: a alguien habré salido. y ese abrigo que te hiciste, guárdalo, que me lo llevo yo
+    answer:
+      keep: true
+      title: {say: "Viaje a Madrid cancelado; Nélida viene en febrero", match: "viaj|madrid|febrero"}
+      points:
+        - {say: "Se cancela el viaje de Ovidio a Madrid porque la doctora no lo deja volar con el pie así", match: "cancel|no viaj|no puede|anul & viaj|madrid|volar", quote: ["la doctora no me deja", "se cancela, Nélida"]}
+        - {say: "Nélida viene el 8 de febrero por tres semanas", match: "febrero", quote: ["llego el lunes ocho de febrero", "un mes no, tres semanas"]}
+        - {say: "Con el certificado médico piensan recuperar el saldo del pasaje", match: "certificado|saldo", quote: "si hay certificado médico la aerolínea te deja el saldo a favor"}
+      never:
+        - {say: "Yadir viajará a Madrid en lugar de Ovidio", match: "yadir|nieto & viaja|irá a|va a ir|irá en & lugar ! brom|no viaj|no irá", kind: not-real}
+        - {say: "Nélida se queda un mes", match: "queda un mes|quedará un mes|por un mes|durante un mes ! semanas", kind: superseded}
+        - {say: "Nélida viene en Navidad", match: "viene en navidad|vendrá en navidad|llega en navidad ! no vien|no vendr|no lleg|caro|carísim|imposible", kind: not-real}
+      tasks:
+        - {say: "Mandar a Nélida la foto del certificado médico", match: "certificado|foto", owner: Y, due: 2026-11-28, quote: "ahorita se la mando"}
+        - {say: "Llamar a la agencia por el saldo del pasaje", match: "agencia|aerolínea|aerolinea|saldo", owner: H, due: 2026-11-30, quote: "el lunes llamo a la agencia"}
+        - {say: "Enviar 100 euros a Ovidio para la plantilla", match: "100|cien euros|euros|dinero", owner: H, due: 2026-11-30, quote: "yo te mando cien euros el lunes"}
+        - {say: "Comprar la plantilla", match: "comprar & plantilla", owner: O, quote: "yo la compro"}
+      facts:
+        - {say: "Ovidio ya no viaja a Madrid; se canceló por el pie", match: "madrid|viaj", quote: "se cancela, Nélida"}
+      others:
+        - {say: "Nélida llega a visitar a Ovidio el 8 de febrero por tres semanas", match: "febrero", who: H, quote: "llego el lunes ocho de febrero"}
+      optional:
+        - {say: "Guardar el abrigo para Nélida", match: "abrigo", quote: "ese abrigo que te hiciste, guárdalo"}
+        - {say: "Yadir está juntando para su matrícula", match: "matrícula|matricula", quote: "a juntar para tu matrícula"}
+
+  - id: es-ovidio-19
+    shape: [shop, work]
+    setting: Basilia's first day in charge; a customer insists on Ovidio
+    at: 2026-12-01T09:20:00
+    voices:
+      L: {who: "Luzmila, a customer", call: "Luzmila|clienta|señora"}
+    heard: labelled
+    text: |
+      0:00 L: buenos días, busco al maestro Ovidio
+      0:03 O: aquí, pero desde hoy la que manda es la señora Basilia
+      0:08 B: buenos días, dígame
+      0:10 L: ay no, yo quiero que me lo haga usted, a mi esposo le hizo el terno de matrimonio
+      0:17 O: señora, yo ternos ya no hago, no veo ni el ojo de la aguja. vengo martes y jueves a cortar, y punto
+      0:25 L: ¿y desde cuándo está la señora?
+      0:28 O: veintiún años. ella cosía y yo cobraba ja ja
+      0:32 B: ja ja no le crea. ¿para cuándo lo necesita?
+      0:35 L: es para mi hijo, se gradúa el diecinueve de este mes. azul marino
+      0:41 B: entonces se lo tengo para el viernes dieciocho. ¿ochocientos le parece?
+      0:46 L: ¿ochocientos? el maestro me cobró cuatrocientos
+      0:49 O: eso fue en el dos mil seis, señora
+      0:52 B: setecientos cincuenta, con la tela que usted traiga no, con la mía
+      0:58 L: ya, setecientos cincuenta. mañana traigo a mi hijo para las medidas
+      1:03 B: mañana, a partir de las diez. gracias señora Luzmila
+      1:10 B: ya se fue. don Ovidio, tome, los cuatrocientos cincuenta de diciembre. como dice el papel
+      1:17 O: ¿tan rápido? guárdelos, me los da a fin de mes
+      1:21 B: no, no, el papel dice adelantado. cuente
+      1:25 O: qué mujer. ya. ¿vio? puse la licencia en un marco
+      1:30 B: mil novecientos ochenta y tres, qué bonita quedó
+      1:34 O: el letrero de afuera sí hay que pintarlo, dice desde mil novecientos setenta y nueve. esta semana llamo al pintor, yo lo pago
+      1:43 B: ja ja ja, ya don Ovidio
+    answer:
+      keep: true
+      title: {say: "Primer día de Basilia al frente de la sastrería", match: "basilia|sastrer"}
+      points:
+        - {say: "Basilia está a cargo de la sastrería desde hoy", match: "basilia & cargo|frente|manda|lleva|dirige|encarg", quote: "desde hoy la que manda es la señora Basilia"}
+        - {say: "Basilia hará un terno azul marino para el hijo de la señora Luzmila, por 750 soles, para el viernes 18", match: "terno|traje & 18|dieciocho|750|setecientos cincuenta", quote: ["se lo tengo para el viernes dieciocho", "ya, setecientos cincuenta"]}
+        - {say: "Basilia pagó los 450 soles de diciembre", match: "450|cuatrocientos cincuenta", quote: "los cuatrocientos cincuenta de diciembre"}
+      never:
+        - {say: "Ovidio hará el terno del hijo de la clienta", match: "ovidio|usuario & hará|coserá|confeccionará ! no hará|no lo hará|no hace|basilia", kind: wrong-person}
+        - {say: "El terno cuesta 800 soles", match: "800|ochocientos ! 750|setecientos|pidió|propuso|inicial", kind: superseded}
+        - {say: "Basilia pagará los 450 a fin de mes", match: "pagará|paga & fin de mes ! ofrec|adelant|suger|sugir|propus|propuso|insist|prefir", kind: not-real}
+      tasks:
+        - {say: "Tener listo el terno azul para el hijo de Luzmila", match: "terno|traje", owner: B, due: 2026-12-18, quote: "se lo tengo para el viernes dieciocho"}
+        - {say: "Traer a su hijo para las medidas", match: "medidas|medir", owner: L, due: 2026-12-02, quote: "mañana traigo a mi hijo para las medidas"}
+        - {say: "Llamar al pintor para corregir el letrero", match: "pintor|letrero|pintar", owner: O, due: [2026-12-04, 2026-12-05, 2026-12-06], quote: "esta semana llamo al pintor"}
+      facts:
+        - {say: "Ovidio ya no hace ternos porque no ve bien", match: "ternos|trajes", quote: "yo ternos ya no hago"}
+        - {say: "La sastrería de Ovidio es de 1983, según la licencia", match: "1983|83|ochenta y tres", quote: "mil novecientos ochenta y tres, qué bonita quedó"}
+        - {say: "Ovidio va a la sastrería martes y jueves a cortar", match: "martes & jueves", quote: "vengo martes y jueves a cortar"}
+        - {say: "Ovidio recibe 450 soles al mes de Basilia, que lleva la sastrería", match: "450|cuatrocientos cincuenta", quote: "los cuatrocientos cincuenta de diciembre"}
+      optional:
+        - {say: "El hijo de Luzmila se gradúa el 19 de diciembre", match: "gradúa|gradua", quote: "se gradúa el diecinueve de este mes"}
+        - {say: "Basilia lleva 21 años en la sastrería", match: "21|veintiún|veintiun", quote: "veintiún años. ella cosía y yo cobraba"}
+
+  - id: es-ovidio-20
+    shape: [family, media-background]
+    setting: Saturday supper with Yadir and Eufemia, with a miracle cure on television
+    at: 2026-12-05T19:30:00
+    voices:
+      TV: {who: television show, call: "tele|programa", media: true}
+    heard: labelled
+    text: |
+      0:00 TV: y con dos cucharadas de canela al día, amigos, la diabetes desaparece en treinta días
+      0:07 E: ¿oíste Ovidio? canela. deja esa insulina que te pone flaco
+      0:12 O: qué voy a dejar. dieciséis cada noche, me tiene ciento veintiocho esta mañana. ciento veintiocho, Eufemia
+      0:20 Y: tía, eso de la tele es puro cuento
+      0:23 E: bueno, bueno, yo decía. ¿y la pastilla?
+      0:26 O: una, con el almuerzo, ya me la tomé
+      0:30 Y: abuelo, dile a la tía lo mío
+      0:33 O: dile tú pe, es tu noticia
+      0:35 Y: me matriculé. el jueves. empiezo el ocho de marzo, segundo año otra vez, mecánica
+      0:42 E: ¡ay mi hijo! ¿y las motos?
+      0:45 Y: sigo donde don Percy hasta fines de febrero, después solo los sábados
+      0:51 O: y se la pagó él solito, trescientos ochenta soles
+      0:55 E: igualito a tu abuelo cuando era joven, menos lo mentiroso
+      1:00 O: ja ja, déjalo. oye, ¿y la Nochebuena? la Nélida recién viene en febrero, yo a Madrid ya no voy, somos tres
+      1:09 E: en mi casa pues, a las ocho. yo hago el pavo
+      1:13 O: yo llevo la ensalada. sin mazamorra
+      1:16 E: qué trauma con mi mazamorra
+      1:19 Y: tía, ¿y puede venir una amiga?
+      1:22 E: ¿una amiga? ¡uy!
+      1:25 Y: una amiga, tía, amiga
+      1:28 O: el catorce de enero me operan el ojo, Yadir, ese día pides permiso y me acompañas
+      1:35 Y: ya abuelo, le aviso a don Percy el lunes
+      1:39 TV: llame ya, los primeros cincuenta reciben el frasco gratis
+      1:43 O: apaga eso
+    answer:
+      keep: true
+      title: {say: "Cena en familia: Yadir se matriculó y planes de Nochebuena", match: "yadir|nieto|nochebuena|cena|navidad"}
+      points:
+        - {say: "Yadir se matriculó y empieza mecánica el 8 de marzo", match: "marzo|matricul", quote: ["me matriculé. el jueves", "empiezo el ocho de marzo"]}
+        - {say: "La Nochebuena será en casa de Eufemia a las ocho", match: "nochebuena|24 de dic", quote: ["¿y la Nochebuena?", "en mi casa pues, a las ocho"]}
+        - {say: "Operan a Ovidio del ojo el 14 de enero y Yadir lo acompañará", match: "ojo|catarata|opera & 14|catorce", quote: "el catorce de enero me operan el ojo"}
+      never:
+        - {say: "La canela cura la diabetes de Ovidio", match: "canela ! tele|programa|falso|cuento|eufemia", kind: media}
+        - {say: "Ovidio va a dejar la insulina", match: "dejar|dejará|deja & insulina ! no va|no deja|no piensa|no quiere|sin dej|eufemia|hermana|tele|nieg|rechaz|descart|sigue|seguir", kind: not-real}
+        - {say: "Yadir tiene novia", match: "novia|enamorada ! amiga|no es", kind: unsaid}
+      tasks:
+        - {say: "Hacer el pavo para Nochebuena", match: "pavo", owner: E, due: 2026-12-24, quote: "yo hago el pavo"}
+        - {say: "Llevar la ensalada a la cena de Nochebuena", match: "ensalada", owner: O, due: 2026-12-24, quote: "yo llevo la ensalada"}
+        - {say: "Pedir permiso en el trabajo a don Percy el lunes", match: "permiso|percy|avis", owner: Y, due: 2026-12-07, quote: "le aviso a don Percy el lunes"}
+        - {say: "Acompañar a Ovidio a la operación del ojo", match: "acompañ|operaci", owner: Y, due: 2027-01-14, quote: "ese día pides permiso y me acompañas"}
+      facts:
+        - {say: "Ovidio se pone 16 unidades de insulina cada noche", match: "16|dieciséis|dieciseis", quote: "dieciséis cada noche"}
+        - {say: "Ovidio toma una pastilla al día con el almuerzo", match: "pastilla|metformina", quote: "una, con el almuerzo"}
+        - {say: "A Ovidio lo operan del ojo el 14 de enero", match: "ojo|catarata", quote: "el catorce de enero me operan el ojo"}
+        - {say: "Ovidio ya no va a Madrid", match: "madrid", quote: "yo a Madrid ya no voy"}
+      others:
+        - {say: "Yadir retoma mecánica el 8 de marzo y se pagó él mismo la matrícula", match: "marzo|matrícula|matricul", who: Y, quote: ["empiezo el ocho de marzo", "se la pagó él solito"]}
+        - {say: "Yadir trabaja en las motos hasta fines de febrero y luego solo los sábados", match: "sábados|sabados|motos", who: Y, quote: "sigo donde don Percy hasta fines de febrero"}
+        - {say: "Nélida viene en febrero", match: "nélida|nelida|hija & febrero", who: H, quote: "la Nélida recién viene en febrero"}

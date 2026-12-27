@@ -452,3 +452,104 @@ class TestExternalIntegrationCreateConversation:
         assert raw['calendar_event_id'] == 'evt-scaling-forever'
         assert CalendarMeetingContext(**raw).title == 'Scaling Forever sync'
         assert persisted.external_data['text'] == 'Synthetic integration transcript.'
+
+
+FOUR_HOURS = (datetime(2026, 8, 18, 18, 0, tzinfo=timezone.utc), datetime(2026, 8, 18, 22, 0, tzinfo=timezone.utc))
+HALF_HOUR = (datetime(2026, 8, 18, 19, 30, tzinfo=timezone.utc), datetime(2026, 8, 18, 20, 0, tzinfo=timezone.utc))
+
+
+def _event(title, window, **extra):
+    return {
+        'id': f'doc-{title}',
+        'calendar_event_id': f'evt-{title}',
+        'title': title,
+        'start_time': window[0],
+        'end_time': window[1],
+        'duration_minutes': int((window[1] - window[0]).total_seconds() / 60),
+        'participants': [],
+        'calendar_source': 'ios_calendar',
+        **extra,
+    }
+
+
+def _phone_conversation(event, *, source='omi', text='Talking for long enough to earn meeting treatment.'):
+    """A finished recording that carries listen's stamp of the meeting active at its start."""
+    from models.conversation_enums import ConversationSource
+
+    conversation = _desktop_conversation()
+    conversation.source = ConversationSource(source)
+    conversation.transcript_segments[0].text = text
+    keys = ('calendar_event_id', 'calendar_source', 'start_time', 'end_time', 'duration_minutes', 'title')
+    conversation.external_data = {'calendar_meeting_context': {key: event[key] for key in keys}}
+    return conversation
+
+
+class TestMeetingAtStartFollowsTheLinkRules:
+    ZOOM = {'meeting_link': 'https://zoom.us/j/1'}
+
+    @pytest.mark.parametrize(
+        ('event', 'stored'),
+        [
+            (_event('Harbour Festival', FOUR_HOURS), True),
+            (_event('Harbour Festival', FOUR_HOURS), False),  # the stored event is gone: its own window decides
+            (_event('Quarterly Forecast', HALF_HOUR, **ZOOM), True),
+        ],
+    )
+    def test_an_unspecific_meeting_leaves_no_title(self, event, stored):
+        conversation = _phone_conversation(event)
+        _enrich(conversation, meetings=[event] if stored else [])
+
+        assert _stored_context(conversation) is None
+        # An explicit None: the persist write merges maps, so a missing key would keep the stored stamp.
+        assert conversation.external_data == {'calendar_meeting_context': None}
+
+    @pytest.mark.parametrize(
+        ('event', 'conversation_options'),
+        [
+            (_event('Design Review', HALF_HOUR), {}),
+            (_event('Quarterly Forecast', HALF_HOUR, **ZOOM), {'text': 'Let us open the forecast for next year.'}),
+            (_event('Quarterly Forecast', HALF_HOUR, **ZOOM), {'source': 'desktop'}),
+        ],
+    )
+    @pytest.mark.parametrize('stored', [True, False])
+    def test_the_meeting_that_was_recorded_keeps_its_title(self, event, conversation_options, stored):
+        conversation = _phone_conversation(event, **conversation_options)
+        _enrich(conversation, meetings=[event] if stored else [])
+
+        assert _stored_context(conversation).title == event['title']
+
+    def test_a_long_workshop_recorded_for_most_of_its_time_keeps_its_title(self):
+        event = _event('Hardware Workshop', FOUR_HOURS)
+        conversation = _phone_conversation(event)
+        conversation.started_at, conversation.finished_at = FOUR_HOURS[0], datetime(
+            2026, 8, 18, 20, 30, tzinfo=timezone.utc
+        )
+        _enrich(conversation, meetings=[event])
+
+        assert _stored_context(conversation).title == 'Hardware Workshop'
+
+    def test_a_refused_desktop_mapping_falls_back_to_a_tighter_event(self):
+        ambient, tight = _event('Harbour Festival', FOUR_HOURS), _event('Design Review', HALF_HOUR)
+        conversation = _phone_conversation(ambient, source='desktop')
+        calls = _enrich(conversation, meetings=[ambient, tight], mapped_id=ambient['id'], mapped_meeting=ambient)
+
+        assert len(calls) == 1
+        assert _stored_context(conversation).title == 'Design Review'
+
+    def test_the_kill_switch_keeps_the_stamp(self):
+        event = _event('Harbour Festival', FOUR_HOURS)
+        conversation = _phone_conversation(event)
+        _enrich(conversation, env={'CALENDAR_LINK_SPECIFICITY_ENABLED': 'false'})
+
+        assert _stored_context(conversation).title == 'Harbour Festival'
+
+    def test_a_context_the_client_sent_is_never_dropped(self):
+        conversation = _phone_conversation(_event('Harbour Festival', FOUR_HOURS))
+        conversation.external_data = {
+            'calendar_meeting_context': CalendarMeetingContext(
+                calendar_event_id='client-evt', title='Chosen', start_time=FOUR_HOURS[0], duration_minutes=240
+            ).model_dump(mode='python')
+        }
+        _enrich(conversation)
+
+        assert _stored_context(conversation).title == 'Chosen'

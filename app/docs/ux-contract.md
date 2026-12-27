@@ -42,10 +42,13 @@ There are exactly two ways out, and they mean different things.
 - Push with `routeToPage(context, page)`, or `omiPageRoute(builder)` when you need a `Route`
   (`pushReplacement`). Never `PageRouteBuilder` for a push: it has no iOS back swipe
   (`page-route-builder`).
-- **Chat is one sheet everywhere** (D1, revised 2026-09-29): `openChatSheet(context, ChatPage(...))`
-  (`lib/pages/chat/chat_route.dart`) rises over a blurred, dimmed page, carries an
-  `OmiCloseButton`, and closes on the X, a swipe down on its header, or system back — from every
-  entry point (home chat bar, mic, deep link, app detail, quick action, "Ask Omi").
+- **Chat is one surface with one entry point and one close button** (D1, revised 2026-12-24). It
+  floats as a blurred sheet when there is no room beside the page, and docks cleanly beside the
+  active pane (without full-screen `BackdropFilter` blur/dim) when two panes fit. Every entry point
+  (home chat bar, mic, deep link, app detail, quick action, "Ask Omi") calls
+  `openChatSheet(context, ChatPage(...))` (`lib/pages/chat/chat_route.dart`). It carries an
+  `OmiCloseButton`; the sheet also closes on a swipe down on its header, the docked chat on a swipe
+  from its edge, and both on system back.
 - **Custom non-opaque routes** (chat sheet, global search) get the iOS back gesture through
   `OmiEdgeSwipeRoute` (`lib/ui/navigation/omi_edge_swipe.dart`): a 32 pt strip on the left edge
   tracks the finger horizontally and pops on platform-style distance/velocity thresholds; it never reacts to centre or
@@ -59,6 +62,45 @@ There are exactly two ways out, and they mean different things.
   (`lib/pages/home/home_navigation.dart`); a flow's final Done returns with
   `HomeNavigation.returnHome(context)`. Never push or `pushReplacement` a second `HomePageWrapper`.
   A missing target says so (`OmiFeedback.info`).
+
+### Two panes
+
+An unfolded phone (iPhone Duo, Android foldables) has room for two pages. The app keeps one
+navigator and one path; a phone shows the last step of it and two panes show the last two
+(`lib/ui/navigation/omi_panes.dart`).
+
+- `OmiPaneGeometry` decides: two panes when each half is at least 340 pt wide (more at larger text)
+  and the window at least 480 pt high, split at an upright fold or hinge, else in the middle. A large
+  window too narrow for two centres one page in a 600 pt column. Folding and unfolding change
+  rectangles only: nothing is pushed, popped or rebuilt.
+- **Nothing opens on its own.** Beside Home rests Ask Omi (`ChatPage(resting: true)`), never a
+  conversation, and Home hides its own Ask Omi bar while the other pane shows it.
+- Pushing moves the last page to the leading side and puts the new one beside it; back reverses that.
+  A page opened from the **leading** pane takes the place of the one beside it, asking first when
+  that one has unsaved edits. `routeToPage`, `openChatSheet` and `showGlobalSearch` do this; a raw
+  push of a `Route` uses `OmiPanes.push(context, route)`.
+- **Close your own page with `omiPop(context)`**, never `Navigator.pop(context)`: that closes the
+  top page, which may be the one beside yours. Replace it with `omiReplace(context, route)`. Inside a
+  dialog or sheet `Navigator.pop` is still right.
+- **"Can the reader see me" is `OmiPanes.isVisible(context)`**, not `ModalRoute.isCurrent`, which is
+  false for the leading page.
+- Calls, paywalls, checkout, device tutorials, firmware updates and viewers cover both panes: pass
+  `fullWindow: true`. A `fullscreenDialog` route does already.
+- Pages that share state (two conversations, two chats) name the same `OmiPanePage.paneGroup` and
+  never stand side by side; the later one covers both panes.
+- A page sizes itself from `MediaQuery.sizeOf`, which is its pane, never from `View.of`.
+- iPhone Duo keeps its island, clock and Control Center in a column down one side, reported as a side
+  safe area. The panes take side safe areas out of every page and sheet and run the background under
+  them, so a page never pads for `MediaQuery.padding.left` or `right`: both are 0. A pane counts only
+  its width beside the column towards the 340 pt. `ios/Runner/OmiFlutterViewController.m` makes sure
+  the safe area covers the column. Open every page through `omiPageRoute`; a bare route runs under it.
+- The space beside a page is `OmiColors.surface0`. A page over the whole window on anything else (a
+  paywall's paper, artwork) puts that in `OmiEdgeToEdge(background:, child:)`, so it reaches the edge.
+- A sheet stays in the pane it was opened from, and is at most 600 pt wide over a single pane. That
+  comes with `showOmiSheet`, `showOmiSurfaceSheet` and `showOmiEditSheet`; do not size one by hand.
+- A page that covers the window keeps its text and buttons in `OmiReadableWidth`, inside the
+  background, not around it. `OmiButton(expand: true)` already stops at 440 pt.
+- The `mobile-adaptive-panes-disabled` kill switch returns every phone to one pane.
 
 ## 2. Sheets
 
@@ -92,6 +134,7 @@ There are exactly two ways out, and they mean different things.
 | Header circle button | `OmiIconButton` filled-circle style (`HeaderCircleButton` is an alias) | a 36 pt circle with a 36 pt target |
 | On/off setting | `OmiSwitch` in an `OmiSettingsRow` | a checkbox, a purple/green/indigo switch |
 | Settings list | `OmiSettingsGroup` of `OmiSettingsRow`s under an `OmiSectionHeader` | a hand-built row per page |
+| A connection's state under a row title | `OmiSettingsRow(subtitle:, subtitleLeading: OmiStatusDot(color))` — `success` works, `warning` needs the person, `textTertiary` waiting; the words carry the state | a dot or coloured text on its own |
 | Search | `OmiSearchField(placeholder: l10n.searchConversations)` | a styled `TextField` per page |
 | Filters over a list | a row of `OmiFilterChip(label:, selected:, onSelected:, count:)` — one selected, accent-filled; 44 pt target; an icon-only "+" chip is `icon:` with an empty `label` and a `semanticsLabel` | a local chip with its own colours per page |
 | A choice among people or answers (tag a speaker, a likely-speaker Yes / Not) | `OmiFilterChip` as above, with an optional leading `icon:` ("+ Add Person") | a Material `ChoiceChip` on a grey slab that reads as disabled |
@@ -99,6 +142,8 @@ There are exactly two ways out, and they mean different things.
 | A level (how sure Omi is, how close a voice is) | `OmiLevelMeter(level: 0–3, semanticsLabel:)` — three neutral steps; a newly filled step animates in (`OmiMotion.standard`) | a percentage, a coloured or traffic-light bar |
 | Loading indicator | `OmiSpinner` (small / regular / large) | `CircularProgressIndicator(` with a local colour and stroke (`raw-spinner`) |
 | Something happening live (Omi listening, work running quietly) | `OmiLiveDot(live:)` — a small dot in the accent (`OmiColors.live`, never red or green) that pulses while live and holds still otherwise (reduced motion: still); `OmiActivityRing(active:, child:)` — a thin spinning ring around a glyph, no text, hidden when idle, and never around the pendant or another device's image | a local `AnimationController` pulse per page, a "Syncing…" label in a header |
+| Words that name work still running ("Writing summary…", "Generating title…") | `OmiLightSweepText` — a neutral band of light over the words, still under Reduce Motion; `OmiLoop` drives a breathing placeholder | a coloured or gradient "AI" glow, a local `AnimationController` per page |
+| A summary being written, on any path | `SummaryEditorialProgress` (`lib/pages/conversation_detail/widgets/summary_editorial_progress.dart`) — the streamed text, or `.stages` when the server answers all at once. "Safe to leave" only where the server writes it regardless | a second spinner or skeleton for the same wait |
 | A paired device's link state (Home header pill, phone mic sheet) | `DeviceGlyph(image:, size:, away:)` (`lib/pages/home/widgets/device_glyph.dart`) — the product image itself: full colour while connected, greyed and faded while away. Header pill labels are one line (`maxLines: 1`, `softWrap: false`) | a ring, a red slash or a badge on the device image (David, 2026-12-05) |
 | Locked card preview | `OmiLockedPreview(child:, label:, onPressed:)` — clips a child-only blur and a translucent surface beneath an `OmiButton.tertiary`; excludes the obscured content from touch and semantics | a dark strip with readable content overlapping its upgrade label |
 

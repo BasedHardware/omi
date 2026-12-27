@@ -64,7 +64,8 @@ vi.mock('@/hooks/useConversations', () => ({
       error: null,
       hasMore: false,
       loadMore: vi.fn(),
-      replaceConversation: vi.fn(),
+      updateConversation: vi.fn(),
+      removeConversations: vi.fn(),
       refresh: vi.fn(),
     };
   },
@@ -95,7 +96,7 @@ vi.mock('@/hooks/useSearchConversations', () => ({
     error: harness.searchError,
     search: harness.performSearch,
     clear: harness.clearSearch,
-    replaceConversation: vi.fn(),
+    updateConversation: vi.fn(),
   }),
 }));
 vi.mock('@/components/layout/PageToolbar', () => ({
@@ -130,10 +131,12 @@ vi.mock('@/components/layout/PageToolbar', () => ({
 vi.mock('@/components/conversations/ConversationGallery', () => ({
   ConversationGallery: ({
     groups,
+    onConversationClick,
     onConversationUpdate,
   }: {
     onConversationUpdate: (row: Conversation) => void;
-    groups: Array<{ items: Array<{ id: string }> }>;
+    onConversationClick: (row: Conversation) => void;
+    groups: Array<{ items: Array<{ id: string; conversation?: Conversation }> }>;
   }) => {
     harness.captureUpdate(onConversationUpdate);
     return (
@@ -141,7 +144,16 @@ vi.mock('@/components/conversations/ConversationGallery', () => ({
         {groups
           .flatMap((group) => group.items)
           .map((item) => (
-            <span key={item.id}>{item.id}</span>
+            <span key={item.id}>
+              {item.id}
+              {item.conversation && (
+                <button
+                  type="button"
+                  aria-label={`open ${item.id}`}
+                  onClick={() => onConversationClick(item.conversation!)}
+                />
+              )}
+            </span>
           ))}
       </div>
     );
@@ -277,9 +289,9 @@ describe('ConversationSplitView review regressions', () => {
     harness.recapsError = 'API error: 500';
     render(<ConversationSplitView />);
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'Daily Recaps couldn’t load. Try again.',
+      'Couldn’t load your daily recaps',
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Retry recaps' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(harness.refreshRecaps).toHaveBeenCalledOnce();
     expect(screen.queryByText('No conversations yet')).not.toBeInTheDocument();
   });
@@ -336,6 +348,39 @@ describe('ConversationSplitView review regressions', () => {
         title: 'Remote recap detail',
         summary: 'remote-recap overview',
       }),
+    );
+  });
+
+  it('stays on the conversation opened after a recap link when more recaps load', async () => {
+    const linked = recap('recap-a', '2026-08-11');
+    harness.query = 'recap=recap-a';
+    harness.recaps = [linked];
+    harness.conversations = [conversation('conversation-b', '2026-08-11T12:00:00Z')];
+    harness.getRecapDetail.mockResolvedValue(linked);
+    const { rerender } = render(<ConversationSplitView />);
+    await act(async () => {});
+    expect(screen.getByTestId('recap-detail')).toHaveTextContent('recap-a');
+
+    fireEvent.click(screen.getByRole('button', { name: 'open conversation-b' }));
+    expect(screen.getByTestId('conversation-detail')).toHaveTextContent('conversation-b');
+
+    harness.recaps = [linked, recap('recap-older', '2026-08-10')];
+    rerender(<ConversationSplitView />);
+    await act(async () => {});
+    expect(screen.queryByTestId('recap-detail')).not.toBeInTheDocument();
+    expect(screen.getByTestId('conversation-detail')).toHaveTextContent('conversation-b');
+  });
+
+  it('shows a linked recap from the list when its full copy cannot be read', async () => {
+    harness.query = 'recap=recap-a';
+    const { rerender } = render(<ConversationSplitView />);
+    await act(async () => {});
+    expect(screen.getByTestId('recap-detail')).toHaveTextContent('Loading recap-a');
+
+    harness.recaps = [recap('recap-a', '2026-08-11', 'A full day')];
+    rerender(<ConversationSplitView />);
+    await waitFor(() =>
+      expect(screen.getByTestId('recap-detail')).toHaveTextContent('A full day'),
     );
   });
 
@@ -405,10 +450,10 @@ describe('ConversationSplitView review regressions', () => {
     fireEvent.change(input, { target: { value: 'first' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
     fireEvent.change(input, { target: { value: 'draft' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('Search couldn’t load');
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load your search');
     expect(screen.queryByText('No conversations found')).not.toBeInTheDocument();
     expect(screen.queryByText('0 results')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(harness.performSearch).toHaveBeenCalledTimes(2);
     expect(harness.performSearch).toHaveBeenLastCalledWith('first');
   });
@@ -420,7 +465,9 @@ describe('ConversationSplitView review regressions', () => {
     const input = screen.getByRole('textbox', { name: 'Search conversations...' });
     fireEvent.change(input, { target: { value: 'offline' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Showing previous results');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Couldn’t load your search. Showing previous results',
+    );
     expect(screen.getByTestId('conversation-gallery')).toHaveTextContent('Alpha');
   });
 

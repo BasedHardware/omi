@@ -10,7 +10,9 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 func messageFilter(scope chatsessions.MessageScope) docstore.Filter {
@@ -200,7 +202,7 @@ func metadataObject(value any) map[string]any {
 
 func automaticMessage(fields map[string]any) bool {
 	meta := metadataObject(fields["metadata"])
-	if truthy(meta["chatFirstIntentId"]) || truthy(meta["chatFirstIntentSource"]) ||
+	if pyvalue.WithNumber(meta["chatFirstIntentId"]) || pyvalue.WithNumber(meta["chatFirstIntentSource"]) ||
 		meta["origin"] == "proactive_notification" || fields["message_source"] == "proactive_notification" {
 		return true
 	}
@@ -222,35 +224,11 @@ func automaticMessage(fields map[string]any) bool {
 	}
 	for _, item := range list {
 		block, ok := item.(map[string]any)
-		if ok && (truthy(block["coldStartSequence"]) || truthy(block["cold_start_sequence"])) {
+		if ok && (pyvalue.WithNumber(block["coldStartSequence"]) || pyvalue.WithNumber(block["cold_start_sequence"])) {
 			return true
 		}
 	}
 	return false
-}
-
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case json.Number:
-		n, err := v.Float64()
-		return err != nil || n != 0
-	case []any:
-		return len(v) != 0
-	case map[string]any:
-		return len(v) != 0
-	default:
-		return true
-	}
 }
 
 func gatedHistory() error {
@@ -303,6 +281,10 @@ func (s *Store) messageText(owner, text string, protection any) (string, error) 
 	case nil, "", "standard":
 		return text, nil
 	case "enhanced":
+		// A server version that stores this text plain keeps the row's level when it edits the text.
+		if !crypt.IsEnvelope(text) {
+			return text, nil
+		}
 		if s.codec == nil {
 			return "", gatedHistory()
 		}

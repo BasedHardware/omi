@@ -643,19 +643,17 @@ actor MemoryExportService {
 
   func fetchMemories(limit: Int) async throws -> [ServerMemory] {
     let pageSize = max(1, min(limit, 500))
-    do {
-      let remoteMemories: [ServerMemory] = try await Self.fetchAllCursorPages(pageSize: pageSize) {
-        pageLimit, cursor in
-        try await APIClient.shared.getMemoriesPage(
-          limit: pageLimit,
-          cursor: cursor,
-          includeArchive: true)
-      }
-      if !remoteMemories.isEmpty {
-        return remoteMemories
-      }
-    } catch {
-      log("MemoryExportService: Remote memory fetch failed, falling back to local cache: \(error)")
+    // A failed or cut-short server list ends the export: this Mac's own copy can be
+    // partial, and it would replace an earlier complete export while looking whole.
+    let remoteMemories: [ServerMemory] = try await Self.fetchAllCursorPages(pageSize: pageSize) {
+      pageLimit, cursor in
+      try await APIClient.shared.getMemoriesPage(
+        limit: pageLimit,
+        cursor: cursor,
+        includeArchive: true)
+    }
+    if !remoteMemories.isEmpty {
+      return remoteMemories
     }
 
     let localMemories: [ServerMemory] = try await Self.fetchAllPages(pageSize: pageSize) {

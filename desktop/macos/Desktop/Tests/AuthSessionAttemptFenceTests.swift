@@ -34,16 +34,16 @@ private actor AuthCommitLeaseGate {
 private actor AuthRefreshResponseGate {
   private var reached = false
   private var reachedWaiters: [CheckedContinuation<Void, Never>] = []
-  private var responseContinuation: CheckedContinuation<(Data, URLResponse), Never>?
+  private var response: (Data, URLResponse)?
+  private var responseWaiters: [CheckedContinuation<(Data, URLResponse), Never>] = []
 
   func waitForResponse() async -> (Data, URLResponse) {
     reached = true
     let waiters = reachedWaiters
     reachedWaiters.removeAll()
     waiters.forEach { $0.resume() }
-    return await withCheckedContinuation { continuation in
-      responseContinuation = continuation
-    }
+    if let response { return response }
+    return await withCheckedContinuation { responseWaiters.append($0) }
   }
 
   func waitUntilReached() async {
@@ -62,8 +62,9 @@ private actor AuthRefreshResponseGate {
       statusCode: 200,
       httpVersion: nil,
       headerFields: nil)!
-    responseContinuation?.resume(returning: (data, response))
-    responseContinuation = nil
+    self.response = (data, response)
+    for waiter in responseWaiters { waiter.resume(returning: (data, response)) }
+    responseWaiters = []
   }
 }
 
@@ -218,11 +219,13 @@ final class AuthSessionAttemptFenceTests: XCTestCase {
     let phaseBeforeSignOut = AuthState.shared.sessionPhase
 
     let signOutAttempt = auth.beginSessionAttempt()
+    var stayed = 0
     do {
       _ = try await auth.commitSignedOutSession(
         attempt: signOutAttempt,
         phase: .signedOut,
-        prepareLocalStorageTransition: { _, _ in throw PreparationFailure.injected })
+        prepareLocalStorageTransition: { _, _ in throw PreparationFailure.injected },
+        sessionStays: { stayed += 1 })
       XCTFail("Storage preparation failure must be surfaced")
     } catch PreparationFailure.injected {
       // Expected: the transition closure must not clear credentials or owner state.
@@ -233,6 +236,12 @@ final class AuthSessionAttemptFenceTests: XCTestCase {
     XCTAssertEqual(UserDefaults.standard.string(forKey: .authIdToken), "id-\(ownerA)")
     XCTAssertTrue(UserDefaults.standard.bool(forKey: .authIsSignedIn))
     XCTAssertEqual(AuthState.shared.sessionPhase, phaseBeforeSignOut)
+    XCTAssertEqual(stayed, 1, "the account that stays gets back what the sign-out put aside")
+
+    let signedOut = try await auth.commitSignedOutSession(
+      attempt: auth.beginSessionAttempt(), phase: .signedOut, sessionStays: { stayed += 1 })
+    XCTAssertTrue(signedOut)
+    XCTAssertEqual(stayed, 1)
   }
 
   func testReplacementCredentialsPublishAtomicallyWithTheirOwner() async throws {
@@ -362,6 +371,111 @@ final class AuthSessionAttemptFenceTests: XCTestCase {
     XCTAssertFalse(validationSucceeded)
     XCTAssertEqual(AuthState.shared.sessionPhase, .signedOut)
     XCTAssertNil(UserDefaults.standard.string(forKey: .authUserId))
+  }
+
+  /// No validation starts while a session is ending.
+  func testNoValidationStartsWhileTheSessionIsEnding() async throws {
+    let ownerA = makeOwnerID("ending")
+    let seeded = try await auth.commitSignedInSession(
+      tokens: tokens(for: ownerA), email: "a@example.test", attempt: auth.beginSessionAttempt())
+    XCTAssertTrue(seeded)
+    let response = AuthRefreshResponseGate()
+    auth.tokenRefreshHooks = AuthService.TokenRefreshHooks(dataForRequest: { _ in await response.waitForResponse() })
+    setenv("FIREBASE_API_KEY", "test-key", 1)
+    defer { unsetenv("FIREBASE_API_KEY") }
+
+    let ending = AuthCommitLeaseGate()
+    let attempt = auth.beginSessionAttempt()
+    let signOut = Task {
+      try await auth.commitSignedOutSession(
+        attempt: attempt, phase: .signedOut, prepareLocalStorageTransition: { _, _ in await ending.hold() })
+    }
+    await ending.waitUntilHeld()
+    let valid = await AuthSessionCoordinator.shared.ensureValidSession(trigger: .appBecameActive, auth: auth)
+    XCTAssertFalse(valid)
+    let lateRejection = Task { await auth.invalidateSession(reason: .definitiveRefreshFailure) }
+    let retry = Task { await auth.retryRestoredSession() }
+
+    // A request that needed a fresh token meanwhile gets its answer afterwards.
+    let refresh = Task { try await auth.getIdToken(forceRefresh: true) }
+    await response.waitUntilReached()
+    XCTAssertTrue(auth.isSessionAttemptCurrent(attempt), "a late rejection or a retry leaves the sign-out in charge")
+    XCTAssertEqual(AuthState.shared.sessionPhase, .authenticated)
+    await ending.release()
+    await lateRejection.value
+    let signedOut = try await signOut.value
+    XCTAssertTrue(signedOut)
+    await response.release(ownerID: ownerA)
+    await retry.value
+    let token = try? await refresh.value
+
+    XCTAssertNil(token)
+    XCTAssertNil(UserDefaults.standard.string(forKey: .authRefreshToken))
+    XCTAssertNil(UserDefaults.standard.string(forKey: .authUserId))
+    XCTAssertEqual(AuthState.shared.sessionPhase, .signedOut)
+    XCTAssertNil(auth.endingSessionAttempt)
+
+    let nextSignIn = auth.beginSessionAttempt()
+    await auth.invalidateSession(reason: .postRefreshHTTP401)
+    XCTAssertTrue(auth.isSessionAttemptCurrent(nextSignIn), "nor can it end the sign-in that follows")
+    XCTAssertEqual(AuthState.shared.sessionPhase, .signedOut)
+  }
+
+  /// Several requests can report the same expired session. Only the first ends it.
+  func testALateRejectionDoesNotEndTheSignInThatFollowsAnExpiredSession() async throws {
+    let ownerA = makeOwnerID("expired")
+    let seeded = try await auth.commitSignedInSession(
+      tokens: tokens(for: ownerA), email: "a@example.test", attempt: auth.beginSessionAttempt())
+    XCTAssertTrue(seeded)
+    await auth.invalidateSession(reason: .postRefreshHTTP401)
+    XCTAssertEqual(AuthState.shared.sessionPhase, .needsReauth)
+
+    let nextSignIn = auth.beginSessionAttempt()
+    await auth.invalidateSession(reason: .postRefreshHTTP401)
+    XCTAssertTrue(auth.isSessionAttemptCurrent(nextSignIn))
+    let signedIn = try await auth.commitSignedInSession(
+      tokens: tokens(for: ownerA), email: "a@example.test", attempt: nextSignIn)
+    XCTAssertTrue(signedIn)
+    XCTAssertEqual(AuthState.shared.sessionPhase, .authenticated)
+  }
+
+  /// A launch without a network keeps the saved account but never opened its
+  /// storage; whichever validation succeeds first has to.
+  func testFirstValidationAfterAnOfflineLaunchOpensTheAccountsStorage() async throws {
+    let ownerA = makeOwnerID("offline-launch")
+    let seeded = try await auth.commitSignedInSession(
+      tokens: tokens(for: ownerA),
+      email: "a@example.test",
+      attempt: auth.beginSessionAttempt())
+    XCTAssertTrue(seeded)
+    await RewindDatabase.shared.close()
+    RewindDatabase.currentUserId = nil
+    AuthState.shared.transition(to: .recoveryRequired)
+    XCTAssertFalse(auth.savedOwnerStorageIsOpen())
+
+    let authenticated = expectation(forNotification: .sessionDidAuthenticate, object: nil)
+    let valid = await AuthSessionCoordinator.shared.ensureValidSession(trigger: .restoreValidation, auth: auth)
+
+    XCTAssertTrue(valid)
+    await fulfillment(of: [authenticated], timeout: 1)
+    XCTAssertEqual(AuthState.shared.sessionPhase, .authenticated)
+    XCTAssertEqual(RewindDatabase.currentUserId, ownerA)
+    XCTAssertEqual(UserDefaults.standard.string(forKey: .authUserId), ownerA)
+    XCTAssertTrue(auth.savedOwnerStorageIsOpen())
+  }
+
+  /// The automation owner is the effective one, so its storage is the open one.
+  func testStorageOfAnAutomationOwnerCountsAsOpen() async throws {
+    let fixture = RuntimeOwnerAuthorityTestFixture()
+    let ownerA = makeOwnerID("signed-in")
+    let ownerB = makeOwnerID("automation")
+    await fixture.establish(authOwnerID: ownerA, automationOverrideID: ownerB)
+    RewindDatabase.currentUserId = ownerB
+    XCTAssertTrue(auth.savedOwnerStorageIsOpen(allowAutomationOverride: true))
+    XCTAssertFalse(auth.savedOwnerStorageIsOpen(allowAutomationOverride: false))
+    RewindDatabase.currentUserId = ownerA
+    XCTAssertFalse(auth.savedOwnerStorageIsOpen(allowAutomationOverride: true))
+    await fixture.restore()
   }
 
   private func tokens(for ownerID: String) -> AuthService.FirebaseTokenResult {

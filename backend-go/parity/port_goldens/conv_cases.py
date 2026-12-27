@@ -1218,7 +1218,9 @@ def disclosure_cases() -> list[dict]:
     kept = {'claims': [mine(0, 2.2), mine(4.8, 7)]}
     gap = {'transcript_segments': _cut_lines((0, 2), (5, 7))}
     add('whole', {'r': whole}, note='nothing deleted: the stored card', opened=True)
-    add('middle', {'r': {**kept, 'deleted_spans': [span(2.2, 4.8)]}}, note='the middle line is gone', opened=True)
+    preferences = {'starred': True, 'folder_id': 'work'}
+    deleted = [span(2.2, 4.8)]
+    add('middle', {'r': {**kept, 'deleted_spans': deleted}}, card=preferences, note='the middle line is gone', opened=True)
     add('across', {'r': {**whole, 'deleted_spans': [span(4, 5.5)]}}, note='a cut across two lines drops both')
     add('all', {'r': {**whole, 'deleted_spans': [span(-1, 8)]}}, note='nothing left: 404', opened=True)
     add('elsewhere', {'r': {**whole, 'deleted_spans': [span(20, 30)]}}, note='a cut outside the card hides nothing')
@@ -1272,6 +1274,15 @@ def disclosure_cases() -> list[dict]:
         note='still recording: the first claim starts after the card')  # fmt: skip
     add('emptied', {'r': whole}, card={'transcript_segments': []}, note='notes without their lines: 404')
     add('silent-middle', {'r': {**whole, 'deleted_spans': [span(2.2, 4.8)]}}, card=silent, note='nothing left: 404')
+    add('boundary', {'r': {'claims': [mine(0.5, 7)]}}, card=preferences, opened=True)
+    add('restored', {'r': whole}, card=preferences, opened=True)
+    add('boundary-deleted', {'r': {'claims': [mine(0.5, 7)], 'deleted_spans': deleted}}, card=preferences, opened=True)
+    add(
+        'past-end',
+        {'r': {'claims': [], 'deleted_spans': [span(8, 9)]}},
+        card={**preferences, 'transcript_segments': _cut_lines((5, 9))},
+        opened=True,
+    )
     return out
 
 

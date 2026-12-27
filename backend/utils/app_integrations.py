@@ -54,6 +54,7 @@ from models.chat import Message
 from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.conversation_enums import ConversationSource
+from utils.conversations import history_gate
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.render import conversations_to_string
 from utils.conversations.search import keyword_search_conversation_ids
@@ -244,7 +245,8 @@ async def trigger_external_integrations(
     Finalization workers provide a durable key so a lease replay can safely
     retry an interrupted external fanout without creating a second effect.
     They also require a delivery acknowledgement, preserving the existing
-    best-effort behavior for non-finalization callers.
+    best-effort behavior for non-finalization callers. A retry reaches only the
+    apps that have not answered this key yet.
 
     `last_delivery_attempt` marks the finalization job's terminal attempt: the
     retry budget is spent, so a failed delivery is dropped with telemetry
@@ -262,12 +264,12 @@ async def trigger_external_integrations(
         x_app_platform=getattr(conversation, 'client_platform', None),
         user_agent=None,
     )
-    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid)
+    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_on_conversation_creation() and app.enabled]
     if not filtered_apps:
         return []
 
-    results = {}
+    messages: list = []
     failed_deliveries: list[str] = []
     # Keep safe exception type names only; local config errors can contain secret values.
     processing_failures: list[str] = []
@@ -277,6 +279,11 @@ async def trigger_external_integrations(
             return
 
         if await run_blocking(db_executor, is_app_webhook_disabled, app.id):
+            return
+
+        if idempotency_key and await run_blocking(
+            db_executor, redis_db.is_app_delivery_settled, idempotency_key, app.id
+        ):
             return
 
         conversation_dict = redact_conversation_for_integration(conversation_to_dict(conversation))
@@ -396,10 +403,36 @@ async def trigger_external_integrations(
                             reason='auth' if response.status_code in (401, 403) else 'policy',
                             outcome='degraded',
                         )
+                        if idempotency_key:
+                            await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
                 return
 
             journey_attempt.succeed()
             cb.record_success()
+
+            try:
+                message = response.json().get('message', '')
+            except Exception:
+                message = ''
+            if message and isinstance(message, str):
+                # Before the app counts as settled: a retry skips a settled app, so its words must be kept by then.
+                try:
+                    stored = await run_blocking(
+                        db_executor,
+                        add_app_message,
+                        message,
+                        app.id,
+                        uid,
+                        conversation.id,
+                        delivery_key=idempotency_key,
+                    )
+                except Exception as e:
+                    logger.error('App message was not stored app=%s error=%s', app.id, type(e).__name__)
+                    processing_failures.append(type(e).__name__)
+                    return
+                messages.append(stored)
+            if idempotency_key:
+                await run_blocking(db_executor, redis_db.mark_app_delivery_settled, idempotency_key, app.id)
             await run_blocking(db_executor, record_app_webhook_success, app.id)
 
             if app.uid is not None:
@@ -421,12 +454,6 @@ async def trigger_external_integrations(
                     UsageHistoryType.memory_created_external_integration,
                     conversation_id=conversation.id,
                 )
-
-            try:
-                if message := response.json().get('message', ''):
-                    results[app.id] = message
-            except Exception:
-                pass
         except ConversationMarkersUnavailable:
             # Internal read failures must not count against the endpoint's health.
             journey_attempt.fail('dependency_unavailable')
@@ -466,11 +493,6 @@ async def trigger_external_integrations(
     if failed_deliveries:
         raise ExternalIntegrationFanoutError(f'{len(failed_deliveries)} durable integration deliveries failed')
 
-    messages = []
-    for key, message in results.items():
-        if not message:
-            continue
-        messages.append(await run_blocking(db_executor, add_app_message, message, key, uid, conversation.id))
     return messages
 
 
@@ -519,7 +541,7 @@ def _retrieve_contextual_memories(uid: str, user_context):
             return []
         conversation_ids = keyword_search_conversation_ids(uid=uid, query=question, limit=5)
         convos = conversations_db.get_conversations_by_id(uid, conversation_ids) if conversation_ids else []
-        return [c for c in convos if not c.get('is_locked')]
+        return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
     with generated_compute_scope(uid):
         vector = generate_embedding(question) if isinstance(question, str) and question else [0] * 3072
     logger.info(f"query_vectors vector: {vector[:5]}")
@@ -542,7 +564,7 @@ def _retrieve_contextual_memories(uid: str, user_context):
         dates=filter_list('dates'),
     )
     convos = conversations_db.get_conversations_by_id(uid, memories_id)
-    return [c for c in convos if not c.get('is_locked')]
+    return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
 
 
 def _hit_proactive_notification_rate_limits(uid: str, app: App):

@@ -1263,9 +1263,13 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
             for key in [key for key, row in memory_map.items() if row['conversation_id'] == cid]:
                 del memory_map[key]
 
-    calls = {'vector': [], 'index': [], 'survivor': [], 'batch_purge': []}
+    calls = {'vector': [], 'index': [], 'survivor': [], 'batch_purge': [], 'voice': []}
     monkeypatch.setattr(merge_conversations, 'firestore_db', store)
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(
+        merge_conversations, 'delete_voice_samples_taught_from', lambda _uid, ids, **_k: calls['voice'].extend(ids)
+    )
+    monkeypatch.setattr(merge_conversations.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     # Merge-source tombstone writes go through their own module-level client;
     # bind it to the same fake store or the write hits real Firestore.
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)
@@ -1322,6 +1326,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
         assert cid in calls['vector']
     assert sorted(calls['batch_purge']) == ['g1', 'g2', 'n']
     assert calls['survivor'] == ['p']
+    assert sorted(calls['voice']) == ['g1', 'g2', 'n', 'p']
     assert not memory_map
     assert not task_map
     assert not blobs
@@ -1353,11 +1358,71 @@ def test_ordinary_retry_follows_a_multihop_chain(world, discarded):
     assert len(ids) == len(set(ids))
 
 
-def test_ordinary_target_hint_falls_back_without_chain_checks(world):
+def _merged_by_a_person(world, *, then=()):
+    """``g1`` was merged into ``n``, and ``n`` perhaps into another one. No sync wrote the new rows to its index."""
+    world.add('n', 0, 10)
+    world.add('g1', 0, 10)
+    _tombstone(world, 'g1', merged_into='n', transcript_corrections_moved_to='n')
+    world.raw('n')['sync_merged_from'] = ['g1']
+    end = 'n'
+    for cid in then:
+        world.add(cid, 0, 10)
+        _tombstone(world, end, merged_into=cid, transcript_corrections_moved_to=cid)
+        world.raw(cid)['sync_merged_from'] = [end]
+        end = cid
+    return end
+
+
+@pytest.mark.parametrize('flatten', ['on', 'off'])
+@pytest.mark.parametrize('then', [(), ('m',), tuple(f'm{i}' for i in range(12))])
+def test_late_audio_for_a_merged_conversation_joins_the_living_one_once(world, monkeypatch, then, flatten):
+    monkeypatch.setenv(config.SMART_MERGE_FLATTEN_ENV, flatten)
+    living = _merged_by_a_person(world, then=then)
+    before = len(world.transcript(living))
+    for _ in range(2):
+        upload = _sync_chunk('wal-late', 10, minutes=1)
+        upload['transcript_segments'][0]['speaker_id_scope'] = 'sync:wal-late'  # Every sync upload names its file.
+        result, created, _ = _assign(world, upload, target_id='g1')
+        assert (result['id'], created) == (living, False)
+        assert len(world.transcript(living)) == before + 1
+    assert _visible(world) == [living]
+
+
+def test_late_audio_from_another_time_does_not_join_the_living_conversation(world):
+    living = _merged_by_a_person(world, then=('m',))
+    before = deepcopy(world.raw(living))
+    result, created, _ = _assign(world, _sync_chunk('wal-late', 60, minutes=1), target_id='g1')
+    assert (result['id'], created) == ('wal-late', True)
+    assert world.raw(living) == before
+
+
+@pytest.mark.parametrize('row_left', [True, False])
+def test_late_audio_is_refused_once_the_living_conversation_is_deleted(world, row_left):
+    living = _merged_by_a_person(world, then=('m',))
+    world.store.rows[('users', UID, 'deleted_conversations', living)] = {'conversation_id': living}
+    if not row_left:
+        del world.store.rows[_path(living)]
+    with pytest.raises(SyncAssignmentSuperseded):
+        _assign(world, _sync_chunk('wal-late', 10, minutes=1), target_id='g1')
+    assert _path('wal-late') not in world.store.rows
+
+
+@pytest.mark.parametrize('broken', ['loop', 'missing', 'too long'])
+def test_late_audio_is_matched_by_time_when_the_redirects_lead_nowhere(world, broken):
+    living = _merged_by_a_person(world, then=[f'm{i}' for i in range(20 if broken == 'too long' else 1)])
+    if broken == 'loop':
+        _tombstone(world, living, merged_into='g1')
+    if broken == 'missing':
+        del world.store.rows[_path(living)]
+    result, created, _ = _assign(world, _sync_chunk('wal-late', 10, minutes=1), target_id='g1')
+    assert (result['id'], created) == ('wal-late', True)
+
+
+@pytest.mark.parametrize('start,joins', [(60, 'wal-legacy'), (11, 'p')])
+def test_ordinary_target_hint_follows_the_chain_only_for_audio_of_that_time(world, start, joins):
     _ordinary_chain(world)
-    result, created, _ = _assign(world, _sync_chunk('wal-legacy', 60, minutes=1), target_id='g1')
-    assert result['id'] == 'wal-legacy'
-    assert created is True
+    result, created, _ = _assign(world, _sync_chunk('wal-legacy', start, minutes=1), target_id='g1')
+    assert (result['id'], created) == (joins, joins != 'p')
     assert world.raw('g1')['sync_merged_into'] == 'n'
     assert world.raw('n')['sync_merged_into'] == 'p'
 

@@ -177,22 +177,24 @@ struct FolderFormSheet: View {
 
     isSaving = true
     Task {
+      let saved: Bool
       if let folder = folder {
-        await appState.updateFolder(
+        saved = await appState.updateFolder(
           folder.id,
           name: trimmedName,
           description: descriptionText.isEmpty ? nil : descriptionText,
           color: selectedColor
         )
       } else {
-        _ = await appState.createFolder(
+        let created = await appState.createFolder(
           name: trimmedName,
           description: descriptionText.isEmpty ? nil : descriptionText,
           color: selectedColor
         )
+        saved = created != nil
       }
       isSaving = false
-      onDismiss()
+      if saved { onDismiss() }
     }
   }
 }
@@ -322,9 +324,9 @@ struct DeleteFolderSheet: View {
   private func performDelete() {
     isDeleting = true
     Task {
-      await appState.deleteFolder(folder.id, moveToFolderId: moveToFolderId)
+      let deleted = await appState.deleteFolder(folder.id, moveToFolderId: moveToFolderId)
       isDeleting = false
-      onDismiss()
+      if deleted { onDismiss() }
     }
   }
 }

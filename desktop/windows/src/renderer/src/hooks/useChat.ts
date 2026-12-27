@@ -46,6 +46,7 @@ import {
   type ChatEvidenceReferenceEnvelope
 } from '../../../shared/knowledgeLedger'
 import { createChatQuotaGate, type ChatQuotaGate } from '../lib/chatQuotaGate'
+import { toast } from '../lib/toast'
 import { showUsageLimit } from '../lib/usageLimit'
 
 // Main-window pre-send quota gate (Mac AgentBridge.quotaExceeded parity).
@@ -142,7 +143,12 @@ export type UseChat = {
   // plan, approval + execution happen via a NATIVE Windows dialog (main process),
   // so it works identically from the main window and the bar. `fromVoice`
   // requests that the assistant's reply be spoken (TTS) once it's assembled.
-  send: (text: string, opts?: { fromVoice?: boolean; idempotencyKey?: string }) => Promise<void>
+  /** `onRefused` runs when nothing was sent (usage limit, a file that did not
+   *  upload), so the caller can put the typed text back. */
+  send: (
+    text: string,
+    opts?: { fromVoice?: boolean; idempotencyKey?: string; onRefused?: () => void }
+  ) => Promise<void>
   /** Clear the thread to a fresh conversation. */
   reset: () => void
   /** Record a COMPLETED native realtime-hub voice turn (user transcript + assistant
@@ -1020,7 +1026,7 @@ export function useChat(): UseChat {
 
   const send = async (
     text: string,
-    opts?: { fromVoice?: boolean; idempotencyKey?: string }
+    opts?: { fromVoice?: boolean; idempotencyKey?: string; onRefused?: () => void }
   ): Promise<void> => {
     // Re-entrancy latch (sendingRef is the always-current mirror of `sending`).
     // A send is allowed with text OR with staged attachments (Mac parity —
@@ -1033,9 +1039,9 @@ export function useChat(): UseChat {
       const verdict = await mainChatQuotaGate.check()
       if (verdict.blocked) {
         showUsageLimit('chat')
+        opts?.onRefused?.()
         return
       }
-      mainChatQuotaGate.recordQuery()
     }
     const fromVoice = !!opts?.fromVoice
     setBusy(true)
@@ -1061,6 +1067,21 @@ export function useChat(): UseChat {
     let sentAttachments: ChatAttachment[] | undefined
     if (getPendingAttachments().length > 0) {
       await awaitUploadsSettled()
+      // Dismissed, or another chat opened, during the upload: the latch, the box and
+      // the pending files belong to whatever came next.
+      if (!isCurrent()) return
+      // A file that did not upload stops the send, as on macOS: the question is
+      // usually about that file. Only for a caller that can take the text back.
+      const failed = getPendingAttachments().filter((a) => a.status === 'failed')
+      if (failed.length > 0 && opts?.onRefused) {
+        toast('Message not sent', {
+          tone: 'error',
+          body: `Couldn’t upload ${failed.map((a) => a.name).join(', ')}. Remove it or add it again, then send.`
+        })
+        setBusy(false)
+        opts.onRefused()
+        return
+      }
       const uploaded = getPendingAttachments().filter((a) => a.status === 'uploaded' && a.serverId)
       sendFileIds = uploaded.map((a) => a.serverId as string)
       sentAttachments = uploaded.map((a) => ({
@@ -1080,6 +1101,8 @@ export function useChat(): UseChat {
       // The message now owns these files; clear the composer's pending list.
       clearAttachments()
     }
+    // Counted only here: nothing above has sent anything yet.
+    if (auth.currentUser) mainChatQuotaGate.recordQuery()
     const userMsg: ChatMsg = {
       id: crypto.randomUUID(),
       role: 'user',

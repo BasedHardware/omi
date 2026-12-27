@@ -320,15 +320,6 @@ class FirestoreTransaction:
     def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         return self._check_privacy(uid, conversation_ids, expected_generation)
 
-    def _check_journal_generation(self, uid: str, generation: int | None) -> None:
-        """Refuse a journal job whose generation was revoked, as authorize_buffered_writes does at flush."""
-        if generation is None:
-            return
-        from database.pendant_journal_intake import check_journal_generation
-
-        self.direct_reads.add('pendant_journal_owner')
-        check_journal_generation(self.client, self.transaction, uid, generation)
-
     def _probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         self.direct_reads.add('privacy')
         return self._check_privacy(uid, conversation_ids, expected_generation, site='probe')
@@ -666,7 +657,7 @@ class FirestoreStore:
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revocation-only write, allowed after privacy rejects ordinary job writes."""
-        from database.batch_pipeline_privacy import BatchPrivacyBlocked
+        from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked
         from database.batch_pipeline_projection_protocol import normalized_binding
 
         ref = self.client.collection(f'{self.namespace}_jobs').document(segment_id)
@@ -689,12 +680,9 @@ class FirestoreStore:
                     conversation_ids=ids,
                     expected_generation=binding.privacy_generation,
                 )
-                # A revoked journal generation leaves the account privacy row unchanged.
-                if job.get('journal_generation') is not None:
-                    from database.pendant_journal_intake import check_journal_generation
-
-                    check_journal_generation(self.client, transaction, binding.owner_id, job['journal_generation'])
-            except BatchPrivacyBlocked:
+            except BatchPrivacyBlocked as error:
+                if error.reason in STRUCTURAL_REASONS:
+                    return False
                 batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})
                 return True
@@ -1224,6 +1212,8 @@ def due_page(
 # beyond the bound. The observer and pager report that incomplete scan as
 # blindness; retiring holds themselves stays with the custody track.
 OLDEST_POLICY_HOLD_SCAN_LIMIT = 500
+# A hold that lasts until the plan or the no-server-text list changes.
+PARKED_REASONS = frozenset({'allowance_exhausted', 'server_text_off'})
 
 
 def allowance_held_count(client: Any, namespace: str) -> int:
@@ -1246,8 +1236,8 @@ def is_allowance_policy_hold(job: dict[str, Any]) -> bool:
     """
     decision = job.get('compute_decision')
     if not decision:
-        return (job.get('last_policy_hold') or {}).get('reason') == 'allowance_exhausted'
-    return decision.get('outcome') == 'held' and decision.get('reason') == 'allowance_exhausted'
+        return (job.get('last_policy_hold') or {}).get('reason') in PARKED_REASONS
+    return decision.get('outcome') == 'held' and decision.get('reason') in PARKED_REASONS
 
 
 def is_policy_hold(job: dict[str, Any], now: float | None = None) -> bool:

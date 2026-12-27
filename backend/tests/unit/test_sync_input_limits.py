@@ -67,6 +67,14 @@ def test_untrusted_codec_metadata_cannot_allocate_unbounded_buffers(filename):
         limits.validate_backfill_uploads([uploaded(name=filename)])
 
 
+@pytest.mark.parametrize(
+    'size,samples',
+    [('', 160), ('_fs160', 160), ('_fs320', 320), ('_fs1920', 1920), ('_fs480', 1920), ('_fs' + '9' * 5000, 1920)],
+)
+def test_the_decoder_makes_room_only_for_sizes_opus_has(size, samples):
+    assert limits.opus_frame_samples(f'audio_omi_opus_16000_1{size}_1710000000.bin') == samples
+
+
 def test_staged_attempt_revalidates_the_actual_bytes(tmp_path, monkeypatch):
     path = tmp_path / 'audio_phonemic_pcm16_16000_1_fs160_1710000000.bin'
     path.write_bytes(uploaded().file.read())

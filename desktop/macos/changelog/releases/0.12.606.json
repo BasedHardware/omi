@@ -1,0 +1,7 @@
+{
+  "version": "0.12.606",
+  "date": "2026-12-26",
+  "changes": [
+    "Improved recording recovery when switching to on-device transcription and cleared import progress on sign-out"
+  ]
+}

@@ -36,6 +36,10 @@ GRACE = timedelta(minutes=2)
 _PART_ID = re.compile(r'[0-9a-f]{64}')
 
 
+class TranscriptRetirementQueueFull(transcript_multipart.InvalidMultipartTranscript):
+    """One more edit would queue more than MAX_QUEUED_PARTS superseded parts."""
+
+
 def live_ids(value: Any, *, cid: str | None = None) -> frozenset[str]:
     if transcript_multipart.is_multipart(value):
         manifest = transcript_multipart.Manifest.parse(value)
@@ -97,7 +101,7 @@ def plan_marker(transaction, card, retiring: frozenset[str]):
     snapshot = marker.get(transaction=transaction, retry=None)
     prior = _queued(snapshot.to_dict() or {}) if snapshot.exists else {}
     if len(prior.keys() | retiring) > MAX_QUEUED_PARTS:
-        raise transcript_multipart.InvalidMultipartTranscript('transcript retirement queue is full')
+        raise TranscriptRetirementQueueFull('transcript retirement queue is full')
     retained = {key: stamp for key, stamp in prior.items() if key not in retiring}
     oldest = min(retained.values()) if retained else firestore.SERVER_TIMESTAMP
     # Every re-retirement gets a new server commit timestamp even if the ID is in the marker.

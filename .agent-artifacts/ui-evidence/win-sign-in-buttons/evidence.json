@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-sign-in-before.png",
+      "platform": "desktop-windows",
+      "description": "Before: the Apple button shows a drawn fruit and the two buttons have different widths. The app has one dark theme; light mode gives the identical image. Synthetic data.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "002-desktop-windows-sign-in-after.png",
+      "platform": "desktop-windows",
+      "description": "After: Apple mark, and both buttons have the same width. The app has one dark theme; light mode gives the identical image. Synthetic data.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "003-desktop-windows-general-before.png",
+      "platform": "desktop-windows",
+      "description": "Before: Settings, General with the Sign-language translation row. The app has one dark theme; light mode gives the identical image. Synthetic data.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "004-desktop-windows-general-after.png",
+      "platform": "desktop-windows",
+      "description": "After: Settings, General without the Sign-language translation row. The app has one dark theme; light mode gives the identical image. Synthetic data.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}

@@ -391,6 +391,20 @@ def test_unindexed_historical_word_and_phrase_order(keyword_search, phrase, expe
     repo.history.search.assert_not_called()
 
 
+@pytest.mark.parametrize('stored, incomplete', [(31, False), (32, True)])
+def test_a_full_window_is_reported_even_when_some_of_its_rows_are_hidden(
+    service_mod, keyword_search, monkeypatch, stored, incomplete
+):
+    repo, store, scan, add, counter = keyword_search
+    report = Mock()
+    monkeypatch.setattr(service_mod, 'mark_search_incomplete', report)
+    for index in range(stored):
+        add(f'row-{index}', 'garden', age=index, hidden=index == 0)
+
+    assert repo.search(UID, 'red orchid') == []
+    assert report.called is incomplete
+
+
 def test_full_page_reserves_only_one_whole_phrase_slot(service_mod, keyword_search):
     repo, store, scan, add, counter = keyword_search
     repo._canonical.search.return_value = [

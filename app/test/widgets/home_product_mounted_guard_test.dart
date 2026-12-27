@@ -1,17 +1,27 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_core_platform_interface/test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:nested/nested.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/mobile/mobile_app.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/home/page.dart';
+import 'package:omi/pages/onboarding/wrapper.dart';
+import 'package:omi/pages/paywall/superwall_paywall_page.dart';
+import 'package:omi/pages/paywall/trial_paywall_page.dart';
+import 'package:omi/pages/settings/restore_account.dart';
+import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/announcement_provider.dart';
 import 'package:omi/providers/app_provider.dart';
@@ -27,16 +37,22 @@ import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/account_cutover/account_cutover_control.dart';
+import 'package:omi/services/account_cutover/account_cutover_control_client.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/services/notifications.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/startup_auth.dart';
 
 import '../../integration_test/journeys/support/hermetic_boot.dart';
+import '../helpers/known_account_auth.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('HomePageWrapper does not enable notifications after dispose during permission await', (tester) async {
+  Future<void> boot(WidgetTester tester) async {
     _stubPlugins(permissionStatusDelay: const Duration(milliseconds: 50));
     setupFirebaseCoreMocks();
     if (Firebase.apps.isEmpty) {
@@ -60,7 +76,68 @@ void main() {
     });
     addTearDown(JourneyHermeticBoot.stop);
     addTearDown(AccountCutoverRuntime.instance.resetForTesting);
+  }
 
+  final silent = AccountCutoverControlClient(fetch: () => Completer<AccountCutoverFetchResult>().future);
+  final allows = AccountCutoverControlClient(
+      fetch: () async => AccountCutoverFetchResult.success(AccountCutoverControl.legacyDefault()));
+
+  for (final (name, answer, control) in <(String, Future<http.Response> Function(), AccountCutoverControlClient)>[
+    ('says nothing', serverSaysNothing, silent),
+    ('is too busy', () async => http.Response('', 503), silent),
+    ('answers', () async => http.Response('{"pending_deletion": false}', 200), allows),
+  ]) {
+    testWidgets('a start while the server $name opens Home: no setup, no sign-in, no paywall', (tester) async {
+      await boot(tester);
+      final uid = SharedPreferencesUtil().uid;
+      unawaited(
+          AccountCutoverRuntime.instance.bindAuthenticatedOwner(uid, client: control, waitAtMost: startupAuthTimeout));
+      await tester.pump(startupAuthTimeout);
+
+      // The server says nothing about the plan either.
+      final auth = KnownAccountAuth(uid, answer: answer);
+      await JourneyHermeticBoot.pumpPage(tester,
+          page: const MobileApp(), providers: _homeProviders(auth: auth, capture: _NoRecording()));
+      if (answer == serverSaysNothing) {
+        await tester.pump(startupAuthTimeout - const Duration(seconds: 1));
+        expect(find.byType(HomePage), findsNothing);
+      }
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 5));
+
+      expect(find.byType(HomePage), findsOneWidget);
+      expect(find.byType(OnboardingWrapper), findsNothing);
+      for (final paywall in [SuperwallPaywallPage, TrialPaywallPage, PlansSheet]) {
+        expect(find.byType(paywall), findsNothing);
+      }
+      expect(auth.requiresReauthentication, isFalse);
+      expect(SharedPreferencesUtil().uid, uid);
+      expect(SharedPreferencesUtil().onboardingCompleted, isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      // Home keeps asking for a push token until the session ends.
+      AuthService.installLocalHarnessTokenGateway(ScriptableGateway(user: null));
+      await NotificationService.instance.register();
+      await tester.pump(const Duration(milliseconds: 2100));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('an account that is being deleted gets no Home, whatever the other check says', (tester) async {
+    await boot(tester);
+    final auth = KnownAccountAuth(
+      SharedPreferencesUtil().uid,
+      answer: () async => http.Response('{"pending_deletion": true}', 200),
+    );
+    await JourneyHermeticBoot.pumpPage(tester, page: const MobileApp(), providers: _homeProviders(auth: auth));
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byType(RestoreAccount), findsOneWidget);
+    expect(find.byType(HomePage), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('HomePageWrapper does not enable notifications after dispose during permission await', (tester) async {
+    await boot(tester);
     expect(SharedPreferencesUtil().notificationsEnabled, isFalse);
 
     await JourneyHermeticBoot.pumpPage(tester, page: const HomePageWrapper(), providers: _homeProviders());
@@ -81,10 +158,17 @@ void main() {
   });
 }
 
-List<SingleChildWidget> _homeProviders() {
+/// Home starts a recording that waits for a file, and would go on after the test has closed Home.
+class _NoRecording extends CaptureProvider {
+  _NoRecording() : super(localSegmentStore: LocalSegmentStore.disabled());
+  @override
+  Future streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async {}
+}
+
+List<SingleChildWidget> _homeProviders({AuthenticationProvider? auth, CaptureProvider? capture}) {
   return [
-    ChangeNotifierProvider(create: (_) => AuthenticationProvider(initializeListeners: false)),
-    ChangeNotifierProvider(create: (_) => CaptureProvider(localSegmentStore: LocalSegmentStore.disabled())),
+    ChangeNotifierProvider(create: (_) => auth ?? AuthenticationProvider(initializeListeners: false)),
+    ChangeNotifierProvider(create: (_) => capture ?? CaptureProvider(localSegmentStore: LocalSegmentStore.disabled())),
     ChangeNotifierProvider(create: (_) => LocalRecordingsProvider(initialize: false)),
     ChangeNotifierProvider(
       create: (_) => DeviceProvider(

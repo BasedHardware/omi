@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart' show CupertinoPageTransition, CupertinoRouteTransitionMixin;
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
@@ -12,7 +10,6 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/services/billing/play_billing.dart';
-import 'package:omi/utils/analytics/lag_recorder.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show CheckoutOpenedProvider, UpgradeBillingProviderStage;
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -111,14 +108,7 @@ abstract final class PaywallCheckout {
           if (!context.mounted || provider.accountSession != account) return PaywallCheckoutOutcome.failed;
           if (paid) return PaywallCheckoutOutcome.alreadyPaid;
         }
-        // Checkout's 409 is an existing subscription, not a pending cancellation.
-        report(
-          paymentRefusalMessage(session) ??
-              (session['status_code'] == 409
-                  ? l10n.checkoutExistingSubscription
-                  : session['detail'] as String? ?? l10n.couldNotProcessSubscription),
-          error: true,
-        );
+        report(refusalText(session, l10n), error: true);
         // The server now sells this client through Google Play: read the plan again so the paywall shows Play.
         if (session['code'] == useGooglePlayCode) await provider.fetchSubscription(fresh: true);
         return PaywallCheckoutOutcome.failed;
@@ -159,14 +149,9 @@ abstract final class PaywallCheckout {
           provider: CheckoutOpenedProvider.stripe,
         ),
       );
-      final bool? completed;
-      if (superwallPaywall && defaultTargetPlatform == TargetPlatform.iOS) {
-        final route = _EmbeddedCheckoutRoute(payment);
-        lagRouteLabels[route] = payment.runtimeType.toString();
-        completed = await Navigator.of(context).push(route);
-      } else {
-        completed = await routeToPage(context, payment);
-      }
+      final bool? completed = await (superwallPaywall
+          ? routeOverSuperwall(context, payment)
+          : routeToPage(context, payment, fullWindow: true));
       if (completed != true) {
         PlatformManager.instance.analytics.upgradeCancelled();
         return PaywallCheckoutOutcome.cancelled;
@@ -189,10 +174,24 @@ abstract final class PaywallCheckout {
     }
   }
 
-  /// Existing Stripe subscriptions can return an uncoded 400 or a trial refusal.
+  /// Existing Stripe subscriptions can return a 409, an uncoded 400 or a trial refusal.
   /// Google Play refusals have their own provider-specific handling.
   static bool shouldRecheckPlan(Map<String, dynamic> refusal) =>
-      refusal['status_code'] == 400 && (refusal['code'] == null || refusal['code'] == 'trial_unavailable');
+      const [400, 409].contains(refusal['status_code']) &&
+      (refusal['code'] == null || refusal['code'] == 'trial_unavailable');
+
+  /// The server's exact answer when Stripe already holds a paid plan its record does not show yet.
+  static const _pendingSyncDetail = 'User already has an active subscription (pending sync)';
+
+  /// What the reader is told about a refused checkout. An existing subscription, answered as a 409 or
+  /// as [_pendingSyncDetail], is said in the app's language and is never a pending cancellation.
+  static String refusalText(Map<String, dynamic> refusal, AppLocalizations l10n) {
+    final message = paymentRefusalMessage(refusal);
+    if (message != null) return message;
+    final detail = refusal['detail'] as String?;
+    if (refusal['status_code'] == 409 || detail == _pendingSyncDetail) return l10n.checkoutExistingSubscription;
+    return detail ?? l10n.couldNotProcessSubscription;
+  }
 
   /// Reconcile a refused checkout with the server. A failed read can retain a cached plan.
   static Future<bool> refreshPaidPlan(UsageProvider provider) async {
@@ -458,28 +457,4 @@ void showRestoreNoPlanFeedback(BuildContext context) {
           }
         : null,
   );
-}
-
-/// The iOS plugin reloads the paywall when its platform view leaves the window.
-/// Keep it mounted under the full-screen Stripe page so Back preserves the plan
-/// and the SDK does not count a second presentation.
-class _EmbeddedCheckoutRoute extends PageRoute<bool> with CupertinoRouteTransitionMixin<bool> {
-  _EmbeddedCheckoutRoute(this.page);
-
-  final PaymentWebViewPage page;
-
-  @override
-  String? get title => null;
-
-  @override
-  bool get maintainState => true;
-
-  @override
-  bool get opaque => false;
-
-  @override
-  Widget buildContent(BuildContext context) => page;
-
-  @override
-  DelegatedTransitionBuilder? get delegatedTransition => CupertinoPageTransition.delegatedTransition;
 }

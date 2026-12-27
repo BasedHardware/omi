@@ -36,6 +36,7 @@ class SpeechClock:
         self.started_at: Optional[float] = None
         self.last_speech_at: Optional[float] = None
         self.failed = False
+        self.detected_ms = 0
         self._state, self._context = make_fresh_state()
         self._samples = np.zeros(0, dtype=np.float32)
         self._remainder = b''
@@ -44,6 +45,8 @@ class SpeechClock:
 
     def _accept_probability(self, prob: float, at: float) -> None:
         self._run = self._run + 1 if prob > SPEECH_THRESHOLD else 0
+        if self._run:
+            self.detected_ms += VAD_WINDOW_SAMPLES * 1000 // VAD_SAMPLE_RATE
         if self._run >= MIN_SPEECH_WINDOWS:
             self.last_speech_at = at
 

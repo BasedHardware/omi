@@ -18,16 +18,20 @@ import (
 
 // store supplies controlled pointer reads for the Redis fallback tests.
 type store struct {
-	mu      sync.Mutex
-	release *rules.PointerRelease
-	err     error
-	reads   int
+	mu           sync.Mutex
+	release      *rules.PointerRelease
+	err          error
+	reads        int
+	beforeReturn func()
 }
 
 func (s *store) Read(context.Context, apix.Call, rules.Channel) (rules.PointerRelease, any, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reads++
+	if s.beforeReturn != nil {
+		s.beforeReturn()
+	}
 	if s.err != nil {
 		return rules.PointerRelease{}, nil, false, s.err
 	}
@@ -146,12 +150,12 @@ func TestACachedPointerOlderThanOneThisProcessReadIsReadAgainNotServed(t *testin
 	}
 }
 
-func TestAFailedCacheRefreshIsReportedOnceAndStillServesTheStoredPointer(t *testing.T) {
+func TestAFailedCacheRefreshIsReportedOnceAndWithholdsBeta(t *testing.T) {
 	b := newBenchWithRedisDown(t)
 	current := pointerFor(manifest(t, nil), 8)
 	pointers := resolver(t, b, &store{release: &current})
 	got := pointers.Resolve(t.Context(), apitest.CallForTest(t, ""), rules.Beta)
-	if !got.Found || got.Source != rules.SourcePointer || got.Release.Pointer != current.Pointer {
+	if got.Found || got.Miss != rules.MissInvalid {
 		t.Fatalf("stored pointer with Redis unavailable: %+v", got)
 	}
 	if failures := b.events.count(updatesstore.EventCacheWriteFailed); failures != 1 {
@@ -247,3 +251,61 @@ func (noPolicy) Document(context.Context, apix.Call) (map[string]any, bool, erro
 type noNotice struct{}
 
 func (noNotice) Current(context.Context, apix.Call) *rules.Notice { return nil }
+
+func TestBetaReadThatOutlivesTheMarkerCannotPublish(t *testing.T) {
+	b := newBench(t)
+	c := fixed
+	cache, err := updatesstore.NewPointerCache(b.redis, &c, b.namespace, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.pointers = cache
+	current := pointerFor(manifest(t, nil), 8)
+	p := resolver(t, b, &store{release: &current, beforeReturn: func() { c.T = c.T.Add(rules.PointerLiveTTL) }})
+	if got := p.Resolve(t.Context(), apitest.CallForTest(t, ""), rules.Beta); got.Found || got.Miss != rules.MissInvalid {
+		t.Fatal("expired read allowed Beta")
+	}
+	b.wantAbsent(betaPath)
+	b.wantAbsent(betaPath + ":lkg")
+}
+
+func TestBetaReadCannotServeOrReplaceAPendingRollback(t *testing.T) {
+	b := newBench(t)
+	current := pointerFor(manifest(t, nil), 8)
+	const marker = `{"pointer":{"generation":9},"pending":true}`
+	s := &store{release: &current, beforeReturn: func() {
+		b.seed(betaPath, marker)
+		b.seed(betaPath+":lkg", marker)
+	}}
+	p := resolver(t, b, s)
+	call := apitest.CallForTest(t, "")
+	for _, phase := range []string{"during read", "already pending", "missing pointer"} {
+		if got := p.Resolve(t.Context(), call, rules.Beta); got.Found || got.Miss != rules.MissInvalid {
+			t.Errorf("%s allowed Beta", phase)
+		}
+		for _, key := range []string{betaPath, betaPath + ":lkg"} {
+			if value, _ := b.value(key); value != marker {
+				t.Fatalf("%s replaced marker", phase)
+			}
+		}
+		s.beforeReturn = nil
+		if phase == "already pending" {
+			s.release = nil
+		}
+	}
+}
+
+func TestBetaReadServesANewerCommittedRollback(t *testing.T) {
+	b := newBench(t)
+	old := pointerFor(manifest(t, nil), 8)
+	newer := pointerFor(older(t), 9)
+	p := resolver(t, b, &store{release: &old, beforeReturn: func() {
+		if err := b.pointers.Remember(t.Context(), live{}, newer, nil); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	got := p.Resolve(t.Context(), apitest.CallForTest(t, ""), rules.Beta)
+	if !got.Found || got.Source != rules.SourcePointerCache || got.Release.Pointer.ReleaseID != newer.Pointer.ReleaseID {
+		t.Fatal("did not serve the newer committed rollback")
+	}
+}

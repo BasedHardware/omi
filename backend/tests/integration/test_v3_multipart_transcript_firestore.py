@@ -1034,7 +1034,7 @@ def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store
             extra = frozenset(f'{number + 1000:064x}' for number in range(retirement.MAX_QUEUED_PARTS))
             retirement.plan_marker(tx, card, extra).stage(tx)
 
-        with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='queue is full'):
+        with pytest.raises(retirement.TranscriptRetirementQueueFull):
             exceed_cap(client.transaction())
         assert marker.get().to_dict() == updated
 

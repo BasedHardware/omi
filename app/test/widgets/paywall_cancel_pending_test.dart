@@ -198,11 +198,18 @@ void main() {
     expect(messages, [l10n.anErrorOccurredTryAgain]);
   });
 
-  for (final locale in const [Locale('en'), Locale('de'), Locale('ar')]) {
-    testWidgets('a checkout 409 is localized in ${locale.languageCode}, never resubscribe', (tester) async {
-      const existing =
-          'You already have a subscription. Manage your existing subscription instead of starting a new checkout.';
-      final usage = _Usage()..sessionResult = {'error': true, 'status_code': 409, 'detail': existing};
+  for (final (locale, status, existing) in [
+    for (final locale in const [Locale('en'), Locale('de'), Locale('ar')]) ...[
+      (
+        locale,
+        409,
+        'You already have a subscription. Manage your existing subscription instead of starting a new checkout.'
+      ),
+      (locale, 400, 'User already has an active subscription (pending sync)'),
+    ]
+  ]) {
+    testWidgets('an existing plan ($status) is localized in ${locale.languageCode}, never resubscribe', (tester) async {
+      final usage = _Usage()..sessionResult = {'error': true, 'status_code': status, 'detail': existing};
       addTearDown(usage.dispose);
       final messages = <String>[];
       late BuildContext pageContext;
@@ -233,7 +240,7 @@ void main() {
 
       expect(outcome, PaywallCheckoutOutcome.failed);
       expect(messages, [l10n.checkoutExistingSubscription]);
-      expect(messages, isNot(contains(existing)), reason: 'never surface raw server English for this typed conflict');
+      expect(messages, isNot(contains(existing)), reason: 'never surface raw server English for an existing plan');
       expect(messages, isNot(contains(l10n.resubscribeFirstToChangePlans)));
     });
   }

@@ -144,6 +144,19 @@ class TestWebhookCircuitBreaker:
         cb.record_failure()
         assert cb.state == 'open'
 
+    def test_probe_that_never_reported_back_is_replaced_after_the_recovery_wait(self):
+        cb = WebhookCircuitBreaker("test-host")
+        for _ in range(_CIRCUIT_BREAKER_FAILURE_THRESHOLD):
+            cb.record_failure()
+        cb._last_failure_time = time.monotonic() - _CIRCUIT_BREAKER_RECOVERY_TIMEOUT - 1
+        assert cb.allow_request()
+        assert not cb.allow_request()
+
+        cb._last_probe_time = time.monotonic() - _CIRCUIT_BREAKER_RECOVERY_TIMEOUT - 1
+
+        assert cb.allow_request()
+        assert not cb.allow_request()
+
     def test_half_open_success_closes(self):
         cb = WebhookCircuitBreaker("test-host")
         for _ in range(_CIRCUIT_BREAKER_FAILURE_THRESHOLD):

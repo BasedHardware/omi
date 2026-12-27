@@ -1,15 +1,17 @@
 """Commit Go purge notices with deletion and retry them independently of Python purge jobs."""
 
 import hashlib
+import time
 from datetime import datetime, timedelta, timezone
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
-from config.go_batch import workerd_url
+from config.go_batch import go_refuses_id, workerd_url
 
 GO_SESSION_BINDING = 'sync_batch_session_id'
 MAX_MERGE_HOPS = 16
+MAX_REMOVED_PARTS = 5_000  # Far above the live and retired parts of one conversation.
 # Identity, policy and the merge job's own markers. Never words, titles or times.
 REDIRECT_FIELDS = (
     'uid',
@@ -47,8 +49,14 @@ def merged_cloud_sync(rows) -> bool:
     return any(flag or (flag is None and row.get(GO_SESSION_BINDING)) for flag, row in flags)
 
 
-def arm(writer, client, uid, conversation_id, row):
-    if not row.get(GO_SESSION_BINDING):
+def arm(writer, client, uid, conversation_id, row, *, owner_deleted=False):
+    """Owe workerd the notice. A deletion by the owner owes it for every row.
+
+    Audio that Go holds for a live recording names the row only in Go's ledger, so an unbound row proves nothing.
+    """
+    if not (row.get(GO_SESSION_BINDING) or owner_deleted and workerd_url()):
+        return
+    if go_refuses_id(conversation_id):
         return
     from database.conversation_batch_purge_jobs import COLLECTION
 
@@ -125,6 +133,7 @@ def delete_document(
     ``erase_later`` is for a removal that no delete by the owner covers: a merged source, or the target of a merge
     that was rolled back. The same commit then owes the later erasures of its audio, once however often it repeats.
     """
+    from database import transcript_multipart
     from database._client import run_transactional
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
@@ -139,8 +148,13 @@ def delete_document(
             field_paths=None if merge_claim is not None else fields, transaction=transaction
         )
         row = snapshot.to_dict() or {}
+        parts = []
         if merge_claim is not None:
             merge_claim.check(client, transaction, uid, conversation_id, row)
+            # The parts are the row's own words. A refused claim must leave them, so they go in this commit.
+            parts = transcript_multipart.parts_for_removal(
+                transaction, conversation_ref.parent, [(conversation_id, row)], limit=MAX_REMOVED_PARTS
+            )
         survivor = None
         if merged_into and row.get(GO_SESSION_BINDING):
             user_ref = client.collection('users').document(uid)
@@ -153,6 +167,8 @@ def delete_document(
             # The same list as a delete of this row by its owner, which shares the obligation's id.
             covered = covered_by_delete(transaction, client, uid, conversation_id)
             schedule(transaction, client, uid, row.get('sync_merged_from') or [], conversation_id, covered)
+        for part in parts:
+            transaction.delete(part)
         if survivor is not None:
             # The shape of the redirects that automatic merges keep, so their readers follow it.
             redirect = {field: row[field] for field in REDIRECT_FIELDS if row.get(field) is not None}
@@ -174,15 +190,22 @@ def delete_document(
     run_transactional(client, commit, transient=True)
 
 
-def reconcile(limit: int = 4) -> int:
-    """Only a 204 completes the notice; SQL coalesces duplicate deliveries."""
+def reconcile(limit: int = 40, budget_seconds: float = 20) -> int:
+    """Only a 204 completes the notice; SQL coalesces duplicate deliveries.
+
+    A pass stops at its budget, so slow answers from workerd cannot hold up the erasures that share the loop.
+    """
     if not workerd_url():
         return 0
 
     from database._client import get_firestore_client
     from database.batch_go_privacy import push_conversation_deletion
     from database.conversation_batch_purge_jobs import COLLECTION
-    from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
+    from database.legal_holds import (
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+        assert_account_deletion_permitted,
+    )
 
     client = get_firestore_client()
     now = datetime.now(timezone.utc)
@@ -193,7 +216,10 @@ def reconcile(limit: int = 4) -> int:
         .limit(limit)
     )
     completed = 0
+    started = time.monotonic()
     for snapshot in list(due.stream(timeout=3, retry=None)):
+        if time.monotonic() - started >= budget_seconds:
+            break
         row = snapshot.to_dict()
         uid = row['go_owner']
         acknowledged = False
@@ -203,6 +229,8 @@ def reconcile(limit: int = 4) -> int:
             acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True)
         except LegalHoldActive:
             wait = timedelta(hours=1)
+        except LegalHoldAuthorityUnavailable:
+            pass  # Unknown is not permitted. The row waits like an unanswered one, and the others still go.
 
         # A rearm that commits while this RPC is in flight is still owed.
         version = client.write_option(last_update_time=snapshot.update_time)

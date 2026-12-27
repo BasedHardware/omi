@@ -45,13 +45,15 @@ binaries before replacing the rule. Verify the effective policy separately,
 including the absence of a shorter overlapping Delete. The rule does not
 change SQL deadlines, entitlements or explicit erasure.
 
-Restore seven days only through SCA-10711, no earlier than January 5 at 18:00 UTC.
+Restore seven days only through SCA-10711, no earlier than January 11 at 18:00 UTC.
 First verify lasting copies of Go audio and check for dependent inputs older than
 seven days. Seven days remains valid throughout. The exception ends January 27
 at 00:00 UTC, when apid upload startup and workerd preflight accept only seven days.
 It does not itself modify GCS.
 `expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
-January 5, 14:00 UTC. If this window moves, move it too. Restoring seven days earlier
+January 11, 14:00 UTC. The restore is planned for January 11, 18:00 UTC to January 12,
+00:00 UTC, so the playback saver can still read 14-day copies while it catches up.
+If that window moves, move this date too. Restoring seven days earlier
 deletes expired audio a paying owner could still get back, so deploy the earlier date in
 `expiredFence` first.
 `TestStagingIncidentWindow` covers both boundaries and early rollback.
@@ -74,7 +76,7 @@ WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS
 GROUP BY 1;
 ```
 
-`conflict` (other audio has the piece's name), `no_retained_text` (its text
+`conflict` (other audio has every name within 5 ms of the piece's start), `no_retained_text` (its text
 is not in the conversation), `row_sync_off` (the conversation's row has cloud
 sync off) and `unlisted_card` (a merged v3 card, which would not list the audio)
 also have no saved copy. Keep the staged files of
@@ -84,7 +86,7 @@ Dry-run `backend/scripts/backfill_go_session_audio.py` first. With `--apply` it
 starts 25 sessions a minute and stops once 100 of them ended owed or in error.
 Start it only after every Python service that can hold the conversation purge
 lease (`backend`, `backend-sync`, `backend-listen`) serves the `session_audio`
-task kind and both `omi-go-session-audio-*` alerts are live.
+task kind and all `omi-go-session-audio-*` alerts are live.
 
 If the backfill cannot finish in time, extend the 14-day exception in code and
 in the bucket first. Startup refuses a 14-day rule after the exception ends.
@@ -214,6 +216,11 @@ For bootstrap, privacy SQL (no ledger), or unsupported statements, use the separ
 approved `migrate-only:<rendered_sha256>` dispatch. Add the exact filename to
 `manualOnly` in `cmd/workerd/install_schema.go` for a reviewed exception to the Go lint.
 That entry always blocks automatic application while pending.
+
+The session privacy SQL has no ledger row. Its hash is a comment on `session_publication_targets`, and an
+unchanged hash skips the replay. A build older than #31041 replays its own SQL without updating that comment.
+After running `migrate` from such a build, clear the comment before migrating forward again:
+`COMMENT ON FUNCTION session_publication_targets(timestamptz,integer) IS NULL;`
 
 For manual rendering, run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
 Render and run only the migration Job before installing or updating the Deployment.

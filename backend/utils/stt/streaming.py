@@ -73,7 +73,7 @@ from config.live_stt_registry import DEFAULT_IDS, Target
 from config.live_stt_replay import ReplayLimits
 from config.live_stt_recovery import recovery_enabled
 from utils.stt.recovery_state import current_recovery
-from utils.stt.socket import STTSocket
+from utils.stt.socket import STTSocket, close_supplier
 from utils.stt.live_reason import (
     LOCAL_DELIVERY_EXPIRED,
     LOCAL_DELIVERY_REPLAY_SEND_STALLED,
@@ -1656,6 +1656,9 @@ def typed_modulate_connect_failure(error: BaseException) -> Optional[ModulateCon
     )
 
 
+SEND_DRAIN_SECONDS = 10.0  # How long queued audio may take to leave once a Modulate stream ends.
+
+
 class SafeModulateSocket(STTSocket):
     max_replay_rate = 1.0  # Real-time ceiling; see replay_delivery and the replay runbook.
     stream_end: ProviderStreamEnd = DETACHED_STREAM_END  # Replaced in __init__.
@@ -1875,28 +1878,30 @@ class SafeModulateSocket(STTSocket):
             except asyncio.QueueFull:
                 self._mark_dead('send queue full while draining', typed_reason=LOCAL_DELIVERY_SEND_QUEUE_FULL)
                 self._send_task.cancel()
-            try:
-                await asyncio.wait_for(self._send_task, timeout=10)
-            except asyncio.TimeoutError:  # wait_for cancelled the send loop with audio unsent.
+            # asyncio.wait raises only when this drain is cancelled, never because the send loop was.
+            _, unsent = await asyncio.wait({self._send_task}, timeout=SEND_DRAIN_SECONDS)
+            if unsent:
                 self._mark_dead('send queue drain timed out', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
-            except asyncio.CancelledError:
-                pass
             try:
                 if not self._dead:  # No EOS reached Modulate, so no done frame is coming.
                     await asyncio.wait_for(self._done_event.wait(), timeout=60)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except asyncio.TimeoutError:
                 logger.warning('Modulate drain timed out waiting for done message')
                 self._done_timed_out = True
-            if self._prev_partial_text:
-                self._flush_partial()
-        finally:
-            self._recv_task.cancel()
+        finally:  # Also when the owner is cancelled: nothing may keep running after it.
+            self._send_task.cancel()
             try:
-                await self._ws.close()
-            except Exception:
-                pass
+                if self._prev_partial_text:
+                    self._flush_partial()
             finally:
-                self._record_spend_close()
+                self._recv_task.cancel()
+                try:
+                    await asyncio.wait({self._send_task, self._recv_task})
+                finally:
+                    try:
+                        await close_supplier(self._ws)
+                    finally:
+                        self._record_spend_close()
 
     def _record_spend_close(self) -> None:
         # A terminal provider duration has no verified billing semantics here.
