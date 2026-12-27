@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-restore-page-small-phone.png",
+      "platform": "mobile-ios",
+      "description": "The restore page on a 320 x 568 screen while the answer is unclear, rendered by a Flutter widget test with sample data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-restore-page-largest-text.png",
+      "platform": "mobile-ios",
+      "description": "The same page with the largest text size, rendered by the same test.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
