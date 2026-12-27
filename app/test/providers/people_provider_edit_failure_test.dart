@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -140,6 +142,28 @@ void main() {
     await provider.deletePersonSample('voice', 'b.wav');
     expect(stored, ['c.wav']);
     expect(provider.people.single.speechSamples, ['c.wav']);
+  });
+
+  test('a late refresh cannot restore a sample after the post-delete reload', () async {
+    final stale = Completer<PeopleListResponse>();
+    final original = Person.fromJson({
+      ...alice.toJson(),
+      'speech_samples': ['a.wav'],
+    });
+    SharedPreferencesUtil().cachedPeople = [original];
+    var reads = 0;
+    final provider = PeopleProvider(
+      deleteSample: (_, __, ___) async => true,
+      loadPeople: () => ++reads == 1 ? stale.future : Future.value(PeopleListResponse(people: [alice])),
+    );
+    addTearDown(provider.dispose);
+    final refresh = provider.refresh();
+    await provider.deletePersonSample(alice.id, 'a.wav');
+    stale.complete(PeopleListResponse(people: [original]));
+    await refresh;
+    for (final person in [provider.people.single, SharedPreferencesUtil().cachedPeople.single]) {
+      expect(person.speechSamples ?? [], isEmpty);
+    }
   });
 
   test('a failed reload cannot pair a deleted transcript with the next sample', () async {

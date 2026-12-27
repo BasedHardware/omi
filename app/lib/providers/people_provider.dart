@@ -70,7 +70,7 @@ class PeopleProvider extends BaseProvider {
     _samplePositionsUnknown = false;
     _pinOperations.clear();
     _pendingPins.clear();
-    _refreshPins.clear();
+    _refreshPins = null;
     loading = false;
     loadFailed = false;
     _confidenceLoaded = false;
@@ -89,17 +89,15 @@ class PeopleProvider extends BaseProvider {
   Future<void> setPeople() async {
     _confidenceLoaded = false;
     notifyListeners();
-    final generation = _sessionGeneration;
-    // A pin saved after this read began takes precedence over the response.
-    final savedPins = <String, DateTime?>{};
-    _refreshPins.add(savedPins);
+    // Only the latest read can update the list. An older one may predate a sample deletion.
+    final savedPins = _refreshPins = <String, DateTime?>{};
     final PeopleListResponse? value;
     try {
       value = await _loadPeople();
+      if (!identical(_refreshPins, savedPins)) return;
     } finally {
-      _refreshPins.remove(savedPins);
+      if (identical(_refreshPins, savedPins)) _refreshPins = null;
     }
-    if (generation != _sessionGeneration) return;
     loading = false;
     loadFailed = value == null;
     if (value != null) {
@@ -299,7 +297,7 @@ class PeopleProvider extends BaseProvider {
   /// Until this succeeds no other sample is deleted: its position could name the wrong one.
   Future<bool> _reloadSamplePositions(int generation) async {
     await setPeople();
-    if (generation != _sessionGeneration || loadFailed) return false;
+    if (generation != _sessionGeneration || _refreshPins != null || loadFailed) return false;
     _samplePositionsUnknown = false;
     return true;
   }
@@ -329,7 +327,7 @@ class PeopleProvider extends BaseProvider {
   final Map<String, Future<bool>> _pinOperations = {};
   // A null timestamp means unpin. Pending changes are shown but not cached.
   final _pendingPins = <String, DateTime?>{};
-  final _refreshPins = <Map<String, DateTime?>>{};
+  Map<String, DateTime?>? _refreshPins;
 
   Iterable<Person> _withPins(List<Person> rows, Map<String, DateTime?> pins) => rows.map((person) {
         if (!pins.containsKey(person.id)) return person;
@@ -377,9 +375,7 @@ class PeopleProvider extends BaseProvider {
     final cached = SharedPreferencesUtil().cachedPeople;
     final saved = cached.indexWhere((p) => p.id == personId);
     if (ok) {
-      for (final pins in _refreshPins) {
-        pins[personId] = at;
-      }
+      _refreshPins?[personId] = at;
       if (saved != -1) {
         cached[saved] = cached[saved].copyWith(pinned: pinned, pinnedAt: () => at);
         SharedPreferencesUtil().cachedPeople = cached;
