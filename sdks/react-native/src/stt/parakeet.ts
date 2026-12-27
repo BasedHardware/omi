@@ -1,3 +1,4 @@
+import { finalizeAndClose } from './drain';
 import type { StreamingTranscriber, TranscriptHandler } from './types';
 
 export function parakeetWsUrl(apiUrl: string, sampleRate = 16000): string {
@@ -10,12 +11,15 @@ export function createParakeetTranscriber(options: {
   apiUrl: string;
   sampleRate?: number;
   onTranscript: TranscriptHandler;
+  /** Optional final-transcript drain after finalize. Default 0 (immediate close). */
+  drainTimeoutMs?: number;
 }): StreamingTranscriber {
   const sampleRate = options.sampleRate ?? 16000;
   const url = parakeetWsUrl(options.apiUrl, sampleRate);
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   let ready = false;
+  let stopped = false;
 
   ws.onmessage = (event) => {
     if (typeof event.data !== 'string') return;
@@ -39,17 +43,14 @@ export function createParakeetTranscriber(options: {
 
   return {
     appendPcm(chunk) {
-      if (ready && ws.readyState === WebSocket.OPEN) {
+      if (!stopped && ready && ws.readyState === WebSocket.OPEN) {
         ws.send(chunk);
       }
     },
     stop() {
-      try {
-        if (ws.readyState === WebSocket.OPEN) ws.send('finalize');
-        ws.close();
-      } catch {
-        // ignore
-      }
+      if (stopped) return;
+      stopped = true;
+      finalizeAndClose(ws, 'finalize', options.drainTimeoutMs);
     },
   };
 }

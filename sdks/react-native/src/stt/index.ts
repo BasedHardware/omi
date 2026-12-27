@@ -51,6 +51,7 @@ export function createTranscriber(
         apiUrl,
         sampleRate: options.sampleRate,
         onTranscript: options.onTranscript,
+        drainTimeoutMs: options.drainTimeoutMs,
       });
     }
     case 'whisper':
