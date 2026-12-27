@@ -135,16 +135,7 @@ func history(tx docstore.TenantReadTx, q speakerstail.PickerQuery, rule string, 
 		if _, err := tx.Get(nil, &user); err != nil || !historygate.Applies(settings, user, now) {
 			return false
 		}
-		applies = client == historygate.ClientReady
-		if !applies {
-			err := tx.StreamChildren(docstore.Stream{Collection: "client_devices", Fields: []string{"platform", "app_version"}, Limit: 200}, func(doc docstore.ScanRow) (bool, error) {
-				applies = historygate.ClientOf(settings, doc.Fields["platform"], doc.Fields["app_version"]) == historygate.ClientReady
-				return !applies, nil
-			})
-			if err != nil {
-				applies = false
-			}
-		}
+		applies = client == historygate.ClientReady || convstore.OwnerHasApp(tx, settings)
 		return applies
 	}
 }

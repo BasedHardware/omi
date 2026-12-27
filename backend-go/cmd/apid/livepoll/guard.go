@@ -81,15 +81,7 @@ func hidden(tx docstore.TenantReadTx, e convwrite.Edit, payload string, data map
 	if _, err := tx.Get(nil, &user); err != nil || !historygate.Applies(rule, user, now) {
 		return false
 	}
-	if client == historygate.ClientReady {
-		return true
-	}
-	ready := false
-	err := tx.StreamChildren(docstore.Stream{Collection: "client_devices", Fields: []string{"platform", "app_version"}, Limit: 200}, func(d docstore.ScanRow) (bool, error) {
-		ready = historygate.ClientOf(rule, d.Fields["platform"], d.Fields["app_version"]) == historygate.ClientReady
-		return !ready, nil
-	})
-	return err == nil && ready
+	return client == historygate.ClientReady || convstore.OwnerHasApp(tx, rule)
 }
 
 func renderCard(data map[string]any, now time.Time, hold bool) (json.RawMessage, error) {
