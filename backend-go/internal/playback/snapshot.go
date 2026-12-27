@@ -75,6 +75,12 @@ func Quarantined(d Doc) bool {
 	return d["pre_pairing_quarantined"] == true || d["home_hidden_reason"] == "pre_account_untrusted_capture"
 }
 
+// PairingPending matches models.pre_pairing_quarantine.is_pairing_pending: a recording that still
+// waits for the pairing that dates it.
+func PairingPending(d Doc) bool {
+	return d["pairing_pending"] == true || d["home_hidden_reason"] == "pairing_pending"
+}
+
 // WithheldReadFields is what Withheld reads, for queries that name their fields.
 func WithheldReadFields() []string {
 	return append(PairingReadFields(), "hidden", "suppressed", "promotion")

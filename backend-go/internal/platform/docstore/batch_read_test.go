@@ -119,7 +119,7 @@ func TestTenantGetPaths(t *testing.T) {
 }
 
 // The masked read keeps the caller's order and duplicates across more ids than one
-// query takes, and returns no field outside the mask.
+// query takes, returns no field outside the mask, and looks up each id it did not find.
 func TestTenantGetMasked(t *testing.T) {
 	b := open(t)
 	store, reads := meteredStore(t, b)
@@ -166,7 +166,7 @@ func TestTenantGetMasked(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || reads["users/conversations:query"] != 34 {
+	if err != nil || reads["users/conversations:query"] != 34 || reads["users/conversations:not_found"] != 1 {
 		t.Fatalf("reads %v, err %v", reads, err)
 	}
 }

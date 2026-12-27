@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -38,18 +39,22 @@ func (frame) Unmarshal(data []byte, value any) error {
 	return nil
 }
 
-// forward relays one call to upstream, or answers code to one that names any of paths.
-func forward(upstream *grpc.ClientConn, code codes.Code, paths []string) grpc.StreamHandler {
+// faults is what a proxy does to a call: refuse it, or end its answer before a reply.
+type faults struct {
+	refuse func(request []byte) error
+	ends   func(method string, reply []byte) bool
+}
+
+// forward relays one call to upstream, with these faults.
+func forward(upstream *grpc.ClientConn, f faults) grpc.StreamHandler {
 	return func(_ any, client grpc.ServerStream) error {
 		method, _ := grpc.MethodFromServerStream(client)
 		var request []byte
 		if err := client.RecvMsg(&request); err != nil {
 			return err
 		}
-		for _, path := range paths {
-			if bytes.Contains(request, []byte(path)) {
-				return status.Error(code, "fixture refusal")
-			}
+		if err := f.refuse(request); err != nil {
+			return err
 		}
 		call, err := upstream.NewStream(client.Context(), &grpc.StreamDesc{ServerStreams: true}, method)
 		if err != nil {
@@ -59,6 +64,9 @@ func forward(upstream *grpc.ClientConn, code codes.Code, paths []string) grpc.St
 		for err == nil {
 			var reply []byte
 			if err = call.RecvMsg(&reply); err == nil {
+				if f.ends(method, reply) {
+					return nil
+				}
 				err = client.SendMsg(&reply)
 			}
 		}
@@ -72,12 +80,38 @@ func forward(upstream *grpc.ClientConn, code codes.Code, paths []string) grpc.St
 // Refusing opens another store on the same database. It answers code to every request that names any of paths.
 func (b Bench) Refusing(tb testing.TB, code codes.Code, paths ...string) *docstore.Store {
 	tb.Helper()
+	return b.faulty(tb, faults{
+		refuse: func(request []byte) error {
+			for _, path := range paths {
+				if bytes.Contains(request, []byte(path)) {
+					return status.Error(code, "fixture refusal")
+				}
+			}
+			return nil
+		},
+		ends: func(string, []byte) bool { return false },
+	})
+}
+
+// EndingEarly opens another store on the same database. A query ends without an error before the document at path.
+func (b Bench) EndingEarly(tb testing.TB, path string) *docstore.Store {
+	tb.Helper()
+	return b.faulty(tb, faults{
+		refuse: func([]byte) error { return nil },
+		ends: func(method string, reply []byte) bool {
+			return strings.HasSuffix(method, "/RunQuery") && bytes.Contains(reply, []byte(path))
+		},
+	})
+}
+
+func (b Bench) faulty(tb testing.TB, f faults) *docstore.Store {
+	tb.Helper()
 	upstream, err := grpc.NewClient(b.config.Emulator, grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultCallOptions(grpc.ForceCodec(frame{})))
 	if err != nil {
 		tb.Fatal(err)
 	}
-	server := grpc.NewServer(grpc.ForceServerCodec(frame{}), grpc.UnknownServiceHandler(forward(upstream, code, paths)))
+	server := grpc.NewServer(grpc.ForceServerCodec(frame{}), grpc.UnknownServiceHandler(forward(upstream, f)))
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		tb.Fatal(err)

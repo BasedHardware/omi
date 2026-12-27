@@ -261,7 +261,8 @@ func (t TenantReadTx) NewestDeletion() ([]ScanRow, error) {
 const maxMasked = 30
 
 // GetMasked is GetMany with a field mask, for rows whose other fields are large. The
-// batch lookup takes no mask in a transaction, so each 30 distinct ids are one query.
+// batch lookup takes no mask in a transaction, so each 30 distinct ids are one query. A query
+// that ends early looks like one that found less, so each id it left out is looked up.
 func (t TenantReadTx) GetMasked(collection string, ids, fields []string) ([]Snapshot, error) {
 	if !validSegment(collection) || len(fields) == 0 {
 		return nil, ErrPath
@@ -290,6 +291,19 @@ func (t TenantReadTx) GetMasked(collection string, ids, fields []string) ([]Snap
 		if err != nil {
 			return nil, err
 		}
+	}
+	var missed []string
+	for i, id := range ids {
+		if !out[i].Exists {
+			missed = append(missed, id)
+		}
+	}
+	confirmed, err := t.GetMany(collection, missed)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(confirmed, func(row Snapshot) bool { return row.Exists }) {
+		return nil, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
 	}
 	return out, nil
 }

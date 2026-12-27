@@ -153,7 +153,8 @@ def get_daily_summary(
     Args:
         uid: User ID
         summary_id: Summary document ID
-        public: For the link that anyone can open. Also None if a source conversation is hidden or no longer stored
+        public: For the link that anyone can open. Also None if the recap is not shared, or a source conversation
+            is hidden or no longer stored
 
     Returns:
         Summary data dict or None if not found
@@ -166,7 +167,9 @@ def get_daily_summary(
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
             if public:
-                return None if shared_summary_source_gone(uid, raw, client=db) else cast(Dict[str, Any], raw)
+                if raw.get('visibility') != 'shared' or shared_summary_source_gone(uid, raw, client=db):
+                    return None
+                return cast(Dict[str, Any], raw)
             if for_delete or visible_records(uid, [raw], client=db, summaries=True):
                 return cast(Dict[str, Any], raw)
     return None
