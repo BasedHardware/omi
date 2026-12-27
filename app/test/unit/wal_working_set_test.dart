@@ -591,7 +591,8 @@ void main() {
       File('${dir.path}/$name').writeAsBytesSync([1, 0, 0, 0, 5]);
       SharedPreferencesUtil().uid = 'owner-b';
       final sync = await startLedger();
-      expect(sync.nativeWalForFileName(name), isNull, reason: 'cold at boot');
+      // start() scans native files itself and may already have read this row in.
+      expect(_t0, lessThan(WalFileManager.sqliteColdBefore!), reason: 'cold at boot');
 
       await NativeRecordingIntake(sync).scan();
       expect(store((s) => s.byFilePath(name)).map((r) => r['owner_uid']), [_owner], reason: 'never a B row');
