@@ -197,6 +197,11 @@ func (s *Store) attemptInitialization(ctx context.Context, a queue.Admitting, ro
 		if readErr != nil || !current.DeletedAt.IsZero() || current.Empty || current.ConversationID != "" {
 			return readErr
 		}
+		// Its owner deleted the upload after the caller read the session. An earlier attempt
+		// may still have made a placeholder, so that one is recovered first.
+		if !attempted && current.DrainedEmpty {
+			return nil
+		}
 		current.Metadata, current.DeviceTarget, current.DeviceUnsavedSince = row.Metadata, row.DeviceTarget, row.DeviceUnsavedSince
 		row = current
 	}

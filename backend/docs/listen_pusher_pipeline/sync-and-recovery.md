@@ -434,6 +434,10 @@ An old progress timestamp alone cannot fail an active worker, override standby, 
 completed result. Inline coordinators retain terminal-write authority. See the
 [two-lane sync runbook](../runbooks/sync-two-lane.md) for recovery and retained-audio limits.
 
+`DELETE /v2/sync-local-files/{job_id}` covers uploads in the Python queue, in workerd (`bp_go_` handles) and in
+cap holds. Without an answer from workerd it returns 503 `sync_job_cancel_unavailable` with `Retry-After: 60`.
+`omi_sync_owner_cancel_total{queue,outcome}` counts the answers.
+
 On the Python route, authentication and Python batch status reads share
 `SYNC_STATUS_READ_DEADLINE_SECONDS` from request arrival (default 8 seconds, 0 disables both limits).
 An auth timeout returns 503 with `auth_deadline_exceeded` and `Retry-After: 1`.

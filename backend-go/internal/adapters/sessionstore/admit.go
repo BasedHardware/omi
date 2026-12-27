@@ -260,7 +260,7 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 	for _, c := range chunks {
 		row, fresh, err := s.admitChunk(ctx, tx, handle, c, details)
 		if err == nil && !fresh {
-			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
+			row, fresh, err = s.reopenExpired(ctx, tx, handle, row, c)
 		}
 		if err != nil {
 			return out, err

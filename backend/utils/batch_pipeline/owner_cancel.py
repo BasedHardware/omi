@@ -16,6 +16,9 @@
 
 Completed and partially projected uploads answer ``already_processed`` with
 their conversation ids; the owner deletes those conversations normally.
+
+An upload that workerd's queue holds (``bp_go_``) has no intake or ledger here:
+workerd fences and erases it (``sessionstore.CancelUpload``) and gives the same outcomes.
 """
 
 from dataclasses import dataclass
@@ -34,6 +37,7 @@ from database.sync_ledger import (
     is_valid_completed_sync_content_result,
     is_valid_partial_sync_content_result,
 )
+from utils.batch_pipeline import go_session
 
 logger = logging.getLogger(__name__)
 
@@ -253,6 +257,13 @@ def _mark_erased(tx, uid: str, job_id: str, now: float) -> None:
         tx.put('content', ledger_key, {**ledger, 'expires_at': expires})
 
 
+def _cancel_go_upload(uid: str, handle: str) -> CancelResult:
+    outcome, erased, conversations = go_session.cancel_upload(uid, handle)
+    erasure = ('complete' if erased else 'pending') if outcome == Outcome.CANCELLED.value else None
+    logger.info('event=sync_owner_cancel queue=go outcome=%s erasure=%s', outcome, erasure)
+    return CancelResult(Outcome(outcome), conversations, erasure)
+
+
 def cancel_owner_upload(
     uid: str, job_id: str, *, store, eraser: Eraser, legacy=None, now: float | None = None
 ) -> CancelResult:
@@ -265,6 +276,8 @@ def cancel_owner_upload(
         raise CancelDisabled('owner cancellation is switched off')
     if job_id.startswith(WAL_HANDOFF_PREFIX):
         return CancelResult(Outcome.NOT_CANCELLABLE)  # live-record handoff: its conversation already exists
+    if go_session.is_handle(job_id):
+        return _cancel_go_upload(uid, job_id)
     now = time.time() if now is None else now
     if not _handle_shape_ok(job_id):
         from utils.sync import owner_cancel_legacy

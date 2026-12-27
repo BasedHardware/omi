@@ -12,7 +12,9 @@ from database.batch_pipeline_shadow_hook import shadow_from_env
 from database.batch_pipeline_store import FirestoreStore
 from database.legal_holds import destructive_operation_gate
 from models.sync_job_status import SyncJobCancelResponse
-from utils.batch_pipeline import owner_cancel
+from utils.batch_pipeline import go_session, owner_cancel
+from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
+from utils.metrics import OMI_SYNC_OWNER_CANCEL_TOTAL
 from utils.sync.admission_responses import privacy_blocked_response
 from utils.other import endpoints as auth
 from utils.sync.poll_limit import SYNC_POLL_WINDOW_SECONDS, admit_sync_job_poll
@@ -54,14 +56,24 @@ def _disabled() -> JSONResponse:
     return _refusal(503, 'sync_job_cancel_disabled', 'Deleting server copies is paused; retry later', 3600)
 
 
+def _count(job_id: str, outcome: str) -> None:
+    """``outcome`` is a member of ``owner_cancel.Outcome`` or one of the literals in this module."""
+    queue = 'batch' if job_id.startswith(owner_cancel.JOB_PREFIX) else 'legacy'
+    if go_session.is_handle(job_id):
+        queue = 'go'
+    OMI_SYNC_OWNER_CANCEL_TOTAL.labels(queue=queue, outcome=outcome).inc()
+
+
 @router.delete('/v2/sync-local-files/{job_id}', response_model=SyncJobCancelResponse, response_model_exclude_none=True)
 def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Owner deletes an uploaded recording that has not been transcribed; its server copy is erased.
 
-    Batch (``bp_``) uploads and legacy uploads held in cap holds are both covered. Idempotent. Wrong-owner, unknown and legacy handles share the ``not_found``
+    Batch (``bp_``) uploads, those in workerd's queue (``bp_go_``) and legacy uploads held in cap holds
+    are all covered. Idempotent. Wrong-owner, unknown and legacy handles share the ``not_found``
     answer. Work that a worker is computing, merging or projecting answers 409
     ``sync_job_processing`` (retry later); a committed transcript is never
-    deleted here and answers ``already_processed`` with its conversations.
+    deleted here and answers ``already_processed`` with its conversations. Without an answer from
+    workerd the request is 503 ``sync_job_cancel_unavailable``: the phone keeps it and asks again.
     Runs under the account destructive-operation gate, so a legal hold refuses it.
     """
     if not admit_sync_job_poll(uid):
@@ -71,6 +83,7 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
             headers={'Retry-After': str(SYNC_POLL_WINDOW_SECONDS)},
         )
     if not sync_owner_cancel.enabled():
+        _count(job_id, 'disabled')
         return _disabled()
     namespace = f'batch_pipeline_{current_stage()}'
     try:
@@ -85,15 +98,22 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
                 legacy=FirestoreLegacyStore(),
             )
     except owner_cancel.CancelDisabled:
+        _count(job_id, 'disabled')
         return _disabled()
+    except GoAdmissionUnavailable:
+        _count(job_id, 'unavailable')
+        return _refusal(503, 'sync_job_cancel_unavailable', 'The recording could not be deleted yet; retry later', 60)
     except BatchPrivacyBlocked as error:
+        _count(job_id, 'privacy_blocked')
         return privacy_blocked_response(error)
     except RuntimeError as error:
         if type(error).__name__ not in _GATE_ERRORS:
             raise
         from utils.other.account_gate_http import account_gate_busy_http_exception
 
+        _count(job_id, 'gate_busy')
         raise account_gate_busy_http_exception() from error
+    _count(job_id, 'erasure_pending' if result.erasure == 'pending' else result.outcome.value)
     if result.outcome is owner_cancel.Outcome.IN_PROGRESS:
         return _refusal(409, 'sync_job_processing', 'The recording is being processed; retry later', 300)
     if result.outcome is owner_cancel.Outcome.NOT_CANCELLABLE:

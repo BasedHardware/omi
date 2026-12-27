@@ -16,13 +16,15 @@ const deletedBinding = `( s.deleted_at IS NOT NULL OR EXISTS(SELECT FROM session
  AND p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))))`
 
 const vendorBinding = ` SELECT DISTINCT s.session_id,COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
- c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding + "," + finalTry
+ c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),`
 
-const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
+// A chunk whose upload the owner deleted is sent nowhere. The upload itself still answers a poll, so
+// that recordings which shared it are sent again.
+const chunkBindingSQL = vendorBinding + `(` + deletedBinding + ` OR ` + ownerStopped + `),` + finalTry + ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
 
 // As in statusSQL, look the handle up before filtering by owner.
 const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_start_s,capture_end_s,metadata
- FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])` + vendorBinding + ` FROM c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1`
+ FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])` + vendorBinding + deletedBinding + "," + finalTry + ` FROM c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1`
 
 // CheckVendorDeletion resolves current bindings, including a card created after
 // the lease was granted. No SQL connection is held during the document read.

@@ -52,7 +52,7 @@ const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
 		` + heldChunk + `, ` + setAside + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `,
-		COALESCE(` + expiredHold + ` AND ` + reopenScope + `,false)
+		COALESCE(` + expiredHold + ` AND ` + reopenScope + `,false), ` + ownerStopped + `
 		FROM c JOIN queue_tenants t ON t.uid=$1 LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1`
 
@@ -75,14 +75,14 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	}
 	defer rows.Close()
 	result := &UploadResult{New: []string{}, Updated: []string{}, Errors: []string{}}
-	parked, expired := 0, 0
+	parked, expired, stopped := 0, 0, 0
 	speechSeconds := 0.0
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, noText, creates, held, aside, byok, lapsed bool
+		var deleted, dirty, hasResult, noText, creates, held, aside, byok, lapsed, ended bool
 		var cid string
 		var chunkSpeech float64
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &aside, &chunkSpeech, &byok, &lapsed); err != nil {
+		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &aside, &chunkSpeech, &byok, &lapsed, &ended); err != nil {
 			return UploadStatus{}, err
 		}
 		if noText && !deleted && state == session.Complete {
@@ -90,6 +90,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		}
 		parked += count(held && !deleted)
 		expired += count(lapsed && !deleted)
+		stopped += count(ended)
 		if !deleted && !byok && state == session.Complete && (!hasResult || !dirty && cid != "") && chunkSpeech > 0 {
 			speechSeconds += chunkSpeech
 		}
@@ -105,6 +106,9 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	// Only an upload whose every chunk lapsed unfunded may be sent again as new.
 	if status.Status == "failed" && expired == status.Total {
 		status.Reason = "allowance_expired"
+	}
+	if status.Status == "failed" && stopped == status.Total {
+		status.Reason = "owner_cancelled"
 	}
 	return status, nil
 }

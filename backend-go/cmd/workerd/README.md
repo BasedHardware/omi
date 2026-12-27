@@ -415,6 +415,33 @@ not prove a transcript reached a conversation.
 | Handback waits for the exact outstanding revision, and a busy session is skipped without a failure | `TestPublishHandbackWaitsForSelectedRevision` |
 | At most four concurrent subjects and 32 attempts | `TestPublishBoundsConcurrentSubjects` |
 
+## Deleting an upload
+
+`POST /internal/batch/session-cancel` takes `{"handle"}` under the session owner proof and stops that upload
+for its owner. It answers `{"version":1,"outcome","erased","conversation_ids"}`:
+
+- `cancelled`: no text of the upload is published, now or later. The staged copy is due for the existing
+  staging cleanup, which keeps a held object, and `erased` turns true once it is gone.
+- `already_processed`: a conversation has text of it, named in `conversation_ids`. Parts not yet published are stopped.
+- `not_found`: this owner has no such upload. Another owner's upload answers the same.
+- `in_progress`: a worker holds a part, or parts are still arriving. Nothing changed.
+- `not_cancellable`: another server record holds the same audio. Nothing changed.
+
+A store error is 503, never `not_found`. The backend calls it inside the account's destructive-operation gate.
+The call takes publication's locks in publication's order, so it commits on one side of a publication. A
+stopped chunk keeps the deleted upload's handle in `metadata.owner_cancelled`. A late copy of that upload
+stages nothing. Another upload of the same audio starts the chunk again.
+
+| Rule | Test |
+| --- | --- |
+| Every state before publication stops, its copy is erased, and no card appears | `TestOwnerCancelStopsAnUploadWithoutPublishedText`, `TestOwnerCancelBeforeACardIsOpened` |
+| Published text stays and is named; the rest of the upload stops | `TestOwnerCancelLeavesPublishedText`, `TestOwnerCancelStopsOnlyTheUnpublishedPart`, `TestOwnerCancelDuringAPublicationNamesItsCard` |
+| Another owner and an unknown handle read alike, and change nothing | `TestOwnerCancelTellsNothingToAnotherOwner` |
+| A result or a request to a vendor that comes later is refused | `TestOwnerCancelStopsAnUploadWithoutPublishedText`, `TestOwnerCancelClosesTheVendorPath`, `TestOwnerCancelDoesNotWaitForASettlingWorker` |
+| A held copy stays, and a failed erasure is tried again | `TestOwnerCancelKeepsHeldAudio`, `TestOwnerCancelRetriesAFailedErasure` |
+| Audio that another record keeps, and parts still arriving, are left alone | `TestOwnerCancelLeavesAudioThatAnotherServerRecordHolds`, `TestOwnerCancelWaitsForPartsStillArriving` |
+| The same audio in another upload is transcribed | `TestAnotherUploadOfTheSameAudioIsTranscribed` |
+
 ## Paid-plan release
 
 `POST /internal/batch/session-paid-release` takes `{"key": ...}` under the session owner

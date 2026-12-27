@@ -82,12 +82,39 @@ func survivingChunks(uid string, sent []sessionAudioWire, manifest, keys []sessi
 	return kept, nil
 }
 
+// uploadKeys names every chunk of an upload. A request without a manifest holds all of them.
+func uploadKeys(uid string, wire sessionAdmissionWire) []session.IdempotencyKey {
+	keys := slices.Clone(wire.Keys)
+	if len(keys) == 0 {
+		for _, chunk := range wire.Chunks {
+			keys = append(keys, session.Key(uid, chunk.Capture, sha256.Sum256(chunk.Bytes)))
+		}
+	}
+	return keys
+}
+
+// ownerCancelled reports whether the owner deleted this upload. Its audio must not be staged again.
+func (s sessionHTTP) ownerCancelled(ctx context.Context, uid, handle string) (cancelled bool, err error) {
+	err = s.queue.Tenant(ctx, uid, func(sc *queue.Scope) (e error) {
+		cancelled, e = s.store.OwnerCancelled(ctx, sc.Admitting(), handle)
+		return e
+	})
+	return cancelled, err
+}
+
 // Keep the original manifest and proof. Only existing live chunks may
 // be restaged after partial purge, under the usual capture privacy lock.
 func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAdmissionWire, proof sessionOwnerProof, details session.UploadDetails, input []session.Audio, spans []sessionprivacy.Capture) (session.UploadReceipt, bool, error) {
 	var receipt session.UploadReceipt
-	var narrowed bool
+	var narrowed, cancelled bool
 	prepare := func() ([]sessionprivacy.Capture, error) {
+		if details.Kind == session.ExternalUpload {
+			receipt.Handle = session.UploadHandle(uploadKeys(uid, wire))
+			var err error
+			if cancelled, err = s.ownerCancelled(ctx, uid, receipt.Handle); err != nil || cancelled {
+				return nil, err
+			}
+		}
 		if details.ContentID == "" || len(details.Keys) < 2 {
 			return spans, nil
 		}
@@ -113,6 +140,9 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 		return spans, nil
 	}
 	upload := func() error {
+		if cancelled {
+			return nil // Its status says that the owner deleted it.
+		}
 		// An upload that only repeats held audio (SCA-10803) also sends nothing, and still needs its receipt.
 		if narrowed && len(input) == 0 {
 			receipt.Handle = session.UploadHandle(details.Keys)
@@ -123,7 +153,7 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 		return err
 	}
 	err := s.admitUpload(ctx, uid, prepare, session.CaptureGap.Seconds(), upload)
-	return receipt, narrowed && len(input) == 0, err
+	return receipt, cancelled || narrowed && len(input) == 0, err
 }
 
 // A page containing only purged keys can be the final page. Acknowledge
