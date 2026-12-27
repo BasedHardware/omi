@@ -227,6 +227,15 @@ async def startup():
             print('launch_to_health_s', round(time.clock_gettime(time.CLOCK_BOOTTIME) - launch, 3), flush=True)
 
 
+def configure_offline():
+    os.environ.clear()
+    os.environ['PATH'] = os.defpath
+    os.environ['SONIOX_API_KEY'] = 'synthetic'
+    logging.disable(logging.CRITICAL)
+    offline.configure_hermetic_environment()
+    offline._install_import_paths()
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
@@ -243,12 +252,7 @@ if __name__ == '__main__':
     if args.seconds <= 0 or args.segments < 0 or (args.pages is not None and args.pages <= 0):
         parser.error('Requires positive seconds and pages and nonnegative segments')
     pin(cores[:2])
-    os.environ.clear()
-    os.environ['PATH'] = os.defpath
-    os.environ['SONIOX_API_KEY'] = 'synthetic'
-    logging.disable(logging.CRITICAL)
-    offline.configure_hermetic_environment()
-    offline._install_import_paths()
+    configure_offline()
     with offline.record_and_block_outbound_network() as attempts:
         fixtures = offline.install_hermetic_dependency_patches()
         if args.startup:
