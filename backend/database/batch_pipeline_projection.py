@@ -60,7 +60,7 @@ from database.batch_pipeline_projection_finish import (
 )
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_privacy import HOLD_REASONS
-from database.batch_pipeline_projection_hold import hold_fields, is_parked_hold, terminal_hold
+from database.batch_pipeline_projection_hold import hold_fields, is_parked_hold, partial_matches, terminal_hold
 from database.batch_pipeline_artifact_missing import artifact_missing, REASON_CODE as ARTIFACT_MISSING_REASON
 from database.sync_ledger_ownership import batch_projection_ledger_owner_matches
 from database.sync_ledger import (
@@ -659,7 +659,7 @@ class ProjectionStore:
             session.prepare(transaction, replay=False)
             if session.receipt().get('state') != 'ready':
                 return False, {}
-            held = False
+            held = 0
             unsettled = False
             parked = recoverable = False
             ordinary_ready = False
@@ -674,7 +674,7 @@ class ProjectionStore:
                 if (result.get('projection') or {}).get('state') == 'quarantined':
                     if not job.get('projection_binding') or normalized_binding(job['projection_binding']) != binding:
                         raise ProjectionBlocked('quarantined sibling binding mismatch')
-                    held = quarantined = True
+                    quarantined = True
                 parked_job = is_parked_hold(job)
                 parked = parked or parked_job
                 if parked_job or job.get('state') == 'quarantined':
@@ -684,8 +684,9 @@ class ProjectionStore:
                         or job.get('merge_pending') is not False
                     ):
                         raise ProjectionBlocked('quarantined sibling binding mismatch')
-                    held = quarantined = True
+                    quarantined = True
                 if quarantined:
+                    held += 1
                     recoverable = recoverable or not terminal_hold(job, result)
                 unsettled = unsettled or not (
                     quarantined
@@ -713,7 +714,9 @@ class ProjectionStore:
                         )
                     )
             unsettled = unsettled or (parked and recoverable)
-            if parked and not unsettled and not parked_settled:
+            # A crash between the partial commit and ready stamp may still owe its fair-use replay.
+            settled = session.entry.get('projection_state') == 'ready' and partial_matches(session.ledger, held)
+            if parked and not unsettled and not parked_settled and not settled:
                 # Leave the follow-up due until the partial and its usage have committed.
                 return None, {}
             writes = []
@@ -762,8 +765,8 @@ class ProjectionStore:
                     if fields:  # An unchanged ready row keeps its due clock (#27410).
                         transaction.update(ref, fields)
                     count_hold_field_changes(field_diffs, before, fields)
-                return held, field_diffs
-            return held, {}
+                return True, field_diffs
+            return False, {}
 
         held, field_diffs = self.run(commit, policy=policy)
         if held is None:

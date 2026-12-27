@@ -86,6 +86,7 @@ def test_parked_settlement_replays_after_crash_then_bills_only_recovered_speech(
     assert ledger_row(client, binding) == partial and increments(client) == [3]
     assert row(client, 'results', 'good')['projection_state'] == 'ready'
     assert skipped(client, binding)
+    fair_use.record_speech_ms.assert_called_once()
     with monkeypatch.context() as stale:
         stale.setitem(ledger_row(client, binding)['result'], 'held_segments', 2)
         assert not skipped(client, binding)
@@ -159,7 +160,7 @@ def recover_parked(client, binding, recovery, projector):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('case,expected', [('recovering', 4)])
+@pytest.mark.parametrize('case,expected', [('recovering', 4), ('due', 15)])
 async def test_repeat_visit_reads_and_recovery(setup, parked, monkeypatch, case, expected):
     client, _, binding, _, _, recovery = setup
     if case == 'recovering':

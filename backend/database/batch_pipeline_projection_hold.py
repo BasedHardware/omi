@@ -82,6 +82,10 @@ def terminal_hold(job: dict, result: dict) -> bool:
     return assignment_held_without_recovery(job, result) if result else held_without_recovery(job)
 
 
+def partial_matches(ledger: dict, held: int) -> bool:
+    return ledger.get('status') == BATCH_PARTIAL_STATUS and (ledger.get('result') or {}).get('held_segments') == held
+
+
 def completion_cannot_progress(
     client: Any,
     binding: ProjectionBinding,
@@ -140,7 +144,7 @@ def completion_cannot_progress(
     if parked and not unsettled:
         # Even an unchanged ready hint may predate parking or a sibling's recovery.
         ledger = sync_content_ledger_ref(client, binding.owner_id, binding.content_id).get().to_dict() or {}
-        if ledger.get('status') != BATCH_PARTIAL_STATUS or (ledger.get('result') or {}).get('held_segments') != held:
+        if not partial_matches(ledger, held):
             return False
     if unsettled or not (
         capture_end.enabled()
