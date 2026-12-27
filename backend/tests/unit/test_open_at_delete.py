@@ -60,7 +60,7 @@ def test_document_counts(store, path):
     result = delete(store, path)
     (tx,) = store.transactions
     counts = len(store.reads), len(tx.creates) + len(tx.updates) + len(tx.sets)
-    assert counts == ((4, 4) if path == 'accept' else (4, 2))
+    assert counts == ((4, 4) if path == 'accept' else (4, 3))  # Both hide the row.
     assert result == (None if path == 'accept' else frozenset({'c'}))
     first = deepcopy(store.rows[MARK])
     assert first[FIELD] == [{'recording_id': 'r', 'end': END, 'reason': None}]
@@ -142,6 +142,7 @@ def test_failure_keeps_original_delete(store, monkeypatch):
     marker = store.rows[MARK]
     assert marker == {
         **deletes.deletion_metadata('c', store.rows[CARD], marker['deleted_at']),
+        'erases_voice_samples': False,
         'client_session_id': None,
     }
     assert store.rows[REC]['deleted_spans'] == [CLAIM]

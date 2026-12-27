@@ -170,7 +170,10 @@ def test_deferred_t7_row_yields_to_newer_due_rows(client):
     ]
 
 
-def test_a_week_later_clean_and_leftover_accounts_are_told_apart(client):
+def test_a_week_later_clean_and_leftover_accounts_are_told_apart(client, monkeypatch):
+    # A restored sign-in prevents a second wipe while the leftover is recorded.
+    looked_up = []
+    monkeypatch.setattr(recheck.firebase_auth, 'get_user', lambda uid: looked_up.append(uid) or object())
     for uid in ('clean', 'leftover', 'later'):
         client.collection('account_deletions').document(uid).set({'wipe_status': 'completed'})
     for uid in ('clean', 'leftover'):
@@ -188,11 +191,36 @@ def test_a_week_later_clean_and_leftover_accounts_are_told_apart(client):
         'missing': 0,
     }
     rows = {doc.id: doc.to_dict() for doc in client.collection('account_deletions').stream()}
+    assert looked_up == ['leftover']
     assert rows['clean']['post_delete_t7_status'] == 'clean'
     assert rows['leftover']['post_delete_t7_status'] == 'residual_found'
     assert rows['leftover']['post_delete_t7_check']['firestore_subcollections'] == ['conversations']
     assert rows['later']['post_delete_t7_status'] == 'pending'
     assert recheck.run_due_t7_checks(firestore_client=client, now=NOW)['clean'] == 0
+
+
+def test_auth_outage_leaves_the_detected_residual_pending(client, monkeypatch):
+    looked_up = []
+
+    def unavailable(uid):
+        looked_up.append(uid)
+        raise ConnectionError('synthetic Auth outage')
+
+    monkeypatch.setattr(recheck.firebase_auth, 'get_user', unavailable)
+    marker = client.document('account_deletions/pending')
+    marker.set({'wipe_status': 'completed'})
+    recheck.run_t0_check('pending', firestore_client=client, now=NOW - timedelta(days=8))
+    leftover = client.document('users/pending/conversations/c1/photos/p1')
+    leftover.set({'x': 1})
+
+    summary = recheck.run_due_t7_checks(firestore_client=client, now=NOW)
+    row = marker.get().to_dict()
+    assert looked_up == ['pending']
+    assert summary['clean'] == 0
+    assert row['wipe_status'] == 'completed'
+    assert row['post_delete_t7_status'] == 'pending'
+    assert row['post_delete_t7_due_at'] == NOW + recheck_db.RECHECK_SKIP_DELAY
+    assert leftover.get().exists
 
 
 def test_delete_collection_recursive_erases_phantom_parents_and_recheck_passes(client):

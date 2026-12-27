@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Dabar naudojate mėnesinį planą",
     "monthlyMoveMessage": "{date} nuskaičiuota {price}, planas atnaujinamas kas mėnesį. Atšaukite čia: {settings}. Dėl pinigų grąžinimo rašykite {email}.",
     "trialChargeDeclinedMessage": "Jūsų Omi planas neprasidėjo. Atnaujinkite kortelę, kad jį įjungtumėte.",
+    "paymentDeclinedKeepPlanMessage": "Atnaujinkite kortelę, kad ir toliau naudotumėte {plan}",
     "paymentDeclinedMessage": "Atnaujinkite kortelę, kad vėl naudotumėte {plan}",
     "hasLinkedTasksLabel": "Yra susietų užduočių",
     "hasTasksFilter": "Su užduotimis",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL atmestas",
     "pendantButtonTestStatus": "Webhook grąžino {code}",
     "pendantButtonTestRateLimited": "Per daug testų. Palaukite minutę ir bandykite dar kartą.",
-    "pendantButtonTestFailed": "Nepavyko išsiųsti testo. Bandykite dar kartą."
+    "pendantButtonTestFailed": "Nepavyko išsiųsti testo. Bandykite dar kartą.",
+    "updatePaymentMethod": "Atnaujinti mokėjimo būdą"
 }

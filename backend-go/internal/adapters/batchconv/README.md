@@ -96,3 +96,10 @@ words land later. See `TestLaterWordsKeepFirstArrival`.
 
 A session transcript write invalidates cached Home transcript evidence and
 its version together. See `TestLateWordsInvalidateHomeTranscript`.
+
+A phone upload that binds to an already transcribed native recording starts
+its own revision sequence. See `TestUploadAfterNativePublication` in workerd.
+
+Native replacement reads an existing multipart target and commits its updated
+manifest, parts and retirement marker with the revision. The same promotion
+rules as session flushes apply. See `TestNativePublicationIntoParts` in workerd.

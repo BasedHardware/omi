@@ -15292,6 +15292,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Din Omi-plan startade inte. Uppdatera ditt kort för att slå på den.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Uppdatera kortet för att behålla $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Uppdatera kortet för att få tillbaka $plan';
   }
@@ -18418,4 +18423,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Det gick inte att skicka testet. Försök igen.';
+
+  @override
+  String get updatePaymentMethod => 'Uppdatera betalningsmetod';
 }

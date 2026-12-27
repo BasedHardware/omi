@@ -14,6 +14,7 @@ from database import conversation_visibility_counts, processing_backlog, speaker
 from database.live_speaker_diagnostics import merge_owner_diagnostics as _merge_owner_diagnostics
 from database.live_producer import LiveProducer, permits_flush
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch, bump_conversation_epochs
+from database import conversation_merge_policy
 from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
 from database import conversation_markers, home_feed_writer, home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
@@ -1997,6 +1998,9 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
             existing = existing_snapshot.to_dict() or {}
+            merge_job = write_data.get(conversation_merge_policy.TARGET_JOB)
+            if merge_job is not None and existing.get(conversation_merge_policy.TARGET_JOB) != merge_job:
+                raise conversation_merge_policy.MergeTargetTaken()
             if existing.get('deleted'):
                 return
             if idle_automatic and not preserve_idle_processing_write(existing, write_data):
@@ -2226,6 +2230,9 @@ def persist_processing_result_with_lifecycle(
     from database.conversation_processing_result import privacy_neutral_update, stamp_native_visibility
     from database.recurring_voice_privacy import filter_processing_write
 
+    from utils.enrichment import tail_refresh
+
+    tail_refresh.writing_summary()
     conversation_data.pop('updated_at', None)
     conversation_data.pop('audio_base64_url', None)
     conversation_data.pop('photos', None)
@@ -2568,6 +2575,9 @@ def persist_processing_result_with_lifecycle(
         stamp_native_visibility(existing, write_data)
         # merge_result may restore a stored outline to an empty processing write.
         has_summary = write_data.get('summary_output_present')
+        write_data.pop(tail_refresh.PENDING, None)
+        if has_summary and existing.get(tail_refresh.PENDING):
+            write_data[tail_refresh.PENDING] = None
         summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
         stage_conversation_flow(transaction, existing, write_data)
         if has_summary and v3_metrics.first_summary_store(existing):
@@ -4799,7 +4809,7 @@ def get_in_progress_conversation(uid: str):
         filter=FieldFilter('status', '==', 'in_progress')
     )
     conversations_ref = conversations_ref.order_by('created_at', direction=firestore.Query.DESCENDING).limit(8)
-    docs = [doc.to_dict() for doc in conversations_ref.stream()]
+    docs = [document_data_with_revision(doc) for doc in conversations_ref.stream()]
     conversations = [
         conversation
         for conversation in docs
@@ -5065,6 +5075,12 @@ def claim_conversation_status(
             bound_updates = extra_updates_with_bound_client_processing(
                 uid, current, extra_updates, transcript_corrections=corrections
             )
+            # Inline Finish took its first snapshot before admission. Report
+            # the revision actually claimed so it can detect intervening speech.
+            report = extra_updates.get(CLIENT_PROCESSING_BIND_REPORT_KEY)
+            if isinstance(report, dict) and 'source_updated_at' in report:
+                version = firestore_revision_datetime(getattr(snapshot, 'update_time', None))
+                report['source_changed'] = version is None or version != report['source_updated_at']
         family_enabled = terminal_settled.serving(uid)
         end_repair = end_record_repair(uid, current) if claimed_status == ConversationStatus.completed else {}
         if end_repair is None:
@@ -5809,7 +5825,7 @@ def update_conversation_segments(
     owner_recognition_diagnostics: Optional[dict] = None,
     require_row: Optional[Callable[[dict], bool]] = None,
     guard: Optional[Callable[[Any], None]] = None,
-    on_end_tail: Optional[Callable[[str], None]] = None,
+    stage_tail_rewrite: Optional[Callable[[Any, Any, dict, dict, bool], Callable[[], None] | None]] = None,
 ):
     """Merge live speech transactionally against the current receipt and pinned timeline.
 
@@ -5837,16 +5853,24 @@ def update_conversation_segments(
     client = firestore_client if firestore_client is not None else get_firestore_client()
     doc_ref = client.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
 
+    from utils.enrichment import tail_refresh
+
     v3_recording = [False]
-    tail_language: list[str | None] = [None]
+    wake_rewrite: Callable[[], None] | None = None
+    staged_rewrite = False
+    rewrite_epoch = None
 
     @track_queue_transaction(firestore.transactional)
-    def _write_segments(transaction):
+    def _write_segments(transaction, deferred=False):
+        nonlocal wake_rewrite, staged_rewrite, rewrite_epoch
+        wake_rewrite = None
+        staged_rewrite = False
         doc_snapshot = doc_ref.get(transaction=transaction)
+        if deferred:
+            tail_refresh.require_retry_source(client, transaction, uid, conversation_id, doc_snapshot, rewrite_epoch)
         if not getattr(doc_snapshot, 'exists', False):
             return False
         current = doc_snapshot.to_dict() or {}
-        tail_language[0] = None
         v3_recording[0] = bool(current.get('recording'))
         if current.get('record_projection_revision') and segment_update_fields is None:
             # The durable record owns the finalized capture. A delayed socket
@@ -5953,31 +5977,48 @@ def update_conversation_segments(
             # never reclaim it even if an older in-memory snapshot is empty.
             'has_content': bool(current.get('has_content')) or bool(accepted),
         }
-        if live_segments is not None and current.get('sync_live_target') and accepted != persisted:
-            # Sync and live now share this transcript. A processor that read
-            # before fresh live speech must lose the same revision fence as
-            # one that read before a sync append. Retries with no change do
-            # not invalidate a current processor. Adoption is fleet-wide, so
-            # this fence must not depend on the lineage rollout allowlist.
-            update_payload['sync_content_revision'] = (current.get('sync_content_revision') or 0) + 1
-        if live_segments and current.get('end_checkpoint_at') and accepted != persisted:
-            origin = started_at or current.get('started_at')
-            if isinstance(origin, datetime):
+        rewrite = False
+        pinned_timeline = isinstance(current.get('audio_timeline'), dict) and current.get('audio_timeline')
+        if planned is not None and planned.fresh_segments:
+            revision = (current.get('sync_content_revision') or 0) + 1
+            eligible_lane = (
+                not current.get('v3_derived')
+                and not current.get('record_lane_owner')
+                and not current.get('sync_merged_into')
+                and not current.get('deleted')
+                and python_owns_finalization(current)
+            )
+            finalizing = eligible_lane and current.get('status') in ('processing', 'completed')
+            ordinary = finalizing and not current.get('recording')
+            if ordinary or (eligible_lane and current.get('sync_live_target')):
+                # Reuse the worker's revision fence only once processing can race
+                # this append. Never let a live row become an automatic sync donor.
+                update_payload['sync_content_revision'] = revision
+                if ordinary:
+                    update_payload['sync_live_target'] = True
+            origin = current.get('started_at') if pinned_timeline else started_at or current.get('started_at')
+            if finalizing and current.get('end_checkpoint_at') and isinstance(origin, datetime):
                 starts = (
                     (
                         seg['audio_capture_start']
                         if seg.get('audio_capture_start') is not None
                         else origin.timestamp() + seg['start']
                     )
-                    for seg in live_segments
+                    for seg in planned.fresh_segments
                     if seg.get('audio_capture_start') is not None or seg.get('audio_alignment') != 'unplaced'
                 )
-                revision = (current.get('sync_content_revision') or 0) + 1
                 patch = late_tail_patch(current, starts, revision)
                 if patch:
                     update_payload.update(patch, sync_content_revision=revision)
-                    if not current.get('recording'):
-                        tail_language[0] = current.get('language') or 'en'
+                    rewrite = ordinary and current.get('status') == 'completed'
+            elif ordinary and current.get('status') == 'completed' and not current.get('end_checkpoint_at'):
+                # Exact-id and automatic finalization have no End checkpoint.
+                # A prior pendant sync may hold short tails as immaterial. Use
+                # its one late run, without overriding an exhausted budget.
+                hold = current.get(processing_hold.FIELD)
+                if hold and (hold.get('late_runs') or 0) < processing_hold.MAX_LATE_RUNS:
+                    update_payload['end_tail_revision'] = revision
+                rewrite = True
         summary_delivery.rearm_on_revision_change(current, update_payload)
         if score_updates:
             try:
@@ -6004,7 +6045,6 @@ def update_conversation_segments(
             update_payload.update(
                 lifecycle_clocks.segment_activity_updates(uid, current, finished_at, live_segments, started_at)
             )
-        pinned_timeline = isinstance(current.get('audio_timeline'), dict) and current.get('audio_timeline')
         if audio_timeline is not None and not pinned_timeline:
             # Fenced compare-and-set: the marker and the projected first-audio
             # origin land in the same transaction, exactly once per row.
@@ -6074,6 +6114,10 @@ def update_conversation_segments(
             clear_client_processing(prepared_payload)
         guard_match_score_size(prepared_payload, current, getattr(doc_ref, 'path', None))
         _merge_owner_diagnostics(prepared_payload, current, getattr(doc_ref, 'path', None))
+        if rewrite and stage_tail_rewrite is not None and tail_refresh.eligible(current):
+            rewrite_epoch = current.get('finalization_owner_epoch')
+            wake_rewrite = stage_tail_rewrite(client, transaction, current, prepared_payload, deferred)
+            staged_rewrite = True
         if replacement is not None:
             replacement.stage(transaction, doc_ref)
         stage_conversation_flow(transaction, current, prepared_payload)
@@ -6083,7 +6127,16 @@ def update_conversation_segments(
         return accepted if return_segments else True
 
     try:
-        result = run_preloaded_transactional(client, _write_segments)
+        try:
+            result = run_preloaded_transactional(client, _write_segments)
+        except Exception as error:
+            if not isinstance(error, tail_refresh.EnqueueFailed) and not (
+                staged_rewrite and tail_refresh.retry_commit(error, uid, conversation_id)
+            ):
+                raise
+            # Discard any staged writes. Re-read speech, ownership and privacy
+            # fences in a fresh transaction before persisting a repair marker.
+            result = run_preloaded_transactional(client, _write_segments, True)
     except (
         transcript_pointer.TranscriptBlobAbsent,
         transcript_pointer.TranscriptShredded,
@@ -6091,10 +6144,8 @@ def update_conversation_segments(
     ):
         return False
     if result is not False:
-        if tail_language[0] is not None and on_end_tail is not None:
-            # Pre-End speech landed after this conversation was finalized. The caller queues the
-            # summary rewrite; this layer stays free of enrichment imports (worker image closure).
-            on_end_tail(tail_language[0])
+        if wake_rewrite is not None:
+            wake_rewrite()
         invalidate_people_stats_cache(uid)
         if v3_recording[0]:
             from utils.conversations.v3.triggers import changed

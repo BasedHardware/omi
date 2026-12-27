@@ -26955,6 +26955,12 @@ abstract class AppLocalizations {
   /// **'Your Omi plan did not start. Update your card to turn it on.'**
   String get trialChargeDeclinedMessage;
 
+  /// Home row under 'Your card was declined' while the user still has access. It refers to the card. The plan is a product name such as Omi Pro.
+  ///
+  /// In en, this message translates to:
+  /// **'Update it to keep {plan}'**
+  String paymentDeclinedKeepPlanMessage(String plan);
+
   /// Home row line under 'Your card was declined'. it = the card; plan = a product name such as Omi Pro
   ///
   /// In en, this message translates to:
@@ -32096,6 +32102,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t send the test. Try again.'**
   String get pendantButtonTestFailed;
+
+  /// Main button on the Plan & Usage card after the charge for the user's plan failed. It opens the Stripe billing page, where the card is changed and the open invoice is paid.
+  ///
+  /// In en, this message translates to:
+  /// **'Update payment method'**
+  String get updatePaymentMethod;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Loader2, ChevronDown, ChevronUp, Settings } from 'lucide-react';
+import { formatTimestamp } from './formatTimestamp';
 import { cn } from '@/lib/utils';
 import { PersonChip, YouChip, AddPersonChip } from './PersonChip';
 import { usePeople } from '@/hooks/usePeople';
@@ -23,22 +24,6 @@ interface SpeakerTagSheetProps {
     isUser: boolean,
   ) => void;
   onManagePeople?: () => void;
-}
-
-/**
- * Format seconds to HH:MM:SS or MM:SS
- */
-function formatTimestamp(seconds: number): string {
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const secs = Math.floor(seconds % 60);
-
-  if (hrs > 0) {
-    return `${hrs}:${mins.toString().padStart(2, '0')}:${secs
-      .toString()
-      .padStart(2, '0')}`;
-  }
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 /**
@@ -421,7 +406,8 @@ export function SpeakerTagSheet({
                               {s.text}
                             </p>
                             <p className="mt-1 text-xs text-text-quaternary">
-                              [{formatTimestamp(s.start)} - {formatTimestamp(s.end)}]
+                              [{formatTimestamp(s.start, 'hours')} -{' '}
+                              {formatTimestamp(s.end, 'hours')}]
                             </p>
                           </div>
                         </label>

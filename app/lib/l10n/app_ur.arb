@@ -12092,6 +12092,7 @@
     "monthlyMoveTitle": "اب آپ ماہانہ پلان پر ہیں",
     "monthlyMoveMessage": "{date} کو {price} چارج کیے گئے اور یہ ہر ماہ تجدید ہوتا ہے۔ {settings} میں منسوخ کریں۔ رقم کی واپسی کے لیے {email} پر لکھیں۔",
     "trialChargeDeclinedMessage": "آپ کا Omi پلان شروع نہیں ہوا۔ اسے آن کرنے کے لیے اپنا کارڈ اپ ڈیٹ کریں۔",
+    "paymentDeclinedKeepPlanMessage": "{plan} جاری رکھنے کے لیے کارڈ اپ ڈیٹ کریں",
     "paymentDeclinedMessage": "{plan} واپس حاصل کرنے کے لیے کارڈ اپ ڈیٹ کریں",
     "hasLinkedTasksLabel": "منسلک کام موجود ہیں",
     "hasTasksFilter": "کام والے",
@@ -12957,5 +12958,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL مسترد کر دیا گیا",
     "pendantButtonTestStatus": "Webhook نے {code} واپس کیا",
     "pendantButtonTestRateLimited": "بہت زیادہ ٹیسٹ۔ ایک منٹ انتظار کریں اور دوبارہ کوشش کریں۔",
-    "pendantButtonTestFailed": "ٹیسٹ بھیجا نہیں جا سکا۔ دوبارہ کوشش کریں۔"
+    "pendantButtonTestFailed": "ٹیسٹ بھیجا نہیں جا سکا۔ دوبارہ کوشش کریں۔",
+    "updatePaymentMethod": "ادائیگی کا طریقہ اپڈیٹ کریں"
 }

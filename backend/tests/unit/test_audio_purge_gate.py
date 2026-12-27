@@ -177,6 +177,7 @@ def test_live_sweep_renews_across_every_prefix(db, monkeypatch):
 @pytest.mark.parametrize('kept', [True, False])
 def test_a_delete_can_leave_an_original_that_other_conversations_are_linked_to(db, monkeypatch, kept):
     """Without the option, as account erasure and operator erasures call it, every linked original goes."""
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'false')
     links = {
         'chunks/owner/c/pack': None,
         'chunks/owner/other/pack': None,
@@ -211,29 +212,36 @@ def test_a_delete_can_leave_an_original_that_other_conversations_are_linked_to(d
 
 
 @pytest.mark.parametrize(
-    'metadata, shared',
+    'metadata, shared, unreadable_links',
     [
-        ({'conversation_id': 'c'}, False),
-        ({'conversation_id': 'c', 'conversation_ids': '["c"]'}, False),
-        ({'conversation_ids': '["c"]'}, False),
-        ({'conversation_id': 'other', 'conversation_ids': '["c"]'}, True),
-        ({'conversation_id': 'c', 'conversation_ids': '["other"]'}, True),
-        ({'conversation_id': 'c', 'conversation_ids': 'not json'}, True),
-        ({'conversation_id': 'c', 'conversation_ids': ''}, True),
-        ({'conversation_id': 'c', 'conversation_ids': '"c"'}, True),
-        ({'conversation_id': 'c', 'conversation_ids': '{"c": 1}'}, True),
-        ({'conversation_id': 'c', 'conversation_ids': 'null'}, True),
-        ({'conversation_id': 'c', 'conversation_ids': '["c", 1]'}, True),
+        ({'conversation_id': 'c'}, False, False),
+        ({'conversation_id': 'c', 'conversation_ids': '["c"]'}, False, False),
+        ({'conversation_ids': '["c"]'}, False, False),
+        ({'conversation_id': 'other', 'conversation_ids': '["c"]'}, True, False),
+        ({'conversation_id': 'c', 'conversation_ids': '["other"]'}, True, False),
+        ({'conversation_id': 'c', 'conversation_ids': 'not json'}, True, True),
+        ({'conversation_id': 'c', 'conversation_ids': ''}, True, True),
+        ({'conversation_id': 'c', 'conversation_ids': '"c"'}, True, True),
+        ({'conversation_id': 'c', 'conversation_ids': '{"c": 1}'}, True, True),
+        ({'conversation_id': 'c', 'conversation_ids': 'null'}, True, True),
+        ({'conversation_id': 'c', 'conversation_ids': '["c", 1]'}, True, True),
     ],
 )
 @pytest.mark.parametrize('keep_shared', [True, False])
-def test_an_original_is_only_left_when_another_conversation_may_need_it(metadata, shared, keep_shared):
+def test_an_original_is_only_left_when_another_conversation_may_need_it(
+    metadata, shared, unreadable_links, keep_shared
+):
     item = blob('raw-sync/owner/original')
     item.metadata = metadata
     bucket = Mock()
     bucket.list_blobs.side_effect = lambda prefix, **_: [item] if prefix.startswith('raw-sync/') else []
 
+    from database.merged_sources import SOURCES
+
+    unreadable = SOURCES.labels('kept', 'unreadable_links')._value
+    before = unreadable.get()
     audio_purge.delete_linked_originals(bucket, UID, 'c', real_gcs=False, keep_shared=keep_shared)
+    assert unreadable.get() == before + int(keep_shared and unreadable_links)
 
     assert item.delete.called is not (shared and keep_shared)
 

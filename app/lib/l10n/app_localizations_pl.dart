@@ -15320,6 +15320,11 @@ class AppLocalizationsPl extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Twój plan Omi się nie rozpoczął. Zaktualizuj kartę, aby go włączyć.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Zaktualizuj kartę, aby zachować $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Zaktualizuj kartę, aby odzyskać $plan';
   }
@@ -18451,4 +18456,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Nie udało się wysłać testu. Spróbuj ponownie.';
+
+  @override
+  String get updatePaymentMethod => 'Aktualizuj metodę płatności';
 }

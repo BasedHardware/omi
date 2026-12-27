@@ -306,6 +306,7 @@ async def test_legacy_failover_pins_replacement_meters_and_restores_context(outc
         return True
 
     receiver = SimpleNamespace(
+        host=SimpleNamespace(),
         recovery=None,
         _stt_failover_lock=asyncio.Lock(),
         _stt_recovery_exhausted=False,

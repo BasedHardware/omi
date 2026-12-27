@@ -1882,7 +1882,7 @@ async def _run_websocket_util_trigger(
                                 status, base = close_protocol.prepare(
                                     conversation_id, request_id, record_close_requests
                                 )
-                                if status == 'prepared':
+                                if status == 'prepared' and conversation_id not in close_protocol.committed:
                                     await record_barrier.begin_recording(conversation_id)
                                     if conversation_id not in record_barrier.registered_sessions:
                                         status = 'producer_unavailable'

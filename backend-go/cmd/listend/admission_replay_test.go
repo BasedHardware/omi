@@ -16,6 +16,15 @@ import (
 )
 
 func TestListenRefusalsThroughPython(t *testing.T) {
+	runPythonRelay(t, "admission.py", 100)
+}
+
+func TestDefaultRelayThroughPython(t *testing.T) {
+	runPythonRelay(t, "relay.py", 0)
+}
+
+func runPythonRelay(t *testing.T, script string, percent float64) {
+	t.Helper()
 	python := os.Getenv("LISTEND_TEST_PYTHON")
 	if python == "" {
 		t.Skip("set LISTEND_TEST_PYTHON to the backend interpreter")
@@ -38,16 +47,16 @@ func TestListenRefusalsThroughPython(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.percent = 100
+	s.percent = percent
 	edge := httptest.NewServer(s.routes(registry))
 	defer func() { s.startDrain(); edge.Close(); s.sessions.Wait() }()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "testdata/admission.py", project, wsURL(edge.URL))
+	cmd := exec.CommandContext(ctx, python, "testdata/"+script, project, wsURL(edge.URL))
 	cmd.ExtraFiles = []*os.File{fd}
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "FIRESTORE_EMULATOR_HOST=" + os.Getenv("FIRESTORE_EMULATOR_HOST"), "REDIS_TEST_ADDR=" + os.Getenv("REDIS_TEST_ADDR"), "REDIS_TEST_PASSWORD=" + os.Getenv("REDIS_TEST_PASSWORD"), "PYTHONDONTWRITEBYTECODE=1"}
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
-		t.Fatalf("Python admissions: %v\n%s", runErr, out)
+		t.Fatalf("Python %s: %v\n%s", script, runErr, out)
 	}
 }

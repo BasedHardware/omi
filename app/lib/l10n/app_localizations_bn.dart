@@ -15272,6 +15272,11 @@ class AppLocalizationsBn extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'আপনার Omi প্ল্যান শুরু হয়নি। চালু করতে আপনার কার্ড আপডেট করুন।';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan চালু রাখতে কার্ডটি আপডেট করুন';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'আবার $plan পেতে কার্ডটি আপডেট করুন';
   }
@@ -18382,4 +18387,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।';
+
+  @override
+  String get updatePaymentMethod => 'পেমেন্ট পদ্ধতি আপডেট করুন';
 }

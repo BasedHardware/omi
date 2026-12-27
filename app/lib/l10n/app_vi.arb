@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Bạn hiện đang dùng gói hằng tháng",
     "monthlyMoveMessage": "Vào ngày {date}, {price} đã được trừ và gói sẽ gia hạn hằng tháng. Hủy trong {settings}. Để được hoàn tiền, hãy viết thư tới {email}.",
     "trialChargeDeclinedMessage": "Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.",
+    "paymentDeclinedKeepPlanMessage": "Cập nhật thẻ để tiếp tục dùng {plan}",
     "paymentDeclinedMessage": "Cập nhật thẻ để dùng lại {plan}",
     "hasLinkedTasksLabel": "Có nhiệm vụ được liên kết",
     "hasTasksFilter": "Có nhiệm vụ",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "URL Webhook bị từ chối",
     "pendantButtonTestStatus": "Webhook trả về {code}",
     "pendantButtonTestRateLimited": "Quá nhiều lần thử. Hãy đợi một phút rồi thử lại.",
-    "pendantButtonTestFailed": "Không gửi được tin nhắn thử. Hãy thử lại."
+    "pendantButtonTestFailed": "Không gửi được tin nhắn thử. Hãy thử lại.",
+    "updatePaymentMethod": "Cập nhật phương thức thanh toán"
 }

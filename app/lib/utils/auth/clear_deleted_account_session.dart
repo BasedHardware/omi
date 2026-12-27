@@ -13,20 +13,21 @@ bool accountReplaced(AuthService authService, String uid) =>
     {authService.signingUid ?? '', SharedPreferencesUtil().uid}.any((other) => other.isNotEmpty && other != uid);
 
 /// [uid] is the deleted account. Everything after [purgeAccountAudio] belongs to whoever is signed in, so it stops as
-/// soon as that is somebody else.
+/// soon as that is somebody else, or as soon as [isReplaced] says so.
 Future<void> clearDeletedAccountSession({
   required AuthService authService,
   required FutureOr<void> Function() clearUserState,
   required Future<void> Function() clearWal,
   required Future<void> Function() clearPreferences,
   String? uid,
+  bool Function()? isReplaced,
   Future<void> Function()? purgeAccountAudio,
   Future<void> Function()? rememberDeletedAccount,
   Future<void> Function(bool Function() isCancelled)? forgetPairedDevices,
   Duration pairingCleanupTimeout = deletedAccountPairingCleanupTimeout,
 }) async {
   final deleted = uid ?? authService.signingUid ?? '';
-  bool replaced() => accountReplaced(authService, deleted);
+  bool replaced() => isReplaced?.call() ?? accountReplaced(authService, deleted);
   // The deleted account's local recordings go first, while the WAL session
   // still belongs to that account: clearUserState retires them otherwise and
   // the next sign-in parks them as another account's audio forever.

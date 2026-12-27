@@ -92,6 +92,17 @@ def test_audio_that_never_lands_stops_the_merge_and_releases_every_source(world,
     assert world.sources() == ['completed', 'completed']
 
 
+def test_a_wait_that_ends_after_a_delete_under_the_merged_id_keeps_every_source_claimed(world):
+    world.pending = True
+    status = run(world)
+    world.db.rows[('users', UID, 'deleted_conversations', world.job['merge_target_id'])] = {'conversation_id': 'x'}
+    while status == 'waiting_for_audio':
+        status = wake(world)
+    assert status == 'recovery_pending' and world.sources() == ['merging', 'merging']
+    assert merge_jobs.reconcile(world.job['job_id']) == 'manual_recovery'
+    assert world.sources() == ['merging', 'merging'] and world.row()['phase'] == 'held'
+
+
 def test_nothing_is_held_during_the_wait_and_only_the_new_delivery_can_run(world):
     world.pending = True
     run(world)

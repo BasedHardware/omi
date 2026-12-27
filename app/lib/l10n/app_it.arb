@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Ora hai il piano mensile",
     "monthlyMoveMessage": "Il {date} sono stati addebitati {price} e il piano si rinnova ogni mese. Annulla in {settings}. Per un rimborso, scrivi a {email}.",
     "trialChargeDeclinedMessage": "Il tuo piano Omi non è partito. Aggiorna la carta per attivarlo.",
+    "paymentDeclinedKeepPlanMessage": "Aggiornala per mantenere {plan}",
     "paymentDeclinedMessage": "Aggiornala per riavere {plan}",
     "hasLinkedTasksLabel": "Contiene attività collegate",
     "hasTasksFilter": "Con attività",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "URL webhook rifiutato",
     "pendantButtonTestStatus": "Il webhook ha restituito {code}",
     "pendantButtonTestRateLimited": "Troppi test. Attendi un minuto e riprova.",
-    "pendantButtonTestFailed": "Impossibile inviare il test. Riprova."
+    "pendantButtonTestFailed": "Impossibile inviare il test. Riprova.",
+    "updatePaymentMethod": "Aggiorna metodo di pagamento"
 }

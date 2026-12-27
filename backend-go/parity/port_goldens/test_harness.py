@@ -10,6 +10,7 @@ from twilio.rest import Client
 
 from parity.port_goldens.app import (
     _csat_clock,
+    _mask_server_time,
     _redis_outage,
     _request_args,
     _request_clock,
@@ -59,6 +60,13 @@ def test_redis_set_seeding_and_request_outage():
         client.smembers('apps')
     assert client.get('plain') == b'ok'
     assert client.smembers('apps') == {b'a', b'b'}
+
+
+def test_invalid_query_timestamp_is_preserved():
+    invalid = '2026-01-02T25:04:05Z'
+    hits = []
+    assert _mask_server_time(invalid, (0, 1), hits) == invalid
+    assert hits == []
 
 
 def test_recorder_clocks(monkeypatch):

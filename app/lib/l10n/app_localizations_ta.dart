@@ -15382,6 +15382,11 @@ class AppLocalizationsTa extends AppLocalizations {
       'உங்கள் Omi திட்டம் தொடங்கவில்லை. அதை இயக்க உங்கள் கார்டைப் புதுப்பிக்கவும்.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan சேவையைத் தொடர கார்டைப் புதுப்பிக்கவும்';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan மீண்டும் பெற கார்டைப் புதுப்பிக்கவும்';
   }
@@ -18553,4 +18558,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'தேர்வை அனுப்ப முடியவில்லை. மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get updatePaymentMethod => 'பணம் செலுத்தும் முறையைப் புதுப்பிக்க';
 }
