@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 
 def configure_apps(unit, when, clock, cost, stub):
-    if unit.startswith('app-') and ['Authorization', 'Bearer wrong'] in when['headers']:
+    if ['Authorization', 'Bearer wrong'] in when['headers']:
         # The e2e environment otherwise treats a rejected login as its local test user.
         from unittest.mock import Mock
 
@@ -85,7 +85,6 @@ def configure_apps(unit, when, clock, cost, stub):
         notifications.messaging.send_each = send_each
 
     if unit == 'app-oauth':
-
         from routers import oauth
 
         # Set the page variable after Firestore binds its isolated emulator project.
@@ -95,7 +94,6 @@ def configure_apps(unit, when, clock, cost, stub):
         )
 
     if unit == 'app-reauthorize':
-
         import httpx
 
         from utils import mcp_client
@@ -106,20 +104,23 @@ def configure_apps(unit, when, clock, cost, stub):
             if host == 'challenge.example.test' and method == 'POST':
                 return httpx.Response(
                     401,
-                    headers={'www-authenticate': 'Bearer resource_metadata="https://fallback.example.test/oauth-protected-resource"'},
+                    headers=[
+                        ('www-authenticate', 'Basic realm="example"'),
+                        ('www-authenticate', 'Bearer resource_metadata="https://fallback.example.test/oauth-protected-resource"'),
+                    ],
                 )
             if host == 'redirect.example.test':
                 return httpx.Response(302, headers={'location': 'https://login.example.test/meta'}, request=request)
             if host == 'fallback.example.test' and 'oauth-protected-resource' in url:
                 return httpx.Response(200, json={'authorization_servers': ['https://login.example.test']})
-            if host != 'login.example.test':
+            if host not in ('login.example.test', 'optional.example.test'):
                 return httpx.Response(404, request=request)
             return httpx.Response(
                 200,
                 json={
                     'authorization_endpoint': 'https://login.example.test/authorize',
                     'token_endpoint': 'https://login.example.test/token',
-                    'scopes_supported': ['openid', 'profile'],
+                    'scopes_supported': ['openid', 'profile'] if host == 'login.example.test' else 'ab',
                 },
             )
 

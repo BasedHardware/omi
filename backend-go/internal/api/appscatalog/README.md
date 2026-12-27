@@ -40,13 +40,16 @@ because those configurations need signed setup links or cohort membership.
 `app-summary` is a separate admin unit. Python stores opaque IDs in the
 global Redis set `conversation_summary_app_ids`. There is no pagination,
 owner filter, app lookup, account gate or activity write. Set order is
-unspecified. Both implementations use one SMEMBERS, SADD or SREM after
+unspecified. Path decoding replaces malformed UTF-8 before writing or
+removing an ID. Both implementations use one SMEMBERS, SADD or SREM after
 authentication and no Firestore or Postgres operations. Redis errors give
 an empty list, an already-present reply or a not-found reply respectively.
 
 TestAppSummaryPython compares recorded responses and changes to the set
 and emulator documents. The retry cases start with the result of the
-previous write. Use a private test Redis with the global key absent.
+previous write. TestAppSummaryAfterIdleDisconnect checks the raw members
+after Redis closes the pooled connection. Use an isolated test Redis with the
+global key absent.
 TestAppSummaryRegistryAuth checks the required secret-key header verifier.
 TestAppSummaryOutsideProduction checks the rollout files. The unit stays
 out of deployed allowlists. Other app units await separate parity proof.
@@ -144,7 +147,9 @@ present, current registration, eligibility and installation. Only a successful
 viewer fence can satisfy the gate for that request and owner.
 
 For app-tasks, read the page in the viewer transaction after checking
-read_tasks. Preserve Firestore stream order on ties, with open items before
+read_tasks. Ten-character dates require YYYY-MM-DD. Other date filters
+use the shared Python ISO parser, including week dates and short offsets.
+Preserve Firestore stream order on ties, with open items before
 legacy items. Follow Python's two aggregation probes for unfiltered legacy
 rows. Apply source tombstones after paging, so pages may be short. A locked
 numeric description can raise a 500 before Python's per-row validation.
@@ -154,10 +159,11 @@ For app-notification, validate the registration before checking installation.
 Consume the successful viewer write fence once after admission. Keep Redis
 outside Firestore retries and check the recipient again on device lookup.
 Reserve up to ten sends per app and viewer per UTC hour. Repair a missing
-bucket expiry even on a 429. Keep the reservation
-on dispatch failure. Check sequential FCM delivery latency before rollout
-(ten seconds per request, at most 500 tokens). Replay uses a local server
-and compares the platform envelopes and refused-token cleanup.
+bucket expiry even on a 429. Retry FCM 500 and 503 responses up to four
+times per device under one reservation. The reservation stands even if all
+attempts fail. Check sequential delivery latency before rollout (ten seconds
+per attempt, at most 500 tokens). Replay checks the attempt count, envelopes,
+hourly counter and refused-token cleanup against a local server.
 
 Use the archive commands above with app-tasks or app-notification, then run
 
@@ -166,8 +172,7 @@ Use the archive commands above with app-tasks or app-notification, then run
 ```
 
 Replay fails if any request exceeds Python's measured Firestore reads.
-The 71 task cases used 505 Go reads and 624 Python reads, including the
-aggregation estimates. The 37 notification cases used 215 and 287.
+For tasks the read count includes aggregation estimates.
 A cold request with one task used 8 and 10, and one device used 7 and 10.
 A stale creator plus refused token used 13 in both implementations.
 

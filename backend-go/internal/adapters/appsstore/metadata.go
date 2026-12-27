@@ -1,6 +1,7 @@
 package appsstore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -27,11 +28,30 @@ var resourceParam = regexp.MustCompile(`(?i)(?:^|[\s,])resource_metadata\s*=\s*(
 // MetadataClient uses the same public-address checks for discovery and every redirect.
 type MetadataClient struct{ Transport http.RoundTripper }
 
-type metadata struct {
-	Endpoint string   `json:"authorization_endpoint"`
-	Token    string   `json:"token_endpoint"`
-	Scopes   []string `json:"scopes_supported"`
-	Issuers  []string `json:"authorization_servers"`
+// Discovery consumes two different document types. Only the first issuer
+// matters, and unrelated fields must not invalidate otherwise usable endpoints.
+type metadata map[string]any
+
+func (m metadata) authorization() appscatalog.Discovery {
+	endpoint := storedString(m["authorization_endpoint"])
+	if endpoint == "" || storedString(m["token_endpoint"]) == "" {
+		return appscatalog.Discovery{}
+	}
+	result := appscatalog.Discovery{Endpoint: endpoint}
+	switch scopes := m["scopes_supported"].(type) {
+	case []any:
+		for _, value := range scopes {
+			scope, ok := value.(string)
+			if !ok {
+				return appscatalog.Discovery{Endpoint: endpoint}
+			}
+			result.Scopes = append(result.Scopes, scope)
+		}
+	case string:
+		// Python's " ".join iterates a string by code point.
+		result.Scopes = strings.Split(scopes, "")
+	}
+	return result
 }
 
 func (m MetadataClient) request(ctx context.Context, method, target string) (*http.Response, error) {
@@ -61,7 +81,7 @@ func (m MetadataClient) read(ctx context.Context, target string) metadata {
 			var body []byte
 			body, err = io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 			if err == nil && len(body) <= 1<<20 {
-				err = json.Unmarshal(body, &data)
+				err = json.Unmarshal(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")), &data)
 			}
 		}
 		if closeErr := resp.Body.Close(); closeErr != nil || err != nil {
@@ -88,7 +108,7 @@ func (m MetadataClient) resources(ctx context.Context, server *url.URL) []string
 		return nil
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		if fields := resourceParam.FindStringSubmatch(resp.Header.Get("WWW-Authenticate")); fields != nil {
+		if fields := resourceParam.FindStringSubmatch(strings.Join(resp.Header.Values("WWW-Authenticate"), ", ")); fields != nil {
 			return []string{fields[1] + fields[2]}
 		}
 	}
@@ -98,20 +118,19 @@ func (m MetadataClient) resources(ctx context.Context, server *url.URL) []string
 
 func (m MetadataClient) resolve(ctx context.Context, server *url.URL) appscatalog.Discovery {
 	for _, target := range m.resources(ctx, server) {
-		issuers := m.read(ctx, target).Issuers
-		if len(issuers) == 0 {
+		issuers, ok := m.read(ctx, target)["authorization_servers"].([]any)
+		if !ok || len(issuers) == 0 {
 			continue
 		}
-		issuer, err := url.Parse(issuers[0])
+		issuer, err := url.Parse(storedString(issuers[0]))
 		if err != nil || issuer.Host == "" {
 			continue
 		}
 		base := issuer.Scheme + "://" + issuer.Host
 		path := strings.TrimRight(issuer.EscapedPath(), "/")
 		for _, endpoint := range slices.Compact([]string{base + authorizationPath + path, base + path + authorizationPath}) {
-			meta := m.read(ctx, endpoint)
-			if meta.Endpoint != "" && meta.Token != "" {
-				return appscatalog.Discovery{Endpoint: meta.Endpoint, Scopes: meta.Scopes}
+			if meta := m.read(ctx, endpoint).authorization(); meta.Endpoint != "" {
+				return meta
 			}
 		}
 	}
@@ -126,9 +145,8 @@ func (m MetadataClient) Discover(ctx context.Context, c apix.Call, target string
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	meta := m.read(ctx, server.Scheme+"://"+server.Host+authorizationPath)
-	if meta.Endpoint != "" && meta.Token != "" {
-		return appscatalog.Discovery{Endpoint: meta.Endpoint, Scopes: meta.Scopes}
+	if meta := m.read(ctx, server.Scheme+"://"+server.Host+authorizationPath).authorization(); meta.Endpoint != "" {
+		return meta
 	}
 	return m.resolve(ctx, server)
 }

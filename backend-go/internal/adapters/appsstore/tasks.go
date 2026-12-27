@@ -4,13 +4,49 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
+
+// taskDates parses date filters. Report any error only after the capability check.
+func taskDates(in apix.Input, opts *appscatalog.TaskQuery) error {
+	for i, f := range []struct {
+		name  string
+		field *any
+	}{
+		{"start_date", &opts.Start}, {"end_date", &opts.End}, {"due_start_date", &opts.DueStart}, {"due_end_date", &opts.DueEnd},
+	} {
+		values := in.Query(f.name)
+		if len(values) == 0 {
+			continue
+		}
+		value := values[len(values)-1]
+		if value == "" {
+			// FastAPI retains an explicitly empty date as the empty string.
+			*f.field = value
+			continue
+		}
+		// The integration route sends exactly ten characters to strptime,
+		// and all other nonempty values to datetime.fromisoformat.
+		dateOnly := utf8.RuneCountInString(value) == 10
+		at, offset, _, valid := pyvalue.ISOFields(value)
+		if !valid || (dateOnly && at.Format("2006-01-02") != value) {
+			return &apix.Error{Status: 400, Reason: apix.ReasonInvalidRequest, Detail: "Invalid " + f.name + " format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD"}
+		}
+		if dateOnly && i%2 == 1 {
+			at = at.Add(24*time.Hour - time.Microsecond)
+		}
+		*f.field = at.Add(-offset)
+	}
+	return nil
+}
 
 // Tasks returns only the page authorized for this request by the integration fence.
 func (s *Store) Tasks(ctx context.Context, c apix.Call) ([]map[string]any, error) {

@@ -57,10 +57,16 @@ type UnitDescriptor struct {
 
 type registry []UnitDescriptor
 
-// Cache approvals are scoped to a single unit and exact GET pattern.
-func registeredUnits() registry {
+func catalogReads() UnitDescriptor {
 	catalog := appscatalog.Unit(appscatalog.Ports{})
 	catalog.Name = "appscatalog"
+	return readUnit(catalog, (*batch).catalog,
+		"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
+		"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}")
+}
+
+// Cache approvals are scoped to a single unit and exact GET pattern.
+func registeredUnits() registry {
 	return registry{
 		// Sorted by unit name (TestRegistrySorted): a unit added on another branch lands on another line.
 		readUnit(userstail.AccountReadsDeclaration(), (*batch).accountReads),
@@ -74,9 +80,7 @@ func registeredUnits() registry {
 		full((*batch).appRemoval),
 		mixed((*batch).appSummary),
 		readUnit(appscatalog.TaskUnit(nil), (*batch).appTasks),
-		readUnit(catalog, (*batch).catalog,
-			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
-			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
+		catalogReads(),
 		full((*batch).sessions),
 		full((*batch).createCandidate),
 		mixed((*batch).chatData, "/v2/messages"),

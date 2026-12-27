@@ -56,7 +56,7 @@ func (a AppAuth) Authenticate(ctx context.Context, class apix.AuthClass, in apix
 	}
 	*state = appAdmission{notice: notice, query: opts}
 	if !notice {
-		state.dateErr = appscatalog.TaskDates(in, &state.query)
+		state.dateErr = taskDates(in, &state.query)
 	}
 	if denied := a.Store.checkAppKey(ctx, app, key, uid, state); denied != nil {
 		if notice && denied.Detail == "App is not enabled for this user" {

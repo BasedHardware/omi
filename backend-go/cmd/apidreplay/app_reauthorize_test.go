@@ -34,7 +34,8 @@ func (metadataStub) RoundTrip(req *http.Request) (*http.Response, error) {
 	switch req.URL.Host {
 	case "challenge.example.test":
 		if req.Method == http.MethodPost {
-			res.Header.Set("WWW-Authenticate", `Bearer resource_metadata="https://fallback.example.test/oauth-protected-resource"`)
+			res.Header.Add("WWW-Authenticate", `Basic realm="example"`)
+			res.Header.Add("WWW-Authenticate", `Bearer resource_metadata="https://fallback.example.test/oauth-protected-resource"`)
 			res.StatusCode = http.StatusUnauthorized
 		}
 	case "redirect.example.test":
@@ -45,6 +46,9 @@ func (metadataStub) RoundTrip(req *http.Request) (*http.Response, error) {
 			body = `{"authorization_servers":["https://login.example.test"]}`
 			res.StatusCode = http.StatusOK
 		}
+	case "optional.example.test":
+		res.StatusCode = http.StatusOK
+		body = `{"authorization_endpoint":"https://login.example.test/authorize","token_endpoint":"https://login.example.test/token","scopes_supported":"ab"}`
 	case "login.example.test":
 		res.StatusCode = http.StatusOK
 		body = `{"authorization_endpoint":"https://login.example.test/authorize","token_endpoint":"https://login.example.test/token","scopes_supported":["openid","profile"]}`

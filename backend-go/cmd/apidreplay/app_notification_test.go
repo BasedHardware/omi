@@ -31,6 +31,7 @@ func appDelivery(t *testing.T, e env) appsstore.Delivery {
 	t.Helper()
 	var mu sync.Mutex
 	got := map[string]any{}
+	attempts := map[string]int{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload map[string]any
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/projects/demo-push/messages:send" || json.NewDecoder(r.Body).Decode(&payload) != nil {
@@ -46,18 +47,26 @@ func appDelivery(t *testing.T, e env) appsstore.Delivery {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if got[token] != nil {
-			t.Error("duplicate push")
-		}
+		attempts[token]++
 		payload["lane"] = "fcm"
+		if got[token] != nil && !same(t, got[token], payload) {
+			t.Error("retry changed push envelope")
+		}
 		got[token] = payload
 		if token == "gone" {
 			w.WriteHeader(http.StatusNotFound)
 			if err := json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"status": "NOT_FOUND"}}); err != nil {
 				t.Error(err)
 			}
-		} else if asObject(message["notification"])["body"] == "fail" {
-			w.WriteHeader(http.StatusServiceUnavailable)
+		} else {
+			switch asObject(message["notification"])["body"] {
+			case "fail":
+				w.WriteHeader(http.StatusInternalServerError)
+			case "retry once":
+				if attempts[token] == 1 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}
 		}
 	}))
 	t.Cleanup(func() {
@@ -73,6 +82,16 @@ func appDelivery(t *testing.T, e env) appsstore.Delivery {
 				t.Fatal("missing token")
 			}
 			want[key] = item
+			count := 1
+			switch asObject(asObject(item["message"])["notification"])["body"] {
+			case "fail":
+				count = 5
+			case "retry once":
+				count = 2
+			}
+			if attempts[key] != count {
+				t.Errorf("FCM attempts = %d, want %d", attempts[key], count)
+			}
 		}
 		if !same(t, got, want) {
 			t.Errorf("push got %s want %s", compact(t, got), compact(t, want))

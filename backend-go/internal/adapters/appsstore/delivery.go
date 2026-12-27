@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -78,12 +79,11 @@ func (d Delivery) send(ctx context.Context, c apix.Call, title, body string, dat
 	var failed error
 	invalid := map[string]string{}
 	for _, token := range tokens {
-		if err := c.Err(); err != nil {
-			return err
-		}
-		req := cloudhttp.Request{Token: d.Token, Path: "/v1/projects/" + d.Project + "/messages:send", Limit: 65536}
-		raw, sendErr := d.Client.JSON(ctx, req, deviceEnvelope(token, tag, title, body, data), 65536)
+		raw, sendErr := d.postDevice(ctx, c, deviceEnvelope(token, tag, title, body, data))
 		if sendErr != nil {
+			if err := c.Err(); err != nil {
+				return err
+			}
 			failed = sendErr
 			if code := rejectedToken(raw, sendErr); code != "" {
 				invalid[token] = code
@@ -94,6 +94,29 @@ func (d Delivery) send(ctx context.Context, c apix.Call, title, body string, dat
 		return errors.Join(failed, d.remove(ctx, c, invalid))
 	}
 	return failed
+}
+
+// firebase_admin retries 500 and 503 four times for the same device. Keep
+// the envelope and the hourly reservation unchanged across attempts.
+func (d Delivery) postDevice(ctx context.Context, c apix.Call, payload map[string]any) ([]byte, error) {
+	req := cloudhttp.Request{Token: d.Token, Path: "/v1/projects/" + d.Project + "/messages:send", Limit: 65536}
+	for attempt := 0; ; attempt++ {
+		if attempt > 1 {
+			select {
+			case <-d.Clock.After(time.Second << (attempt - 2)):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if err := c.Err(); err != nil {
+			return nil, err
+		}
+		raw, err := d.Client.JSON(ctx, req, payload, 65536)
+		retry := cloudhttp.Status(err, http.StatusInternalServerError) || cloudhttp.Status(err, http.StatusServiceUnavailable)
+		if !retry || attempt == 4 {
+			return raw, err
+		}
+	}
 }
 
 func rejectedToken(raw []byte, err error) string {

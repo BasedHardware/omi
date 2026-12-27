@@ -2,7 +2,6 @@ package appscatalog
 
 import (
 	"context"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -29,37 +28,6 @@ func TaskParams(in apix.Input) (TaskQuery, *apix.Error) {
 	}
 	opts := TaskQuery{Limit: q.whole("limit", 100, rules.Limit(1), rules.Limit(1000)), Offset: q.whole("offset", 0, rules.Limit(0), rules.Bound{}), Completed: q.flag("completed"), ConversationID: q.text("conversation_id")}
 	return opts, q.refusal()
-}
-
-// TaskDates parses date filters. Report any error only after the capability check.
-func TaskDates(in apix.Input, opts *TaskQuery) error {
-	q := query{in: in}
-	for i, f := range []struct {
-		name  string
-		field *any
-	}{
-		{"start_date", &opts.Start}, {"end_date", &opts.End}, {"due_start_date", &opts.DueStart}, {"due_end_date", &opts.DueEnd},
-	} {
-		value, ok := q.last(f.name)
-		if !ok {
-			continue
-		}
-		if value == "" {
-			// FastAPI retains an explicitly empty date as the empty string.
-			*f.field = value
-			continue
-		}
-		parsed, valid := rules.ParseStamp(value)
-		if !valid {
-			return refusal(400, apix.ReasonInvalidRequest, "Invalid "+f.name+" format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD")
-		}
-		at := parsed.At.UTC()
-		if len(value) == 10 && i%2 == 1 {
-			at = at.Add(24*time.Hour - time.Microsecond)
-		}
-		*f.field = at
-	}
-	return nil
 }
 
 func taskWire(row map[string]any) (map[string]any, bool) {

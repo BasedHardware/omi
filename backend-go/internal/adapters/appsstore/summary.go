@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 )
 
 const summaryKey = "conversation_summary_app_ids"
@@ -54,15 +55,16 @@ func (s *Store) SummaryApps(ctx context.Context, c apix.Call) ([]string, error) 
 	return ids, err
 }
 
-// ChangeSummary reports whether the set changed.
-func (s *Store) ChangeSummary(ctx context.Context, c apix.Call, id string, add bool) (bool, error) {
+// ChangeSummary returns the same decoded path ID for the Redis key member and the reply.
+func (s *Store) ChangeSummary(ctx context.Context, c apix.Call, id string, add bool) (string, bool, error) {
+	id = safehttp.ReplaceInvalidUTF8(id)
 	if err := c.Err(); err != nil {
-		return false, err
+		return id, false, err
 	}
 	command := "SREM"
 	if add {
 		command = "SADD"
 	}
 	result, err := s.redis.Do(ctx, command, summaryKey, id)
-	return result.Int > 0, err
+	return id, result.Int > 0, err
 }

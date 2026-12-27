@@ -56,9 +56,15 @@ func registration(tx *docstore.Tx, row map[string]any) (appscatalog.Registration
 	if (!valid && appscatalog.Present(row["external_integration"])) || (!ok && appscatalog.Present(ext["mcp_oauth_tokens"])) {
 		return reg, appscatalog.ErrAppMalformed
 	}
-	reg.Server = storedString(ext["mcp_server_url"])
-	if reg.Server == "" {
-		reg.Server = storedString(tokens["registered_server_url"])
+	// Compare the original values first. Python treats two missing URLs as
+	// equal, so incomplete registrations reach the route's 422 check.
+	server := ext["mcp_server_url"]
+	if !appscatalog.Present(server) {
+		server = tokens["registered_server_url"]
+	}
+	reg.Server, ok = server.(string)
+	if !ok && server != nil {
+		return reg, appscatalog.ErrAppMalformed
 	}
 	reg.Client = storedString(tokens["client_id"])
 	reg.Redirect = storedString(tokens["redirect_uri"])
@@ -68,7 +74,10 @@ func registration(tx *docstore.Tx, row map[string]any) (appscatalog.Registration
 			return reg, err
 		}
 		candidate, valid := row["external_integration"].(map[string]any)
-		if err != nil || !valid || candidate["mcp_server_url"] != reg.Server {
+		if !valid && appscatalog.Present(row["external_integration"]) {
+			return reg, appscatalog.ErrAppMalformed
+		}
+		if err != nil || candidate["mcp_server_url"] != server {
 			return reg, &apix.Error{Status: 409, Reason: apix.ReasonInvalidRequest, Detail: "Approve the server change before signing in"}
 		}
 	}

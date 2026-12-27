@@ -55,7 +55,7 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 				reads.Add(int64(n))
 			}
 		},
-		Write:   func(_, _, _ string) { writes.Add(1) },
+		Write: func(_, _, _ string) { writes.Add(1) },
 	}}
 }
 

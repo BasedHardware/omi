@@ -9,7 +9,7 @@ import (
 // SummaryIDs stores the global conversation-summary selection.
 type SummaryIDs interface {
 	SummaryApps(context.Context, apix.Call) ([]string, error)
-	ChangeSummary(context.Context, apix.Call, string, bool) (bool, error)
+	ChangeSummary(context.Context, apix.Call, string, bool) (string, bool, error)
 }
 
 // SummaryUnit preserves the Redis helper's empty and unchanged results on failure.
@@ -28,8 +28,7 @@ func SummaryUnit(store SummaryIDs) apix.Unit {
 	}
 	change := func(add bool) apix.HandlerFunc {
 		return func(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
-			id := in.Path("app_id")
-			changed, err := store.ChangeSummary(ctx, c, id, add)
+			id, changed, err := store.ChangeSummary(ctx, c, in.Path("app_id"), add)
 			message := "App " + id
 			switch {
 			case add && (err != nil || !changed):
