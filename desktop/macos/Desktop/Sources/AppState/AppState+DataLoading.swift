@@ -249,6 +249,7 @@ extension AppState {
     do {
       return try await conversationRepository.detail(id: id)
     } catch {
+      if error is ConversationUnavailableError { conversationChanged.send((id: id, deleted: true)) }
       logError("Conversations: Failed to load conversation by id", error: error)
       return nil
     }
