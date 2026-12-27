@@ -130,6 +130,8 @@ func TestProjectRefusesARowThatBreaksTheResponseContract(t *testing.T) {
 		{name: "a priority outside the closed set is malformed", id: "a1", mutate: func(f rules.Fields) { f["priority"] = "urgent" }, bad: true},
 		{name: "a due confidence above one is malformed", id: "a1", mutate: func(f rules.Fields) { f["due_confidence"] = 1.5 }, bad: true},
 		{name: "a whole-number float sort order is accepted", id: "a1", mutate: func(f rules.Fields) { f["sort_order"] = 3.0 }},
+		{name: "a whole-number decimal text sort order is accepted", id: "a1", mutate: func(f rules.Fields) { f["sort_order"] = "12.0" }},
+		{name: "a fractional text sort order is malformed", id: "a1", mutate: func(f rules.Fields) { f["sort_order"] = "1.5" }, bad: true},
 		{name: "a fractional sort order is malformed", id: "a1", mutate: func(f rules.Fields) { f["sort_order"] = 3.5 }, bad: true},
 		{name: "completed stored as the integer one is accepted", id: "a1", mutate: func(f rules.Fields) { f["completed"] = int64(1) }},
 		{name: "a goal id with a slash is malformed", id: "a1", mutate: func(f rules.Fields) { f["goal_id"] = "g/1" }, bad: true},

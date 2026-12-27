@@ -325,6 +325,8 @@ RATE_POLICIES: dict[str, tuple[int, int]] = {
     "mcp:oauth_url_client_global": (600, 60),
     # MCP REST data API
     "mcp:read": (300, 3600),
+    # An agent that takes the pendant button polls every 5 seconds all day (720/h), plus its reads and acks.
+    "mcp:voice_inbox": (1500, 3600),
     "mcp:memories_read": (120, 3600),
     "mcp:memories_write": (120, 3600),
     # Test

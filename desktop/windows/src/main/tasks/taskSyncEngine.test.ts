@@ -750,6 +750,32 @@ describe('optimistic create', () => {
 })
 
 describe('optimistic toggle', () => {
+  it('keeps the original open state when both complete and undo fail', async () => {
+    const { engine } = await freshEngine()
+    h.netFetch.mockResolvedValueOnce(h.jsonResponse({}, false, 503))
+    h.netFetch.mockResolvedValueOnce(h.jsonResponse({}, false, 503))
+
+    engine.toggleTask('b1', true)
+    engine.toggleTask('b1', false)
+    await flush()
+
+    expect(h.netFetch).toHaveBeenCalledTimes(2)
+    expect(h.updateCompletionStatus).toHaveBeenLastCalledWith('b1', false, expect.any(Number))
+  })
+
+  it('rolls back a failed undo to the successful completion', async () => {
+    const { engine } = await freshEngine()
+    h.netFetch.mockResolvedValueOnce(h.jsonResponse(backendItem({ completed: true })))
+    h.netFetch.mockResolvedValueOnce(h.jsonResponse({}, false, 503))
+
+    engine.toggleTask('b1', true)
+    engine.toggleTask('b1', false)
+    await flush()
+
+    expect(h.syncTaskActionItems).not.toHaveBeenCalled() // no stale echo over the undo
+    expect(h.updateCompletionStatus).toHaveBeenLastCalledWith('b1', true, expect.any(Number))
+  })
+
   it('reverts the local completion when the PATCH fails', async () => {
     h.netFetch.mockImplementation(async (_u: string, init?: { method?: string }) => {
       if (init?.method === 'PATCH') return h.jsonResponse({}, false, 500)
@@ -954,6 +980,44 @@ describe('optimistic delete', () => {
 })
 
 describe('retryUnsynced', () => {
+  it('reuses the create key after a lost reply and restart, even for identical titles', async () => {
+    const { engine } = await freshEngine()
+    h.insertLocalActionItem.mockImplementationOnce((input) => ({ ...input, id: 7 }))
+    h.netFetch.mockRejectedValueOnce(new Error('reply lost'))
+    const row = engine.createTask({ description: 'same title' })
+    await flush()
+    expect(h.markSyncedActionItem).not.toHaveBeenCalled()
+
+    const restarted = await freshEngine()
+    h.getUnsyncedActionItems.mockReturnValueOnce([row, { ...row, id: 8 }])
+    await restarted.engine.retryUnsynced()
+
+    const keys = h.netFetch.mock.calls.map(([, init]) =>
+      new Headers(init.headers).get('Idempotency-Key')
+    )
+    expect(keys[0]).toBeTruthy()
+    expect(keys[1]).toBe(keys[0])
+    expect(keys[2]).toBeTruthy()
+    expect(keys[2]).not.toBe(keys[0])
+  })
+
+  it('does not reuse a row key across accounts or a fresh database', async () => {
+    const { engine, session } = await freshEngine()
+    const row = { id: 7, createdAt: 123, description: 'same title' } as ActionItemRecord
+    h.getUnsyncedActionItems.mockReturnValue([row])
+    await engine.retryUnsynced()
+    h.appMeta.values = {}
+    await engine.retryUnsynced()
+    const token = `x.${Buffer.from(JSON.stringify({ user_id: 'u2' })).toString('base64')}.y`
+    session.setBackendSession({ ...SESSION, token })
+    await engine.retryUnsynced()
+
+    const keys = h.netFetch.mock.calls.map(([, init]) =>
+      new Headers(init.headers).get('Idempotency-Key')
+    )
+    expect(new Set(keys).size).toBe(3)
+  })
+
   it('re-POSTs each unsynced create and marks it synced', async () => {
     h.getUnsyncedActionItems.mockReturnValue([
       {

@@ -1536,6 +1536,24 @@ _add(
         neutrals={'window': (timedelta(hours=1), 'shifts the created_at bound only; not shape-affecting')},
     )
 )
+_add(DriverEntry('database.button_agents._rows', base={'uid': UID, 'firestore_client': None}))
+_add(DriverEntry('database.button_agents.list_receivers', base={'uid': UID}))
+_add(DriverEntry('database.button_agents.find_receiver', base={'uid': UID, 'agent': 'chatgpt'}))
+_add(DriverEntry('database.button_agents.disconnect_agent', base={'uid': UID, 'agent': 'chatgpt'}))
+_add(
+    DriverEntry(
+        'database.button_agents.save_subscription',
+        base={
+            'uid': UID,
+            'subscription_id': 'sub_1',
+            'agent': 'chatgpt',
+            'url': 'https://connectors.api.openai.com/events/1',
+            'secret': 'whsec_1',
+            'grant_id': 'grant-1',
+            'expires_at': T0,
+        },
+    )
+)
 _add(DriverEntry('database.chat.update_message_rating', base={'uid': UID, 'message_id': 'msg-1', 'rating': 1}))
 
 _add(

@@ -86,7 +86,9 @@ def test_pendant_prompt_is_saved_and_handed_off_without_the_llm(voice):
     wake.publish_voice_message.assert_awaited_once_with('test-uid', message['id'])
     wake.publish_voice_inbox_message.assert_awaited_once_with('test-uid', 'key-1', message['id'])
     assert voice_inbox.deliver_voice_prompt.call_args.args[2:4] == (message['id'], 'hello agent')
-    voice_inbox.start_background_task.assert_called_once_with('delivery', name='voice_inbox:webhook')
+    voice_inbox.start_background_task.assert_called_once_with(
+        'delivery', name='voice_inbox:webhook', finish_on_shutdown=True
+    )
 
     assert llm_calls == []
     router_module.enforce_chat_quota.assert_not_called()
