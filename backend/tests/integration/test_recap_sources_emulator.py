@@ -1178,6 +1178,9 @@ def test_the_deletion_of_a_merged_conversation_keeps_what_it_was_made_of(account
 
     marker = account.user.collection('deleted_conversations').document('other').get().to_dict()
     assert marker['merged_source_ids'].count('source') == 1
+    # The purge keeps its own list of ids. Nothing else of the merge stays.
+    rest = {key: value for key, value in marker.items() if key not in ('merged_source_ids', 'unresolved_source_ids')}
+    assert 'source' not in str(rest.values())
     assert GONE not in str(daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER))
 
 
