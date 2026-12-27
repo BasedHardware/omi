@@ -63,7 +63,7 @@ from database.conversations_v3_row_codec import (
     guard_staged,
     report_written,
 )
-from database import conversations_v3_commit_cost as commit_cost
+from database import conversations_v3_commit_cost as commit_cost, conversations_v3_deleted_time as deleted_time
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
 from database.conversations_v3_home_owners import NeighbourUpdates, attach as attach_home_owners, validate_final_patches
@@ -1997,6 +1997,7 @@ def load(
         metrics.safe_metric(
             lambda: logger.info('event=v3_size_held_frozen recordings=%d owed_lines=%d', len(frozen), owed)
         )
+    deleted_time.leave_out(client, uid, recordings)
     return {**recordings, **unreadable}, existing, cache
 
 
@@ -3439,6 +3440,8 @@ def commit_projection(
                         collisions.FIELDS_KEY: collisions.fingerprint(current),
                     }
     metrics.projection_writes('commit_projection', len(written_rows), len(skipped_rows - written_rows))
+    if clear_pending:
+        deleted_time.count(row for rid, row in recordings.items() if rid not in moved)
     return moved
 
 

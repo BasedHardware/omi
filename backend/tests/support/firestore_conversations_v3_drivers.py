@@ -209,6 +209,16 @@ def entries():
             patchers=(_decode,),
         ),
         DriverEntry(
+            'database.conversations_v3_deleted_time._markers',
+            base={'client': CLIENT, 'uid': SHAPE_UID, 'times': [(FROZEN_NOW, FROZEN_LATER)]},
+        ),
+        CoveredByEntry(
+            'database.conversations_v3_deleted_time.leave_out',
+            covered_by=('database.conversations_v3_deleted_time._markers',),
+            reason='Reads the markers of deleted conversations around the loaded lines through _markers, no other query.',
+            expect_observed=False,
+        ),
+        DriverEntry(
             'database.conversations_v3._head_check',
             base={'uid': SHAPE_UID, 'head': 'source'},
             domains={'strict': [False, True], 'extend': [False, True]},

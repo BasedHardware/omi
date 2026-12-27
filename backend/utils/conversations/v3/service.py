@@ -64,6 +64,7 @@ from config.conversations_v3 import (
 from utils.conversations.v3.triggers import enqueue, changed, enqueue_memory
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
+from database import conversations_v3_deleted_time as deleted_time
 from config.firestore_size_limit import firestore_size_limit
 from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.conversation_markers import ConversationMarkersUnavailable
@@ -1392,7 +1393,8 @@ async def _plan_projection(
             else set()
         ) - revoked_native_ids
         taken = set()
-        allocated = {}
+        # No card of this pass claims these: its other cards', and the time of deleted conversations.
+        allocated = {rid: list(row.get(deleted_time.LEFT_OUT, ())) for rid, row in recordings.items()}
         planned = {}  # this pass's rows by id, for continuations' owners
         await run_blocking(db_executor, visibility.hydrate_recognition, uid, recordings, windows)
         for window in windows:

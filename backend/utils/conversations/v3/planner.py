@@ -674,7 +674,7 @@ def windows(
     return result
 
 
-def _unowned_spans(start, end, occupied):
+def unowned_spans(start, end, occupied):
     cursor = start
     for left, right in sorted(occupied):
         if left >= end:
@@ -706,7 +706,7 @@ def nonoverlapping_pieces(pieces):
     for piece in pieces:
         key = piece['recording_id'], piece['audio_file_id']
         spans = occupied.setdefault(key, [])
-        for start, end in list(_unowned_spans(piece['start'], piece['end'], spans)):
+        for start, end in list(unowned_spans(piece['start'], piece['end'], spans)):
             result.append({**piece, 'start': start, 'end': end})
             spans.append((start, end))
     return result
@@ -892,10 +892,10 @@ def build(
                 # never speech another conversation claims.
                 others = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] != cid]
                 others.extend((allocated or {}).get(rid, ()))
-                spans = sorted({*spans, *_unowned_spans(left, right, [*others, *spans])})
+                spans = sorted({*spans, *unowned_spans(left, right, [*others, *spans])})
         else:
             blocked_claims = [*occupied.get('claims', ()), *(allocated or {}).get(rid, ())]
-            spans = list(_unowned_spans(left, right, blocked_claims))
+            spans = list(unowned_spans(left, right, blocked_claims))
             if left == right and not any(a <= left < b for a, b in blocked_claims):
                 spans = [(left, right)]
         claims[rid] = [{'start': a, 'end': b} for a, b in spans]
@@ -907,7 +907,7 @@ def build(
             for start_at, end_at in spans:
                 a = max(0.0, (max(left, start_at) - origin).total_seconds())
                 b = min(duration, (min(right, end_at) - origin).total_seconds())
-                file_pieces.extend(_unowned_spans(a, b, blocked))
+                file_pieces.extend(unowned_spans(a, b, blocked))
             if file_pieces:
                 pieces.extend(
                     {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
