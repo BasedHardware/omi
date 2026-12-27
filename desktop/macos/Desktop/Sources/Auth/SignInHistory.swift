@@ -46,14 +46,18 @@ struct SignInHistory {
   private static let lock = NSLock()
   var defaults: UserDefaults = .standard
 
-  private var state: State {
-    defaults.data(forKey: .signInHistory).flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? State()
+  private var stored: State? {
+    defaults.data(forKey: .signInHistory).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
   }
+
+  /// A login that ended in an app version without this history left its account in the defaults. Any
+  /// later sign-in would have replaced it there, and a sign-out would have removed it.
+  private var state: State { stored ?? State(owner: defaults.string(forKey: .authUserId)) }
 
   private func change(_ edit: (inout State) -> Void) {
     Self.lock.withLock {
-      let old = state
-      var new = old
+      let old = stored
+      var new = state
       edit(&new)
       guard new != old else { return }
       defaults.set(try? JSONEncoder().encode(new), forKey: .signInHistory)

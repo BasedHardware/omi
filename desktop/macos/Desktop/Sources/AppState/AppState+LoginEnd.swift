@@ -10,6 +10,11 @@ import Foundation
 extension AppState {
   static var loginHasEnded: Bool { AuthState.shared.sessionPhase == .needsReauth }
 
+  /// The capture attempts whose rows still get words: the running one, and those being stopped.
+  static var unfinishedCaptures: Set<String> {
+    pendingCaptureStops.union([current?.captureAttempt?.attemptId].compactMap { $0 })
+  }
+
   /// `.sessionDidInvalidate` is posted only for a login that is confirmed to be over. A lost
   /// connection or a token refresh that is still being retried does not get here.
   func observeLoginEnd() -> NSObjectProtocol {

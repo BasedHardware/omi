@@ -79,10 +79,10 @@ struct SignedOutRecordings: Sendable {
   /// something failed. Safe to repeat after a crash: the file has the same name every time, and the
   /// rows go only once it is on disk. One that cannot be moved is still never uploaded.
   ///
-  /// `stopping` are the capture attempts whose last words are still being transcribed. They need
-  /// their row, so it goes with a later pass.
+  /// `unfinished` are the capture attempts whose last words are still to come. They need their row,
+  /// so it goes with a later pass.
   func setAside(
-    from database: DatabasePool, includingRunning: Bool, except stopping: Set<String>,
+    from database: DatabasePool, includingRunning: Bool, except unfinished: Set<String>,
     history: SignInHistory = SignInHistory()
   ) {
     for id in ids where id.hasSuffix(Self.keptSuffix) {
@@ -99,7 +99,7 @@ struct SignedOutRecordings: Sendable {
         try TranscriptionSessionRecord.fetchAll(
           $0, sql: "SELECT * FROM transcription_sessions WHERE \(waiting.sql) AND (? OR status != 'recording')",
           arguments: waiting.arguments + [includingRunning])
-      }.filter { !stopping.contains($0.captureAttemptId ?? "") }.compactMap(\.id)
+      }.filter { !unfinished.contains($0.captureAttemptId ?? "") }.compactMap(\.id)
     }
     for id in sessions {
       attempt("set aside") { try database.write { try setAside(session: id, $0) } }
@@ -169,8 +169,13 @@ struct SignedOutRecordings: Sendable {
     do {
       record = try await database.write { try restore(contents, into: $0) }
     } catch {
-      try? FileManager.default.moveItem(at: kept, to: file(id))
-      throw error
+      let row = try? await database.read { try stored(contents, $0) }
+      // `setAside` may have brought it back meanwhile. Then it must not be asked about again.
+      guard let row, row.signedOutStretch == Self.answered else {
+        try? FileManager.default.moveItem(at: kept, to: file(id))
+        throw error
+      }
+      record = row
     }
     // `setAside` may have done all of this meanwhile, and takes care of a file that stays.
     attempt("finish keeping") { try forget(kept, in: database) }

@@ -60,21 +60,31 @@ struct SignedOutRecordingSection: View {
 
 @MainActor
 final class SignedOutRecordingStore: ObservableObject {
-  @Published private(set) var items: [SignedOutRecordings.Item] = []
-  @Published private(set) var recordedBeforeSignIn = false
+  private struct Found {
+    var owner: String?
+    var items: [SignedOutRecordings.Item] = []
+    var recordedBeforeSignIn = false
+  }
+
+  @Published private var latest = Found()
   @Published private(set) var busy = false
+
+  /// Nothing of an account that has just left, before the next one is loaded.
+  private var found: Found { latest.owner == AuthState.shared.userId ? latest : Found() }
+  var items: [SignedOutRecordings.Item] { found.items }
+  var recordedBeforeSignIn: Bool { found.recordedBeforeSignIn }
 
   func load() async {
     let owner = AuthState.shared.userId
-    recordedBeforeSignIn = SignInHistory().recordedBeforeSignIn(of: owner)
-    let found = await RecordingOwnerScope.task { (try? await TranscriptionStorage.shared.signedOutRecordings()) ?? [] }
+    let items = await RecordingOwnerScope.task { (try? await TranscriptionStorage.shared.signedOutRecordings()) ?? [] }
       .value
-    items = owner == AuthState.shared.userId ? found : []
+    guard owner == AuthState.shared.userId else { return }
+    latest = Found(owner: owner, items: items, recordedBeforeSignIn: SignInHistory().recordedBeforeSignIn(of: owner))
   }
 
   func dismiss() {
     SignInHistory().dismissRecordedBeforeSignIn()
-    recordedBeforeSignIn = false
+    latest.recordedBeforeSignIn = false
   }
 
   func keep(_ item: SignedOutRecordings.Item, onSaved: @escaping () async -> Void) async {
