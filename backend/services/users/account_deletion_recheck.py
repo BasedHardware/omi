@@ -49,6 +49,7 @@ _VECTOR_FAMILIES = (
 _VECTOR_SETTLE_SECONDS = 5.0
 _GCS_LIST_TIMEOUT_SECONDS = 15.0
 _T7_PASS_BUDGET_SECONDS = 60.0
+_T7_LEDGER_OWNER_SECONDS = 5.0
 # Shorter than the 3600s alert alignment window so an active overdue incident does not flap open/closed.
 _OVERDUE_SCAN_INTERVAL_SECONDS = 3000.0
 _HOLDBACK_HEALTH_SCAN_INTERVAL_SECONDS = 3000.0
@@ -259,12 +260,28 @@ def _t7_first_due_at(row: dict[str, Any]) -> datetime | None:
 
 
 def _check_gateway_ledger(
-    uid: str, result: dict[str, Any], client: Any, remaining_seconds: Callable[[], float]
-) -> None:
+    row: dict[str, Any], result: dict[str, Any], client: Any, remaining_seconds: Callable[[], float], now: datetime
+) -> dict[str, Any] | None:
+    # Always start at the head of a new completion, independently of where the wipe stopped.
+    progress = account_deletion_ledger.LedgerProbe()
+    cursor = row.get('post_delete_t7_ledger_cursor')
+    if (
+        isinstance(cursor, dict)
+        and cursor.get('job_id') == row['wipe_job_id']
+        and cursor.get('completed_at') == row['wipe_completed_at']
+        and isinstance(cursor.get('after'), str)
+        and cursor['after']
+        and '/' not in cursor['after']
+        and recheck_db.is_aware_datetime(cursor.get('earliest_expiry'))
+    ):
+        progress = account_deletion_ledger.LedgerProbe(cursor['after'], cursor['earliest_expiry'])
     try:
         leftovers, retained = account_deletion_ledger.probe_gateway_ledger(
-            uid, firestore_client=client, remaining_seconds=remaining_seconds
+            row['uid'], firestore_client=client, remaining_seconds=remaining_seconds, now=now, progress=progress
         )
+    except account_deletion_ledger.LedgerBudgetReached:
+        result['clean'] = False
+        return {'after': progress.after, 'earliest_expiry': progress.earliest_expiry}
     except Exception as exc:
         result['probe_errors'].append(f'gateway_ledger:{type(exc).__name__}')
         result['clean'] = False
@@ -300,7 +317,7 @@ def run_due_t7_checks(
     )
     if stalled:
         logger.error('event=account_deletion_recheck_failed stage=t7_stalled due=%d', stalled)
-    for row in rows:
+    for index, row in enumerate(rows):
         if monotonic() >= deadline:
             break
         uid = row['uid']
@@ -323,16 +340,22 @@ def run_due_t7_checks(
         try:
             result = verify_account_deletion(uid, include_expiring=True, firestore_client=firestore_client, now=ts)
             guard: dict[str, Any] = {}
-            if 'gateway_ledger_wipe_job_id' in row and row.get('wipe_status') == 'completed':
+            progress = None
+            if recheck_db.is_ledger_wipe_job(row) and row.get('wipe_status') == 'completed':
                 job_id = row.get('wipe_job_id')
                 completed_at = row.get('wipe_completed_at')
                 if not isinstance(job_id, str) or not job_id or not recheck_db.is_aware_datetime(completed_at):
                     raise RuntimeError('invalid gateway ledger generation')
                 ledger_wipe = (job_id, completed_at)
-                if not recheck_db.matches_ledger_wipe(row, ledger_wipe):
+                cursor = row.get('post_delete_t7_ledger_cursor')
+                if not recheck_db.matches_ledger_wipe(row, ledger_wipe, cursor):
                     raise RuntimeError('gateway ledger generation changed')
-                guard['expected_ledger_wipe'] = ledger_wipe
-                _check_gateway_ledger(uid, result, firestore_client, lambda: deadline - monotonic())
+                guard.update(expected_ledger_wipe=ledger_wipe, expected_ledger_cursor=cursor)
+                start = monotonic()
+                owner_deadline = start + min(_T7_LEDGER_OWNER_SECONDS, (deadline - start) / (len(rows) - index))
+                progress = _check_gateway_ledger(
+                    row, result, firestore_client, lambda: owner_deadline - monotonic(), ts
+                )
             if missing_buckets:
                 result = dict(result)
                 result['probe_errors'] = sorted(
@@ -344,7 +367,9 @@ def run_due_t7_checks(
             if result['residual'] and not sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result, **guard):
                 outcome = recheck_db.RECHECK_STATUS_RESIDUAL
             else:
-                outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts, **guard)
+                outcome = recheck_db.record_t7_recheck(
+                    uid, result, firestore_client=firestore_client, now=ts, ledger_progress=progress, **guard
+                )
         except Exception as exc:
             logger.error('event=account_deletion_recheck_failed stage=t7 error_type=%s', type(exc).__name__)
             try:
@@ -355,7 +380,9 @@ def run_due_t7_checks(
                 pass
             continue
         summary[outcome] = summary.get(outcome, 0) + 1
-        if outcome in (recheck_db.RECHECK_STATUS_RESIDUAL, recheck_db.RECHECK_STATUS_ERROR):
+        if outcome == recheck_db.RECHECK_STATUS_TTL_OFF:
+            logger.error('event=account_deletion_recheck_failed stage=t7 reason=retained_ttl_off')
+        elif outcome in (recheck_db.RECHECK_STATUS_RESIDUAL, recheck_db.RECHECK_STATUS_ERROR):
             _log_failure('t7', uid, result)
     return summary
 

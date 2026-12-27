@@ -29,13 +29,14 @@ from database.fsr_read_cache import cache_writer, cached_read, memo, plane_id, t
 from collections.abc import Collection
 from datetime import datetime, timedelta, timezone
 from itertools import islice, zip_longest
-from typing import Any, Literal, Mapping, NotRequired, Optional, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, Mapping, NotRequired, Optional, TypedDict
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter, transactional
 from ._client import db, delete_collection_recursive, document_id_from_seed, get_firestore_client
 from ._client import get_data_plane_firestore_client, run_transactional
 from database.go_queue_erase import ARMED_AT, PROTECTED_ATTEMPT, mark_wipe_running, running_stale_window
+from database.account_deletion_recheck import LEDGER_CURSOR_RESET, LEDGER_OPT_OUT
 from database.account_deletion_marker import (
     account_deletion_collection,
     account_deletion_document,
@@ -115,6 +116,9 @@ from models.users import (
 )
 from models.other import Person
 import logging
+
+if TYPE_CHECKING:
+    from database.account_deletion_ledger import LedgerWipe
 
 logger = logging.getLogger(__name__)
 
@@ -622,6 +626,7 @@ def _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id: str) 
             'wipe_queued_at': datetime.now(timezone.utc),
             'wipe_job_id': wipe_job_id,
             'gateway_ledger_wipe_job_id': wipe_job_id,
+            **LEDGER_CURSOR_RESET,
         },
         merge=True,
         preimage=snapshot,
@@ -686,12 +691,15 @@ def mark_user_deletion_wipe_started(uid: str, wipe_job_id: str) -> bool:
 
 
 @cache_writer('deletion_marker_cache')
-def mark_user_deletion_wipe_completed(uid: str) -> bool:
+def mark_user_deletion_wipe_completed(uid: str, *, ledger_wipe: 'LedgerWipe | None' = None) -> bool:
     """Complete the wipe only if no provider cleanup remains outstanding."""
     operation_id = uuid.uuid4().hex
     client = account_deletion_firestore_client()
     return _mark_user_deletion_wipe_completed_txn(
-        client.transaction(), account_deletion_document(uid, firestore_client=client), operation_id=operation_id
+        client.transaction(),
+        account_deletion_document(uid, firestore_client=client),
+        operation_id=operation_id,
+        ledger_wipe=ledger_wipe,
     )
 
 
@@ -903,6 +911,7 @@ def _mark_user_deletion_billing_failed_txn(
         doc_ref,
         {
             'wipe_status': 'billing_failed',
+            **LEDGER_OPT_OUT,
             'billing_failed_at': datetime.now(timezone.utc),
             'billing_subscription_id': subscription_id or '',
             'billing_error': error,
@@ -945,7 +954,7 @@ def cancel_user_deletion_wipe(uid: str):
     merge_account_authority(
         client,
         account_deletion_document(uid, firestore_client=client),
-        {'wipe_status': 'cancelled', 'wipe_cancelled_at': datetime.now(timezone.utc)},
+        {'wipe_status': 'cancelled', 'wipe_cancelled_at': datetime.now(timezone.utc), **LEDGER_OPT_OUT},
     )
 
 

@@ -1,7 +1,7 @@
 """Account-deletion state transitions and deletion-scoped resource reads."""
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from database._client import get_firestore_client
@@ -12,14 +12,19 @@ from database.account_deletion_analytics import armed_analytics_erase
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.account_deletion_recheck import (
+    LEDGER_CURSOR_RESET,
     POST_DELETE_RECHECK_DELAY,
     RECHECK_STATUS_PENDING,
     RECHECK_STATUS_RESIDUAL,
+    is_ledger_wipe_job,
     matches_ledger_wipe,
 )
 from database.batch_account_authority import write_account_authority
 from database.batch_go_privacy import push_owner_privacy
 from database.fsr_read_cache import cache_writer
+
+if TYPE_CHECKING:
+    from database.account_deletion_ledger import LedgerWipe
 
 
 def read_agent_vm_migration_journals(uid: str) -> list[dict[str, Any]]:
@@ -48,9 +53,13 @@ def read_agent_vm_migration_journals(uid: str) -> list[dict[str, Any]]:
 
 
 @transactional
-def mark_wipe_completed(transaction, doc_ref, *, operation_id: str) -> bool:
+def mark_wipe_completed(transaction, doc_ref, *, operation_id: str, ledger_wipe: 'LedgerWipe | None' = None) -> bool:
     snapshot = doc_ref.get(transaction=transaction)
     data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if ledger_wipe is not None:
+        ledger_wipe.check_transaction(transaction, transaction._client, doc_ref, data)
+    elif is_ledger_wipe_job(data):
+        return False
     erase_armed = data.get('go_queue_erase_armed_at') is not None
     erase_verified = isinstance(data.get('go_queue_erase_receipt_at'), datetime) and isinstance(
         data.get('go_queue_erase_wipe_started_at'), datetime
@@ -80,6 +89,7 @@ def mark_wipe_completed(transaction, doc_ref, *, operation_id: str) -> bool:
         {
             'wipe_status': 'completed',
             'wipe_completed_at': completed_at,
+            **LEDGER_CURSOR_RESET,
             'post_delete_t0_check': firestore.DELETE_FIELD,
             'post_delete_t7_status': RECHECK_STATUS_PENDING,
             'post_delete_t7_due_at': completed_at + POST_DELETE_RECHECK_DELAY,
@@ -119,6 +129,7 @@ def record_late_agent_vm_cleanup(
         doc_ref,
         {
             'late_agent_vm_cleanup': pending,
+            **(LEDGER_CURSOR_RESET if status == 'completed' else {}),
             'wipe_status': 'failed',
             'wipe_failed_at': datetime.now(timezone.utc),
         },
@@ -164,10 +175,11 @@ def _reopen_wipe_txn(
     *,
     operation_id: str,
     expected_ledger_wipe: tuple[str, datetime] | None = None,
+    expected_ledger_cursor: dict[str, Any] | None = None,
 ) -> bool:
     snapshot = doc_ref.get(transaction=transaction)
     data = (snapshot.to_dict() or {}) if snapshot.exists else {}
-    if not matches_ledger_wipe(data, expected_ledger_wipe):
+    if not matches_ledger_wipe(data, expected_ledger_wipe, expected_ledger_cursor):
         return False
     # One re-wipe only: a leftover the wipe cannot remove stays `residual_found` instead of looping.
     if data.get('wipe_status') != 'completed' or data.get('post_delete_rewiped'):
@@ -180,6 +192,7 @@ def _reopen_wipe_txn(
             'wipe_failed_at': datetime.now(timezone.utc),
             'wipe_attempts': firestore.Increment(1),
             'post_delete_rewiped': True,
+            **LEDGER_CURSOR_RESET,
             'post_delete_t7_check': check_result,
             'post_delete_t7_status': RECHECK_STATUS_RESIDUAL,
             'post_delete_t7_due_at': firestore.DELETE_FIELD,
@@ -192,7 +205,11 @@ def _reopen_wipe_txn(
 
 @cache_writer('deletion_marker_cache')
 def reopen_user_deletion_wipe(
-    uid: str, check_result: dict[str, Any], *, expected_ledger_wipe: tuple[str, datetime] | None = None
+    uid: str,
+    check_result: dict[str, Any],
+    *,
+    expected_ledger_wipe: tuple[str, datetime] | None = None,
+    expected_ledger_cursor: dict[str, Any] | None = None,
 ) -> bool:
     """A completed wipe left data behind: hand it back to the reconciler once, after its retry delay."""
     client = account_deletion_firestore_client()
@@ -202,6 +219,7 @@ def reopen_user_deletion_wipe(
         check_result,
         operation_id=uuid4().hex,
         expected_ledger_wipe=expected_ledger_wipe,
+        expected_ledger_cursor=expected_ledger_cursor,
     )
     if reopened:
         push_owner_privacy(client, uid)

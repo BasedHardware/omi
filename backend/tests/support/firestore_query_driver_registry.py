@@ -935,6 +935,7 @@ _add(
     DriverEntry(
         'database.account_deletion_ledger.probe_gateway_ledger',
         base={'uid': UID, 'remaining_seconds': lambda: 30.0},
+        neutrals={'now': _NOW, 'progress': (None, 'resume after a document name using the same owner equality')},
     )
 )
 _add(

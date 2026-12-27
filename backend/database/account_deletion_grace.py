@@ -8,6 +8,7 @@ from typing import Any, Literal, TypedDict
 
 from google.cloud.firestore_v1 import transactional
 
+from database.account_deletion_recheck import LEDGER_CURSOR_RESET, LEDGER_OPT_OUT
 from database.account_deletion_marker import (
     account_deletion_document,
     account_deletion_firestore_client,
@@ -92,6 +93,7 @@ def _mark_user_deletion_grace_intent_txn(transaction, doc_ref, wipe_job_id: str,
             'wipe_queued_at': now,
             'wipe_job_id': wipe_job_id,
             'gateway_ledger_wipe_job_id': wipe_job_id,
+            **LEDGER_CURSOR_RESET,
             'wipe_due_at': wipe_due_at,
             'grace_actions_complete': False,
             'wipe_requested_erase_now': False,
@@ -217,7 +219,13 @@ def _restore_user_deletion_txn(transaction, doc_ref, *, operation_id: str) -> st
     write_account_authority(
         transaction,
         doc_ref,
-        {'wipe_status': 'cancelled', 'wipe_cancelled_at': now, 'wipe_restored_at': now, **GRACE_FAILURE_RESET},
+        {
+            'wipe_status': 'cancelled',
+            'wipe_cancelled_at': now,
+            'wipe_restored_at': now,
+            **GRACE_FAILURE_RESET,
+            **LEDGER_OPT_OUT,
+        },
         preimage=snapshot,
         operation_id=operation_id,
     )

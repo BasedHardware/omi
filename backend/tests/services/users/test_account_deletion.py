@@ -1576,8 +1576,13 @@ def test_background_wipe_user_data_preserves_order(monkeypatch, routing_on):
         '_delete_memory_maintenance_registry',
         lambda uid: calls.append(('memory_registry', uid)),
     )
+    account_deletion.account_deletion_ledger.purge_gateway_ledger.side_effect = lambda uid, **_kw: calls.append(
+        ('ledger', uid)
+    )
     monkeypatch.setattr(
-        account_deletion.users_db, 'mark_user_deletion_wipe_completed', lambda uid: calls.append(('wipe_done', uid))
+        account_deletion.users_db,
+        'mark_user_deletion_wipe_completed',
+        lambda uid, **_kw: calls.append(('wipe_done', uid)),
     )
 
     account_deletion.background_wipe_user_data('uid1')
@@ -1595,6 +1600,7 @@ def test_background_wipe_user_data_preserves_order(monkeypatch, routing_on):
         ('typesense', 'uid1'),
         ('memory_registry', 'uid1'),
         ('lake_keys', 'uid1'),
+        ('ledger', 'uid1'),
         ('wipe_done', 'uid1'),
     ]
 
@@ -1661,6 +1667,18 @@ def test_incomplete_gateway_ledger_page_blocks_completion(monkeypatch):
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
     account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
     assert account_deletion._emit_deletion_telemetry.call_args.args[2]['failed_operations'] == ['gateway_ledger']
+
+
+def test_ledger_takeover_leaves_the_new_workers_gate_and_marker_alone(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    changed = type('LedgerAuthorityChanged', (RuntimeError,), {})
+    monkeypatch.setattr(account_deletion.account_deletion_ledger, 'LedgerAuthorityChanged', changed)
+    account_deletion.account_deletion_ledger.purge_gateway_ledger.side_effect = changed()
+
+    assert account_deletion.background_wipe_user_data('uid1') is False
+    account_deletion.finish_destructive_operation.assert_not_called()
+    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
+    account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
 
 
 def test_background_wipe_finishes_the_rest_and_reports_chat_files_left_at_the_provider(monkeypatch):
