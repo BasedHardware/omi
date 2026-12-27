@@ -305,6 +305,27 @@ def test_write_failure_is_counted_without_leaking_input_or_delaying_checkout(ena
     assert 'private' not in repr(trial_offers.record_fallback.call_args)
 
 
+def test_queue_failure_does_not_reject_checkout(enabled, buyer, monkeypatch):
+    monkeypatch.setattr(trial_offers, 'submit_with_context', MagicMock(side_effect=RuntimeError('private')))
+    buy(buyer, trial_offer=display())
+    assert not enabled.rows
+    assert trial_offers.record_fallback.call_args.kwargs['from_mode'] == 'trial_offer_queue'
+    assert 'private' not in repr(trial_offers.record_fallback.call_args)
+
+
+def test_missing_staged_write_cannot_fabricate_a_record_on_checkout_replay(enabled, buyer, monkeypatch):
+    # Simulate an instance stopping after the response, before the optional write.
+    submit = MagicMock()
+    monkeypatch.setattr(trial_offers, 'submit_with_context', submit)
+    params = buy(buyer, trial_offer=display())
+    submit.assert_called_once()
+    event = complete(buyer, params, monkeypatch)
+    trial_offers.verified_stripe_event(event)
+    trial_offers.verified_stripe_event(event)
+    assert not enabled.rows
+    stripe.Invoice.create_preview.assert_not_called()
+
+
 def test_google_verified_trial_only_and_no_raw_token_or_account(enabled, env):
     started = int(time.time()) - 10
     stamp = datetime.fromtimestamp(started, timezone.utc)

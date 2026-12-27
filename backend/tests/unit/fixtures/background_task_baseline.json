@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "path": "utils/observability/trial_offers.py",
+      "function": "_background",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "Optional trial display evidence only. Checkout already exists or the store purchase is verified before this write. Losing it on shutdown can leave the offer unrecorded or its retention deadline shorter. No charge, entitlement or renewal reads these records. Waiting on the evidence store would delay payment."
+    },
+    {
       "path": "utils/stt/server_text.py",
       "function": "OwnerList.start",
       "kind": "executor.submit",
