@@ -155,6 +155,7 @@ async def test_returning_phone_gets_answer_during_failed_timeout_split(monkeypat
     controller, current, _, _, written, harness = await reject(monkeypatch)
     host = controller.host
     controller._batch_producer_tokens[current] = 'holder'
+    monkeypatch.setenv('LISTEN_BATCH_RECONNECT_ENABLED', 'true')
     host.request.websocket.headers = {'user-agent': 'Dart/3.12'}
     host.receiver = SimpleNamespace(silence=lambda: listen_producer_wait.SILENT_SECONDS)
     monkeypatch.setenv('LISTEN_LIFECYCLE_EPOCH', 'off')
