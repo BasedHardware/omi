@@ -119,7 +119,9 @@ def test_hidden_part(card, store, monkeypatch, case, reason):
     counter = media.HIDDEN_PARTS.labels(reason=reason)
     before = counter._value.get()
     for words, notes in shown(card):
-        assert words == (['new'] if case == 'held' else ['middle', 'new'])
+        assert words == (
+            ['new'] if reason in ('legal_hold', 'invalid_span', 'missing_span', 'outside_card') else ['middle', 'new']
+        )
         assert notes == {'title': '', 'overview': ''}
     assert counter._value.get() > before
 
@@ -188,8 +190,7 @@ def test_missing_v3_bounds_cannot_exclude_overlap(card):
         assert words == ['new']
 
 
-def test_rolled_back_target_and_incomplete_marker_batch(card, store, monkeypatch):
-    assert media.read_card(UID, 'visible', dict(card, merge_rollback=True)).view is None
+def test_incomplete_marker_batch(card, store, monkeypatch):
     original = store.get_all
 
     def partial(refs, **kwargs):
@@ -220,36 +221,6 @@ def test_ordinary_span_can_touch_already_claimed_recording_time(card, store):
     store._rows['rec']['deleted_spans'] = [dict(start=at(6.5), end=at(7))]
     for words, _ in shown(card):
         assert words == ['old', 'new']
-
-
-def test_second_merge_can_label_legacy_ordinary_leaves(card, store):
-    old = dict(
-        id='prior',
-        merge_target_job_id='j0',
-        started_at=at(0),
-        finished_at=at(5),
-        external_data={
-            'merge_metadata': dict(
-                source_conversation_ids=['old', 'middle'],
-                source_details=[
-                    {k: v for k, v in part(c, a, b).items() if k != 'speech'}
-                    for c, a, b in (('old', 0, 2), ('middle', 4, 5))
-                ],
-            )
-        },
-    )
-    new = card['external_data']['merge_metadata']['source_details'][2]
-    card['external_data']['merge_metadata'] = dict(
-        source_conversation_ids=['prior', 'new'],
-        earlier_source_ids=['old', 'middle'],
-        source_details=[part('prior', 0, 5, mc._speech_origin(old)), new],
-    )
-    for words, _ in shown(card):
-        assert words == ['old', 'middle', 'new']
-    old['v3_derived'] = True
-    card['external_data']['merge_metadata']['source_details'][0]['speech'] = mc._speech_origin(old)
-    for words, _ in shown(card):
-        assert words == ['new']
 
 
 def test_neighbour_claim_inside_ordinary_window(card, store):
@@ -310,14 +281,14 @@ def test_redirect_must_stay_in_merge(card, store, destination, marker):
     else:
         store._rows['old'] = dict(id='old', deleted=True, sync_merged_into=destination)
     for words, _ in shown(card):
-        assert ('old' in words) == (destination in ('visible', 'middle'))
+        assert ('old' in words) == (destination == 'visible')
 
 
 @pytest.mark.parametrize('field,value', [('via', 'bad'), ('via', ['unknown']), ('id', 'bad/id')])
 def test_invalid_origin_keeps_recording_claims(card, field, value):
     card['external_data']['merge_metadata']['source_details'][0][field] = value
     for words, _ in shown(card):
-        assert 'new' in words and 'old' not in words
+        assert words == ['new']
 
 
 def test_cleanup_pending_is_temporary(card, store):
@@ -389,3 +360,74 @@ def test_existing_merges_match_recording_reader(store, case, seed):
             if base is not None:
                 assert current['transcript_segments'] == base['transcript_segments']
                 assert current['structured'] == base['structured']
+
+
+def test_uncertain_recording_with_incomplete_card_bounds(card):
+    card['finished_at'] = None
+    card['v3_recording_ids'].append('gone')
+    assert projections(media, card) == projections(media, dict(card, external_data=None))
+
+
+@pytest.mark.parametrize('case', ['held', 'withdrawn', 'redirect'])
+@pytest.mark.parametrize('uncertain', [False, True])
+def test_recording_coverage_is_independent(card, store, monkeypatch, case, uncertain):
+    card['external_data']['merge_metadata']['source_details'][1]['finished_at'] = at(9).isoformat()
+    store._rows['rec']['claims'][0]['start'] = at(6)
+    if uncertain:
+        card['v3_recording_ids'].append('gone')
+    if case == 'held':
+        monkeypatch.setattr(legal_holds, 'read_legal_hold', lambda *a, **kw: {'active': True})
+    else:
+        store._rows['middle'] = _row(
+            'middle',
+            deleted=True,
+            is_locked=case == 'withdrawn',
+            sync_merged_into='visible' if case == 'withdrawn' else 'elsewhere',
+        )
+    for current, base in zip(projections(media, card), projections(media, dict(card, external_data=None))):
+        if base:
+            assert all(segment in current['transcript_segments'] for segment in base['transcript_segments'])
+        else:
+            assert current is None
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize('case', ['marked', 'redirect', 'invalid_origin'])
+def test_every_part_is_checked_before_any_grant(card, store, reverse, case):
+    parts = card['external_data']['merge_metadata']['source_details']
+    parts[0].update(part('old', 0, 6))
+    parts[1].update(part('middle', 3, 4))
+    card['transcript_segments'] = [line(0, 'old'), line(4.5, 'middle'), line(8, 'new')]
+    if case == 'redirect':
+        store._rows['middle'] = _row('middle', deleted=True, sync_merged_into='old')
+    else:
+        store.tombstones.add('middle')
+        if case == 'invalid_origin':
+            parts[1]['via'] = ['unknown']
+    if reverse:
+        parts.reverse()
+    for words, _ in shown(card):
+        assert words == ['new']
+
+
+@pytest.mark.parametrize('seed', range(10))
+def test_typed_parts_preserve_recording_lines(card, store, monkeypatch, seed):
+    rng = Random(seed)
+    parts = card['external_data']['merge_metadata']['source_details']
+    for _ in range(40):
+        store.tombstones.clear()
+        held = rng.choice([True, False])
+        monkeypatch.setattr(legal_holds, 'read_legal_hold', lambda *a, **kw: {'active': held})
+        parts[0].update(part('old', 0, rng.randint(1, 9)))
+        parts[1].update(part('middle', rng.randint(1, 4), rng.randint(5, 9)))
+        if rng.choice([True, False]):
+            store.tombstones.add('middle')
+        card['v3_recording_ids'] = ['rec', 'gone'] if rng.choice([True, False]) else ['rec']
+        for current, base in zip(projections(media, card), projections(media, dict(card, external_data=None))):
+            words = [s['text'] for s in current['transcript_segments']] if current else []
+            if store.tombstones:
+                assert 'middle' not in words
+            elif base:
+                assert all(s['text'] in words for s in base['transcript_segments'])
+            if held and not store.tombstones:
+                assert current == base

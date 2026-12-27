@@ -1,17 +1,21 @@
 """Exercise admission, claim transfer, cleanup and the three readers on loopback Firestore."""
 
 import asyncio
+from datetime import timedelta
 import json
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException, Request, Response
 
-from database import conversation_merge_jobs, conversation_tombstones, conversations
+from google.cloud import firestore
+
+from database import conversation_merge_jobs, conversation_tombstones, conversations, legal_holds
+from database._client import get_firestore_client
 from models.conversation import MergeConversationsRequest
 from routers import conversations as routes
 from services.users import data_export
 from tests.integration.test_merge_own_audio_firestore import world  # noqa: F401
-from utils.conversations import merge_conversations_job
+from utils.conversations import media_disclosure, merge_conversations_job
 
 pytestmark = pytest.mark.integration
 
@@ -109,3 +113,52 @@ def test_source_removed_between_admission_and_worker(world):
     assert outcome != 'completed'
     assert not world.documents.document(job['merge_target_id']).get().exists
     assert world.documents.document('rec').get().to_dict()['claims'][0]['conversation_id'] == 'later'
+
+
+def projected_lines(world, cid):
+    row = conversations.get_conversation(world.uid, cid)
+    for owner in (True, False):
+        view = media_disclosure.read_card(world.uid, cid, row, owner=owner).view
+        yield [s['text'] for s in view['transcript_segments']] if view else None
+    export = media_disclosure.project_card(world.uid, cid, row)
+    yield [s['text'] for s in export['transcript_segments']] if export else None
+
+
+def test_hold_after_merge_preserves_owner_text(world):
+    seed(world)
+    world.documents.document('emptied').set(
+        dict(id='emptied', recording=True, claims=[], deleted=False, status='completed')
+    )
+    world.documents.document('later').update({'v3_recording_ids': firestore.ArrayUnion(['emptied'])})
+    cid = merge(world, 'prior', 'later')
+    ref = get_firestore_client().collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(world.uid)
+    ref.set(
+        dict(
+            schema_version=legal_holds.LEGAL_HOLD_SCHEMA_VERSION,
+            issuer=sorted(legal_holds._AUTHORIZED_ISSUERS)[0],
+            active=True,
+        )
+    )
+    try:
+        assert list(projected_lines(world, cid)) == [['Synthetic line prior.', 'Synthetic line later.'], None, None]
+    finally:
+        ref.delete()
+
+
+@pytest.mark.parametrize('finish', [None, 0, 1])
+def test_overlapping_parts_checked_before_grant(world, finish):
+    world.documents.parent.set({'data_protection_level': 'standard', 'time_zone': 'UTC'})
+    world.ordinary('wide', (-500, 60, 1))
+    world.ordinary('short', (-480, 10, 2))
+    world.v3('later', 'rec', 0, 60, 7)
+    world.seed()
+    short = world.documents.document('short')
+    source = short.get().to_dict()
+    start = source['started_at']
+    if finish:
+        # Place the line after the shorter span and inside the wider span.
+        short.update({'transcript_segments': [{**source['transcript_segments'][0], 'start': 2, 'end': 5}]})
+    short.update({'finished_at': None if finish is None else start + timedelta(seconds=finish)})
+    cid = merge(world, 'wide', 'short', 'later')
+    conversation_tombstones.record_deletion(world.uid, 'short')
+    assert list(projected_lines(world, cid)) == [['Synthetic line later.']] * 3

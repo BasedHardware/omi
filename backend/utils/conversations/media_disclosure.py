@@ -370,7 +370,10 @@ def _ordinary_windows(
     if not _valid_id(row.get(TARGET_JOB)):
         HIDDEN_PARTS.labels('unknown_kind').inc(len(details))
         return []
-    start, end = _interval(dict(start=row.get('started_at'), end=row.get('finished_at')))
+    start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
+    if start is None or end is None or start >= end:
+        HIDDEN_PARTS.labels('missing_span' if start is None or end is None else 'invalid_span').inc()
+        return []
     known = set(ids)
     candidates: list[tuple[_Window, list[str]]] = []
     protected: list[_Window] = []
@@ -394,9 +397,11 @@ def _ordinary_windows(
                     else ('invalid_span' if left >= right else 'outside_card')
                 )
                 HIDDEN_PARTS.labels(reason).inc()
-                if kind != 'ordinary':
-                    return []  # Cannot exclude an overlap with unclaimed recording time.
-                continue
+                return []  # Without bounds, an overlap with another part cannot be excluded.
+            via = part.get('via', [])
+            if not isinstance(via, list) or not all(_valid_id(key) and key in known for key in (part.get('id'), *via)):
+                HIDDEN_PARTS.labels('invalid_origin').inc()
+                return []
             if kind != 'ordinary':
                 if kind != 'v3':
                     protected.append((left, right))
@@ -413,10 +418,6 @@ def _ordinary_windows(
                 if cursor < right:
                     protected.append((cursor, right))
                 continue
-            via = part.get('via', [])
-            if not isinstance(via, list) or not all(_valid_id(key) and key in known for key in (part.get('id'), *via)):
-                HIDDEN_PARTS.labels('invalid_origin').inc()
-                continue
             chain = [part['id'], *via, detail['id']]
             candidates.append(((left, right), chain))
     if not candidates:
@@ -426,17 +427,18 @@ def _ordinary_windows(
     except legal_holds.LegalHoldAuthorityUnavailable:
         hold = {'active': True}
     origins = _load(client, user, [key for _, chain in candidates for key in chain], reads=reads)
-    kept_in = {row['id'], *known}
-    allowed = []
+
+    # Check every part before granting any. Only a marker changes recording coverage.
+    eligible = []
+    blocked = list(unavailable)
     for window, chain in candidates:
-        left, right = window
+        kept_in = (row['id'], *chain)
         sources = [origins[key] for key in chain]
-        if any(marker and (not _valid_id(marker) or marker not in kept_in) for _, marker in sources):
-            reason = 'source_deleted'
+        if any(marker and marker not in kept_in for _, marker in sources):
             deleted.append(window)
+            reason = 'source_deleted'
         elif hold and hold['active']:
             reason = 'legal_hold'
-            unavailable.append(window)
         elif any(
             source is not None
             and (
@@ -448,19 +450,27 @@ def _ordinary_windows(
             for source, _ in sources
         ):
             reason = 'source_unavailable'
-            unavailable.append(window)
+            blocked.append(window)
         elif any(source is not None and not source.get('deleted') for source, _ in sources):
             reason = 'source_present'
-        elif any(a < right and b > left for a, b in deleted):
+            blocked.append(window)
+        else:
+            eligible.append(window)
+            continue
+        HIDDEN_PARTS.labels(reason).inc()
+
+    allowed = []
+    for left, right in eligible:
+        if any(a < right and b > left for a, b in deleted):
             reason = 'deleted_time'
-        elif any(a < right and b > left for a, b in unavailable):
+        elif any(a < right and b > left for a, b in blocked):
             reason = 'unavailable'
         elif any(a < right and b > left for a, b in protected):
             reason = 'v3_overlap'
         elif any(_touches(claim, left, right) for group in neighbours.values() for claim in group):
             reason = 'neighbour_claim'
         else:
-            allowed.append(window)
+            allowed.append((left, right))
             continue
         HIDDEN_PARTS.labels(reason).inc()
     return allowed
@@ -711,7 +721,7 @@ def read_card(
         return CardRead(None, holds_deleted=True)
     external = row.get('external_data')
     merge = external.get('merge_metadata') if page is None and isinstance(external, dict) else None
-    if merge and (row.get('deleted') or row.get('merge_rollback')):
+    if merge and row.get('deleted'):
         return CardRead(None, holds_deleted=True)
     releasing = False
     try:

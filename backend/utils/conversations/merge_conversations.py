@@ -246,19 +246,12 @@ def _speech_origin(row: Dict) -> str | list[dict]:
         return 'unknown'
     leaves = []
     details = previous.get('source_details') or []
-    # A v3 input marks the whole merge v3. Only a first-generation ordinary merge proves every old leaf.
-    ordinary = (
-        not v3
-        and not previous.get('earlier_source_ids')
-        and all('speech' not in part for part in details)
-        and {part.get('id') for part in details} == set(previous.get('source_conversation_ids') or [])
-    )
     for part in details:
         speech = part.get('speech')
         if isinstance(speech, list):
             leaves.extend({**leaf, 'via': [part['id'], *leaf.get('via', [])]} for leaf in speech)
         else:
-            leaves.append({**part, 'speech': 'ordinary'} if ordinary else part)
+            leaves.append(part)
     return leaves
 
 
