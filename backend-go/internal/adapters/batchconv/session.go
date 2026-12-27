@@ -345,7 +345,9 @@ func (s SessionWriter) observeFlush(row session.Session, chunks []session.Chunk,
 	}
 	now := s.Clock.Now()
 	for _, c := range chunks {
-		if !added["final:batch:"+string(c.Key)] || c.ReceivedAt.IsZero() || now.Before(c.ReceivedAt) {
+		// A vendor result without speaker turns gets the "sync:" scope (BuildAssignmentSegments).
+		turns, words := added["final:batch:"+string(c.Key)], added["sync:"+string(c.Key)]
+		if !turns && !words || c.ReceivedAt.IsZero() || now.Before(c.ReceivedAt) {
 			continue
 		}
 		captured := partTime(c.CaptureEnd)
@@ -353,7 +355,7 @@ func (s SessionWriter) observeFlush(row session.Session, chunks []session.Chunk,
 		if s.ObserveCaptureText != nil {
 			s.ObserveCaptureText(now.Sub(captured), lag)
 		}
-		if s.ObserveAmbientText != nil && row.Finish == nil && lag >= 0 && lag <= 15*time.Minute {
+		if s.ObserveAmbientText != nil && turns && row.Finish == nil && lag >= 0 && lag <= 15*time.Minute {
 			s.ObserveAmbientText(now.Sub(c.ReceivedAt).Seconds())
 		}
 	}
