@@ -1,6 +1,7 @@
 from utils.conversations.layer import read_product as read_product_conversation
 import logging
 
+from utils.observability import transcript_omissions
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -134,6 +135,7 @@ def reorder_folders(request: ReorderFoldersRequest, uid: str = Depends(auth.get_
 
 
 @router.get('/v1/folders/{folder_id}/conversations', response_model=List[Conversation], tags=['folders'])
+@transcript_omissions.reader('folder')
 def get_folder_conversations(
     folder_id: str,
     limit: int = Query(100, ge=1, le=1000),
@@ -164,9 +166,7 @@ def get_folder_conversations(
                 projected = history.row(transcribing_hold.project(shown))
                 valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))
         except ValidationError as e:
-            invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]
-            logger.warning(f"Skipping invalid conversation in folder {folder_id} for uid {uid}: {invalid_fields}")
-            continue
+            transcript_omissions.record_invalid_row('folder', e)
     return valid_conversations
 
 
@@ -195,7 +195,7 @@ def move_conversation_to_folder(
     fresh_conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
     if not fresh_conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    return {"status": "ok", "conversation": fresh_conversation}
+    return {"status": "ok", "conversation": media_disclosure.without_named_lines(fresh_conversation)}
 
 
 @router.post(

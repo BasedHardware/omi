@@ -7,6 +7,8 @@ so no migration is needed. Summaries are a derived dream cache only.
 
 from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
+from database.conversation_disclosure import UNMARKED
+from utils.conversations.media_disclosure import without_named_lines
 import logging
 from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
@@ -308,6 +310,7 @@ def _entity_page_conversation_page(uid: str) -> tuple[dict[str, dict], set[str]]
         'workstream_id',
         'transcript_segments',
         'transcript_segments_compressed',
+        UNMARKED,
     ]
     query = store.user(uid).collection('conversations').where(filter=FieldFilter('discarded', '==', False))
     query = query.order_by('created_at', direction='DESCENDING').select(fields).limit(100)
@@ -323,8 +326,8 @@ def _entity_page_conversation_page(uid: str) -> tuple[dict[str, dict], set[str]]
         ids[snapshot.id] = {snapshot.id, stored}
         conversation['id'] = snapshot.id
         conversation = conversations.prepare_conversation_for_read(conversation, uid)
-        if conversations.is_visible_conversation(conversation):
-            result[snapshot.id] = conversation
+        if conversation is not None and conversations.is_visible_conversation(conversation):
+            result[snapshot.id] = without_named_lines(conversation)
     removed = conversation_markers.deleted_ids(uid, [key for cid in result for key in ids[cid]], client=store.client())
     kept = {cid: conversation for cid, conversation in result.items() if removed.isdisjoint(ids[cid])}
     for cid in result.keys() - kept.keys():

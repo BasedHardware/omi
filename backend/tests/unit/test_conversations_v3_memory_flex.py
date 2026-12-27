@@ -205,3 +205,20 @@ def test_external_text_extraction_waits_out_the_flex_budget_only_inside_a_scope(
     with memory.flex_scope(datetime.now(timezone.utc)):
         assert memories_llm._flex_deadline() == 60.0
     assert memories_llm._flex_deadline() is None
+
+
+@pytest.mark.parametrize('named, extracted', [('said', 0), ('other', 1)])
+def test_no_memory_is_made_from_a_line_the_owner_deleted_beside_it(budgets, named, extracted):
+    row = {**_row(datetime.now(timezone.utc)), 'transcript_segments': [{'id': 'said', 'start': 0, 'end': 1}]}
+    row['v3_beside_unmarked'] = [{'conversation_id': 'gone', 'ids': [named]}]
+    memory._extract('u', 'c', row)
+    assert len(budgets) == extracted
+
+
+def test_memories_wait_while_nobody_can_tell_what_stays(budgets, monkeypatch):
+    """A line that stays can seem deleted for a moment. The attempt fails, so the stage runs again."""
+    unsure = SimpleNamespace(holds_deleted=True, releasing=True)
+    monkeypatch.setattr(memory, 'read_card', lambda *_a, **_k: unsure)
+    with pytest.raises(memory.CardUnreadable):
+        memory._extract('u', 'c', _row(datetime.now(timezone.utc)))
+    assert budgets == []

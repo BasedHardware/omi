@@ -22,7 +22,10 @@ type oracleCase struct {
 	Store   map[string]map[string]any `json:"store"`
 	Card    map[string]any            `json:"card"`
 	Allowed bool                      `json:"allowed"`
-	Then    *struct {
+	// Listed is the stored card less the lines it names, or nil where that is the card itself.
+	Listed    map[string]any `json:"listed"`
+	Undecoded bool           `json:"undecoded"`
+	Then      *struct {
 		Whole bool           `json:"whole"`
 		Card  map[string]any `json:"card"`
 	} `json:"then"`
@@ -45,6 +48,7 @@ func loadCases(t *testing.T) []oracleCase {
 		for path, fields := range cases[i].Store {
 			cases[i].Store[path] = stored(t, fields)
 		}
+		cases[i].Listed = stored(t, cases[i].Listed)
 		if then := cases[i].Then; then != nil {
 			then.Card = stored(t, then.Card)
 		}
@@ -150,6 +154,9 @@ func TestPythonAnswers(t *testing.T) {
 		if allowed, err := cards.Allowed(c.Card); err != nil || allowed != c.Allowed {
 			t.Errorf("case %d: allowed %v, %v; Python %v", i, allowed, err, c.Allowed)
 		}
+		if c.Undecoded {
+			continue // Whoever decoded it knows; see TestListedAsPython and the detail read.
+		}
 		card, reduced, err := New(&memory{docs: c.Store}, owner).Project(c.Card)
 		switch {
 		case c.Then == nil:
@@ -172,6 +179,33 @@ func TestPythonAnswers(t *testing.T) {
 	t.Logf("%v", kinds)
 	if kinds["hidden"] < 20 || kinds["whole"] < 20 || kinds["reduced"] < 20 {
 		t.Errorf("the cases do not cover every answer: %v", kinds)
+	}
+}
+
+// TestListedAsPython holds Listed to without_named_lines over the same cards: the row itself, or the same shorter one.
+func TestListedAsPython(t *testing.T) {
+	kinds := map[string]int{}
+	for i, c := range loadCases(t) {
+		before := maps.Clone(c.Card)
+		row := Listed(c.Card, c.Undecoded)
+		kind := "shorter"
+		want := c.Listed
+		if want == nil {
+			want, kind = c.Card, "same"
+		}
+		if c.Undecoded {
+			kind += ", undecoded"
+		}
+		kinds[kind]++
+		if !readmodeltest.Same(map[string]any(row), want) || !readmodeltest.Same(before, c.Card) {
+			t.Errorf("case %d:\n  Python %v\n  Go     %v", i, want, row)
+		}
+	}
+	t.Logf("%v", kinds)
+	for _, kind := range []string{"same", "shorter", "same, undecoded", "shorter, undecoded"} {
+		if kinds[kind] < 5 {
+			t.Errorf("only %d cases are %s", kinds[kind], kind)
+		}
 	}
 }
 
@@ -244,6 +278,54 @@ func TestNamedLine(t *testing.T) {
 	}
 }
 
+// TestAWordWhereTheCardEndsAndADeletedTimeBegins is a word at a single instant there. It goes, and the copy a client holds
+// is replaced, when the card itself names that time. A time that only the recording names does not reach it.
+func TestAWordWhereTheCardEndsAndADeletedTimeBegins(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	end, written, read := at.Add(time.Minute), at.Add(2*time.Minute), at.Add(time.Hour)
+	gone := map[string]any{"conversation_id": "gone", "start": end, "end": end.Add(15 * time.Second)}
+	for _, c := range []struct {
+		name                         string
+		recorded, claimed, byTheCard bool
+		lines                        int
+		from                         time.Time
+	}{
+		{"no recording", false, false, true, 1, written},
+		{"its time, named by the card", true, true, true, 1, read},
+		{"its time, named by the recording", true, true, false, 1, written},
+		{"a legacy card that names it", true, false, true, 0, written},
+		{"a legacy card whose recording names it", true, false, false, 2, written},
+	} {
+		recording := map[string]any{"id": "r0", "recording": true, "claims": []any{}, "$written": read}
+		card := readmodel.Row{"id": "c", "started_at": at, "finished_at": end, "updated_at": written, "transcript_segments": []any{
+			map[string]any{"id": "line", "start": 20.0, "end": 25.0, "text": "Synthetic."},
+			map[string]any{"id": "word", "start": 60.0, "end": 60.0, "text": "Synthetic."}}}
+		if c.recorded {
+			card["v3_recording_ids"] = []any{"r0"}
+		}
+		if c.claimed {
+			recording["claims"] = []any{map[string]any{"conversation_id": "c", "start": at, "end": end}}
+		}
+		if c.byTheCard {
+			card["v3_beside_unmarked"] = []any{gone}
+		} else {
+			recording["deleted_spans"] = []any{gone}
+		}
+		docs := map[string]map[string]any{"conversations/r0": recording, "": {"created_at": at.Add(-time.Hour)}}
+		shown, _, err := New(&memory{docs: docs}, owner).Project(card)
+		if hidden := errors.Is(err, ErrHidden); hidden != (c.lines == 0) || err != nil && !hidden {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if lines := as[[]any](shown["transcript_segments"]); len(lines) != c.lines {
+			t.Errorf("%s: %v", c.name, lines)
+		}
+		if from := as[time.Time](shown["updated_at"]); c.lines == 1 && !from.Equal(c.from) {
+			t.Errorf("%s: from %v", c.name, from)
+		}
+	}
+}
+
 // TestUnreadIsNeverShown fails each read a card needs, one at a time: the answer is always
 // ErrUnread, never the card and never Python's 404, which a phone takes as a deleted conversation.
 func TestUnreadIsNeverShown(t *testing.T) {
@@ -297,5 +379,23 @@ func TestPairingUnknown(t *testing.T) {
 	delete(undated, "started_at")
 	if allowed, err := New(unread, owner).Allowed(undated); allowed || err != nil || unread.reads != 1 {
 		t.Errorf("undated capture: %v, %v after %d reads", allowed, err, unread.reads)
+	}
+}
+
+// Speech recognition can time a word at a single instant. On the edge of a deleted time nobody can tell on which side it was
+// said, also where the card ends.
+func TestAListedWordOnTheEdgeOfADeletedTime(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		word       float64
+		start, end int
+		stays      bool
+	}{{19, 20, 30, true}, {20, 20, 30, false}, {25, 20, 30, false}, {30, 20, 30, false}, {31, 20, 30, true}, {60, 60, 75, false}, {60, 61, 75, true}} {
+		mark := map[string]any{"conversation_id": "gone", "start": at.Add(time.Duration(c.start) * time.Second), "end": at.Add(time.Duration(c.end) * time.Second)}
+		row := readmodel.Row{"started_at": at, "finished_at": at.Add(time.Minute), "v3_beside_unmarked": []any{mark},
+			"transcript_segments": []any{map[string]any{"id": "word", "start": c.word, "end": c.word, "text": "Synthetic."}}}
+		if got := len(as[[]any](Listed(row, false)["transcript_segments"])) == 1; got != c.stays {
+			t.Errorf("at %v beside %d to %d: stays = %v", c.word, c.start, c.end, got)
+		}
 	}
 }

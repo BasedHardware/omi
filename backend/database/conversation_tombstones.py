@@ -4,6 +4,7 @@ import logging
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from enum import Enum
@@ -14,9 +15,11 @@ from uuid import uuid4
 from google.api_core.exceptions import Aborted, FailedPrecondition, InvalidArgument, NotFound
 
 from config.parked_conversations import parked_terminal_status_enabled
+from database import _client, conversation_batch_purge_jobs
 from database._client import db
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversation_merge_policy import TARGET_JOB, source_has_merge_receipt
+from database.conversation_revisions import firestore_revision_datetime
 from database.firestore_transaction_retry import (
     FirestoreContentionExhausted,
     run_with_transaction_contention_retry,
@@ -33,6 +36,8 @@ COLLECTION = 'deleted_conversations'
 # True only if a person started the delete. Without it the voice samples taught from the conversation stay. False says
 # that a delete left them, so a later tap can still take them. The marker of a merged source says nothing.
 ERASES_VOICE_SAMPLES = 'erases_voice_samples'
+# The delete checked a recording and no living conversation used it. Its erasure asks again.
+UNUSED_RECORDING = 'recording_unused'
 # What a card's row says about the recordings it was cut from.
 CARD_FIELDS = (
     'finished_at',
@@ -48,6 +53,67 @@ DELETE_RETRY_SECONDS = 5.0
 
 class ConversationDeleteTargetChanged(RuntimeError):
     """The conversation disappeared after the delete request observed it."""
+
+
+class RecordingInUse(RuntimeError):
+    """The ID names a recording whose words and audio belong to living conversations. There is nothing to delete."""
+
+
+class ConversationRevisionChanged(RuntimeError):
+    """No longer the live conversation the owner confirmed."""
+
+
+class ConversationRevisionUnavailable(RuntimeError):
+    """The authoritative Firestore revision could not be read."""
+
+
+class DeleteAlreadyAccepted(RuntimeError):
+    """This exact request already committed and needs no more foreground work."""
+
+
+@dataclass(frozen=True)
+class DeleteCondition:
+    revision: datetime
+    cascade: bool
+    voice_samples: bool
+
+    def receipt(self) -> dict[str, datetime | bool]:
+        return {'revision': self.revision, 'cascade': self.cascade, 'voice_samples': self.voice_samples}
+
+
+def _check_delete_condition(
+    condition: DeleteCondition, snapshot: Any, row: dict[str, Any], marker: Any, *, owed: Any, held: bool = False
+) -> None:
+    """Check the current transaction's snapshot before following any sources, even on a retry."""
+    if row.get('sync_merged_into') or source_has_merge_receipt(row):
+        raise ConversationRevisionChanged
+    if marker.exists:
+        mark = marker.to_dict() or {}
+        # The mark and hidden row committed together. A live reuse of the ID is never a replay.
+        if (
+            mark.get('conversation_id') != snapshot.id
+            or mark.get('owner_delete') != condition.receipt()
+            or mark.get('kept_by_merge')
+            or mark.get('sync_merged_into')
+            or (snapshot.exists and row.get('deleted') is not True)
+        ):
+            raise ConversationRevisionChanged
+        if (
+            not snapshot.exists
+            or (owed is not None and owed.exists)
+            or (held and not condition.cascade and mark.get('legal_hold_deferred') is True)
+        ):
+            raise DeleteAlreadyAccepted
+        # No runner owns the rest, e.g. a non-cascade hold released during acceptance.
+        # Continue under the original scope, without comparing to our own hide write.
+        return
+    if not snapshot.exists or row.get('deleted'):
+        raise ConversationRevisionChanged
+    revision = firestore_revision_datetime(getattr(snapshot, 'update_time', None))
+    if revision is None:
+        raise ConversationRevisionUnavailable
+    if revision != condition.revision:
+        raise ConversationRevisionChanged
 
 
 class SourcesUndecided(RuntimeError):
@@ -81,7 +147,7 @@ def source_list(value: Any) -> list[str]:
     return list(value)
 
 
-def is_deleted(uid: str, conversation_id: str) -> bool:
+def is_deleted(uid: str, conversation_id: str, *, live_only: bool = False) -> bool:
     """Inside ``live_privacy_lease.before_write()`` a live operation's socket lease may answer.
 
     Only a check made before a write opts in (SCA-3508 L1). A re-check after a write stays live.
@@ -96,6 +162,8 @@ def is_deleted(uid: str, conversation_id: str) -> bool:
     def checked() -> bool:
         return bool(decide('tombstone', uid, db, conversation_id, live, 'tombstone_negative_cache'))
 
+    if live_only:
+        return not live()
     if not live_privacy_lease.before_write_active():
         return not checked()
     return not live_privacy_lease.consult(
@@ -188,7 +256,13 @@ def _recording_at_delete(rid, recording, conversation_id, row):
 
 
 def _tombstone_payload(
-    conversation_id: str, row: dict, voice_samples_too: Optional[bool], *, kept_by_merge: bool = False, sources=()
+    conversation_id: str,
+    row: dict,
+    voice_samples_too: Optional[bool],
+    *,
+    kept_by_merge: bool = False,
+    sources=(),
+    unused_recording: bool = False,
 ) -> dict:
     # Store only identifiers, timing and deletion metadata.
     external = row.get('external_data') or {}
@@ -197,6 +271,7 @@ def _tombstone_payload(
         **({'kept_by_merge': True} if kept_by_merge else {}),
         'client_session_id': external.get('from_segments_client_session_id'),
         **({} if voice_samples_too is None else {ERASES_VOICE_SAMPLES: voice_samples_too}),
+        **({UNUSED_RECORDING: True} if unused_recording else {}),
     }
     try:
         if row.get('status') == 'in_progress' and not external.get('merge_metadata'):
@@ -225,6 +300,55 @@ def hide_row(
         transaction.update(conversation_ref, updates)
 
 
+def _keep_used_recording(
+    transaction: Any, client: Any, uid: str, conversation_id: str, snapshot: Any, mark: Any, seen_open: bool
+) -> bool:
+    """Refuse to delete a recording by its own ID while a living conversation claims or lists it.
+
+    What the person can see is always deleted: a conversation, or a recording in progress. Any other recording is
+    never shown. A conversation's own row decides without a further read. The transaction that hides the row reads
+    the answer, so a claim or a listing cannot appear in between. An ID without a row counts as used only on the
+    lists that a later delete follows to the ID.
+
+    True if this checked a recording and found no use. Only then does the erasure that follows ask again
+    (``UNUSED_RECORDING``): any other accepted delete has already hidden the row and is finished.
+    """
+    row, marked = snapshot.to_dict() or {}, mark.to_dict() or {}
+    if not row.get('recording') if snapshot.exists else mark.exists:
+        return False
+    if seen_open or row.get('status') == 'in_progress':
+        return False
+    by_merge = marked.get('sync_merged_into') or marked.get('kept_by_merge')
+    if row.get('deleted') and mark.exists and not by_merge and not marked.get(UNUSED_RECORDING):
+        return False
+    from database.go_conversation_purge import merge_end
+    from database.merged_sources import LISTS, NAMES, listed_by_a_living
+
+    conversations = client.collection('users').document(uid).collection('conversations')
+
+    def read(cid: str) -> dict:
+        found = conversations.document(cid).get(field_paths=['deleted', 'sync_merged_into'], transaction=transaction)
+        return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
+
+    try:
+        claims = row.get('claims')
+        if not isinstance(claims, (list, type(None))):
+            raise ValueError('unreadable claims')
+        claimants = dict.fromkeys(source_list([claim['conversation_id'] for claim in claims or []]))
+        claimants.pop(conversation_id, None)
+        ends = (merge_end(cid, read(cid), read, stop=conversation_id) for cid in claimants)
+        used = any(end not in (None, conversation_id) for end in ends)
+        lists = LISTS if snapshot.exists else NAMES
+        used = used or listed_by_a_living(client, uid, conversation_id, conversation_id, transaction, lists)
+    except (Aborted, SourcesUndecided):
+        raise
+    except Exception as error:
+        raise SourcesUndecided(conversation_id) from error
+    if used:
+        raise RecordingInUse(conversation_id)
+    return snapshot.exists
+
+
 @cache_writer('tombstone_negative_cache')
 def accept_deletion(
     uid: str,
@@ -234,7 +358,9 @@ def accept_deletion(
     legal_hold_deferred: bool = False,
     arm_erasure: bool = True,
     expected_exists: bool = False,
+    seen_open: bool = False,
     voice_samples_too: Optional[bool] = False,
+    condition: DeleteCondition | None = None,
 ) -> None:
     """Accept a delete without the account gate: hide it now, owe its erasure durably.
 
@@ -254,6 +380,7 @@ def accept_deletion(
     armed, because the runner's erasure is a cascade the user did not ask for.
     ``expected_exists`` ties a prior route observation to this transaction, so
     a concurrent backfill undo cannot turn a stale delete into a successful no-op.
+    ``seen_open``: the request read the row while it was in progress, so the app showed it.
     ``voice_samples_too``: a person started this delete (``ERASES_VOICE_SAMPLES``). A later delete can add it. None if
     a merge removed the row, whose words and voices live on. The same goes for a row that a merge has taken over.
     """
@@ -284,13 +411,19 @@ def accept_deletion(
                 'status',
                 TARGET_JOB,
                 GO_SESSION_BINDING,
+                'recording',
+                'claims',
                 *CARD_FIELDS,
             ],
             transaction=transaction,
         )
         # If undo removed or a concurrent merge absorbed a row this request already
         # observed, refuse to tombstone or erase a redirect donor.
-        if expected_exists and (not row_snapshot.exists or (row_snapshot.to_dict() or {}).get('sync_merged_into')):
+        if (
+            condition is None
+            and expected_exists
+            and (not row_snapshot.exists or (row_snapshot.to_dict() or {}).get('sync_merged_into'))
+        ):
             raise ConversationDeleteTargetChanged(conversation_id)
         records = [tombstone_ref] + ([obligation_ref] if arm_erasure or legal_hold_deferred else [])
         stored = {snapshot.id: snapshot for snapshot in client.get_all(records, transaction=transaction)}
@@ -300,6 +433,9 @@ def accept_deletion(
         # A held non-cascade delete arms nothing, but an obligation an earlier accept armed still erases it.
         prior_owed = legal_hold_deferred and not arm_erasure and stored[obligation_ref.id].exists
         row = (row_snapshot.to_dict() or {}) if row_snapshot.exists else {}
+        if condition is not None:
+            _check_delete_condition(condition, row_snapshot, row, tombstone, owed=owed, held=legal_hold_deferred)
+        unused = _keep_used_recording(transaction, client, uid, conversation_id, row_snapshot, tombstone, seen_open)
         voices_too = (
             None if source_has_merge_receipt(row) else voice_samples_too
         )  # The merge may be newer than the request.
@@ -317,7 +453,9 @@ def accept_deletion(
             _plan_recordings(client, uid, conversation_id, row, cut=False, sources=seen) if write_recordings else []
         )
         if not tombstone_exists:
-            payload = _tombstone_payload(conversation_id, row, voices_too, sources=seen)
+            payload = _tombstone_payload(conversation_id, row, voices_too, sources=seen, unused_recording=unused)
+            if condition is not None:
+                payload['owner_delete'] = condition.receipt()
             if legal_hold_deferred:
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
@@ -325,6 +463,8 @@ def accept_deletion(
         else:
             existing = tombstone.to_dict() or {}
             added: dict[str, bool] = {ERASES_VOICE_SAMPLES: True} if voices_too else {}
+            if unused:
+                added[UNUSED_RECORDING] = True
             if legal_hold_deferred:
                 # A held retry (or a cascade after a held non-cascade delete) must stay
                 # visible to release follow-up, and armed erasure is never un-armed.
@@ -491,6 +631,33 @@ class DeleteScope(Enum):
         return ERASURE_COLLECTION if self is DeleteScope.EVERYTHING else PARTIAL_ERASURE_COLLECTION
 
 
+def check_delete_replay(
+    uid: str, conversation_id: str, condition: DeleteCondition, *, firestore_client: Any = None
+) -> None:
+    """A lost 204 can be answered even while the erasure worker holds the account gate.
+
+    Only called after observing a marker. Unfinished work still goes through the normal
+    gates and checks the same condition again in its write transaction.
+    """
+    client = firestore_client if firestore_client is not None else _client.get_firestore_client()
+    user = client.collection('users').document(uid)
+    scope = DeleteScope.EVERYTHING if condition.cascade else DeleteScope.CONVERSATION
+    ref = user.collection('conversations').document(conversation_id)
+    owed_ref = conversation_batch_purge_jobs.erasure_job_ref(client, uid, conversation_id, collection=scope.collection)
+
+    def body(transaction: Any) -> None:
+        snapshot = ref.get(
+            field_paths=['deleted', 'sync_merged_into', 'transcript_corrections_moved_to'], transaction=transaction
+        )
+        marker = user.collection(COLLECTION).document(conversation_id).get(transaction=transaction)
+        if not marker.exists:
+            raise ConversationRevisionChanged
+        owed = owed_ref.get(transaction=transaction) if snapshot.exists else None
+        _check_delete_condition(condition, snapshot, snapshot.to_dict() or {}, marker, owed=owed)
+
+    _commit_bounded(client, body, path='replay')
+
+
 def _owe_rest(
     transaction: Any, ref: Any, owed: Any, uid: str, conversation_id: str, sources: list[str], scope: DeleteScope
 ) -> None:
@@ -644,6 +811,12 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
     except FirestoreContentionExhausted:
         outcome = 'refused'
         raise
+    except ConversationRevisionChanged:
+        outcome = 'revision_changed'
+        raise
+    except DeleteAlreadyAccepted:
+        outcome = 'already_accepted'
+        raise
     except (LegalHoldActive, LegalHoldAuthorityUnavailable):
         outcome = 'held'
         raise
@@ -674,9 +847,11 @@ def record_deletion(
     conversation_id: str,
     *,
     expected_exists: bool = False,
+    seen_open: bool = False,
     voice_samples_too: Optional[bool] = False,
     owes: DeleteScope | None = None,
     kept_by_merge: bool = False,
+    condition: DeleteCondition | None = None,
 ) -> frozenset[str]:
     """Commit the intent of a delete whose caller erases the conversation next.
 
@@ -685,7 +860,8 @@ def record_deletion(
     Returns the source ids from the snapshot that committed the deletion. ``kept_by_merge`` is a
     merge that removes a source, not its owner: Go keeps the audio for the merged conversation.
 
-    ``voice_samples_too`` as in ``accept_deletion``. ``kept_by_merge`` is a merge that removes a source, not its owner.
+    ``voice_samples_too`` and ``seen_open`` as in ``accept_deletion``. ``kept_by_merge`` is a merge that removes a
+    source, not its owner.
 
     ``owes`` is what an owner's delete still has to erase after it.
 
@@ -724,18 +900,23 @@ def record_deletion(
         nonlocal erased_sources, beside
         row_snapshot = conversation_ref.get(transaction=transaction)
         row = row_snapshot.to_dict() or {}
-        if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
+        if condition is None and expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
             raise ConversationDeleteTargetChanged(conversation_id)
+        tombstone = tombstone_ref.get(transaction=transaction)
+        owed = owed_ref.get(transaction=transaction) if owed_ref is not None else None
+        if condition is not None:
+            _check_delete_condition(condition, row_snapshot, row, tombstone, owed=owed)
         donors = source_list(row.get('sync_merged_from'))
         source_list(row.get(UNRESOLVED_SOURCES))
         erased_sources = frozenset({conversation_id, *(donors or [])})
-        tombstone = tombstone_ref.get(transaction=transaction)
+        unused = owes is not None and _keep_used_recording(
+            transaction, db, uid, conversation_id, row_snapshot, tombstone, seen_open
+        )
         # A merged source is on the list of the conversation it merged into.
         owes_audio = deferred is not None and not row.get('sync_merged_into')
         covered = covered_by_delete(transaction, db, uid, conversation_id) if owes_audio else []
         merged = bool(row.get('sync_merged_into'))
         sources, unresolved = ([], []) if merged else split_sources(transaction, db, uid, conversation_id, row)
-        owed = owed_ref.get(transaction=transaction) if owed_ref is not None else None
         for reference, fields in obligations:
             snapshot = reference.get(transaction=transaction)
             if not snapshot.exists and not fields.get('post_window'):
@@ -763,10 +944,16 @@ def record_deletion(
                     beside = gone
         voices_too = None if source_has_merge_receipt(row) else voice_samples_too
         if not tombstone.exists:
-            payload = _tombstone_payload(conversation_id, row, voices_too, kept_by_merge=kept_by_merge, sources=seen)
+            payload = _tombstone_payload(
+                conversation_id, row, voices_too, kept_by_merge=kept_by_merge, sources=seen, unused_recording=unused
+            )
+            if condition is not None:
+                payload['owner_delete'] = condition.receipt()
             transaction.create(tombstone_ref, {**payload, **unchecked})
-        elif added := {**unchecked, **({ERASES_VOICE_SAMPLES: True} if voices_too else {})}:
-            transaction.update(tombstone_ref, added)
+        else:
+            flags = {ERASES_VOICE_SAMPLES: voices_too, UNUSED_RECORDING: unused}
+            if added := {**unchecked, **{field: True for field, value in flags.items() if value}}:
+                transaction.update(tombstone_ref, added)
         if row_snapshot.exists:
             # The erasure that follows reads them there, with the sources that the row lists.
             new = set(unresolved) - set(row.get(UNRESOLVED_SOURCES) or [])

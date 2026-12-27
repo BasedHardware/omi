@@ -3,6 +3,7 @@
 A vendor send checks the recording. Between two commits it would still see the deleted interval as live.
 """
 
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import threading
 import time
@@ -32,6 +33,8 @@ from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: 
 )
 from tests.support.purge_dispatch import purge_tasks  # noqa: F401  (pytest fixture)
 from utils import notification_dispatch
+from utils.sync.assignment import assign_in_transaction
+from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.conversations import deletion_batch_purge, merge_conversations
 from utils.conversations import merge_conversations_job as merge_job
 from utils.other.account_gate_app import register_account_gate_handlers
@@ -106,9 +109,10 @@ def _replace_commit(monkeypatch, commit):
     monkeypatch.setattr(firestore.Transaction, '_commit', commit)
 
 
-def _delete(route, cid='gone', *, cascade=True):
-    with TestClient(route.app, raise_server_exceptions=False) as client:
-        return client.delete(f'/v1/conversations/{cid}' + ('?cascade=true' if cascade else ''))
+def _delete(route, cid='gone', *, cascade=True, revision=None):
+    with TestClient(route.app, raise_server_exceptions=revision is not None) as client:
+        headers = {'X-Omi-Expected-Updated-At': revision.isoformat()} if revision else {}
+        return client.delete(f'/v1/conversations/{cid}' + ('?cascade=true' if cascade else ''), headers=headers)
 
 
 def _assert_blocked(plane):
@@ -166,7 +170,9 @@ def test_a_repeated_delete_writes_the_recording_once(cards, path):
 
 
 @pytest.mark.parametrize('accepted', [False, True])
-def test_lost_contention_answers_a_retry_and_the_retry_finishes(monkeypatch, cards, route, accepted):
+@pytest.mark.parametrize('conditional', [False, True])
+def test_lost_contention_answers_a_retry_and_the_retry_finishes(monkeypatch, cards, route, accepted, conditional):
+    revision = _rows(cards).document('gone').get().update_time if conditional else None
     register_account_gate_handlers(route.app)
     if accepted:
         _busy(monkeypatch, route)
@@ -185,14 +191,14 @@ def test_lost_contention_answers_a_retry_and_the_retry_finishes(monkeypatch, car
         contended.setattr(firestore.Transaction, '_commit', lose_the_delete)
         contended.setattr(tombstones, 'DELETE_RETRY_SECONDS', 1.0)
         started = time.monotonic()
-        refused = _delete(route)
+        refused = _delete(route, revision=revision)
         waited = time.monotonic() - started
     assert (refused.status_code, refused.json()) == (409, {'detail': 'account_gate_busy'}), 'released apps retry it'
     assert waited < 20, 'released apps stop reading after 30 s'
     assert refusals._value.get() == before[0] + 1 and conflicts._value.get() > before[1]
     _assert_untouched(cards)
 
-    assert _delete(route).status_code == 204
+    assert _delete(route, revision=revision).status_code == 204
     _drain_erasures(monkeypatch, route)
     _assert_cut(cards)
     assert not _rows(cards).document('gone').get().exists
@@ -262,7 +268,9 @@ def test_a_hold_on_either_side_of_a_delete_never_cuts_and_never_unblocks(monkeyp
 
 
 @pytest.mark.parametrize('cascade', [True, False])
-def test_a_hold_released_during_the_delete_still_ends_in_a_cut(monkeypatch, cards, route, cascade):
+@pytest.mark.parametrize('conditional', [False, True])
+def test_a_hold_released_during_the_delete_still_ends_in_a_cut(monkeypatch, cards, route, cascade, conditional):
+    revision = _rows(cards).document('gone').get().update_time if conditional else None
     accept = tombstones.accept_deletion
 
     def released_first(*args, **kwargs):
@@ -272,7 +280,7 @@ def test_a_hold_released_during_the_delete_still_ends_in_a_cut(monkeypatch, card
 
     monkeypatch.setattr(tombstones, 'accept_deletion', released_first)
     _hold(cards)
-    assert _delete(route, cascade=cascade).status_code == 204
+    assert _delete(route, cascade=cascade, revision=revision).status_code == 204
     _drain_erasures(monkeypatch, route)
     _assert_cut(cards)
     assert not _rows(cards).document('gone').get().exists
@@ -1380,3 +1388,198 @@ def test_a_delete_without_a_runner_answers_an_error_under_a_hold_and_a_repeat_fi
     _hold(full_source, active=False)
     assert _delete(route, cascade=False).status_code == 204
     assert _mark(full_source, 'source').exists and not _rows(full_source).document('gone').get().exists
+
+
+def _sync_row(cid, start, locked):
+    return {
+        'id': cid,
+        'is_locked': locked,
+        'source': 'omi',
+        'status': 'completed',
+        'started_at': _at(start),
+        'finished_at': _at(start + 20),
+        'sync_content_revision': 1,
+        'transcript_segments': [{'id': cid, 'start': 0, 'end': 20, 'text': 'Synthetic speech ' + cid}],
+    }
+
+
+def _sync_bridge(plane, locked):
+    @firestore.transactional
+    def merge(tx):
+        return assign_in_transaction(
+            tx,
+            plane.client.collection('users').document(plane.uid),
+            _sync_row('a', 90, locked),
+            candidate_id='b',
+            decode=deepcopy,
+            encode=deepcopy,
+            invalidate=lambda _: None,
+        )
+
+    return merge(plane.client.transaction())
+
+
+def _delete_state(plane):
+    # Compare update times too, so a rewrite with identical contents cannot pass.
+    user = plane.client.collection('users').document(plane.uid)
+    collections = [
+        user.collection(name)
+        for name in (
+            'conversations',
+            'deleted_conversations',
+            'memories',
+            'action_items',
+            'people',
+            'conversation_history',
+        )
+    ] + [
+        plane.client.collection(name)
+        for name in (
+            jobs.COLLECTION,
+            jobs.ERASURE_COLLECTION,
+            jobs.PARTIAL_ERASURE_COLLECTION,
+            jobs.SESSION_AUDIO_COLLECTION,
+        )
+    ]
+    return {
+        doc.reference.path: (doc.update_time, doc.to_dict())
+        for collection in collections
+        for doc in collection.stream()
+    }
+
+
+@pytest.mark.parametrize('locked', [False, True])
+@pytest.mark.parametrize('road', ['cascade', 'partial', 'busy', 'held', 'held_partial'])
+@pytest.mark.parametrize('when', ['before_request', 'before_commit'])
+def test_sync_wins_before_conditional_delete(monkeypatch, plane, route, locked, road, when):
+    monkeypatch.setattr(merge_conversations, 'delete_conversation_audio_files', MagicMock())
+    monkeypatch.setattr(merge_conversations, 'delete_vector', MagicMock())
+    rows = _rows(plane)
+    for cid, start in [('a', 0), ('b', 180), ('c', 7200)]:
+        rows.document(cid).set(_sync_row(cid, start, locked))
+    user = plane.client.collection('users').document(plane.uid)
+    for name in ('memories', 'action_items', 'people', 'conversation_history'):
+        user.collection(name).document('linked-b').set({'conversation_id': 'b'})
+    revision = rows.document('a').get().update_time
+    independent = rows.document('c').get()
+    cascade = not road.endswith('partial')
+    if road == 'busy':
+        _busy(monkeypatch, route)
+    elif road.startswith('held'):
+        _hold(plane)
+    merged = {}
+
+    def merge():
+        result, _, _ = _sync_bridge(plane, locked)
+        assert result['id'] == 'a' and 'b' in result['sync_merged_from']
+        assert rows.document('b').get().get('sync_merged_into') == 'a'
+        merged.update(_delete_state(plane))
+
+    if when == 'before_request':
+        merge()
+    else:
+        commit = firestore.Transaction._commit
+
+        def merge_at_commit(self):
+            if not merged and any('deleted_conversations' in write.update.name for write in self._write_pbs):
+                self._rollback()  # release the emulator's pessimistic locks before letting sync win
+                merge()
+                raise Aborted('sync committed first')
+            return commit(self)
+
+        _replace_commit(monkeypatch, merge_at_commit)
+
+    for _ in range(2):
+        answer = _delete(route, 'a', cascade=cascade, revision=revision)
+        assert (answer.status_code, answer.text) == (412, '{"detail":"conversation_revision_changed"}')
+        assert merged and _delete_state(plane) == merged
+        for effect in (
+            merge_conversations.delete_vector,
+            merge_conversations.delete_conversation_audio_files,
+            route.routes.delete_privacy_conversation_audio,
+            route.routes.delete_owner_prompt_embedding_cache,
+            route.routes.delete_vector,
+            route.routes.delete_transcript_chunk_vectors,
+            route.routes.delete_conversation_screen_frames,
+            route.routes.record_product_event,
+        ):
+            effect.assert_not_called()
+
+    fresh = rows.document('a').get().update_time
+    answer = _delete(route, 'a', cascade=cascade, revision=fresh)
+    assert answer.status_code == 204 and _mark(plane, 'a').exists
+    assert rows.document('c').get().update_time == independent.update_time
+    accepted = _delete_state(plane)
+    again = _delete(route, 'a', cascade=cascade, revision=fresh)
+    assert (again.status_code, again.headers['X-Omi-Delete-Outcome']) == (204, 'already_deleted')
+    assert _delete_state(plane) == accepted
+    route.routes.record_product_event.assert_called_once()
+
+
+@pytest.mark.parametrize('road', ['cascade', 'partial', 'busy', 'held', 'held_partial'])
+def test_conditional_delete_wins_before_sync(monkeypatch, plane, route, road):
+    rows = _rows(plane)
+    for cid, start in [('a', 0), ('b', 180), ('c', 7200)]:
+        rows.document(cid).set(_sync_row(cid, start, True))
+    donor = rows.document('b').get()
+    if road == 'busy':
+        _busy(monkeypatch, route)
+    if road.startswith('held'):
+        _hold(plane)
+    answer = _delete(route, 'a', cascade=not road.endswith('partial'), revision=rows.document('a').get().update_time)
+    assert answer.status_code == 204
+    before = _delete_state(plane)
+    with pytest.raises(SyncAssignmentSuperseded):
+        _sync_bridge(plane, True)
+    assert _delete_state(plane) == before
+    assert rows.document('b').get().update_time == donor.update_time
+
+
+@pytest.mark.parametrize('road', ['cascade', 'partial', 'busy', 'held', 'held_partial'])
+def test_conditional_size_retry_rechecks_the_card(monkeypatch, cards, route, road):
+    if road == 'busy':
+        _busy(monkeypatch, route)
+    if road.startswith('held'):
+        _hold(cards)
+    ref = _rows(cards).document('gone')
+    revision = ref.get().update_time
+    changed = {}
+    commit = firestore.Transaction._commit
+
+    def fill_then_change(self):
+        if not changed and any('deleted_conversations' in write.update.name for write in self._write_pbs):
+            self._rollback()
+            ref.update({'sync_merged_from': ['another']})
+            changed.update(_delete_state(cards))
+            raise InvalidArgument('cannot be written because its size exceeds the maximum allowed size')
+        return commit(self)
+
+    _replace_commit(monkeypatch, fill_then_change)
+    answer = _delete(route, cascade=not road.endswith('partial'), revision=revision)
+    assert answer.status_code == 412 and changed and _delete_state(cards) == changed
+    _assert_untouched(cards)
+    route.routes.record_product_event.assert_not_called()
+
+
+@pytest.mark.parametrize('busy', [True, False])
+def test_conditional_full_recording_keeps_the_debt_through_a_lost_reply(monkeypatch, cards, route, busy):
+    full = _fill(monkeypatch, cards)
+    if busy:
+        _busy(monkeypatch, route)
+    revision = _rows(cards).document('gone').get().update_time
+    first = _delete(route, revision=revision)
+    assert (first.status_code, first.headers['X-Omi-Delete-Outcome']) == (204, 'accepted_deferred')
+    owed = jobs.erasure_job_ref(cards.client, cards.uid, 'gone')
+    assert owed.get().exists and _mark(cards).get('owner_delete.revision') == revision
+    with pytest.raises(tombstones.RecordingCutOwed):
+        _drain_erasures(monkeypatch, route)
+    assert owed.get().get('last_outcome') == 'failed'
+    state = _delete_state(cards)
+    assert _delete(route, revision=revision).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+    assert _delete_state(cards) == state
+    full.update({'transcript': ''})
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    _assert_cut(cards)
+    assert not owed.get().exists
+    assert _delete(route, revision=revision).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+    route.routes.record_product_event.assert_called_once()

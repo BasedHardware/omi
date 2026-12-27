@@ -37,6 +37,8 @@ from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
+from database.conversation_disclosure import CLEANED_AT, MARKS_BESIDE
+from utils.conversations.media_disclosure import without_named_lines
 from utils.encryption import encrypt, decrypt
 from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 
@@ -108,7 +110,7 @@ def _live_summary_fingerprint(row):
 
 def read_live_summary(uid, row, *, exact=False):
     cached = row.get(policy.LIVE_SUMMARY_FIELD)
-    if not isinstance(cached, dict) or not policy.live_summary_target(row):
+    if not isinstance(cached, dict) or not policy.live_summary_target(row) or without_named_lines(row) is not row:
         return None
     count, coverage, ciphertext = cached.get('segments'), cached.get('coverage'), cached.get('ciphertext')
     if (
@@ -265,7 +267,11 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
         if live_input is not None:
             if not policy.live_summary_target(current) or (
                 snapshot.update_time != revision
-                and not _strict_live_append(live_input, store.decode_row(uid, snapshot))
+                and not (
+                    (latest := store.decode_row(uid, snapshot)) is not None
+                    and _strict_live_append(live_input, latest)
+                    and without_named_lines(latest) is latest
+                )
             ):
                 raise Conflict('summary_source_changed')
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
@@ -1191,6 +1197,16 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         ):
             return False
         if conversations.end_record_repair(uid, current) is None:
+            return False
+        named = {**row, **{key: current.get(key) for key in MARKS_BESIDE}}
+        cleaned = current.get(CLEANED_AT) != row.get(CLEANED_AT)
+        if (
+            without_named_lines(named) is not named
+            or cleaned
+            and current.get('sync_content_revision') != row.get('sync_content_revision')
+        ):
+            # The worker's text holds lines the owner deleted beside it, or did until the writer of that deletion took
+            # them out of the stored row. That gives the row a new revision. A row made from the model has no CLEANED_AT.
             return False
         attempts = (
             current.get('v3_process_attempts', 0)

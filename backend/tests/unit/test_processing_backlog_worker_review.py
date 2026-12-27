@@ -604,7 +604,8 @@ async def test_returned_deferred_releases_reservation_and_considers_older_fittin
     monkeypatch.setattr(worker.store, 'remove', remove)
     attempts = []
 
-    def process(uid, language, conversation, *, trigger):
+    def process(uid, language, conversation, *, trigger, stored_row):
+        assert stored_row['id'] == conversation.id
         attempts.append(conversation.id)
         return SimpleNamespace(processing_deferred=conversation.id == 'new-deferred')
 

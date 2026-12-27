@@ -25,6 +25,7 @@ def _stubbed_recap_inputs(monkeypatch):
         return start, read(uid, start_date=start, end_date=now, date_field='started_at')
 
     monkeypatch.setattr(recap_window, 'uncovered_inputs', inputs)
+    monkeypatch.setattr(recap_window, 'app_cards', lambda _uid, rows: rows)
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -1559,6 +1560,7 @@ class TestPersonaGenerationLockFilter:
                 mock_track.__enter__ = MagicMock(return_value=None)
                 mock_track.__exit__ = MagicMock(return_value=False)
                 real_apps.track_usage = MagicMock(return_value=mock_track)
+                real_apps.visible_cards = lambda _uid, rows, budget: rows
                 real_apps.condense_conversations = MagicMock(return_value='condensed convos')
                 real_apps.condense_memories = MagicMock(return_value='condensed mems')
 

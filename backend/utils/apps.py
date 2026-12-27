@@ -50,6 +50,7 @@ from database.persona_sources import save_persona_build
 from models.persona_sources import omi_writes_prompt, short_persona_description, short_persona_prompt
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from config.pusher_creator_filter import creator_filter_first_enabled
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations import get_conversations
 from database._client import db as firestore_db
 from utils.memory.memory_service import MemoryService
@@ -89,6 +90,8 @@ from models.app import (
     redact_app_credentials,
 )
 from utils.conversations.factory import deserialize_conversations
+from utils.conversations.media_disclosure import visible_cards
+from utils.conversations.outgoing import ask_again_if_unread, read_budget
 from utils.conversations.render import conversations_to_string
 from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
@@ -1029,13 +1032,27 @@ def get_persona_by_uid(uid: str):
 _NOTHING_SHARED = 'None shared. Never guess or make any up.'
 
 
+async def _recent_conversations(uid: str) -> List[Dict[str, Any]]:
+    """The last conversations as an app could read them: whoever talks to a persona hears no more from them.
+
+    Raises ConversationMarkersUnavailable when they cannot be read now.
+    """
+    with ask_again_if_unread():
+        rows = [row for row in await run_blocking(db_executor, get_conversations, uid, limit=10) if row.get('id')]
+        # The rule leaves a locked row to its caller, so it is asked about each one as if it were not.
+        asked = [{**row, 'is_locked': False} for row in rows]
+        cards = await run_blocking(db_executor, visible_cards, uid, asked, budget=read_budget())
+    locked = {row['id'] for row in rows if row.get('is_locked')}
+    return [{**card, 'is_locked': card['id'] in locked} for card in cards]
+
+
 async def _persona_sources(
-    uid: str, persona: Dict[str, Any], *, refresh: bool = False
+    uid: str, persona: Dict[str, Any], *, refresh: bool = False, recent: Optional[List[Dict[str, Any]]] = None
 ) -> Tuple[List[Dict[str, Any]], str]:
     """The memories and condensed recent conversations this persona may be built from.
 
     Use the stored source choice. When no choice or default is recorded, the daily refresh
-    selects public memories and all recent conversations.
+    selects public memories and all recent conversations. ``recent`` are those, already read.
     """
     choice = persona.get('private_sources')
     universal_memories = await run_blocking(
@@ -1054,10 +1071,9 @@ async def _persona_sources(
         memories = [m.dict() for m in universal_memories if not m.is_locked]
 
     # Get and condense recent conversations
-    all_conversations = await run_blocking(db_executor, get_conversations, uid, limit=10)
-    conversations = deserialize_conversations(
-        [c for c in all_conversations if unanswered_refresh or not c.get('is_locked')]
-    )
+    if recent is None:
+        recent = await _recent_conversations(uid)
+    conversations = deserialize_conversations([c for c in recent if unanswered_refresh or not c['is_locked']])
     conversation_history = conversations_to_string(conversations)
     with track_usage(uid, Features.PERSONA):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
@@ -1174,6 +1190,11 @@ def _persona_gate_zone(uid: str):
         return None
 
 
+def _prompt_is_refreshed(persona: Dict[str, Any]) -> bool:
+    """Only the description waits when the owner typed the prompt or it came from posts."""
+    return omi_writes_prompt(persona) or 'description' not in (persona.get('persona_rebuild') or [])
+
+
 def update_personas_async(uid: str):
     if not generated_compute_allowed(uid, 'persona_clone', allow_byok=False):
         return
@@ -1184,10 +1205,24 @@ def update_personas_async(uid: str):
     logger.info(f"[PERSONAS] Starting persona updates in background thread for uid={uid}")
     personas = get_omi_personas_by_uid_db(uid)
     if personas:
-        set_persona_update_timestamp(uid, _persona_gate_zone(uid))
+        mark = set_persona_update_timestamp(uid, _persona_gate_zone(uid))
+        if mark is None:
+            logger.info(f"[PERSONAS] Another update has started for uid={uid}")
+            return
 
         async def _batch():
-            await asyncio.gather(*[update_persona_prompt(persona) for persona in personas])
+            # Read once, before anything is generated: a failed read then costs no generation and not the day.
+            private = any(
+                persona.get('private_sources') != 'public_only' and _prompt_is_refreshed(persona)
+                for persona in personas
+            )
+            try:
+                recent = await _recent_conversations(uid) if private else None
+            except ConversationMarkersUnavailable:
+                await run_blocking(db_executor, clear_persona_update_timestamp, uid, mark)
+                logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
+                return
+            await asyncio.gather(*[update_persona_prompt(persona, recent=recent) for persona in personas])
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -1202,10 +1237,10 @@ def update_personas_async(uid: str):
         logger.info(f"[PERSONAS] No personas found for uid={uid}")
 
 
-async def _refreshed_prompt(persona: Dict[str, Any]) -> Tuple[str, bool]:
+async def _refreshed_prompt(persona: Dict[str, Any], recent: Optional[List[Dict[str, Any]]] = None) -> Tuple[str, bool]:
     """The persona's new prompt, and whether it was built without the posts it should have."""
     uid = persona['uid']
-    memories, conversation_history = await _persona_sources(uid, persona, refresh=True)
+    memories, conversation_history = await _persona_sources(uid, persona, refresh=True, recent=recent)
     user_name = await run_blocking(db_executor, get_user_name, uid)
 
     condensed_tweets = None
@@ -1288,11 +1323,11 @@ Use these facts, conversations and tweets to shape your personality. Responses s
     return persona_prompt, posts_missing
 
 
-async def update_persona_prompt(persona: Dict[str, Any]) -> bool:
+async def update_persona_prompt(persona: Dict[str, Any], *, recent: Optional[List[Dict[str, Any]]] = None) -> bool:
     """Rebuild a persona's prompt, and any generated field still waiting, from its allowed sources.
 
     Returns whether it was saved: False without compute allowance, or when the owner's answer changed
-    meanwhile (the newer answer starts its own rebuild).
+    meanwhile (the newer answer starts its own rebuild). ``recent`` are the last conversations, already read.
     """
     uid = persona['uid']
     if generated_compute_configured() and not await run_blocking(
@@ -1302,9 +1337,8 @@ async def update_persona_prompt(persona: Dict[str, Any]) -> bool:
     describe = 'description' in (persona.get('persona_rebuild') or [])
     fields: Dict[str, Any] = {'updated_at': datetime.now(timezone.utc)}
     posts_missing = False
-    # Only the description waits when the owner typed the prompt or it came from posts.
-    if omi_writes_prompt(persona) or not describe:
-        fields['persona_prompt'], posts_missing = await _refreshed_prompt(persona)
+    if _prompt_is_refreshed(persona):
+        fields['persona_prompt'], posts_missing = await _refreshed_prompt(persona, recent)
     if describe:
         fields['description'] = await run_blocking(
             llm_executor, generate_persona_desc, uid, persona['name'], persona.get('private_sources')

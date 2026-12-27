@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const (
@@ -34,7 +34,7 @@ type besideReads interface {
 // besideFields is what tells whether words beside a conversation were deleted: its recordings, the conversations it was
 // merged from, and the marks a deletion leaves on it (backend/database/conversation_disclosure.py MARKS_BESIDE).
 func besideFields() []string {
-	return []string{"v3_recording_ids", "v3_clean_of_deletions", cleanedAt, "v3_beside_unmarked", "started_at", "finished_at",
+	return []string{"v3_recording_ids", "v3_clean_of_deletions", cleanedAt, playback.Unmarked, "started_at", "finished_at",
 		"sync_merged_from", "external_data.merge_metadata"}
 }
 
@@ -65,24 +65,50 @@ func (q quoted) hides(created any) bool {
 }
 
 // goneFor adds to the deleted conversations those whose words, in a change of this time, can be the words of one that was
-// deleted beside them. That is not known of a lost one, so it counts when a conversation was deleted since the change was
-// made, and a missing one does when the change itself names it. origins are those its memories and tasks came from.
-func goneFor(row map[string]any, origins []string, deleted docstore.DeletedSet, older map[string]quoted, newest func() ([]docstore.ScanRow, error)) (docstore.DeletedSet, error) {
-	gone, named := maps.Clone(deleted), changeConversations(row)
-	for i, id := range slices.Concat(named, origins) {
+// deleted beside them (retelling). That is not known of a lost or a missing one, so it counts when a conversation was
+// deleted since the change was made. origins are those its memories and tasks came from.
+func goneFor(row map[string]any, origins []string, deleted docstore.DeletedSet, older map[string]quoted, latest func() ([]docstore.ScanRow, error)) (gone, retelling docstore.DeletedSet, err error) {
+	gone, retelling = maps.Clone(deleted), docstore.DeletedSet{}
+	for _, id := range slices.Concat(changeConversations(row), origins) {
 		q := older[id]
 		hidden := q.hides(row["created_at"])
-		if !hidden && (q.lost || q.missing && i < len(named)) {
-			var err error
-			if hidden, err = deletedSince(row, newest); err != nil {
-				return nil, err
+		if hidden {
+			retelling[id] = true
+		} else if q.lost || q.missing {
+			if hidden, err = deletedSince(row, latest); err != nil {
+				return nil, nil, err
 			}
 		}
 		if hidden {
 			gone[id] = true
 		}
 	}
-	return gone, nil
+	return gone, retelling, nil
+}
+
+// latestDeletion returns the marker of the last conversation that the owner deleted, or no row. The marker of a merge is
+// passed over. After too many of those it returns a row without a time, which counts as a deletion of any time.
+func latestDeletion(tx besideReads) ([]docstore.ScanRow, error) {
+	scan := docstore.GroupScan{Collection: deletionMarkers, Fields: markerFields(), Limit: 1, // It is hardly ever a merge.
+		Orders: []docstore.ScanOrder{{Field: "deleted_at", Descending: true}}, DocumentIDDescending: true}
+	for read := 0; read < maxBeside; {
+		rows, err := tx.ScanChildren(nil, scan)
+		if err != nil {
+			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+		}
+		if i := slices.IndexFunc(rows, func(row docstore.ScanRow) bool { return !merged(row.Fields) }); i >= 0 {
+			return rows[i : i+1], nil
+		}
+		if len(rows) < scan.Limit {
+			return nil, nil
+		}
+		if scan, err = scan.AfterRow(rows[len(rows)-1]); err != nil {
+			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+		}
+		read += len(rows)
+		scan.Limit = min(markerPage, maxBeside-read)
+	}
+	return []docstore.ScanRow{{}}, nil
 }
 
 // deletedBeside answers for the conversations that changes quote and nobody deleted. A recording holds several
@@ -92,19 +118,25 @@ func goneFor(row map[string]any, origins []string, deleted docstore.DeletedSet, 
 func deletedBeside(tx besideReads, living map[string]docstore.Snapshot) (map[string]quoted, error) {
 	cards, out := map[string]map[string]any{}, map[string]quoted{}
 	for id, row := range living {
-		if out[id] = (quoted{missing: !row.Exists}); row.Fields["v3_recording_ids"] != nil ||
-			row.Fields["v3_beside_unmarked"] != nil || row.Fields["v3_clean_of_deletions"] != nil {
-			cards[id] = row.Fields
+		if out[id] = (quoted{missing: !row.Exists}); row.Exists {
+			cards[id] = row.Fields // Also one without a recording: a second device can have heard what was deleted.
 		}
 	}
-	if len(cards) == 0 {
-		return out, nil // None of them lies on a recording.
+	if len(out) == 0 {
+		return out, nil
 	}
-	recordings, err := recordingsOf(tx, cards)
+	unchecked, err := uncheckedMarkers(tx)
 	if err != nil {
 		return nil, err
 	}
-	unchecked, err := uncheckedMarkers(tx)
+	for id, q := range out {
+		// Nothing says when a missing one was, so each open comparison counts that names it, or names none yet.
+		q.every = q.missing && slices.ContainsFunc(slices.Collect(maps.Values(unchecked)), func(marker map[string]any) bool {
+			return !merged(marker) && waits(marker[uncheckedBeside], id, nil, true)
+		})
+		out[id] = q
+	}
+	recordings, err := recordingsOf(tx, cards)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +157,8 @@ func deletedBeside(tx besideReads, living map[string]docstore.Snapshot) (map[str
 }
 
 // uncheckedMarkers reads the deletions that still have to be compared with a conversation. Another device can have heard
-// the same words, and only the marker names its conversation.
+// the same words, and only the marker names its conversation. The query finds a field by its deadline, which the writer
+// always stores with it.
 func uncheckedMarkers(tx besideReads) (map[string]map[string]any, error) {
 	scan := docstore.GroupScan{Collection: deletionMarkers, Fields: markerFields(), Limit: markerPage,
 		Orders: []docstore.ScanOrder{{Field: uncheckedBeside + ".until"}}}
@@ -136,14 +169,15 @@ func uncheckedMarkers(tx besideReads) (map[string]map[string]any, error) {
 			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
 		}
 		for _, row := range rows {
-			found[row.Path[strings.LastIndex(row.Path, "/")+1:]] = row.Fields
+			found[row.Path[strings.LastIndex(row.Path, "/")+1:]] = datedMarker(row.Fields, row.UpdateTime)
 		}
-		if len(rows) < markerPage {
-			return found, nil
-		}
-		if len(found) >= maxBeside {
+		if len(found) > maxBeside {
 			return nil, docstore.ErrDeletionsUnread
 		}
+		if len(rows) < scan.Limit {
+			return found, nil
+		}
+		scan.Limit = min(markerPage, maxBeside+1-len(found))
 		if scan, err = scan.AfterRow(rows[len(rows)-1]); err != nil {
 			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
 		}
@@ -171,10 +205,23 @@ func markersOf(tx besideReads, found map[string][]deletion, read map[string]map[
 	markers := maps.Clone(read)
 	for i, id := range ids {
 		if rows[i].Exists {
-			markers[id] = rows[i].Fields
+			markers[id] = datedMarker(rows[i].Fields, rows[i].UpdateTime)
 		}
 	}
 	return markers, nil
+}
+
+// datedMarker is a marker with the time of its deletion. One that has none was deleted by the time it was last written.
+func datedMarker(marker map[string]any, written time.Time) map[string]any {
+	if _, dated := marker["deleted_at"].(time.Time); dated || written.IsZero() {
+		return marker
+	}
+	marker = maps.Clone(marker)
+	if marker == nil {
+		marker = map[string]any{}
+	}
+	marker["deleted_at"] = written
+	return marker
 }
 
 // readBeside is GetMasked, and says that a retry can help. Without every row nobody knows what was deleted.
@@ -193,16 +240,16 @@ func quotedUntil(id string, card map[string]any, deletions []deletion, markers m
 		if one.claimed && (!exists || merged(marker)) {
 			continue // It lives, there or in the conversation it was merged into.
 		}
-		at, dated := pyvalue.Instant(marker["deleted_at"])
+		at, dated := marker["deleted_at"].(time.Time)
 		if one.clean {
-			cleaned, known := pyvalue.Instant(card[cleanedAt])
+			cleaned, known := card[cleanedAt].(time.Time)
 			if q.every = q.every || !known; cleaned.After(at) {
 				at = cleaned
 			}
 			dated = true
 		}
 		// One that lies elsewhere in the recording says nothing about the conversation, as on its page.
-		q.every = q.every || !one.clean && (one.open || !dated && one.near || waits(marker[uncheckedBeside], id, card, true))
+		q.every = q.every || !one.clean && (one.open || one.near && !dated || waits(marker[uncheckedBeside], id, card, true))
 		if end := at.Add(cleanupLead); dated && end.After(q.until) {
 			q.until = end
 		}
@@ -216,7 +263,8 @@ func merged(marker map[string]any) bool {
 }
 
 // waits reports whether a deletion still has to be compared with the conversation: it names the conversation, or one that
-// was merged into it, or it names none yet. Then that is all on its recordings (shared) and all at its time.
+// was merged into it, or something that is no name, or it names none yet. Then that is all on its recordings (shared) and
+// all at its time.
 func waits(unchecked any, id string, card map[string]any, shared bool) bool {
 	check := asObject(unchecked)
 	left, named := check["left"].([]any)
@@ -228,22 +276,23 @@ func waits(unchecked any, id string, card map[string]any, shared bool) bool {
 	names := slices.Concat([]any{id}, list(card["sync_merged_from"]), list(merge["source_conversation_ids"]),
 		list(merge["earlier_source_ids"]), list(merge["joined_source_ids"]))
 	return slices.ContainsFunc(slices.Concat(left, blind), func(owed any) bool {
-		return text(owed) != "" && slices.ContainsFunc(names, func(name any) bool { return text(name) == text(owed) })
+		return text(owed) == "" || slices.ContainsFunc(names, func(name any) bool { return text(name) == text(owed) })
 	})
 }
 
-// besideInTime reports whether the conversation has lines at the time of a deletion, or that this cannot be told. The last
-// line of either one can run past its end.
+// besideInTime reports whether the conversation has lines at the time of a deletion, or that this cannot be told, as of one
+// that ends before it starts. The last line of either one can run past its end.
 func besideInTime(card, check map[string]any) bool {
-	start, okStart := pyvalue.Instant(card["started_at"])
-	end, okEnd := pyvalue.Instant(card["finished_at"])
-	from, okFrom := pyvalue.Instant(check["start"])
-	to, okTo := pyvalue.Instant(check["last_said"])
-	if !okTo {
-		to, okTo = pyvalue.Instant(check["end"])
-		to = to.Add(lastLine)
+	start, okStart := card["started_at"].(time.Time)
+	end, okEnd := card["finished_at"].(time.Time)
+	from, okFrom := check["start"].(time.Time)
+	to, okTo := check["last_said"].(time.Time)
+	if check["last_said"] == nil {
+		if to, okTo = check["end"].(time.Time); !to.Before(from) {
+			to = to.Add(lastLine)
+		}
 	}
-	return !okStart || !okEnd || !okFrom || !okTo || from.Before(end.Add(lastLine)) && to.After(start)
+	return !okStart || !okEnd || !okFrom || !okTo || end.Before(start) || to.Before(from) || from.Before(end.Add(lastLine)) && to.After(start)
 }
 
 // beside lists the deletions beside one conversation: those it names itself, those in its recordings, and those that are
@@ -251,34 +300,32 @@ func besideInTime(card, check map[string]any) bool {
 func beside(id string, card map[string]any, recordings map[string]docstore.Snapshot, unchecked map[string]map[string]any) (out []deletion, lost bool) {
 	clean := map[string]bool{}
 	for _, value := range list(card["v3_clean_of_deletions"]) {
-		if name := text(value); name != "" {
+		if name := text(value); docstore.StorableID(name) {
 			clean[name] = true
 			out = append(out, deletion{id: name, clean: true})
 		}
 	}
-	for _, value := range list(card["v3_beside_unmarked"]) {
-		// Such a line can still be stored, so a change of any time can quote it.
-		if mark := asObject(value); namesLines(mark) {
-			out = append(out, deletion{open: true})
-		}
+	if playback.NamesDeletedLines(card) {
+		// Such a line can still be stored, and an edit keeps what stood there, so a change of any time can quote it. Whether
+		// it is stored is not looked up: as long as the conversation names one, none of its changes is shown.
+		out = append(out, deletion{open: true})
 	}
 	ids, readable := card["v3_recording_ids"].([]any)
 	if card["v3_recording_ids"] != nil && !readable {
 		out = append(out, deletion{open: true})
 	}
 	for _, value := range ids {
-		row := survivor(recordings, text(value))
-		if !row.Exists {
-			lost = true
-			continue
-		}
-		if withdrawn(row.Fields) {
+		row, sound := survivor(recordings, text(value))
+		if !sound || withdrawn(row.Fields) {
 			out = append(out, deletion{open: true})
 		}
+		lost = lost || !row.Exists
 		out = append(out, deletedFrom(row.Fields, id, card)...)
 	}
+	own := lineage(recordings, ids)
 	for name, marker := range unchecked {
-		if !merged(marker) && waits(marker[uncheckedBeside], id, card, false) {
+		shared := slices.ContainsFunc(list(asObject(marker[uncheckedBeside])["recordings"]), func(value any) bool { return own[text(value)] })
+		if !merged(marker) && waits(marker[uncheckedBeside], id, card, shared) {
 			out = append(out, deletion{id: name, open: true})
 		}
 	}
@@ -288,34 +335,53 @@ func beside(id string, card map[string]any, recordings map[string]docstore.Snaps
 	return out, lost
 }
 
-// survivor is the recording that a recording was merged into, or itself.
-func survivor(recordings map[string]docstore.Snapshot, name string) docstore.Snapshot {
-	row := recordings[name]
-	for hops := 0; hops < maxMergeHops && text(row.Fields["sync_merged_into"]) != ""; hops++ {
-		row = recordings[text(row.Fields["sync_merged_into"])]
+// lineage names these recordings, those they were merged into, and those that were merged into any of them.
+func lineage(recordings map[string]docstore.Snapshot, ids []any) map[string]bool {
+	found := map[string]bool{}
+	for _, value := range ids {
+		name := text(value)
+		for hops := 0; hops <= maxMergeHops && name != ""; hops++ {
+			fields := recordings[name].Fields
+			found[name] = true
+			for _, from := range list(fields["sync_merged_from"]) {
+				if text(from) != "" {
+					found[text(from)] = true
+				}
+			}
+			name = text(fields["sync_merged_into"])
+		}
 	}
-	return row
+	return found
+}
+
+// survivor is the recording that a recording was merged into, or itself. sound is false when nobody can tell what was
+// deleted from it, as on the page of the conversation (disclosure.resolve): a merge that only one of the two names, also
+// because the other one is stored no longer, or a merged one that still holds deleted time.
+func survivor(recordings map[string]docstore.Snapshot, name string) (row docstore.Snapshot, sound bool) {
+	row, sound = recordings[name], true
+	var absorbed []string
+	for hops := 0; hops < maxMergeHops && truthy(row.Fields["sync_merged_into"]); hops++ {
+		next := text(row.Fields["sync_merged_into"])
+		moved := row.Fields["v3_claims_transferred_to"]
+		sound = sound && truthy(row.Fields["deleted"]) && !truthy(row.Fields["deleted_spans"]) && (moved == nil || text(moved) == next)
+		absorbed, name = append(absorbed, name), next
+		row = recordings[name]
+	}
+	from := list(row.Fields["sync_merged_from"])
+	for _, one := range absorbed {
+		sound = sound && slices.ContainsFunc(from, func(value any) bool { return text(value) == one })
+	}
+	return row, sound
 }
 
 // withdrawn reports a recording that was itself deleted, or of which nobody can tell what was: a chain of merges that does
 // not end, and claims that moved to another one.
 func withdrawn(recording map[string]any) bool {
-	return text(recording["sync_merged_into"]) != "" || slices.ContainsFunc(goneRecording(), func(field string) bool { return truthy(recording[field]) })
+	return truthy(recording["sync_merged_into"]) || slices.ContainsFunc(goneRecording(), func(field string) bool { return truthy(recording[field]) })
 }
 
 func goneRecording() []string {
 	return []string{"deleted", "v3_audio_erased", "v3_audio_purge_pending", "v3_claims_transferred_to"}
-}
-
-// namesLines reports whether a mark says which lines it means, by id or by a time. One that says neither hides nothing:
-// the living words of the conversation must not go with it (conversation_disclosure.unmarked_lines).
-func namesLines(mark map[string]any) bool {
-	start, okStart := pyvalue.Instant(mark["start"])
-	end, okEnd := pyvalue.Instant(mark["end"])
-	return okStart && okEnd && start.Before(end) || slices.ContainsFunc(list(mark["ids"]), func(value any) bool {
-		id := text(value)
-		return id != "" && !strings.Contains(id, "/")
-	})
 }
 
 // deletedFrom lists what was deleted from one recording, and the other conversations that still claim a part of it. What
@@ -329,13 +395,13 @@ func deletedFrom(recording map[string]any, id string, card map[string]any) []del
 	}
 	for _, item := range list(recording["deleted_spans"]) {
 		span := asObject(item)
-		open, near := meets(card, span)
+		open, near := meets(card, span, false)
 		out = append(out, deletion{id: text(span["conversation_id"]), open: open, near: near})
 	}
 	for _, item := range list(recording["claims"]) {
 		claim := asObject(item)
-		open, near := meets(card, claim)
-		if name := text(claim["conversation_id"]); name == "" {
+		open, near := meets(card, claim, true)
+		if name := text(claim["conversation_id"]); !docstore.StorableID(name) {
 			out = append(out, deletion{open: true})
 		} else if name != id {
 			out = append(out, deletion{id: name, open: open, near: near, claimed: true})
@@ -344,15 +410,18 @@ func deletedFrom(recording map[string]any, id string, card map[string]any) []del
 	return out
 }
 
-// meets reports whether a stretch of a recording reaches into the time of the conversation, and whether it at least
-// touches it. Both are true when this cannot be told.
-func meets(card, stretch map[string]any) (into, touches bool) {
-	start, okStart := pyvalue.Instant(card["started_at"])
-	end, okEnd := pyvalue.Instant(card["finished_at"])
-	from, okFrom := pyvalue.Instant(stretch["start"])
-	to, okTo := pyvalue.Instant(stretch["end"])
-	known := okStart && okEnd && okFrom && okTo
-	return !known || from.Before(end) && to.After(start), !known || !from.After(end) && !to.Before(start)
+// meets reports whether a stretch of a recording reaches into the time of the conversation, or into that of a line which
+// runs past its end, and whether it at least touches it. Both are true when this cannot be told, as when either one ends
+// before it starts. This store reads no line, so each stretch that begins soon after the end counts as reaching into it. A
+// claim can be a point.
+func meets(card, stretch map[string]any, point bool) (into, touches bool) {
+	start, okStart := card["started_at"].(time.Time)
+	end, okEnd := card["finished_at"].(time.Time)
+	from, okFrom := stretch["start"].(time.Time)
+	to, okTo := stretch["end"].(time.Time)
+	known := okStart && okEnd && okFrom && okTo && start.Before(end) && (from.Before(to) || point && from.Equal(to))
+	last := end.Add(lastLine)
+	return !known || from.Before(last) && to.After(start), !known || !from.After(last) && !to.Before(start)
 }
 
 // recordingsOf reads the recordings of these conversations, and the ones they were merged into.
@@ -377,7 +446,7 @@ func recordingsOf(tx besideReads, cards map[string]map[string]any) (map[string]d
 		}
 		ids := next
 		next = nil
-		rows, err := readBeside(tx, conversationRows, ids, append(goneRecording(), "deleted_spans", "claims", "sync_merged_into")...)
+		rows, err := readBeside(tx, conversationRows, ids, append(goneRecording(), "deleted_spans", "claims", "sync_merged_into", "sync_merged_from")...)
 		if err != nil {
 			return nil, err
 		}

@@ -48,6 +48,7 @@ _utils_stubs = [
     "utils.notifications",
     "utils.conversations",
     "utils.conversations.factory",
+    "utils.conversations.outgoing",
     "utils.conversations.render",
     "utils.conversations.search",
     "utils.llm",
@@ -62,7 +63,11 @@ _utils_stubs = [
     "utils.subscription",
     "utils.executors",
 ]
-_RESTORED_MODULES = tuple(_database_stubs + _utils_stubs + ["utils.app_integrations"])
+_RESTORED_MODULES = tuple(
+    _database_stubs
+    + _utils_stubs
+    + ["utils.app_integrations", "utils.conversations.history_gate", "utils.conversations.media_disclosure"]
+)
 # The real "utils" parent package is intentionally left out: restoring child
 # stubs below also removes any attributes _install_module attached to it.
 # "database" is restored because this test temporarily replaces that parent.
@@ -123,9 +128,12 @@ _install_module("database", _db_pkg)
 _install_module("database._client", MagicMock())
 _deletion_marker_stub = types.ModuleType("database.account_deletion_marker")
 _deletion_marker_stub.account_deletion_blocks_user_work = lambda _uid: False
+_deletion_marker_stub.account_deletion_firestore_client = lambda *_a, **_k: None
 _install_module("database.account_deletion_marker", _deletion_marker_stub)
 _card_marker_stub = types.ModuleType("database.conversation_markers")
 _card_marker_stub.deleted_ids = lambda uid, ids: set()
+_card_marker_stub.has_markers = lambda uid, client=None: False
+_card_marker_stub.BATCH_READ_SECONDS = 2.0
 _card_marker_stub.ConversationMarkersUnavailable = type('ConversationMarkersUnavailable', (RuntimeError,), {})
 _install_module("database.conversation_markers", _card_marker_stub)
 
@@ -216,6 +224,7 @@ sys.modules["utils.apps"].get_available_apps = MagicMock(return_value=[])
 sys.modules["utils.notifications"].send_notification = MagicMock()
 sys.modules["utils.notifications"].send_notification_async = AsyncMock()
 sys.modules["utils.conversations.factory"].deserialize_conversations = MagicMock(return_value=[])
+sys.modules["utils.conversations.outgoing"].as_sent = lambda uid, conversation, **_: conversation
 sys.modules["utils.conversations.search"].keyword_search_conversation_ids = MagicMock(return_value=[])
 sys.modules["utils.conversations.render"].conversations_to_string = MagicMock(return_value="")
 sys.modules["utils.conversations.render"].conversation_to_dict = MagicMock(return_value={})
@@ -334,6 +343,7 @@ class TestDurableExternalIntegrationFanout:
     @pytest.mark.asyncio
     @pytest.mark.parametrize('durable', [False, True])
     async def test_internal_check_failure_releases_probe_and_only_retries_durable(self, monkeypatch, durable):
+        monkeypatch.setattr(app_integrations, 'READ_AGAIN_SECONDS', 0)
         app = _make_app('app-1', 'https://app.test/hook')
         app.triggers_on_conversation_creation.return_value = True
         conv = types.SimpleNamespace(id='c', discarded=False, is_locked=False, source=None, client_platform='ios')
@@ -347,7 +357,7 @@ class TestDurableExternalIntegrationFanout:
         }.items():
             monkeypatch.setattr(app_integrations, name, MagicMock(return_value=value))
         monkeypatch.setattr(
-            app_integrations, 'deleted_ids', MagicMock(side_effect=app_integrations.ConversationMarkersUnavailable())
+            app_integrations, 'as_sent', MagicMock(side_effect=app_integrations.ConversationMarkersUnavailable())
         )
         result = app_integrations.trigger_external_integrations('uid-1', conv, require_delivery=durable)
         if durable:
@@ -355,12 +365,12 @@ class TestDurableExternalIntegrationFanout:
                 await result
         else:
             assert await result == []
-        cb.release_unused_probe.assert_called_once_with()
+        assert cb.release_unused_probe.call_count == (1 if durable else 3)  # Nobody else asks again.
         cb.record_failure.assert_not_called()
         client.post.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_a_conversation_deleted_after_its_delivery_was_claimed_is_never_sent(self, monkeypatch):
+    async def test_a_conversation_that_went_after_its_delivery_was_claimed_is_never_sent(self, monkeypatch):
         app = _make_app('app-1', 'https://app.test/hook')
         app.triggers_on_conversation_creation.return_value = True
         conv = types.SimpleNamespace(id='c', discarded=False, is_locked=False, source=None, client_platform='ios')
@@ -370,7 +380,7 @@ class TestDurableExternalIntegrationFanout:
             'get_webhook_client': client,
             'get_webhook_circuit_breaker': MagicMock(),
             'conversation_to_dict': {},
-            'deleted_ids': {'c'},
+            'as_sent': None,
         }.items():
             monkeypatch.setattr(app_integrations, name, MagicMock(return_value=value))
         assert await app_integrations.trigger_external_integrations('uid-1', conv, require_delivery=True) == []

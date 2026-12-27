@@ -148,8 +148,17 @@ func (s *Store) freeHistory(ctx context.Context, call apix.Call, q conversations
 	if !on {
 		return nil
 	}
+	return parseHistory(payload, q.Platform, q.AppVersion)
+}
+
+// ChatHistoryHidden applies the same client, age and account rules as conversation detail.
+func ChatHistoryHidden(tx docstore.TenantReadTx, row map[string]any, payload, platform, version string, now time.Time) bool {
+	return hiddenHistory(tx, parseHistory(payload, platform, version), row, now)
+}
+
+func parseHistory(payload, platform, version string) *historyRule {
 	settings, ok := historygate.ParseSettings(payload)
-	client := historygate.ClientOf(settings, q.Platform, q.AppVersion)
+	client := historygate.ClientOf(settings, platform, version)
 	if !ok || !settings.Hide || client == historygate.ClientOld {
 		return nil
 	}
@@ -228,6 +237,11 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 		return nil, conversations.ErrMissing
 	}
 	card, reduced, err := shownCard(cards, row, q, now)
+	if err == nil && t.Outcome == "empty" && disclosure.NamesLines(row) {
+		// Python could not decode the lines either. They can still hold a named one, and the notes can retell it. A reduced
+		// card keeps its notes when no line of it was seen to go, so it is asked first.
+		return nil, conversations.ErrMissing
+	}
 	if err != nil || reduced {
 		return card, err
 	}

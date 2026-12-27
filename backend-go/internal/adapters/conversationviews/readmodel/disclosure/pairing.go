@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // skewMargin is pre_pairing_quarantine.SKEW_MARGIN.
@@ -73,7 +72,7 @@ func pairedAt(pendant any) any { return as[map[string]any](pendant)["first_paire
 func earliest(values ...any) time.Time {
 	var times []time.Time
 	for _, v := range values {
-		if at, ok := pyvalue.Instant(v); ok {
+		if at, ok := instant(v); ok {
 			times = append(times, at)
 		}
 	}

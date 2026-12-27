@@ -1,10 +1,48 @@
 package disclosure
 
 import (
+	"math"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
+
+// instant is pre_pairing_quarantine.utc_datetime: a stored time, an ISO 8601 string or positive
+// epoch seconds, in UTC at Python's microsecond. Anything else is None, which every caller here
+// reads as time it cannot vouch for.
+func instant(v any) (time.Time, bool) {
+	switch x := v.(type) {
+	case time.Time:
+		return x.UTC().Truncate(time.Microsecond), true
+	case string:
+		return isoFormat(strings.TrimSpace(x))
+	}
+	epoch, ok := number(v)
+	if !ok || !(epoch > 0) || epoch >= 253402300800 { // year 10000
+		return time.Time{}, false
+	}
+	whole, fraction := math.Modf(epoch)
+	return time.Unix(int64(whole), int64(math.RoundToEven(fraction*1e6))*1000).UTC(), true
+}
+
+// isoFormat is datetime.fromisoformat; naive reads as UTC.
+func isoFormat(s string) (time.Time, bool) {
+	local, offset, _, ok := pyvalue.ISOFields(s)
+	return local.Add(-offset).Truncate(time.Microsecond), ok
+}
+
+// number is a Python int or float; a bool is neither here.
+func number(v any) (float64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return float64(x), true
+	case float64:
+		return x, true
+	default:
+		return 0, false
+	}
+}
 
 // field is dict.get(name, missing): a stored null is not missing.
 func field(fields map[string]any, name string, missing any) any {
@@ -46,7 +84,7 @@ func truthy(v any) bool {
 	case []byte:
 		return len(x) > 0
 	default:
-		n, isNumber := pyvalue.Number(v)
+		n, isNumber := number(v)
 		return !isNumber || n != 0
 	}
 }

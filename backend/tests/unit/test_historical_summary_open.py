@@ -13,11 +13,12 @@ from fastapi.testclient import TestClient
 import routers.conversations as conv_router
 from config import historical_tier
 from config.home import HOME_STEP_PROJECTION_ENV as home_step_env
+from database.conversation_disclosure import UNMARKED
 from models.structured import Structured
 from utils import byok as byok_module
 from utils.conversations import historical_projection
 from utils.conversations import historical_summary as hs
-from utils.conversations import home_step, summary_delivery
+from utils.conversations import home_step, media_disclosure, summary_delivery
 from utils.conversations.deterministic_minimum import build_deterministic_minimum_structured
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import summary as v3_summary
@@ -270,6 +271,62 @@ def test_a_summary_landed_by_a_racing_open_is_returned_not_regenerated(monkeypat
     assert outcome == 'existing' and body['structured']['overview'] == 'Written by the other request'
     gates.process.assert_not_called()
     assert gates.finished == ['succeeded'] and set(gates.reserved) == set(gates.released)
+
+
+_NAMED = {'id': 'named', 'text': 'Secret', 'start': 1.0, 'end': 2.0}
+_MARKS = {UNMARKED: [{'conversation_id': 'gone', 'ids': ['named']}]}
+
+
+def test_a_stored_summary_is_answered_without_the_line_the_row_says_is_deleted(monkeypatch):
+    row = _row(structured={'title': 'T', 'overview': 'Retells the secret'}, **_MARKS)
+    row['transcript_segments'].append(_NAMED)
+    Gates(monkeypatch, row)
+    body, outcome = hs.open_summary('u1', 'c1')
+    assert outcome == 'existing' and body['structured']['overview'] == ''
+    assert [line['text'] for line in body['transcript_segments']] == [row['transcript_segments'][0]['text']]
+
+
+@pytest.mark.parametrize('raced', [True, False])
+def test_no_summary_is_made_from_a_line_the_row_says_is_deleted(monkeypatch, raced):
+    row = _row()
+    row['transcript_segments'].append(_NAMED)
+    gates = Gates(monkeypatch, row if raced else {**row, **_MARKS})
+    gates.reread = {**row, **_MARKS}
+    error = _refusal()
+    assert error.status_code == 503 and error.detail['code'] == 'historical_summary_retry'
+    gates.process.assert_not_called()
+    assert gates.finished == (['failed'] if raced else []) and set(gates.reserved) == set(gates.released)
+
+
+def test_a_line_that_is_no_longer_stored_does_not_stop_the_summary(monkeypatch):
+    gates = Gates(monkeypatch, _row(**_MARKS))
+    body, outcome = hs.open_summary('u1', 'c1')
+    assert outcome == 'generated' and body.structured.overview == 'A real summary'
+    gates.process.assert_called_once()
+
+
+def test_a_line_deleted_while_the_model_reads_stops_the_save(monkeypatch):
+    row = _row()
+    row['transcript_segments'].append(_NAMED)
+    gates = Gates(monkeypatch, row)
+    stored = dict(row)
+    client = MagicMock()
+    client.get_all.side_effect = lambda refs, field_paths: [
+        SimpleNamespace(exists=True, to_dict=lambda: {key: stored[key] for key in field_paths if key in stored})
+    ]
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: client)
+
+    def generate(*_args, persistence_observer, before_persist=lambda _: None, **_kwargs):
+        stored.update(_MARKS)
+        before_persist(None)
+        persistence_observer(True)
+        return MagicMock()
+
+    gates.process.side_effect = generate
+    error = _refusal()
+    assert error.status_code == 503 and error.detail['code'] == 'historical_summary_retry'
+    assert gates.finished == ['failed'] and gates.reserved and set(gates.reserved) == set(gates.released)
+    gates.submitted.assert_not_called()
 
 
 def test_a_fenced_persist_is_a_retryable_503_with_no_vector(monkeypatch):

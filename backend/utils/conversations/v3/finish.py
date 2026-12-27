@@ -12,6 +12,7 @@ from database import conversations_v3_live
 from models.conversation import CreateConversationResponse
 from models.conversation_enums import ConversationStatus
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.v3 import live, metrics, triggers
 from utils.observability.fallback import record_fallback
 
@@ -105,7 +106,7 @@ def _acknowledge(uid, window, outcome, recording_id):
     outcome = outcome.removeprefix('newer_').removeprefix('dual_')
     if outcome in {'cut', 'consumed', 'recording_cut', 'named_recording_cut'}:
         triggers.enqueue_pending(uid, source='manual_end', manual_end_id=recording_id)
-    conversation = deserialize_conversation(window)
+    conversation = deserialize_conversation(without_named_lines(window))
     if outcome in {'resolved_empty', 'already_empty', 'already_visible'}:
         # A silent tail can resolve empty while an earlier member still has speech. An already visible
         # window is a completed Home card; Finish answers with it and changes nothing.

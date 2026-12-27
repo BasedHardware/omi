@@ -642,6 +642,48 @@ def test_export_names_no_conversation_whose_erasure_waits_and_no_deleted_task(ex
 
 
 @pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
+@pytest.mark.parametrize('recordings', [None, [], ['source']])
+@pytest.mark.parametrize('cut', [False, True])
+def test_the_export_leaves_out_a_deleted_line_that_a_conversation_still_stores(
+    export_env, monkeypatch, path, recordings, cut
+):
+    """With or without recordings, and also when another rule already shortened the row."""
+    from services.users.export_audio import ExportAudio
+    from utils.conversations import media_disclosure
+
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('card', started_at=start, quarantined=False)
+    lines = [
+        dict(id=one, text=f'{one} words', start=at, end=at + 1, speaker='x', is_user=False)
+        for one, at in (('named', 1), ('kept', 4), ('cut', 7))
+    ]
+    row.update(
+        transcript_segments=lines,
+        structured={'title': 'retells named words', 'overview': ''},
+        v3_beside_unmarked=[dict(conversation_id='gone', ids=['named'])],
+        v3_recording_ids=recordings,
+    )
+    if cut:
+        row['deleted_spans'] = [dict(start=start + timedelta(seconds=6), end=start + timedelta(seconds=9))]
+    source = _doc('source', started_at=start, quarantined=False, recording=True)
+    source.update(claims=[dict(conversation_id='card', start=start, end=row['finished_at'])], updated_at=None)
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+    export_env(start - timedelta(days=1), {'source': source}, [row])
+    monkeypatch.setattr(media_disclosure, '_load', lambda *a, **kw: {'source': (source, False)})
+    read = dict(
+        app=data_export.iter_user_data_export,
+        stream=data_export.iter_user_data_export_streaming,
+        dsar=dsar_export._export_chunks,
+    )[path]
+    (card,) = json.loads(''.join(read('owner-synth')))['conversations']
+    assert [line['id'] for line in card['transcript_segments']] == (['kept'] if cut else ['kept', 'cut'])
+    assert 'named words' not in json.dumps(card) and 'v3_beside' not in json.dumps(card)
+    audio = ExportAudio()
+    list(dsar_export._export_chunks('owner-synth', audio=audio))
+    assert 'card' not in audio.allowed()
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
 def test_what_points_to_a_recording_whose_erasure_is_owed_stays_out(export_env, monkeypatch, path):
     # A failed row is never listed, so only the look at every stored row can say what is owed.
     start = datetime(2026, 12, 18, tzinfo=timezone.utc)

@@ -449,8 +449,7 @@ def test_guard_reads_route_rules():
 
 
 CHECK_MARKS = wave_plan.check_deletion_marks
-# P1 asks the list for recordings in progress only.
-MARKED = [n for n in NAMES if n != "P1" and wave_plan.CARD_ROUTES & {wave_plan.route_key(r) for r in wave_plan.wave(n)["routes"]}]
+MARKED = [n for n in NAMES if {wave_plan.words_key(r) for r in wave_plan.wave(n)["routes"]} - wave_plan.WITHOUT_WORDS]
 
 
 def apid_that_marks(*routes):
@@ -465,7 +464,7 @@ def apid_that_marks(*routes):
 @pytest.mark.parametrize("name", MARKED)
 def test_no_conversation_is_routed_to_an_apid_that_would_show_deleted_lines(monkeypatch, cards_budget_accepted, name):
     w = wave_plan.wave(name)
-    routes = {wave_plan.route_key(r) for r in w["routes"]} & wave_plan.CARD_ROUTES
+    routes = {wave_plan.words_key(r) for r in w["routes"]} - wave_plan.WITHOUT_WORDS
     ready = apid_that_marks(*routes)
     refused = [apid_that_marks(), ready.replace("omi.ai/deletion-marks", "omi.ai/other"),
                *(apid_that_marks(*(routes - {one}), "GET /other") for one in routes)]
@@ -496,6 +495,28 @@ def test_no_conversation_is_routed_to_an_apid_that_would_show_deleted_lines(monk
                 with pytest.raises(ValueError, match="does not leave deleted lines out of"):
                     other(manifest)
     assert wave_plan.plan(served, name, stages[-1], 0)  # The way back needs no reader.
+
+
+def test_a_rule_that_dropped_the_query_of_its_wave_is_no_stage_of_it():
+    """P1 moves the polls for recordings in progress. The same rule without its query would move the whole list."""
+    start = converted(live(canary.rule(100)))
+    served = apply(start, wave_plan.plan(start, "P1", 0, wave_plan.stages(wave_plan.wave("P1"))[1]))
+    allowlist = wave_plan.wave("P1")["allowlist"]
+    assert wave_plan.guard(served, allowlist) and wave_plan.restore(served, start)
+    wide = deepcopy(served)
+    mine, = [r for r in api(wide)["routeRules"] if r.get("description") == wave_plan.description("P1")]
+    mine["matchRules"] = [{"fullPathMatch": "/v1/conversations"}]
+    for refused in (lambda: wave_plan.guard(wide, allowlist), lambda: wave_plan.restore(wide, start), lambda: wave_plan.current_weight(wide, "P1")):
+        with pytest.raises(ValueError, match="differs from every reviewed form"):
+            refused()
+
+
+def test_restore_refuses_a_rule_to_apid_that_no_wave_owns():
+    start = converted(live(canary.rule(100)))
+    saved = deepcopy(start)
+    api(saved)["routeRules"].append({"priority": 7, "matchRules": [{"fullPathMatch": "/v1/folders/abc/conversations"}], "service": canary.TARGET})
+    with pytest.raises(ValueError, match="outside every reviewed stage"):
+        wave_plan.restore(saved, start)
 
 
 def test_restore_puts_back_only_the_api_matcher_and_keeps_later_changes_elsewhere():

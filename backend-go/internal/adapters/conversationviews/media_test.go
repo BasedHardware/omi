@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"google.golang.org/api/option"
 	"google.golang.org/api/storage/v1"
@@ -58,6 +59,40 @@ func TestMediaOfAnEarlyRecording(t *testing.T) {
 		}
 		if row, err := store.Shared(t.Context(), public, "note"); row.ID != "" || !errors.Is(err, conversations.ErrPrivate) {
 			t.Errorf("%s shared: %v", key, err)
+		}
+	}
+}
+
+func TestProviderLinesOfAConversationThatNamesDeletedOnes(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	store := New(b.Store, crypt.New(""))
+	call := apitest.CallForTest(t, ownerID)
+	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	for name, c := range map[string]struct {
+		mark any
+		want int
+	}{
+		"none":            {nil, 1},
+		"lines":           {[]any{map[string]any{"ids": []any{"line"}}}, 0},
+		"time":            {[]any{map[string]any{"conversation_id": "gone", "start": at, "end": at.Add(time.Minute)}}, 0},
+		"time in text":    {[]any{map[string]any{"conversation_id": "gone", "start": "2026-01-02T03:04:05Z", "end": "2026-01-02T03:05:05Z"}}, 1},
+		"nothing in time": {[]any{map[string]any{"conversation_id": "gone", "start": at, "end": at}}, 1},
+	} {
+		seedDetail(t, b, "note", map[string]any{"v3_beside_unmarked": c.mark})
+		if _, err := b.Raw.Doc("users/"+ownerID+"/conversations/note/deepgram_streaming/one").Set(t.Context(), map[string]any{
+			"id": "one", "text": "synthetic", "start": 0.0, "end": 1.0, "is_user": false,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		all, err := store.Transcripts(t.Context(), call, "note")
+		if err != nil || len(all) != 5 || len(all["deepgram"]) != c.want {
+			t.Errorf("%s: %+v, %v", name, all, err)
+		}
+		for provider, lines := range all {
+			if lines == nil {
+				t.Errorf("%s: %s is null on the wire", name, provider)
+			}
 		}
 	}
 }

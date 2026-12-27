@@ -71,7 +71,7 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
 
 
 # conversations_v3_beside_deletion: the notes of the conversations beside a deleted one, without their transcript.
-_BESIDE_DELETION_FIELDS = [
+_NEIGHBOUR_FIELDS = [
     'status',
     'started_at',
     'finished_at',
@@ -169,6 +169,9 @@ _EARLY_RECORDING_FIELDS = (
     [*PAIRING_READ_FIELDS, 'conversation_id'],
     [*WITHHELD_FIELDS],
 )
+
+# What a save reads of its conversation again: which deletions beside it the row is clean of.
+_BESIDE_DELETION_FIELDS = ('v3_clean_of_deletions', 'v3_cleaned_at', 'v3_beside_unmarked')
 
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
@@ -390,6 +393,7 @@ class StrictFirestoreDocument:
                     'status',
                     'merge_target_job_id',
                     'sync_batch_session_id',
+                    'claims',
                     'finished_at',
                     'v3_derived',
                     'v3_recording_ids',
@@ -397,6 +401,7 @@ class StrictFirestoreDocument:
                     'v3_claims_transferred_to',
                 ],
                 _CUT_FIELDS[1:],  # 'recording' is filtered out above
+                [*_BESIDE_DELETION_FIELDS],
                 ['sync_batch_session_id'],
                 [
                     'discarded',
@@ -459,7 +464,7 @@ class StrictFirestoreDocument:
                     'structured',
                 ],
                 ['started_at', 'finished_at', 'discarded', 'deleted', 'sync_merged_into'],
-                _BESIDE_DELETION_FIELDS,
+                _NEIGHBOUR_FIELDS,
                 _MOVED_FIELDS,
                 [field for field in _SOURCE_FIELDS if field != 'recording'],
                 [
@@ -973,11 +978,12 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
-            _BESIDE_DELETION_FIELDS,
+            _NEIGHBOUR_FIELDS,
             _MOVED_FIELDS,
             ['id'],
             _CUT_FIELDS,
             _SOURCE_FIELDS,
+            _BESIDE_DELETION_FIELDS,
             *_EARLY_RECORDING_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')

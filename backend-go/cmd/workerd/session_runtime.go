@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
@@ -53,24 +52,6 @@ type sessionRuntime struct {
 	seeder            retentionSeeder
 	audio             *audioTasks
 	close             func()
-}
-
-var errPrivacyMigrationLock = errors.New("privacy_migration_lock_timeout")
-
-func migrateSession(ctx context.Context, databaseURL string) error {
-	pool, err := openPostgresPool(ctx, databaseURL)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-	if err := sessionstore.New(pool, nil).Migrate(ctx); err != nil {
-		return err
-	}
-	privacyErr := sessionprivacy.New(pool).Migrate(ctx)
-	if pg, ok := errors.AsType[*pgconn.PgError](privacyErr); ok && pg.Code == "55P03" {
-		return errPrivacyMigrationLock
-	}
-	return privacyErr
 }
 
 func newCustodyFailures() *prometheus.CounterVec {

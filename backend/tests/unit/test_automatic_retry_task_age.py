@@ -29,6 +29,7 @@ def retry(writer, monkeypatch):  # noqa: F811
     monkeypatch.setattr(conversation_routes, 'schedule_reprocessed_learning', lambda uid, processed, *a, **k: processed)
     monkeypatch.setattr(pending_work, 'read_product_conversation', lambda *a: {'id': 'conv-1'})
     monkeypatch.setattr('utils.conversations.factory.deserialize_conversation', lambda row: MagicMock(source='omi'))
+    monkeypatch.setattr(pending_work, 'refuse_deleted_text', lambda *a: lambda saved: None)
     monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', lambda uid, fresh: False)
     store = SimpleNamespace(
         generation=lambda row: 1, unresolved=lambda row: True, owns_live_claim=lambda *a: True, finish=MagicMock()
@@ -131,6 +132,7 @@ def test_card_reprocess_runs_normal_task_delivery_and_arms_created(retry, writer
     monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
     monkeypatch.setattr(processing, 'enqueue', MagicMock())
     monkeypatch.setattr(conversation_routes, '_get_valid_conversation_by_id', lambda *a: dict(row))
+    monkeypatch.setattr(conversation_routes.media_disclosure, 'refuse_deleted_text', lambda *a: lambda saved: None)
     monkeypatch.setattr(conversation_routes.historical_projection, 'admit_reprocess', lambda *a: [])
     monkeypatch.setattr(processing_attention, 'claim', lambda *a, **kw: ({}, True))
     monkeypatch.setattr(processing_attention, 'owns_live_claim', lambda *a: True)

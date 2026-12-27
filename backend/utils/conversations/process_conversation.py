@@ -105,7 +105,7 @@ from utils.conversations.relevance import content_minimum
 from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
-from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
+from utils.conversations import admission as life_graph_admission, l1_admission, media_disclosure, quality_levers
 from utils.llm.finalization_notes_operation import notes_input_revision, notes_operation_active
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
@@ -286,7 +286,7 @@ from utils.conversations.task_export_age import conversation_ended_at, skip_old_
 from utils.task_intelligence import conversation_capture
 from utils.conversations.action_item_refresh import count_left_alone, drop_known
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
-from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
+from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items, keep_only
 from utils.conversations.action_item_identity import (
     cancel_replaced_reminders,
     follow_notes,
@@ -2558,7 +2558,7 @@ def _save_action_items(
 def _propose_action_items(uid: str, conversation: Conversation, people: Sequence[Person], *, retryable: bool) -> None:
     if known_deleted(uid, conversation.id):  # Before the model call; each proposal's write looks again after it.
         return
-    conversation.structured.action_items = filter_extracted_items(uid, conversation.structured.action_items)
+    keep_only(conversation, filter_extracted_items(uid, conversation.structured.action_items))
 
     try:
         wake_word_gate = conversation_capture.prepare_wake_word_capture_gate(uid, conversation, people)
@@ -3856,7 +3856,29 @@ def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
             return conversation.model_copy(update={'status': ConversationStatus.failed})
 
 
+def _refuse_deleted_text(function):
+    """With ``stored_row``, the row a conversation was read from: no text that was deleted reaches a model or a save."""
+
+    @wraps(function)
+    def guarded(uid, language_code, conversation, *args, stored_row=None, **kwargs):
+        if stored_row is not None:
+            media_disclosure.refuse_deleted_row(uid, conversation.id, stored_row, stored_row)
+            still_whole = media_disclosure.refuse_deleted_text(uid, conversation.id, stored_row)
+            before_persist = kwargs.get('before_persist')
+
+            def check(result):
+                still_whole(result)
+                if before_persist is not None:
+                    before_persist(result)
+
+            kwargs['before_persist'] = check
+        return function(uid, language_code, conversation, *args, **kwargs)
+
+    return guarded
+
+
 @v3_service.recording_short_path
+@_refuse_deleted_text
 @_preserve_capture_on_budget_denial
 @wraps(_process_conversation_steps, assigned=('__module__', '__doc__', '__annotations__'))
 def process_conversation(*args, **kwargs):

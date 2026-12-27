@@ -142,19 +142,75 @@ func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
 	}
 }
 
-// The capture poll answers with recordings that are not a conversation yet. A deletion marks finished conversations, so
-// the poll never has to know the marks: it returns none that can carry one.
-func TestCapturePollNeverReturnsAConversationWithMarks(t *testing.T) {
+// The capture poll answers from the stored row, as Python's list does: without the lines the row names, and without the
+// notes that can retell them. One that is a conversation already is not in this list.
+func TestCapturePollLeavesOutTheLinesARowNames(t *testing.T) {
 	t.Parallel()
-	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
-	f.capture("live", listNow.Add(-2*time.Hour), nil)
-	f.capture("card", listNow.Add(-time.Hour), map[string]any{
-		"v3_derived": true, "v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"b"}}},
-		"transcript_segments": []any{map[string]any{"id": "b", "text": "deleted middle", "is_user": true, "start": 2., "end": 5.}},
-	})
-	res := f.poll("")
-	if body := res.Body.String(); res.Code != http.StatusOK || !strings.Contains(body, `"live"`) || strings.Contains(body, "deleted middle") {
-		t.Errorf("%d %s", res.Code, body)
+	for name, c := range map[string]struct {
+		ids         any
+		more        map[string]any
+		shown, gone []string
+	}{
+		"a derived row":      {"b", map[string]any{"v3_derived": true}, nil, []string{`"card"`, "Kept words", "Named words", "Its title"}},
+		"its own line":       {"b", nil, []string{`"card"`, "Kept words"}, []string{"Named words", "Its title"}},
+		"a line it has not":  {"elsewhere", nil, []string{`"card"`, "Kept words", "Named words", "Its title"}, nil},
+		"lines nobody reads": {"b", map[string]any{"transcript_segments": []byte("not zlib"), "transcript_segments_compressed": true}, []string{`"card"`}, []string{"Its title"}},
+		"nor opens":          {"b", map[string]any{"transcript_segments": "not sealed", "data_protection_level": "enhanced"}, []string{`"card"`}, []string{"Its title"}},
+	} {
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		row := map[string]any{
+			"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{c.ids}}},
+			"structured":         map[string]any{"title": "Its title", "overview": ""},
+			"transcript_segments": []any{
+				map[string]any{"id": "a", "text": "Kept words", "is_user": true, "start": 0., "end": 2.},
+				map[string]any{"id": "b", "text": "Named words", "is_user": true, "start": 2., "end": 5.},
+			},
+		}
+		maps.Copy(row, c.more)
+		f.capture("card", listNow.Add(-30*time.Minute), row)
+		res := f.poll("")
+		body := res.Body.String()
+		for _, word := range c.shown {
+			if res.Code != http.StatusOK || !strings.Contains(body, word) {
+				t.Errorf("%s: no %s: %d %s", name, word, res.Code, body)
+			}
+		}
+		for _, word := range c.gone {
+			if strings.Contains(body, word) {
+				t.Errorf("%s: serves %q: %s", name, word, body)
+			}
+		}
+	}
+}
+
+// Nobody knows which lines a row holds when they cannot be decoded, so one that names a deleted line shows nothing.
+func TestDetailOfUndecodableLinesThatCanHoldANamedOne(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		ids, level string
+		lines      any
+		code       int
+	}{
+		{"", "standard", []byte("not zlib"), http.StatusOK},
+		{"b", "standard", []byte("not zlib"), http.StatusNotFound},
+		{"", "enhanced", []byte("not zlib"), http.StatusOK},
+		{"b", "enhanced", []byte("not zlib"), http.StatusNotFound},
+		{"b", "standard", []any{}, http.StatusOK}, // It can be read, and holds none.
+	} {
+		// With a recording that is stored no longer, the owner is shown the text without what was said about the recording.
+		for _, recordings := range []any{nil, []any{"lost"}} {
+			f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+			f.capture("card", listNow.Add(-time.Hour), map[string]any{
+				"status": "completed", "source": "omi", "has_photos": false, "structured": map[string]any{"title": "Synthetic title"},
+				"transcript_segments": c.lines, "transcript_segments_compressed": true, "data_protection_level": c.level,
+				"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{c.ids}}}, "v3_recording_ids": recordings,
+			})
+			for _, query := range []string{poll, ""} {
+				if res := f.detail("card", query); res.Code != c.code || strings.Contains(res.Body.String(), "Synthetic title") != (c.code == http.StatusOK) {
+					t.Errorf("names %q, %s %v, recordings %v, %q: %d %s", c.ids, c.level, c.lines, recordings, query, res.Code, res.Body.String())
+				}
+			}
+		}
 	}
 }
 

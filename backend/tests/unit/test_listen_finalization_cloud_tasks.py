@@ -1975,7 +1975,7 @@ def _stub_real_finalizer_over_failing_webhook(monkeypatch, status_code):
     )
     completed = MagicMock(return_value=True)
     monkeypatch.setattr(persisted_finalizer.lifecycle_service, 'complete_finalization_fanout', completed)
-    monkeypatch.setattr(app_integrations, 'deleted_ids', lambda uid, ids: set())
+    monkeypatch.setattr(app_integrations, 'as_sent', lambda uid, conversation, **_: conversation)
     monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid, **kwargs: [app])
     monkeypatch.setattr(app_integrations, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(app_integrations, 'conversation_to_dict', lambda value: {})
@@ -2491,6 +2491,7 @@ async def _deliver_capture(epoch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures('nothing_deleted_meanwhile')
 class TestFinalizationTaskCapture:
     """Drive the real deferred runner and replay from a fresh copy of the persisted notes."""
 
@@ -2996,7 +2997,7 @@ async def test_finalizer_completes_when_an_app_permanently_rejects_the_delivery(
         )
     )
     monkeypatch.setattr(app_integrations, 'run_blocking', inline_run_blocking)
-    monkeypatch.setattr(app_integrations, 'deleted_ids', lambda uid, ids: set())
+    monkeypatch.setattr(app_integrations, 'as_sent', lambda uid, conversation, **_: conversation)
     monkeypatch.setattr(app_integrations, 'get_available_apps', lambda uid, **kwargs: [app])
     monkeypatch.setattr(app_integrations, 'conversation_to_dict', lambda conv: {'id': conv.id})
     monkeypatch.setattr(app_integrations, 'get_webhook_client', lambda: webhook_client)

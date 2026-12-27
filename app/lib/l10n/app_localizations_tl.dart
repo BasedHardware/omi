@@ -9288,6 +9288,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Ilapat sa Kasalukuyang Plan';
 
   @override
+  String get monthlyProCodeOnly => 'Para sa buwanang plan ng Omi Pro ang code na ito.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

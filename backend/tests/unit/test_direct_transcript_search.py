@@ -338,3 +338,11 @@ def test_marker_hides_speech_and_preserves_the_cursor(data, monkeypatch):
     result = service.search_saved_transcripts_text('u1', 'invoice', source_sink=sources, limit=1)
     assert '47 dollars' not in result and '48 dollars' in result
     assert [source['source_id'] for source in sources] == [rows[1]['id']]
+
+
+def test_a_deleted_line_that_a_row_still_names_is_neither_found_nor_quoted(data):
+    rows, _ = data
+    rows[0]['transcript_segments'][0]['id'] = 's1'
+    rows[0]['v3_beside_unmarked'] = [{'conversation_id': 'gone', 'ids': ['s1']}]
+    found = service.search_saved_transcripts_text('u1', 'invoice')
+    assert '47 dollars' not in found and '48 dollars' in found

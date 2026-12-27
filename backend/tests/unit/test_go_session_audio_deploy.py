@@ -43,8 +43,41 @@ def test_a_trial_is_one_pod_that_nothing_starts_again():
     pod = spec['template']['spec']
     assert pod.pop('restartPolicy') == 'Never'
     pod['containers'][0]['env'].remove({'name': 'GO_BATCH_AUDIO_SAVER_STOP_USD', 'value': '2'})
-    assert pod == documents(*ENABLE)['Deployment', NAME]['spec']['template']['spec']
+    assert pod['containers'][0].pop('command') == ['python', 'scripts/go_session_audio_worker.py']
+    deployment = documents(*ENABLE)['Deployment', NAME]['spec']['template']['spec']
+    deployment['containers'][0].pop('command')
+    assert pod == deployment
     assert render(*trial, '--set', 'audioSaver.replicas=2').returncode != 0
+
+
+RUN = ('-f', str(CHART / 'prod_audio_saver_values.yaml'))
+ONLY = ('-s', 'templates/audio-saver.yaml')
+
+
+def test_standalone_saver_leaves_worker_release_unchanged():
+    baseline = documents()
+    saver = documents(*RUN, *ONLY)
+    assert set(saver) == {
+        ('PriorityClass', 'prod-omi-batch-pipeline-worker-audio-saver'),
+        ('Deployment', NAME),
+        ('PodMonitoring', NAME),
+    }
+    assert baseline.keys().isdisjoint(saver)
+    assert documents(*RUN) == baseline | saver
+    assert saver == documents(*ENABLE, '--set', 'audioSaver.replicas=6,audioSaver.parallel=4', *ONLY)
+    for count, args in [(1, ('--set', 'audioSaver.replicas=1')), (6, ())]:
+        spec = documents(*RUN, *args, *ONLY)['Deployment', NAME]['spec']
+        assert spec['replicas'] == count and spec['strategy'] == {'type': 'Recreate'}
+        pod = spec['template']['spec']
+        assert pod['terminationGracePeriodSeconds'] == 60
+        (container,) = pod['containers']
+        assert container['image'] == 'gcr.io/based-hardware/batch-pipeline-worker@sha256:' + 'a' * 64
+        assert container['readinessProbe'] == {'httpGet': {'path': '/metrics', 'port': 'metrics'}}
+        env = {entry['name']: entry.get('value') for entry in container['env']}
+        assert env['GO_BATCH_AUDIO_SAVER_REPLICAS'] == str(count)
+        assert env['GO_BATCH_AUDIO_SAVER_PARALLEL'] == '4'
+        assert 'GO_BATCH_AUDIO_SAVER_STOP_USD' not in env
+    assert render(*RUN, *ONLY, '--set-string', 'image.digest=latest').returncode != 0
 
 
 def test_saver_uses_only_spare_cpu(monkeypatch):
@@ -70,7 +103,6 @@ def test_saver_uses_only_spare_cpu(monkeypatch):
         'requests': {'cpu': '500m', 'memory': '1536Mi'},
         'limits': {'cpu': '2', 'memory': '2Gi'},
     }
-    assert container['command'] == ['python', 'scripts/go_session_audio_worker.py']
     assert (
         'COPY backend/scripts/go_session_audio_worker.py '
         in (BACKEND / 'diarizer/Dockerfile.batch-pipeline').read_text()

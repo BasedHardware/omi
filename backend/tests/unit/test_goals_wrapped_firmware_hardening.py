@@ -81,6 +81,9 @@ def modules():
     conv_factory_mod = ModuleType("utils.conversations.factory")
     conv_factory_mod.deserialize_conversations = lambda data: data
 
+    disclosure_mod = ModuleType("utils.conversations.media_disclosure")
+    disclosure_mod.without_named_lines = lambda row: row
+
     notif_mod = ModuleType("utils.notifications")
     notif_mod.send_notification = MagicMock()
 
@@ -107,6 +110,7 @@ def modules():
         "database.action_items": action_items_db_mod,
         "models.conversation": conv_model_mod,
         "utils.conversations.factory": conv_factory_mod,
+        "utils.conversations.media_disclosure": disclosure_mod,
         "utils.notifications": notif_mod,
     }
     with stub_modules(fakes):

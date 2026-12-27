@@ -91,12 +91,14 @@ the units that rule needs are unknown. To drop a routed unit, first plan its rou
 
 It also refuses, as `plan` does, a release whose readers would show an owner's deleted lines. A
 deletion marks lines on the conversation beside it (`v3_beside_unmarked`), and only a reader that
-knows the field leaves them out. `CARD_ROUTES` names the routes that answer with a conversation's
-words; the pod annotation `omi.ai/deletion-marks` names the ones whose reader is ported. Add a route
-there together with its reader; a test wants every route of every wave named as one or the other.
-MCP and the Developer list are not ported, so they stay at 0. The app's list counts too, unless its
-route asks for `statuses=in_progress`, as P1 does: those are recordings, not conversations. A backend that writes the marks needs
-this apid first; on the way back the writer goes first.
+knows the field leaves them out. `WITHOUT_WORDS` names the routes that answer with no words of a
+conversation. Every other one, a new one too, can only get traffic while the pod annotation
+`omi.ai/deletion-marks` names it: add a route there together with its reader. MCP, the Developer list
+and the app's list are not ported, so they stay at 0. The app's polls for recordings in progress (P1)
+have a reader of their own and are named as `GET /v1/conversations?statuses=in_progress`.
+A backend that writes the marks needs this apid first; on the way back the writer goes first. An apid
+from before the annotation serves none of these routes, so a rollback to one needs P1 at 0 first.
+A plan to 0 is never refused.
 
 Install and rollback hold `prod-train`; the image publish does not.
 
@@ -192,7 +194,9 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
   a graduated route to a Python that no longer serves it, or, without `--apid-manifest`, any
-  conversation to apid.
+  conversation to apid. It also refuses one with a rule to apid that is no reviewed stage. A wave
+  that is bound to a query or a header, as P1 is, has no carried form: without them the rule
+  would move the whole path.
 - Their app-client contract lives in `backend/scripts/openapi_go_app_client.json`. A contract
   change is made there and in Go.
 - The dev project's own Python backend and local Python return 404 or 405 for these routes.

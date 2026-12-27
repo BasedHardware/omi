@@ -21,7 +21,12 @@ func TestPrivacyMigrationYieldsToSessionWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	migrate := func() error { return migrateWorkerd(ctx, h.Store, h.URL, slog.New(slog.DiscardHandler)) }
+	migrate := func() error {
+		// Too little time for a second try.
+		once, stop := context.WithTimeout(ctx, privacyMigrationRoom/2)
+		defer stop()
+		return migrateWorkerd(once, h.Store, h.URL, slog.New(slog.DiscardHandler))
+	}
 	if err = migrate(); err != nil {
 		t.Fatal(err)
 	}
@@ -93,4 +98,45 @@ func writeDuringMigration(ctx context.Context, t *testing.T, pool *pgxpool.Pool,
 		t.Fatalf("migration returned %v", err)
 	}
 	return elapsed
+}
+
+func TestPrivacyMigrationTriesAgainAfterALockTimeout(t *testing.T) {
+	h := queuetest.Open(t, queuetest.Policy())
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, h.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	migrate := func() error { return migrateWorkerd(ctx, h.Store, h.URL, slog.New(slog.DiscardHandler)) }
+	if err = migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "COMMENT ON FUNCTION session_publication_targets(timestamptz,integer) IS NULL"); err != nil {
+		t.Fatal(err)
+	}
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = blocker.Exec(ctx, "LOCK TABLE sessions IN ROW EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	time.AfterFunc(time.Second, func() { released <- blocker.Rollback(ctx) })
+	start := time.Now()
+	if err = migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-released; err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < privacyMigrationPause {
+		t.Fatalf("succeeded after %s without losing the lock race", elapsed)
+	}
+	var recorded bool
+	if err = pool.QueryRow(ctx, "SELECT obj_description('session_publication_targets(timestamptz,integer)'::regprocedure, 'pg_proc') IS NOT NULL").Scan(&recorded); err != nil || !recorded {
+		t.Fatalf("schema hash recorded: %v, %v", recorded, err)
+	}
 }

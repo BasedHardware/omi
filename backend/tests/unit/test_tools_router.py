@@ -114,10 +114,13 @@ _SYS_MODULE_NAMES = [
     "utils.conversations.mcp_transcript_search",
     "utils.conversations.transcript_chunks",
     "utils.conversations.history_gate",
+    "utils.conversations.chat_cards",
     "utils.conversations.transcript_for_llm",
     "utils.conversations.layer",
+    "utils.conversations.list_rows",
     "utils.observability",
     "utils.observability.fallback",
+    "utils.observability.transcript_omissions",
     "utils.retrieval",
     "utils.retrieval.tools",
     "utils.retrieval.tools.calendar_tools",
@@ -359,6 +362,7 @@ transcript_search_mod.merge_summary_and_transcript_ids = MagicMock(
 )
 transcript_search_mod.search_chat_transcript_chunks = MagicMock(return_value=_ChatTranscriptSearch([], False))
 transcript_chunks_mod = _stub_module("utils.conversations.transcript_chunks")
+_stub_module("utils.conversations.chat_cards").page_rows = lambda _uid, _stored, kept: kept
 # The free-history gate has its own suite; here it hides nothing.
 history_gate_mod = _stub_module("utils.conversations.history_gate")
 history_gate_mod.search_note = lambda _cutoff: ''
@@ -470,7 +474,13 @@ memories_model_mod.MemoryDB = FakeMemoryDB
 # ---------------------------------------------------------------------------
 sys.path.insert(0, str(BACKEND_DIR))
 
-_stub_module("utils.observability.fallback").record_fallback = MagicMock()
+fallback_mod = _stub_module("utils.observability.fallback")
+fallback_mod.record_fallback = MagicMock()
+fallback_mod.bucket_outcome = fallback_mod.bucket_reason = fallback_mod.safe_label = str
+omissions_mod = _stub_module("utils.observability.transcript_omissions")
+omissions_mod.reader = lambda _site: lambda read: read
+omissions_mod.record_invalid_row = MagicMock()
+_stub_module("utils.conversations.list_rows").readable_list_transcript = lambda _row, _site=None: True
 
 # Now load the shared service modules
 _load_module_from_file("utils.model_text", BACKEND_DIR / "utils" / "model_text.py")

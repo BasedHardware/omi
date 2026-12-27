@@ -967,6 +967,10 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/conversations/outgoing.py:get_conversation": {
+    "policy": "conversations",
+    "reason": "Reads the conversation again right before it is sent to an app or a webhook, and sends what visible_cards leaves of it."
+  },
   "backend/utils/conversations/v3/created.py:get_conversation": {
     "policy": "conversations",
     "reason": "Owner-scoped re-read of one claimed v3-derived conversation (claim requires v3_derived and not recording) for its conversation-created webhook payload."
@@ -1038,6 +1042,10 @@
   "backend/utils/enrichment/redrive.py:collection": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
+  },
+  "backend/utils/enrichment/tail_repair.py:collection": {
+    "policy": "conversations",
+    "reason": "The retry transaction reads the marked conversation by exact owner and ID, rechecks the tombstone and owner epoch, and rejects recording and v3-derived rows."
   },
   "backend/utils/enrichment/unpark.py:collection": {
     "policy": "conversations",
@@ -1114,6 +1122,14 @@
   "backend/utils/speaker_auto_enroll.py:get_conversation": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
+  },
+  "backend/utils/conversations/teaching_placement.py:get_conversation": {
+    "policy": "both",
+    "reason": "Source check for voice teaching, used when the selected row has no version. Compares lifecycle, claims, cuts and blocks with that row and returns nothing to a caller."
+  },
+  "backend/utils/conversations/teaching_placement.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Source check for voice teaching. Field-masked to lifecycle, claims, cuts and blocks: reads no title, summary or transcript and returns nothing to a caller."
   },
   "backend/utils/speaker_identification.py:get_conversation": {
     "policy": "both",

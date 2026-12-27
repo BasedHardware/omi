@@ -5,10 +5,12 @@ from copy import deepcopy
 import logging
 import time
 
+from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
 from database import conversations as conversations_db
-from database.conversation_disclosure import CLEAN_OF, CLEANED_AT, UNMARKED
+from database.conversation_disclosure import CLEAN_OF, CLEANED_AT, UNMARKED, UndecodedLines
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from models.conversation import SearchRequest
 from routers import conversations as app_routes
 from tests.unit.test_history_gate_surfaces import (  # noqa: F401
@@ -20,7 +22,7 @@ from tests.unit.test_history_gate_surfaces import (  # noqa: F401
     text,
     world,
 )
-from tests.unit.test_integration_deleted_pieces import SPEECH, _add, _at, _claim, _source
+from tests.unit.test_integration_deleted_pieces import SPEECH, _add, _at, _claim, _merge, _source
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from utils.conversations import media_disclosure
 from utils.other.list_budget import ListReadBudget
@@ -69,15 +71,37 @@ def test_the_line_a_mark_names_is_left_out_with_the_notes(store, mark, owner):
 @pytest.mark.parametrize('owner', [True, False])
 @pytest.mark.parametrize(
     'mark',
-    [None, [], _mark(ids=['gone-too']), 'x', 7, [7], [{}], _mark(ids='c'), _mark(ids=['a/c', '']), _mark(start=_at(2))]
-    + [_mark(start=_at(3), end=_at(2)), _mark(start='x', end='y'), dict(ids=['c'])],
+    [
+        None,
+        [],
+        _mark(ids=['gone-too']),
+        '',
+        0,
+        {},
+        'x',
+        7,
+        [7],
+        [{}],
+        _mark(ids='c'),
+        _mark(ids=['a/c', '']),
+        _mark(start=_at(2)),
+    ]
+    + [_mark(start=_at(3), end=_at(2)), _mark(start='x', end='y'), dict(ids=['c'])]
+    # A time counts only as the timestamp the writer stores, and only with the deletion that took its words.
+    + [_mark(start=_at(2).isoformat(), end=_at(3)), _mark(start=_at(2), end=_at(3).timestamp())]
+    + [_mark(start='0001-01-01T00:00:00+01:00', end=_at(3))]
+    + [
+        [dict(start=_at(2), end=_at(3), **whose)]
+        for whose in ({}, dict(conversation_id=''), dict(conversation_id='a/b'))
+    ]
+    + [[dict(start=_at(2), end=_at(3), conversation_id=whose)] for whose in (None, 7)],
 )
 def test_a_mark_that_names_no_stored_line_hides_nothing(store, mark, owner, caplog):
     """The living words of the conversation stay, also when nobody can tell what a mark means. That is counted."""
     with caplog.at_level(logging.WARNING):
         card = _read(store, mark, owner=owner)
     assert _ids(card) == ['a', 'c'] and card['structured'] == NOTES
-    readable = not mark or mark == _mark(ids=['gone-too'])
+    readable = mark in (None, [], _mark(ids=['gone-too']))
     assert ('from=mark to=shown' in caplog.text) == (not readable)
     assert 'gone' not in caplog.text and 'card' not in caplog.text
 
@@ -258,3 +282,225 @@ def test_a_mark_with_words_says_so_to_nobody(store):
     """The words are there for the builder. No reader returns them, nor the mark itself."""
     card = _read(store, _mark(ids=['c'], start=_at(2), end=_at(3), text='sealed'), **{CLEAN_OF: ['gone']})
     assert _ids(card) == ['a'] and not {UNMARKED, CLEAN_OF} & set(card) and 'sealed' not in str(card)
+
+
+@pytest.mark.parametrize(
+    'mark, second, stays',
+    [(_mark(ids=['c']), 6, True), (_mark(ids=['c', 'word']), 6, False), (_mark(start=_at(2), end=_at(3)), 6, True)]
+    + [(_mark(start=_at(2), end=_at(3)), second, False) for second in (2, 2.5, 3)]
+    + [(_mark(ids=['c']), second, False) for second in (0, 10, 11)],
+)
+def test_a_word_at_a_single_instant_stays_unless_the_deleted_time_reaches_it(store, mark, second, stays):
+    """Speech recognition can time a word so. On an edge nobody can tell on which side it was said."""
+    word = dict(SPEECH[0], id='word', start=second, end=second)
+    row = _stored(store, mark, lines=[*LINES, word])
+    page = media_disclosure.project_card(UID, 'card', deepcopy(row), owner=True)
+    assert ('word' in _ids(page)) is stays and 'c' not in _ids(page)
+    if mark[0].get('ids') == ['c']:
+        return  # A list takes only the named lines, whatever their times are.
+    assert ('word' in _ids(media_disclosure.without_named_lines(row))) is stays
+
+
+@pytest.mark.parametrize('owner', [True, False])
+@pytest.mark.parametrize('sources', [None, []])
+@pytest.mark.parametrize(
+    'mark, left',
+    [(_mark(ids=['c']), ['a']), (_mark(start=_at(2), end=_at(3)), ['a']), (_mark(ids=['gone-too']), None)]
+    + [(_mark(start=_at(50), end=_at(60)), None), (_mark(ids=['a', 'c']), [])],
+)
+def test_a_card_without_recordings_leaves_out_the_lines_it_names(store, mark, left, sources, owner):
+    row = _stored(store, mark, external_data={}, sync_merged_from=[])
+    row['v3_recording_ids'] = sources
+    page = media_disclosure.project_card(UID, 'card', row, owner=owner)
+    listed = media_disclosure.visible_cards(UID, [row], owner=owner)
+    if left is None:
+        assert page is row and listed == [row]
+    elif not left:
+        assert page is None and 'every line' not in str(listed)
+    else:
+        assert _ids(page) == left and 'every line' not in str(page)
+        assert [_ids(card) for card in listed] == [left] and 'every line' not in str(listed)
+
+
+def test_a_list_drops_every_text_about_the_whole_card(store):
+    told = {
+        'user_title': 'from every line', 'user_overview': 'from every line', 'user_corrections': [{'x': 'from every line'}],
+        'user_corrections_compressed': b'from every line', 'plugins_results': ['from every line'],
+        'apps_results': ['from every line'], 'live_summary': {'x': 'from every line'},
+    }  # fmt: skip
+    shown = media_disclosure.without_named_lines(_stored(store, _mark(ids=['c']), **told))
+    assert 'every line' not in str(shown) and not set(told) & set(shown)
+
+
+@pytest.mark.parametrize('owner', [True, False])
+def test_a_page_of_a_card_without_recordings_in_an_account_without_deletions(store, owner):
+    """Nobody has to look a marker up to know the line that the card itself names."""
+    row = _stored(store, _mark(ids=['c']), external_data={}, sync_merged_from=[])
+    del row['v3_recording_ids']
+    (card,) = media_disclosure.visible_cards(UID, [row], owner=owner)
+    assert _ids(card) == ['a'] and 'every line' not in str(card)
+
+
+def _plain(store, **fields):
+    """A card without recordings that stores a line it names."""
+    known = dict(external_data={}, sync_merged_from=[], starred=True, updated_at=_at(20))
+    row = _stored(store, _mark(ids=['c']), **(known | fields))
+    del row['v3_recording_ids']
+    return row
+
+
+@pytest.mark.parametrize('owner', [True, False])
+@pytest.mark.parametrize('merged', [{}, _merge('first')])
+def test_the_page_of_a_card_without_recordings_replaces_the_copy_a_client_holds(store, merged, owner):
+    """Less a line it keeps its date and its star. Without a date a client would keep the whole card."""
+    read = media_disclosure.read_card(UID, 'card', _plain(store, external_data=merged), owner=owner)
+    assert _ids(read.view) == ['a'] and read.cut and read.holds_deleted
+    assert read.view['updated_at'] == _at(20) and read.view['starred'] is True
+
+
+@pytest.mark.parametrize('owner', [True, False])
+def test_only_the_owners_list_dates_a_card_without_recordings_less_a_line(store, owner):
+    (card,) = media_disclosure.visible_cards(UID, [_plain(store)], owner=owner)
+    assert _ids(card) == ['a'] and ('updated_at' in card) is owner
+
+
+def test_the_owner_reads_a_merged_card_without_recordings_without_a_look_at_its_sources(store, monkeypatch):
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', None)
+    read = media_disclosure.read_card(UID, 'card', _plain(store, external_data=_merge('first')), owner=True)
+    assert _ids(read.view) == ['a']
+
+
+def test_the_owners_list_asks_for_the_lines_of_such_a_card_too(store):
+    """A list row without its lines and without recordings needs no other look when the account has no deletion."""
+    full = _stored(store, _mark(ids=['c']))
+    del full['v3_recording_ids']
+    row, asked = {key: value for key, value in full.items() if key != 'transcript_segments'}, []
+    (card,) = media_disclosure.visible_cards(UID, [row], owner=True, load=lambda ids: asked.append(ids) or [full])
+    assert asked == [['card']] and _ids(card) == ['a'] and 'every line' not in str(card)
+
+
+@pytest.mark.parametrize('owner', [True, False])
+@pytest.mark.parametrize('mark, ends', [(_mark(ids=['gone-too']), 0), (_mark(start=_at(50), end=_at(60)), 1)])
+def test_a_card_without_recordings_is_shown_as_stored_whatever_its_clock_says(store, mark, ends, owner):
+    """It stores no line that its mark names, and nothing else can take one from it."""
+    row = _stored(store, mark)
+    row.update(v3_recording_ids=None, finished_at=_at(ends))
+    assert media_disclosure.project_card(UID, 'card', row, owner=owner) == row
+
+
+@pytest.mark.parametrize('owner', [True, False])
+@pytest.mark.parametrize(
+    'clocks', [{}, dict(started_at=None, finished_at=None), dict(started_at=_at(10), finished_at=_at(0))]
+)
+def test_a_named_line_is_left_out_whatever_the_clocks_of_the_card_say(store, clocks, owner):
+    row = _stored(store, _mark(ids=['c']), external_data={}, sync_merged_from=[])
+    row.update(v3_recording_ids=None, client_processing={'overview': 'from every line'}, **clocks)
+    page = media_disclosure.project_card(UID, 'card', deepcopy(row), owner=owner)
+    assert _ids(page) == ['a'] and 'every line' not in str(page)
+    shown = media_disclosure.without_named_lines(row)
+    assert _ids(shown) == ['a'] and 'every line' not in str(shown)
+
+
+def test_a_deleted_time_counts_for_a_card_that_ends_before_it_starts(store):
+    row = _stored(store, _mark(start=_at(2), end=_at(3)))
+    row.update(started_at=_at(0), finished_at=_at(-5))
+    shown = media_disclosure.without_named_lines(row)
+    assert 'c' not in _ids(shown) and 'every line' not in str(shown)
+    assert media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
+
+
+def test_a_deleted_time_between_the_lines_takes_the_notes_of_a_card_that_ends_before_it_starts(store):
+    row = _stored(store, _mark(start=_at(1.2), end=_at(1.8)))
+    row.update(started_at=_at(0), finished_at=_at(-5))
+    shown = media_disclosure.without_named_lines(row)
+    assert _ids(shown) == ['a', 'c'] and 'every line' not in str(shown)
+
+
+def test_a_line_that_only_touches_a_deleted_time_is_not_of_it(store):
+    row = _stored(store, None)
+    store._rows['source']['deleted_spans'] = [_claim('gone', 1, 2)]
+    assert not media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
+    # The card itself names a time only when the words there could not be read. A line of it can hold them.
+    row[UNMARKED] = _mark(start=_at(1), end=_at(2))
+    assert media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
+
+
+def test_nothing_is_saved_when_nobody_can_read_what_was_deleted_since(store, monkeypatch):
+    row = _stored(store, None)
+    refuse = media_disclosure.refuse_deleted_text(UID, 'card', deepcopy(row))
+    refuse(None)
+
+    def unavailable(*_, **__):
+        raise ServiceUnavailable('synthetic')
+
+    monkeypatch.setattr(media_disclosure, '_marked_now', unavailable)
+    with pytest.raises(ProcessingPersistenceFenced, match='deletion_state_unreadable'):
+        refuse(None)
+
+
+@pytest.mark.parametrize(
+    'mark, whole', [(_mark(ids=['c']), False), (_mark(start=_at(2), end=_at(3)), False), (None, True)]
+)
+def test_lines_that_could_not_be_decoded_can_hold_the_named_one(store, mark, whole):
+    """An empty transcript says that no line is left. One that could not be decoded says nothing."""
+    undecoded, empty = _stored(store, mark, lines=UndecodedLines()), _stored(store, mark, lines=[])
+    assert (media_disclosure.without_named_lines(undecoded) is undecoded) is whole
+    assert media_disclosure.read_card(UID, 'card', undecoded, owner=True).holds_deleted is not whole
+    if mark == _mark(ids=['c']):
+        assert media_disclosure.without_named_lines(empty) is empty
+
+
+@pytest.mark.parametrize('mark', [[{}], ['bad'], 'broken', dict(ids=['x']), _mark(ids=['gone-too'])])
+def test_a_mark_that_says_nothing_of_the_card_brings_back_no_word(store, mark):
+    """A word at one instant stays only on a card with a mark that counts. This one was hidden before."""
+    lines = [LINES[0], dict(SPEECH[0], id='word', start=1.5, end=1.5)]
+
+    def shown(mark):
+        row = _stored(store, mark, lines=lines)
+        store._rows['source']['deleted_spans'] = [_claim('gone', 2, 3)]
+        return _ids(media_disclosure.project_card(UID, 'card', row, owner=True))
+
+    assert shown(mark) == shown(None) == ['a']
+
+
+@pytest.mark.parametrize('second', [3, 3.5])
+def test_a_named_time_after_the_end_of_the_card_takes_a_word_said_there(store, second):
+    word = dict(SPEECH[0], id='word', start=second, end=second)
+    row = _stored(store, _mark(start=_at(second), end=_at(5)), lines=[LINES[0], word])
+    row['finished_at'] = _at(3)
+    assert _ids(media_disclosure.without_named_lines(row)) == ['a']
+    assert media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
+
+
+@pytest.mark.parametrize('spans, said', [((0.3, 1), (0.1, 0.1 + 0.2)), ((2, 3), (1, 2.0000001))])
+def test_a_list_and_the_page_compare_the_same_seconds(store, spans, said):
+    line = dict(SPEECH[0], id='edge', start=said[0], end=said[1])
+    row = _stored(store, _mark(start=_at(spans[0]), end=_at(spans[1])), lines=[line, dict(LINES[1], start=5, end=6)])
+    row['finished_at'] = _at(60)
+    page = media_disclosure.project_card(UID, 'card', deepcopy(row), owner=True)
+    assert _ids(media_disclosure.without_named_lines(row)) == _ids(page) == ['c']
+    assert media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
+
+
+@pytest.mark.parametrize('second, holds', [(1.9, False), (2, True), (2.5, True), (3, True), (3.1, False)])
+def test_nothing_is_made_from_a_word_on_the_edge_of_a_deleted_time(store, second, holds):
+    word = dict(SPEECH[0], id='word', start=second, end=second)
+    row = _stored(store, _mark(start=_at(2), end=_at(3)), lines=[LINES[0], word])
+    assert ('word' not in _ids(media_disclosure.without_named_lines(row))) is holds
+
+
+@pytest.mark.parametrize('broken', [dict(start=True, end=2), dict(start=2, end=False), dict(start='2', end=3), {}])
+def test_a_line_whose_times_say_nothing_goes_with_a_deleted_time_that_reaches_the_card(store, broken):
+    row = _stored(
+        store, _mark(start=_at(2), end=_at(3)), lines=[LINES[0], dict(id='odd', text='from every line', **broken)]
+    )
+    shown = media_disclosure.without_named_lines(row)
+    assert 'every line' not in str(shown)
+
+
+@pytest.mark.parametrize('notes', [False, 0, '', [], None])
+def test_notes_that_are_none_say_nothing(store, notes):
+    row = _stored(store, _mark(ids=['c']))
+    row['structured'] = notes
+    assert _ids(media_disclosure.without_named_lines(row)) == ['a']
+    assert _ids(media_disclosure.project_card(UID, 'card', row, owner=True)) == ['a']

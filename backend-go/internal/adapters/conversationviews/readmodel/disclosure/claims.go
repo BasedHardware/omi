@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // window is a stretch of wall-clock time; a one-instant claim has start == end.
@@ -14,10 +13,12 @@ type window struct{ start, end time.Time }
 
 func (w window) overlaps(o window) bool { return w.start.Before(o.end) && w.end.After(o.start) }
 
+func (w window) equal(o window) bool { return w.start.Equal(o.start) && w.end.Equal(o.end) }
+
 // interval is media_disclosure._interval: a span with two readable ends in order.
 func interval(start, end any) (window, error) {
-	a, okA := pyvalue.Instant(start)
-	b, okB := pyvalue.Instant(end)
+	a, okA := instant(start)
+	b, okB := instant(end)
 	if !okA || !okB || !a.Before(b) {
 		return window{}, ErrHidden
 	}
@@ -27,8 +28,8 @@ func interval(start, end any) (window, error) {
 // claimWindow is _claim_window: the planner claims a recording that added one single-instant
 // word with start == end.
 func claimWindow(claim map[string]any) (window, error) {
-	a, okA := pyvalue.Instant(claim["start"])
-	b, okB := pyvalue.Instant(claim["end"])
+	a, okA := instant(claim["start"])
+	b, okB := instant(claim["end"])
 	if okA && okB && a.Equal(b) {
 		return window{a, a}, nil
 	}
@@ -43,6 +44,7 @@ type claims struct {
 	cleanOf   []any                       // the deletions the card's text was written again without
 	clean     []window                    // their part of removed
 	named     map[string]bool             // ids of deleted lines the card itself names
+	times     []window                    // the deleted times that the card itself names, part of removed
 	reach     []window                    // per recording, from its first claim of the card to its last
 	others    map[string][]map[string]any // other cards' claims, by card
 	elsewhere []map[string]any            // other live cards' claims without readable bounds
@@ -121,8 +123,9 @@ func (c *claims) remove(item any) error {
 	return err
 }
 
-// leaveOut is _unmarked: the deleted lines the card itself names, by id, or a whole time when their
-// words could not be read. A mark that says neither hides nothing: the living words must not go with it.
+// leaveOut is _unmarked: the deleted lines the card itself names, by id, or the whole time of a named
+// deletion when their words could not be read. A mark that says neither hides nothing: the living words
+// must not go with it. Its time is a stored timestamp, never text, so that Python reads the same one.
 func (c *claims) leaveOut(field any) {
 	c.named = map[string]bool{}
 	for _, item := range as[[]any](field) {
@@ -132,11 +135,17 @@ func (c *claims) leaveOut(field any) {
 				c.named[id], known = true, true
 			}
 		}
-		if cut, err := interval(mark["start"], mark["end"]); !known && err == nil {
-			c.removed = append(c.removed, cut)
+		_, whose := validID(mark["conversation_id"])
+		start, okStart := mark["start"].(time.Time)
+		end, okEnd := mark["end"].(time.Time)
+		if cut, err := interval(start, end); !known && whose && okStart && okEnd && err == nil {
+			c.removed, c.times = append(c.removed, cut), append(c.times, cut)
 		}
 	}
 }
+
+// names reports a deleted time that the card itself names.
+func (c *claims) names(gone window) bool { return slices.ContainsFunc(c.times, gone.equal) }
 
 // without is the card without the lines it names, and whether it stores one of them. Lines that were
 // not read, or not decoded, could still hold a named one.
@@ -188,7 +197,7 @@ func (c *claims) ownerText(row readmodel.Row) (readmodel.Row, error) {
 	}
 	if len(c.removed) > 0 {
 		card, ok := bounds(row)
-		if c.withheld || !ok || slices.ContainsFunc(c.removed, func(w window) bool { return reaches(row, card, w) }) {
+		if c.withheld || !ok || slices.ContainsFunc(c.removed, func(w window) bool { return reaches(row, card, w, c.names(w)) }) {
 			return nil, ErrHidden
 		}
 	}
@@ -198,8 +207,8 @@ func (c *claims) ownerText(row readmodel.Row) (readmodel.Row, error) {
 
 // bounds are the card's own readable ends, in any order, as project_card compares them.
 func bounds(row readmodel.Row) (window, bool) {
-	start, okA := pyvalue.Instant(row["started_at"])
-	end, okB := pyvalue.Instant(row["finished_at"])
+	start, okA := instant(row["started_at"])
+	end, okB := instant(row["finished_at"])
 	return window{start, end}, okA && okB
 }
 
@@ -212,7 +221,7 @@ func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 	}
 	var cuts []window
 	for _, cut := range c.removed {
-		if reaches(row, card, cut) {
+		if reaches(row, card, cut, c.names(cut)) {
 			cuts = append(cuts, cut)
 		}
 	}
@@ -224,14 +233,14 @@ func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 	if len(cuts) == 0 && !named && c.whole(row, card, owned) {
 		return row, false, nil
 	}
-	reduced, err := cut(rest, cuts, owned)
+	reduced, err := cut(rest, cuts, owned, named || slices.ContainsFunc(cuts, c.names))
 	if err == nil {
 		if c.retold(row, reduced, card, cuts) {
 			reduced["structured"] = notes(row)
 		}
 		// A transient claim boundary must not outrank the complete card when the claim
 		// catches up. A deletion must replace an already cached copy of the full card.
-		if at, ok := pyvalue.Instant(row["updated_at"]); ok {
+		if at, ok := instant(row["updated_at"]); ok {
 			if (named || len(cuts) > 0) && c.latest.After(at) {
 				at = c.latest
 			}
@@ -246,7 +255,7 @@ func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 func (c *claims) retold(row, reduced readmodel.Row, card window, cuts []window) bool {
 	count := func(windows []window, w window) (n int) {
 		for _, other := range windows {
-			if other.start.Equal(w.start) && other.end.Equal(w.end) {
+			if other.equal(w) {
 				n++
 			}
 		}
@@ -332,7 +341,7 @@ func (c *claims) pause(gap window) bool {
 }
 
 func touches(claim map[string]any, card window) bool {
-	start, okA := pyvalue.Instant(claim["start"])
-	end, okB := pyvalue.Instant(claim["end"])
+	start, okA := instant(claim["start"])
+	end, okB := instant(claim["end"])
 	return !okA || !okB || window{start, end}.overlaps(card)
 }
