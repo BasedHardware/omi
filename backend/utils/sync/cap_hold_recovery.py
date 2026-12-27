@@ -6,6 +6,7 @@ content persistence and idempotent usage settlement succeed, including silence.
 
 from functools import partial
 import logging
+import os
 import threading
 import time
 
@@ -17,7 +18,7 @@ from prometheus_client import Counter
 from config.cap_recovery_pacing import BURST_SECONDS as PACING_BURST_SECONDS, limits as pacing_limits
 from config.rate_card import recording_units_per_hour
 from config.stt_cap_dispatch import recovery_admission_enabled as enabled, any_recovery_admission_enabled, hold_lane
-from database import users as users_db
+from database import legal_holds, users as users_db
 from database import sync_cap_holds, sync_cap_recovery, cap_recovery_pacing
 from utils.stt.allowance_session import Operation, track
 from utils.analytics import record_usage
@@ -438,6 +439,13 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
         await run_blocking(storage_executor, directory.cleanup)
 
 
+def _retention_enabled() -> bool:
+    value = os.getenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'false')
+    if value not in ('true', 'false'):
+        logger.warning('event=cap_hold_retention outcome=invalid_setting')
+    return value == 'true'
+
+
 def _storage_disabled(uid: str) -> bool:
     owner = cap_hold.get_firestore_client().collection('users').document(uid)
     data = owner.get(field_paths=['private_cloud_sync_enabled'], timeout=2, retry=None).to_dict() or {}
@@ -460,6 +468,8 @@ def _copy_confirmed(row: dict, receipt: dict) -> bool | None:
         and type(receipt.get('purged_count')) is int
         and receipt['purged_count'] == 0
         and type(receipt.get('segments')) is int
+        and type(row.get('whole_audio_segments')) is int
+        and row['whole_audio_segments'] == receipt['segments']
         and isinstance(parts, dict)
         and parts
         and len(parts) == receipt['segments']
@@ -479,7 +489,7 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
             if not go_session.is_handle(job) or type(receipt.get('segments')) is not int:
                 return {}
             # Bound this optional lookup independently of the terminal receipt.
-            lookup = sync_executor.submit(go_session.status, uid, job)
+            lookup = sync_executor.submit(go_session.status, uid, job, timeout=1)
             try:
                 status = lookup.result(timeout=1) or {}
             finally:
@@ -487,7 +497,8 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
             if (
                 status.get('job_id') != job
                 or status.get('status') != 'completed'
-                or status.get('total_segments') != receipt['segments']
+                or type(status.get('total_segments')) is not int
+                or status['total_segments'] != receipt['segments']
             ):
                 return {}
             result = status['result']
@@ -498,7 +509,14 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
             return {}
         ids = sorted(set(new + updated))
         if ids and len(ids) <= 128 and all(isinstance(key, str) and 0 < len(key) <= 128 for key in ids):
-            return {'retained_conversation_ids': ids, 'retained_segments': result.get('total_segments')}
+            total = result.get('total_segments')
+            if (
+                type(total) is not int
+                or not 0 < total <= 128
+                or (job.startswith('bp_go_') and total != receipt['segments'])
+            ):
+                return {'retained_conversation_ids': ids}
+            return {'retained_conversation_ids': ids, 'retained_segments': total}
     except Exception:
         logger.warning('event=cap_hold_retention outcome=link_unknown')
     return {}
@@ -507,6 +525,13 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
 def _retain_source(uid: str, snapshot: Any, row: dict, receipt: dict, reason: str) -> None:
     # Settlement can race a purge, another sweep or owner cancellation.
     links = _retained_links(uid, row, receipt)
+    # Serialize the decision with the compatible rollback reader. Keep the
+    # optional RPC outside the gate and compare the manifest again inside it.
+    with legal_holds.background_erase_gate(uid):
+        _park_source(snapshot, row, reason, links)
+
+
+def _park_source(snapshot: Any, row: dict, reason: str, links: dict) -> None:
     fresh = snapshot.reference.get(timeout=5, retry=None)
     current = fresh.to_dict() or {}
     if any(current.get(k) != row.get(k) for k in ('state', 'audio_path', 'audio_generation', 'batch_job_id')):
@@ -520,6 +545,8 @@ def _retain_source(uid: str, snapshot: Any, row: dict, receipt: dict, reason: st
             'cleanup_pending': False,
             'retention_reason': reason,
             'retained_at': firestore.SERVER_TIMESTAMP,
+            # Firestore order_by excludes absent fields before applying LIST_LIMIT.
+            'listed_at': firestore.DELETE_FIELD,
             **links,
             'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT,
         },
@@ -535,7 +562,7 @@ def _erase_after_processing(uid: str, snapshot: Any, row: dict, receipt: dict | 
             saved = _copy_confirmed(row, receipt or {})
         except Exception:
             saved = None
-        if saved is not True:
+        if _retention_enabled() and saved is not True:
             try:
                 disabled = _storage_disabled(uid)
             except Exception:
@@ -555,10 +582,15 @@ def _erase_after_processing(uid: str, snapshot: Any, row: dict, receipt: dict | 
 
 
 def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
-    if row.get('failed_reconciliation'):
-        snapshot.reference.update({'state': 'retained', 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT})
-        return  # Siblings finalized, but the held ledger must not claim failed audio was transcribed.
-    if not row.get('settled'):
+    fresh = snapshot.reference.get(timeout=5, retry=None)
+    current = fresh.to_dict() or {}
+    if current.get('state') != 'completed' or any(
+        current.get(k) != row.get(k) for k in ('audio_path', 'audio_generation', 'batch_job_id')
+    ):
+        return
+    row = current
+    failed = row.get('failed_reconciliation')
+    if not failed and not row.get('settled'):
         meta = cap_hold.metadata(uid, row)
         if meta.get('content_id') and not row.get('ledger_already_settled'):
             if not sync_cap_holds.settle_hold(
@@ -569,12 +601,18 @@ def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
                 len(row.get('piece_receipts') or {}),
             ):
                 raise RuntimeError('hold content ledger ownership changed')
-        # Commit the cleanup obligation with settlement, before the first erase attempt.
-        snapshot.reference.update({'settled': True, 'cleanup_pending': not row.get('retain_audio')})
-    if row.get('retain_audio'):
-        snapshot.reference.update({'state': 'retained', 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT})
-    else:
-        _erase_after_processing(uid, snapshot, row)
+    # A stale completion cannot re-arm cleanup or replace a terminal decision.
+    if failed or row.get('retain_audio'):
+        update = {'state': 'retained', 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT}
+        if not failed:
+            update.update(settled=True, cleanup_pending=False)
+        snapshot.reference.update(update, option=firestore.LastUpdateOption(fresh.update_time))
+        return
+    if not row.get('settled'):
+        update = {'settled': True, 'cleanup_pending': True}
+        snapshot.reference.update(update, option=firestore.LastUpdateOption(fresh.update_time))
+        row.update(update)
+    _erase_after_processing(uid, snapshot, row)
 
 
 async def _scope(uid: str, row: dict) -> tuple[str | None, HeldRecoverySkipOutcome | None]:
@@ -600,6 +638,8 @@ async def _selected_lane(uid: str, row: dict) -> str | None:
 
 async def recovery_skip(uid: str, row: dict) -> HeldRecoverySkipOutcome | None:
     """Why this hold is out of recovery scope, or None when it is selected."""
+    if cap_hold.retained_after_processing(row):
+        return None
     return (await _scope(uid, row))[1]
 
 
@@ -688,7 +728,7 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
     """One explicitly selected manifest, retaining existing claim/receipt fences."""
     row = snapshot.to_dict() or {}
     if row.get('state') == 'retained':
-        return False
+        return cap_hold.retained_after_processing(row)
     lane = await _selected_lane(uid, row)
     if lane is None:
         return False
@@ -740,9 +780,10 @@ async def recover_selected(uid: str, snapshot: Any) -> bool:
                     batch_job_id=admitted.batch_job_id or '',
                 ),
             )
-            handoff = {'state': 'batch_admitted', 'batch_job_id': admitted.batch_job_id}
+            handoff: dict[str, Any] = {'state': 'batch_admitted', 'batch_job_id': admitted.batch_job_id}
             if admitted.whole_audio:
                 handoff['whole_audio_job'] = admitted.batch_job_id
+                handoff['whole_audio_segments'] = admitted.whole_segments
             if not await _save(uid, snapshot, row, handoff):
                 return False
             # finish_handoff settles the batch and checks audio custody independently.

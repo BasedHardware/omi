@@ -523,7 +523,7 @@ async def test_settled_cleanup_resumes_through_sweep_after_release(artifacts, au
     monkeypatch.setattr(recovery, '_storage_disabled', lambda _: True)
     row.update(state='completed', finalized=True)
     snapshot.reference.path = 'users/synthetic/stt_cap_holds/hold'
-    snapshot.reference.update.side_effect = row.update
+    snapshot.reference.update.side_effect = lambda fields, **kwargs: row.update(fields)
     snapshot.to_dict = lambda: dict(row)
     monkeypatch.setattr(recovery.cap_hold, 'metadata', lambda *_: {})
     monkeypatch.setattr(redrive, 'enabled', lambda: True)
@@ -570,6 +570,7 @@ async def test_stale_cleanup_discovery_cannot_erase_retained_audio(artifacts, ch
 
 @pytest.fixture
 def settled_source(artifacts, monkeypatch):
+    monkeypatch.setenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'true')
     row, _, _, _, snapshot = artifacts
     snapshot.id = 'hold'
     snapshot.to_dict = lambda: dict(row)
@@ -603,6 +604,7 @@ async def test_projected_audio_requires_complete_copy(
     row.update(state='batch_admitted', batch_job_id=job)
     if whole:
         row['whole_audio_job'] = job
+        row['whole_audio_segments'] = len(parts)
     receipt = dict(job_id=job, projected=True, cancelled=False, purged_count=0, seconds=5 if 'saved' in outcomes else 0)
     if saved is not None:
         receipt.update(segments=len(parts), audio_parts=parts, remaining_audio_saved=saved)
@@ -631,7 +633,7 @@ async def test_projected_audio_requires_complete_copy(
         assert not row['cleanup_pending'] and row['next_attempt_at'] == recovery.cap_hold.RETAINED_NEXT_ATTEMPT_AT
         assert objects == paths
         assert not await recovery.finish_handoff('synthetic', snapshot)
-        assert not await recovery.recover_selected('synthetic', snapshot)
+        assert await recovery.recover_selected('synthetic', snapshot)
         with legal_holds.destructive_operation_gate('synthetic', kind=legal_holds.AUDIO_GATE_KIND):
             recovery._erase('synthetic', snapshot, row)
         assert not objects

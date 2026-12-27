@@ -98,11 +98,17 @@ def erase(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
 
 
 def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
-    if row.get('cleanup_pending'):
-        # A rotating sweep can hold a stale snapshot. Never act on a replaced or retained manifest.
-        row = snapshot.reference.get().to_dict() or {}
-        if not cleanup_due(row):
+    if row.get('cleanup_pending') or row.get('state') in ('batch_admitted', 'completed'):
+        # This also runs in the rollback version with retention disabled.
+        current = snapshot.reference.get(timeout=5, retry=None).to_dict() or {}
+        if (
+            any(current.get(k) != row.get(k) for k in ('state', 'audio_path', 'audio_generation', 'batch_job_id'))
+            or current.get('retain_audio')
+            or current.get('failed_reconciliation')
+            or (row.get('state') != 'batch_admitted' and not cleanup_due(current))
+        ):
             raise RuntimeError('cleanup manifest changed')
+        row = current
     elif row.get('live_custody_version') == 4:
         # Ingest proofs are written in a separate conversation transaction and
         # may be newer than the coordinator's in-memory completion checkpoint.
