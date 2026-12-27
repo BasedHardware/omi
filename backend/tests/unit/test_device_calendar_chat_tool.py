@@ -409,3 +409,19 @@ def test_past_calendar_list_reports_unsearched_months(calendar_tools, recent):
         assert '1 shown; more may exist' in result
     else:
         assert 'No calendar events found in the scanned portion of the range' in result
+
+
+@pytest.mark.parametrize('full_page', [False, True])
+def test_phone_search_distinguishes_a_full_answer_from_an_exhausted_scan(calendar_tools, store, full_page):
+    _google_disconnected(calendar_tools)
+    store.integrations['device_calendar'] = {'connected': True}
+    store.meetings = [_meeting('Lunch with Riley', _hour(-1))]
+    if full_page:
+        store.meetings.extend(_meeting(f'Sync {i}', _hour(-2 - i)) for i in range(199))
+        store.meetings.append(_meeting('Offsite with Riley', _hour(-300)))
+
+    result = _run(calendar_tools, search_query='Riley', max_results=1)
+
+    assert 'Lunch with Riley' in result
+    assert ('1 shown; more may exist' if full_page else '1 found') in result
+    assert len(store.list_calls) == 1

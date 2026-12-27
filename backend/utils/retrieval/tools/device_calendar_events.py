@@ -31,6 +31,7 @@ DEVICE_MEETING_MAX_PAGES = 10
 class DeviceCalendarResult:
     events: List[Dict[str, Any]]
     truncated: bool
+    more_may_exist: bool = False
 
 
 def device_calendar_connected(uid: str) -> bool:
@@ -160,7 +161,7 @@ def read_device_events(
             else:
                 complete = sum(event_start(e) <= boundary for e in candidates)
             if complete >= max_results:
-                return DeviceCalendarResult(events, truncated=False)
+                return DeviceCalendarResult(events, truncated=False, more_may_exist=True)
         if not fresh or boundary is None:
             # A full page with no progress can still hide rows at the same timestamp.
             return DeviceCalendarResult(events, truncated=True)

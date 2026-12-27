@@ -775,7 +775,7 @@ async def _device_calendar_events_response(
             "Calendar Events",
             shown=len(shown),
             order="newest first" if newest_first else "soonest first",
-            more_may_exist=len(events) > len(shown),
+            more_may_exist=device_result.more_may_exist or len(events) > len(shown),
         )
         + "\n"
         + DEVICE_CALENDAR_SOURCE_NOTE
