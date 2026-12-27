@@ -41717,7 +41717,7 @@
       "user_impact": "Audio of a conversation the owner deleted may still be stored.",
       "scope": "gmp-cloud-run omi_go_session_audio_purge_passes_total from the Python service that holds the conversation purge lease. Reads session_audio_purge_jobs.",
       "verification": "overdue means a row whose overdue_at has passed: no run gave it an answer within an hour of its due time. Runs answered held (legal hold) or kept (the conversation is still there) are not overdue. Search the backend-sync logs for kind=session_audio. Series absent until this change is serving; provision after backend, backend-sync and backend-listen have rolled, since any of them can hold the lease",
-      "safe_next_action": "Fix the failing run (account gate, bucket access, or a consumer that predates the route); the row is redriven by itself. Never delete rows by hand.",
+      "safe_next_action": "Fix the failing run (account gate, bucket access, or a consumer that predates the route); the row is redriven by itself. If omi_sync_original_cleanup_records{state=\"late\"} is above 0, originals wait past 15 days: read the reasons with backend/scripts/list_late_originals.py. Never delete rows by hand.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },
     "labels": {

@@ -632,6 +632,7 @@ _add(
         base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
     )
 )
+_add(DriverEntry('database.session_audio_purge_jobs.shared_originals', base={'uid': UID}))
 # Deletes that still owe their erasure: one single-field ``accepted_at`` range in their queue.
 _add(
     DriverEntry(
@@ -5859,6 +5860,7 @@ for _entry in (
     DriverEntry(
         'database.archive_links.manual_target',
         base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
+        neutrals={'sure': (True, 'what an unclear answer means, after the same lookup')},
     ),
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',

@@ -16,10 +16,12 @@ docs/listen_pusher_pipeline/changes/2026-12-23-go-session-audio-purge.md.
 """
 
 import hashlib
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 from uuid import uuid4
 
+from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
 from config.record_wal_duplicate import MERGE_TARGET_FIELD
@@ -47,6 +49,8 @@ from database.privacy_check_metrics import ORIGINAL_DECISIONS, ORIGINAL_OPEN_LIM
 PASSES = (timedelta(hours=1), timedelta(hours=24))
 # A run answers each pass with a new schedule. One this late means nothing is running or every run fails.
 OVERDUE_AFTER = timedelta(hours=1)
+# Rows of one account that a delete looks at again. An account with more has only this many looked at.
+SHARED_LIMIT = 1000
 # Deleted cards whose rows one recording's row replaces. Each costs its delete a read. The rest keep their own.
 MAX_CARDS = 20
 
@@ -213,8 +217,8 @@ def _original_schedule(at):
     return {'original_due': at, 'original_overdue_at': at + OVERDUE_AFTER}
 
 
-def owe_originals(uid, cid, outcome):
-    client = get_firestore_client()
+def owe_originals(uid, cid, outcome, *, firestore_client=None):
+    client = firestore_client if firestore_client is not None else get_firestore_client()
     job = hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40]
     ref = _ref(client, job)
     now = _now()
@@ -229,6 +233,8 @@ def owe_originals(uid, cid, outcome):
             return False
         # Distinct payload and clocks: chunk-only consumers cannot retire this row.
         fields = dict(originals=True, original_owner=uid, original_id=cid, armed_at=now, last_outcome=outcome)
+        if 'original_merged_into' in previous:  # From ``kept_originals``: only this row still says it.
+            fields['original_merged_into'] = previous['original_merged_into']
         if outcome == 'open':
             fields.update(_original_schedule(now + timedelta(minutes=10)), original_open=now)
         tx.set(ref, fields)
@@ -238,6 +244,26 @@ def owe_originals(uid, cid, outcome):
         ORIGINAL_DECISIONS.labels('opened').inc()
         if outcome == 'shared':
             ORIGINAL_DECISIONS.labels('shared').inc()
+
+
+def shared_originals(uid):
+    """The rows of deletes that had to leave an original to another conversation, by the conversation deleted."""
+    query = (
+        get_firestore_client()
+        .collection(SESSION_AUDIO_COLLECTION)
+        .where(filter=firestore.FieldFilter('original_owner', '==', uid))
+        .where(filter=firestore.FieldFilter('last_outcome', '==', 'shared'))
+        .limit(SHARED_LIMIT)
+    )
+    return {row.get('original_id'): row for row in query.stream(timeout=2, retry=None)}
+
+
+def settle_shared(row):
+    """Nothing is left of what this row stands for. One that was armed again meanwhile stays."""
+    option = get_firestore_client().write_option(last_update_time=row.update_time)
+    with suppress(FailedPrecondition, NotFound):
+        row.reference.delete(option=option)
+        ORIGINAL_DECISIONS.labels('erased').inc()
 
 
 def _run_originals(client, snapshot, row, sweep):
@@ -276,7 +302,7 @@ def _run_originals(client, snapshot, row, sweep):
                 'dispatched_at': firestore.DELETE_FIELD,
                 'last_outcome': outcome,
                 'attempts': 0,
-                'round': row.get('round', 0) + int(outcome == 'open'),
+                'round': row.get('round', 0) + int(outcome in ('open', 'paused')),
             },
             option=option,
         )

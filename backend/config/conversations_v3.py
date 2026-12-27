@@ -134,7 +134,8 @@ def released_audio_purge_paused() -> bool:
     """Keep stored sound that outlives a deleted conversation until it is checked for speech no card shows.
 
     Paused, the sweep leaves ``v3_audio_purge_pending`` owed, and a conversation delete leaves an upload original that
-    other conversations are linked to. Account erasure and operator erasures never ask. ``false`` resumes both.
+    other conversations are linked to. A delete that still waits for the links of an original stays owed too. Account
+    erasure and operator erasures never ask. ``false`` resumes all of it.
     """
     return default_on('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')
 

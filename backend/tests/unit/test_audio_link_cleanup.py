@@ -16,6 +16,8 @@ def test_inline_selection(monkeypatch, enabled):
     lookup = Mock(return_value=set())
     monkeypatch.setattr(purge, '_open_paths', lookup)
     monkeypatch.setattr(purge.jobs, 'owe_originals', Mock())
+    monkeypatch.setattr(purge.jobs, 'shared_originals', lambda uid: {})
+    monkeypatch.setattr(purge, '_is_needed_by', lambda uid, deleting, name: name != deleting)
     rng = random.Random(17)
     for _ in range(100):
         items = []
@@ -41,6 +43,49 @@ def test_inline_selection(monkeypatch, enabled):
         assert lookup.call_count == int(enabled and matches)
     if not enabled:
         purge.jobs.owe_originals.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'metadata, names',
+    [
+        ({}, set()),
+        ({'conversation_id': 'a'}, {'a'}),
+        ({'conversation_id': 'unknown', 'final_conversation_ids': '["b"]'}, {'b'}),
+        ({'conversation_id': 'multiple', 'conversation_ids': '["a", "b"]'}, {'a', 'b'}),
+        ({'conversation_id': 'multiple', 'final_conversation_ids': '["b"]'}, {'multiple', 'b'}),
+        ({'conversation_id': 'multiple', 'conversation_ids': '["a"]'}, {'multiple', 'a'}),
+        ({'conversation_id': 'a', 'conversation_ids': '["b"]', 'final_conversation_ids': '["c"]'}, {'a', 'b', 'c'}),
+        ({'conversation_id': 'a', 'conversation_ids': '"a"'}, None),
+        ({'conversation_id': 'a', 'conversation_ids': '["a", 1]'}, None),
+        ({'conversation_id': 'a', 'conversation_ids': '["a", ""]'}, None),
+        ({'conversation_id': 'a', 'conversation_ids': ''}, None),
+        ({'conversation_id': 'a', 'final_conversation_ids': '{"a": 1}'}, None),
+    ],
+)
+def test_what_an_original_names(metadata, names):
+    assert purge._names(metadata) == names
+
+
+def test_each_conversation_is_looked_up_once_and_none_after_a_failure():
+    look = Mock(side_effect=lambda name: name == 'living')
+    needs = purge._Needs(look)
+    assert not needs.any([]) and not needs.any(['gone']) and needs.any(['gone', 'living'])
+    assert needs.any(['new', 'living']) and look.call_count == 2, 'one that lives is enough'
+    look.side_effect = RuntimeError('down')
+    for name in ('new', 'new', 'newer'):
+        with pytest.raises(RuntimeError):
+            needs.any(['gone', name])
+    assert look.call_count == 3 and needs.any(['newer', 'living']) and not needs.any(['gone'])
+
+
+@pytest.mark.parametrize('paused', [True, False])
+def test_an_open_row_erases_nothing_while_the_purge_is_paused(monkeypatch, paused):
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', str(paused).lower())
+    monkeypatch.setattr(purge.jobs, 'shared_originals', lambda uid: {})
+    bucket = Mock()
+    bucket.list_blobs.return_value = []
+    outcome = purge.delete_linked_originals(bucket, 'u', 'c', real_gcs=False, replay=True)
+    assert outcome == ('paused' if paused else 'erased') and bucket.list_blobs.called != paused
 
 
 def test_open_rows_are_checked_by_owner_and_path(monkeypatch):
