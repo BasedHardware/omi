@@ -105,9 +105,20 @@ func TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid(t *testing.T) {
 	if code, got := call(uid, dryRun); code != http.StatusOK || got != reply("processing", 2, 16) {
 		t.Fatalf("dry run = %d %v", code, got)
 	}
+	store.PauseUncomparedHeld = true
+	for range 2 {
+		if code, _ := call(uid, key); code != http.StatusServiceUnavailable {
+			t.Fatalf("paused payment = %d, want retry", code)
+		}
+	}
+	if code, got := call(uid, dryRun); code != http.StatusOK || got != reply("processing", 2, 16) {
+		t.Fatalf("after pause = %d %v", code, got)
+	}
+	store.PauseUncomparedHeld = false
 	if code, got := call(uid, key); code != http.StatusOK || got != reply("processing", 2, 16) {
 		t.Fatalf("paid owner = %d %v", code, got)
 	}
+	store.PauseUncomparedHeld = true
 	if code, got := call(uid, key); code != http.StatusOK || got != reply("processing", 0, 0) {
 		t.Fatalf("retried call = %d %v", code, got)
 	}

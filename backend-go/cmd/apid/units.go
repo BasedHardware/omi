@@ -240,6 +240,7 @@ func (b *batch) userMigration() (apix.Unit, error) {
 
 func (b *batch) userAudio() (apix.Unit, error) {
 	store := sessionstore.New(b.audioPool, b.jobs)
+	store.PauseUncomparedHeld = os.Getenv("OMI_PAUSE_UNCOMPARED_HELD") == "1"
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
 	return userstail.AudioUnit(store), nil
 }

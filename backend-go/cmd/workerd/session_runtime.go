@@ -253,6 +253,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
+	store.PauseUncomparedHeld = os.Getenv("OMI_PAUSE_UNCOMPARED_HELD") == "1"
 	store.SecondError = cfg.session.chunkRecovery.on()
 	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly

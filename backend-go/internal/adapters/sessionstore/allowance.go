@@ -451,6 +451,13 @@ func (s *Store) processHeld(ctx context.Context, a queue.Admitting, key string, 
 		if !errors.Is(prior, pgx.ErrNoRows) {
 			return prior
 		}
+		if s.PauseUncomparedHeld && !mode.DryRun {
+			if mode.Rate > 0 {
+				return errors.New("uncompared paid release paused")
+			}
+			out.State = "waiting_choice"
+			return nil
+		}
 		remaining, known, err := releasable(ctx, tx, uid, plan)
 		if err != nil {
 			return err
