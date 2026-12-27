@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // instant is pre_pairing_quarantine.utc_datetime: a stored time, an ISO 8601 string or positive
@@ -27,18 +28,33 @@ func instant(v any) (time.Time, bool) {
 // isoFormat is datetime.fromisoformat over the forms a stored time takes; naive reads as UTC.
 func isoFormat(s string) (time.Time, bool) {
 	s = strings.Replace(s, "Z", "+00:00", 1)
-	if len(s) > 10 && s[10] == ' ' {
-		s = s[:10] + "T" + s[11:]
-	}
-	for _, layout := range []string{
-		"2006-01-02T15:04:05.999999999-07:00", "2006-01-02T15:04:05.999999999", "2006-01-02T15:04-07:00",
-		"2006-01-02T15:04", "2006-01-02",
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC().Truncate(time.Microsecond), true
+	for _, date := range []string{"2006-01-02", "20060102"} {
+		day, clock := s, ""
+		if len(s) > len(date) {
+			_, width := utf8.DecodeRuneInString(s[len(date):])
+			day, clock = s[:len(date)], s[len(date)+width:] // Any one character lies between them.
+		}
+		for _, layout := range clockLayouts(len(s) > len(date)) {
+			if t, err := time.Parse(date+"T"+layout, day+"T"+clock); err == nil {
+				return t.UTC().Truncate(time.Microsecond), true
+			}
 		}
 	}
 	return time.Time{}, false
+}
+
+// clockLayouts are the times of day Python reads: with or without colons, minutes, seconds and an offset, or none at all.
+func clockLayouts(timed bool) []string {
+	if !timed {
+		return []string{""}
+	}
+	var out []string
+	for _, clock := range []string{"15:04:05", "15:04", "15", "150405", "1504"} {
+		for _, zone := range []string{"-07:00", "", "-0700", "-07", "-07:00:00"} {
+			out = append(out, clock+zone)
+		}
+	}
+	return out
 }
 
 // number is a Python int or float; a bool is neither here.

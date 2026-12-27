@@ -3,6 +3,7 @@ package reviewstore
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -34,6 +35,36 @@ func TestDeletedBesideNeedsEveryRead(t *testing.T) {
 		if found, err := deletedBeside(failing, changes, living); !errors.Is(err, docstore.ErrDeletionsUnread) || found != nil {
 			t.Errorf("%v: %v, %v; want the refusal", failing, found, err)
 		}
+	}
+}
+
+// manyClaims is a recording that this many other conversations claim, and none of them is deleted.
+type manyClaims int
+
+func (n manyClaims) GetMasked(collection string, ids, _ []string) ([]docstore.Snapshot, error) {
+	rows := make([]docstore.Snapshot, len(ids))
+	if collection == conversationRows {
+		claims := make([]any, n)
+		for i := range claims {
+			claims[i] = map[string]any{"conversation_id": strconv.Itoa(i)}
+		}
+		rows[0].Fields = map[string]any{"claims": claims}
+	}
+	return rows, nil
+}
+
+func TestDeletedBesideReadsALimitedNumber(t *testing.T) {
+	changes := []map[string]any{{"edits": []any{map[string]any{"collection": conversationRows, "document_id": "kept"}}}}
+	living := map[string]map[string]any{"kept": {"v3_recording_ids": []any{"first"}}}
+	if found, err := deletedBeside(manyClaims(maxBeside), changes, living); err != nil || found["kept"].every {
+		t.Errorf("at the limit: %v, %v", found, err)
+	}
+	if found, err := deletedBeside(manyClaims(maxBeside+1), changes, living); !errors.Is(err, docstore.ErrDeletionsUnread) || found != nil {
+		t.Errorf("past it: %v, %v; want the refusal", found, err)
+	}
+	living["kept"]["v3_recording_ids"] = slices.Repeat([]any{"first"}, maxBeside+1)
+	if _, err := deletedBeside(manyClaims(0), changes, living); err != nil {
+		t.Errorf("one recording named often: %v", err)
 	}
 }
 

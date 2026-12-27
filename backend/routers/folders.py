@@ -1,7 +1,7 @@
 from utils.conversations.layer import read_product as read_product_conversation
 import logging
 
-from utils.conversations import history_gate, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, transcribing_hold
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional
@@ -160,7 +160,8 @@ def get_folder_conversations(
         try:
             prepared = conversations_db.prepare_listed_conversation(conv, uid, defer_home_title=True)
             if prepared is not None:
-                projected = history.row(transcribing_hold.project(prepared))
+                shown = media_disclosure.without_named_lines(prepared)
+                projected = history.row(transcribing_hold.project(shown))
                 valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))
         except ValidationError as e:
             invalid_fields = [err['loc'][0] for err in e.errors() if err.get('loc')]

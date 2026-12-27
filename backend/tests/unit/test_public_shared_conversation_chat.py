@@ -424,6 +424,7 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
         'early_recording_opened',
         'v3_recording_ids',
         'v3_clean_of_deletions',
+        'v3_cleaned_at',
         'v3_beside_unmarked',
         'transcript_segments_compressed',
         'transcript_segments',

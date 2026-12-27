@@ -311,9 +311,9 @@ func taskConversations(tx docstore.TenantReadTx, rows []map[string]any) (map[str
 }
 
 // taskDeleted hides a change that shows a task of a deleted conversation. Deleting a conversation
-// removes its tasks, so a task that is gone counts when a conversation was deleted since.
-func taskDeleted(row map[string]any, tasks map[string]string, deleted docstore.DeletedSet, newest func() ([]docstore.ScanRow, error)) (bool, error) {
-	missing := false
+// removes its tasks, so a task that is gone counts when a conversation was deleted since, and so does a lost conversation.
+func taskDeleted(row map[string]any, tasks map[string]string, deleted docstore.DeletedSet, older map[string]quoted, newest func() ([]docstore.ScanRow, error)) (bool, error) {
+	missing := slices.ContainsFunc(changeConversations(row), func(id string) bool { return older[id].lost })
 	for _, id := range changeTasks(row) {
 		conversation, stored := tasks[id]
 		if deleted[conversation] {
@@ -348,7 +348,10 @@ func goneConversations(tx docstore.TenantReadTx, ids []string, changes []map[str
 	living := make(map[string]map[string]any, len(rows))
 	for i, row := range rows {
 		gone[stored[i]] = playback.Quarantined(row.Fields)
-		living[stored[i]] = row.Fields
+		living[stored[i]] = nil
+		if row.Exists {
+			living[stored[i]] = row.Fields
+		}
 	}
 	gone[earlyTask] = true
 	older, err := deletedBeside(tx, changes, living)
@@ -395,7 +398,7 @@ func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 	for _, row := range shown {
 		hidden := sourceDeleted(row, deleted) || quotesDeleted(row, older)
 		if !hidden {
-			if hidden, err = taskDeleted(row, tasks, deleted, newest); err != nil {
+			if hidden, err = taskDeleted(row, tasks, deleted, older, newest); err != nil {
 				return nil, err
 			}
 		}

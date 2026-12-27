@@ -77,7 +77,12 @@ def stamp(rng, seconds):
         return at(seconds)
     if kind < 0.99:
         return at(seconds).isoformat()
-    return rng.choice([None, '', 'soon', at(seconds).isoformat().replace('+00:00', 'Z'), at(seconds).timestamp(), True])
+    if kind < 0.995:
+        text = at(seconds).isoformat()
+        plain = text.replace('-', '').replace(':', '')
+        zones = [text.replace('+00:00', zone) for zone in ('Z', '+0000', '+00', '+00:00:00', '')]
+        return rng.choice([*zones, plain, plain.replace('+0000', 'Z'), text.replace('T', ' '), text.replace('T', 'x')])
+    return rng.choice([None, '', 'soon', '2026-12-01T', at(seconds).timestamp(), True])
 
 
 def edges(rng, inside=True):
@@ -268,6 +273,9 @@ def beside(rng):
         card[UNMARKED] = rng.choice(['s1', '', 7, 0, True, {}, {'ids': ['s1']}, [], [None], ['s1'], None])
     if rng.random() < 0.06:
         card['transcript_segments'] = rng.choice([None, 'not decoded', {'parts': 2}, {}])
+    elif rng.random() < 0.06:
+        broken = rng.choice([None, 's1', 7, {}, {'id': ['s1'], 'start': 1, 'end': 2}, {'id': None, 'text': 'Synthetic.'}])
+        card['transcript_segments'].insert(rng.choice([0, len(kept)]), broken)
     if rng.random() < 0.06:
         for rid in card['v3_recording_ids']:  # no recording names it: an older card, or one the claims have not reached
             source = store[('users', UID, 'conversations', rid)]
