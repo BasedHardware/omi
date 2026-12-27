@@ -57,6 +57,7 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | What a claim does: work, reconcile, or return a gated job to waiting | `rules.OnClaim` | `TestOnClaim` |
 | A gated job past initialization reaches `Work` only with its secret | `rules.OnClaim`, `Store.reblock` | `TestOnClaimNeverWorksAGatedJobWithoutItsSecret`, `TestGatedJobNeverWorksWithoutItsSecret`, `TestResumeRunsAGatedJobWithItsSecret` |
 | A resume cannot win after the gate's timeout; the database clock decides | `direct` in `claim.go` | `TestResumeAfterTheGateTimedOutIsRefused`, `TestResumeDeadlineWhileWaitingForRow` |
+| Late activation leaves deferred initialization recovery to its worker | `Scope.Activate` | `TestLateActivationPreservesInitializationRecovery` |
 | Reconciliation has its own budget; when it is spent the job parks with its intent and checkpoint kept, releases its lane, and a redrive resumes the reconciliation | `rules.AfterLater`, `Run.repair`, `Store.Redrive` | `TestAfterLaterBoundsReconciliation`, `TestReconciliationIsBoundedAndRepairKeepsTheIntent` |
 | A lane runs one job at a time in `(OrderAt, SortKey, Key)` order; a retrying head holds its successors; parking releases them | `candidate` in `claim.go` | `TestOrderedLaneProperty`, `TestFairnessAndOrderedHold` |
 | A lane belongs to one tenant | `candidate`, index `queue_jobs_head` | `TestLanesOfTwoTenantsDoNotShareAHead` |
@@ -65,6 +66,7 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | `Hold` refunds the attempt and keeps every job of the tenant off the schedule | `Run.hold` | `TestHoldKeepsTheWholeTenantOffTheSchedule`, `TestHoldPausesTenantBeforeReleasingJob`, `TestHoldAfterLeaseDeadline`, `TestHoldRacingTakeoverCannotPauseTenant` |
 | After an erase returns, no row of the tenant remains, nothing for it is admitted, and no guarded call for it starts | `Store.Erase`, `Store.Tenant`, `Run.Guard` | `TestEraseBarrier`, `TestGuardReadsLeaseAfterWaitingForErase` |
 | A `Guarded` is valid only inside its guard, and an operation's identity survives a takeover | `Run.Guard`, `Guarded.Operation` | `TestGuardedStopsBeingValidWhenTheGuardReturns` |
+| A repeatedly crashing lane head exhausts the work budget and releases successors after reconciliation | `Run.afterCrash` | `TestCrashingHeadReleasesLaneAfterAttemptBudget` |
 | A handler panic or a missing outcome is retried and reported; the replica keeps running; locks are released | `Run.step`, `Run.Guard` | `TestHandlerPanicIsRetriedAndTheReplicaKeepsRunning`, `TestPanicInsideGuardReleasesItsLocks` |
 | A resume after `Stop` reports `ErrStopped` and leaves the job untouched | `Workers.take`, `Run.unclaim` | `TestResumeAfterStopReportsStopped`, `TestScheduledResumeHandsBackClaimWhenStopWinsLaunch` |
 | The watcher sleeps until the next timer, and backs off on work it cannot claim | `rules.IdleWait`, `Workers.idle` | `TestIdleWaitSleepsUntilDueWithinBounds` |

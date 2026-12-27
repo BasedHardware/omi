@@ -375,6 +375,16 @@ func (r *Run) afterCrash(ctx context.Context) error {
 	if r.job.intent != nil {
 		return Later(CauseHandlerPanic, 0).resolve(ctx, r)
 	}
+	if r.FinalAttempt() {
+		// Let the next claim reconcile. Calling Exhausted inside the recovery
+		// defer would let a second handler panic escape the worker.
+		err := r.transition(ctx, `state='waiting',lease_until=NULL,ready_at=clock_timestamp(),
+intent=$3,intent_transient=true`, CauseHandlerPanic)
+		if err == nil {
+			r.store.signal()
+		}
+		return err
+	}
 	return r.wait(ctx, CauseHandlerPanic, r.backoff(), waitTransient)
 }
 
