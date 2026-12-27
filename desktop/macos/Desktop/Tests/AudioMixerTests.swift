@@ -85,6 +85,29 @@ final class AudioMixerTests: XCTestCase {
     XCTAssertEqual(first[0], 1, "the first mic chunk is forwarded, not trimmed")
   }
 
+  func testClockRollbackCannotTrimEitherSurvivingSource() {
+    for useMic in [true, false] {
+      let mixer = AudioMixer(clock: fakeClock)
+      var output = Data()
+      mixer.start { output.append($0) }
+      now -= 60
+      var expected = Data()
+      for index in 1...40 {
+        let chunk = audioChunk(value: Int16(index))
+        expected.append(chunk)
+        if useMic {
+          mixer.setMicAudio(chunk)
+        } else {
+          mixer.setSystemAudio(chunk)
+        }
+        now += 0.1
+      }
+      XCTAssertFalse(output.isEmpty)
+      mixer.stop()
+      XCTAssertEqual(output, expected)
+    }
+  }
+
   func testSystemNeverStartsMicEmitsAfterTimeout() {
     var output = [Data]()
     let mixer = AudioMixer(outputMode: .mono, clock: fakeClock)
