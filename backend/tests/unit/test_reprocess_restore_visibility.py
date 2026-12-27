@@ -52,6 +52,8 @@ def reprocess(restore_store, monkeypatch):
     monkeypatch.setattr(
         conv_router, '_get_valid_conversation_by_id', lambda uid, cid: deepcopy(restore_store.rows[ROW_PATH])
     )
+    # What the row says by now of the deletions beside it is read again just before the save.
+    monkeypatch.setattr(conv_router.media_disclosure, 'get_firestore_client', lambda: restore_store)
     monkeypatch.setattr(conv_router, 'schedule_reprocessed_learning', lambda uid, processed, *a, **k: processed)
     monkeypatch.setattr(
         processor,

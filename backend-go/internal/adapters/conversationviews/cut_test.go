@@ -146,37 +146,38 @@ func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
 // notes that can retell them. One that is a conversation already is not in this list.
 func TestCapturePollLeavesOutTheLinesARowNames(t *testing.T) {
 	t.Parallel()
-	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
-	f.capture("live", listNow.Add(-2*time.Hour), nil)
-	f.capture("card", listNow.Add(-time.Hour), map[string]any{
-		"v3_derived": true, "v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"b"}}},
-		"transcript_segments": []any{map[string]any{"id": "b", "text": "deleted middle", "is_user": true, "start": 2., "end": 5.}},
-	})
-	marked := func(id string, ids []any, more map[string]any) {
+	for name, c := range map[string]struct {
+		ids         any
+		more        map[string]any
+		shown, gone []string
+	}{
+		"a derived row":      {"b", map[string]any{"v3_derived": true}, nil, []string{`"card"`, "Kept words", "Named words", "Its title"}},
+		"its own line":       {"b", nil, []string{`"card"`, "Kept words"}, []string{"Named words", "Its title"}},
+		"a line it has not":  {"elsewhere", nil, []string{`"card"`, "Kept words", "Named words", "Its title"}, nil},
+		"lines nobody reads": {"b", map[string]any{"transcript_segments": []byte("not zlib"), "transcript_segments_compressed": true}, []string{`"card"`}, []string{"Its title"}},
+	} {
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
 		row := map[string]any{
-			"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": ids}},
-			"structured":         map[string]any{"title": "Title of " + id, "overview": ""},
+			"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{c.ids}}},
+			"structured":         map[string]any{"title": "Its title", "overview": ""},
 			"transcript_segments": []any{
-				map[string]any{"id": "a", "text": "kept in " + id, "is_user": true, "start": 0., "end": 2.},
-				map[string]any{"id": "b", "text": "named in " + id, "is_user": true, "start": 2., "end": 5.},
+				map[string]any{"id": "a", "text": "Kept words", "is_user": true, "start": 0., "end": 2.},
+				map[string]any{"id": "b", "text": "Named words", "is_user": true, "start": 2., "end": 5.},
 			},
 		}
-		maps.Copy(row, more)
-		f.capture(id, listNow.Add(-30*time.Minute), row)
-	}
-	marked("own", []any{"b"}, nil)
-	marked("clean", []any{"elsewhere"}, nil)
-	marked("broken", []any{"b"}, map[string]any{"transcript_segments": []byte("not zlib"), "transcript_segments_compressed": true})
-	res := f.poll("")
-	body := res.Body.String()
-	for _, shown := range []string{`"live"`, `"own"`, "kept in own", `"broken"`, "kept in clean", "named in clean", "Title of clean"} {
-		if res.Code != http.StatusOK || !strings.Contains(body, shown) {
-			t.Errorf("no %s: %d %s", shown, res.Code, body)
+		maps.Copy(row, c.more)
+		f.capture("card", listNow.Add(-30*time.Minute), row)
+		res := f.poll("")
+		body := res.Body.String()
+		for _, word := range c.shown {
+			if res.Code != http.StatusOK || !strings.Contains(body, word) {
+				t.Errorf("%s: no %s: %d %s", name, word, res.Code, body)
+			}
 		}
-	}
-	for _, gone := range []string{"deleted middle", "named in own", "Title of own", "Title of broken"} {
-		if strings.Contains(body, gone) {
-			t.Errorf("serves %q: %s", gone, body)
+		for _, word := range c.gone {
+			if strings.Contains(body, word) {
+				t.Errorf("%s: serves %q: %s", name, word, body)
+			}
 		}
 	}
 }

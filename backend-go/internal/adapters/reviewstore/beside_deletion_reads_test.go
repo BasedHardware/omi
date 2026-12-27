@@ -171,7 +171,7 @@ func TestDeletedBesideReadsALimitedNumber(t *testing.T) {
 // undated is a deletion, elsewhere on the recording, whose marker does not say when it was. It was written at this time.
 type undated time.Time
 
-func (u undated) GetMasked(collection string, ids, _ []string) ([]docstore.Snapshot, error) {
+func (u undated) GetMasked(collection string, _, _ []string) ([]docstore.Snapshot, error) {
 	fields := map[string]any{"deleted_at": "x"}
 	if at := time.Time(u); collection == conversationRows {
 		fields = map[string]any{"deleted_spans": []any{map[string]any{"conversation_id": "gone", "start": at.Add(-time.Hour), "end": at}}}

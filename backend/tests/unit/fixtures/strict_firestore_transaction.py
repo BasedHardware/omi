@@ -119,6 +119,9 @@ _EARLY_RECORDING_FIELDS = (
     [*WITHHELD_FIELDS],
 )
 
+# What a save reads of its conversation again: which deletions beside it the row is clean of.
+_BESIDE_DELETION_FIELDS = ('v3_clean_of_deletions', 'v3_cleaned_at', 'v3_beside_unmarked')
+
 _SUPPORTED_OPERATIONS = (
     'document get/create, transaction-bound document get, transaction create/set/update/delete, bounded equality id queries, '
     'app-review config merge writes, projected client folder-membership BatchGet, '
@@ -341,6 +344,7 @@ class StrictFirestoreDocument:
                     'v3_claims_transferred_to',
                 ],
                 _CUT_FIELDS[1:],  # 'recording' is filtered out above
+                [*_BESIDE_DELETION_FIELDS],
                 ['sync_batch_session_id'],
                 [
                     'discarded',
@@ -909,6 +913,7 @@ class StrictFirestore:
             ['v3_pending', 'v3_pending_since'],
             ['id'],
             _CUT_FIELDS,
+            _BESIDE_DELETION_FIELDS,
             *_EARLY_RECORDING_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')

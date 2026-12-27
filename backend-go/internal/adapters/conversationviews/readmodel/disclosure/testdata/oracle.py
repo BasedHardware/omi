@@ -383,7 +383,7 @@ def main(count=200, seed=9191, out=None):
         if rng.random() < 0.6:
             card['updated_at'] = stamp(rng, rng.choice([65, 500]))
         given = {'/'.join(path[2:]): encode(doc) for path, doc in store.items()}
-        undecoded = make is naming and rng.random() < 0.15
+        undecoded = make is not scenario and rng.random() < 0.15
         if undecoded:
             card['transcript_segments'] = UndecodedLines()
         cases.append({'store': given, 'card': encode(card), 'undecoded': undecoded, **answer(store, card)})

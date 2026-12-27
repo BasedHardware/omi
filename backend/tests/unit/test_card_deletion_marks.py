@@ -5,10 +5,12 @@ from copy import deepcopy
 import logging
 import time
 
+from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
 from database import conversations as conversations_db
 from database.conversation_disclosure import CLEAN_OF, CLEANED_AT, UNMARKED, UndecodedLines
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from models.conversation import SearchRequest
 from routers import conversations as app_routes
 from tests.unit.test_history_gate_surfaces import (  # noqa: F401
@@ -69,7 +71,21 @@ def test_the_line_a_mark_names_is_left_out_with_the_notes(store, mark, owner):
 @pytest.mark.parametrize('owner', [True, False])
 @pytest.mark.parametrize(
     'mark',
-    [None, [], _mark(ids=['gone-too']), 'x', 7, [7], [{}], _mark(ids='c'), _mark(ids=['a/c', '']), _mark(start=_at(2))]
+    [
+        None,
+        [],
+        _mark(ids=['gone-too']),
+        '',
+        0,
+        {},
+        'x',
+        7,
+        [7],
+        [{}],
+        _mark(ids='c'),
+        _mark(ids=['a/c', '']),
+        _mark(start=_at(2)),
+    ]
     + [_mark(start=_at(3), end=_at(2)), _mark(start='x', end='y'), dict(ids=['c'])]
     # A time counts only as the timestamp the writer stores, and only with the deletion that took its words.
     + [_mark(start=_at(2).isoformat(), end=_at(3)), _mark(start=_at(2), end=_at(3).timestamp())]
@@ -85,7 +101,7 @@ def test_a_mark_that_names_no_stored_line_hides_nothing(store, mark, owner, capl
     with caplog.at_level(logging.WARNING):
         card = _read(store, mark, owner=owner)
     assert _ids(card) == ['a', 'c'] and card['structured'] == NOTES
-    readable = not mark or mark == _mark(ids=['gone-too'])
+    readable = mark in (None, [], _mark(ids=['gone-too']))
     assert ('from=mark to=shown' in caplog.text) == (not readable)
     assert 'gone' not in caplog.text and 'card' not in caplog.text
 
@@ -362,6 +378,31 @@ def test_a_deleted_time_counts_for_a_card_that_ends_before_it_starts(store):
     shown = media_disclosure.without_named_lines(row)
     assert 'c' not in _ids(shown) and 'every line' not in str(shown)
     assert media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
+
+
+def test_a_deleted_time_between_the_lines_takes_the_notes_of_a_card_that_ends_before_it_starts(store):
+    row = _stored(store, _mark(start=_at(1.2), end=_at(1.8)))
+    row.update(started_at=_at(0), finished_at=_at(-5))
+    shown = media_disclosure.without_named_lines(row)
+    assert _ids(shown) == ['a', 'c'] and 'every line' not in str(shown)
+
+
+def test_a_line_that_only_touches_a_deleted_time_is_not_of_it(store):
+    row = _stored(store, _mark(start=_at(1), end=_at(2)))
+    assert not media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
+
+
+def test_nothing_is_saved_when_nobody_can_read_what_was_deleted_since(store, monkeypatch):
+    row = _stored(store, None)
+    refuse = media_disclosure.refuse_deleted_text(UID, 'card', deepcopy(row))
+    refuse(None)
+
+    def unavailable(*_, **__):
+        raise ServiceUnavailable('synthetic')
+
+    monkeypatch.setattr(media_disclosure, '_marked_now', unavailable)
+    with pytest.raises(ProcessingPersistenceFenced, match='deletion_state_unreadable'):
+        refuse(None)
 
 
 @pytest.mark.parametrize(

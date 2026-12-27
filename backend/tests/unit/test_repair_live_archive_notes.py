@@ -126,6 +126,7 @@ def process_card(db, key, monkeypatch):
     monkeypatch.setattr(leases, 'get_firestore_client', lambda: client)
     # Which words a deletion takes from a card has its own tests. No conversation is deleted here.
     monkeypatch.setattr(media_disclosure, 'read_card', lambda _uid, _cid, row, **_: media_disclosure.CardRead(row))
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', db.times.get(key, START), raising=False)
     monkeypatch.setattr(StrictFirestoreSnapshot, 'id', property(lambda snap: snap.to_dict()['id']))
     monkeypatch.setattr(conversations, 'db', client)
