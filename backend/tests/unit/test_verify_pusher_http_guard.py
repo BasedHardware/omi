@@ -36,6 +36,10 @@ def _http(*, total=1000, errors=0, pods=PODS):
     return _vector([_sample(count, pod=pod, status_class=status) for pod in pods for status, count in by_class.items()])
 
 
+def _counter_query(guard, pods):
+    return f'sum by (pod, status_class) (omi_pusher_http_requests_total{{{guard.selector_for(pods)}}})'
+
+
 def _queries(guard, http, scrapes, restarts):
     selector = guard.selector_for(PODS)
     return {
@@ -168,6 +172,75 @@ def test_malformed_status_class_fails_closed(guard):
     assert result.source == 'http'
 
 
+@pytest.mark.parametrize('scenario', ['late-counter', 'never-scraped', 'unscraped-scale-down'])
+def test_rollout_waits_for_every_serving_counter(guard, monkeypatch, tmp_path, capsys, scenario):
+    created = int(NOW) - 30
+    first_sample = created + 160 if scenario == 'late-counter' else float('inf')
+    identity = {
+        'deployment_uid': 'deployment',
+        'deployment_template_sha256': 'template',
+        'pod_template_hash': 'candidate',
+        'pods': [{'name': pod} for pod in PODS],
+        'pod_created_at': {pod: datetime.fromtimestamp(created, timezone.utc).isoformat() for pod in PODS},
+        'ready_replicas': 2,
+        'replicas': 2,
+    }
+    receipt = tmp_path / 'receipt.json'
+    receipt.write_text(
+        json.dumps(
+            {
+                'image': {'repository': 'pusher', 'digest': DIGEST},
+                'live_identity': identity,
+                'recorded_at': datetime.fromtimestamp(NOW, timezone.utc).isoformat(),
+            }
+        )
+    )
+    monkeypatch.setattr(
+        sys, 'argv', [str(SCRIPT), '--rollout-completed-at', str(int(NOW)), '--deployment-receipt', str(receipt)]
+    )
+    if scenario == 'unscraped-scale-down':
+        identity.update(pods=[{'name': 'pusher-one'}], ready_replicas=1, replicas=1)
+    now = NOW
+    starts = []
+    ends = []
+    selector = guard.selector_for(PODS)
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def query(expression, end):
+        assert now >= end + guard.SETTLE_SECONDS
+        if expression == _counter_query(guard, PODS):
+            starts.append(end)
+            return _http(pods=PODS if end >= first_sample else {'pusher-one'})
+        if expression == guard.http_query(selector):
+            ends.append(end)
+            # GMP omits the new pod until at least 14 one-minute samples fit.
+            return _http(pods=PODS if end >= first_sample + 13 * 60 else {'pusher-one'})
+        return _queries(guard, _http(), scrapes=None, restarts=0)[expression]
+
+    namespace = guard.main.__globals__
+    monkeypatch.setitem(namespace, 'time', SimpleNamespace(time=lambda: now, sleep=sleep))
+    monkeypatch.setitem(namespace, 'Prometheus', lambda _project: SimpleNamespace(query=query))
+    monkeypatch.setitem(namespace, 'read_live_identity', lambda image: identity)
+    monkeypatch.setitem(namespace, 'container_error_count', lambda *_: 1)
+    exit_code = guard.main()
+    result = json.loads(capsys.readouterr().out)
+    if scenario != 'late-counter':
+        assert exit_code == 1
+        assert result['verdict'] == 'UNAVAILABLE'
+        assert 'counter' in result['findings'][0]
+        assert not ends
+        assert now == NOW + 1 + 300 + guard.SETTLE_SECONDS
+    else:
+        assert exit_code == 0
+        assert result['verdict'] == 'PASS'
+        assert starts[0] < first_sample <= starts[-1]
+        assert ends == [starts[-1] + 900]
+        assert now == ends[0] + guard.SETTLE_SECONDS
+
+
 @pytest.mark.parametrize(
     ('scenario', 'verdict', 'finding'),
     [
@@ -271,6 +344,10 @@ def test_full_chart_cli_binds_the_settled_window_to_the_rollout_template(
 
     def query(expression, end):
         assert state['time'] >= end + guard.SETTLE_SECONDS
+        receipt_pods = {pod['name'] for pod in identity['pods']}
+        if expression == _counter_query(guard, receipt_pods):
+            assert end == NOW - 4
+            return _http(pods=receipt_pods)
         seen_ends.append(end)
         return queries[expression]
 

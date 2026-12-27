@@ -18,9 +18,11 @@ if __package__ in (None, ''):
 from pusher_request_guard import (
     CLUSTER,
     IncompletePodTelemetry,
+    METRIC,
     NAMESPACE,
     PROJECT,
     REGION,
+    SCRAPE_INTERVAL_SECONDS,
     SETTLE_SECONDS,
     WINDOW_MINUTES,
     WINDOW_SECONDS,
@@ -39,6 +41,8 @@ from pusher_request_guard import (
 )
 
 from pusher_release_receipt import DIGEST_RE, ReceiptError, validate_live_identity
+
+MAX_COUNTER_WAIT_SECONDS = 5 * 60
 
 
 def restarts_query(pods):
@@ -170,15 +174,30 @@ def container_error_count(project, end, pods):
     return len(entries)
 
 
-def window_end(rollout_completed_at, receipt_recorded_at=None):
-    now = time.time()
+def window_end(rollout_completed_at, receipt, project, serving_identity):
     if rollout_completed_at is None:
-        return int(now) - SETTLE_SECONDS
-    # Start after rollout completion and after the verified template was recorded.
-    recorded = datetime.fromisoformat(receipt_recorded_at).timestamp() if receipt_recorded_at else rollout_completed_at
-    end = int(max(rollout_completed_at, recorded)) + 1 + WINDOW_SECONDS
-    time.sleep(max(0, end + SETTLE_SECONDS - now))
-    return end
+        return int(time.time()) - SETTLE_SECONDS
+
+    recorded = datetime.fromisoformat(receipt['recorded_at']).timestamp()
+    earliest = int(max(rollout_completed_at, recorded)) + 1
+    pods = window_pods(receipt['live_identity'], earliest)
+    for offset in range(0, MAX_COUNTER_WAIT_SECONDS + 1, SCRAPE_INTERVAL_SECONDS):
+        start = earliest + offset
+        # Probe settled instants. GMP can report up before it exports the counters.
+        time.sleep(max(0, start + SETTLE_SECONDS - time.time()))
+        # Include scale-ups since the receipt snapshot without losing an unscraped pod.
+        pods.update(window_pods(serving_identity(), start))
+        expression = f'sum by (pod, status_class) ({METRIC}{{{selector_for(pods)}}})'
+        # Each reader has a 30s deadline, shorter than the interval between probes.
+        rows = vector(Prometheus(project).query(expression, start))
+        try:
+            status_counts(rows, pods)
+        except IncompletePodTelemetry:
+            continue
+        end = start + WINDOW_SECONDS
+        time.sleep(max(0, end + SETTLE_SECONDS - time.time()))
+        return end
+    raise PodCohortError('Pusher HTTP counters did not cover every serving pod within the startup deadline')
 
 
 def main() -> int:
@@ -196,11 +215,16 @@ def main() -> int:
     try:
         receipt = json.loads(args.deployment_receipt.read_text()) if args.deployment_receipt else None
         image = '{repository}@{digest}'.format(**receipt['image']) if receipt else None
-        end = window_end(args.rollout_completed_at, receipt and receipt["recorded_at"])
-        identity = read_live_identity(image)
-        template = rollout_template(identity)
-        if receipt and template != rollout_template(receipt.get('live_identity') or {}):
-            raise PodCohortError('Pusher serving pod template changed during the rollout evidence window')
+
+        def serving_identity():
+            identity = read_live_identity(image)
+            template = rollout_template(identity)
+            if receipt and template != rollout_template(receipt.get('live_identity') or {}):
+                raise PodCohortError('Pusher serving pod template changed during the rollout evidence window')
+            return identity
+
+        end = window_end(args.rollout_completed_at, receipt, args.project, serving_identity)
+        identity = serving_identity()
         pods = window_pods(identity, end - WINDOW_SECONDS)
         prometheus = Prometheus(args.project)
         result = run_guard(
