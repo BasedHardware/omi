@@ -14,7 +14,8 @@ from google.cloud import firestore
 from google.cloud.storage.retry import DEFAULT_RETRY
 from prometheus_client import Counter
 
-from database import legal_holds as holds
+from database import archive_links, legal_holds as holds
+from database._client import get_firestore_client
 
 logger = logging.getLogger(__name__)
 GCS_DELETES = Counter(
@@ -36,14 +37,27 @@ def recoverable() -> bool:
     return not (os.getenv('BUCKET_CANONICAL_AUDIO') or os.getenv('OMI_LOCAL_STORAGE_ROOT'))
 
 
-def _shared(metadata, conversation_id):
-    """Whether an original may belong to another conversation. Links that cannot be read count as shared."""
+def _merged_into(uid, link, conversation_id):
+    try:
+        return archive_links.resolve(get_firestore_client(), uid, link)[0] == conversation_id
+    except archive_links.UnresolvedRedirect:
+        return False
+
+
+def _shared(uid, metadata, conversation_id):
+    """Whether an original may belong to another conversation. Links that cannot be read count as shared.
+
+    The final links name every conversation that got words of it, also the one it was sent to when that was merged.
+    """
     raw, owner = metadata.get('conversation_ids'), metadata.get('conversation_id')
     try:
         links = [] if raw is None else json.loads(raw)
+        final = archive_links.final_ids(metadata) - {conversation_id}
     except (TypeError, ValueError):
         return True
-    return not isinstance(links, list) or any(link != conversation_id for link in [*links, owner or conversation_id])
+    if not isinstance(links, list) or any(link != conversation_id for link in [*links, owner or conversation_id]):
+        return True
+    return not all(_merged_into(uid, link, conversation_id) for link in final)
 
 
 def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shared=False):
@@ -59,7 +73,7 @@ def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shar
             except (TypeError, ValueError):
                 links = []
             if metadata.get('conversation_id') == conversation_id or conversation_id in links:
-                if keep_shared and _shared(metadata, conversation_id):
+                if keep_shared and _shared(uid, metadata, conversation_id):
                     logger.info('event=conversation_audio_purge outcome=shared_original_kept')
                     continue
                 if real_gcs and holds.audio_purge_authority() is not None:

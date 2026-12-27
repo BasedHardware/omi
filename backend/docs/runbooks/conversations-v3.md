@@ -960,7 +960,8 @@ Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive
   is on, its default. `v3_audio_purge_pending` stays set, holds are untouched and
   `omi_conversations_v3_audio_purges_total{outcome="erased"}` stops growing. The same switch makes
   a conversation delete leave an upload original that names other conversations in its
-  `conversation_ids`; that list and the deletion tombstone say what is owed. Account erasure and
+  `conversation_ids` or `final_conversation_ids`; these lists and the deletion tombstone say what is
+  owed. A final link that was merged into the deleted conversation does not count. Account erasure and
   operator erasures ignore the switch. To resume, set it to `false` on backend, backend-sync and
   backend-integration. The next sweep runs every owed purge. Shared originals do not resume by themselves.
 

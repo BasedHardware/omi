@@ -238,6 +238,44 @@ def test_an_original_is_only_left_when_another_conversation_may_need_it(metadata
     assert item.delete.called is not (shared and keep_shared)
 
 
+@pytest.mark.parametrize(
+    'final, kept',
+    [
+        ('["c"]', False),
+        ('["c", "other"]', True),
+        ('["other"]', True),
+        ('["c", "merged"]', False),
+        ('["c", "merged twice"]', False),
+        ('["c", "merged by hand"]', False),
+        ('["c", "merged elsewhere"]', True),
+        ('["c", "round"]', True),
+        ('["c", "unknown"]', True),
+        ('not json', True),
+        ('"c"', True),
+        ('["c", 1]', True),
+    ],
+)
+def test_the_conversations_that_got_words_of_an_original_count(db, monkeypatch, final, kept):
+    """It was sent to this one, and its words can have gone to another one too."""
+    into = {'merged': 'c', 'merged twice': 'merged', 'merged elsewhere': 'other', 'round': 'round'}
+    db.rows.update({('users', UID, 'conversations', cid): {'sync_merged_into': end} for cid, end in into.items()})
+    db.rows['users', UID, 'conversations', 'other'] = {'status': 'completed'}
+    db.rows['users', UID, 'conversations', 'c'] = {'deleted': True}
+    db.rows['users', UID, 'deleted_conversations', 'c'] = {'conversation_id': 'c'}
+    monkeypatch.setattr(audio_purge, 'get_firestore_client', lambda: db)
+    by_hand = {'merged by hand': 'c'}  # Its row is gone. The job of that merge says where it went.
+    monkeypatch.setattr(audio_purge.archive_links, 'manual_target', lambda client, uid, cid, tx: by_hand.get(cid))
+    item = blob('raw-mobile-batch/owner/original')
+    item.metadata = {'conversation_id': 'c', 'final_conversation_ids': final}
+    bucket = Mock()
+    bucket.list_blobs.side_effect = lambda prefix, **_: [item] if prefix.startswith('raw-mobile-batch/') else []
+
+    audio_purge.delete_linked_originals(bucket, UID, 'c', real_gcs=False, keep_shared=True)
+    assert item.delete.called is not kept
+    audio_purge.delete_linked_originals(bucket, UID, 'c', real_gcs=False)
+    assert item.delete.called, 'account erasure and operator erasures leave nothing'
+
+
 def test_stale_scan_cannot_send_next_delete_or_finish_successor(db):
     stale = blob()
     with pytest.raises(holds.DestructiveGateTakeover):
