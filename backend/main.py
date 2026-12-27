@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import json
 import logging
 import os
@@ -50,7 +51,21 @@ from utils.observability import listen_rollout
 from utils.ws_drain import LISTEN_DRAIN, ListenDrainMiddleware
 
 # app_roles imports every router (the route table) in the original order.
-from app_roles import AppRole, mount_routers, role_from_env
+# Avoid repeated scans of the growing router graph. Collect once before serving.
+_defer_gc = (
+    os.getenv('K_SERVICE') == 'backend'
+    and os.getenv('BACKEND_DEFER_IMPORT_GC_ENABLED', 'true').strip().lower() == 'true'
+    and gc.isenabled()
+)
+if _defer_gc:
+    gc.disable()
+try:
+    from app_roles import AppRole, mount_routers, role_from_env
+finally:
+    if _defer_gc:
+        gc.enable()
+        gc.collect()
+
 from database.batch_account_authority import ErasedAccountMutationRefused
 from database.account_deletion_policy import account_deletion_refusal
 from database.conversation_effect_fence import AccountUnavailable
