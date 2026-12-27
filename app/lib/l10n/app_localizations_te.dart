@@ -9850,7 +9850,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'ముడి ఆడియో Omiకి పంపబడకుండా ఉండటానికి దీన్ని ఆఫ్ చేయండి. ట్రాన్స్‌క్రిప్ట్‌లు మరియు క్లౌడ్ ఫీచర్లకు అవసరమైన డేటా ఇప్పటికీ Omiకి పంపబడవచ్చు.';
+      'దీన్ని ఆఫ్ చేస్తే మీ సేవా ప్రదాత అందించే లిప్యంతరీకరణతో పాటు ప్రత్యక్ష ఆడియో కాపీని పంపడం ఆగుతుంది. వాయిస్ ప్రశ్నలు, ఇతర ఫీచర్‌లు ఇప్పటికీ Omiకి ఆడియో పంపవచ్చు.';
 
   @override
   String get findDevice => 'కనుగొనండి';
@@ -15339,6 +15339,11 @@ class AppLocalizationsTe extends AppLocalizations {
       'మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return '$plan కొనసాగించడానికి కార్డును అప్‌డేట్ చేయండి';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return '$plan తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి';
   }
@@ -18469,4 +18474,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'పరీక్షను పంపడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get updatePaymentMethod => 'చెల్లింపు పద్ధతిని నవీకరించు';
 }

@@ -9,7 +9,8 @@
 - `status` stays `processing` with no `reason_code`, so phones keep their copy and show what they showed before for
   an upload the server has not confirmed recently. Uploads younger than a day still count as pending in the app.
 - The release state comes from the gate document, read outside the poll's transaction and at most once a minute per
-  process. A stale, missing or unreadable gate keeps 3000. Fresh captures and uploads with work still running
+  process. A missing or unreadable gate keeps 3000. A stale one counts as closed since 2026-12-26: it releases
+  nothing, and on that day its writer had stopped. Fresh captures and uploads with work still running
   never read it.
 - After the release opens, a phone hears about a finished upload up to six hours later, or after its next app start.
   Once it has asked again, two hours is the longest.

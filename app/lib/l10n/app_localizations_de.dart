@@ -9885,7 +9885,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Deaktivieren, damit kein Roh-Audio an Omi gesendet wird. Transkripte und für Cloud-Funktionen benötigte Daten können weiterhin an Omi gesendet werden.';
+      'Wenn du das ausschaltest, wird keine Live-Audiokopie mehr zusammen mit dem Transkript deines Anbieters gesendet. Sprachfragen und andere Funktionen können weiterhin Audio an Omi senden.';
 
   @override
   String get findDevice => 'Finden';
@@ -15394,6 +15394,11 @@ class AppLocalizationsDe extends AppLocalizations {
       'Ihr Omi-Abo wurde nicht gestartet. Aktualisieren Sie Ihre Karte, um es zu aktivieren.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Karte aktualisieren, um $plan zu behalten';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Karte aktualisieren, um $plan zurückzubekommen';
   }
@@ -18553,4 +18558,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Test konnte nicht gesendet werden. Versuch es erneut.';
+
+  @override
+  String get updatePaymentMethod => 'Zahlungsmethode aktualisieren';
 }

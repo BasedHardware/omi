@@ -40,9 +40,6 @@ const (
 	EndedDropped
 )
 
-// Endings lists every Ending.
-func Endings() []Ending { return []Ending{EndedWithCode, EndedEmpty, EndedDropped} }
-
 // Peer is how the other side ended, for CauseUpstreamClosed and CauseClientClosed.
 type Peer struct {
 	Ending Ending
@@ -72,9 +69,6 @@ const (
 	// ActRefuse answers the client's handshake with HTTP Status instead of accepting it.
 	ActRefuse
 )
-
-// Acts lists every Act.
-func Acts() []Act { return []Act{ActNone, ActClose, ActCloseEmpty, ActDrop, ActRefuse} }
 
 // Side is the action for one side of the session.
 type Side struct {

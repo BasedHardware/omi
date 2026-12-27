@@ -83,11 +83,14 @@ class ConversationMergeWatch {
     _deadline.cancel();
   }
 
+  void _recordProbe(MergeRefreshReason reason, Map<String, ServerConversation> released) {
+    _reason = reason;
+    _releasedSources = released;
+  }
+
   Future<void> probe() async {
     if (_cancelled || _probing || !isCurrent()) return;
     _probing = true;
-    _reason = MergeRefreshReason.inconclusive;
-    _releasedSources = const {};
     try {
       final completed = <String, ServerConversation>{};
       for (final id in sourceIds) {
@@ -96,27 +99,30 @@ class ConversationMergeWatch {
         // Manual merge allocates a NEW ID. A remaining original is never
         // inferred to be the merged result, even if it is completed.
         if (result is ApiSuccess<ServerConversation>) {
-          if (result.data.id != id) return;
+          if (result.data.id != id) return _recordProbe(MergeRefreshReason.inconclusive, const {});
           if (result.data.status == ConversationStatus.merging) {
             _sawMerging = true;
-            return;
+            return _recordProbe(MergeRefreshReason.inconclusive, const {});
           }
-          if (result.data.status != ConversationStatus.completed) return;
+          if (result.data.status != ConversationStatus.completed) {
+            return _recordProbe(MergeRefreshReason.inconclusive, const {});
+          }
           completed[id] = result.data;
           continue;
         }
-        if (result is! ApiFailure<ServerConversation> || result.problem.kind != ApiProblemKind.notFound) return;
+        if (result is! ApiFailure<ServerConversation> || result.problem.kind != ApiProblemKind.notFound) {
+          return _recordProbe(MergeRefreshReason.inconclusive, const {});
+        }
       }
       if (completed.isNotEmpty) {
-        if (completed.length != sourceIds.length) return;
+        if (completed.length != sourceIds.length) return _recordProbe(MergeRefreshReason.inconclusive, const {});
         // Admission marks every source merging before returning the target ID.
         // Without admission evidence, allow a lost response the full fast window.
-        _releasedSources = completed;
-        _reason = MergeRefreshReason.sourcesReleased;
+        _recordProbe(MergeRefreshReason.sourcesReleased, completed);
         if (targetId != null || _sawMerging) _stopAndRefresh();
         return;
       }
-      _reason = MergeRefreshReason.sourcesGone;
+      _recordProbe(MergeRefreshReason.sourcesGone, const {});
       if (targetId == null) {
         // Compatibility with an older server that does not return a target.
         // All sources are authoritatively gone; reconcile the server list.

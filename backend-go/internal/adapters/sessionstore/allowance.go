@@ -29,8 +29,10 @@ const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND
  (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp()) AND
  (` + parkedChunk + ` OR ((c.route='gpu' OR COALESCE(c.metadata ? 'gpu_handover',false) OR COALESCE(c.metadata ? 'vendor_resend',false)) AND t.entitlement_check_at IS NOT NULL))`
 
-const visibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
- SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
+const accessibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
+ SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)`
+
+const visibleSession = accessibleSession + `
  AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid
  AND (p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))
  OR (p.conversation_id='' AND p.finished_at IS NULL)))`
@@ -357,8 +359,9 @@ const releaseHeldSQL = `WITH held AS (
  ), chosen AS (
  UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
  allowance_deadline=NULL,
- metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint)
- ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
+ metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')||
+ CASE WHEN $2::boolean THEN jsonb_build_object('paid_until',$4::bigint)
+ ELSE jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
  FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
  AND ($2 OR CASE WHEN $7 IS NOT NULL THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
  SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`

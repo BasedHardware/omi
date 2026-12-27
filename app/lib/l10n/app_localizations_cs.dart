@@ -9807,7 +9807,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Vypnutím zabráníte odesílání nezpracovaného zvuku do Omi. Přepisy a data potřebná pro cloudové funkce se mohou do Omi nadále odesílat.';
+      'Vypnutím zastavíte odesílání kopie živého zvuku spolu s přepisem od svého poskytovatele. Hlasové dotazy a další funkce mohou do Omi dál odesílat zvuk.';
 
   @override
   String get findDevice => 'Najít';
@@ -15278,6 +15278,11 @@ class AppLocalizationsCs extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Váš plán Omi nezačal. Aktualizujte kartu a zapněte ho.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Aktualizujte kartu, abyste si ponechali $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Aktualizujte kartu a obnovte $plan';
   }
@@ -18390,4 +18395,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Test se nepodařilo odeslat. Zkuste to znovu.';
+
+  @override
+  String get updatePaymentMethod => 'Aktualizovat platební metodu';
 }

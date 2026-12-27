@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "Informazioni su: {title}",
     "askAboutThisConversation": "Chiedi informazioni",
     "sendRawAudioToOmi": "Invia l'audio grezzo a Omi",
-    "sendRawAudioToOmiDescription": "Disattiva per impedire l'invio dell'audio grezzo a Omi. Le trascrizioni e i dati necessari alle funzioni cloud possono ancora essere inviati a Omi.",
+    "sendRawAudioToOmiDescription": "Se disattivi questa opzione, non verrà più inviata una copia dell’audio in diretta insieme alla trascrizione del tuo fornitore. Le domande vocali e altre funzioni possono ancora inviare audio a Omi.",
     "findDevice": "Trova",
     "diagnosticsShareFailed": "Impossibile condividere la diagnostica. Riprova.",
     "appDisabledTitle": "Questa app è disattivata e non può essere installata.",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Ora hai il piano mensile",
     "monthlyMoveMessage": "Il {date} sono stati addebitati {price} e il piano si rinnova ogni mese. Annulla in {settings}. Per un rimborso, scrivi a {email}.",
     "trialChargeDeclinedMessage": "Il tuo piano Omi non è partito. Aggiorna la carta per attivarlo.",
+    "paymentDeclinedKeepPlanMessage": "Aggiornala per mantenere {plan}",
     "paymentDeclinedMessage": "Aggiornala per riavere {plan}",
     "hasLinkedTasksLabel": "Contiene attività collegate",
     "hasTasksFilter": "Con attività",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "URL webhook rifiutato",
     "pendantButtonTestStatus": "Il webhook ha restituito {code}",
     "pendantButtonTestRateLimited": "Troppi test. Attendi un minuto e riprova.",
-    "pendantButtonTestFailed": "Impossibile inviare il test. Riprova."
+    "pendantButtonTestFailed": "Impossibile inviare il test. Riprova.",
+    "updatePaymentMethod": "Aggiorna metodo di pagamento"
 }

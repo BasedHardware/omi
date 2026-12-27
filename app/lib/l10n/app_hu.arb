@@ -3233,7 +3233,7 @@
     "chatScopeAbout": "Erről: {title}",
     "askAboutThisConversation": "Kérdezz erről",
     "sendRawAudioToOmi": "Nyers hang küldése az Ominak",
-    "sendRawAudioToOmiDescription": "Kapcsold ki, hogy a nyers hang ne kerüljön az Omihoz. Az átiratok és a felhőfunkciókhoz szükséges adatok továbbra is elküldhetők az Ominak.",
+    "sendRawAudioToOmiDescription": "Ha kikapcsolod, a szolgáltatód átiratával együtt már nem küldjük el az élő hang másolatát. A hangban feltett kérdések és más funkciók továbbra is küldhetnek hangot az Ominak.",
     "findDevice": "Keresés",
     "diagnosticsShareFailed": "A diagnosztika megosztása nem sikerült. Próbáld újra.",
     "appDisabledTitle": "Ez az alkalmazás le van tiltva, és nem telepíthető.",
@@ -4711,6 +4711,7 @@
     "monthlyMoveTitle": "Mostantól a havi csomagot használod",
     "monthlyMoveMessage": "{date} napján {price} összeget terheltünk, a csomag havonta megújul. Lemondás: {settings}. Visszatérítésért írj a(z) {email} címre.",
     "trialChargeDeclinedMessage": "Az Omi-csomagja nem indult el. Frissítse a kártyáját a bekapcsoláshoz.",
+    "paymentDeclinedKeepPlanMessage": "Frissítse a kártyát a(z) {plan} megtartásához",
     "paymentDeclinedMessage": "Frissítse a kártyát a(z) {plan} visszaállításához",
     "hasLinkedTasksLabel": "Kapcsolódó feladatokat tartalmaz",
     "hasTasksFilter": "Feladatokkal",
@@ -5576,5 +5577,6 @@
     "pendantButtonTestUrlRejected": "A webhook URL elutasítva",
     "pendantButtonTestStatus": "A webhook ezt adta vissza: {code}",
     "pendantButtonTestRateLimited": "Túl sok teszt. Várj egy percet, és próbáld újra.",
-    "pendantButtonTestFailed": "A tesztet nem sikerült elküldeni. Próbáld újra."
+    "pendantButtonTestFailed": "A tesztet nem sikerült elküldeni. Próbáld újra.",
+    "updatePaymentMethod": "Fizetési mód frissítése"
 }

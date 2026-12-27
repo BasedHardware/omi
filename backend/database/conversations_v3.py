@@ -30,6 +30,7 @@ from database.conversations_v3_projection_budget import (
     partition_rows,
 )
 from database import conversations_v3_outline_cache as outline_cache_storage
+from config.firestore_size_limit import firestore_size_limit
 from database._client import firestore_failure_reason, get_firestore_client
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
@@ -47,6 +48,7 @@ from models.pre_pairing_quarantine import (
     QUARANTINE_FIELD,
     QUARANTINE_HOLD_FIELD,
     QUARANTINE_REASON,
+    is_opened,
     is_pre_pairing_quarantine_held,
     is_pre_pairing_quarantined,
     utc_datetime,
@@ -137,6 +139,7 @@ from database.conversations_v3_source_fence import (
 )
 from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
+from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
     Conflict,
@@ -641,6 +644,18 @@ def freeze_size_held(row):
     return owed
 
 
+def _observe_backoff_owner(row, since, finish, now):
+    if now - since <= timedelta(hours=2) or not isinstance(finish, datetime) or finish.tzinfo is None:
+        return False
+    if not timedelta(0) <= now - finish <= timedelta(days=7):
+        return False
+    # Persist across reason changes and commits. Two workers must share the same alert window.
+    last = row.get('v3_backoff_owner_observed_at')
+    return not (
+        isinstance(last, datetime) and last.tzinfo is not None and timedelta(0) <= now - last < timedelta(minutes=75)
+    )
+
+
 def record_blocked(
     uid,
     token,
@@ -651,6 +666,8 @@ def record_blocked(
     full_card=False,
     head=None,
     size_head=None,
+    rejected_kind=None,
+    speech_finish=None,
     pulled=(),
     firestore_client=None,
 ):
@@ -673,13 +690,16 @@ def record_blocked(
     if reason == 'document_too_large':
         head = size_head if not (on_open or quarantine) else None
     heading = head is not None and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
-    heading = heading and not (reason in HEAD_BUDGET_REASONS and locked_closure_owner(uid))
+    exempt = heading and reason in HEAD_BUDGET_REASONS and locked_closure_owner(uid)
+    heading = heading and not exempt
     # Pruning only runs while live seeding skips held ids (the switch and bounded pending on): otherwise
     # the park is today's exactly, with no extra read and no list change.
     pulling = bool(pulled) and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     stopped_since = None
+    observed_owner = False
+    observation: dict[str, str] = {}
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
     extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
@@ -693,7 +713,9 @@ def record_blocked(
 
     @firestore.transactional
     def park(tx):
-        nonlocal stopped_since
+        nonlocal stopped_since, observed_owner
+        observed_owner = False
+        observation.clear()
         row = ref.get(transaction=tx).to_dict() or {}
         now = datetime.now(timezone.utc)
         if row.get('token') != token or row.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= now:
@@ -737,6 +759,7 @@ def record_blocked(
         lapsed = [rid for rid in stored if rid in listable and rid not in gone and rid not in live]
         lapsed = lapsed if pruning and head_set_aside_enabled() else []
         outcome, added = None, [rid for rid in dict.fromkeys(quarantine) if rid not in held]
+        ripe = False
         # Heads this park's load pulled back in (held then, perhaps lapsed since): released, and kept on the list
         # as not to be set aside again.
         release = {'document_too_large'} if reason == 'document_too_large' else {*HEAD_SET_ASIDE_REASONS, FULL_CARD}
@@ -781,6 +804,35 @@ def record_blocked(
             update[BLOCKED_HEAD_FIELD] = None if outcome == 'set_aside' else run
         elif added and pruning:  # Only set aside what live seeding will actually skip.
             outcome = 'set_aside' if len({*held, *lapsed, *added}) <= SIZE_QUARANTINE_MAX else 'full'
+        if not on_open:
+            if reason != 'account_deletion' and _observe_backoff_owner(row, stopped_since, speech_finish, now):
+                update['v3_backoff_owner_observed_at'] = now
+                observed_owner = True
+            decision = outcome
+            if not decision:
+                if head and reasons.get(head) == PULLED_BACK:
+                    decision = PULLED_BACK
+                elif quarantine and not added:
+                    decision = 'already_held'
+                elif quarantine and not pruning:
+                    decision = 'filter_disabled'
+                elif exempt:
+                    decision = 'locked_closure_exemption'
+                elif heading:
+                    decision = 'unproven' if ripe else 'immature'
+                else:
+                    decision = 'no_attribution'
+            update['v3_park_decision'] = decision
+            update['v3_park_decided_at'] = now
+            kind = None
+            if reason == 'request_too_large':
+                kind = 'request_too_large'
+            elif reason == 'document_too_large':
+                kind = (
+                    rejected_kind if rejected_kind in ('source', 'derived_card', 'indirect_dependency') else 'unknown'
+                )
+            update['v3_park_rejected_kind'] = kind
+            observation.update(decision=decision, rejected_kind=kind or 'none')
         added = added if outcome == 'set_aside' else []
         listed = [*(rid for rid in stored if rid in (*held, *lapsed) and rid not in added), *added]
         if added:
@@ -810,6 +862,10 @@ def record_blocked(
         return outcome or True
 
     result = run_preloaded_transaction_with_contention_retry(client, park)
+    if result and observed_owner:
+        metrics.safe_metric(lambda: metrics.BACKOFF_OWNERS.labels(reason).inc())
+    if result and observation:
+        metrics.safe_metric(lambda: metrics.PARK_DECISIONS.labels(**observation).inc())
     if isinstance(result, str):
         # Count indirect holds separately. Only direct size quarantine proves the recording itself is full.
         kind = 'oversize_dependency' if reason == 'document_too_large' and (heading or pulling) else reason
@@ -2193,11 +2249,6 @@ def unique_claims(claims):
     return list({(c.get('conversation_id'), c.get('start'), c.get('end')): c for c in claims}.values())
 
 
-# Firestore's per-document limit is 1 MiB ("... exceeds the maximum allowed size"); a commit request is
-# separately capped ("Request payload size exceeds the limit: N bytes").
-DOCUMENT_TOO_LARGE = 'exceeds the maximum allowed size'
-PROPERTY_TOO_LARGE = ('The value of property', 'is longer than')  # one field over 1 MiB: parks like a document
-REQUEST_TOO_LARGE = 'Request payload size exceeds the limit'
 # Derived-row bytes per transaction, and every write in it (rows, source claim updates, lease): batches
 # split on whichever fills first, so the source rewrites each batch repeats count against the request.
 BATCH_ROW_BYTES = 2 * 1024 * 1024
@@ -2284,16 +2335,6 @@ def _existing_targets(taken, rows, recordings):
             sum(near(doc) for _, doc in docs),
         )
     )
-
-
-def size_error(error):
-    """'document' or 'request' when a Firestore InvalidArgument is a size limit, else None."""
-    text = str(error)
-    if DOCUMENT_TOO_LARGE in text or all(marker in text for marker in PROPERTY_TOO_LARGE):
-        return 'document'
-    if REQUEST_TOO_LARGE in text:
-        return 'request'
-    return None
 
 
 def fixed_write_bytes(recordings, rows, encrypted_cache):
@@ -2507,7 +2548,7 @@ def _source_quarantine_patch(
     existing: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Mirror pre-pairing quarantine + 30d TTL onto source recordings whose claims all target quarantined rows."""
-    if recording.get('capture_time_trust') == 'untrusted' and claims:
+    if recording.get('capture_time_trust') == 'untrusted' and claims and not is_opened(observed_recording or recording):
         claim_targets: list[dict[str, Any]] = []
         all_quarantined = True
         for claim in claims:
@@ -2535,8 +2576,7 @@ def _source_quarantine_patch(
                     for target in claim_targets
                     if (exp := utc_datetime(target.get(QUARANTINE_EXPIRES_FIELD))) is not None
                 ]
-                expires_at = prior_expires or (min(target_expires) if target_expires else None)
-                if expires_at is not None:
+                if (expires_at := prior_expires or (min(target_expires) if target_expires else None)) is not None:
                     patch[QUARANTINE_EXPIRES_FIELD] = expires_at
             return patch
     if (observed_recording or {}).get(QUARANTINE_FIELD) or (observed_recording or {}).get(QUARANTINE_HOLD_FIELD):
@@ -2926,6 +2966,11 @@ def commit_projection(
             projected = (observed.get(row['id']) or {}).get(PROJECTED_ORIGINAL_IDS_FIELD)
             if projected:
                 row[PROJECTED_ORIGINAL_IDS_FIELD] = projected
+            # Planner reads omit the task receipt. Only the transaction knows its current value.
+            row.pop('action_item_refresh', None)
+            current = observed.get(row['id']) or {}
+            if 'action_item_refresh' in current:
+                row['action_item_refresh'] = current['action_item_refresh']
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
@@ -3283,7 +3328,7 @@ def commit_projection(
             raise
         except Exception as error:
             watch.failed(error, client, coll, held)
-            if isinstance(error, InvalidArgument) and size_error(error):
+            if isinstance(error, InvalidArgument) and firestore_size_limit(error):
                 metrics.safe_metric(lambda: log_largest_write(staged, batch=index, batches=len(batches)))
             metrics.safe_metric(
                 lambda: logger.warning(
@@ -3475,6 +3520,7 @@ def _rederive_prior(row):
         'v3_rewrites': 0,
         'v3_process_attempts': 0,
         'v3_process_fingerprint': None,
+        PROCESS_STARTED_FIELD: None,
         'v3_process_failed': False,
         'v3_process_failure_reason': None,
         'v3_notes_written': False,

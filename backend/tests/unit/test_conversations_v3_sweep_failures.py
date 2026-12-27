@@ -98,6 +98,7 @@ def sweep(monkeypatch):
             raise WAKE_ERROR
         state.woken.append(uid)
 
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
     monkeypatch.setattr(service, 'run_blocking', inline)
     monkeypatch.setattr(store, 'get_firestore_client', lambda: scans)
     monkeypatch.setattr(service, 'size_quarantine_filters', lambda: False)
@@ -149,6 +150,42 @@ async def test_a_sweep_without_failures_still_answers_with_its_counts(sweep):
     response = await post_sweep()
     assert response.status_code == 200
     assert response.json() == {'enqueued': 2, 'backfill_started': 0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('value', [None, 'true', 'nonsense'])
+async def test_paused_audio_purges_stay_owed_and_every_other_phase_runs(sweep, monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')
+    else:
+        monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', value)
+    written = Mock()
+    monkeypatch.setattr(service.conversations_db, 'update_conversation', written)
+    sweep.scans.add('v3_pending', 'first', 'r')
+    sweep.scans.add('v3_process_pending', 'second', 'c')
+    sweep.scans.add('v3_audio_purge_pending', 'third', 'released')
+    # Not even the scan runs: it cannot fail or time out while paused.
+    sweep.scans.broken.add('v3_audio_purge_pending')
+    counts = {o: steps('audio_purges', o) for o in ('paused', 'finished', 'failed')}
+    parts, summaries = steps('transcript_parts', 'finished'), steps('memory', 'finished')
+
+    response = await post_sweep()
+
+    assert response.status_code == 200
+    assert response.json() == {'enqueued': 2, 'backfill_started': 0}
+    assert sweep.purged == []
+    written.assert_not_called()
+    assert steps('audio_purges', 'paused') == counts['paused'] + 1
+    assert [steps('audio_purges', o) for o in ('finished', 'failed')] == [counts['finished'], counts['failed']]
+    assert (steps('transcript_parts', 'finished'), steps('memory', 'finished')) == (parts + 1, summaries + 1)
+    sweep.redrive.assert_awaited_once()
+    sweep.backfills.assert_awaited_once()
+
+    # Resuming runs exactly what was left owed.
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
+    sweep.scans.broken.clear()
+    assert (await post_sweep()).status_code == 200
+    assert sweep.purged == [('third', 'released')]
 
 
 @pytest.mark.asyncio

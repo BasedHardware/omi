@@ -3140,7 +3140,7 @@
     "chatScopeAbout": "За: {title}",
     "askAboutThisConversation": "Попитай за това",
     "sendRawAudioToOmi": "Изпращане на необработен звук към Omi",
-    "sendRawAudioToOmiDescription": "Изключете, за да спрете изпращането на необработен звук към Omi. Транскрипции и данни, нужни за облачните функции, все още може да се изпращат към Omi.",
+    "sendRawAudioToOmiDescription": "Ако изключите тази опция, ще спре изпращането на копие от аудиото на живо заедно с транскрипцията от вашия доставчик. Гласовите въпроси и други функции все още могат да изпращат аудио до Omi.",
     "findDevice": "Намери",
     "diagnosticsShareFailed": "Диагностиката не можа да бъде споделена. Опитайте отново.",
     "appDisabledTitle": "Това приложение е деактивирано и не може да бъде инсталирано.",
@@ -4618,6 +4618,7 @@
     "monthlyMoveTitle": "Вече сте на месечния план",
     "monthlyMoveMessage": "На {date} бяха таксувани {price} и планът се подновява всеки месец. Откажете от {settings}. За възстановяване на сумата пишете на {email}.",
     "trialChargeDeclinedMessage": "Вашият план Omi не стартира. Обновете картата си, за да го включите.",
+    "paymentDeclinedKeepPlanMessage": "Обновете картата, за да запазите {plan}",
     "paymentDeclinedMessage": "Обновете картата, за да възстановите {plan}",
     "hasLinkedTasksLabel": "Има свързани задачи",
     "hasTasksFilter": "Със задачи",
@@ -5483,5 +5484,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL е отхвърлен",
     "pendantButtonTestStatus": "Webhook върна код {code}",
     "pendantButtonTestRateLimited": "Твърде много тестове. Изчакайте минута и опитайте отново.",
-    "pendantButtonTestFailed": "Тестът не беше изпратен. Опитайте отново."
+    "pendantButtonTestFailed": "Тестът не беше изпратен. Опитайте отново.",
+    "updatePaymentMethod": "Актуализирай метода за плащане"
 }

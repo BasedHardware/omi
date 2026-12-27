@@ -4318,6 +4318,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'updatePayPal',
     'updatePayPalAccountDetails',
     'updatePayPalDetails',
+    'updatePaymentMethod',
     'updateRequiredMessage',
     'updateRequiredTitle',
     'updateReview',
@@ -5061,6 +5062,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pairingNotNearbyCount': ['count'],
     'participantsSummaryUncounted': ['name'],
     'paymentDeclinedAutoMonthlyMessage': ['yearly', 'date', 'monthly', 'settings'],
+    'paymentDeclinedKeepPlanMessage': ['plan'],
     'paymentDeclinedMessage': ['plan'],
     'paymentDeclinedMonthlyMessage': ['plan', 'price'],
     'paywallMonthlyFallbackTrialBody': ['days', 'price'],
@@ -17346,6 +17348,11 @@ mixin RemoteCopyOverrides on AppLocalizations {
       super.paymentDeclinedAutoMonthlyMessage(yearly, date, monthly, settings);
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) =>
+      RemoteCopy.active?.format('paymentDeclinedKeepPlanMessage', localeName, [plan]) ??
+      super.paymentDeclinedKeepPlanMessage(plan);
+
+  @override
   String paymentDeclinedMessage(Object plan) =>
       RemoteCopy.active?.format('paymentDeclinedMessage', localeName, [plan]) ?? super.paymentDeclinedMessage(plan);
 
@@ -23283,6 +23290,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get updatePayPalDetails =>
       RemoteCopy.active?.text('updatePayPalDetails', localeName) ?? super.updatePayPalDetails;
+
+  @override
+  String get updatePaymentMethod =>
+      RemoteCopy.active?.text('updatePaymentMethod', localeName) ?? super.updatePaymentMethod;
 
   @override
   String updateReadyToast(String version) =>

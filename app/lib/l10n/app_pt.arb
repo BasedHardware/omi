@@ -3175,7 +3175,7 @@
     "chatScopeAbout": "Sobre: {title}",
     "askAboutThisConversation": "Perguntar sobre isto",
     "sendRawAudioToOmi": "Enviar áudio em bruto para o Omi",
-    "sendRawAudioToOmiDescription": "Desative para impedir o envio de áudio em bruto para o Omi. As transcrições e os dados necessários às funcionalidades na nuvem ainda podem ser enviados para o Omi.",
+    "sendRawAudioToOmiDescription": "Ao desativar esta opção, uma cópia do áudio ao vivo deixa de ser enviada junto com a transcrição do seu provedor. Perguntas por voz e outros recursos ainda podem enviar áudio para o Omi.",
     "findDevice": "Encontrar",
     "diagnosticsShareFailed": "Não foi possível partilhar o diagnóstico. Tente novamente.",
     "appDisabledTitle": "Esta app está desativada e não pode ser instalada.",
@@ -4653,6 +4653,7 @@
     "monthlyMoveTitle": "Agora você está no plano mensal",
     "monthlyMoveMessage": "Em {date}, {price} foram cobrados e o plano é renovado todo mês. Cancele em {settings}. Para pedir reembolso, escreva para {email}.",
     "trialChargeDeclinedMessage": "Seu plano Omi não começou. Atualize o cartão para ativá-lo.",
+    "paymentDeclinedKeepPlanMessage": "Atualize o cartão para manter {plan}",
     "paymentDeclinedMessage": "Atualize o cartão para recuperar {plan}",
     "hasLinkedTasksLabel": "Tem tarefas vinculadas",
     "hasTasksFilter": "Com tarefas",
@@ -5518,5 +5519,6 @@
     "pendantButtonTestUrlRejected": "URL do webhook rejeitada",
     "pendantButtonTestStatus": "O webhook retornou {code}",
     "pendantButtonTestRateLimited": "Muitos testes. Aguarde um minuto e tente novamente.",
-    "pendantButtonTestFailed": "Não foi possível enviar o teste. Tente novamente."
+    "pendantButtonTestFailed": "Não foi possível enviar o teste. Tente novamente.",
+    "updatePaymentMethod": "Atualizar método de pagamento"
 }

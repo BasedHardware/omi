@@ -13,7 +13,7 @@ readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 authors = [
-    { name = "Omi Community", email = "support@omi.me" },
+    { name = "Omi Community", email = "help@omi.me" },
 ]
 keywords = [
     "omi",

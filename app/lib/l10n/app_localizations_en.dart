@@ -9792,7 +9792,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Turn off to prevent raw audio from being sent to Omi. Transcripts and data needed by cloud features may still be sent to Omi.';
+      'Turning this off stops the live audio copy sent alongside your provider\'s transcript. Voice questions and other features can still send audio to Omi.';
 
   @override
   String get findDevice => 'Find';
@@ -15261,6 +15261,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Your Omi plan did not start. Update your card to turn it on.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Update it to keep $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Update it to get $plan back';
   }
@@ -18365,4 +18370,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Couldn\'t send the test. Try again.';
+
+  @override
+  String get updatePaymentMethod => 'Update payment method';
 }

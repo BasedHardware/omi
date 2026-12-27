@@ -79,7 +79,8 @@ and 4096-frame bounds. Raw/PCM discovery exposes frame spans with decoded sample
 both immutable generations and plaintext digests. Readers continue walking old framed objects at percent 0.
 See [custody, recovery and acceptance](../runbooks/audio-durable-outbox.md) and [regional rollback](changes/2026-12-23-regional-raw-live.md).
 See [how merges verify duplicate phone audio](changes/2026-12-23-merge-phone-capture-copies.md). Raw audio covered
-only by time [moves into the merged recording](changes/2026-12-26-merge-carries-hidden-raw.md).
+only by time [moves into the merged recording](changes/2026-12-26-merge-carries-hidden-raw.md); the copies of a merge that
+stopped [are removed](changes/2026-12-26-merge-leftovers.md).
 
 **Merging existing framed receipts at 0.** The framed percentage controls new capture windows.
 Even at 0, `backend-sync` [recommits framed audio](changes/2026-12-26-merged-framed-audio.md)
