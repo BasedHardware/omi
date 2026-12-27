@@ -405,6 +405,7 @@ class CaptureController extends ChangeNotifier
   int _pendantMuteAttempts = 0;
   Object? _pendantMuteAttemptsLink;
   int _pendantLinksLost = 0;
+  DeviceConnection? _audioConnection;
   bool get silencePaused => _preferences.getBool(_silencePausedKey);
   late final _uplinkSilence = UplinkSilenceTimer(
     scheduling: lifetime,
@@ -3027,6 +3028,17 @@ class CaptureController extends ChangeNotifier
     );
   }
 
+  /// A short drop keeps the owner. If its connection was replaced meanwhile, native capture
+  /// authorization and the audio listener went with the old one; a kept connection has both.
+  Future<void> _restorePendantIngress() async {
+    final device = _recordingDevice;
+    if (device == null) return;
+    final connection = await _ensureDeviceConnection(device.id);
+    if (connection == null) return;
+    if (identical(connection, _audioConnection) && (isPaused || _bleBytesStream != null)) return;
+    await _initiateDeviceAudioStreaming(activeRecordingId);
+  }
+
   Future<void> _initiateDeviceAudioStreaming(String? stepsOf) async {
     void note(RecordingStartStep step) => _noteStartStep(step, stepsOf);
     if (_fenceUplinkForSync()) return note(RecordingStartStep.syncFenced);
@@ -3082,6 +3094,7 @@ class CaptureController extends ChangeNotifier
       return note(changed);
     }
     if (foregroundAudioReady) {
+      _audioConnection = connection;
       await _preferences.saveBool('nativeBleForegroundReady', true);
     } else {
       Logger.debug('[_initiateDeviceAudioStreaming] streamAudioToWs returned false for device $deviceId');
@@ -5151,6 +5164,7 @@ class CaptureController extends ChangeNotifier
           AskPendantMuteStage() => _askPendantMute(stage.paused),
           DeliverPendantPauseStage() => _deliverPauseBesideOwner(),
           RefreshPendantMuteStage() => _refreshPendantMute(),
+          RestorePendantIngressStage() => _restorePendantIngress(),
           PauseDeviceTailStage() => _pauseDeviceTailBody(),
           ResumeDeviceTailStage() => _resumeDeviceTailBody(),
           SuspendPendantStage() => _suspendPendantBody(reason: stage.reason, wasPaused: stage.wasPaused),

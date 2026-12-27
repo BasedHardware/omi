@@ -1038,6 +1038,10 @@ class RefreshPendantMuteStage extends CaptureStage {
   const RefreshPendantMuteStage();
 }
 
+class RestorePendantIngressStage extends CaptureStage {
+  const RestorePendantIngressStage();
+}
+
 /// Post-mute tail of `pauseDeviceRecording`.
 class PauseDeviceTailStage extends CaptureStage {
   const PauseDeviceTailStage();
@@ -2733,8 +2737,12 @@ CaptureTransition _reduceDeviceStart(
       connected != null &&
       state.active?.deviceId == connected.id &&
       state.active?.accountId == env.accountId) {
-    // A short drop keeps the owner, but the new link has said nothing about its mute.
-    return CaptureTransition(state, [if (!env.pendantMuteKnown) const RunStage(RefreshPendantMuteStage())]);
+    // A short drop keeps the owner, but the new link has said nothing about its mute, and may
+    // be a new connection that capture is not listening to yet.
+    return CaptureTransition(state, [
+      if (!env.pendantMuteKnown) const RunStage(RefreshPendantMuteStage()),
+      const RunStage(RestorePendantIngressStage()),
+    ]);
   }
 
   if (state.phoneOwns || state.callActive) {
