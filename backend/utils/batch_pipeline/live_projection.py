@@ -25,6 +25,9 @@ from utils.stt.speaker_identity import ConversationSpeakerIdAllocator
 from utils.sync.assignment_errors import SyncAssignmentConflict
 from utils.sync.assignment_errors import SyncAssignmentConflictReason as Reason
 
+# What a landing leaves on a recording besides text.
+LANDING_RECEIPT = ('record_projection_revision', LANDED, empty_transcription.FIELD)
+
 
 def replace_record(
     current: dict, incoming: dict, span: dict, *, obligations: tuple[dict, ...] = ()
