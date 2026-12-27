@@ -21,6 +21,7 @@ from models.users import Subscription
 
 logger = logging.getLogger(__name__)
 COLLECTION = 'stripe_verified_renewals'
+STOPS = 'stripe_renewal_stops'
 USER_FIELDS = ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo']
 
 
@@ -38,6 +39,23 @@ def enabled(uid: str, *, retry_errors: bool = False) -> bool:
 
 def _ref(client: Any, key: str) -> Any:
     return client.collection(COLLECTION).document(key)
+
+
+def _blocked(transaction: Any, client: Any, keys: list[str]) -> bool:
+    # Read the same keys a reversal writes so a concurrent enrollment retries.
+    return any(client.collection(STOPS).document(key).get(transaction=transaction).exists for key in keys)
+
+
+def _pending(transaction: Any, client: Any, ref: Any, uid: str, state: dict[str, Any], keys: list[str]) -> bool:
+    # These references can revoke the old allowance but never establish a paid period.
+    links = list(dict.fromkeys([*state.get('pending', []), *keys]))
+    if len(links) > 2 or _blocked(transaction, client, keys):
+        transaction.update(ref, {'stopped': True})
+        return False
+    transaction.update(ref, {'pending': links})
+    for key in keys:
+        transaction.set(_ref(client, key), {'uid': uid, 'target': ref.id, 'expires_at': state['expires_at']})
+    return True
 
 
 def _user(transaction: Any, client: Any, uid: str) -> dict[str, Any]:
@@ -154,6 +172,15 @@ def confirm(uid: str, sid: str, period: dict[str, Any], *, verified: bool, fires
             and prior['charge'] != period['charge']
         ):
             return False
+        keys = [period['invoice'], period['charge']]
+        if not verified:
+            if advance:
+                _pending(transaction, client, ref, uid, state, keys)
+            return False
+        if _blocked(transaction, client, keys):
+            if advance:
+                transaction.update(ref, {'stopped': True})
+            return False
         if advance:
             row = dict(
                 user['subscription'],
@@ -162,13 +189,12 @@ def confirm(uid: str, sid: str, period: dict[str, Any], *, verified: bool, fires
                 current_price_id=period['price'],
             )
             transaction.update(user_ref, {'subscription': row})
-        if verified:
-            expiry = datetime.fromtimestamp(period['end'] + CAP + 86400, timezone.utc)
-            transaction.set(ref, dict(uid=uid, period=period, revision=revision, due=period['end'], expires_at=expiry))
-            # A dispute may carry only a charge id. Include the erasure field on every hashed reference.
-            for key in ('invoice', 'charge', 'customer'):
-                transaction.set(_ref(client, period[key]), {'uid': uid, 'target': ref.id, 'expires_at': expiry})
-        return verified
+        expiry = datetime.fromtimestamp(period['end'] + CAP + 86400, timezone.utc)
+        transaction.set(ref, dict(uid=uid, period=period, revision=revision, due=period['end'], expires_at=expiry))
+        # A dispute may carry only a charge id. Include the erasure field on every hashed reference.
+        for key in ('invoice', 'charge', 'customer'):
+            transaction.set(_ref(client, period[key]), {'uid': uid, 'target': ref.id, 'expires_at': expiry})
+        return True
 
     with writing('subscription_cache', uid):
         try:
@@ -178,7 +204,13 @@ def confirm(uid: str, sid: str, period: dict[str, Any], *, verified: bool, fires
 
 
 def finish(
-    uid: str, sid: str, claimed: dict[str, Any], *, next_due: int | None = None, firestore_client: Any = None
+    uid: str,
+    sid: str,
+    claimed: dict[str, Any],
+    *,
+    next_due: int | None = None,
+    pending_invoice: str | None = None,
+    firestore_client: Any = None,
 ) -> bool:
     """Commit one transient observation, or close the period. Late workers cannot revive a stopped receipt."""
     client = firestore_client or get_data_plane_firestore_client()
@@ -203,7 +235,12 @@ def finish(
             and state.get('revision') == (user.get('stripe_renewal_state') or {}).get('revision')
         ):
             return False
-        transaction.update(ref, {'due': next_due, 'failed_at': now, 'lease': 0})
+        if pending_invoice:
+            if type(state.get('failed_at')) is not int:
+                return False
+            if not _pending(transaction, client, ref, uid, state, [pending_invoice]):
+                return False
+        transaction.update(ref, {'due': next_due, 'failed_at': state.get('failed_at', now), 'lease': 0})
         return True
 
     return run_transactional(client, save, transient=True)
@@ -227,6 +264,14 @@ def revoke(
     def stop(transaction: Any) -> None:
         ref = _ref(client, key)
         state = ref.get(transaction=transaction).to_dict() or {}
+        if not state and (identifier(reference, 'in') or identifier(reference, 'ch')):
+            # A verified refund/dispute may precede the first link to its owner.
+            # Only the opaque reference digest and an expiry are retained.
+            rule = client.collection('ops_kill_switches').document(SWITCH).get(transaction=transaction).to_dict() or {}
+            if rule.get('enabled') is True and rule.get('disabled', False) is False:
+                expiry = datetime.fromtimestamp(int(time.time()) + 7 * 86400, timezone.utc)
+                transaction.set(client.collection(STOPS).document(key), {'expires_at': expiry})
+            return
         if 'target' in state:
             ref = _ref(client, state['target'])
             state = ref.get(transaction=transaction).to_dict() or {}
@@ -234,7 +279,14 @@ def revoke(
         if (
             not period
             or state.get('stopped')
-            or key not in (period['subscription'], period['invoice'], period['charge'], period['customer'])
+            or key
+            not in (
+                period['subscription'],
+                period['invoice'],
+                period['charge'],
+                period['customer'],
+                *state.get('pending', []),
+            )
         ):
             return
         if type(created) is int and created < period['start']:

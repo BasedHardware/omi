@@ -22,12 +22,19 @@ reader checks the live switch, deletion marker and binding each time. It keeps t
 price and usage counters.
 No grace date is stored as a billing date or sent to clients.
 
-A confirmed contiguous renewal advances only that same row. A signed paid invoice can confirm payment
-during an outage while HTTP 503 preserves the existing Stripe retry and charge verification. Direct negative
-results and negative webhooks close the receipt. The next subscription GET can still recover a genuine
-paid renewal through normal reconciliation. Cancellation intent closes the receipt before the Stripe call.
-A failed charge with only a customer link conservatively vetoes that customer's receipt. Cancellation
-and past-due policies operate independently.
+Only a contiguous renewal verified against the live charge advances the stored period. A signed
+invoice arriving during an outage links the new charge and invoice for revocation and returns 503
+for retry. A draft or open invoice awaiting its first attempt can preserve an existing allowance
+only for the same active subscription, customer, price and contiguous period. It cannot start
+access or advance a date. A declined payment, cancellation, refund or dispute ends provisional
+access. If the stop cannot be recorded the webhook returns 503.
+
+At the deadline the effective plan becomes Basic unless another entitlement applies. The last
+task does not poll past the cutoff. Reconnection alone does not restore access. A verified payment
+delivery or normal subscription refresh can restore a paid renewal. A failed refresh may return an
+error while the provider is still unavailable. Cancellation intent closes the receipt before the
+Stripe call. A failed charge with only a customer link conservatively vetoes that customer's receipt.
+Cancellation and past-due policies operate independently.
 
 ## Operations
 
@@ -42,6 +49,17 @@ and past-due policies operate independently.
 - `stripe_verified_renewals` uses point reads and hashed Stripe references. Account erasure matches the UID field on each record. Receipts and veto lookups carry
   `expires_at` for future retention configuration. Expiration of access is enforced in code.
   Private task bodies carry the owner and subscription IDs. Task names are hashed.
+- Enable the seven-day TTL on `stripe_renewal_stops.expires_at` before configuring the worker.
+  A reversal with no known owner link stores only the invoice or charge digest as the key and
+  an expiry. Enrollment reads those keys in its transaction so an out-of-order or concurrent
+  reversal prevents the grant. The seven-day window covers the entire allowance.
+- Before activation, verify the delivered invoice shape includes the expected subscription,
+  customer, charge, subscription metadata and line fields. Even historical trial dates currently
+  exclude a subscription. Count coverage separately before proposing any wider eligibility.
 - Monitor `omi_fallback_total` with `from_mode="stripe_renewal"` and the bounded
   `stripe_renewal outcome=unconfirmed_24h` warning. Check task retries and webhook health before
-  widening a cohort. Disable the rule to stop serving existing receipts immediately.
+  widening a cohort. Disabling the rule stops provisional access on the next read. Older server
+  versions see the real paid dates only. Neither rollback changes a paid period. While the bindings
+  remain, negative deliveries can still close known receipts. Remove the bindings for a complete
+  rollback. A wake acknowledged while disabled is not replayed on enable. A subscription refresh
+  can resume checks while the original window is open.

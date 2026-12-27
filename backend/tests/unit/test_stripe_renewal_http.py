@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from config.plan_catalog import resolve_subscription_entitlements
-from database import users
+from database import stripe_renewal as receipts, users
 from models.users import PlanType
 from routers import payment, users as user_routes
 from tests.unit.fixtures.stripe_renewal import (
@@ -101,7 +101,7 @@ def test_cancel_intent_during_stripe_failure_ends_only_temporary_access(env, mon
     assert env.user == before
 
 
-def test_positive_signed_payment_during_outage_keeps_real_dates_and_retry(env):
+def test_signed_payment_during_outage_waits_for_live_charge_and_retries(env):
     enroll(env)
     wake(env)
     app = FastAPI()
@@ -109,9 +109,13 @@ def test_positive_signed_payment_during_outage_keeps_real_dates_and_retry(env):
     with TestClient(app) as client:
         response = post_event(client, 'invoice.paid', invoice(live(END)))
     assert response.status_code == 503
-    assert effective().current_period_end == END + MONTH
+    assert effective().plan == PlanType.plus
+    assert effective().current_period_end == END
     assert env.db.rows[PROOF]['period']['end'] == END
-    assert not wake(env, 120)
+    env.provider.side_effect = None
+    env.provider.return_value = live(END)
+    assert wake(env, 120)
+    assert effective().current_period_end == END + MONTH
 
 
 def test_webhook_retry_after_ambiguous_task_create_reuses_the_name(env, monkeypatch):
@@ -130,3 +134,18 @@ def test_webhook_retry_after_ambiguous_task_create_reuses_the_name(env, monkeypa
         assert post_event(client, 'invoice.paid', invoice(live())).status_code == 200
     assert len(env.tasks) == 1
     assert not env.db.rows[PROOF].get('failed_at')
+
+
+def test_failed_stop_during_paid_webhook_returns_503(env, monkeypatch):
+    enroll(env)
+    wake(env)
+    env.provider.side_effect = None
+    env.provider.return_value = dict(live(END), status='past_due')
+    app = FastAPI()
+    app.include_router(payment.router)
+    with TestClient(app) as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(receipts, 'revoke', Mock(side_effect=TimeoutError))
+            assert post_event(client, 'invoice.paid', invoice(live(END))).status_code == 503
+        assert post_event(client, 'invoice.paid', invoice(live(END))).status_code == 200
+        assert effective().plan == PlanType.basic

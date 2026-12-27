@@ -203,6 +203,53 @@ def verified_period(uid: str, sid: str, sub: Row, now: int) -> dict[str, Any] | 
     return None
 
 
+def pending_renewal(uid: str, sid: str, sub: Row, prior: Row, now: int) -> str | None:
+    """Recognize only the same active plan awaiting its first collection attempt."""
+    invoice = mapping(sub.get('latest_invoice'))
+    line = _single(invoice.get('lines'))
+    dates = mapping(line.get('period'))
+    amount = invoice.get('amount_due')
+    end = sub.get('current_period_end')
+    if (
+        recurring_price(sub, uid) == prior['price']
+        and sub.get('id') == sid
+        and digest(sub['customer']) == prior['customer']
+        and type(end) is int
+        and now < end <= prior['end'] + 367 * 86400
+        and sub.get('current_period_start') == prior['end']
+        and identifier(invoice.get('id'), 'in')
+        and digest(invoice['id']) != prior['invoice']
+        and invoice.get('customer') == sub['customer']
+        and invoice.get('subscription') == sid
+        and invoice.get('billing_reason') == 'subscription_cycle'
+        and invoice.get('collection_method') == 'charge_automatically'
+        and mapping(mapping(invoice.get('subscription_details')).get('metadata')).get('uid') == uid
+        and invoice.get('status') in ('draft', 'open')
+        and invoice.get('attempted') is False
+        and invoice.get('attempt_count') == 0
+        and invoice.get('paid') is False
+        and invoice.get('paid_out_of_band') is False
+        and not invoice.get('charge')
+        and not invoice.get('last_finalization_error')
+        and type(amount) is int
+        and amount > 0
+        and invoice.get('amount_paid') == 0
+        and invoice.get('amount_remaining') == amount
+        and invoice.get('post_payment_credit_notes_amount') == 0
+        and not invoice.get('total_discount_amounts')
+        and _ordinary(invoice)
+        and _ordinary(line)
+        and line.get('subscription') == sid
+        and line.get('type') == 'subscription'
+        and line.get('proration') is False
+        and mapping(line.get('price')).get('id') == prior['price']
+        and dates.get('start') == prior['end']
+        and dates.get('end') == end
+    ):
+        return digest(invoice['id'])
+    return None
+
+
 def matches(user: Row, uid: str, sid: str, period: Row) -> bool:
     """Never promote Basic or transfer an earlier owner's evidence to a different row."""
     row = user.get('subscription') or {}

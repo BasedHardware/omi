@@ -278,13 +278,7 @@ def test_negative_webhook_wins_against_inflight_outage(env, kind, obj):
     assert effective().plan == PlanType.basic
 
 
-def test_stopped_receipt_does_not_block_normal_healing_after_successful_payment_retry(env, monkeypatch):
-    enroll(env)
-    wake(env)
-    asyncio.run(renewal.observe_negative(dict(type='invoice.payment_failed', data=dict(object={'subscription': SID}))))
-    assert effective().plan == PlanType.basic
-    assert env.db.rows[PROOF]['stopped']
-    # The payment retry succeeds. A delayed webhook must not hide a now-current paid period.
+def _check_paid_refresh(env, monkeypatch, expected_plan):
     renewed = live(END)
     direct = Mock(return_value=SimpleNamespace(to_dict=lambda: renewed))
     persist = Mock()
@@ -293,9 +287,19 @@ def test_stopped_receipt_does_not_block_normal_healing_after_successful_payment_
     monkeypatch.setattr(subscription, '_persist_reconciled_subscription', persist)
     stored = Subscription(**env.user['subscription'])
     result = asyncio.run(subscription.reconcile_basic_plan_with_stripe(UID, stored))
-    assert result.plan == PlanType.plus and result.current_period_end == END + MONTH
+    assert result.plan == expected_plan and result.current_period_end == END + MONTH
     direct.assert_called_once_with(SID)
     persist.assert_called_once_with(UID, result, CUSTOMER)
+
+
+def test_stopped_receipt_does_not_block_normal_healing_after_successful_payment_retry(env, monkeypatch):
+    enroll(env)
+    wake(env)
+    asyncio.run(renewal.observe_negative(dict(type='invoice.payment_failed', data=dict(object={'subscription': SID}))))
+    assert effective().plan == PlanType.basic
+    assert env.db.rows[PROOF]['stopped']
+    # The payment retry succeeds. A delayed webhook must not hide a now-current paid period.
+    _check_paid_refresh(env, monkeypatch, PlanType.plus)
     assert env.db.rows[PROOF]['stopped']
     assert env.provider.call_count == 1
 
@@ -497,3 +501,133 @@ def test_only_bounded_sdk_call_can_trigger_temporary_mode(monkeypatch):
             provider.subscriptions.retrieve.assert_called_with(SID, params={'expand': ['latest_invoice.charge']})
     finally:
         renewal.request_read_budget.reset(token)
+
+
+@pytest.mark.parametrize('kind', ['charge.refunded', 'charge.dispute.created', 'credit_note.created'])
+@pytest.mark.parametrize('order', ['before_paid', 'after_paid', 'during_read'])
+def test_renewal_reversal_vetoes_late_signed_payment_and_inflight_read(env, kind, order):
+    enroll(env)
+    wake(env)
+    paid = invoice(live(END))
+    obj = dict(id=paid['charge'], charge=paid['charge'], invoice=paid['id'])
+    event = dict(type=kind, created=END, data=dict(object=obj))
+    if order == 'before_paid':
+        asyncio.run(renewal.observe_negative(event))
+    if order == 'during_read':
+
+        def race(sid):
+            receipts.revoke(paid['id'] if kind == 'credit_note.created' else paid['charge'])
+            return live(END)
+
+        env.provider.side_effect = race
+        asyncio.run(renewal.invoice_subscription(paid, SID))
+    else:
+        with pytest.raises(stripe.APIConnectionError):
+            asyncio.run(renewal.invoice_subscription(paid, SID))
+        if order == 'after_paid':
+            assert env.user['subscription']['current_period_end'] == END
+            asyncio.run(renewal.observe_negative(event))
+    assert env.user['subscription']['current_period_end'] == END
+    assert effective().plan == PlanType.basic
+    env.provider.side_effect = None
+    env.provider.return_value = live(END)
+    asyncio.run(renewal.invoice_subscription(paid, SID))
+    assert effective().plan == PlanType.basic
+    assert env.user['subscription']['current_period_end'] == END
+
+
+@pytest.mark.parametrize('status', ['draft', 'open'])
+def test_unattempted_invoice_can_only_continue_existing_outage(env, status):
+    enroll(env)
+    wake(env)
+    pending = live(END)
+    pending['latest_invoice'].update(
+        status=status,
+        paid=False,
+        attempted=False,
+        attempt_count=0,
+        charge=None,
+        amount_paid=0,
+        amount_remaining=100,
+    )
+    env.provider.side_effect = None
+    env.provider.return_value = pending
+    assert wake(env, 120)
+    assert effective().plan == PlanType.plus
+    assert env.db.rows[PROOF]['failed_at'] == END
+    assert env.db.rows[PROOF]['due'] == END + 600
+    assert env.user['subscription']['current_period_end'] == END
+    pending['latest_invoice'].update(attempted=True, attempt_count=1)
+    assert wake(env, 600)
+    assert effective().plan == PlanType.basic
+
+
+def test_draft_invoice_without_prior_stripe_outage_never_grants(env):
+    enroll(env)
+    pending = live(END)
+    pending['latest_invoice'].update(
+        status='draft',
+        paid=False,
+        attempted=False,
+        attempt_count=0,
+        charge=None,
+        amount_paid=0,
+        amount_remaining=100,
+    )
+    env.provider.side_effect = None
+    env.provider.return_value = pending
+    assert wake(env)
+    assert effective().plan == PlanType.basic
+
+
+@pytest.mark.parametrize('source', ['paid_webhook', 'subscription_refresh'])
+def test_after_72_hours_only_confirmed_renewal_restores_pro(env, monkeypatch, source):
+    monkeypatch.delenv('STRIPE_PLUS_MONTHLY_PRICE_ID')
+    monkeypatch.setenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID', PRICE)
+    env.user['subscription']['plan'] = 'unlimited_v2'
+    enroll(env)
+    assert wake(env)
+    assert effective().plan == PlanType.unlimited_v2
+    assert not wake(env, policy.CAP)
+    assert effective().plan == PlanType.basic
+    env.now += 60
+    renewed = live(END)
+    env.provider.side_effect = None
+    env.provider.return_value = renewed
+    # Provider recovery alone does not run any check past the deadline.
+    assert effective().plan == PlanType.basic
+    assert env.provider.call_count == 1
+    if source == 'paid_webhook':
+        asyncio.run(renewal.invoice_subscription(invoice(renewed), SID))
+        assert effective().plan == PlanType.unlimited_v2
+        assert effective().current_period_end == END + MONTH
+    else:
+        _check_paid_refresh(env, monkeypatch, PlanType.unlimited_v2)
+
+
+def test_switch_off_and_missing_binding_leave_only_original_paid_dates(env, monkeypatch):
+    before = deepcopy(env.user)
+    enroll(env)
+    wake(env)
+    assert effective().plan == PlanType.plus
+    env.db.rows[SWITCH]['disabled'] = True
+    assert effective().plan == PlanType.basic
+    assert env.user == before
+    env.db.rows[SWITCH]['disabled'] = False
+    monkeypatch.delenv('STRIPE_RENEWAL_TASKS_QUEUE')
+    assert effective().plan == PlanType.basic
+    assert env.user == before and env.user['subscription']['current_period_end'] == END
+
+
+def test_unmatched_reversal_records_expiry_only_when_enabled(env):
+    charge = invoice(live())['charge']
+    key = (receipts.STOPS, policy.digest(charge))
+    env.db.rows[SWITCH]['disabled'] = True
+    receipts.revoke(charge)
+    assert key not in env.db.rows
+    env.db.rows[SWITCH]['disabled'] = False
+    receipts.revoke(charge)
+    assert set(env.db.rows[key]) == {'expires_at'}
+    assert env.db.rows[key]['expires_at'].timestamp() == env.now + 7 * 86400
+    asyncio.run(renewal.invoice_subscription(invoice(live()), SID))
+    assert PROOF not in env.db.rows and not env.tasks

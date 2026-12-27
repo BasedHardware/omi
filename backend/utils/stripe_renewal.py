@@ -98,9 +98,17 @@ async def _confirm(uid: str, sid: str, period: dict[str, Any], *, verified: bool
         raise HTTPException(503, 'Renewal receipt unavailable') from None
 
 
+async def _revoke(reference: object, **kwargs: Any) -> None:
+    try:
+        await read_billing_db(receipts.revoke, reference, **kwargs)
+    except Exception:
+        # The enclosing legacy invoice handler acknowledges untyped errors.
+        raise HTTPException(503, 'Renewal stop unavailable') from None
+
+
 async def observe_snapshot(sid: str, snapshot: dict[str, Any]) -> None:
     if policy.binding():
-        await read_billing_db(receipts.revoke, sid, snapshot=snapshot)
+        await _revoke(sid, snapshot=snapshot)
 
 
 async def invoice_subscription(invoice: policy.Row, sid: str):
@@ -115,7 +123,7 @@ async def invoice_subscription(invoice: policy.Row, sid: str):
             live = await read_billing_stripe(stripe.Subscription.retrieve, sid)
         except stripe.InvalidRequestError as error:
             if error.code == 'resource_missing':
-                await read_billing_db(receipts.revoke, sid)
+                await _revoke(sid)
             raise
         await observe_snapshot(sid, live)
         return live
@@ -123,17 +131,17 @@ async def invoice_subscription(invoice: policy.Row, sid: str):
         live = await read_billing_stripe(_retrieve, sid)
     except stripe.StripeError as error:
         if _temporary(error):
-            # An authenticated, fully paid next line can finish an existing term even during an outage.
-            # Preserve the webhook retry for existing effects and later verification of the new charge.
+            # Link negative events to this receipt while the webhook waits for live charge verification.
+            # A signed invoice alone never advances the paid term.
             await _confirm(uid, sid, signed, verified=False)
         else:
-            await read_billing_db(receipts.revoke, sid)
+            await _revoke(sid)
         raise
     verified = policy.verified_period(uid, sid, live, int(time.time()))
     if verified and verified == signed:
         await _confirm(uid, sid, verified, verified=True)
     elif not verified:
-        await read_billing_db(receipts.revoke, sid)
+        await _revoke(sid)
     else:
         await observe_snapshot(sid, live)
     return live
@@ -170,7 +178,7 @@ async def observe_negative(event: policy.Row) -> None:
         return
     if isinstance(reference, Mapping):
         reference = reference.get('id')
-    await read_billing_db(receipts.revoke, reference, snapshot=snapshot, created=event.get('created'))
+    await _revoke(reference, snapshot=snapshot, created=event.get('created'))
 
 
 async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> bool:
@@ -196,7 +204,10 @@ async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> 
     outcome, live = await read_billing_stripe(_probe, sid)
     now = int(time.time())
     prior = state['period']
-    if outcome == 'temporary' and now < end + policy.CAP:
+    pending = None
+    if type(state.get('failed_at')) is int and isinstance(live, Mapping):
+        pending = policy.pending_renewal(uid, sid, live, prior, now)
+    if (outcome == 'temporary' or pending) and now < end + policy.CAP:
         if not await read_billing_db(receipts.enabled, uid, retry_errors=True):
             return True
         next_due = next(end + offset for offset in policy.OFFSETS if end + offset > now)
@@ -224,12 +235,12 @@ async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> 
                 log=logger,
             )
             return True
-        if await read_billing_db(receipts.finish, uid, sid, state, next_due=next_due):
+        if await read_billing_db(receipts.finish, uid, sid, state, next_due=next_due, pending_invoice=pending):
             record_fallback(
                 component='other',
                 from_mode='stripe_renewal',
                 to_mode='verified_period',
-                reason='unavailable',
+                reason='unavailable' if not pending else 'other',
                 outcome='degraded',
                 log=logger,
             )

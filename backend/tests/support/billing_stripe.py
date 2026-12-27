@@ -25,7 +25,7 @@ def stub_billing_stripe(monkeypatch):
         return stripe_fake, TimeoutError
 
     monkeypatch.setattr(stripe, 'api_key', 'sk_test_fixture')
-    monkeypatch.setattr(billing_reads, '_stripe_client', client)
+    monkeypatch.setattr(billing_reads, 'bounded_stripe_client', client)
 
 
 def read_subscription_endpoint(request, uid, x_app_platform=None, x_app_version=None, x_app_build=None):
