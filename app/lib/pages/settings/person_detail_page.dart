@@ -24,9 +24,10 @@ import 'package:omi/utils/other/temp.dart';
 /// One person: what Omi knows about them (conversations, talk time, whether it knows their voice and
 /// what is in the way, voice samples) and every conversation they are in, newest first.
 class PersonDetailPage extends StatefulWidget {
-  const PersonDetailPage({super.key, required this.personId});
+  const PersonDetailPage({super.key, required this.personId, this.loadPage});
 
   final String personId;
+  final Future<ConversationSearchResult> Function(int page)? loadPage;
 
   @override
   State<PersonDetailPage> createState() => _PersonDetailPageState();
@@ -63,13 +64,14 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
       _loading = true;
       _failed = false;
     });
-    final result = await searchConversationsServerResult(
-      '',
-      page: _page + 1,
-      limit: _pageSize,
-      includeDiscarded: false,
-      speakerId: widget.personId,
-    );
+    final result = await (widget.loadPage?.call(_page + 1) ??
+        searchConversationsServerResult(
+          '',
+          page: _page + 1,
+          limit: _pageSize,
+          includeDiscarded: false,
+          speakerId: widget.personId,
+        ));
     if (!mounted) return;
     setState(() {
       _loading = false;
@@ -77,6 +79,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
         _failed = true;
         return;
       }
+      if (_page == 0) _conversations.clear();
       _page = result.currentPage;
       final known = _conversations.map((c) => c.id).toSet();
       _conversations.addAll(result.items.where((c) => !known.contains(c.id)));
@@ -115,7 +118,6 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
   Future<void> _refresh() async {
     if (_loading) return;
     setState(() {
-      _conversations.clear();
       _page = 0;
       _hasMore = true;
     });

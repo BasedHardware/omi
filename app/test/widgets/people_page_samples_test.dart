@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
@@ -18,6 +19,8 @@ import 'package:omi/pages/settings/person_name_dialog.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
+
+import '../helpers/summary_fixtures.dart';
 
 class _UnreachableApiEnv implements EnvFields {
   @override
@@ -95,6 +98,45 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+  });
+
+  testWidgets('a failed refresh keeps conversations until page one succeeds', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(480, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final people = _People([_alex()]);
+    addTearDown(people.dispose);
+    await people.setPeople();
+    var calls = 0;
+    await tester.pumpWidget(ChangeNotifierProvider<PeopleProvider>.value(
+      value: people,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en')],
+        home: PersonDetailPage(
+          personId: 'p1',
+          loadPage: (page) async {
+            expect(page, 1);
+            if (++calls == 2) return const ConversationSearchResult.failure();
+            return ConversationSearchResult(
+              items: [summaryConversation(title: 'Result $calls')],
+              currentPage: 1,
+              totalPages: 1,
+              outcome: ConversationSearchResultOutcome.success,
+            );
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final refresh = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh;
+    expect(find.text('Result 1'), findsOneWidget);
+    await refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Result 1'), findsOneWidget);
+    await refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Result 1'), findsNothing);
+    expect(find.text('Result 3'), findsOneWidget);
   });
 
   testWidgets('tapping a sample plays it and delete asks first', (tester) async {
