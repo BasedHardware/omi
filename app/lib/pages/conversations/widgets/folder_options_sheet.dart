@@ -90,8 +90,10 @@ class _FolderContextMenu extends StatelessWidget {
               children: [
                 FaIcon(folderIconToFa(folder.icon), size: 18, color: folder.colorValue),
                 const SizedBox(width: 8),
-                Text(folder.name,
-                    style: OmiType.callout.copyWith(color: folder.colorValue, fontWeight: FontWeight.w600)),
+                Flexible(
+                  child: Text(folder.name,
+                      style: OmiType.callout.copyWith(color: folder.colorValue, fontWeight: FontWeight.w600)),
+                ),
               ],
             ),
           ),
