@@ -56,7 +56,7 @@ def record_memory_change(
             'before': current.model_dump(mode='python'),
             'phase': 'applying',
         }
-        tx.set(ref, store.encode_doc(uid, data))
+        tx.set(ref, store.encode_history(uid, data))
         return data
 
     data = prepare(store.client().transaction())
@@ -113,7 +113,7 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
             current['source'] = row
         revision = current.get('revision', 0) + (1 if current.get('phase') == 'applied' else 0)
         current.update(phase=desired, revision=revision)
-        tx.update(ref, store.encode_doc(uid, {'phase': desired, 'revision': revision, 'source': current['source']}))
+        tx.update(ref, store.encode_history(uid, {'phase': desired, 'revision': revision, 'source': current['source']}))
         if undone:
             tx.set(
                 marker, {'edit_key': data['edit_key'], 'change_id': change_id, 'created_at': datetime.now(timezone.utc)}
@@ -158,7 +158,7 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
             raise store.ReviewConflict('Memory change is in progress')
         if latest['phase'] == 'applied':
             return latest['change']
-        tx.update(ref, store.encode_doc(uid, {'phase': 'applied', 'active_memory_id': memory_id, 'change': change}))
+        tx.update(ref, store.encode_history(uid, {'phase': 'applied', 'active_memory_id': memory_id, 'change': change}))
         return change
 
     result = finish(store.client().transaction())

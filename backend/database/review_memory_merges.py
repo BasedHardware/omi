@@ -57,7 +57,7 @@ def record_merge(uid, change, edit, edit_key, *, expected_records=None):
             'before': [s.model_dump(mode='python') for s in valid_sources],
             'phase': 'applying',
         }
-        tx.set(ref, store.encode_doc(uid, data))
+        tx.set(ref, store.encode_history(uid, data))
         return data
 
     data = reserve(store.client().transaction())
@@ -119,7 +119,7 @@ def set_undone(uid, change_id, undone, data):
             latest['source'] = sources
             latest['revision'] = latest.get('revision', 0) + 1
         tx.update(
-            ref, store.encode_doc(uid, {'phase': phase, 'source': latest['source'], 'revision': latest['revision']})
+            ref, store.encode_history(uid, {'phase': phase, 'source': latest['source'], 'revision': latest['revision']})
         )
         if undone:
             tx.set(
@@ -179,7 +179,7 @@ def set_undone(uid, change_id, undone, data):
             raise store.ReviewConflict('Merge reversal changed during apply')
         if current['phase'] == 'applied':
             return current['change']
-        tx.update(ref, store.encode_doc(uid, {'change': change, 'phase': 'applied', 'active_memory_ids': active}))
+        tx.update(ref, store.encode_history(uid, {'change': change, 'phase': 'applied', 'active_memory_ids': active}))
         return change
 
     result = finish(store.client().transaction())

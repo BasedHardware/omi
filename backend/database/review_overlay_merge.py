@@ -202,7 +202,7 @@ def transfer(
                 },
             )
         for ref, data in journals.values():
-            tx.set(ref, store.encode_doc(uid, data))
+            tx.set(ref, store.encode_history(uid, data))
         seal()
         return True
 

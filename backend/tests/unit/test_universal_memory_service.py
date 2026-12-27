@@ -159,7 +159,11 @@ def test_global_write_pause_blocks_intake_but_not_reads_or_privacy_delete(servic
     with pytest.raises(service_mod.HTTPException) as exc_info:
         service.write("uid-test", {"content": "blocked"})
     assert exc_info.value.status_code == 503
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
+    service._write_historical_override.side_effect = lambda *_: notice.assert_called_once()
     service.delete("uid-test", "memory-1")
+    notice.assert_called_once_with("uid-test", "memory", ["memory-1"], service.db_client)
     service._canonical.write.assert_not_called()
     service._canonical.delete.assert_not_called()
     service._write_historical_override.assert_called_once_with(
@@ -1939,6 +1943,35 @@ def test_delete_all_commits_historical_fence_before_cleanup_then_purges_it(servi
     )
 
 
+def test_bulk_retry_does_not_queue_previously_suppressed_historical_rows(service_mod, monkeypatch):
+    service = service_mod.MemoryService(db_client=_Db())
+    service.history.ids = MagicMock(return_value=["old", "new"])
+    service._canonical.delete_all = MagicMock()
+    service.history.cleanup_all = MagicMock()
+    service.canonical_statuses = MagicMock(return_value={"old": service_mod.MemoryItemStatus.tombstoned})
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
+    monkeypatch.setattr(service_mod, "iter_authoritative_product_memory_items", lambda *args, **kwargs: iter([]))
+    monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", MagicMock())
+    service.delete_all("uid-test")
+    notice.assert_called_once_with("uid-test", "memory", {"new"}, service.db_client)
+    service.history.cleanup_all.assert_called_once()
+
+
+def test_default_delete_does_not_queue_a_retained_archive_with_a_legacy_shadow(service_mod, monkeypatch):
+    service = service_mod.MemoryService(db_client=_Db())
+    archive = MagicMock(memory_id="archive", tier=service_mod.MemoryTier.archive)
+    service.history.ids = MagicMock(return_value=["archive", "legacy"])
+    service._canonical.delete_default = MagicMock()
+    service.history.cleanup_all = MagicMock()
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
+    monkeypatch.setattr(service_mod, "iter_authoritative_product_memory_items", lambda *args, **kwargs: iter([archive]))
+    monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", MagicMock())
+    service.delete_default("uid-test")
+    notice.assert_called_once_with("uid-test", "memory", {"legacy"}, service.db_client)
+
+
 def test_delete_default_retries_required_review_scrub_for_canonical_and_historical_ids(service_mod, monkeypatch):
     service = service_mod.MemoryService(db_client=_Db())
     default_item = MagicMock(memory_id="canonical-default", tier=service_mod.MemoryTier.long_term)
@@ -2300,7 +2333,10 @@ def test_delete_batch_tombstones_historical_without_materializing_then_cleans(se
         MagicMock(side_effect=lambda _uid, memory_id, **_kwargs: events.append(("cleanup", memory_id))),
     )
 
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
     service.delete_batch("uid-test", ["canonical", "legacy", "legacy"])
+    notice.assert_called_once_with("uid-test", "memory", ["legacy"], db)
 
     assert events == [
         ("override", ["canonical", "legacy"], service_mod.MemoryItemStatus.tombstoned),
@@ -2338,7 +2374,10 @@ def test_delete_batch_retries_already_tombstoned_historical_identity(service_mod
     monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", review_cleanup)
     service._canonical.delete_batch = MagicMock()
 
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
     service.delete_batch("uid-test", ["legacy"])
+    notice.assert_not_called()
 
     service._canonical.delete_batch.assert_not_called()
     overrides.assert_called_once_with("uid-test", ["legacy"], service_mod.MemoryItemStatus.tombstoned)
@@ -2432,7 +2471,10 @@ def test_single_delete_retries_cleanup_after_canonical_tombstone(service_mod, mo
     service._canonical.delete = MagicMock()
     service._write_historical_override = MagicMock()
 
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
     service.delete("uid-test", "legacy")
+    notice.assert_not_called()
 
     service._canonical.delete.assert_not_called()
     review_cleanup.assert_called_once_with(
@@ -2446,7 +2488,8 @@ def test_single_delete_retries_cleanup_after_canonical_tombstone(service_mod, mo
     cleanup.assert_called_once_with("uid-test", "legacy", db_client=service.db_client, required=True)
 
 
-def test_retract_conversation_suppresses_and_cleans_historical_memories(service_mod, monkeypatch):
+@pytest.mark.parametrize("owner_deleted, prior", [(False, False), (True, False), (True, True)])
+def test_retract_conversation_suppresses_and_cleans_historical_memories(service_mod, monkeypatch, owner_deleted, prior):
     historical = _historical(service_mod, "legacy", content="old conversation")
     historical = historical.memory.model_copy(update={"conversation_id": "conversation-1"})
     historical = service_mod.HistoricalMemoryRecord(
@@ -2467,8 +2510,17 @@ def test_retract_conversation_suppresses_and_cleans_historical_memories(service_
     monkeypatch.setattr(service_mod.HistoricalMemoryAdapter, "cleanup", cleanup)
     monkeypatch.setattr(service_mod, "purge_stale_review_conflicts_for_memories", review_cleanup)
 
-    service.retract_conversation_memories("uid-test", "conversation-1")
+    notice = MagicMock()
+    monkeypatch.setattr(service_mod.review_item_erasure, "schedule", notice)
+    if prior:
+        tombstone = {"legacy": service_mod.MemoryItemStatus.tombstoned}
+        monkeypatch.setattr(service, "canonical_statuses", MagicMock(return_value=tombstone))
+    service.retract_conversation_memories("uid-test", "conversation-1", owner_deleted=owner_deleted)
 
+    if owner_deleted and not prior:
+        notice.assert_called_once_with("uid-test", "memory", {"legacy"}, service.db_client)
+    else:
+        notice.assert_not_called()
     overrides.assert_called_once_with("uid-test", ["canonical", "legacy"], service_mod.MemoryItemStatus.tombstoned)
     review_cleanup.assert_called_once_with(
         "uid-test",

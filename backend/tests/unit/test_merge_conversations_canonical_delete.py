@@ -535,3 +535,30 @@ def test_an_owner_delete_retries_a_source_when_its_tasks_fail():
         pytest.raises(RuntimeError, match='tasks'),
     ):
         _delete_conversation_and_related_data('owner', 'source', purge_sync_sources=False)
+
+
+def test_owner_erase_includes_only_the_tasks_and_memories_of_the_retained_donor():
+    import database.action_items as tasks
+
+    merge = sys.modules['utils.conversations.merge_conversations']
+    service = MagicMock()
+    with (
+        patch.object(merge.merged_sources, 'claim', return_value=['donor']) as claim,
+        patch.object(merge, 'MemoryService', return_value=service),
+        patch.object(merge, 'retraction_can_be_skipped', return_value=False),
+        patch.object(merge, '_forget_deleted_tasks'),
+        patch.object(merge, '_delete_document'),
+        patch.object(merge, 'delete_conversation_audio_files'),
+        patch.object(merge, 'delete_vector'),
+        patch.object(merge, 'record_survivor_deleted'),
+        patch.object(merge.conversation_tombstones, 'record_deletion'),
+        patch.object(merge.conversation_tombstones, 'erases_voice_samples', return_value=False),
+        patch.object(tasks, 'get_action_items_by_conversation', return_value=[]),
+        patch.object(tasks, 'delete_action_items_for_conversation') as delete_tasks,
+    ):
+        merge.delete_conversation_with_sync_sources(
+            'u', 'survivor', conversation_row={'sync_merged_from': ['moved', 'donor']}, owner_deleted=True
+        )
+    claim.assert_called_once_with('u', 'survivor', ['moved', 'donor'], merging=False)
+    service.retract_conversation_memories.assert_called_once_with('u', 'donor', owner_deleted=True)
+    delete_tasks.assert_called_once_with('u', 'donor', owner_deleted=True)

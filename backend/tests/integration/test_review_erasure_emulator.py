@@ -393,7 +393,11 @@ def _task(cid):
     evidence = ReviewEvidence(quote=SAID, conversation_id=cid, conversation_title=SAID)
     task = TaskItem(candidate_id='t', description='Pack', evidence=evidence)
     # The candidate also names a card that is long gone. It holds none of its words.
-    source = {'evidence_refs': [{'kind': 'conversation', 'id': 'merged-away'}, {'kind': 'conversation', 'id': cid}]}
+    source = {
+        'account_generation': 1,
+        'proposed_action': 'create',
+        'evidence_refs': [{'kind': 'conversation', 'id': 'merged-away'}, {'kind': 'conversation', 'id': cid}],
+    }
     return ReviewItem(item_id='task:t', kind='task', title='Add?', created_at=NOW, quote=SAID, task=task), source
 
 
@@ -412,6 +416,8 @@ def _proposal(cid):
 def test_a_question_read_before_the_delete_is_not_offered_after_it(monkeypatch, plane, route, question, how):
     """Whoever lists the questions has read them by now, with their words."""
     (item, source), (other, other_source) = question('gone'), question('kept')
+    if question is _task:
+        _rows(plane, 'candidates').document('t').set({'status': 'pending', 'account_generation': 1})
     if how == 'accepted':
         _busy(monkeypatch, route)
     if how in {'erased', 'accepted'}:
@@ -431,6 +437,7 @@ def test_a_question_that_was_closed_meanwhile_is_not_offered(plane):
     """It named the deleted card in a stored record only, which is no reason to refuse it by itself."""
     about = {'records': {'memory_items/m': {'content': SAID, 'evidence': [{'conversation_id': 'gone'}]}}}
     item = _question('kept')
+    _rows(plane, 'memory_items').document('m').set({'status': 'active'})
     review_store.enqueue_review_proposal(plane.uid, item, source=about, evidence_version='v1')
     conversations.delete_conversation(plane.uid, 'gone')
     assert review_store.offer_item(plane.uid, item, about, 'v1') is False

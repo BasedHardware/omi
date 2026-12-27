@@ -52,6 +52,16 @@ def _utf16_offset(text):
     return len(text.encode('utf-16-le')) // 2
 
 
+def build_change_context(item, source):
+    """A journal excerpt has no speaker IDs with which to erase a copied name later."""
+    context = build_context(item, source)
+    if context:
+        for line in context.segments:
+            if not line.is_user:
+                line.speaker_label = None
+    return context
+
+
 def build_context(item, source, *, load_conversation=None):
     ref = item.source_ref or ''
     base = base_ref(ref)

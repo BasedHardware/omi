@@ -5,7 +5,9 @@ would crash with "A maximum of 500 operations are allowed on a commit" instead o
 """
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
+
+import pytest
 
 import database.action_items as action_items_db
 
@@ -96,3 +98,24 @@ def test_batch_set_sync_requested_chunks_past_499(monkeypatch):
 
     assert len(writes) == 1200
     assert commits == [499, 998, 1200]
+
+
+def test_owner_cascade_prepares_each_batch_before_attempting_its_commit(monkeypatch):
+    _install_fake_db(monkeypatch, query_docs=_docs(500))
+    notice = MagicMock()
+    monkeypatch.setattr(action_items_db.review_item_erasure, "schedule", notice)
+    sizes = []
+
+    def commit(_batch):
+        sizes.append(len(notice.call_args.args[2]))
+        if len(sizes) == 2:
+            raise RuntimeError("second batch")
+
+    monkeypatch.setattr(_RecordingBatch, "commit", commit)
+    with pytest.raises(RuntimeError, match="second batch"):
+        action_items_db.delete_action_items_for_conversation(UID, "conv-1", owner_deleted=True)
+    assert sizes == [499, 1]
+    assert notice.call_args_list == [
+        call(UID, "task", [f"a{i}" for i in range(499)], action_items_db.db),
+        call(UID, "task", ["a499"], action_items_db.db),
+    ]

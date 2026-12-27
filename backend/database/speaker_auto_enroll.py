@@ -417,7 +417,7 @@ def retract_conversation(uid: str, conversation_id: str, *, firestore_client: An
             )
 
 
-def revoke_person(uid: str, person_id: str, *, firestore_client: Any = None) -> None:
+def revoke_person(uid: str, person_id: str, *, firestore_client: Any = None) -> bool:
     """Revoke cached authority and fence new publication before a person is hard-deleted."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user = client.collection('users').document(uid)
@@ -451,5 +451,6 @@ def revoke_person(uid: str, person_id: str, *, firestore_client: Any = None) -> 
                         OWNER_INDEX: [pid for pid in owner.get(OWNER_INDEX) or [] if pid != person_id],
                     },
                 )
+            return snapshot.exists
 
-    _client.run_transactional(client, commit)
+    return _client.run_transactional(client, commit)

@@ -1174,7 +1174,9 @@ def _keep_touched_tasks(uid: str, source_id: str, target_id: str, *, removing: b
     return rest
 
 
-def _delete_conversation_tasks(uid: str, conversation_id: str, merged_into: Optional[str] = None) -> None:
+def _delete_conversation_tasks(
+    uid: str, conversation_id: str, merged_into: Optional[str] = None, *, owner_deleted: bool = False
+) -> None:
     """Delete a conversation's tasks with their reminders and vectors. Raises only if a task may still be there.
 
     A merge source first gives the tasks its owner touched to the merged conversation.
@@ -1191,7 +1193,10 @@ def _delete_conversation_tasks(uid: str, conversation_id: str, merged_into: Opti
     # it on the deletion data message (#5085), so the merge has to send one per open dated task, like the
     # conversation delete path does.
     items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-    action_items_db.delete_action_items_for_conversation(uid, conversation_id)
+    if owner_deleted:
+        action_items_db.delete_action_items_for_conversation(uid, conversation_id, owner_deleted=True)
+    else:
+        action_items_db.delete_action_items_for_conversation(uid, conversation_id)
     _forget_deleted_tasks(uid, conversation_id, items)
 
 
@@ -1303,6 +1308,7 @@ def delete_conversation_with_sync_sources(
     merged_into: Optional[str] = None,
     merge_claim=None,
     conversation_row: Optional[Dict] = None,
+    owner_deleted: bool = False,
 ) -> None:
     """User/source deletion owns retained bridge artifacts, unlike raw DB deletion."""
     # An explicit lake purge may already have removed the transcript object.
@@ -1346,6 +1352,7 @@ def delete_conversation_with_sync_sources(
                 uid,
                 source_id,
                 purge_sync_sources=False,
+                **({'owner_deleted': True} if owner_deleted and not merged_into else {}),
                 merged_into=merged_into,
             )
     if voice_samples_too:
@@ -1375,6 +1382,7 @@ def _delete_conversation_and_related_data(
     historical_source_ids: Optional[Set[str]] = None,
     retain_capture: bool = False,
     purge_sync_sources: bool = True,
+    owner_deleted: bool = False,
     merged_into: Optional[str] = None,
     merge_claim=None,
 ) -> None:
@@ -1407,6 +1415,8 @@ def _delete_conversation_and_related_data(
             # conversation the same assignment already tombstoned. That must not
             # take the exclusive per-account destructive gate.
             retract_kwargs: dict[str, Any] = {}
+            if owner_deleted:
+                retract_kwargs['owner_deleted'] = True
             if retain_capture:
                 retract_kwargs['claim_destructive_gate'] = False
             if on_authoritative_retraction is None:
@@ -1431,7 +1441,7 @@ def _delete_conversation_and_related_data(
 
     owner_source = not purge_sync_sources and not merged_into and not retain_capture
     try:
-        _delete_conversation_tasks(uid, conversation_id, merged_into)
+        _delete_conversation_tasks(uid, conversation_id, merged_into, owner_deleted=owner_deleted)
     except Exception as e:
         logger.error(f"Error deleting action items for {conversation_id}: {e}")
         if retain_capture or merged_into or owner_source:

@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 import logging
 import os
 from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple, cast, overload
-from database import chat_edits
+from database import chat_edits, review_item_erasure
 from database.dream_dirty import after_write
 from google.api_core.exceptions import (
     DeadlineExceeded as FirestoreDeadlineExceeded,
@@ -1131,7 +1131,13 @@ def delete_action_item(uid: str, action_item_id: str) -> bool:
 def delete_action_items_batch(uid: str, action_item_ids: List[str]) -> List[str]:
     """Missing ids are successful no-ops, including for downstream vector and reminder cleanup."""
     if not action_item_refresh_preserve_enabled():
-        return FirestoreActionItems(uid, firestore_client=db).delete_documents(action_item_ids)
+        store = FirestoreActionItems(uid, firestore_client=db)
+        for start in range(0, len(action_item_ids), 499):
+            chunk = action_item_ids[start : start + 499]
+            existing = review_item_erasure.existing_tasks(uid, chunk, db)
+            review_item_erasure.schedule(uid, 'task', existing, db)
+            store.delete_documents(chunk)
+        return action_item_ids
     # Leave room for both task deletes and conversation receipts in a 500-write commit.
     for start in range(0, len(action_item_ids), 250):
         _remove(uid, action_item_ids[start : start + 250])
@@ -1143,13 +1149,15 @@ def _remove(uid: str, ids: list[str]) -> int:
     user = db.collection('users').document(uid)
     refs = [user.collection('action_items').document(i) for i in ids]
 
-    count = 0
+    removed_ids: set[str] = set()
 
     def write(tx):
-        nonlocal count
         rows = {snap.id: typed_doc(snap) for snap in db.get_all(refs, transaction=tx) if snap.exists}
         # A commit whose reply was lost can leave a retry with no rows.
-        count = max(count, len(rows))
+        new = rows.keys() - removed_ids
+        if new:
+            review_item_erasure.schedule(uid, 'task', new, db)
+        removed_ids.update(rows)
         grouped: dict[str, dict] = {}
         for task_id, row in rows.items():
             if cid := row.get('conversation_id'):
@@ -1198,16 +1206,22 @@ def _remove(uid: str, ids: list[str]) -> int:
             reason='other',
             outcome='degraded',
         )
+        # A size error may precede the transaction's first read. Cover that fallback too.
+        unchecked = [key for key in ids if key not in removed_ids]
+        if unchecked:
+            existing = review_item_erasure.existing_tasks(uid, unchecked, db)
+            review_item_erasure.schedule(uid, 'task', existing, db)
+            removed_ids.update(existing)
         FirestoreActionItems(uid, firestore_client=db).delete_documents(ids)
-        return count
+        return len(removed_ids)
     for i in ids:
         _purge_proactivity_source(uid, i)
-    if count:
+    if removed_ids:
         bump_action_items_list_version(uid)
-    return count
+    return len(removed_ids)
 
 
-def delete_action_items_for_conversation(uid: str, conversation_id: str) -> int:
+def delete_action_items_for_conversation(uid: str, conversation_id: str, *, owner_deleted: bool = False) -> int:
     """
     Delete all action items for a specific conversation.
 
@@ -1218,7 +1232,9 @@ def delete_action_items_for_conversation(uid: str, conversation_id: str) -> int:
     Returns:
         Number of deleted items
     """
-    return FirestoreActionItems(uid, firestore_client=db).delete_conversation_documents(conversation_id)
+    return FirestoreActionItems(uid, firestore_client=db).delete_conversation_documents(
+        conversation_id, owner_deleted=owner_deleted
+    )
 
 
 def retire_action_items_for_conversation(
@@ -1709,6 +1725,7 @@ class FirestoreActionItems:
         if not self._read(action_item_ref).exists:
             self._post_commit(lambda: _purge_proactivity_source(uid, action_item_id))
             return False
+        review_item_erasure.schedule(uid, 'task', [action_item_id], self.client)
         self._document_write(action_item_ref, 'delete')
         self._post_commit(lambda: _purge_proactivity_source(uid, action_item_id))
         self._post_commit(lambda: bump_action_items_list_version(uid))
@@ -1738,7 +1755,7 @@ class FirestoreActionItems:
         self._post_commit(lambda: bump_action_items_list_version(uid))
         return list(action_item_ids)
 
-    def delete_conversation_documents(self, conversation_id: str) -> int:
+    def delete_conversation_documents(self, conversation_id: str, *, owner_deleted: bool = False) -> int:
         uid = self.space_id
         '\n        Delete all action items for a specific conversation.\n\n        Args:\n            uid: User ID\n            conversation_id: Conversation ID\n\n        Returns:\n            Number of deleted items\n        '
         user_ref = self.client.collection('users').document(uid)
@@ -1752,18 +1769,25 @@ class FirestoreActionItems:
         batch = self._batch()
         count = 0
         total = 0
-        removed_ids = []
+        removed_ids: list[str] = []
+
+        def commit_removed():
+            # Merge and compensation also remove tasks, without an owner erasure request.
+            if owner_deleted:
+                review_item_erasure.schedule(uid, 'task', removed_ids[-count:], self.client)
+            self._commit_batch(batch)
+
         for doc in docs:
             self._transaction_write(batch, 'delete', doc.reference)
             removed_ids.append(doc.id)
             count += 1
             total += 1
             if count >= 499:
-                self._commit_batch(batch)
+                commit_removed()
                 batch = self._batch()
                 count = 0
         if count > 0:
-            self._commit_batch(batch)
+            commit_removed()
         for item_id in removed_ids:
             self._post_commit(lambda item_id=item_id: _purge_proactivity_source(uid, item_id))
         if total > 0:

@@ -44,6 +44,9 @@ def spelling(index=1):
 
 @pytest.fixture
 def harness(monkeypatch):
+    from database import review_item_erasure
+
+    monkeypatch.setattr(review_item_erasure, '_DELETE_GRACE', timedelta())
     host = os.environ.get('FIRESTORE_EMULATOR_HOST', '')
     if urlparse(f'//{host}').hostname not in {'127.0.0.1', 'localhost', '::1'}:
         pytest.fail('Loopback Firestore emulator is required')
@@ -236,6 +239,7 @@ def test_undo_conflict_expiry_and_pagination(harness):
 def test_merge_answer_and_undo_redo(harness, monkeypatch):
     client, uid, user, db = harness
     for person, label in [('a', 'Sam'), ('b', 'Samuel')]:
+        user.collection('people').document(person).set({'name': label})
         user.collection('knowledge_nodes').document(f'person:{person}').set(
             {'id': f'person:{person}', 'label': label, 'node_type': 'person', 'aliases': []}
         )
@@ -608,6 +612,28 @@ def test_task_answer_uses_real_candidate_resolution_with_edits(harness, monkeypa
         assert final.resolution_reason == 'not_mine'
     assert client.post(f'/v1/review/items/{item.item_id}/answer', json=body).status_code == 200
     assert len(list(user.collection('action_items').stream())) == len(tasks)
+    if decision == 'accept':
+        from database import review_item_erasure
+
+        monkeypatch.setattr(action_items, '_purge_proactivity_source', Mock())
+        monkeypatch.setattr(action_items, 'bump_action_items_list_version', Mock())
+        assert action_items.delete_action_item(uid, tasks[0].id)
+        assert review_item_erasure.reconcile() >= 1
+        raw = user.collection('review_answers').document(store.safe_id(item.item_id)).get().to_dict()
+        answer = store.require_doc(uid, raw)
+        assert answer['state'] == 'answered' and answer['item'] == answer['source'] == {}
+        assert client.post(f'/v1/review/items/{item.item_id}/answer', json=body).status_code == 200
+        assert not list(user.collection('action_items').stream())
+        assert not store.offer_item(uid, item, record.model_dump(mode='python'), 'delayed-version')
+
+
+def test_a_stale_offer_cannot_restore_text_after_the_proposal_is_closed(harness):
+    _, uid, user, _ = harness
+    item = spelling()
+    key = store.safe_id(item.item_id)
+    user.collection('review_proposals').document(key).set({'status': 'resolved', 'resolution': 'source_deleted'})
+    assert not store.offer_item(uid, item, {}, 'old')
+    assert not user.collection('review_answers').document(key).get().exists
 
 
 def test_speaker_answer_delegates_existing_teaching(harness, monkeypatch):
@@ -637,6 +663,7 @@ def test_speaker_answer_delegates_existing_teaching(harness, monkeypatch):
     teaching = Mock()
     monkeypatch.setattr(review.speakers, 'apply_answer', teaching)
     item = review._speaker_item(uid, prompt)
+    assert not store.offer_item(uid, item, {'conversation_id': 'c', 'suggested_person_id': 'gone'}, 'stale')
     store.offer_item(uid, item, prompt.model_dump(mode='python'), 'v1')
     response = client.post('/v1/review/items/speaker:prompt/answer', json={'speaker': {'is_me': True}})
     assert response.status_code == 200, response.text
@@ -1007,7 +1034,8 @@ def test_dream_canonical_memory_suggestion_accept_and_undo(harness, monkeypatch,
     assert not journal.agent_change_allowed(uid, dream_tools.edit_key(edit, records))
 
 
-def test_dream_people_merge_suggestion_accept_and_undo(harness):
+@pytest.mark.parametrize('delete_before_accept', [False, True])
+def test_dream_people_merge_suggestion_accept_and_undo(harness, delete_before_accept):
     from models.dream_edit import Edit
     from utils.agent_capabilities import tools as dream_tools
 
@@ -1024,6 +1052,21 @@ def test_dream_people_merge_suggestion_accept_and_undo(harness):
     )
     assert dream_review_policy.suggest_edit(uid, edit, records) == 'suggested'
     item_id = client.get('/v2/review/items').json()['items'][0]['item_id']
+    if delete_before_accept:
+        from database import review_item_erasure, users
+
+        users.delete_person(uid, 'b')
+        assert review_item_erasure.reconcile() >= 1
+        for name in ('review_proposals', 'review_answers'):
+            snap = user.collection(name).document(store.safe_id(item_id)).get()
+            if name == 'review_proposals':
+                proposal = store.require_doc(uid, snap.to_dict())
+                assert proposal['resolution'] == 'source_deleted'
+                assert proposal['item'] == proposal['source'] == {}
+            else:
+                assert not snap.exists
+        assert user.collection('people').document('a').get().to_dict() == {'name': 'Toy Mira'}
+        return
     response = client.post(f'/v2/review/items/{item_id}/answer', json={'agent_proposal': {'decision': 'accept'}})
     assert response.status_code == 200, response.text
     other = user.collection('knowledge_nodes').document('person:b')
@@ -1116,6 +1159,8 @@ def test_same_person_redirects_converge_and_do_not_reappear(harness, monkeypatch
             reason='Same voice',
         ),
     )
+    user.collection('people').document('a').set({'name': 'Sam'})
+    user.collection('people').document('b').set({'name': 'Samuel'})
     user.collection('knowledge_nodes').document('person:a').set({'node_type': 'person', 'label': 'Sam'})
     user.collection('knowledge_nodes').document('person:b').set({'node_type': 'person', 'label': 'Samuel'})
     enqueue(uid, item)
@@ -1130,3 +1175,56 @@ def test_same_person_redirects_converge_and_do_not_reappear(harness, monkeypatch
     assert row['status'] == 'resolved'
     assert client.get('/v2/review/items').json()['items'] == []
     assert list(user.collection('review_changes').stream()) == []
+
+
+def test_spelling_question_cannot_restore_a_deleted_speakers_name(harness):
+    from database import review_item_erasure, users
+    from models.dream_edit import Term
+    from utils.agent_capabilities import tools as dream_tools
+
+    _, uid, user, db = harness
+    person = {'name': 'Toy Speaker'}
+    user.collection('people').document('p').set(person)
+    row = {'transcript_segments': [{'id': 's1', 'text': 'Try Pairform', 'person_id': 'p'}]}
+    user.collection('conversations').document('c').set(row)
+    records = {'conversations/c': row, 'people/p': person}
+    question = spelling().model_copy(update={'source_ref': 'conversations/c#s1', 'quote': 'Pairform'})
+    dream_review_policy.ask(uid, question, records)
+    [snap] = user.collection('review_proposals').stream()
+    offered = store.require_doc(uid, snap.to_dict())
+    assert offered['source']['speaker_names'] == {'p': 'Toy Speaker'}
+    assert offered['item']['spelling']['context']['segments'][0]['speaker_label'] == 'Toy Speaker'
+    term = Term(kind='project', spelling='Pairform', evidence=['conversations/c#s1', 'people/p'])
+    assert dream_tools.apply_vocabulary(uid, [term], user_accepted=True, records=records) == 'applied'
+    [saved] = user.collection('review_changes').stream()
+    applied = store.require_doc(uid, saved.to_dict())
+    [line] = applied['change']['context']['segments']
+    assert line['text'] == 'Try Pairform' and line['speaker_label'] is None
+    assert 'Toy Speaker' not in str(applied)
+    users.delete_person(uid, 'p')
+    conversation = user.collection('conversations').document('c')
+    before = conversation.get()
+    assert before.to_dict()['transcript_segments'] == row['transcript_segments']
+    assert review_item_erasure.reconcile() >= 1
+    current = store.require_doc(uid, snap.reference.get().to_dict())
+    assert current['source'] == current['item'] == {}
+    [change] = _changes(uid)['changes']
+    assert 'Toy Speaker' not in str(change)
+    assert change['after'] == 'Pairform'
+    assert conversation.get().update_time == before.update_time
+    newer = question.model_copy(update={'quote': 'Try'})
+    with pytest.raises(store.ReviewStale):
+        dream_review_policy.ask(uid, newer, records)
+    assert not store.offer_item(uid, newer, offered['source'], 'old')
+    assert len(list(user.collection('review_proposals').stream())) == 1
+
+
+def test_a_delayed_question_cannot_restore_a_tombstoned_fact(harness):
+    _, uid, user, _ = harness
+    user.collection('memory_items').document('gone').set({'status': 'tombstoned'})
+    item = spelling().model_copy(update={'source_ref': 'memories/gone'})
+    with pytest.raises(store.ReviewStale):
+        enqueue(uid, item)
+    assert not store.offer_item(uid, item, {}, 'old')
+    assert not list(user.collection('review_proposals').stream())
+    assert not list(user.collection('review_answers').stream())

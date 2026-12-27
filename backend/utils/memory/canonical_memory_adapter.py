@@ -23,7 +23,7 @@ from config import firestore_read_levers
 from config.llm_spend import pinecone_enabled
 from database._client import db as default_db_client
 from database import knowledge_graph as kg_db
-from database import rpc_deadline
+from database import review_item_erasure, rpc_deadline
 from database.firestore_transaction_retry import equal_jitter_delay, is_transaction_retry_failure
 from database.released_memory_projection import projected_stream_list
 from database.firestore_index_registry import (
@@ -2637,6 +2637,7 @@ def replace_conversation_sourced_memories(
     db_client: Any = None,
     conflict_backoff_seconds: Sequence[float] = _REPLACEMENT_CONFLICT_BACKOFF_SECONDS,
     empty_set_intent: str = "retraction",
+    owner_deleted: bool = False,
     claim_destructive_gate: bool = True,
     effect_source: ConversationEffectSource | None = None,
 ) -> Dict[str, Any]:
@@ -2862,6 +2863,8 @@ def replace_conversation_sourced_memories(
                 )
             writes.append(write)
             planning_control = preview.control_state
+        if owner_deleted and not items and expected_source_items:
+            review_item_erasure.schedule(uid, 'memory', [item.memory_id for item in expected_source_items], client)
         try:
             result = replace_conversation_source_firestore(
                 uid=uid,
@@ -3721,6 +3724,9 @@ def _tombstone_memory_items_under_gate(
             last_conflict = CanonicalMemoryTombstoneConflict("memory control changed during privacy source scan")
             continue
         assert_destructive_gate_still_ours(uid, "explicit_memory_deletion", firestore_client=db_client)
+        # Each delete-all retry may select more versions. Rejecting a suggestion is not an owner delete.
+        if review_resolution is None:
+            review_item_erasure.schedule(uid, 'memory', selected_ids, db_client)
         try:
             result = tombstone_memory_items_firestore(
                 uid=uid,
@@ -4093,6 +4099,7 @@ def _retract_conversation_sourced_memories_under_gate(
     conversation_id: str,
     *,
     db_client: Any = None,
+    owner_deleted: bool = False,
     claim_destructive_gate: bool = True,
 ) -> Dict[str, Any]:
     """Atomically replace one conversation's complete source set with nothing.
@@ -4121,6 +4128,7 @@ def _retract_conversation_sourced_memories_under_gate(
                 conversation_id,
                 [],
                 db_client=client,
+                owner_deleted=owner_deleted,
                 conflict_backoff_seconds=_IMMEDIATE_REPLACEMENT_RETRY_BACKOFF,
                 claim_destructive_gate=claim_destructive_gate,
             )
@@ -4156,6 +4164,7 @@ def retract_conversation_sourced_memories(
     conversation_id: str,
     *,
     db_client: Any = None,
+    owner_deleted: bool = False,
     claim_destructive_gate: bool = True,
 ) -> Dict[str, Any]:
     client = db_client if db_client is not None else default_db_client
@@ -4167,6 +4176,7 @@ def retract_conversation_sourced_memories(
             uid,
             conversation_id,
             db_client=client,
+            owner_deleted=owner_deleted,
             claim_destructive_gate=False,
         )
     with destructive_operation_gate(
@@ -4178,6 +4188,7 @@ def retract_conversation_sourced_memories(
             uid,
             conversation_id,
             db_client=client,
+            owner_deleted=owner_deleted,
         )
 
 

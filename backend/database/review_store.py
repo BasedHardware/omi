@@ -113,10 +113,12 @@ def enqueue_review_proposal(
     @firestore.transactional
     def enqueue(tx):
         from database.review_change_sources import sources_deleted
+        from database.review_item_erasure import require_live_sources
 
         validate_records(uid, tx, (source or {}).get('fences'))
         if sources_deleted(uid, tx, item, source):
             raise ReviewStale('Question source deleted')
+        require_live_sources(uid, tx, item, source)
         budget = (budget_ref.get(transaction=tx).to_dict() or {}) if is_agent or dream_run_id else {}
         current = decode_doc(uid, ref.get(transaction=tx).to_dict()) or {}
         if marker is not None and marker.get(transaction=tx).exists:
@@ -158,7 +160,7 @@ def enqueue_review_proposal(
         }
         if dream_run_id:
             record['dream_origin'] = True
-        tx.set(ref, encode_doc(uid, record))
+        tx.set(ref, encode_history(uid, record))
 
         return 'suggested'
 
@@ -230,13 +232,16 @@ def remaining_today(uid: str, now: datetime | None = None) -> int:
     return max(0, DAILY_BUDGET - int(data.get('used', 0)))
 
 
-def offer_item(uid: str, item: ReviewItem | ReviewItemV2, source: dict, version: str) -> bool:
+def offer_item(uid: str, item: ReviewItem | ReviewItemV2, source: object, version: str) -> bool:
     """Atomically publish a version, preserving unanswered/terminal receipts.
 
     The caller read the question earlier. It is not offered once it is closed or its conversation is deleted.
     """
     from database.review_change_sources import sources_deleted
+    from database.review_item_erasure import require_live_sources
 
+    if not isinstance(source, dict):
+        return False
     ref = user(uid).collection('review_answers').document(safe_id(item.item_id))
     proposal = user(uid).collection('review_proposals').document(safe_id(item.item_id))
 
@@ -245,6 +250,10 @@ def offer_item(uid: str, item: ReviewItem | ReviewItemV2, source: dict, version:
         asked = proposal.get(transaction=tx, field_paths=['status']).to_dict() or {}
         if asked.get('status', 'pending') != 'pending' or sources_deleted(uid, tx, item, source):
             return False
+        try:
+            require_live_sources(uid, tx, item, source)
+        except ReviewStale:
+            return False
         data = decode_doc(uid, ref.get(transaction=tx).to_dict()) or {}
         if data.get('state') == 'applying':
             return False
@@ -252,7 +261,7 @@ def offer_item(uid: str, item: ReviewItem | ReviewItemV2, source: dict, version:
             return False
         tx.set(
             ref,
-            encode_doc(
+            encode_history(
                 uid, {'item': item.model_dump(mode='python'), 'source': source, 'version': version, 'state': 'offered'}
             ),
         )
@@ -369,6 +378,11 @@ def _json_hook(value):
     if set(value) == {'__review_datetime__'}:
         return datetime.fromisoformat(value['__review_datetime__'])
     return value
+
+
+def encode_history(uid: str, data: dict) -> dict:
+    """Stamp a new or replaced Review row at commit, regardless of when its evidence was captured."""
+    return {**encode_doc(uid, data), 'review_written_at': firestore.SERVER_TIMESTAMP}
 
 
 def encode_doc(uid: str, data: dict) -> dict:
