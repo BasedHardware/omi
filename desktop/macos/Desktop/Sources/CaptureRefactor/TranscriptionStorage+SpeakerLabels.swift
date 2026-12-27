@@ -37,7 +37,9 @@ extension TranscriptionStorage {
 
     try await db.write { database in
       try withConversationCacheScope(cacheScope, generation: cacheGeneration) {
-        guard let session = try TranscriptionSessionRecord.fetchOne(database, key: sessionId), !session.deleted else {
+        guard let session = try TranscriptionSessionRecord.fetchOne(database, key: sessionId), !session.deleted,
+          try !session.holdsUnsavedText(in: database)
+        else {
           return
         }
         let existingSegments =
