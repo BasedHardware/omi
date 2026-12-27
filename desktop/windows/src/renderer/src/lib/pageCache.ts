@@ -1,3 +1,4 @@
+import { clearMerges } from './conversations/optimistic'
 import type { Conversation } from './omiApi.generated'
 import type { NextPage } from './conversations/cloudPages'
 import { readPersistedCache, writePersistedCache } from './persistentCache'
@@ -272,6 +273,7 @@ export function addPendingConversation(transcript: string): string {
 // outgoing user). Notifies mounted lists so they re-render without the rows.
 export function clearPendingConversations(): void {
   pending = []
+  clearMerges()
   subscribers.forEach((cb) => cb())
 }
 

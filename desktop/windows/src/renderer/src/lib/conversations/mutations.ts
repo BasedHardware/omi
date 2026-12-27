@@ -68,13 +68,13 @@ export async function reprocessConversation(id: string, appId?: string): Promise
   })
 }
 
-/** Merge ≥2 conversations into one. FIRE-AND-FORGET: the backend returns
- *  {status:'merging', conversation_ids} and does NOT return the new conversation's
- *  id — the caller must refetch the list to see the result. */
-export async function mergeConversations(ids: string[]): Promise<MergeConversationsResponse> {
-  const r = await omiApi.post<MergeConversationsResponse>('/v1/conversations/merge', {
-    conversation_ids: ids,
-    reprocess: true
-  })
+/** The target id is assigned at admission, before the merge finishes. */
+export async function mergeConversations(
+  ids: string[],
+  canSend: () => boolean
+): Promise<MergeConversationsResponse> {
+  const config = { __canSend: canSend, timeout: 12_000 }
+  const body = { conversation_ids: ids, reprocess: true }
+  const r = await omiApi.post<MergeConversationsResponse>('/v1/conversations/merge', body, config)
   return r.data
 }

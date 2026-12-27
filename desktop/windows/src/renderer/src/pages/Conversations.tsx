@@ -57,7 +57,7 @@ import {
 import { SEARCH_DEBOUNCE_MS, buildSearchRequest, searchRows } from '../lib/conversations/search'
 import { fetchFolders, loadCachedFolders } from '../lib/conversations/folders'
 import { isConversationsPanelActive } from '../lib/conversations/conversationsPanelActivity'
-import { removeRows, mergeApplied, shouldCommit } from '../lib/conversations/optimistic'
+import { removeRows, mergeStore, type Merge, shouldCommit } from '../lib/conversations/optimistic'
 import {
   mergeConversations,
   moveConversationToFolder,
@@ -130,6 +130,82 @@ function cloudToRow(c: CloudConversation | ConversationSearchItem): Conversation
     folderId: c.folder_id ?? null,
     sortAt: created
   }
+}
+
+const { pending: merges, removed: mergedIds, listeners: mergeListeners } = mergeStore
+
+function currentMerge(m: Merge): boolean {
+  return merges.has(m) && getCacheUid() === m.uid
+}
+
+// Refresh from the detail itself. Fetching the first page as well would cost an
+// extra request and might miss the target entirely.
+async function checkMerge(m: Merge, originalsBack = false): Promise<void> {
+  if (!m.target || m.checking || !currentMerge(m)) return
+  m.checking = true
+  let unavailable = false
+  let result: ConversationRow | undefined
+  try {
+    const config = {
+      ...NO_RETRY,
+      params: { status_poll: 1 },
+      timeout: 2200,
+      __canSend: () => currentMerge(m)
+    }
+    const { data } = await omiApi.get<CloudConversation>(`/v1/conversations/${m.target}`, config)
+    if (!currentMerge(m) || data.id !== m.target) return
+    unavailable = !!data.discarded || data.status === 'failed'
+    if (!unavailable && data.status === 'completed') {
+      result = cloudToRow(data)
+      for (const row of m.sources) mergedIds.add(row.id)
+      merges.delete(m)
+      if (conversationsCache.rows)
+        publishConversationsCache(withResult(conversationsCache.rows, result))
+    }
+  } catch (e) {
+    // A 404 can also mean the job has not created the target yet.
+    unavailable = (e as { response?: { status: number } }).response?.status === 404
+  } finally {
+    m.checking = false
+  }
+  if (!result && (!unavailable || !currentMerge(m))) return
+  if (unavailable) {
+    m.restored = true
+    if (originalsBack) {
+      mergedIds.add(m.target)
+      merges.delete(m)
+    }
+  }
+  mergeListeners.forEach((sync) => sync(result))
+}
+
+function withResult(rows: ConversationRow[], result: ConversationRow): ConversationRow[] {
+  return appendPage(removeRows(rows, mergedIds), [result]).sort((a, b) => b.sortAt - a.sortAt)
+}
+
+async function startMerge(sources: ConversationRow[]): Promise<void> {
+  const m: Merge = { uid: getCacheUid(), sources }
+  merges.add(m)
+  mergeListeners.forEach((sync) => sync())
+  try {
+    const ids = sources.map((r) => r.id)
+    const response = await mergeConversations(ids, () => currentMerge(m))
+    if (!currentMerge(m)) return
+    m.target = response.merged_conversation_id
+    mergeListeners.forEach((sync) => sync())
+    for (let i = 0; m.target && i < 6; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 2200))
+      if (!currentMerge(m)) return
+      await checkMerge(m)
+      if (!currentMerge(m) || m.restored) return
+    }
+  } catch (e) {
+    console.error('Merge failed:', e)
+  }
+  if (!currentMerge(m)) return
+  if (!m.target) merges.delete(m)
+  m.restored = true
+  mergeListeners.forEach((sync) => sync())
 }
 
 const isLoadedCloudRow = (r: ConversationRow): boolean => r.source === 'cloud' && !r.pending
@@ -254,11 +330,16 @@ export function Conversations(): React.JSX.Element {
   // Monotonic generation of loadAll() calls — a superseded (stale) fetch must not
   // overwrite fresher rows (fixes the concurrent-refetch clobber).
   const loadGenRef = useRef(0)
-  // Generation + timer for the post-merge poll, so a new merge (or unmount) cancels
-  // an in-flight poll and its pending setTimeout.
-  const mergePollGenRef = useRef(0)
-  const pollTimerRef = useRef<number | null>(null)
-  const mountedRef = useRef(true)
+  useEffect(() => {
+    const sync = (result?: ConversationRow): void => {
+      rowsRef.current = result ? withResult(rowsRef.current, result) : [...rowsRef.current]
+      setRows(rowsRef.current)
+    }
+    mergeListeners.add(sync)
+    return () => {
+      mergeListeners.delete(sync)
+    }
+  }, [])
   // Full local set (including hidden synced rows) — drives the backfill banner.
   const [locals, setLocals] = useState<LocalConversation[]>([])
   const [backfill, setBackfill] = useState<BackfillProgress | null>(null)
@@ -271,8 +352,6 @@ export function Conversations(): React.JSX.Element {
   // Folder/starred/date filters are applied SERVER-SIDE (the /v1/conversations
   // query supports them, so cloud pagination stays correct); type stays client-side
   // over the merged rows. Search has its own server route.
-  // Only the first page is read here; loadMore() reads the older ones. `through` also
-  // reads on until that time, for a change that may be further down the list.
   const viewKey = JSON.stringify([folderFilter, dateRange])
 
   const commitRows = useCallback(
@@ -295,7 +374,8 @@ export function Conversations(): React.JSX.Element {
   )
 
   const loadAll = useCallback(
-    async (showLoading = false, through?: number): Promise<Set<string> | null> => {
+    async (showLoading = false): Promise<void> => {
+      const recheck = [...merges].filter((m) => m.restored)
       const gen = ++loadGenRef.current
       // The account this fetch belongs to; re-checked before committing so a fetch
       // that resolves after an account switch can't publish A's rows under B.
@@ -308,32 +388,10 @@ export function Conversations(): React.JSX.Element {
       const sameView = loadedViewRef.current?.key === viewKey
       let first: { rows: ConversationRow[]; next: NextPage | null } | null = null
       let cloudLite: CloudConversation[] = []
-      // Null unless the cloud fetch succeeds; the merge poll only trusts a real
-      // fetch to decide whether the originals are gone.
-      let cloudIds: Set<string> | null = null
       try {
         const page = await fetchFirstPage<CloudConversation>(fetchListPage, folderFilter, dateRange)
         cloudLite = page.rows
-        let list = page.rows
-        let nextPage = page.next
-        while (
-          through !== undefined &&
-          nextPage &&
-          !list.some((c) => cloudToRow(c).sortAt <= through)
-        ) {
-          const known = new Set(list.map((c) => c.id))
-          const older = await fetchOlderPage<CloudConversation>(
-            fetchListPage,
-            folderFilter,
-            dateRange,
-            nextPage,
-            (id) => known.has(id)
-          )
-          list = appendPage(list, older.rows)
-          nextPage = older.next
-        }
-        cloudIds = new Set(list.map((c) => c.id))
-        first = { rows: list.map(cloudToRow), next: nextPage }
+        first = { rows: page.rows.map(cloudToRow), next: page.next }
       } catch (e) {
         const msg = (e as Error).message
         conversationsCache.error = msg
@@ -360,14 +418,12 @@ export function Conversations(): React.JSX.Element {
       // Drop optimistic pendings the backend has now produced, then fold the rest in
       // at the top so a just-finalized conversation shows instantly.
       reconcilePending(first?.rows ?? [])
-      // A superseded fetch (a newer loadAll already started) must not overwrite the
-      // fresher state — but still return its cloud ids so a caller can inspect them.
-      if (!shouldCommit(gen, loadGenRef.current)) return cloudIds
+      if (!shouldCommit(gen, loadGenRef.current)) return
       // Account-switch guard: if the signed-in account changed while this fetch was
       // in flight, drop the result entirely — teardown already purged the outgoing
       // account, and committing here would repopulate its conversations (in memory
       // AND in the per-uid disk snapshot) under the new account's uid.
-      if (getCacheUid() !== originUid) return cloudIds
+      if (getCacheUid() !== originUid) return
       // Cache-first resilience: a SILENT revalidation whose cloud fetch failed
       // (offline cold start, transient blip) must not wipe the already-shown
       // default-view rows — a hydrated cold-start snapshot or a prior load — down to
@@ -379,7 +435,7 @@ export function Conversations(): React.JSX.Element {
         sameView || (!loadedViewRef.current && isDefaultView(folderFilter, dateRange))
       if (!first && !showLoading && showsThisView && rowsRef.current.some(isLoadedCloudRow)) {
         setLoading(false)
-        return cloudIds
+        return
       }
       const { rows: cloud, next: nextPage } = first
         ? replaceFirstPage(
@@ -391,13 +447,18 @@ export function Conversations(): React.JSX.Element {
       // Synced rows whose cloud twin is loaded are hidden (the cloud row is the real
       // one); if the cloud fetch failed the local copy stays visible.
       commitRows(mergeRows(cloud, localRows, suppressedIdsRef.current), nextPage, cloudLite)
+      for (const m of recheck) {
+        const restored = m.sources.every((r) =>
+          cloudLite.some((c) => c.id === r.id && c.status === 'completed')
+        )
+        void checkMerge(m, restored)
+      }
       if (first && !sameView) loadedViewRef.current = { key: viewKey, at: Date.now() }
       if (!first) loadedViewRef.current = null
       // An older page still in flight was read against the list this one replaced.
       loadGenRef.current += 1
       setMoreError(false)
       setLoading(false)
-      return cloudIds
     },
     [folderFilter, dateRange, viewKey, commitRows]
   )
@@ -617,10 +678,23 @@ export function Conversations(): React.JSX.Element {
     [folderFilter, type, query, dateRange]
   )
   const listed = useMemo(() => {
+    const hidden = new Set([...suppressed, ...mergedIds])
+    let available = rows
+    for (const m of merges) {
+      if (!currentMerge(m)) continue
+      if (m.target) hidden.add(m.target)
+      if (m.restored)
+        available = appendPage(m.sources, available).sort((a, b) => b.sortAt - a.sortAt)
+      else for (const r of m.sources) hidden.add(r.id)
+    }
+    const cloudIds = new Set([...hidden, ...available.filter(isLoadedCloudRow).map((r) => r.id)])
+    for (const c of locals) {
+      if (c.syncState === 'done' && c.cloudId && cloudIds.has(c.cloudId)) hidden.add(c.id)
+    }
     const base = searchText
-      ? searchRows(searchText, rows, activeSearch?.hits ?? [], locals, localToRow)
-      : rows
-    return applyFilters(removeRows(base, suppressed), { ...filters, query: '' })
+      ? searchRows(searchText, available, activeSearch?.hits ?? [], locals, localToRow)
+      : available
+    return applyFilters(removeRows(base, hidden), { ...filters, query: '' })
   }, [searchText, activeSearch, rows, locals, suppressed, filters])
   // Chats exist only on this computer, so no cloud page can add one.
   const hasOlder = !searchText && type !== 'chat' && !!next
@@ -799,62 +873,21 @@ export function Conversations(): React.JSX.Element {
     setPendingDelete(null)
   }
 
-  // Cleanup timers + stop the merge poll on unmount (avoids setState-after-unmount).
+  // The delete timer belongs to this page. Merges outlive it.
   useEffect(() => {
     return () => {
-      mountedRef.current = false
       // A read still in flight must not overwrite the stored rows, which may change now.
       loadGenRef.current += 1
       if (pendingTimeoutRef.current) clearTimeout(pendingTimeoutRef.current)
-      if (pollTimerRef.current) clearTimeout(pollTimerRef.current)
     }
   }, [])
 
-  // --- Merge (fire-and-forget; refetch after) ---
-
-  const handleMergeConfirmed = async (): Promise<void> => {
+  const handleMergeConfirmed = (): void => {
     const targets = mergeableRows(selectedRows)
-    const ids = targets.map((r) => r.id)
     setMergeOpen(false)
     setSelected(new Set())
     setSelectMode(false)
-    if (ids.length < 2) return
-    // New generation cancels any in-flight poll from a previous merge.
-    const gen = ++mergePollGenRef.current
-    // Optimistically remove ALL originals — the backend merges them into a new
-    // conversation and deletes every one of them (no new id in the response).
-    suppress(ids, true)
-    try {
-      await mergeConversations(ids)
-    } catch (e) {
-      // The merge request itself failed — un-suppress and restore the originals.
-      console.error('Merge failed:', e)
-      suppress(ids, false)
-      return
-    }
-    // Merge is async (returns status:merging, deletes originals later). Poll a bounded
-    // number of times until the server drops the originals, guarded by `gen` so a
-    // stale poll (superseded by a new merge or unmount) can't act, and by loadAll()'s
-    // own generation guard so a late refetch can't clobber fresher rows.
-    // The first page alone can't tell: an original may simply be further down, and the
-    // merged conversation is dated like the oldest of them.
-    const oldest = Math.min(...targets.map((r) => r.sortAt))
-    const ATTEMPTS = 6
-    const INTERVAL_MS = 2200 // ~13s total budget
-    for (let i = 0; i < ATTEMPTS; i++) {
-      await new Promise<void>((resolve) => {
-        pollTimerRef.current = window.setTimeout(resolve, INTERVAL_MS)
-      })
-      if (!mountedRef.current || gen !== mergePollGenRef.current) return
-      const cloudIds = await loadAll(false, oldest)
-      if (!mountedRef.current || gen !== mergePollGenRef.current) return
-      if (cloudIds && mergeApplied(ids, cloudIds)) {
-        return // originals gone server-side
-      }
-    }
-    // Poll exhausted without confirming the merge — leave the originals optimistically
-    // removed (they stay suppressed so an in-flight refetch can't re-add them); the
-    // server is authoritative on the next real load.
+    if (targets.length >= 2) void startMerge(targets)
   }
 
   // --- Folder dialog callbacks ---

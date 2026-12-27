@@ -1,8 +1,3 @@
-// Pure decision logic for the Conversations list's optimistic mutations (delete
-// undo-window, merge). Extracted from Conversations.tsx so the fragile bits — which
-// rows to hide, whether a merge has landed server-side, and whether a late async load
-// may still commit — are unit-testable without React.
-
 import type { ConversationRow } from '../pageCache'
 
 /** Remove every row whose id is in `ids`. The merged list is always sorted
@@ -13,13 +8,25 @@ export function removeRows(rows: ConversationRow[], ids: Iterable<string>): Conv
   return rows.filter((r) => !set.has(r.id))
 }
 
-/** A merge has landed once NONE of the merged originals remain in a freshly-fetched
- *  set of cloud conversation ids (the backend deletes the originals asynchronously).
- *  Drives the merge poll's early-stop. Pure. */
-export function mergeApplied(originalIds: Iterable<string>, cloudIds: Iterable<string>): boolean {
-  const set = cloudIds instanceof Set ? cloudIds : new Set(cloudIds)
-  for (const id of originalIds) if (set.has(id)) return false
-  return true
+export type Merge = {
+  uid: string | null
+  sources: ConversationRow[]
+  target?: string | null
+  restored?: boolean
+  checking?: boolean
+}
+
+// Kept with the account's list, independent of the mounted page and its filters.
+export const mergeStore = {
+  pending: new Set<Merge>(),
+  removed: new Set<string>(),
+  listeners: new Set<(result?: ConversationRow) => void>()
+}
+
+export function clearMerges(): void {
+  mergeStore.pending.clear()
+  mergeStore.removed.clear()
+  mergeStore.listeners.forEach((sync) => sync())
 }
 
 /** A load/poll response may commit its result only if it is still the newest one
