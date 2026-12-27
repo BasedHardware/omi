@@ -26,11 +26,15 @@ type Profiles interface {
 	Exists(context.Context, apix.Call) (bool, error)
 }
 
+type personRemover interface {
+	MayDelete(context.Context, apix.Call) error
+	DeletePerson(context.Context, apix.Call, string, func(apix.Call) error) error
+}
+
 // MountedMetadata adds the lookup used by the expanded profile.
 type MountedMetadata interface {
 	Metadata
-	MayDelete(context.Context, apix.Call) error
-	DeletePerson(context.Context, apix.Call, string, func(apix.Call) error) error
+	personRemover
 	RetractProfile(context.Context, apix.Call, string, string, func(apix.Call, []string) error) error
 	SampleAt(context.Context, apix.Call, string, int) (string, error)
 	RemoveSample(context.Context, apix.Call, string, string) error
