@@ -1353,6 +1353,8 @@ async def _plan_projection(
         absorb = not derive and not budgets  # late speech joins a published card only on an uncut plan
         preserve = partial(
             planner.preserve_finished_windows,
+            silence_gap=silence_gap,
+            owner_cuts=owner_cuts,
             protect_provisional=custom_timing,
             ownership=ownership,
             held=hold,
@@ -1416,12 +1418,6 @@ async def _plan_projection(
             )
             excluded = used | locked_ids if deferred_lock else used
             prior = existing.get(window.get('existing_id'))
-            if (
-                recovering_text
-                and prior
-                and prior['id'] == recordings[window['lines'][0]['conversation_id']].get('_v3_recovery_owner')
-            ):
-                window['_absorbed_late'] = True
             if not prior and not window.get(locked_append.CONTINUATION_FIELD):
                 prior = _match(window, existing, excluded, preferred=preferred)
             if live and window.get('_outline_failed') and not (prior or {}).get('_v3_protected'):

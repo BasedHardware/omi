@@ -122,7 +122,7 @@ def mark_recovered_sources(recordings, existing):
         and not any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))
     }
     for rid, source in recordings.items():
-        source.pop('_v3_recovery_owner', None)
+        source.pop('_v3_recovery_owners', None)
         if not recovery_cards and not source.get('v3_transcript_unavailable'):
             continue
         if not source.get('transcript_segments') or not policy.builder_eligible(source):
@@ -132,9 +132,19 @@ def mark_recovered_sources(recordings, existing):
         ):
             source['_v3_recovering_text'] = True
             source['_v3_exact_capture_input'] = True
-            notice = _claimed_notice(rid, source, existing, recovering=True)
-            if notice:
-                source['_v3_recovery_owner'] = notice['id']
+            owners = _recovery_owners(rid, source, existing)
+            if owners:
+                source['_v3_recovery_owners'] = owners
+
+
+def _recovery_owners(rid, source, existing):
+    """A recovered card can own disjoint spans. Validate each card against its own bounds."""
+    by_card = {}
+    for claim in source.get('claims') or ():
+        by_card.setdefault(claim.get('conversation_id'), []).append(claim)
+    if all(_claimed_card(rid, source, existing, claims, recovering=True) for claims in by_card.values()):
+        return tuple(by_card)
+    return ()
 
 
 def recovered_text(lines, recordings):
@@ -142,13 +152,22 @@ def recovered_text(lines, recordings):
     return recordings[rid].get('_v3_recovering_text') and all(line['conversation_id'] == rid for line in lines)
 
 
-def _claimed_notice(rid, source, existing, *, recovering=False):
+def _claimed_notice(rid, source, existing):
     """Only the sole reciprocal claim identifies the old placeholder."""
     claims = source.get('claims') or ()
-    if len(claims) != 1 or source.get('deleted_spans') or source.get('sync_merged_from'):
+    if len(claims) == 1:
+        return _claimed_card(rid, source, existing, claims, recovering=False)
+    return None
+
+
+def _claimed_card(rid, source, existing, claims, *, recovering):
+    if source.get('deleted_spans') or source.get('sync_merged_from'):
         return None
-    claim = claims[0]
-    cid = claim.get('conversation_id')
+    if any(not c.get('start') or not c.get('end') or c['start'] > c['end'] for c in claims):
+        return None
+    start = min(c['start'] for c in claims)
+    end = max(c['end'] for c in claims)
+    cid = claims[0].get('conversation_id')
     prior = existing.get(cid)
     if not prior:
         return None
@@ -162,14 +181,12 @@ def _claimed_notice(rid, source, existing, *, recovering=False):
         or not prior.get('terminal_no_derived_effects')
         or any(prior.get(k) for k in ('deleted', 'discarded', 'is_locked', 'v3_manual_cut_at', '_v3_protected'))
         or not source.get('finished_at')
-        or not claim.get('end')
-        or not claim.get('start')
         or not source.get('started_at')
-        or claim['start'] != prior.get('started_at')
-        or source['started_at'] > claim['start']
-        or (not recovering and source['started_at'] != claim['start'])
-        or claim['end'] != prior.get('finished_at')
-        or claim['end'] > source['finished_at']
+        or start != prior.get('started_at')
+        or source['started_at'] > start
+        or (not recovering and source['started_at'] != start)
+        or end != prior.get('finished_at')
+        or end > source['finished_at']
         or any(
             prior.get(k)
             for k in (
