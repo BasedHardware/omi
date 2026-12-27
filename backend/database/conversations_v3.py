@@ -774,8 +774,6 @@ def record_blocked(
         # Heads this park's load pulled back in (held then, perhaps lapsed since): released, and kept on the list
         # as not to be set aside again.
         release = {'document_too_large'} if reason == 'document_too_large' else {*HEAD_SET_ASIDE_REASONS, FULL_CARD}
-        # A deleted talk stays held: what brought it back is of its time, and waits with it as one group.
-        release -= {'target_deleted'} if heading and reason == 'target_deleted' else set()
         back = [rid for rid in (*held, *lapsed) if pulling and rid in pulled and reasons.get(rid) in release]
         for rid in back:
             stamps[rid] = now
@@ -1071,9 +1069,9 @@ def _talk_check(client, uid, talk, revisions):
         pended = (found[talk[0]].to_dict() or {}).get('v3_pending_since') if talk[0] in found else None
         cutoff = datetime.now(timezone.utc) - HEAD_SET_ASIDE_SPAN
         for rid in talk:
-            row = recording_input(uid, found[rid], skip_terminal=len(talk) > 1) if rid in found else None
+            row = recording_input(uid, found[rid]) if rid in found else None
             span = _speech_span(row)
-            if span is None or span[1] == FOREVER:
+            if row is None or span is None or span[1] == FOREVER:
                 return 'unproven', pended, ()
             revised = found[rid].update_time
             # One that is on a card already comes back with that card.

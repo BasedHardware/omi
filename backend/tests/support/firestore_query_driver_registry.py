@@ -221,7 +221,7 @@ BODY_DIGEST = {
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
-    'database.conversations_v3.record_blocked': 'e656846c6f35643341c14a73ce881771af69694eebf1dfd9d66df55384f72aec',
+    'database.conversations_v3.record_blocked': '6f58491b84b9b6b50f5bc57bfda143b8ed2dc1a2d20ecb7d716bc92168c1b66e',
     'database.conversations_v3.commit_projection': '0affaa817bb10f62ad31ac2afa2dd3133bae60916d4b40f14770a53ce106f955',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',

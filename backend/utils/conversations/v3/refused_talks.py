@@ -48,7 +48,7 @@ def lines(recording):
 
 def waiting_lines(recording):
     """... and that is on no card yet."""
-    placed = [(claim['start'], claim['end']) for claim in recording.get('claims') or ()]
+    placed = _placed(recording)
     return [(start, end) for start, end in lines(recording) if not any(a <= start and end <= b for a, b in placed)]
 
 
@@ -75,7 +75,7 @@ def returning(rows, recordings):
     for row in rows:
         for rid in row.get('_v3_claims') or ():
             talks = (recordings.get(rid) or {}).get(MARK) or {}
-            taken = _taken(row, rid, recordings) if talks.keys() - {row['id']} else ()
+            taken = _taken(row, rid, recordings) if talks else ()
             found |= {cid for cid, talk in talks.items() if cid != row['id'] and _speaks(taken, talk)}
     return found
 
@@ -105,7 +105,7 @@ def refusal(markers, rows, existing, recordings, *, begins, sources, gap):
             # A recording that speaks just before the talk began was not a part of it.
             before = lambda rid: any(a < start <= b + gap for a, b in lines(waiting[rid]))
             part = [said[rid] for rid in order if not before(rid)]
-            talk = _bounded(marker, start, follow(start, start, part, gap, FOREVER))
+            talk = _bounded(marker, start, follow(start, part, gap, FOREVER))
         else:
             continue
         refused[cid] = {
@@ -126,10 +126,10 @@ def _bounded(marker, start, end):
     return {'start': start, 'end': min(end, over), 'over': over}
 
 
-def follow(start, end, said, gap, over):
+def follow(end, said, gap, over):
     """Where a talk ends that goes on with every line of ``said`` (a list per recording) without a silence of ``gap``."""
     for left, right in sorted(line for each in said for line in each):
-        if start <= left <= end + gap and left < over:
+        if left <= end + gap and left < over:
             end = max(end, right)
     return end
 
@@ -138,7 +138,7 @@ def with_unloaded(talk, said, gap):
     """The talk with the waiting recordings a pass did not load, ``said`` by id: what goes on with it is a part of it, as
     if it had been loaded, and what speaks in its minutes waits with it."""
     part = [each for each in said.values() if each and min(each)[0] >= talk['start']]
-    end = follow(talk['start'], talk['end'], part, gap, talk['over'])
+    end = follow(talk['end'], part, gap, talk['over'])
     talk = {**talk, 'end': min(end, talk['over'])}
     found = [rid for rid, each in said.items() if _speaks(each, talk)]
     return {**talk, 'recordings': [*talk['recordings'], *found]}
@@ -191,21 +191,22 @@ def long_waits(talks, refused, now, long):
 
 
 def _speaks(said, talk):
-    return any(_meet(*line, talk['start'], talk['end']) for line in said)
+    return any(_meet(start, end, talk['start'], talk['end']) for start, end in said)
 
 
-def _own(row, recording):
+def _placed(recording, cid=None):
+    """What cards have of the recording, or only the card ``cid``."""
     return [
         (claim['start'], claim['end'])
         for claim in recording.get('claims') or ()
-        if claim.get('conversation_id') == row['id']
+        if claim.get('start') and claim.get('end') and cid in (None, claim.get('conversation_id'))
     ]
 
 
 def _taken(row, rid, recordings):
     """What the recording says that the planned card takes from it and did not have before."""
     recording, spans = recordings.get(rid) or {}, row['_v3_claims'][rid]
-    own = _own(row, recording)
+    own = _placed(recording, row['id'])
     return [
         (start, end)
         for start, end in lines(recording)

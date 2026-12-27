@@ -239,6 +239,24 @@ async def test_a_recording_that_was_placed_or_erased_since_the_refusal_is_not_he
     assert held.get(LIST) == expected and refused(real.rows)[0] == (expected or ['a', 'b'])
 
 
+def test_a_recording_that_a_later_pass_loads_and_that_speaks_no_more_leaves_the_talk(real):
+    recording(real.rows, 'b', 30)
+    parked(real, talk_of('a', 'b'))
+    parked(real, talk_of('b'), loaded='b')
+    assert refused(real.rows) == {0: ['a', 'b']}
+    parked(real, talk_of('b'))
+    assert refused(real.rows) == {0: ['b']}
+
+
+def test_a_recording_of_a_talk_that_is_held_for_another_reason_still_loads_with_its_time(real):
+    recording(real.rows, 'b', 30)
+    parked(real, talk_of('a', 'b'))
+    state = {**real.rows[LEASE], WHY: {'a': DELETED, 'b': BUDGET, 'c': DELETED}}
+    coll = store.user_conversations(real.strict, 'u')
+    page = SimpleNamespace(head_spans=None)
+    assert store._held_head_spans(real.strict, 'u', coll, state, {'a', 'b', 'c'}, page).keys() == {'b', 'c'}
+
+
 async def test_a_recording_without_a_time_neither_joins_the_talk_nor_stops_the_rest(real):
     recording(real.rows, 'b', 30)
     recording(real.rows, 'e', 45)
@@ -477,6 +495,8 @@ def test_a_refusal_is_pinned_only_when_new_cards_alone_explain_it(markers, head,
         ('landed', []),
         ('hidden by a mark', []),
         ('hidden by a mark, then goes on', [20]),
+        ('hidden by a mark in part', []),
+        ('a short line inside a long one', [0]),
     ],
 )
 def test_a_talk_that_starts_inside_a_planned_card_is_looked_up(case, starts):
@@ -487,6 +507,7 @@ def test_a_talk_that_starts_inside_a_planned_card_is_looked_up(case, starts):
         'goes on with what is on a card': [(0, 9), (20, 30)],
         'begins again after what is on a card': [(0, 9), (400, 410)],
         'hidden by a mark, then goes on': [(0, 9), (20, 30)],
+        'a short line inside a long one': [(0, 200), (10, 20), (480, 490)],
     }.get(case, [(0, 9)])
     recordings = saying(e=[(-60, -50)], a=lines)
     rows = [card('n', -60, 500, e=(-60, -50), a=(0, 500))]
@@ -505,7 +526,8 @@ def test_a_talk_that_starts_inside_a_planned_card_is_looked_up(case, starts):
     elif case == 'landed':
         recordings['a']['v3_pending'] = False
     elif case.startswith('hidden'):
-        recordings['a']['deleted_spans'] = [{'conversation_id': 'x', 'start': at(0), 'end': at(9)}]
+        begins = at(5 if 'in part' in case else 0)
+        recordings['a']['deleted_spans'] = [{'conversation_id': 'x', 'start': begins, 'end': at(9)}]
     ids = {str(uuid5(NAMESPACE_URL, f'v3:u:{at(start).isoformat()}')): at(start) for start in starts}
     assert refused_talks.begun('u', rows, recordings, timedelta(minutes=5)) == ids
 
@@ -535,14 +557,17 @@ def test_what_a_pass_did_not_load_belongs_to_the_talk_it_goes_on_with(said, end,
 
 def test_the_rest_of_a_talk_is_read_in_pages_without_what_the_pass_had(real, monkeypatch):
     monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 2)
+    monkeypatch.setattr(store, 'WHOLE_TALK_PAGES', 5)
     for rid, start in {'n0': 11, 'n1': 12, 'n2': 13, 'n3': 14, 'b': 200, 'd': 450, 'x': 800, 'y': -1300}.items():
         recording(real.rows, rid, start, [(0, 'something else')])
+    recording(real.rows, 'earlier', -600, [(0, 'something else'), (605, 'and in the minutes too')])
+    recording(real.rows, 'shown', 15, [(0, 'something else')], claims=[claim('live', at(15), 10)])
     loaded, talks = frozenset(('a', 'n1', 'n2', 'n3')), talk_of('a', end=10)
     look = lambda known={}: store._whole_talks(real.strict, 'u', talks, loaded, known)
-    assert look()['dead'] == {**talks['dead'], 'end': at(460), 'recordings': ['a', 'n0', 'b', 'd']}
+    assert look()['dead'] == {**talks['dead'], 'end': at(460), 'recordings': ['a', 'earlier', 'n0', 'b', 'd']}
     assert look({'dead': {}}) == talks  # Known already.
     monkeypatch.setattr(store, 'WHOLE_TALK_PAGES', 1)
-    assert look()['dead']['recordings'] == ['a', 'n0']
+    assert look()['dead']['recordings'] == ['a', 'earlier']
     monkeypatch.setattr(store, '_pending_started_between', lambda *_: 1 / 0)
     assert look() == {} and look({'dead': {}}) == talks
 
@@ -1159,6 +1184,26 @@ async def test_a_card_that_a_merge_removed_does_not_keep_its_words_from_the_card
     recording(today.rows, 'e', -60)
     await today.run(3)
     assert owed(today.rows) == set() and not hidden(today, WORDS['a'])
+
+
+async def test_a_card_that_a_merge_removed_does_not_come_back_by_its_own_id(today):
+    dead = delete_conversation(today.rows)
+    today.rows[MARKERS + dead]['kept_by_merge'] = True
+    assert await today.run(1) == ['blocked'] and C + dead not in today.rows
+
+
+async def test_a_talk_held_before_this_rule_is_kept_by_its_minutes_once_speech_brings_it_back(today):
+    """Such a hold has no minutes yet. The new speech meets b alone, and b brings a along."""
+    recording(today.rows, 'b', 5, [(0, WORDS['b']), (20, WORDS['b'])])
+    delete_conversation(today.rows)
+    await refused_run(today)
+    del today.rows[LEASE][refused_talks.FIELD]
+    arrives(today, 'g', 33, [(0, WORDS['e'])])
+    today.revisions['g'] = AT + timedelta(minutes=1)
+    assert await today.run(1) == ['blocked'] and refused(today.rows) == {0: ['a', 'b', 'g']}
+    assert set((await refused_run(today))[WHY].values()) == {DELETED}
+    await today.run(3)
+    assert cards(today.rows) == [('c',)] and hidden(today) and owed(today.rows) == {'a', 'b', 'g'}
 
 
 @pytest.mark.parametrize('present', ['later', 'from the start'])

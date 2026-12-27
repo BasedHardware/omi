@@ -4,6 +4,7 @@ from copy import deepcopy
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 from google.api_core.exceptions import Aborted, InvalidArgument
@@ -168,6 +169,23 @@ def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, unlinked, how
     deleted.rows[CARD] = card(backfilled=True)
     commit(deleted, card(id='n', backfilled=True), key='backfill-builder', **how)
     assert deleted.rows.get(CARD, {'deleted': True})['deleted'] and policy.OWNER_DELETED not in deleted.rows[R]
+
+
+@pytest.mark.parametrize('key', ['builder', 'backfill-builder'])
+def test_only_the_live_builder_looks_for_deleted_talks_inside_its_cards(strict, unlinked, key):
+    """A rebuild gives old conversations their v3 form. The ids it would look for name none of them."""
+    del strict.rows[MARKER]
+    began = AT + timedelta(seconds=30)
+    said = [{'text': 'words', 'start': 0, 'end': 5}]
+    strict.rows[R] = {**RECORDING, 'started_at': began, 'transcript_segments': said}
+    strict.rows[MARKER[:-1] + (str(uuid5(NAMESPACE_URL, f'v3:synthetic:{began.isoformat()}')),)] = {}
+    planned = card(finished_at=AT + timedelta(seconds=60), backfilled=key != 'builder')
+    if key == 'builder':
+        with pytest.raises(Conflict, match='^target_deleted$'):
+            commit(strict, planned, key=key)
+    else:
+        commit(strict, planned, key=key)
+    assert (CARD in strict.rows) is (key != 'builder')
 
 
 @pytest.mark.parametrize('written_only', [False, True])
