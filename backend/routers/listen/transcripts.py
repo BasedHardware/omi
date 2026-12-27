@@ -56,6 +56,7 @@ from utils.metrics import (
     OMI_LIVE_AUDIO_CAPTURE_WINDOWS_TOTAL,
     OMI_LIVE_AUDIO_CAPTURE_ATTRIBUTION_TOTAL,
 )
+from utils.observability.demand_cohort import telemetry_call
 from utils.observability.fallback import record_fallback
 from utils.manual_speaker_assignments import LiveTranscriptMerge
 import config.speaker_match_scores as match_scores
@@ -501,7 +502,9 @@ class TranscriptProcessor:
                 if getattr(self.host.state, 'capture_timeline_v2', False):
                     self._v2_committed_ids.update(str(segment.id) for segment in segments)
                 logger.debug('event=late_transcript outcome=superseded')
+                telemetry_call(self.host, 'recording_stt', 'unsaved', conversation.id)
                 raise LateTranscriptSuperseded('late transcript anchor is user managed') from None
+            telemetry_call(self.host, 'recording_stt', 'committed', assigned, segments)
             if getattr(self.host.state, 'capture_timeline_v2', False):
                 self._v2_committed_ids.update(str(segment.id) for segment in segments)
             try:
@@ -579,6 +582,7 @@ class TranscriptProcessor:
             ).inc()
             if not isinstance(written, LiveTranscriptMerge):
                 return None
+            telemetry_call(self.host, 'recording_stt', 'committed', conversation.id, segments)
             committed = {str(segment.id) for segment in segments}
             if hasattr(self, 'checkpoint_inflight'):
                 for sid in committed:
@@ -1847,6 +1851,7 @@ class TranscriptProcessor:
 
     def clear(self) -> None:
         if unsaved := len(self.unsaved_segments) + len(self.segment_buffer) + len(self._v2_legacy_fallback):
+            telemetry_call(self.host, 'recording_stt', 'unsaved')
             self._report_lost_segments(unsaved, 'other')
         self.unsaved_segments = self.unsaved_photos = ()
         self.segment_buffer.clear()

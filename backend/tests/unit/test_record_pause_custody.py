@@ -7,7 +7,6 @@ import pytest
 
 from database import _client, record_audio, record_pause_custody as custody
 from database.batch_pipeline_intake import admit
-from scripts import check_prometheus_gmp_keep as gmp
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_live import recording
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
@@ -181,6 +180,8 @@ def test_transaction_replay_cannot_increment_before_commit(monkeypatch):
 
 
 def test_cloud_run_keeps_every_custody_counter_including_integration():
+    from scripts import check_prometheus_gmp_keep as gmp
+
     names = {
         sample.name
         for counter in (custody.EXPOSURES, custody.SEALS, custody.FAULTS, custody.FINALIZED)
@@ -189,7 +190,8 @@ def test_cloud_run_keeps_every_custody_counter_including_integration():
         if sample.name.endswith('_total')
     }
     assert len(names) == 4
-    for profile, rules in gmp.load_profiles(gmp.REPO_ROOT).items():
+    for profile in gmp.SYNC_FAMILY_PROFILES:
+        rules = gmp.profile_rules((gmp.REPO_ROOT / profile).read_text())
         assert {name for name in names if not gmp.kept(rules, name)} == set(), profile
         assert not gmp.kept(rules, 'omi_listen_background_stt_unreviewed_total')
 

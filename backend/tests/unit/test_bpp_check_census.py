@@ -9,8 +9,6 @@ from database import batch_pipeline_privacy as privacy, privacy_check_metrics as
 from database.batch_privacy_attempt import batch_privacy_attempt
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 UID = 'census-owner'
 SITE = 'utils.sync.census_probe:probe'
 
@@ -179,8 +177,9 @@ def test_cloud_run_scrapes_keep_the_census(config):
     import re
     from pathlib import Path
 
-    doc = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy' / config)
-    pattern = doc['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
+    text = (Path(__file__).resolve().parents[2] / 'deploy' / config).read_text()
+    (line,) = [line for line in text.splitlines() if 'privacy_ttl_cache_disabled' in line]
+    pattern = line.split('regex:', 1)[1].strip().strip("'")
     for name in (
         'bpp_check_total',
         'bpp_full_walk_reads_total',

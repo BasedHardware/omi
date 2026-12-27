@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from prometheus_client import REGISTRY
 
 # Importing the producers registers their collectors on the default registry.
@@ -24,8 +25,6 @@ import utils.llm.notes_agent_serving  # noqa: F401
 import utils.llm.shaped_agent  # noqa: F401
 from utils.observability import memory_call_reuse
 import utils.sync.repeat_work_metrics  # noqa: F401
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 BACKEND = Path(__file__).resolve().parents[2]
 SYNC_PROFILE = BACKEND / 'deploy' / 'cloud_run_gmp_sync.yaml'
@@ -41,7 +40,7 @@ EXCLUDED: set[str] = set()
 
 
 def _relabels(profile):
-    config = load_cloud_run_gmp(profile)
+    config = yaml.safe_load(profile.read_text(encoding='utf-8'))
     return config['spec']['endpoints'][0]['metricRelabeling']
 
 
@@ -163,7 +162,7 @@ def test_unrelated_families_stay_dropped():
 
 
 def test_service_identity_and_sample_ceiling_are_preserved():
-    config = load_cloud_run_gmp(SYNC_PROFILE)
+    config = yaml.safe_load(SYNC_PROFILE.read_text(encoding='utf-8'))
     endpoint = config['spec']['endpoints'][0]
     # Service identity: the collector stamps the Cloud Run service on every sample.
     assert config['spec']['targetLabels'] == {'metadata': ['service']}

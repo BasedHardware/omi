@@ -13,8 +13,6 @@ import re
 import pytest
 import yaml
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 BACKEND = Path(__file__).resolve().parents[2]
 
 
@@ -60,7 +58,7 @@ def test_new_family_before_first_existing_registration_is_discovered():
 
 @pytest.mark.parametrize('stage', ['dev', 'prod'])
 def test_timeliness_families_survive_cloud_run_and_prometheus_bridge(stage):
-    config = load_cloud_run_gmp(BACKEND / 'deploy/cloud_run_gmp_sync.yaml')
+    config = yaml.safe_load((BACKEND / 'deploy/cloud_run_gmp_sync.yaml').read_text())
     rules = config['spec']['endpoints'][0]['metricRelabeling']
     keep = next(rule for rule in rules if rule['action'] == 'keep')
     assert keep['sourceLabels'] == ['__name__']
