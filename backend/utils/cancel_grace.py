@@ -127,7 +127,8 @@ def _billing_term_end(stripe_sub: Mapping, redeemed: int, months: int) -> int:
 def _term_end(stripe_sub: Mapping, invoice: object, refunded: Optional[Callable[[], bool]] = None) -> Optional[int]:
     trial_end = _ts(stripe_sub.get('trial_end'))
     trial_is_term = trial_end and (stripe_sub.get('metadata') or {}).get(PREPAID_DAYS)
-    start = max(trial_end or 0, _ts(stripe_sub.get('start_date')) or 0)
+    signup = _ts(stripe_sub.get('start_date'))
+    start = max(trial_end or 0, signup or 0)
     ends = []
     for discount in _discounts(stripe_sub, invoice):
         coupon_id = _coupon_id(discount)
@@ -138,6 +139,10 @@ def _term_end(stripe_sub: Mapping, invoice: object, refunded: Optional[Callable[
         if trial_is_term:
             return trial_end
         if coupon_id in REPEATING_SHOP_MONTHS and anchor > start:
+            # Stripe can timestamp a signup discount slightly after the subscription starts.
+            if signup and anchor <= signup + 3600:
+                ends.append(_add_months(start, months))
+                continue
             in_period = (
                 (_ts(stripe_sub.get('current_period_start')) or 0)
                 < anchor

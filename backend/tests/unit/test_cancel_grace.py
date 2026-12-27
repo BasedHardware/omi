@@ -237,6 +237,21 @@ def test_repeating_shop_term_without_trial_is_fixed_at_redemption(coupon_id, exp
     assert kept(later, PAID, refunded=True) == expected
 
 
+@pytest.mark.parametrize('delay,end_month', [(0, 4), (5, 4), (59 * 60, 4), (3600, 4), (3601, 5), (DAY, 5)])
+def test_signup_grace_is_bounded_by_the_window_from_subscription_start(delay, end_month):
+    start = utc(2030, 3, 10, 12)
+    sub = _sub(
+        start_date=start,
+        current_period_start=start,
+        current_period_end=utc(2030, 4, 10, 12),
+        discount={**_repeating(SHOP_MONTH), 'start': start + delay},
+    )
+    expected = utc(2030, end_month, 10, 12)
+    invoice = ZERO if end_month == 4 else PAID
+    assert cancel_grace.kept_until(sub, invoice, start + 2 * DAY, lambda: False) == expected
+    assert cancel_grace.latest_end(sub) == expected
+
+
 @pytest.mark.parametrize('coupon_id,last_month', [(SHOP_MONTH, 5), (SHOP_QUARTER, 7)])
 @pytest.mark.parametrize('has_anchor', [True, False])
 def test_shop_code_redeemed_mid_period_keeps_the_last_discounted_renewal(coupon_id, last_month, has_anchor):
@@ -308,7 +323,8 @@ def test_repeating_shop_grace_is_bounded_by_the_window_and_the_months_sold(coupo
         boundary = cancel_grace._add_months(start, 1)
         for redeemed in (start, start + 1, boundary - 1, boundary):
             shop = {**_repeating(coupon_id), 'start': redeemed}
-            term = cancel_grace._add_months(start, months if redeemed == start else months + 1)
+            at_signup = redeemed <= start + 3600
+            term = cancel_grace._add_months(start, months if at_signup else months + 1)
             for late in (False, True):
                 limit = cancel_grace._add_months(term, int(late))
                 for period in range(months + 1):
@@ -318,7 +334,7 @@ def test_repeating_shop_grace_is_bounded_by_the_window_and_the_months_sold(coupo
                         current_period_end=cancel_grace._add_months(start, period + 1),
                         discounts=[shop, _repeating(LATE_MONTH)] if late else [shop],
                     )
-                    invoice = PAID if period == 0 and redeemed > start else ZERO
+                    invoice = PAID if period == 0 and not at_signup else ZERO
                     for now in (redeemed, term - 1, limit):
                         result = cancel_grace.kept_until(sub, invoice, now, lambda: False)
                         if result is not None:
