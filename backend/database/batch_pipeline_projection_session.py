@@ -147,6 +147,83 @@ def check_retained_target(client, transaction, binding):
             raise ProjectionBlocked('retained without transcription')
 
 
+def followup_receipt(entry: dict, receipt: dict) -> dict:
+    """A released piece owes no notes, even when a live target owes its own retry.
+
+    Also cover receipts persisted by an older worker before a crash. Keep the
+    decision on the piece so an unchanged target retains its ordinary policy.
+    """
+    if receipt and (receipt.get('backlog_release') is True or historical_tier.release_transcript_only(entry)):
+        return {**receipt, 'backlog_release': True, 'silent_redrive': True, 'enrichment_required': False}
+    return receipt
+
+
+def followup_parts(entry: dict):
+    parts = entry.get('projection_parts')
+    if not parts:
+        yield None, followup_receipt(entry, entry['projection'])
+        return
+    for key in sorted(parts, key=int):
+        yield int(key), followup_receipt(entry, parts[key])
+
+
+def visible_outputs(
+    client,
+    transaction,
+    binding: ProjectionBinding,
+    receipts,
+    *,
+    source_deleted=False,
+    rows_out=None,
+    notes_outputs=None,
+) -> tuple[list[str], list[str]]:
+    """Earlier receipt IDs can have become bridge donors. Follow the same
+    server redirects, retaining only visible canonical IDs."""
+    # Both full and partial completion pass their aggregated receipts here.
+    if source_deleted or any(receipt.get('disposition') == 'source_deleted' for receipt in receipts):
+        if not projection_source_deleted_enabled():
+            raise ProjectionBlocked('privacy disposition requires a source deletion tombstone')
+        return [], []
+    mapped = []
+    outputs = (
+        (output, part.get('backlog_release'))
+        for part in receipts
+        for output in (part.get('size_rollover_outputs') or [part])
+    )
+    for receipt, released in outputs:
+        cid = receipt.get('conversation_id')
+        original_id = cid
+        seen = set()
+        while cid:
+            if cid in seen or len(seen) >= 128:
+                raise ProjectionBlocked('projection redirect cycle or bound exceeded')
+            seen.add(cid)
+            row = (
+                client.collection('users')
+                .document(binding.owner_id)
+                .collection('conversations')
+                .document(cid)
+                .get(transaction=transaction)
+                .to_dict()
+                or {}
+            )
+            if not row or (row.get('deleted') and not row.get('sync_merged_into')):
+                raise ProjectionBlocked('projected conversation deleted')
+            target = row.get('sync_merged_into')
+            if rows_out is not None and (not target or cid == binding.target_conversation_id):
+                rows_out[cid] = row
+            if not target:
+                break
+            cid = target
+        if cid:
+            if notes_outputs is not None and not released:
+                notes_outputs.add(cid)
+            mapped.append((cid, receipt['created'] and cid == original_id))
+    new = sorted({cid for cid, created in mapped if created})
+    updated = sorted({cid for cid, created in mapped if not created})
+    return new, updated
+
+
 class ProjectionSession:
     capture_followup_privacy = False
     capture_followup_privacy_from_snapshot = False
@@ -202,9 +279,9 @@ class ProjectionSession:
     def receipt(self) -> dict:
         parts = self.entry.get('projection_parts') or {}
         if self.part_index is not None and parts:
-            return parts.get(str(self.part_index)) or {}
+            return followup_receipt(self.entry, parts.get(str(self.part_index)) or {})
         receipt = self.entry.get('projection') or {}
-        return {} if receipt.get('privacy_control_only') else receipt
+        return {} if receipt.get('privacy_control_only') else followup_receipt(self.entry, receipt)
 
     def write_receipt(self, transaction, receipt) -> bool:
         """Write the receipt and return a sibling hold transition for post-commit logging."""
@@ -669,6 +746,7 @@ class ProjectionSession:
                 and not historical
             ),
         }
+        receipt = followup_receipt(self.entry, receipt)
         from database.batch_pipeline_source_reuse import claim
 
         claim(

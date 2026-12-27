@@ -45,6 +45,7 @@ from database.batch_pipeline_projection_session import (
     ProjectionSession,
     FollowupPrivacyProof,
     ready_followup_privacy_ids,
+    followup_parts,
 )
 from utils.observability.queue_flow import record_queue_rows
 from utils.batch_pipeline import followup_push, push_pace
@@ -1096,11 +1097,7 @@ class ProjectionFollowups:
             )
             item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
             policy_options = {'policy': persisted.policy} if persisted.policy is not None else {}
-            parts = entry.get('projection_parts')
-            for index, receipt in (
-                sorted(parts.items(), key=lambda pair: int(pair[0])) if parts else [(None, entry['projection'])]
-            ):
-                part_index = int(index) if index is not None else None
+            for part_index, receipt in followup_parts(entry):
                 try:
                     await self.finish_part(item, binding, receipt, part_index, head=(job, entry), **policy_options)
                 except (SyncAssignmentSuperseded, BatchPrivacyBlocked) as error:

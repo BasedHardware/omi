@@ -98,6 +98,8 @@ from utils.batch_pipeline import tail_priority_metrics
 from utils.conversations.v3.policy import native_manual_binding
 from database.batch_pipeline_projection_session import (
     ProjectionSession as ProjectionSession,
+    followup_receipt,
+    visible_outputs,
     SOURCE_DELETED_JOBS,
     check_retained_target,
 )
@@ -498,6 +500,9 @@ class ProjectionStore:
             session.guard(transaction, output_ids)
             if receipt.get('state') == 'ready':
                 return None
+            if receipt.get('backlog_release'):
+                receipt.update(state='ready')
+                return None, True, session.write_receipt(transaction, receipt)
             complete_notes = (
                 session.job.get('record_notes_after_complete') is True
                 or session.ledger.get('record_notes_after_complete') is True
@@ -647,10 +652,14 @@ class ProjectionStore:
                 return False, {}
             held = False
             unsettled = False
+            ordinary_ready = False
             ready = []
             for sibling in binding.segment_ids:
                 job = self.ref('jobs', sibling).get(transaction=transaction).to_dict() or {}
                 result = self.ref('results', sibling).get(transaction=transaction).to_dict() or {}
+                summary = followup_receipt(result, result.get('projection') or {})
+                if summary.get('state') == 'ready' and not summary.get('backlog_release'):
+                    ordinary_ready = True
                 quarantined = False
                 if (result.get('projection') or {}).get('state') == 'quarantined':
                     if not job.get('projection_binding') or normalized_binding(job['projection_binding']) != binding:
@@ -692,6 +701,7 @@ class ProjectionStore:
             writes = []
             if (
                 held
+                and ordinary_ready
                 and not unsettled
                 and capture_end.enabled()
                 and binding.record_origin
@@ -1119,7 +1129,7 @@ class ProjectionStore:
                     if receipt.get('speech_seconds', 0) > 0:
                         speech_jobs.append(job)
                 parts = entry.get('projection_parts')
-                receipts.extend(parts.values() if parts else [receipt])
+                receipts.extend(followup_receipt(entry, part) for part in (parts.values() if parts else [receipt]))
             # This is a job-wide decision after collecting every sibling/part.
             # A no-text receipt must suppress IDs from parts assigned earlier.
             source_deleted = any(receipt.get('disposition') == 'source_deleted' for receipt in receipts)
@@ -1148,8 +1158,13 @@ class ProjectionStore:
                 and native_finish.receipts_match(target, receipts)
             )
             conversation_rows = {}
+            notes_outputs = set()
             new, updated = (
-                ([], []) if zero_speech else self._visible(transaction, binding, receipts, rows_out=conversation_rows)
+                ([], [])
+                if zero_speech
+                else visible_outputs(
+                    self.client, transaction, binding, receipts, rows_out=conversation_rows, notes_outputs=notes_outputs
+                )
             )
             if native_silent_finish:
                 # Silence produces no destination receipt. Re-read the sealed target and its deletion
@@ -1341,14 +1356,14 @@ class ProjectionStore:
             if (
                 record_notes_eager_enabled()
                 and not source_deleted
-                and any(receipt.get('record_notes_deferred') for receipt in receipts)
-                and (new or updated)
+                and any(r.get('record_notes_deferred') and not r.get('backlog_release') for r in receipts)
+                and notes_outputs
             ):
 
                 outbox = FirestoreEnrichmentOutbox(self.client)
                 notes_writes = []
                 prepared = set(session.ledger.get('record_notes_prepared_outputs') or [])
-                outputs = sorted(set(new + updated) - prepared)
+                outputs = sorted(notes_outputs - prepared)
                 # Up to 128 siblings also need two completion writes each.
                 # Bound output writes so a size rollover cannot exceed the
                 # Firestore commit ceiling. Ready receipts remain discoverable.
@@ -1454,7 +1469,7 @@ class ProjectionStore:
                 # now, and the wake follows the ledger's ``transcribed`` below.
                 outbox = FirestoreEnrichmentOutbox(self.client)
                 writes = []
-                for canonical in sorted(set(new + updated)):
+                for canonical in sorted(notes_outputs):
                     if capture_end.seal_barrier(conversation_rows.get(canonical) or {}) is None:
                         row_id = reprocess.key(binding.owner_id, canonical)
                         tx = _ClientTransaction(self.client, transaction)
@@ -1621,49 +1636,6 @@ class ProjectionStore:
             record_correctness('projection_completed', seconds=seconds)
         return result
 
-    def _visible(
-        self, transaction, binding: ProjectionBinding, receipts, *, source_deleted=False, rows_out=None
-    ) -> tuple[list[str], list[str]]:
-        """Earlier receipt IDs can have become bridge donors. Follow the same
-        server redirects, retaining only visible canonical IDs."""
-        # Both full and partial completion pass their aggregated receipts here.
-        if source_deleted or any(receipt.get('disposition') == 'source_deleted' for receipt in receipts):
-            if not projection_source_deleted_enabled():
-                raise ProjectionBlocked('privacy disposition requires a source deletion tombstone')
-            return [], []
-        mapped = []
-        outputs = [output for receipt in receipts for output in (receipt.get('size_rollover_outputs') or [receipt])]
-        for receipt in outputs:
-            cid = receipt.get('conversation_id')
-            original_id = cid
-            seen = set()
-            while cid:
-                if cid in seen or len(seen) >= 128:
-                    raise ProjectionBlocked('projection redirect cycle or bound exceeded')
-                seen.add(cid)
-                row = (
-                    self.client.collection('users')
-                    .document(binding.owner_id)
-                    .collection('conversations')
-                    .document(cid)
-                    .get(transaction=transaction)
-                    .to_dict()
-                    or {}
-                )
-                if not row or (row.get('deleted') and not row.get('sync_merged_into')):
-                    raise ProjectionBlocked('projected conversation deleted')
-                target = row.get('sync_merged_into')
-                if rows_out is not None and (not target or cid == binding.target_conversation_id):
-                    rows_out[cid] = row
-                if not target:
-                    break
-                cid = target
-            if cid:
-                mapped.append((cid, receipt['created'] and cid == original_id))
-        new = sorted({cid for cid, created in mapped if created})
-        updated = sorted({cid for cid, created in mapped if not created})
-        return new, updated
-
     def _commit_usage(self, transaction, ledger_ref, ledger, binding, accounting, seconds, now) -> None:
         commit_usage(self.client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment)
 
@@ -1748,7 +1720,7 @@ class ProjectionStore:
                 receipts.extend(parts.values() if parts else [receipt])
             if not held:
                 return None, False, []
-            new, updated = self._visible(transaction, binding, receipts, source_deleted=source_deleted)
+            new, updated = visible_outputs(self.client, transaction, binding, receipts, source_deleted=source_deleted)
             # Re-read canonical deletion fences before publishing any visible IDs.
             assert_batch_write_allowed(
                 self.client,
