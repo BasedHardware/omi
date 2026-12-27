@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import database.conversations as conversations_db
 import database.daily_summaries as daily_summaries_db
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
-from utils.conversations.media_disclosure import visible_cards
+from utils.conversations.recap_cards import app_cards, whole_ids
 
 LOOKBACK = timedelta(days=3)
 MAX_ROWS = 1000
@@ -86,11 +86,24 @@ def may_read(row: Dict[str, Any]) -> bool:
 
 
 def as_shown(uid: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The rows a recap may cover, as their owner sees them. A recap can be shared, and its text outlives them.
+    """The rows a recap may cover, as an app could read them.
 
-    Raises ConversationMarkersUnavailable when that cannot be read now.
+    A locked row costs no read: whoever makes the recap leaves it out. Raises ConversationMarkersUnavailable when the
+    others cannot be read now.
     """
-    return visible_cards(uid, [row for row in rows if _may_cover(row)], owner=True)
+    rows = [row for row in rows if _may_cover(row)]
+    shown = {card['id']: card for card in app_cards(uid, [row for row in rows if not row.get('is_locked')])}
+    cards = [row if row.get('is_locked') else shown.get(row['id']) for row in rows]
+    return [card for card in cards if card is not None]
+
+
+def tasks_as_shown(uid: str, tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The tasks a recap may list: those of no conversation, or of one that an app could read whole."""
+    ids = sorted({str(task['conversation_id']) for task in tasks if task.get('conversation_id')})
+    read = conversations_db.get_conversations_by_id_without_photos
+    rows = read(uid, ids, include_discarded=True) if ids else []
+    whole = whole_ids(uid, [row for row in rows if may_read(row)])
+    return [task for task in tasks if not task.get('conversation_id') or str(task['conversation_id']) in whole]
 
 
 def read_started_between(

@@ -101,6 +101,8 @@ def ext():
         "utils.llms.memory": _leaf("utils.llms.memory"),
         "utils.log_sanitizer": _leaf("utils.log_sanitizer"),
         "utils.observability.fallback": _leaf("utils.observability.fallback", record_fallback=MagicMock()),
+        "utils.other": _real_pkg("utils.other", "utils", "other"),
+        "utils.other.recap_window": _leaf("utils.other.recap_window", tasks_as_shown=lambda _uid, tasks: tasks),
         "langchain_core": AutoMockModule("langchain_core"),
         "langchain_core.prompts": _leaf("langchain_core.prompts", ChatPromptTemplate=MagicMock()),
     }

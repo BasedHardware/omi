@@ -238,6 +238,13 @@ def test_quiet_repair_saves_memories_without_sending_anything(
     sent.assert_not_called()
 
 
+def recording_of(row):
+    """The stored recording of a card. Without it no app could read the card."""
+    times = {'started_at': row['started_at'], 'finished_at': row['finished_at']}
+    claim = {'conversation_id': row['id'], 'start': row['started_at'], 'end': row['finished_at']}
+    return {'id': 'r', 'recording': True, 'source': 'omi', 'status': 'completed', 'claims': [claim], **times}
+
+
 @pytest.mark.parametrize('text_waited, quiet', [(timedelta(days=2), True), (timedelta(hours=1), False)])
 def test_a_card_of_text_that_waited_over_a_day_sends_nothing(client, auth_headers, monkeypatch, text_waited, quiet):
     """The same two-day-old talk, built late or only uploaded late. The second is the proof that the first would send."""
@@ -294,6 +301,7 @@ def test_a_card_of_text_that_waited_over_a_day_sends_nothing(client, auth_header
     )
     quiet_late.mark(row, None, {'r': {'v3_speech_landed_at': now - text_waited}}, now)
     seed_conversation('123', row)
+    seed_conversation('123', recording_of(row))
 
     def notes_then_deliveries():
         token = leases.acquire('123', 'summary-late-card')

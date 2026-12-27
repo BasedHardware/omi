@@ -73,8 +73,8 @@ def _loaded_other_notifications() -> Iterator[tuple[ModuleType, ModuleType]]:
             'models.notification_message',
             NotificationMessage=notification_message,
         ),
-        'utils.conversations.media_disclosure': _module(
-            'utils.conversations.media_disclosure', visible_cards=lambda _uid, rows, **_: rows
+        'utils.conversations.recap_cards': _module(
+            'utils.conversations.recap_cards', app_cards=lambda _uid, rows: rows, whole_ids=None
         ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',

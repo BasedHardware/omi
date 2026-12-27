@@ -336,6 +336,23 @@ def _origins_kept(uid: str, row: dict[str, Any], page: _Page, client: Any, marke
     return True
 
 
+def _merge_kept(
+    uid: str, cid: str, row: dict[str, Any], sources: dict[str, _Source], client: Any, user: Any, markers: Any
+) -> bool:
+    """``_origins_kept`` for a card that is read alone. A card that nothing was merged into costs no read."""
+    found = [source for source, _ in sources.values() if source]
+    donors = set[str]().union(*(_ids(item.get('sync_merged_from')) for item in [row, *found]))
+    if _merged_from(row) == [] and not any(item.get('sync_merged_from') for item in [row, *found]):
+        return True
+    sources = dict(sources)
+    wanted = _ids(_merged_from(row)) | donors
+    while wanted := wanted - sources.keys():
+        sources.update(_load(client, user, [*wanted]))
+        wanted = _ids([source for source, _ in sources.values()], 'sync_merged_into')
+    deleted = {markers.document(rid).path: bool(sources[rid][1]) for rid in donors}
+    return _origins_kept(uid, {**row, 'id': cid}, (sources, deleted, {}), client, markers)
+
+
 def _project(
     row: dict[str, Any],
     allowed: list[_Window],
@@ -568,11 +585,16 @@ def read_card(
     With ``page`` an app gets nothing of a card if one of its recordings was deleted or is missing, the card as stored
     if no deleted time and no locked recording reaches it, and otherwise only the lines the check leaves. Its owner
     gets the card as stored if nothing was taken from it. No view of a ``listed`` one, read without its lines, means
-    that only they can tell.
+    that only they can tell. Without ``page`` a stranger gets nothing of a card that a deleted conversation was merged
+    into, as an app does.
     """
     ids = row.get('v3_recording_ids')
+    # A page has asked by now what was merged into its cards.
+    asks_origins = page is None and not owner
     if ids is None or ids == []:
-        return CardRead(row)
+        if not asks_origins or _merged_from(row) == [] and not row.get('sync_merged_from'):
+            return CardRead(row)
+        ids = []
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
         return CardRead(None, holds_deleted=True)
     releasing = False
@@ -580,7 +602,7 @@ def read_card(
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
-        sources = page[0] if page else _load(client, user, ids)
+        sources = page[0] if page else _load(client, user, ids) if ids else {}
         anchors = page[2] if page else None
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
@@ -613,6 +635,10 @@ def read_card(
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
             reads.append(source['updated_at'])
+        if asks_origins and not _merge_kept(uid, cid, row, sources, client, user, markers):
+            return CardRead(None)
+        if not ids:
+            return CardRead(row)
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]

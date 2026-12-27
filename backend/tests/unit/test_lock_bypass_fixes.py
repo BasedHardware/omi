@@ -25,7 +25,7 @@ def _stubbed_recap_inputs(monkeypatch):
         return start, read(uid, start_date=start, end_date=now, date_field='started_at')
 
     monkeypatch.setattr(recap_window, 'uncovered_inputs', inputs)
-    monkeypatch.setattr(recap_window, 'visible_cards', lambda _uid, rows, **_: rows)
+    monkeypatch.setattr(recap_window, 'app_cards', lambda _uid, rows: rows)
 
 
 @pytest.fixture(scope='module', autouse=True)

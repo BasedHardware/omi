@@ -50,6 +50,7 @@ from database.persona_sources import save_persona_build
 from models.persona_sources import omi_writes_prompt, short_persona_description, short_persona_prompt
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from config.pusher_creator_filter import creator_filter_first_enabled
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversations import get_conversations
 from database._client import db as firestore_db
 from utils.memory.memory_service import MemoryService
@@ -1196,6 +1197,10 @@ def update_personas_async(uid: str):
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(_batch())
+        except ConversationMarkersUnavailable:
+            # Its conversations are read before anything is generated, so today's refresh is still to come.
+            clear_persona_update_timestamp(uid)
+            logger.warning(f"[PERSONAS] Conversations could not be read for uid={uid}")
         except Exception as e:
             logger.error(f"Error in persona batch update for uid={uid}: {str(e)}")
         finally:

@@ -56,6 +56,7 @@ from models.transcript_segment import transcript_segment_for_client
 from models.conversation_enums import ConversationSource
 from utils.conversations import history_gate
 from utils.conversations.factory import deserialize_conversations
+from utils.conversations.outgoing import as_sent
 from utils.conversations.render import conversations_to_string
 from utils.conversations.search import keyword_search_conversation_ids
 from utils.apps import get_available_apps
@@ -72,7 +73,7 @@ from utils.llms.memory import get_prompt_memories
 from database.vector_db import query_vectors_by_metadata
 import database.conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
-from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.app_integration_ownership import AppIntegrationAccountBlocked, AppIntegrationOwnershipLost
 from database.pushd_app_integration_claims import (
     guarded_incr,
@@ -232,6 +233,14 @@ def get_github_docs_content(repo="BasedHardware/omi", path="docs/doc"):
 # **************************************************
 
 
+def _delivery_payload(conversation: Conversation) -> dict:
+    payload = redact_conversation_for_integration(conversation_to_dict(conversation))
+    # Ignore external data on workflow
+    if conversation.source == ConversationSource.workflow and 'external_data' in payload:
+        payload['external_data'] = None
+    return dict(serialize_datetimes(payload))
+
+
 async def trigger_external_integrations(
     uid: str,
     conversation: Conversation,
@@ -286,12 +295,6 @@ async def trigger_external_integrations(
         ):
             return
 
-        conversation_dict = redact_conversation_for_integration(conversation_to_dict(conversation))
-
-        # Ignore external data on workflow
-        if conversation.source == ConversationSource.workflow and 'external_data' in conversation_dict:
-            conversation_dict['external_data'] = None
-
         url = app.external_integration.webhook_url
         journey_attempt = ClientJourneyAttempt('app_webhook_delivery', client_kind)
 
@@ -330,15 +333,16 @@ async def trigger_external_integrations(
             return
 
         try:
-            payload = dict(serialize_datetimes(conversation_dict))
             headers = dict(pin_kwargs['headers'])
             if idempotency_key:
                 headers['X-Omi-Idempotency-Key'] = idempotency_key
             async with get_webhook_semaphore():
                 # Delivery may have waited in the queue after the original claim.
-                if await run_blocking(db_executor, deleted_ids, uid, [conversation.id]):
+                sent = await run_blocking(db_executor, as_sent, uid, conversation)
+                if sent is None:
                     cb.release_unused_probe()
                     return
+                payload = _delivery_payload(sent)
                 if transport:
                     if BACKUP_AUDIO in transport.capabilities:
                         payload['_omi_backup_audio_token'] = transport.token(
