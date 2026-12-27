@@ -553,3 +553,5 @@ def test_conversation_list_metrics_are_scraped(profile):
         assert _kept('omi_external_list_conversation_503_total', rules)
     if profile == 'backend_integration':
         assert _kept('omi_mcp_tool_calls_total', rules)
+        assert _kept('omi_mcp_get_conversations_results_total', rules)
+        assert not _kept('omi_mcp_get_conversations_results_created', rules)
