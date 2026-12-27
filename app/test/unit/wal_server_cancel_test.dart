@@ -16,12 +16,13 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _TestEnvFields implements EnvFields {
   @override
-  String? get apiBaseUrl => 'https://api.test/';
+  String? get apiBaseUrl => 'http://127.0.0.1:1/';
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -119,7 +120,15 @@ void main() {
       expect(await outcome(409, '{"code":"sync_job_not_cancellable","detail":"sync_job_not_cancellable"}'),
           SyncJobCancelOutcome.notCancellable);
       expect(await outcome(409, '{"detail":"Account busy"}'), SyncJobCancelOutcome.retryLater);
-      expect(await outcome(404, ''), SyncJobCancelOutcome.notFound);
+      for (final status in [403, 404]) {
+        for (final body in ['', '{"detail":"not_found"}', '{"outcome":"not_found"}']) {
+          final result = await answer(status, body);
+          expect(result.outcome, SyncJobCancelOutcome.retryLater, reason: '$status $body');
+          expect(result.settled, isFalse);
+          expect(result.serverAnswered, isFalse);
+          expect(result.fenced, isFalse);
+        }
+      }
       expect(await outcome(503, '{"code":"sync_job_cancel_disabled","detail":"sync_job_cancel_disabled"}'),
           SyncJobCancelOutcome.paused);
       for (final status in [429, 500, 503]) {
@@ -132,6 +141,83 @@ void main() {
           SyncJobCancelOutcome.retryLater);
     });
   });
+
+  for (final (failure, receipt) in [
+    (403, '{"job_id":"bp_job","outcome":"cancelled","erasure":"complete"}'),
+    (404, '{"job_id":"bp_job","outcome":"not_found"}'),
+  ]) {
+    test('DELETE $failure survives restart and backs off until the owner receives a receipt', () async {
+      PlatformManager.initializeForLocalHarness();
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = previous);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      Env.overrideApiBaseUrl('http://127.0.0.1:${server.port}/');
+      addTearDown(Env.clearApiBaseUrlOverrideForTesting);
+      var status = failure;
+      final calls = <String>[];
+      server.listen((request) async {
+        calls.add('${request.method} ${request.uri.path}');
+        await request.drain<void>();
+        request.response
+          ..statusCode = status
+          ..headers.contentType = ContentType.json
+          ..write(status == 200 ? receipt : '{"job_id":"bp_job","outcome":"not_found"}');
+        await request.response.close();
+      });
+
+      LocalWalSyncImpl phone() => LocalWalSyncImpl(_Listener(), now: () => now, persistWals: (_) async {});
+      await SharedPreferencesUtil().saveString('uid', 'owner');
+      final wal = await uploaded('deleted')
+        ..ownerUid = 'owner';
+      final first = phone()..testWals = [wal];
+      final result = await first.deleteWal(wal);
+      await first.stop();
+      expect(calls, ['DELETE /v2/sync-local-files/bp_job']);
+      expect(first.testWals, isEmpty);
+      expect(File('${dir.path}/deleted.bin').existsSync(), isFalse);
+
+      // Rebuild the queue from persisted preferences with no local WAL left to drive it.
+      SharedPreferences.resetStatic();
+      await SharedPreferencesUtil.init();
+      final sync = phone();
+      addTearDown(sync.stop);
+      final store = PreferencesWalServerCancelStore();
+      expect(await store.load(), hasLength(1));
+      expect(result?.outcome, SyncJobCancelOutcome.retryLater);
+      const delays = [Duration(minutes: 5), Duration(minutes: 30), Duration(hours: 6), Duration(hours: 6)];
+      for (var i = 0; i < delays.length; i++) {
+        final pending = (await store.load()).single;
+        final due = now.add(delays[i]);
+        expect(pending.jobId, 'bp_job');
+        expect(pending.ownerUid, 'owner');
+        expect(pending.targetWalIds, {wal.id});
+        expect(pending.fenced, isFalse);
+        expect(pending.attempts, i + 1);
+        expect(pending.nextAttemptAt, due.millisecondsSinceEpoch ~/ 1000);
+        now = due.subtract(const Duration(minutes: 1));
+        await sync.reconcileUploadedWals();
+        expect(calls, hasLength(i + 1));
+
+        now = due;
+        if (i == 0) {
+          await SharedPreferencesUtil().saveString('uid', 'other');
+          await sync.reconcileUploadedWals();
+          expect(calls, hasLength(1));
+          expect((await store.load()).single.toJson(), pending.toJson());
+          await SharedPreferencesUtil().saveString('uid', 'owner');
+          now = now.add(LocalWalSyncImpl.reconcilePassInterval);
+        }
+        if (i == delays.length - 1) status = 200;
+        await sync.reconcileUploadedWals();
+        expect(calls, hasLength(i + 2));
+        expect(calls.last, 'DELETE /v2/sync-local-files/bp_job');
+      }
+      expect(await store.load(), isEmpty);
+      expect(sync.testWals, isEmpty);
+    });
+  }
 
   test('deleting a legacy-owned uploaded recording writes the tombstone before sending it', () async {
     await SharedPreferencesUtil().saveString('uid', 'current-owner');
