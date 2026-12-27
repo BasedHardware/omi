@@ -4,12 +4,20 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 import stripe
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import DeadlineExceeded
+from google.auth.credentials import AnonymousCredentials
+from google.cloud.firestore_v1 import Client
+from google.cloud.firestore_v1._helpers import encode_dict
+from google.cloud.firestore_v1.types import BatchGetDocumentsResponse, Document
 
 from config.plan_catalog import resolve_subscription_entitlements
-from database import stripe_renewal as receipts, users
+from database import stripe_checkout, stripe_renewal as receipts, users
+from database.firestore_read_scope import request_read_budget
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from models.users import PlanType
 from routers import payment, users as user_routes
 from tests.unit.fixtures.stripe_renewal import (
@@ -30,7 +38,7 @@ from tests.unit.fixtures.stripe_renewal import (
 from utils import screen_vector_entitlements, stripe_renewal as renewal, subscription
 
 
-def test_real_signed_webhook_oidc_task_get_and_usage(env, monkeypatch):
+def _app(monkeypatch):
     app = FastAPI()
     app.include_router(payment.router)
     app.add_api_route('/v1/users/me/subscription', user_routes.get_user_subscription_endpoint)
@@ -52,6 +60,11 @@ def test_real_signed_webhook_oidc_task_get_and_usage(env, monkeypatch):
     )
     monkeypatch.setattr(user_routes, 'attach_subscription_batch_held_audio', AsyncMock())
     monkeypatch.setattr(user_routes.auto_monthly, 'monthly_move', lambda uid: None)
+    return app
+
+
+def test_real_signed_webhook_oidc_task_get_and_usage(env, monkeypatch):
+    app = _app(monkeypatch)
     before = deepcopy(env.user)
     with TestClient(app) as client:
         assert post_event(client, 'invoice.paid', invoice(live()), signed=False).status_code == 400
@@ -149,3 +162,75 @@ def test_failed_stop_during_paid_webhook_returns_503(env, monkeypatch):
             assert post_event(client, 'invoice.paid', invoice(live(END))).status_code == 503
         assert post_event(client, 'invoice.paid', invoice(live(END))).status_code == 200
         assert effective().plan == PlanType.basic
+
+
+@pytest.mark.parametrize('stall', ['switch', 'begin', 'receipt', 'user', 'commit', 'none'])
+def test_optional_receipt_rpc_deadline_keeps_paid_repair_in_same_get(env, monkeypatch, stall):
+    enroll(env)
+    db = Client(project='renewal-fixture', credentials=AnonymousCredentials())
+    attempts = []
+    repaired = []
+    commits = []
+    probes = []
+
+    def rpc(stage, kwargs):
+        if stage == stall:
+            attempts.append(kwargs)
+            raise DeadlineExceeded('local receipt deadline')
+
+    def get(request, **kwargs):
+        (name,) = request['documents']
+        collection, key = name.split('/')[-2:]
+        stage = {'ops_kill_switches': 'switch', receipts.COLLECTION: 'receipt', 'users': 'user'}.get(collection)
+        rpc(stage, kwargs)
+        if (collection, key) not in env.db.rows:
+            return iter([BatchGetDocumentsResponse(missing=name)])
+        data = env.db.rows[collection, key]
+        return iter([BatchGetDocumentsResponse(found=Document(name=name, fields=encode_dict(data)))])
+
+    def begin(**kwargs):
+        rpc('begin', kwargs)
+        return SimpleNamespace(transaction=b'renewal-test')
+
+    def commit(**kwargs):
+        rpc('commit', kwargs)
+        commits.append(len(kwargs['request']['writes']))
+        return SimpleNamespace(write_results=[], commit_time=None)
+
+    api = SimpleNamespace(batch_get_documents=get, begin_transaction=begin, commit=commit, rollback=Mock())
+    monkeypatch.setattr(db, '_firestore_api_internal', api)
+    for module in (receipts, stripe_checkout):
+        monkeypatch.setattr(module, 'get_data_plane_firestore_client', lambda: db)
+
+    def repair(*args, **kwargs):
+        budget = request_read_budget.get()
+        budget.check()
+        repaired.append(args[-1])
+        return SimpleNamespace(to_dict=lambda: live(END))
+
+    def save(uid, row, customer):
+        env.user['subscription'] = row.model_dump()
+
+    def defer(sid):
+        probes.append((sid, request_read_budget.get().route))
+        return 'deferred', None
+
+    monkeypatch.setattr(renewal, '_probe', defer)
+    monkeypatch.setattr(subscription.stripe_uid_heal, 'stripe_binding_guard', lambda uid: False)
+    monkeypatch.setattr(subscription, 'stripe_read', repair)
+    monkeypatch.setattr(subscription, '_persist_reconciled_subscription', save)
+    monkeypatch.setattr(screen_vector_entitlements, 'needs_billed_identity', lambda *a, **kw: False)
+    with TestClient(_app(monkeypatch)) as client:
+        response = client.get(
+            '/v1/users/me/subscription',
+            headers={'X-App-Platform': 'ios', 'X-App-Version': '99.1.0', 'X-Omi-Plan-Identity': '2'},
+        )
+    if stall == 'none':
+        assert commits[0] == 1 and probes == [(SID, 'user_subscription')]
+    else:
+        assert attempts and not probes
+    assert response.status_code == 200, response.text
+    assert repaired == [SID] and not env.provider.called
+    assert response.json()['subscription']['current_period_end'] == END + MONTH
+    assert response.json()['subscription']['plan'] == 'plus'
+    assert all(0 < kw['timeout'] <= 1 and kw['retry'] in (None, FIRESTORE_NO_RETRY) for kw in attempts)

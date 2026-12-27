@@ -21,10 +21,14 @@ cannot start a new allowance. An app request with less than three seconds left
 defers the probe and cannot create an allowance. Access ends at paid end + 72 hours at the latest. The effective
 reader checks the live switch, deletion marker and binding each time. It keeps the same plan,
 price and usage counters. If the receipt grants no access, the same app request can still
-run the ordinary paid-plan repair. Receipt errors during refresh also follow this path within
-the existing request budget. Workers propagate errors and retry while another check owns the
+run the ordinary paid-plan repair. Each optional Firestore step gets at most one second or half
+the remaining request time, whichever is shorter. This covers the switch and transaction lifecycle.
+A local timeout leaves the rest of the GET available for repair. Actual exhaustion of the GET time or
+document allowance still returns a retryable 503. The Stripe probe uses the original request deadline.
+Workers propagate errors and retry while another check owns the
 30-second lease. A wake that arrives before its due time is stored may take over an expired
-lease once its own time arrives. A verified period advance records the usual release of held
+lease once its own time arrives. Early deliveries retry if they enqueue their own task name.
+A verified period advance records the usual release of held
 audio in the same transaction. A reversal of a pending invoice or charge blocks late enrollment
 even if a subscription update has already advanced the stored plan.
 No grace date is stored as a billing date or sent to clients.

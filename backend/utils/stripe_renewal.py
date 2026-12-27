@@ -35,7 +35,7 @@ def verify_task(request: Request) -> int:
     )
 
 
-def _schedule(uid: str, sid: str, end: int, due: int) -> None:
+def _schedule(uid: str, sid: str, end: int, due: int, *, relay: bool = False) -> None:
     binding = policy.binding()
     if not binding:
         raise cloud_tasks.TaskBindingError('Missing Stripe renewal task binding')
@@ -44,7 +44,7 @@ def _schedule(uid: str, sid: str, end: int, due: int) -> None:
     hops = max(0, (due - int(time.time()) - 1) // HOP)
     wake = due - hops * HOP
     name = policy.digest(f'{uid}:{sid}:{end}:{due}:{wake}')
-    cloud_tasks.enqueue_named_task(
+    created = cloud_tasks.enqueue_named_task(
         queue,
         url,
         f'stripe-renewal-{name}',
@@ -53,6 +53,10 @@ def _schedule(uid: str, sid: str, end: int, due: int) -> None:
         schedule_at=wake,
         timeout=1,
     )
+    # Clock skew can make an early relay enqueue its own name. Acknowledge
+    # duplicate future hops only when they are safely beyond this delivery.
+    if relay and created is False and wake <= int(time.time()) + 30:
+        raise HTTPException(503, 'Renewal wake arrived early')
 
 
 def _retrieve(sid: str):
@@ -190,10 +194,11 @@ async def reconcile_for_refresh(uid: str, sid: str, end: int) -> bool:
         return await reconcile(uid, sid, end)
     except ListReadBudgetExhausted:
         raise
-    except Exception:
+    except Exception as error:
         budget = request_read_budget.get()
         if budget is not None:
             budget.check()
+        logger.warning('stripe_renewal outcome=refresh_unavailable error=%s', type(error).__name__)
         record_fallback(
             component='other',
             from_mode='stripe_renewal',
@@ -221,7 +226,7 @@ async def reconcile(uid: str, sid: str, end: int, *, due: int | None = None) -> 
     if not state.get('claimed'):
         if due is not None and due >= state['due']:
             if now < due:
-                await read_billing_db(_schedule, uid, sid, end, due)
+                await read_billing_db(_schedule, uid, sid, end, due, relay=True)
             else:
                 raise HTTPException(503, 'Renewal check in progress')
         return True

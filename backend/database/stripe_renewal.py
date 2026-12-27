@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import logging
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from time import monotonic
+from types import SimpleNamespace
 from typing import Any
 
-from google.cloud.firestore_v1 import transactional
+from google.cloud.firestore_v1 import Transaction, transactional
 
 from config.plan_catalog import resolve_stripe_price_plan
 from config.rollout_cohorts import valid_uid
@@ -15,9 +18,11 @@ from config.stripe_renewal import CAP, SWITCH, binding, digest, identifier, mapp
 from database import go_paid_release, stripe_checkout
 from database._client import get_data_plane_firestore_client, run_transactional
 from database.conversation_effect_fence import ConversationEffectFenced, require_active_account
+from database.firestore_read_scope import request_read_budget
 from database.firestore_tier_context import invalidate_subscription
 from database.fsr_read_cache import writing
 from models.users import Subscription
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 logger = logging.getLogger(__name__)
 COLLECTION = 'stripe_verified_renewals'
@@ -25,11 +30,66 @@ STOPS = 'stripe_renewal_stops'
 USER_FIELDS = ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo']
 
 
+@contextmanager
+def _receipt_window():
+    """Charge GET for the reads, but keep a short optional RPC timeout local to the receipt."""
+    parent = request_read_budget.get()
+    if parent is None or parent.route == 'stripe_renewal':
+        yield
+        return
+    parent.check()
+    child = ListReadBudget(
+        deadline_monotonic=monotonic() + min(1.0, parent.remaining_seconds / 2),
+        max_documents=parent.remaining_documents,
+        strict_documents=True,
+        route='stripe_renewal',
+    )
+    token = request_read_budget.set(child)
+    try:
+        yield
+    except ListReadBudgetExhausted as error:
+        raise TimeoutError('Renewal receipt unavailable') from error
+    finally:
+        request_read_budget.reset(token)
+        parent.charge(child.docs_scanned)
+
+
+def _transaction(client: Any, body: Any, *, transient: bool = False):
+    budget = request_read_budget.get()
+    if budget is None:
+        return run_transactional(client, body, transient=transient)
+
+    # The SDK does not expose deadlines on Transaction._begin/_commit/_rollback.
+    # Only this transaction gets a bounded transport. Never modify the shared client.
+    tx = client.transaction(max_attempts=1)
+    if isinstance(tx, Transaction):
+
+        def bounded(method):
+            def call(**kwargs):
+                return method(**kwargs, timeout=budget.rpc_timeout(), retry=None)
+
+            return call
+
+        api = client._firestore_api
+        transport = SimpleNamespace(
+            _database_string=client._database_string,
+            _rpc_metadata=client._rpc_metadata,
+            _firestore_api=SimpleNamespace(
+                begin_transaction=bounded(api.begin_transaction),
+                commit=bounded(api.commit),
+                rollback=bounded(api.rollback),
+            ),
+        )
+        tx = Transaction(transport, max_attempts=1)
+    return run_transactional(client, body, attempts=1, initial_transaction=tx)
+
+
 def enabled(uid: str, *, retry_errors: bool = False) -> bool:
     if not binding() or not valid_uid(uid):
         return False
     try:
-        return stripe_checkout.rollout(uid, SWITCH) in ('qa', 'canary', 'all')
+        with _receipt_window():
+            return stripe_checkout.rollout(uid, SWITCH) in ('qa', 'canary', 'all')
     except Exception:
         logger.warning('stripe_renewal outcome=switch_unavailable')
         if retry_errors:
@@ -67,6 +127,7 @@ def _user(transaction: Any, client: Any, uid: str) -> dict[str, Any]:
     return ref.get(field_paths=USER_FIELDS, transaction=transaction, retry=None, timeout=0.5).to_dict() or {}
 
 
+@_receipt_window()
 def check(
     uid: str, sid: str, end: int, *, claim: bool = False, due: int | None = None, firestore_client: Any | None = None
 ) -> dict[str, Any] | None:
@@ -106,7 +167,7 @@ def check(
         transaction.update(ref, {'lease': lease})
         return dict(state, lease=lease, claimed=True)
 
-    return run_transactional(client, read)
+    return _transaction(client, read)
 
 
 def access(uid: str, subscription: Subscription, *, firestore_client: Any = None) -> Subscription | None:
@@ -141,6 +202,7 @@ def access(uid: str, subscription: Subscription, *, firestore_client: Any = None
     return None
 
 
+@_receipt_window()
 def confirm(uid: str, sid: str, period: dict[str, Any], *, verified: bool, firestore_client: Any = None) -> bool:
     """Bind only to the identical live commercial row, or advance its proven contiguous same-price renewal."""
     if not enabled(uid):
@@ -205,11 +267,12 @@ def confirm(uid: str, sid: str, period: dict[str, Any], *, verified: bool, fires
 
     with writing('subscription_cache', uid):
         try:
-            return run_transactional(client, save, transient=True)
+            return _transaction(client, save, transient=True)
         finally:
             invalidate_subscription(uid)
 
 
+@_receipt_window()
 def finish(
     uid: str,
     sid: str,
@@ -250,7 +313,7 @@ def finish(
         transaction.update(ref, {'due': next_due, 'failed_at': state.get('failed_at', now), 'lease': 0})
         return True
 
-    return run_transactional(client, save, transient=True)
+    return _transaction(client, save, transient=True)
 
 
 def revoke(

@@ -32,6 +32,7 @@ from tests.unit.fixtures.stripe_renewal import (
     wake,
 )
 from utils import stripe_renewal as renewal, subscription
+from utils.other.list_budget import ListReadBudget
 
 
 def test_default_off_cohorts_kill_and_switch_failure(env, monkeypatch):
@@ -671,7 +672,7 @@ def test_exhausted_app_budget_never_starts_or_ends_an_allowance(env, existing):
     if existing:
         assert wake(env)
         env.now = END + 120
-    budget = SimpleNamespace(rpc_timeout=lambda: 0.4, check=lambda: None)
+    budget = ListReadBudget.for_request(None, route='user_subscription', seconds=0.4)
     token = renewal.request_read_budget.set(budget)
     try:
         assert asyncio.run(renewal.reconcile(UID, SID, END))
@@ -777,4 +778,17 @@ def test_new_wake_before_due_commit_can_take_over_after_lease(env, lease_busy):
     assert asyncio.run(renewal.reconcile(UID, SID, END, due=END + 120))
     assert env.provider.call_count == 1
     assert env.db.rows[PROOF]['due'] == END + 600
+    assert effective().plan == PlanType.plus
+
+
+@pytest.mark.parametrize('lead', [1, 1 + renewal.HOP])
+def test_early_wake_cannot_acknowledge_its_own_duplicate(env, monkeypatch, lead):
+    enroll(env)
+    env.now = END - lead
+    monkeypatch.setattr(renewal.cloud_tasks, 'enqueue_named_task', Mock(return_value=False))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(renewal.reconcile(UID, SID, END, due=END))
+    assert exc.value.status_code == 503 and not env.provider.called
+    env.now = END
+    assert asyncio.run(renewal.reconcile(UID, SID, END, due=END))
     assert effective().plan == PlanType.plus
