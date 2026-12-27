@@ -69,6 +69,7 @@ ERASURE_SCAN_FACTOR = 4
 # At one pass a minute this sends twice that, with a little over: 2 * 55 = 110.
 # It leaves the other kinds their share of the queue, which starts 5 tasks a second, 300 a minute. With every
 # kind at its limit a pass sends 236: 50 batch purges, 50 erasures, these and at most 16 delayed ones.
+# Archive cleanups are scanned separately, with the same limit; they are few, so a pass stays near that figure.
 MAX_SESSION_AUDIO_PER_PASS = 120
 
 
@@ -120,15 +121,18 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     if not is_conversation_batch_purge_dispatch_configured():
         return {}
     marks = [_clock()]
-    # This scan drives the overdue alert even if another queue cannot be read.
+    # These scans drive the overdue alerts even if another queue cannot be read.
     audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
-    marks.append(_clock())
-    due = purge_jobs.due_jobs(limit=limit)
     marks.append(_clock())
     accepted = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
     marks.append(_clock())
+    try:
+        due = purge_jobs.due_jobs(limit=limit)
+    finally:
+        marks.append(_clock())
+        # Check interrupted deletes even on a failed batch read, outside the three timed reads.
+        partial = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=PARTIAL_ERASURE_COLLECTION)
     read_seconds = [end - start for start, end in zip(marks, marks[1:])]
-    partial = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=PARTIAL_ERASURE_COLLECTION)
     delayed, delayed_counts = _choose_delayed(due, accepted + partial, limit, read_seconds)
     # Accepted deletes first, then deletes whose request did not finish.
     erasures = [(purge_jobs.ERASURE_COLLECTION, snapshot) for snapshot in accepted]
@@ -248,7 +252,7 @@ def _dispatch(snapshot: Any, collection: str, counts: dict[str, int]) -> bool:
     if purge_jobs.lease_held(row):
         counts['skipped'] += 1  # a run owns it; claim_dispatch would refuse too
         return False
-    previous = int(row.get('generation') or 0)
+    previous = purge_jobs.dispatch_generation(row)
     if previous and _task_pending(job, previous, kind, counts):
         # That task will run this generation; a new one would only queue behind it.
         purge_jobs.defer(

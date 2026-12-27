@@ -1,0 +1,7 @@
+{
+  "version": "0.12.608",
+  "date": "2026-12-27",
+  "changes": [
+    "Fixed missing tasks after interrupted updates and repeated connection attempts when cloud transcription drops"
+  ]
+}

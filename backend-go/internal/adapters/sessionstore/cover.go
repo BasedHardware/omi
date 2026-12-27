@@ -80,7 +80,7 @@ const releaseCoveredSQL = `WITH picked AS (
  WHERE uid=$1 AND session_id IN (SELECT session_id FROM picked WHERE expired))
  UPDATE session_chunks c SET state='pending',settled_at=NULL,allowance_deadline=NULL,
  ready_at=statement_timestamp()+p.after*interval '1 second',
- metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')
+ metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh'-'free_settled'-'free_reserved'-'free_period')
   ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
   ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END
  FROM picked p WHERE c.uid=$1 AND c.chunk_key=p.chunk_key AND c.state IN ('pending','failed')`
@@ -266,11 +266,18 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 // reads the chunks of a few owners and the caller walks on from the last one.
 // Materialize the drained epoch once per page owner. Inlining it in the
 // expired predicate rescans the owner's entire history for each expired chunk.
+// Keep coverAccess semantics here, but probe each record by its full primary
+// key. With IN or EXISTS the planner can scan every purge and retention row
+// for the owner per chunk. Scalar lookups return true or NULL (no match).
 const coverDueSQL = `WITH page AS (SELECT DISTINCT uid FROM sessions WHERE uid>$1 ORDER BY uid LIMIT $2),
  o AS MATERIALIZED (SELECT page.uid,(SELECT e.sealed_through FROM session_engine_seals e
   WHERE e.uid=page.uid AND ` + drainedSeal + `) AS drained FROM page)
  SELECT o.uid,(SELECT extract(epoch FROM min(c.received_at))::float8 FROM session_chunks c JOIN sessions s USING(uid,session_id)
-  WHERE c.uid=o.uid AND ` + coverAccess + `
+  WHERE c.uid=o.uid AND NOT ` + byokChunk + ` AND ` + accessibleSession + `
+  AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id='' AND p.finished_at IS NULL)
+  AND NOT EXISTS (SELECT FROM unnest(ARRAY[s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')]) AS k(id)
+   WHERE (SELECT true FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id=k.id)
+      OR (SELECT true FROM session_record_retention r WHERE r.uid=c.uid AND r.conversation_id=k.id AND r.blocked))
   AND ((` + pendingCover + ` AND c.allowance_deadline<=statement_timestamp()+interval '24 hours')
    OR (` + expiredHold + ` AND ` + expiredCopy + ` AND (o.drained IS NULL OR ` + chunkEpoch + `>o.drained))))
  FROM o ORDER BY o.uid`
