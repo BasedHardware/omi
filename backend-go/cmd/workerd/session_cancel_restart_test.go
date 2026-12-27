@@ -83,7 +83,7 @@ func TestOwnerCancelNamesWhatALaterReleaseBrought(t *testing.T) {
 // The last vendor try comes a day after two errors, and can still bring words to the conversation.
 func TestOwnerCancelWaitsForTheLastVendorTry(t *testing.T) {
 	f := newResendFixture(t)
-	f.gpu.store.SecondError = true
+	f.gpu.store.SecondError, f.gpu.store.NativeDocs = true, f.db.Store
 	handle := f.mustSend(600, clipAt(handoverKeyStart), clipAt(handoverKeyStart+20)).Handle
 	f.exec(`UPDATE session_chunks SET route='modulate',metadata=metadata||'{"vendor_spans":[{"start":0,"end":6}]}'
 		WHERE chunk_key='` + string(handoverKey()) + "'")
