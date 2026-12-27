@@ -16,10 +16,14 @@ NOW = datetime(2026, 12, 15, tzinfo=timezone.utc)
 @pytest.fixture
 def delivery(monkeypatch):
     address = os.getenv('REDIS_TEST_ADDR', '')
+    if not address and os.getenv('REDIS_DB_PORT'):
+        # The emulator workflow starts a private Redis per shard.
+        address = '127.0.0.1:' + os.environ['REDIS_DB_PORT']
     if not address.startswith('127.0.0.1:') or not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith(
         ('127.0.0.1:', 'localhost:')
     ):
         pytest.skip('run under backend-go/scripts/with-firestore.sh and with-redis.sh')
+    monkeypatch.setenv('OMI_HERMETIC_ALLOW_FAKE_REDIS', '1')
     client = firestore.Client(project='demo-usage-delivery')
     redis = Redis(host='127.0.0.1', port=int(address.split(':')[1]), password=os.getenv('REDIS_TEST_PASSWORD'))
     uid = 'usage-' + uuid4().hex
