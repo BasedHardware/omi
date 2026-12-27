@@ -484,3 +484,5 @@ def test_a_stranger_reads_nothing_of_a_card_without_recordings_with_a_deleted_pa
     assert media.read_card(UID, 'visible', card).view
     store.tombstones.add('old')
     assert _a_strangers_view(card) is None
+    owners = media.read_card(UID, 'visible', card, owner=True).view['transcript_segments']
+    assert [s['text'] for s in owners] == (['old', 'new'] if named else ['old', 'middle', 'new'])

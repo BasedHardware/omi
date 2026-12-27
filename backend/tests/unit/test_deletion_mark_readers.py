@@ -278,16 +278,23 @@ def _finalized(world):
     return _finalize(world, route='queued')
 
 
-def _ended_here(world, during=lambda: None, after=lambda: True):
-    """Finish without the durable queue: the request itself writes the notes. ``after`` says if they were saved."""
+def _ended_here(world, during=lambda: None, after=lambda: True, taken=lambda: False):
+    """Finish without the durable queue: the request itself writes the notes. ``after`` says if they were saved, and
+    ``taken`` if the conversation had changed when this request took it."""
     row = world.rows['new']
     row['status'] = 'in_progress'
     world.patch(app_routes, _get_valid_conversation_by_id=world.one, resolve_geolocation=lambda *_a: None)
     world.patch(app_routes, is_listen_finalization_dispatch_enabled=lambda: False)
     world.patch(app_routes, retrieve_in_progress_conversation=lambda _uid: world.one(UID, 'new'))
-    world.patch(
-        app_routes.lifecycle_service, admit_processing=lambda *_a, **_k: row.update(status='processing') or True
-    )
+    report = {}
+
+    def admit(*_a, **_k):
+        row['status'] = 'processing'
+        report['source_changed'] = taken()
+        return True
+
+    world.patch(app_routes, _carry_projection_bind_report=lambda _updates: report)
+    world.patch(app_routes.lifecycle_service, admit_processing=admit)
     world.patch(app_routes.redis_db, get_in_progress_conversation_id=lambda _uid: None)
     world.patch(app_routes.redis_db, get_cached_user_geolocation=lambda _uid: None)
     world.patch(app_routes.v3_manual_cuts, record_end=lambda *_a, **_k: None, wake=lambda *_a: None)
@@ -419,6 +426,17 @@ def test_words_that_came_while_finish_wrote_are_read_again_without_the_deleted_l
     assert world.made == ['new', 'new'][: 1 + taken_out] and len(world.told) == taken_out
     assert answer.conversation.status == ('processing' if taken_out else 'in_progress')
     assert taken_out or not [note for note in NOTES if note in str(answer)]
+
+
+@pytest.mark.parametrize('when', ['taken', 'after'])
+def test_finish_answers_what_another_request_made_of_it_less_the_deleted_line(world, when):
+    def finished_elsewhere():
+        world.rows['new'].update({UNMARKED: NAMED, 'status': 'completed'})
+        return when == 'taken'
+
+    answer = _ended_here(world, **{when: finished_elsewhere})
+    assert answer.conversation.status == 'completed' and world.told == []
+    assert not [note for note in NOTES if note in str(answer)]
 
 
 @pytest.mark.parametrize('named', [False, True])
