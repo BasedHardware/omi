@@ -66,19 +66,27 @@ def test_off_for_invalid_switch(guard_db, bad):
     assert not stripe_binding_guard(UID)
 
 
-def test_off_keeps_the_prior_cancel_path_without_snapshot_search_or_retry(lane, guard_db, monkeypatch):
+def test_off_checks_for_existing_hold_without_search_or_retry(lane, guard_db, monkeypatch):
     guard_db.rows[SWITCH]['enabled'] = False
 
     def unexpected(*args, **kwargs):
         pytest.fail('guard ran when off')
 
-    monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription_and_fields', unexpected)
+    reads = []
+
+    def read_hold(uid, fields):
+        reads.append((uid, fields))
+        return lane.current, {}
+
+    monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription_and_fields', read_hold)
+    monkeypatch.setattr(payment.stripe_subscription_replacement, 'resolve', unexpected)
     monkeypatch.setattr(payment.stripe.Subscription, 'search', unexpected)
     lane.current = Subscription(plan=PlanType.plus, stripe_subscription_id='sub-current', current_period_end=NOW + 60)
     lane.event = event(EVENTS[2], 'canceled')
     lane.event['data']['object']['current_period_end'] = NOW - 1
     assert _post_webhook().status_code == 200
     assert lane.current.plan == PlanType.basic
+    assert reads == [(UID, ('stripe_customer_id', payment.HANDOVER_FIELD))]
 
 
 def test_settling_returns_failed_receipt_then_acknowledges_one_retry(lane, guard_db, monkeypatch):

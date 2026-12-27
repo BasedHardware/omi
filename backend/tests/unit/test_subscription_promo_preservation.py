@@ -409,6 +409,9 @@ async def test_stripe_terminal_delete_restores_unexpired_subscription_promo(monk
     monkeypatch.setattr(payment.late_subscription_event, 'guard_enabled', lambda: False)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: stored_pro)
+    monkeypatch.setattr(
+        payment.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (stored_pro, {})
+    )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: promo)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', lambda uid, data, **kw: writes.append(data))
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, sub_id: None)
@@ -476,6 +479,9 @@ async def test_stripe_nonterminal_past_due_preserves_stripe_id_for_duplicate_che
     monkeypatch.setattr(payment.late_subscription_event, 'guard_enabled', lambda: False)
     monkeypatch.setattr(payment.users_db, 'get_user_profile', lambda uid: {'uid': uid})
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: stored_pro)
+    monkeypatch.setattr(
+        payment.users_db, 'get_existing_user_subscription_and_fields', lambda uid, fields: (stored_pro, {})
+    )
     monkeypatch.setattr(payment.users_db, 'get_user_subscription_promo', lambda uid: promo)
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', lambda uid, data, **kw: writes.append(data))
     monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: None)
