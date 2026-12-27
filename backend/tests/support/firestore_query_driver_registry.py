@@ -1834,6 +1834,7 @@ _add(
         base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
         neutrals={
             'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
+            'reads': (None, 'counts completed reads without changing the query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
             'batch_get': (False, 'point reads need no query index'),
             'budget': (None, 'timeout and accounting only'),

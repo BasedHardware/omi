@@ -1,6 +1,7 @@
 """Live, owner-scoped conversation visibility checks."""
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from google.api_core.exceptions import Aborted, DeadlineExceeded, GoogleAPICallError, InvalidArgument, RetryError
@@ -98,6 +99,13 @@ def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.
         raise MarkerReadUnavailable('Conversation visibility unavailable') from exc
 
 
+@dataclass
+class MarkerReads:
+    """Document reads from completed lookups, excluding incomplete RPCs and index charges."""
+
+    completed: int = 0
+
+
 def deleted_ids(
     uid: str,
     ids: Iterable[object],
@@ -105,6 +113,7 @@ def deleted_ids(
     client=None,
     budget=None,
     batch_get: bool = False,
+    reads: MarkerReads | None = None,
     read_deadline=None,
     timeout_limit: float = 2.0,
 ) -> set[str]:
@@ -155,7 +164,10 @@ def deleted_ids(
                     timeout = min(limit, _marker_timeout(budget))
                     if attempt:
                         marker_retry()
-                    if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
+                    any_markers = has_markers(uid, client=client, budget=budget, timeout_limit=timeout)
+                    if reads is not None:
+                        reads.completed += 1
+                    if not any_markers:
                         if budget is not None:
                             budget.visibility_pending = False
                         return set()
@@ -181,6 +193,8 @@ def deleted_ids(
                     found = {hit.id for hit in hits}
                     if len(found) != len(hits) or not found.issubset(batch):
                         raise MarkerReadUnavailable()
+                    if reads is not None:
+                        reads.completed += max(1, len(hits))
                     deleted.update(found)
                 else:
                     snapshots = client.get_all(refs, field_paths=['id'], retry=FIRESTORE_NO_RETRY, timeout=timeout)
@@ -191,6 +205,8 @@ def deleted_ids(
                         seen[snapshot.id] = snapshot.exists
                     if seen.keys() != set(batch):
                         raise MarkerReadUnavailable()
+                    if reads is not None:
+                        reads.completed += len(seen)
                     deleted.update(key for key, exists in seen.items() if exists)
                 start += len(batch)
                 break
