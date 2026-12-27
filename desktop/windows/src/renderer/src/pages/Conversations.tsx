@@ -882,12 +882,12 @@ export function Conversations(): React.JSX.Element {
     }
   }, [])
 
-  const handleMergeConfirmed = (): void => {
+  const handleMergeConfirmed = async (): Promise<void> => {
     const targets = mergeableRows(selectedRows)
     setMergeOpen(false)
     setSelected(new Set())
     setSelectMode(false)
-    if (targets.length >= 2) void startMerge(targets)
+    if (targets.length >= 2) await startMerge(targets)
   }
 
   // --- Folder dialog callbacks ---
