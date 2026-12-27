@@ -949,6 +949,12 @@ purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This
 45 s for request overhead. A phase timeout stops further dispatch from that phase.
 An in-flight executor call can still finish under its own RPC deadline.
 
+Enable the paused `conversations-v3-parts-sweep` only when backend-sync serves
+`POST /v1/conversations-v3/sweep-transcript-parts`, reclamation is on and you need
+[separate cleanup results](../listen_pusher_pipeline/changes/2026-12-27-v3-parts-sweep.md).
+Pause it again after the clean runs, on repeated failures or before rolling back the route,
+leaving the full five-minute sweep enabled.
+
 Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
 
 - `finished` counts a phase that returned. `deferred` also increments when stale work
