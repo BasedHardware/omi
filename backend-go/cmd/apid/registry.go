@@ -39,6 +39,7 @@ func requiresRedis(name string) bool {
 	// One unit per line, so units added on separate branches touch separate lines.
 	case "account-reads",
 		"chat-sessions",
+		"conversation-entities",
 		"conversations",
 		"desktop-prompts",
 		"developer-keys",

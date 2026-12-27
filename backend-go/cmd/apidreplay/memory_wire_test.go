@@ -121,5 +121,5 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 }
 
 func strictCase(id string) bool {
-	return strings.HasPrefix(id, "developer-goals-") || strings.HasPrefix(id, "import-jobs-") || strings.HasPrefix(id, "entity-pages-") || strings.HasPrefix(id, "developer-keys-") || strings.HasPrefix(id, "searchtools-")
+	return strings.HasPrefix(id, "review-") || strings.HasPrefix(id, "conversation-entities-") || strings.HasPrefix(id, "developer-goals-") || strings.HasPrefix(id, "import-jobs-") || strings.HasPrefix(id, "entity-pages-") || strings.HasPrefix(id, "developer-keys-") || strings.HasPrefix(id, "searchtools-")
 }

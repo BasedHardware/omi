@@ -638,7 +638,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                 random.token_urlsafe.return_value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
             if unit in ('task-oauth', 'integration-url'):
                 stack.enter_context(patch('secrets.token_urlsafe', return_value='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))
-            if unit == 'entity-pages' and os.getenv('PARITY_HISTORY_PAYLOAD'):
+            if unit in ('entity-pages', 'conversation-entities') and os.getenv('PARITY_HISTORY_PAYLOAD'):
                 from types import SimpleNamespace
                 from utils.conversations.history_gate import FLAG_KEY, omi_flags
 
@@ -647,6 +647,11 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                 stack.enter_context(patch.object(omi_flags, 'snapshot', return_value=snapshot))
                 stack.enter_context(patch.object(omi_flags, 'evaluate', return_value=flag))
                 stack.enter_context(patch.object(omi_flags, 'snapshot_age_seconds', return_value=0))
+            if unit in ('conversation-entities', 'review') and ['Authorization', 'Bearer invalid'] in when['headers']:
+                from firebase_admin import auth
+
+                stack.enter_context(patch.dict(os.environ, LOCAL_DEVELOPMENT='false'))
+                stack.enter_context(patch.object(auth, 'verify_id_token', side_effect=auth.InvalidIdTokenError('fixture')))
             if unit == 'developer-keys':
                 from firebase_admin import auth
 

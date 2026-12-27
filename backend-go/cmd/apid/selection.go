@@ -70,6 +70,7 @@ func registeredUnits() registry {
 			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
 		full((*batch).sessions),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
+		reads((*batch).conversationEntities),
 		mixed((*batch).conversations),
 		readUnit(desktop.Declaration(), (*batch).desktop),
 		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),

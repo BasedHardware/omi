@@ -460,6 +460,49 @@
         "PATCH /v1/dev/user/goals/{goal_id}",
         "PATCH /v1/dev/user/goals/{goal_id}/progress"
       ]
+    },
+    "conversation-entities": {
+      "kind": "http",
+      "python_sources": [
+        "backend/database/conversation_markers.py",
+        "backend/database/conversation_sources.py",
+        "backend/database/conversations.py",
+        "backend/database/free_history.py",
+        "backend/database/knowledge_graph.py",
+        "backend/database/memories.py",
+        "backend/database/review_queries.py",
+        "backend/database/review_store.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/database/users.py",
+        "backend/models/entity_pages.py",
+        "backend/models/review.py",
+        "backend/routers/review.py",
+        "backend/utils/conversations/history_gate.py",
+        "backend/utils/entity_pages.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/other/list_budget.py",
+        "backend/utils/review.py"
+      ],
+      "routes": [
+        "GET /v1/conversations/{conversation_id}/entities"
+      ]
+    },
+    "review": {
+      "kind": "http",
+      "python_sources": [
+        "backend/config/open_loops.py",
+        "backend/config/spaces_sync_api.py",
+        "backend/database/notifications.py",
+        "backend/database/open_loops.py",
+        "backend/routers/review.py",
+        "backend/routers/spaces.py",
+        "backend/utils/open_loops/service.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/review/open-loops",
+        "GET /v1/spaces/{sid}/changes"
+      ]
     }
   },
   "version": 1

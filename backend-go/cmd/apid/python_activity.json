@@ -47,6 +47,7 @@
 {"method": "GET", "path": "/v2/desktop/messages/reconcile", "python": "served", "records": "get_current_user_uid"}
 {"method": "PATCH", "path": "/v2/chat-sessions/{session_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v2/chat-sessions", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/conversations/{conversation_id}/entities", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/conversations", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/conversations/count", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/conversations/hidden-noise-counts", "python": "served", "records": "get_current_user_uid"}
