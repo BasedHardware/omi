@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from prometheus_client import REGISTRY, generate_latest
 
 from database.outbox import Claim, OutboxKind, Outcome
@@ -22,15 +23,13 @@ from utils.observability.reasons import ConsumerReason
 from utils.workers import consumer as consumer_module
 from utils.workers.consumer import Result, Role, run_push
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 DEPLOY = Path(__file__).resolve().parents[2] / 'deploy'
 PROFILES = ('cloud_run_gmp_sync.yaml', 'cloud_run_gmp_sidecar.yaml')
 FAMILIES = ('omi_consumer_results_total', 'omi_consumer_unexpected_total')
 
 
 def _kept(name: str, profile: str) -> bool:
-    config = load_cloud_run_gmp(DEPLOY / profile)
+    config = yaml.safe_load((DEPLOY / profile).read_text(encoding='utf-8'))
     labels = {'__name__': name, 'component': ''}
     for rule in config['spec']['endpoints'][0]['metricRelabeling']:
         value = ';'.join(labels.get(key, '') for key in rule['sourceLabels'])

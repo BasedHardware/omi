@@ -25,8 +25,6 @@ from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.sync.capture import chunk_identity
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
-
 
 @pytest.fixture(autouse=True)
 def _bpp_shadow_not_expired(monkeypatch):
@@ -675,7 +673,8 @@ def test_cloud_run_scrapes_keep_the_drain_series():
         'cloud_run_gmp_sync.yaml',
         'cloud_run_gmp_backend_sync.yaml',
     ):
-        pattern = load_cloud_run_gmp(root / config)['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
+        (line,) = [line for line in (root / config).read_text().splitlines() if 'privacy_ttl_cache_disabled' in line]
+        pattern = line.split('regex:', 1)[1].strip().strip("'")
         for name in ('bpp_global_epoch_seen', 'bpp_cert_inflight'):
             assert re.fullmatch(pattern, name), (config, name)
 
@@ -1001,8 +1000,9 @@ def test_cloud_run_scrapes_keep_the_certificate_metrics(config):
     import re
     from pathlib import Path
 
-    doc = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy' / config)
-    pattern = doc['spec']['endpoints'][0]['metricRelabeling'][0]['regex']
+    text = (Path(__file__).resolve().parents[2] / 'deploy' / config).read_text()
+    (line,) = [line for line in text.splitlines() if 'privacy_ttl_cache_disabled' in line]
+    pattern = line.split('regex:', 1)[1].strip().strip("'")
     for name in (
         'bpp_cert_decision_total',
         'bpp_cert_fallback_total',

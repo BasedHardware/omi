@@ -12,6 +12,7 @@ import pytest
 from fastapi.responses import JSONResponse
 from prometheus_client import REGISTRY, CollectorRegistry, generate_latest
 from prometheus_client.parser import text_string_to_metric_families
+import yaml
 
 from database import batch_pipeline_upload_metrics as upload_metrics
 from config.policy import BatchUnitPolicy
@@ -27,8 +28,6 @@ from tests.support.firestore_shape_recorder import RecordingFirestore, install_r
 from tests.unit.test_batch_pipeline_intake import proposal, submit, cohort  # noqa: F401
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from tests.unit.test_sync_capture_time_skew import _default_skew, _filename, client  # noqa: F401
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 SPLIT_METRICS = (
     'omi_batch_pipeline_upload_hold_duration_seconds',
@@ -530,7 +529,7 @@ def test_upload_metrics_forward_through_worker_multiprocess_exposition():
 )
 def test_class_metrics_survive_every_cloud_run_relabel_rule(profile, metric):
     root = Path(__file__).resolve().parents[2]
-    config = load_cloud_run_gmp(root / 'deploy' / profile)
+    config = yaml.safe_load((root / 'deploy' / profile).read_text())
     for rule in config['spec']['endpoints'][0]['metricRelabeling']:
         labels = {'__name__': metric}
         value = ';'.join(labels.get(name, '') for name in rule['sourceLabels'])
