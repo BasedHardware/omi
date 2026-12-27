@@ -87,7 +87,14 @@ def rollover(client, world, monkeypatch):
     artifacts = _artifact_store(_MemoryBucket('omi-staging-test'), generation=0)
     monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', archive.name)
-    case = SimpleNamespace(artifacts=artifacts, snapshots=0, source='omi')
+    case = SimpleNamespace(artifacts=artifacts, snapshots=0, source='omi', mints=[])
+    authorize = artifacts.authorize_read
+
+    def authorize_read(item, *, read_budget, allow_token_mint=True):
+        case.mints.append(allow_token_mint)
+        return authorize(item, read_budget=read_budget)
+
+    artifacts.authorize_read = authorize_read
     load = Mock(side_effect=lambda _: case.artifacts)
     monkeypatch.setattr(live, 'artifacts_for', load)
     rows = world.client.rows
