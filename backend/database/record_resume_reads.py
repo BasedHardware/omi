@@ -6,6 +6,13 @@ from typing import Any
 from google.cloud.firestore_v1 import FieldFilter
 
 NEARBY_LIMIT = 32
+AUDIO_END_FIELDS = (
+    'record_sealed_at',
+    'server_batch_audio_end',
+    'recorded_end',
+    'sync_recorded_end_at',
+    'last_speech_at',
+)
 
 
 def touching_cards(
@@ -35,7 +42,7 @@ def nearby_cards(
         .collection('conversations')
         .where(filter=FieldFilter('started_at', '>=', start))
         .where(filter=FieldFilter('started_at', '<=', end))
-        .select(['finished_at', 'status', 'record_lane_owner', 'record_audio_closed'])
+        .select(['finished_at', 'status', 'record_lane_owner', 'record_audio_closed', *AUDIO_END_FIELDS])
         .limit(NEARBY_LIMIT)
     )
     return [(doc.id, doc.to_dict() or {}) for doc in query.stream(transaction=transaction, timeout=timeout, retry=None)]

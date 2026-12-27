@@ -124,6 +124,27 @@ def may_resume(view: 'FirestoreTransaction', uid: str, body: ResumeCheck) -> boo
     return result.startswith('allowed')
 
 
+def _ended_before(card: dict, low: datetime) -> bool:
+    """Listen sets finished_at on creation. A seal need not move it when later audio lands."""
+    finish = card.get('finished_at')
+    if card.get('status') != 'completed' or not isinstance(finish, datetime) or not finish.tzinfo or finish >= low:
+        return False
+    if card.get('record_lane_owner') or 'record_audio_closed' in card:
+        if card.get('record_audio_closed') is not True or 'record_sealed_at' not in card:
+            return False
+    for field in record_resume_reads.AUDIO_END_FIELDS:
+        if field not in card:
+            continue
+        value = card[field]
+        if isinstance(value, datetime) and value.tzinfo:
+            value = value.timestamp()
+        if type(value) not in (int, float) or not 0 < value < low.timestamp():
+            return False
+        if field == 'record_sealed_at' and value < finish.timestamp():
+            return False
+    return True
+
+
 def _isolated_interval(view: 'FirestoreTransaction', uid: str, first: str, row: dict, body: ResumeCheck) -> bool:
     """A closed first card can have an overstated end. Rule out its neighbours in the same snapshot."""
     start, end = row.get('started_at'), row.get('finished_at')
@@ -146,15 +167,8 @@ def _isolated_interval(view: 'FirestoreTransaction', uid: str, first: str, row: 
     nearby = record_resume_reads.nearby_cards(*args, low - timedelta(hours=12), high, timeout(2))
     if len(nearby) >= record_resume_reads.NEARBY_LIMIT:
         return False
-    for cid, card in nearby:
-        finish = card.get('finished_at')
-        if cid == first:
-            continue
-        # A live row can still carry its creation time as its end until the recording closes.
-        if card.get('status') != 'completed' or not isinstance(finish, datetime) or finish >= low:
-            return False
-        if card.get('record_lane_owner') == 'batch_live_v1' and card.get('record_audio_closed') is not True:
-            return False
+    if any(cid != first and not _ended_before(card, low) for cid, card in nearby):
+        return False
     markers = late_rollover_reads.deletions_since(
         view.client, uid, low, transaction=view.transaction, timeout=timeout(2)
     )

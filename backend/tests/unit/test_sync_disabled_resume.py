@@ -416,7 +416,11 @@ def test_incomplete_interval_evidence_keeps_the_file_parked(check, client, rollo
         ({'status': 'in_progress', 'record_lane_owner': None}, 503),
         ({'status': 'completed', 'record_audio_closed': False}, 503),
         ({'status': 'completed', 'record_audio_closed': None}, 503),
-        ({'status': 'completed', 'record_audio_closed': True}, 200),
+        ({'status': 'completed', 'record_audio_closed': True}, 503),
+        ({'status': 'completed', 'record_audio_closed': False, 'record_lane_owner': None}, 503),
+        ({'status': 'completed', 'record_audio_closed': False, 'record_lane_owner': 'batch_sync_v1'}, 503),
+        ({'status': 'completed', 'record_audio_closed': True, 'record_sealed_at': 2300}, 503),
+        ({'status': 'completed', 'record_audio_closed': True, 'record_sealed_at': 1499}, 200),
     ],
 )
 def test_open_rollover_created_with_an_early_end_is_not_proof_of_separation(
@@ -429,3 +433,30 @@ def test_open_rollover_created_with_an_early_end_is_not_proof_of_separation(
     response = client.post(PATH, json=body)
     assert response.status_code == expected
     assert response.json().get('allowed') is (True if expected == 200 else None)
+
+
+@pytest.mark.parametrize(
+    'field', ['record_sealed_at', 'server_batch_audio_end', 'recorded_end', 'sync_recorded_end_at', 'last_speech_at']
+)
+@pytest.mark.parametrize('end', [1500, _at(2200), None, 'unknown', False])
+def test_any_late_or_unknown_end_holds_the_group(check, client, rollover, interval_reads, field, end):
+    rollover.rows[FIRST].update(created_at=_at(100), started_at=_at(100), finished_at=_at(5000))
+    other = rollover.rows[ROW_PATH]
+    other.update(created_at=_at(1000), started_at=_at(1000), finished_at=_at(1000), record_sealed_at=1100)
+    body = {'recording_session_id': ORIGIN, **NO_REASON, 'audio_start_ms': 2100000, 'audio_end_ms': 2200000}
+    assert client.post(PATH, json=body).json() == {'allowed': True}
+    other[field] = end
+    response = client.post(PATH, json=body)
+    assert response.status_code == 503 and 'allowed' not in response.json()
+
+
+def test_missing_lane_does_not_override_an_open_audio_flag(check, client, rollover, interval_reads):
+    rollover.rows[FIRST].update(created_at=_at(100), started_at=_at(100), finished_at=_at(5000))
+    other = rollover.rows[ROW_PATH]
+    del other['record_lane_owner']
+    other.update(created_at=_at(1000), started_at=_at(1000), finished_at=_at(1000), record_audio_closed=False)
+    body = {'recording_session_id': ORIGIN, **NO_REASON, 'audio_start_ms': 2100000, 'audio_end_ms': 2200000}
+    assert client.post(PATH, json=body).status_code == 503
+    del rollover.rows[ROW_PATH]
+    rollover.rows[FIRST]['status'] = 'in_progress'
+    assert client.post(PATH, json=body).status_code == 503
