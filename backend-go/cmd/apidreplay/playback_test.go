@@ -20,6 +20,7 @@ import (
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 	"github.com/BasedHardware/omi/backend-go/cmd/internal/playbackwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/cloudtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speakerstore"
@@ -117,7 +118,7 @@ func checkAudioTask(t *testing.T, r *http.Request, want map[string]any) {
 
 func (f audioCase) server(t *testing.T) *httptest.Server {
 	t.Helper()
-	if strings.HasPrefix(f.ID, "synchttp-audio-file-pcm") {
+	if strings.HasPrefix(f.ID, "synchttp-audio-file-pcm") || strings.HasPrefix(f.ID, "synchttp-audio-file-ondemand-pcm") {
 		return f.pcmServer(t)
 	}
 	var mu sync.Mutex
@@ -210,7 +211,8 @@ func audioPorts(t *testing.T, e env) synchttp.AudioPorts {
 	}
 	percent := 0.0
 	var stage string
-	if v["AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED"] == "true" {
+	demand, cache := playbackwire.PlaybackModes(func(k string) string { return v[k] })
+	if cache {
 		stage = cmp.Or(v["OMI_ENV_STAGE"], "local")
 		percent, err = strconv.ParseFloat(v["AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT"], 64)
 		if err != nil {
@@ -225,5 +227,5 @@ func audioPorts(t *testing.T, e env) synchttp.AudioPorts {
 		r := f.Given.Rule
 		return rules.FlagSnapshot{Loaded: true, Configured: true, Rules: []rules.FlagRule{{Key: "free-history-30d", Active: r.Active, Rollout: r.Rollout, Payload: r.Payload}}}
 	}}
-	return synchttp.AudioPorts{History: playbackwire.History(e.Docs, e.Clock, gate, ""), Artifacts: objects, Encode: syncstore.PlaybackJSON, Row: syncstore.PlaybackRow(e.Docs, playbackwire.Allows), Dispatch: d.Dispatch, Clock: e.Clock, Demand: v["PLAYBACK_ON_DEMAND_ENABLED"] == "true"}
+	return synchttp.AudioPorts{CloseFastPath: captureconfig.DefaultOn(v["PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED"]), History: playbackwire.History(e.Docs, e.Clock, gate, ""), Artifacts: objects, Encode: syncstore.PlaybackJSON, Row: syncstore.PlaybackRow(e.Docs, playbackwire.Allows), Dispatch: d.Dispatch, Clock: e.Clock, Demand: demand}
 }

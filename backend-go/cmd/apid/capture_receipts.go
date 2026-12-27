@@ -6,11 +6,11 @@ import (
 	"errors"
 	"os"
 	"slices"
-	"strconv"
 
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge/rules"
@@ -54,13 +54,9 @@ func (b *batch) openReceiptUnits(ctx context.Context, names []string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	percent, err := strconv.ParseFloat(os.Getenv("AUDIO_CUSTODY_FRAMED_PERCENT"), 64)
-	if err != nil {
-		percent = 0
-	}
 	b.receiptPacks = &syncstore.Receipts{
 		Docs: b.docs, Objects: client.Objects, Bucket: cmp.Or(os.Getenv("BUCKET_PRIVATE_CLOUD_SYNC"), "omi-private-cloud-sync"),
-		Codec: crypt.New(secret), FramedPercent: percent, Gate: syncreceipts.Gate{Snapshot: b.receiptFlags},
+		Codec: crypt.New(secret), FramedPercent: captureconfig.FramedPercent(os.LookupEnv), Gate: syncreceipts.Gate{Snapshot: b.receiptFlags},
 	}
 	return true, nil
 }

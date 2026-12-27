@@ -17,6 +17,7 @@ import (
 	gcs "google.golang.org/api/storage/v1"
 	"google.golang.org/api/transport"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 	"github.com/BasedHardware/omi/backend-go/cmd/internal/playbackwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/cloudtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speakerstore"
@@ -45,11 +46,12 @@ func (b *batch) openAudioClients(ctx context.Context, names []string) (bool, err
 	if os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT") == "" {
 		return false, errors.New("playback requires OMI_FLAGS_FIRESTORE_PROJECT")
 	}
-	if err = b.openPlayback(ctx); err != nil {
+	demand, cache := playbackwire.PlaybackModes(os.Getenv)
+	if err = b.openPlayback(ctx, demand); err != nil {
 		return false, err
 	}
 	if urls {
-		err = b.openArtifacts(ctx)
+		err = b.openArtifacts(ctx, cache)
 	}
 	return true, err
 }
@@ -64,7 +66,7 @@ func (b *batch) precache() (apix.Unit, error) {
 	return synchttp.PrecacheUnit(b.playback), nil
 }
 
-func (b *batch) openPlayback(ctx context.Context) error {
+func (b *batch) openPlayback(ctx context.Context, demand bool) error {
 	if os.Getenv("AUDIO_MERGE_DISPATCH_MODE") != "cloud_tasks" {
 		return errors.New("playback requires Cloud Tasks audio dispatch")
 	}
@@ -96,7 +98,7 @@ func (b *batch) openPlayback(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b.playback = synchttp.AudioPorts{Row: syncstore.PlaybackRow(b.docs, playbackwire.Allows), Dispatch: dispatcher.Dispatch, Clock: clock.System{}, Demand: strings.EqualFold(strings.TrimSpace(os.Getenv("PLAYBACK_ON_DEMAND_ENABLED")), "true")}
+	b.playback = synchttp.AudioPorts{CloseFastPath: captureconfig.DefaultOn(os.Getenv("PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED")), Row: syncstore.PlaybackRow(b.docs, playbackwire.Allows), Dispatch: dispatcher.Dispatch, Clock: clock.System{}, Demand: demand}
 	return nil
 }
 
@@ -104,10 +106,7 @@ func (b *batch) audioURLs() (apix.Unit, error) {
 	return synchttp.AudioURLsUnit(b.playback), nil
 }
 
-func (b *batch) openArtifacts(ctx context.Context) error {
-	if !strings.EqualFold(os.Getenv("PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED"), "false") {
-		return errors.New("playback polling requires Python close fast path disabled")
-	}
+func (b *batch) openArtifacts(ctx context.Context, cache bool) error {
 	bucket := strings.TrimSpace(os.Getenv("BUCKET_PRIVATE_CLOUD_SYNC"))
 	if b.redis == nil || bucket == "" {
 		return errors.New("playback polling requires Redis and private storage")
@@ -136,7 +135,7 @@ func (b *batch) openArtifacts(ctx context.Context) error {
 	}
 	regional := float64(0)
 	var stage string
-	if strings.EqualFold(os.Getenv("AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED"), "true") {
+	if cache {
 		if value, e := strconv.ParseFloat(cmp.Or(os.Getenv("AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT"), "0"), 64); e == nil {
 			stage = cmp.Or(strings.ToLower(strings.TrimSpace(os.Getenv("OMI_ENV_STAGE"))), "local")
 			regional = value

@@ -2757,6 +2757,7 @@ routes:
       auth:
         mechanisms:
           - firebase_id_token
+          - admin_key_uid_prefix
         placement: dependency
         scopes: []
       byok: not_applicable
@@ -2803,6 +2804,7 @@ routes:
       auth:
         mechanisms:
           - firebase_id_token
+          - admin_key_uid_prefix
         placement: dependency
         scopes: []
       byok: not_applicable

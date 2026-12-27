@@ -26,13 +26,13 @@ func AudioURLsUnit(p AudioPorts) apix.Unit {
 	policy.AuthActivity = apix.AuthWithActivityHooks
 	handle := apix.Typed(playbackRequest,
 		func(ctx context.Context, c apix.Call, r PlaybackRequest) (output, error) {
-			row, o, err := p.owner(ctx, c, r)
+			row, o, err := p.owner(ctx, c, r, true)
 			if err != nil || o.Status != 0 {
 				return o, err
 			}
 			return p.urls(ctx, c, r.Conversation, row)
 		}, func(o output) output { return o })
-	return apix.Unit{Name: AudioURLsName, Reasons: []apix.Reason{"sync_response"}, Routes: []apix.Route{{Method: "GET", Pattern: path, Policy: policy, Handle: handle}}}
+	return apix.Unit{Name: AudioURLsName, Reasons: []apix.Reason{"sync_response", "playback_repair"}, Routes: []apix.Route{{Method: "GET", Pattern: path, Policy: policy, Handle: handle}}}
 }
 
 func (p AudioPorts) urls(ctx context.Context, c apix.Call, id string, row fields) (output, error) {
@@ -43,7 +43,7 @@ func (p AudioPorts) urls(ctx context.Context, c apix.Call, id string, row fields
 	var poll any
 	pieces := row["recording_pieces"] != nil || slices.ContainsFunc(files, func(file fields) bool { return plain(file["recording_id"]) != "" })
 	if len(files) == 0 && !pieces {
-		return reply(200, fields{"audio_files": list, "conversation_audio": nil, "poll_after_ms": nil, "original_file_ids": originals}), nil
+		return p.emptyURLs(row)
 	}
 	p.Artifacts = p.Artifacts.ForOwner(ctx, c)
 	var err error
@@ -80,6 +80,15 @@ func (p AudioPorts) urls(ctx context.Context, c apix.Call, id string, row fields
 		return internalFailure()
 	}
 	return reply(200, fields{"audio_files": list, "conversation_audio": entry, "poll_after_ms": poll, "original_file_ids": originals}), nil
+}
+
+func (p AudioPorts) emptyURLs(row fields) (output, error) {
+	// Only this legacy branch calls refresh_on_open. Never claim that
+	// batch audio is absent while Python can still rebuild its index.
+	if p.CloseFastPath && (row["record_lane_owner"] == "batch_live_v1" || row["record_lane_owner"] == "batch_sync_v1") {
+		return output{}, &apix.Error{Status: 503, Reason: "playback_repair", Detail: "Playback metadata repair is unavailable", Header: headers{"Retry-After": "30"}}
+	}
+	return reply(200, fields{"audio_files": []AudioURL{}, "conversation_audio": nil, "poll_after_ms": nil, "original_file_ids": originalIDs(row)}), nil
 }
 
 func (p AudioPorts) partURLs(ctx context.Context, c apix.Call, id string, files []fields, epoch string) ([]AudioURL, bool, error) {

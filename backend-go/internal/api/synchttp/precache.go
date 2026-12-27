@@ -15,13 +15,14 @@ const PrecacheName = "synchttp-audio-precache"
 
 // AudioPorts binds the conversation snapshot and the fixed audio queue.
 type AudioPorts struct {
-	History   func(context.Context, apix.Call, fields, string, string) bool
-	Artifacts PlaybackArtifacts
-	Encode    func(any) ([]byte, error)
-	Row       func(context.Context, apix.Call, string, bool) (fields, error)
-	Dispatch  func(context.Context, apix.Call, string, []byte, time.Time) (bool, error)
-	Clock     clock.Clock
-	Demand    bool
+	History       func(context.Context, apix.Call, fields, string, string) bool
+	Artifacts     PlaybackArtifacts
+	Encode        func(any) ([]byte, error)
+	Row           func(context.Context, apix.Call, string, bool) (fields, error)
+	Dispatch      func(context.Context, apix.Call, string, []byte, time.Time) (bool, error)
+	Clock         clock.Clock
+	Demand        bool
+	CloseFastPath bool
 }
 
 // PrecacheUnit triggers the same per-file named tasks as playback polling.
@@ -32,7 +33,7 @@ func PrecacheUnit(p AudioPorts) apix.Unit {
 	policy.AuthActivity = apix.AuthWithActivityHooks
 	handle := apix.Typed(playbackRequest,
 		func(ctx context.Context, c apix.Call, r PlaybackRequest) (output, error) {
-			row, o, err := p.owner(ctx, c, r)
+			row, o, err := p.owner(ctx, c, r, false)
 			if err != nil || o.Status != 0 {
 				return o, err
 			}
@@ -45,7 +46,7 @@ func playbackRequest(in apix.Input) (PlaybackRequest, *apix.Error) {
 	return PlaybackRequest{Conversation: in.Path("conversation_id"), Platform: in.Header("X-App-Platform"), Version: in.Header("X-App-Version")}, nil
 }
 
-func (p AudioPorts) owner(ctx context.Context, c apix.Call, r PlaybackRequest) (fields, output, error) {
+func (p AudioPorts) owner(ctx context.Context, c apix.Call, r PlaybackRequest, urls bool) (fields, output, error) {
 	row, err := p.Row(ctx, c, r.Conversation, false)
 	if err != nil {
 		return nil, output{}, err
@@ -61,7 +62,7 @@ func (p AudioPorts) owner(ctx context.Context, c apix.Call, r PlaybackRequest) (
 		locked.Header = headers{"X-Omi-Lock-Reason": "history"}
 		return nil, locked, nil
 	}
-	if raw, has := row["audio_files"]; has {
+	if raw, has := row["audio_files"]; has && (!urls || raw != nil || row["recording_pieces"] == nil) {
 		if _, ok := raw.([]any); !ok || len(audioFiles(row)) != len(items(raw)) {
 			o, err := internalFailure()
 			return nil, o, err

@@ -9,6 +9,7 @@ import (
 func TestAudioRoutes(t *testing.T) {
 	fs, uid, token := captureFixture(t)
 	playbackEnv(t)
+	t.Setenv("PLAYBACK_ON_DEMAND_ENABLED", "true")
 	if _, err := fs.Raw.Doc("users/"+uid+"/conversations/c").Set(t.Context(), map[string]any{"id": "c"}); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestAudioRoutes(t *testing.T) {
 func playbackEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("AUDIO_MERGE_DISPATCH_MODE", "cloud_tasks")
-	t.Setenv("PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED", "false")
+	t.Setenv("PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED", "true")
 	t.Setenv("SYNC_TASKS_PROJECT", "demo-play")
 	t.Setenv("SYNC_TASKS_LOCATION", "us-central1")
 	t.Setenv("SYNC_TASKS_INVOKER_SA", "play@example.test")

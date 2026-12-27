@@ -24,11 +24,7 @@ func memoryCase(id string) bool {
 // explicit loopback endpoint supplied to docstore.Open.
 func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	t.Helper()
-	if !memoryCase(id) && !taskIntegrationCase(id) {
-	}
-	if !memoryCase(id) && !strings.HasPrefix(id, "synchttp-capture-") {
-	}
-	if !memoryCase(id) && !strings.HasPrefix(id, "synchttp-capture-") && !strings.HasPrefix(id, "synchttp-audio-") {
+	if !memoryCase(id) && !taskIntegrationCase(id) && !captureCase(id) {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -55,9 +51,7 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		if taskIntegrationCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("task integration reads exceed Python budget")
 		}
-		if strings.HasPrefix(id, "synchttp-capture-") {
-		}
-		if strings.HasPrefix(id, "synchttp-capture-") || strings.HasPrefix(id, "synchttp-audio-") {
+		if captureCase(id) {
 			t.Logf("CAPTURE-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
 			if reads.Load() > int64(c.Then.Cost.Reads) {
 				t.Error("capture exceeded recorded Firestore reads")
@@ -77,7 +71,7 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) && !taskIntegrationCase(id) {
+	if !memoryCase(id) && !taskIntegrationCase(id) && !captureCase(id) {
 		return
 	}
 	if taskIntegrationCase(id) {
@@ -87,15 +81,8 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 			}
 		}
 	}
-	for _, h := range []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
-	}
-	if !memoryCase(id) && !strings.HasPrefix(id, "synchttp-capture-") {
-	}
-	if !memoryCase(id) && !strings.HasPrefix(id, "synchttp-capture-") && !strings.HasPrefix(id, "synchttp-audio-") {
-		return
-	}
 	headers := []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"}
-	if strings.HasPrefix(id, "synchttp-capture-") || strings.HasPrefix(id, "synchttp-audio-") {
+	if captureCase(id) {
 		headers = nil
 		for name := range got.Header() {
 			h := strings.ToLower(name)
@@ -144,4 +131,8 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if !same(t, in.mask(body), c.Then.Body) {
 		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, c.Then.Body))
 	}
+}
+
+func captureCase(id string) bool {
+	return strings.HasPrefix(id, "synchttp-capture-") || strings.HasPrefix(id, "synchttp-audio-")
 }

@@ -114,8 +114,12 @@ Before selecting these units, configure the same history flags, reviewers,
 regional bucket cohort, on-demand and recovery settings as Python. Use
 `AUDIO_MERGE_DISPATCH_MODE=cloud_tasks` with the ordinary handler URL as
 OIDC audience. Tagged staging probes use a different audience in Python.
-URL polling also requires `PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED=false`.
-Leave inline merges and close-time metadata repair on Python.
+URL polling accepts `PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED=true`. With this
+setting, a batch_live_v1 or batch_sync_v1 owner without recording pieces or
+audio files needs Python's metadata repair. Go returns a counted 503
+(`playback_repair`) before dispatch in this case. Port the repair and its
+timeout response before routing this traffic. Keep inline merges on Python.
+Both playback GETs can enqueue work and are excluded from read-only replay.
 
 Use existing Firebase, activity and Redis access plus Firestore reads for
 flags, account, devices, conversations, deletion markers and cohorts.
@@ -135,7 +139,13 @@ phone original, a recording redirect or a polling response. The route is
 absent from deployed allowlists.
 
 Use the recording commands above with `u=audio-file`. Run the full replay
-with libopus headers and pkg-config installed.
+with libopus headers, pkg-config and ffmpeg installed. The Python recorder
+also needs a working native Opus decoder. Check it inside the same emulator
+wrapper that launches the recorder. Without libopus, a valid original can
+record as a 404. On macOS, set `DYLD_FALLBACK_LIBRARY_PATH` to the native
+library directory inside that wrapper if necessary.
+
+    ../backend/.venv/bin/python -c 'import opuslib; opuslib.Decoder(16000, 1)'
 
     scripts/with-postgres.sh scripts/with-firestore.sh scripts/with-redis.sh go test -tags libopus -count=1 -v ./cmd/apid ./cmd/apidreplay -run '^TestAudio(File|Routes)$'
 
@@ -148,19 +158,24 @@ history lock, 7 and 11 for a cached recording alias, 16 and 28 for a phone
 original, and 20 and 38 for an original published on a derived card.
 
 Use the URL polling configuration and grants above, including Cloud Tasks
-dispatch and disabled close-time repair. Build with `-tags libopus`, supply
+dispatch. Build with `-tags libopus`, supply
 `ENCRYPTION_SECRET`, and match Python's `OMI_ENV_STAGE` and archive settings.
-Include ffmpeg for encoded raw packs. Grant reads for the stage intake,
+Before traffic the image needs ffmpeg with a FLAC decoder. A requested
+FLAC part without a decoder returns a counted 503 (`flac_unavailable`)
+before any audio bytes, without changing stored audio. Grant reads for the stage intake,
 privacy authority and published raw routes, plus object listing and reading
 on the private and applicable derived and canonical regional buckets
 (`BUCKET_AUDIO_CANONICAL_REGIONAL`). No additional composite index, database
 migration, or object mutation grant is required.
 
-Known-size renditions stream from one GET. Inline decoding and unknown-size
-renditions use the playback worker's 256 MiB bound. Inventory is limited to
-10,000 objects per prefix. Qualify these bounds and regional archive layouts
-before enabling the route. Held recordings and sparse uploads retain their
-current handlers.
+Known-size renditions stream from one GET. Inline PCM uses a 64 KiB copy
+buffer and an unlinked temporary file. Provide private disk-backed scratch
+space for the decoded parts of each concurrent download. Memory also holds
+the chunk index and a decoder packet or authenticated envelope at a time.
+Silence and overlap trimming use reader offsets. The worker's 256 MiB and
+10,000-object limits do not apply to inline PCM. Unknown-size renditions
+retain the 256 MiB bound. Qualify those and regional archive layouts before
+enabling the route. Held recordings retain their current handler.
 
 ## Sparse capture upload
 
@@ -176,8 +191,9 @@ checks the submitted name and bytes, the ordered storage reads, the response,
 the local store deltas and the control's downstream effects. The read budget
 includes both hops. Examples in Go/Python order are 6/9 for a miss, 14/15
 for a reconstructed file in standby, 16/16 with a cold platform write and
-19/20 with legacy admission warming. The controls cover refusals and query
-validation. Verify accepted jobs against the intended intake before rollout.
+19/20 with legacy admission warming. The controls cover refusals, query
+validation and a 202 retry for a completed job. Verify new job admission
+against the intended intake before rollout.
 
 Keep this unit off deployed allowlists. Route-scoped service needs the
 receipt probe grants, Redis, Firebase and activity access, a direct

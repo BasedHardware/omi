@@ -43,6 +43,9 @@ func captureFixture(t *testing.T) (docstoretest.Bench, string, string) {
 
 func TestCaptureRoutes(t *testing.T) {
 	fs, uid, token := captureFixture(t)
+	const admin = "synthetic-admin-capture-0123456789"
+	t.Setenv("ADMIN_KEY", admin)
+	t.Setenv("ADMIN_KEY_AUTH_ENABLED", "true")
 	now := time.Now().UTC()
 	for path, row := range map[string]map[string]any{
 		"conversations/c":      {"started_at": now, "client_device_id": "ios_abcdef01"},
@@ -74,9 +77,9 @@ func TestCaptureRoutes(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		for range 2 {
+		for _, bearer := range []string{token, admin + uid} {
 			r := httptest.NewRequestWithContext(t.Context(), "POST", path, strings.NewReader(body))
-			r.Header.Set("Authorization", "Bearer "+token)
+			r.Header.Set("Authorization", "Bearer "+bearer)
 			r.Header.Set("X-App-Platform", "ios")
 			r.Header.Set("X-Device-Id-Hash", "abcdef01")
 			r.Header.Set("Content-Type", "application/json")

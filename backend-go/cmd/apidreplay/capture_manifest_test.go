@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -16,9 +17,7 @@ func TestCaptureManifest(t *testing.T) {
 			Read: func(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 				return e.Docs.FencedRead(ctx, c, c.Tenant(), fn)
 			}}
-		return synchttp.CaptureManifestUnit(synchttp.Ports{Store: store, Clock: e.Clock, Cache: captureCache(e), Secret: []byte(e.Variables["SYNC_CONTENT_ID_SECRET"]), LeaseServing: func(string) bool {
-			return e.Variables["RECORD_TOKEN_LEASE_MODE"] == "serve" && e.Variables["RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT"] == "100"
-		}}, true)
+		return synchttp.CaptureManifestUnit(synchttp.Ports{Store: store, Clock: e.Clock, Cache: captureCache(e), Secret: []byte(e.Variables["SYNC_CONTENT_ID_SECRET"]), LeaseServing: captureconfig.ReadLeases(func(k string) (string, bool) { v, ok := e.Variables[k]; return v, ok }).Serving}, true)
 	})
 }
 

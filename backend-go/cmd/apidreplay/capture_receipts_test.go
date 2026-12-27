@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/captureconfig"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
@@ -115,10 +115,7 @@ func receiptReader(t *testing.T, e env) syncstore.Receipts {
 	if err := json.Unmarshal(e.Case, &f); err != nil {
 		t.Fatal(err)
 	}
-	percent, err := strconv.ParseFloat(f.Given.Env["AUDIO_CUSTODY_FRAMED_PERCENT"], 64)
-	if err != nil {
-		t.Fatal(err)
-	}
+	percent := captureconfig.FramedPercent(func(k string) (string, bool) { v, ok := f.Given.Env[k]; return v, ok })
 	srv := f.server(t, nil)
 	client, err := gcs.NewService(t.Context(), option.WithoutAuthentication(), option.WithEndpoint(srv.URL+"/storage/v1/"))
 	if err != nil {

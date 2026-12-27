@@ -16,10 +16,13 @@ import (
 // AudioFileName serves artifact downloads and recording aliases.
 const AudioFileName = "synchttp-audio-file"
 
+// ErrFLACUnavailable prevents a partial recording when the decoder cannot run.
+var ErrFLACUnavailable = errors.New("FLAC decoder unavailable")
+
 // FilePorts connects file-only reads to the same owner and task policy as playback polling.
 type FilePorts struct {
 	AudioPorts
-	PCM      func(context.Context, apix.Call, string, []any) ([]byte, error)
+	PCM      func(context.Context, apix.Call, string, []any) (io.ReadCloser, int64, error)
 	Original func(context.Context, apix.Call, string, string) ([]byte, error)
 }
 
@@ -43,7 +46,7 @@ func AudioFileUnit(p FilePorts) apix.Unit {
 		}
 		return r, issue
 	}, p.audioFile, func(o output) output { return o })
-	return apix.Unit{Name: AudioFileName, Reasons: []apix.Reason{"sync_response"}, Routes: []apix.Route{{Method: "GET", Pattern: path, Policy: policy, Handle: handle}}}
+	return apix.Unit{Name: AudioFileName, Reasons: []apix.Reason{"sync_response", "flac_unavailable"}, Routes: []apix.Route{{Method: "GET", Pattern: path, Policy: policy, Handle: handle}}}
 }
 
 func (p FilePorts) audioFile(ctx context.Context, c apix.Call, r PlaybackRequest) (output, error) {
@@ -135,11 +138,17 @@ func (p FilePorts) liveFile(ctx context.Context, c apix.Call, r PlaybackRequest,
 		return detail(500, "Audio file has no chunk timestamps"), nil
 	}
 	if r.Format == "pcm" {
-		data, err := p.PCM(ctx, c, r.Conversation, items(file["chunk_timestamps"]))
+		body, size, err := p.PCM(ctx, c, r.Conversation, items(file["chunk_timestamps"]))
+		if errors.Is(err, ErrFLACUnavailable) {
+			return output{}, &apix.Error{Status: 503, Reason: "flac_unavailable", Detail: "Audio decoder unavailable", Header: headers{"Retry-After": "30"}}
+		}
 		if err != nil {
 			return output{}, &apix.Error{Status: 500, Detail: "Failed to download audio file", Reason: "sync_response"}
 		}
-		return download(r, Playback{Missing: len(data) == 0, Audio: data, ContentType: "application/octet-stream"}), nil
+		if body == nil {
+			return detail(404, "Audio chunks not found in storage"), nil
+		}
+		return streamRendition(r, body, size, false), nil
 	}
 	p.Artifacts = p.Artifacts.ForOwner(ctx, c)
 	return p.rendition(ctx, c, r, file, plain(row["playback_eager_epoch"])), nil
@@ -197,7 +206,9 @@ func (p FilePorts) rendition(ctx context.Context, c apix.Call, r PlaybackRequest
 // metadata probe or second GET is required even for a suffix range.
 func streamRendition(r PlaybackRequest, body io.ReadCloser, size int64, legacy bool) output {
 	media := Playback{ContentType: "audio/mpeg", Extension: "mp3"}
-	if legacy {
+	if r.Format == "pcm" {
+		media = Playback{ContentType: "application/octet-stream", Extension: "pcm"}
+	} else if legacy {
 		media = Playback{ContentType: "audio/wav", Extension: "wav"}
 	}
 	spec := r.Range

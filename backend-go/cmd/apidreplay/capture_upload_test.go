@@ -48,7 +48,7 @@ func intakeControl(t *testing.T, raw []byte) *parityCase {
 		sparse.Then.Effects = nil
 	}
 	switch name {
-	case "retry", "offsets", "session", "repair", "legacy", "bad-offset":
+	case "retry", "offsets", "session", "repair", "legacy", "completed", "bad-offset":
 	default:
 		name = "standby"
 	}

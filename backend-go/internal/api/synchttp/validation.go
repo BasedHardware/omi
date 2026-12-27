@@ -117,8 +117,29 @@ func manifestFields(data []byte) (Probe, output) {
 	return q, m.result()
 }
 
+// The live receipt poll keeps its existing JSON coercions and error shapes.
+func waitModel(data []byte) (model, output) {
+	var m model
+	if len(data) == 0 {
+		return m, reply(422, fields{"detail": apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"body"}, Msg: "Field required"}).Detail})
+	}
+	if err := json.Unmarshal(data, &m.data); err != nil {
+		if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
+			pos := max(0, syntax.Offset-1)
+			// A completed array followed by a missing object terminator
+			// points one past the array. Keep other syntax offsets intact.
+			if syntax.Offset == int64(len(data)) && bytes.HasSuffix(bytes.TrimSpace(data), []byte("]")) && json.Valid(append(bytes.Clone(data), '}')) {
+				pos = syntax.Offset
+			}
+			return m, reply(422, fields{"detail": apix.BadJSON(pos).Detail})
+		}
+		return m, detail(422, "Input should be a valid dictionary or object to extract fields from")
+	}
+	return m, output{}
+}
+
 func waitFields(data []byte) ([]string, bool, output) {
-	m, o := bodyModel(data)
+	m, o := waitModel(data)
 	if o.Status != 0 {
 		return nil, false, o
 	}
