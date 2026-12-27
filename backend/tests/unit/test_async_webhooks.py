@@ -378,7 +378,10 @@ class TestDaySummaryWebhookJsonField:
 
         legacy_summary_str = str(self._SAMPLE_SUMMARY_JSON)
 
-        with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
+        with (
+            patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client),
+            patch("utils.webhooks.summary_is_whole", return_value=True),
+        ):
             await day_summary_webhook("uid-1", legacy_summary_str, self._SAMPLE_SUMMARY_JSON)
 
         mock_client.post.assert_called_once()

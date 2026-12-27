@@ -71,7 +71,7 @@ class _DeletionRecords:
         return _DeletionRecords(self.rows[:count])
 
     def stream(self, **kwargs):
-        return [SimpleNamespace(to_dict=lambda row=row: dict(row)) for row in self.rows]
+        return [SimpleNamespace(id=f"gone-{n}", to_dict=lambda row=row: dict(row)) for n, row in enumerate(self.rows)]
 
 
 @pytest.fixture(autouse=True)
@@ -337,6 +337,8 @@ def _created_only(created_at):
         pytest.param(_deleted(started_at=DAY - timedelta(days=9)), True, id="another day"),
         pytest.param(_deleted(deleted_at=WRITTEN - timedelta(hours=2)), True, id="deleted before the recap"),
         pytest.param(_deleted(sync_merged_into="other"), True, id="merged, words kept"),
+        pytest.param(_deleted(sync_merged_into="other", owner_deleted=True), False, id="merged, then deleted"),
+        pytest.param(_deleted(sync_merged_into="a/b"), False, id="merged, unclear where"),
     ],
 )
 def test_a_recap_without_its_conversations_ends_with_a_later_deletion_of_that_day(deletions, record, used):

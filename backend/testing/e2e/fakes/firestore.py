@@ -9,6 +9,7 @@ subcollections, where filters, batch operations, get_all, etc.
 from copy import copy, deepcopy
 from datetime import datetime, timezone
 from functools import partial
+from types import SimpleNamespace
 from typing import Optional
 
 from fake_firestore import MockFirestore
@@ -119,6 +120,14 @@ def _patch_document_id_query_ordering():
         return original_query_stream(ordered, *args, **kwargs)
 
     FakeQuery.stream = _ordered_stream
+
+    def _count(self):
+        def get(**kwargs):
+            return [[SimpleNamespace(value=len(list(self.stream(**kwargs))))]]
+
+        return SimpleNamespace(get=get)
+
+    FakeQuery.count = _count
 
 
 def _patch_document_merge_preserves_subcollections():

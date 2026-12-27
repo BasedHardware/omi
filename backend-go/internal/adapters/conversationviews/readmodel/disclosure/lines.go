@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // offsets are a line's start and end in seconds from the card's start.
@@ -72,11 +73,11 @@ func vouched(segments any, card window, owned []window) bool {
 func noSpeech(row readmodel.Row) bool {
 	lines, ok := row["transcript_segments"].([]any)
 	notes := as[map[string]any](row["structured"])
-	if !ok || len(lines) > 0 || notes["title"] != "No speech detected" || truthy(row["apps_results"]) {
+	if !ok || len(lines) > 0 || notes["title"] != "No speech detected" || playback.Truthy(row["apps_results"]) {
 		return false
 	}
 	for key, value := range notes {
-		if key != "title" && key != "emoji" && key != "category" && truthy(value) {
+		if key != "title" && key != "emoji" && key != "category" && playback.Truthy(value) {
 			return false
 		}
 	}
@@ -93,7 +94,7 @@ func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
 	default:
 		return nil, ErrHidden // _instant reads no epoch seconds
 	}
-	origin, _ := instant(row["started_at"])
+	origin, _ := playback.StoredInstant(row["started_at"])
 	var kept []any
 	for _, line := range as[[]any](row["transcript_segments"]) {
 		at, ok := lineOffsets(line)
