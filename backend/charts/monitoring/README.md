@@ -1357,19 +1357,20 @@ replica available during voluntary evictions. The existing 100Gi `standard-rwo`
 PVC is zonal to `us-central1-a`; replica 1 gets its own retained claim. Existing
 80GB retention-size and 10-day retention are preserved.
 
-Stage 1 pins the existing Service to replica 0 while the new TSDB warms.
-A separate unpinned self-monitor Service exposes both replicas and both ports.
-When restoring the native query Service, remove both temporary Service entries
-(`prometheusWarmupService` and `prometheusSelfMonitorService`) while preserving
-all other extra manifests. The workflow waits for operator reconciliation and
-checks both Ready pods, node separation and independent Bound PVCs; Helm wait
-alone cannot establish these conditions. Start the warm-up clock only after
-both replicas are ready and their self-scrape targets are healthy.
-Current alert sources include seven-day lookbacks; readiness alone is not
-query parity. After at least seven days and accepted per-replica alert-query
-comparisons, a separate change restores the native Service selector. Full
-10-day dashboard history requires ten days. Only after unpinning does this
-tolerate one pod/node loss. It does not survive loss of zone a. Required zone separation needs an eligible monitoring
+Stage 2 keeps the existing query Service (`prometheusWarmupService`) and
+the separate self-monitor Service in `extraManifests`. Both select ready
+replicas. Only the self-monitor Service has `self-monitor: "true"`, so each
+replica is scraped through one Service. The workflow checks both Ready pods,
+node separation and independent Bound PVCs after operator reconciliation.
+
+On 2026-12-27 Release accepted scrape and rule self-metrics for Stage 2
+(SCA-11346). Direct query comparisons against replica 1 were unavailable.
+Replica 0 held 5.73 days and replica 1 held 8.73 days. The size cap can
+truncate seven-day alert lookbacks and ten-day dashboard ranges differently
+on each replica. To roll back, restore the pod-0 selector on the query Service.
+
+The Service tolerates one pod or node loss. It does not survive loss of zone a.
+Required zone separation needs an eligible monitoring
 node in another zone before changing the preference to a requirement. No PVC
 migration/deletion or pool expansion is included. Recheck node capacity and
 placement before apply; these are dated measurements, not deployment receipts.
