@@ -777,6 +777,28 @@ void main() {
       });
     }
 
+    check('behind a locked screen the restore page asks nothing', (tester) async {
+      await ask(tester);
+      standing[_asked] = _held;
+      accept();
+      await until(tester, () => cleared);
+      await openApp(tester);
+      await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+      final app = tester.binding;
+      [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]
+          .forEach(app.handleAppLifecycleStateChanged);
+      statusAsked.clear();
+      await tester.pump(putOffDeletionRepeat * 3);
+      await until(tester, () => false, tries: 40);
+      expect(statusAsked, isEmpty);
+      [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]
+          .forEach(app.handleAppLifecycleStateChanged);
+      await tester.pump(putOffDeletionRepeat);
+      await until(tester, () => statusAsked.isNotEmpty);
+      expect(statusAsked, [_asked]);
+      await expectKept(tester);
+    });
+
     check('an unclear answer does not say that the account is back', (tester) async {
       await drive(tester, () async {
         final before = accountToDelete();
@@ -807,6 +829,7 @@ void main() {
       await tester.tap(find.text('Sign Out').last);
       await until(tester, () => session.uid == null);
       expect(session.uid, isNull);
+      expect(tester.widget<OmiButton>(find.byKey(const Key('restore_my_account'))).onPressed, isNull);
       // The start page that comes now is not part of this.
       await tester.pumpWidget(const SizedBox());
       session.signingOut!.complete();

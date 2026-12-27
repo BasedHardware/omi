@@ -44,28 +44,16 @@ class RestoreAccount extends StatefulWidget {
 
 class _RestoreAccountState extends State<RestoreAccount> {
   bool _busy = false;
-  bool _restoring = true;
+  bool? _restoring; // Which of the two is under way.
+  bool _left = false;
   bool _confirmFinish = false;
   bool _notUploaded = false;
-  Timer? _next;
 
   /// Nothing the person asked for is under way or done, and no question to them is open.
-  bool _idle() => mounted && !_busy && (_next?.isActive ?? false) && (ModalRoute.of(context)?.isCurrent ?? true);
+  bool _idle() => mounted && !_busy && !_left && (ModalRoute.of(context)?.isCurrent ?? true);
 
-  @override
-  void initState() {
-    super.initState();
-    final askAgain = widget.askAgain;
-    if (askAgain == null) return;
-    _next = Timer.periodic(putOffDeletionRepeat, (_) {
-      if (deletionPutOff && _idle()) unawaited(askAgain(_idle));
-    });
-  }
-
-  @override
-  void dispose() {
-    _next?.cancel();
-    super.dispose();
+  Future<void> _askAgain() async {
+    if (_idle()) await widget.askAgain?.call(_idle);
   }
 
   Future<void> _act(bool restoring) async {
@@ -96,7 +84,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
           final restored = accountToDelete();
           await settleDeletedAccount(asked.uid, AccountStanding.active, phone: widget.phone);
           if (mounted && accountToDelete() == restored) {
-            _next?.cancel();
+            _left = true;
             widget.onRestored();
           }
         } else {
@@ -104,7 +92,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
           // ignore: use_build_context_synchronously
           await clearFinishedDeletion(page, asked, token: token);
           if (stillHere()) {
-            _next?.cancel();
+            _left = true;
             widget.onFinished();
           }
         }
@@ -120,13 +108,31 @@ class _RestoreAccountState extends State<RestoreAccount> {
     }
   }
 
+  Future<void> _signOut() async {
+    setState(() {
+      _busy = true;
+      _restoring = null;
+    });
+    try {
+      await confirmAndSignOut(context);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _offerToFinish() async {
     try {
       _notUploaded = await hasRecordingsNotUploaded();
       if (mounted) setState(() => _confirmFinish = true);
     } catch (_) {
       // Erasing is not offered to somebody who can't be told what it loses.
-      if (mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      if (!mounted) return;
+      OmiFeedback.error(
+        context,
+        context.l10n.somethingWentWrong,
+        actionLabel: context.l10n.tryAgain,
+        onAction: _offerToFinish,
+      );
     }
   }
 
@@ -156,7 +162,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
   @override
   Widget build(BuildContext context) {
     final remaining = widget.status.restoreDaysRemainingAt(DateTime.now());
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: OmiColors.surface0,
       body: SafeArea(
         child: Padding(
@@ -193,16 +199,18 @@ class _RestoreAccountState extends State<RestoreAccount> {
               OmiButton(
                 key: const Key('restore_my_account'),
                 label: context.l10n.deleteRestoreButton,
+                maxLines: 3,
                 expand: true,
-                isLoading: _busy && _restoring,
+                isLoading: _busy && _restoring == true,
                 onPressed: _busy ? null : () => _act(true),
               ),
               const SizedBox(height: OmiSpacing.xs),
               if (_confirmFinish)
                 OmiButton.destructive(
                   key: const Key('finish_deleting_confirm'),
-                  isLoading: _busy && !_restoring,
+                  isLoading: _busy && _restoring == false,
                   label: context.l10n.deleteFinishNowButton,
+                  maxLines: 3,
                   expand: true,
                   onPressed: _busy ? null : _confirmFinishDeleting,
                 )
@@ -210,6 +218,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
                 OmiButton.secondary(
                   key: const Key('finish_deleting'),
                   label: context.l10n.deleteFinishButton,
+                  maxLines: 3,
                   expand: true,
                   onPressed: _busy ? null : _offerToFinish,
                 ),
@@ -220,7 +229,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
                   key: const Key('restore_page_sign_out'),
                   label: context.l10n.signOut,
                   expand: true,
-                  onPressed: _busy ? null : () => confirmAndSignOut(context),
+                  onPressed: _busy ? null : _signOut,
                 ),
               ],
             ],
@@ -228,6 +237,7 @@ class _RestoreAccountState extends State<RestoreAccount> {
         ),
       ),
     );
+    return AskAboutPutOffDeletion(ask: _askAgain, child: page);
   }
 }
 
