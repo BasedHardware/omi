@@ -10,7 +10,8 @@ import {
   setChatDraftOwner,
   writeChatDraft,
 } from '@/components/chat/chatDraft';
-import type { ClientMessage } from '@/types/conversation';
+import { uploadChatFiles } from '@/lib/api';
+import type { ClientMessage, MessageFile } from '@/types/conversation';
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock('@tschk/moonshine-next/navigation', () => ({ useRouter: () => ({ push }) }));
@@ -67,6 +68,46 @@ function typeDraft(text: string) {
 }
 
 describe('chat draft persistence', () => {
+  it('waits for all panel attachments before Enter or quick prompts can send', async () => {
+    const pending: ((files: MessageFile[]) => void)[] = [];
+    vi.mocked(uploadChatFiles)
+      .mockImplementationOnce(upload)
+      .mockImplementationOnce(upload);
+    function upload() {
+      return new Promise<MessageFile[]>((resolve) => pending.push(resolve));
+    }
+    const { container } = render(<ChatPanel />);
+    typeDraft('compare');
+    const input = screen.getByPlaceholderText('Ask anything...');
+    for (const name of ['a.txt', 'b.txt']) {
+      fireEvent.change(container.querySelector('input[type=file]')!, {
+        target: { files: [new File(['text'], name, { type: 'text/plain' })] },
+      });
+    }
+    await waitFor(() => expect(pending).toHaveLength(2));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(sendMessage).not.toHaveBeenCalled();
+    await act(async () => pending[1]([{ id: 'b' } as MessageFile]));
+    expect(screen.getByLabelText('Send message')).toBeDisabled();
+    expect(screen.getByText('Show my pending tasks')).toBeDisabled();
+    await act(async () => pending[0]([{ id: 'a' } as MessageFile]));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(sendMessage).toHaveBeenCalledWith('compare', ['a', 'b'], undefined);
+  });
+
+  it('releases the upload guard when a file has no upload receipt', async () => {
+    vi.mocked(uploadChatFiles).mockResolvedValueOnce([]);
+    const { container } = render(<ChatPanel />);
+    typeDraft('keep my text');
+    await act(async () => {
+      fireEvent.change(container.querySelector('input[type=file]')!, {
+        target: { files: [new File(['text'], 'a.txt', { type: 'text/plain' })] },
+      });
+    });
+    expect(screen.queryByText('TXT')).toBeNull();
+    expect(screen.getByLabelText('Send message')).toBeEnabled();
+  });
+
   it('uses the current-tab draft when the panel opens', () => {
     void writeChatDraft(chatDraftKeys.panel, 'half-written question');
     render(<ChatPanel />);
