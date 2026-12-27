@@ -30,6 +30,10 @@ LINK_ATTEMPTS = MetricCounter('omi_held_content_link_attempts', 'Reserved daily 
 LINK_AGE = Gauge('omi_held_content_link_oldest_age_seconds', 'Oldest unresolved link in the last or current rotation')
 LINK_OBSERVED = Gauge('omi_held_content_link_observed_at_seconds', 'Last retained rotation observation')
 
+ROTATION_AGE = Gauge('omi_held_content_retained_rotation_age_seconds', 'Age of the open retained rotation')
+ROTATION_OBSERVED = Gauge('omi_held_content_retained_rotation_observed_at_seconds', 'Last retained cursor read')
+VISITS = MetricCounter('omi_held_content_retained_visits', 'Retained checks by result, including retries', ['outcome'])
+
 
 def _settled(row: dict[str, Any]) -> bool:
     return (
@@ -61,6 +65,7 @@ def _links(row: dict[str, Any]) -> set[str]:
         or row['retained_segments'] != len(ids)
         or type(row.get('whole_audio_segments')) is not int
         or row['whole_audio_segments'] != len(ids)
+        or row.get('retained_link_non_unique')
         or row.get('retained_links_complete') is not True
     ):
         return set()
@@ -106,9 +111,19 @@ def _authorized(uid: str, row: dict[str, Any]) -> bool:
     if cap_hold_recovery.storage_disabled(uid):
         return True
     ids = _links(row)
-    # The app sends DELETE only after Undo ends. A pending marker, merge
-    # or queued deletion alone is not a carried-out owner deletion.
+    # The app sends DELETE after Undo. Acceptance can atomically write both
+    # the tombstone and deleted=True before the cleanup runner finishes.
     return bool(ids) and _deleted(uid, ids) == ids
+
+
+class _PageFull(Exception):
+    """Leave this source as the first row of the next page."""
+
+
+def _require_lookup_time() -> None:
+    left = rpc_deadline.remaining()
+    if left is not None and left < 1:
+        raise _PageFull
 
 
 def _retry_link(uid: str, snap: Any, row: dict, now: datetime) -> Any:
@@ -116,19 +131,20 @@ def _retry_link(uid: str, snap: Any, row: dict, now: datetime) -> Any:
     count = row.get('retained_link_attempts')
     receipt = row.get('retained_link_receipt')
     day = now.date().isoformat()
-    left = rpc_deadline.remaining()
     if (
-        (left is not None and left < 1)
-        or type(count) is not int
+        type(count) is not int
         or not 0 <= count < LINK_DAYS
         or not timedelta() <= now - row['retained_at'] < timedelta(days=LINK_DAYS)
         or (row.get('retained_link_day') or '') >= day
         or not isinstance(receipt, dict)
         or receipt.get('job_id') != row.get('batch_job_id')
         or not snap.update_time
-        or account_deletion_blocks_user_work(uid, fresh=True)
     ):
         return snap
+    _require_lookup_time()
+    if account_deletion_blocks_user_work(uid, fresh=True):
+        return snap
+    _require_lookup_time()
     ref = snap.reference
     reserved = ref.update(
         {'retained_link_attempts': count + 1, 'retained_link_day': day},
@@ -138,7 +154,7 @@ def _retry_link(uid: str, snap: Any, row: dict, now: datetime) -> Any:
     )
     LINK_ATTEMPTS.inc()
     links = cap_hold_recovery.retained_links(uid, row, receipt)
-    if not _links({**row, **links}) or links.get('retained_links_complete') is not True:
+    if not links.get('retained_link_non_unique') and not _links({**row, **links}):
         return snap
     ref.update(
         {**links, 'retained_link_pending': False, 'retained_link_receipt': firestore.DELETE_FIELD},
@@ -169,7 +185,7 @@ def _visit(snap: Any, choices: dict[str, bool], deleted: dict[str, dict[str, boo
                 return 'changed'
         ids = _links(row)
         if not ids:
-            return 'unknown_link'
+            return 'non_unique' if row.get('retained_link_non_unique') is True else 'unknown_link'
         seen = deleted.setdefault(uid, {})
         missing = ids.difference(seen)
         if missing:
@@ -188,8 +204,11 @@ def _check(rows: list[Any], owner: str | None = None) -> Any:
         try:
             with rpc_deadline.rpc_deadline(deadline):
                 outcome = _visit(snap, choices, deleted, owner)
+        except _PageFull:
+            break
         except Exception:
             outcome = 'deferred'
+        VISITS.labels(outcome=outcome).inc()
         counts[outcome] += 1
         if owner is None and outcome in ('unknown_link', 'deferred', 'changed'):
             row = snap.to_dict() or {}
@@ -204,7 +223,7 @@ def _check(rows: list[Any], owner: str | None = None) -> Any:
         'owner' if owner else 'daily',
         sum(n for key, n in counts.items() if key != 'oldest'),
         counts['erased'],
-        counts['unknown_link'],
+        counts['unknown_link'] + counts['non_unique'],
         counts['partial'],
         counts['deferred'] + counts['invalid'] + counts['changed'],
     )
@@ -240,11 +259,14 @@ def daily_page():
         previous = progress.to_dict() or {}
         now = datetime.now(timezone.utc)
         today = now.date().isoformat()
+        started = previous.get('before') or now
+        ROTATION_AGE.set(max(0, (now - started).total_seconds()))
+        ROTATION_OBSERVED.set(now.timestamp())
         if previous.get('completed') == today:
             _publish_age(previous.get('last_oldest'), now)
             return
         # Freeze the high-water mark so arrivals cannot keep the rotation open.
-        before = previous.get('before') or now
+        before = started
         try:
             rows = store.retained_page(before, after=previous.get('after'), firestore_client=client, limit=PAGE)
         except FailedPrecondition:
@@ -253,18 +275,20 @@ def daily_page():
         last, counts = _check(rows)
         totals = Counter(previous.get('totals') or {})
         totals.update(
-            unknown_link=counts['unknown_link'],
+            unknown_link=counts['unknown_link'] + counts['non_unique'],
             partial=counts['partial'],
             deferred=counts['deferred'] + counts['changed'] + counts['invalid'],
         )
         done = len(rows) < PAGE and (not rows or last is rows[-1])
-        after = None if done else {'path': last.reference.path, 'at': last.to_dict()['retained_at']}
+        after = previous.get('after')
+        if last is not None:
+            after = {'path': last.reference.path, 'at': last.to_dict()['retained_at']}
         start = previous.get('window_start') or before - timedelta(days=1)
         oldest = min((t for t in (previous.get('oldest'), counts.get('oldest')) if t), default=None)
         fields: dict[str, Any] = {
             'oldest': None if done else oldest,
             'last_oldest': oldest if done else previous.get('last_oldest'),
-            'after': after,
+            'after': None if done else after,
             'completed': today if done else None,
             'before': None if done else before,
             'totals': {} if done else dict(totals),
@@ -287,6 +311,8 @@ def daily_page():
         else:
             batch.create(cursor, fields)
         batch.commit(timeout=5, retry=None)
+        if done:
+            ROTATION_AGE.set(0)
         _publish_age(min((t for t in (oldest, fields['last_oldest']) if t), default=None), now)
     except Exception:
         logger.warning('event=cap_retained_recheck trigger=daily outcome=deferred')

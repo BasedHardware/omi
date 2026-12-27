@@ -578,6 +578,19 @@ def retained_links(uid: str, row: dict, receipt: dict) -> dict:
         if not isinstance(new, list) or not isinstance(updated, list):
             return {}
         ids = sorted(set(new + updated))
+        if (
+            complete
+            and len(ids) == len(new + updated) < receipt['segments'] <= 128
+            and all(isinstance(key, str) and 0 < len(key) <= 128 for key in ids)
+        ):
+            # Go compacts shared destinations and emits no ID for silence.
+            # A final response can identify candidates without proving coverage.
+            return {
+                'retained_conversation_ids': ids,
+                'retained_segments': receipt['segments'],
+                'retained_links_complete': False,
+                'retained_link_non_unique': True,
+            }
         if ids and len(ids) <= 128 and all(isinstance(key, str) and 0 < len(key) <= 128 for key in ids):
             total = result.get('total_segments')
             if (
@@ -602,6 +615,7 @@ def _retain_source(uid: str, snapshot: Any, row: dict, receipt: dict, reason: st
     job = row.get('batch_job_id')
     if (
         links.get('retained_links_complete') is not True
+        and not links.get('retained_link_non_unique')
         and isinstance(job, str)
         and go_session.is_handle(job)
         and job == row.get('whole_audio_job') == receipt.get('job_id')

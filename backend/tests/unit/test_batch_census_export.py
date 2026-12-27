@@ -2084,3 +2084,12 @@ def test_retained_link_requires_human_review_after_seven_days():
     assert 'link_observed_at_seconds' in rule['data'][0]['model']['expr']
     assert rule['data'][1]['model']['expression'] == '$A > 604800'
     assert rule['notification_settings']['repeat_interval'] == '24h'
+
+
+def test_retained_rotation_warns_after_one_day():
+    rule = next(rule for rule in _rendered_rules().rules() if rule['uid'] == 'omi-cap-rotation-age')
+    assert rule['labels']['audience'] == 'human'
+    assert not rule['notification_settings'].get('mute_time_intervals')
+    assert 'retained_rotation_age_seconds' in rule['data'][0]['model']['expr']
+    assert 'retained_rotation_observed_at_seconds' in rule['data'][0]['model']['expr']
+    assert rule['data'][1]['model']['expression'] == '$A > 86400'

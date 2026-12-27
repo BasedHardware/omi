@@ -171,6 +171,7 @@ def retained_page(
             'retained_segments',
             'retained_links_complete',
             'retained_link_pending',
+            'retained_link_non_unique',
             'retained_link_receipt',
             'retained_link_attempts',
             'retained_link_day',

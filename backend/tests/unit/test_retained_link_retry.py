@@ -208,3 +208,110 @@ def test_pending_link_does_not_block_direct_erasure_or_bypass_holds(pending, mon
     erase()
     assert not objects
     lookup.assert_not_called()
+
+
+@pytest.mark.parametrize('case', ['distinct', 'same', 'silent', 'failed', 'both', 'different_job', 'incomplete'])
+def test_only_complete_go_destinations_authorize_a_deletion_check(monkeypatch, case):
+    row = dict(batch_job_id=JOB, whole_audio_job=JOB, whole_audio_segments=2)
+    receipt = dict(RECEIPT, segments=2)
+    response = status()
+    response.update(total_segments=2, processed_segments=2, successful_segments=2)
+    result = response['result']
+    result.update(total_segments=2, new_memories=['a'], updated_memories=['b'])
+    if case == 'same':
+        result['updated_memories'] = []
+    elif case == 'silent':
+        result.update(new_memories=[], updated_memories=['b'])
+        response['successful_segments'] = 1
+    elif case == 'failed':
+        response['failed_segments'] = 1
+    elif case == 'both':
+        result['updated_memories'] = ['a', 'b']
+    elif case == 'different_job':
+        row['whole_audio_job'] = 'bp_go_' + '2' * 64
+    elif case == 'incomplete':
+        response['successful_segments'] = 1
+    monkeypatch.setattr(recovery.go_session, 'status', Mock(return_value=response))
+    evidence = recovery.retained_links('synthetic', row, receipt)
+    assert evidence['retained_links_complete'] is (case == 'distinct')
+    assert retained._links({**row, **evidence}) == ({'a', 'b'} if case == 'distinct' else set())
+
+
+def test_rotation_age_survives_restart_and_resets_only_on_commit(monkeypatch):
+    client = Mock()
+    cursor = client.collection.return_value.document.return_value
+    progress = cursor.get.return_value
+    progress.exists = True
+    start = datetime.now(timezone.utc) - timedelta(hours=25)
+    progress.to_dict.return_value = {'before': start, 'totals': {}}
+    batch = client.batch.return_value
+    batch.commit.side_effect = [RuntimeError('interrupted'), None]
+    monkeypatch.setattr(retained.cap_hold, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(retained.store, 'retained_page', lambda *a, **kw: [])
+    retained.daily_page()
+    assert retained.ROTATION_AGE._value.get() >= 25 * 3600
+    retained.daily_page()
+    assert retained.ROTATION_AGE._value.get() == 0
+
+
+@pytest.mark.parametrize('ids', [[], ['shared']])
+def test_final_compacted_result_is_incomplete_without_retries(pending, monkeypatch, ids):
+    row, fresh, lookup, objects = pending
+    row.update(whole_audio_segments=2, retained_link_receipt=dict(RECEIPT, segments=2))
+    reply = status()
+    reply.update(total_segments=2, processed_segments=2, successful_segments=2)
+    reply['result'].update(total_segments=2, new_memories=ids)
+    lookup.return_value = reply
+    # The exact same result must also end the initial settlement without pending work.
+    park = Mock()
+    monkeypatch.setattr(recovery, '_park_source', park)
+    recovery._retain_source('synthetic', fresh, row.copy(), row['retained_link_receipt'], 'retained_unknown')
+    evidence = park.call_args.args[3]
+    assert evidence['retained_link_non_unique'] and not evidence.get('retained_link_pending')
+    assert not evidence['retained_links_complete']
+    lookup.reset_mock()
+    deleted = Mock()
+    monkeypatch.setattr(retained, '_deleted', deleted)
+    for day in range(9):
+        if day:
+            row['retained_at'] -= timedelta(days=1)
+        _, counts = retained._check([fresh])
+        assert counts['non_unique'] == 1 and not counts['oldest']
+    assert row['retained_conversation_ids'] == ids and row['retained_links_complete'] is False
+    assert row['retained_link_pending'] is False and objects
+    assert lookup.call_count == 1
+    deleted.assert_not_called()
+
+
+def test_deadline_resumes_pending_tail_across_midnight_and_preserves_oldest(pending, monkeypatch):
+    row, fresh, lookup, objects = pending
+    client = Mock()
+    progress = client.collection.return_value.document.return_value.get.return_value
+    progress.exists = True
+    before = datetime.now(timezone.utc) - timedelta(days=1)
+    row['retained_at'] = before - timedelta(hours=1)
+    progress.to_dict.return_value = {'before': before}
+    first = Mock()
+    first.reference.path = 'users/synthetic/stt_cap_holds/first'
+    first.to_dict.return_value = dict(row, retained_at=before - timedelta(days=8))
+    page = Mock(side_effect=[[first, fresh], [fresh], [fresh]])
+    monkeypatch.setattr(retained.store, 'retained_page', page)
+    monkeypatch.setattr(retained.cap_hold, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(retained, '_deleted', lambda *a: set())
+    monkeypatch.setattr(retained.rpc_deadline, 'remaining', lambda: 0.4)
+    for _ in range(2):
+        retained.daily_page()
+        fields = client.batch.return_value.update.call_args.args[1]
+        assert fields['after']['path'] == first.reference.path
+        assert fields['before'] == before and fields['completed'] is None
+        assert fields['oldest'] == int(first.to_dict()['retained_at'].timestamp())
+        progress.to_dict.return_value = fields
+    lookup.assert_not_called()
+    assert row['retained_link_attempts'] == 0
+    monkeypatch.setattr(retained.rpc_deadline, 'remaining', lambda: 25)
+    retained.daily_page()
+    fields = client.batch.return_value.update.call_args.args[1]
+    assert page.call_args.kwargs['after']['path'] == first.reference.path
+    assert fields['completed'] and fields['after'] is None
+    assert fields['last_oldest'] == int(first.to_dict()['retained_at'].timestamp())
+    assert row['retained_links_complete'] and lookup.call_count == 1 and objects

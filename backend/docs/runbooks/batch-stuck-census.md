@@ -392,3 +392,27 @@ and last completed rotation. Refer unresolved links to the on-call owner for
 manual review. Never infer a destination from a timestamp or erase by age.
 Only verified destinations and final deletion records can authorize cleanup
 through this path. A link can remain unknown after its status record has gone.
+
+For `omi-cap-rotation-age`, an open rotation has lasted over 24 hours.
+Check the index, cursor observation time, scheduler responses and
+`omi_held_content_retained_visits_total` by outcome. The alarm requires
+a cursor read within 30 minutes. A disabled sweep stops daily retries
+and needs a scheduler check. Restore the visitor before enabling writes.
+
+At one scheduled page every two minutes, 720 pages of 800 manifests
+budget 576,000 returned rows per day. This is a planning ceiling for
+scheduled page queries only. The 30-second processing limit may leave
+an unread tail that the next query fetches again. Each tick also reads
+the cursor. Each visited owner costs a fresh preference lookup per page.
+Each distinct live destination normally costs two reads (card and marker).
+Budget another 50 manifests per direct owner request. Replays, retries,
+merges, final deletion checks, holds and link updates incur separate reads.
+A complete rotation may take multiple days. Check latency and read costs
+before increasing the page size. An unresolved or shared source stays closed.
+
+On a short page budget the next sweep resumes at the first unvisited
+row, even across UTC midnight. The frozen cutoff excludes new arrivals
+until the next rotation. When the final response has fewer distinct
+destinations than successful segments, count it as `non_unique`, keep
+the candidate IDs and stop retrying. It remains part of unknown linkage
+in the window. A candidate ID alone never authorizes erasure.

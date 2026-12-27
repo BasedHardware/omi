@@ -342,6 +342,28 @@ def rules() -> list[dict]:
         safe_next_action='Request a manual review. Never treat age or incomplete linkage as authority to erase.',
     )
     rendered.append(link_review)
+    rotation_age = paid_age.replace('paid_oldest', 'retained_rotation')
+    rotation_clock = paid_clock.replace('paid_observed', 'retained_rotation_observed')
+    rotation = _blind_rule(
+        'omi-cap-rotation-age',
+        'Held source rotation older than one day',
+        f'max({rotation_age} and (time() - {rotation_clock} < 1800))',
+        'The retained source cursor has not finished its open rotation within one day.',
+        threshold=86400,
+        pending='5m',
+    )
+    rotation['noDataState'] = 'OK'
+    rotation['data'][0]['datasourceUid'] = 'gmp-cloud-run'
+    rotation['data'][0]['model']['datasource']['uid'] = 'gmp-cloud-run'
+    rotation['labels'].update(queue='cap_hold', severity='warning')
+    rotation['notification_settings'].update(group_wait='5m', group_interval='1h', repeat_interval='24h')
+    rotation['annotations'].update(
+        scope='Dated retained sources with a recently observed cursor.',
+        user_impact='A slow rotation can delay owner requests and link verification.',
+        verification='Check index readiness, visits, deferred checks and sweep duration.',
+        safe_next_action='Check the read budget before changing capacity. Preserve the cursor and hold checks.',
+    )
+    rendered.append(rotation)
     snapshot_blind = _blind_rule(
         SNAPSHOT_BLIND_UID,
         'Batch stuck-state census has not completed',
