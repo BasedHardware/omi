@@ -377,3 +377,18 @@ alert or dashboard to production.
 `disabled` without sampling; existing series then go stale and the snapshot
 blind alarm fires, which is the intended signal. Removing the scheduler job is a
 complete rollback: nothing else reads this signal. For queue flow counters, set `QUEUE_FLOW_METRICS_ENABLED=false` on the emitters.
+
+### Held source link review
+
+The daily retained-source rotation follows processing settlement. It reserves at most
+one lookup per source per UTC day and stops at seven attempts or seven days.
+A restarted page keeps its reservation. The source stays closed to playback and
+recognition while the work is pending. Owner and account deletion keep their
+existing hold checks.
+
+For `omi-cap-link-review`, check the oldest pending age and observation time
+alongside `omi_held_content_link_attempts_total`. The age covers the current
+and last completed rotation. Refer unresolved links to the on-call owner for
+manual review. Never infer a destination from a timestamp or erase by age.
+Only verified destinations and final deletion records can authorize cleanup
+through this path. A link can remain unknown after its status record has gone.

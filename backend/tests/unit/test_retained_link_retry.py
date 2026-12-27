@@ -190,7 +190,19 @@ async def test_overlapping_go_pages_release_one_reservation_and_keep_original(ar
 
     def publish(client, uid, commit):
         with guard:
-            return commit(client.transaction())
+            tx = client.transaction()
+            write = tx.set
+
+            def apply(ref, fields, **options):
+                if ref.path[2] == 'hourly_usage':
+                    # StrictFirestore has no hourly usage merge implementation.
+                    assert options == {'merge': True}
+                    assert ref.path not in client.rows
+                    return write(ref, fields)
+                return write(ref, fields, **options)
+
+            tx.set = apply
+            return commit(tx)
 
     monkeypatch.setattr(reservations.backfill_usage, 'publish', publish)
     monkeypatch.setattr(recovery.go_backfill, 'terminal_hold', terminal)
@@ -202,6 +214,7 @@ async def test_overlapping_go_pages_release_one_reservation_and_keep_original(ar
     monkeypatch.setattr(redrive.store, 'discover', lambda kind, **kw: [snap] if kind == 'handoff' else [])
     await asyncio.gather(redrive.sweep(), redrive.sweep())
     debit.assert_called_once()
+    assert [v for k, v in db.rows.items() if len(k) == 4 and k[2] == 'hourly_usage'] == [{'seconds': 1}]
     assert db.rows[res]['entries'] == {}
     assert db.rows[key]['state'] == 'retained' and db.rows[key]['retained_links_complete']
     assert objects
