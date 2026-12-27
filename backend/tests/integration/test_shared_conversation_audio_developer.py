@@ -15,12 +15,15 @@ from utils.other import storage
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.parametrize('kind', ['claim', 'listing', None])
+@pytest.mark.parametrize('kind', ['claim', 'listing', 'ended', None])
 @pytest.mark.parametrize('cascade', [False, True])
 def test_the_developer_delete_uses_the_same_rule(plane, route, audio, monkeypatch, kind, cascade):  # noqa: F811
-    share(plane, kind) if kind else card(plane, RID, recording=True, claims=[])
+    share(plane, 'claim' if kind == 'ended' else kind) if kind else card(plane, RID, recording=True, claims=[])
+    seen = {'status': 'in_progress'} if kind == 'ended' else {}  # It ends after the request read it.
     before = _row(plane, RID).get().update_time
-    monkeypatch.setattr(developer.conversations_db, 'get_conversation', lambda *_: _row(plane, RID).get().to_dict())
+    monkeypatch.setattr(
+        developer.conversations_db, 'get_conversation', lambda *_: {**_row(plane, RID).get().to_dict(), **seen}
+    )
     monkeypatch.setattr(storage, 'delete_owner_prompt_embedding_cache', MagicMock())
     for name in ('delete_vector', 'delete_transcript_chunk_vectors'):
         monkeypatch.setattr(developer.vector_db, name, MagicMock())
@@ -38,8 +41,8 @@ def test_the_developer_delete_uses_the_same_rule(plane, route, audio, monkeypatc
     route.app.dependency_overrides[developer.get_auth_for_conversation_delete] = lambda: auth
     with TestClient(route.app) as client:
         response = client.delete(f'/v1/dev/user/conversations/{RID}', params={'cascade': cascade})
-    if kind:
+    if kind in ('claim', 'listing'):
         assert response.status_code == 404 and audio.exists() and untouched(plane, before)
     else:
         assert response.status_code == 200, response.text
-        assert not audio.exists()
+        assert not audio.exists() and not _row(plane, RID).get().exists

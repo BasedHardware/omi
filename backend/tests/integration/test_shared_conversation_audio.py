@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
+from google.cloud import firestore
 import pytest
 
 from database import conversation_batch_purge_jobs as purge, conversation_merge_jobs, conversation_tombstones
@@ -162,13 +163,19 @@ def test_a_visible_conversation_is_always_deleted(plane, route, audio, monkeypat
     assert not _row(plane, RID).get().exists
 
 
-def test_a_recording_in_progress_is_deleted_also_after_it_ends(plane, route, audio, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize('times_kept', [True, False])
+def test_a_recording_in_progress_is_deleted_also_after_it_ends(
+    plane, route, audio, monkeypatch, times_kept
+):  # noqa: F811
     """The app shows a recording while it runs, so its delete is the person's."""
     share(plane, 'claim')
     _row(plane, RID).update({'status': 'in_progress'})
     conversation_tombstones.accept_deletion(plane.uid, RID)
     assert _row(plane, RID).get().to_dict()['deleted']
     _row(plane, RID).update({'status': 'completed'})
+    if not times_kept:  # The mark's times are optional.
+        mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/{RID}')
+        mark.update({'open_at_delete': firestore.DELETE_FIELD})
     _drain_erasures(monkeypatch, route)
     assert not _row(plane, RID).get().exists
 
@@ -224,6 +231,25 @@ def test_an_answer_that_needs_a_follow_up_names_its_reason(plane, route, audio, 
     assert delete(route).status_code == (204 if marked else 503)
     assert audio.exists()
     assert ('reason=holder_has_delete_record' if marked else 'reason=too_many_listings') in caplog.text
+
+
+def test_a_failed_read_for_the_log_changes_no_answer(plane, route, audio, monkeypatch):  # noqa: F811
+    share(plane, 'claim')
+    failed = MagicMock(side_effect=ServiceUnavailable('busy'))
+    monkeypatch.setattr(conversation_tombstones, 'deletion_of', failed)
+    assert delete(route).headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+    failed.assert_called_once()
+    assert audio.exists()
+
+
+@pytest.mark.parametrize('mark', [{'kept_by_merge': True}, {'sync_merged_into': 'other'}])
+def test_the_mark_of_a_merge_is_not_a_delete(plane, route, audio, mark):  # noqa: F811
+    share(plane, 'claim')
+    _row(plane, RID).update({'deleted': True})
+    plane.client.document(f'users/{plane.uid}/deleted_conversations/{RID}').set(mark)
+    with pytest.raises(conversation_tombstones.RecordingInUse):
+        conversation_tombstones.accept_deletion(plane.uid, RID)
+    assert audio.exists()
 
 
 def test_a_claim_follows_a_merge_to_the_living_conversation(plane, route, audio):  # noqa: F811
