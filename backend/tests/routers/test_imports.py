@@ -202,6 +202,8 @@ class _FakeUserDoc:
         self._store = store
 
     def collection(self, name):
+        if name in {'review_changes', 'review_proposals', 'review_answers'}:
+            return SimpleNamespace(stream=lambda: [])
         assert name == 'conversations'
         return _FakeConversationsCollection(self._store)
 

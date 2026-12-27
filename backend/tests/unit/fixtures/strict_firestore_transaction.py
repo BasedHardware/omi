@@ -441,6 +441,8 @@ class StrictFirestoreDocument:
                 ],
                 # speech_profile_deletion: whether a merge has taken its source over.
                 ['deleted', 'transcript_corrections_moved_to'],
+                # review_erasure: the time a quote keeps of its conversation.
+                ['started_at', 'created_at'],
                 *_EARLY_RECORDING_FIELDS,
             ):
                 raise UnsupportedFirestoreOperationError(

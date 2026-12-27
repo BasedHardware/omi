@@ -36,6 +36,11 @@ def _date(value):
     return None
 
 
+def spoken_at(conversation):
+    """The time a quote keeps of its conversation. Deleting the conversation finds the quote by it."""
+    return _date(conversation.get('started_at') or conversation.get('created_at'))
+
+
 def _utf16_offset(text):
     # Dart indexes UTF-16 code units; an emoji before the quote must not shift the highlight.
     return len(text.encode('utf-16-le')) // 2
@@ -94,7 +99,7 @@ def build_context(item, source, *, load_conversation=None):
         or (row.get('structured') or {}).get('title')
         or row.get('title')
         or '',
-        conversation_date=_date(row.get('started_at') or row.get('created_at')),
+        conversation_date=spoken_at(row),
         segments=lines,
         main_index=indices.index(index),
         quote_start=_utf16_offset(shown[: match - start]) if highlight else None,
