@@ -280,10 +280,16 @@ def test_undo_follows_people_into_nested_groups_and_manual_merge_releases_them(s
             dream_tools.apply_edit(UID, merge(root, other), seen)
     assert 'redirect_entity_id' not in store.rows.get(('users', UID, 'knowledge_nodes', 'person:' + other), {})
     with review_store.user_request_authority(UID):
-        assert dream_tools.apply_edit(UID, merge(root, other), seen, authority='user') == 'applied'
+        assert dream_tools.apply_edit(UID, merge(other, root), seen, authority='user') == 'applied'
     for key in review_people.keys(('person:left', 'person:right')):
         assert ('users', UID, 'review_do_not_redo', review_store.safe_id(key)) not in store.rows
     final = latest_change_id()
+    # With C <- A, D <- C, B <- D, splitting D <- C first would detach A
+    # while the original A/B block is still held by the B <- D journal.
+    before = deepcopy(store.rows)
+    with pytest.raises(review_store.ReviewConflict, match='newer people merge'):
+        review_changes.set_undone(UID, intermediate[-1], True)
+    assert store.rows == before
     for undone in (True, False, True):
         review_changes.set_undone(UID, final, undone)
         original = review_people.keys(('person:left', 'person:right'))[0]

@@ -504,10 +504,15 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         pair_keys = review_people.keys(merge)
         clear = {}
         update: dict[str, Any] = {'change': change}
-        if pair_keys and not undone:
+        if pair_keys:
             roots = {target.id: current for collection, target, _, current in rows if collection == 'knowledge_nodes'}
-            clear = review_people.markers(uid, merge, tx=tx, roots=roots)
-            update['lifted_people_keys'] = sorted(clear)
+            # A newer merge may own the earlier blocks for this whole group.
+            # Undo it first, even if it changed only the survivor's redirect.
+            if undone and (merge[0] not in roots or roots[merge[0]].get('redirect_entity_id')):
+                raise store.ReviewConflict('Undo the newer people merge first')
+            if not undone:
+                clear = review_people.markers(uid, merge, tx=tx, roots=roots)
+                update['lifted_people_keys'] = sorted(clear)
         mutations = [memory_ledger.mutation('undo_agent_edit' if undone else 'redo_agent_edit', change_id=change_id)]
         if merge:
             if undone:

@@ -35,7 +35,8 @@ A person keeps `person:{people id}` and a project keeps its workstream id.
   pairs split across nested groups. A malformed tree or a merge requiring more
   than 16 cross-group pairs returns a conflict. An explicit owner merge or Redo
   clears the pair's markers in the merge transaction. Undo restores the specific
-  blocks that merge lifted. Other edits retain suppression after Redo.
+  blocks that merge lifted. If its survivor has since merged into another
+  person, undo the outer merge first. Other edits retain suppression after Redo.
 - Dream entity summaries write the derived `entity_pages` cache through the
   same journal. The existing facts remain authoritative.
 
