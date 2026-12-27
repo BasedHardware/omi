@@ -503,9 +503,9 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         merge = data.get('entity_merge')
         pair_keys = review_people.keys(merge)
         clear = {}
-        update = {'change': change}
+        update: dict[str, Any] = {'change': change}
         if pair_keys and not undone:
-            roots = {target.id: current for _, target, _, current in rows}
+            roots = {target.id: current for collection, target, _, current in rows if collection == 'knowledge_nodes'}
             clear = review_people.markers(uid, merge, tx=tx, roots=roots)
             update['lifted_people_keys'] = sorted(clear)
         mutations = [memory_ledger.mutation('undo_agent_edit' if undone else 'redo_agent_edit', change_id=change_id)]

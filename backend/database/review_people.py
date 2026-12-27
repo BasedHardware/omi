@@ -53,7 +53,7 @@ def _groups(uid, pair, tx, roots):
     frontier = {root: (side, None) for side, root in enumerate(pair)}
     nodes = store.user(uid).collection('knowledge_nodes')
     while frontier:
-        if roots is None:
+        if roots is None or not frontier.keys() <= roots.keys():
             refs = [nodes.document(key) for key in frontier]
             rows = store.client().get_all(refs, transaction=tx, field_paths=['merged_entity_ids', 'redirect_entity_id'])
             roots = {snap.id: snap.to_dict() or {} for snap in rows}
