@@ -3,6 +3,7 @@ package apidreplay
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -52,7 +53,7 @@ func replayRedis(t *testing.T, rdb *redisx.Client, c parityCase) *redisx.Client 
 	return served
 }
 
-func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid string, c parityCase) {
+func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid, project string, c parityCase) {
 	t.Helper()
 	ctx := t.Context()
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
@@ -60,11 +61,27 @@ func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid string, c parityCase)
 		reserveChatMarker(t, rdb, c)
 	}
 	for key, value := range c.Given.Redis {
-		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
+		if _, setErr := rdb.Do(ctx, "SET", strings.ReplaceAll(key, projectMark, project), value); setErr != nil {
 			t.Fatal(setErr)
 		}
 	}
-	for key, set := range c.Given.RedisZSets {
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		writers := `fsr:s4:v2:["usage_month_cache","` + uid + `"]:writers`
+		for _, token := range c.Given.RedisSets[writers] {
+			if _, setErr := rdb.Do(ctx, "SADD", writers, token); setErr != nil {
+				t.Fatal(setErr)
+			}
+		}
+	}
+	// Fair-use scores are strings. seedSpeech seeds and checks those counters.
+	if len(c.Given.RedisZSets) == 0 || strings.HasPrefix(c.ID, "fair-use-") {
+		return
+	}
+	var sets map[string]map[string]int
+	if err := json.Unmarshal(c.Given.RedisZSets, &sets); err != nil {
+		t.Fatal(err)
+	}
+	for key, set := range sets {
 		for member, score := range set {
 			if _, setErr := rdb.Do(ctx, "ZADD", key, strconv.Itoa(score), member); setErr != nil {
 				t.Fatal(setErr)

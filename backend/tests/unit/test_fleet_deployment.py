@@ -146,6 +146,8 @@ def test_integration_gmp_profile_adds_revision_attribution_and_batch_dispatch_co
     keep['regex'] = (
         'omi_mcp_get_conversations_(results|read_failures)_total|'
         'list_read_(requests_total|documents_total|seconds_(bucket|sum|count))|'
+        # Only Integration trials the opt-in CPU sampler; the sync profiles drop it.
+        'omi_cpu_((group|module)_samples|(gc|handler|pool|process|sampler)_seconds)_total|'
         'omi_external_list_(http_requests|conversation_503)_total|' + keep['regex']
     )
     keep['regex'] = keep['regex'].replace(

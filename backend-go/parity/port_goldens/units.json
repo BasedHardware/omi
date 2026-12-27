@@ -104,6 +104,46 @@
       ],
       "routes": []
     },
+    "device-diagnostics": {
+      "python_sources": [
+        "backend/routers/device_diagnostics.py",
+        "backend/utils/other/endpoints.py",
+        "backend/database/legal_holds.py",
+        "backend/utils/other/device_diagnostics_storage.py",
+        "backend/utils/other/storage.py"
+      ],
+      "routes": [
+        "POST /v1/mobile/device-diagnostics"
+      ]
+    },
+    "dream-cohort": {
+      "python_sources": [
+        "backend/routers/dream_cohort.py",
+        "backend/config/dream_agent.py",
+        "backend/config/dream_control.py",
+        "backend/database/conversation_effect_fence.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "PUT /v1/users/release-channel"
+      ]
+    },
+    "fair-use": {
+      "python_sources": [
+        "backend/routers/fair_use_admin.py",
+        "backend/database/fair_use.py",
+        "backend/database/serving_query_reads.py",
+        "backend/utils/fair_use.py",
+        "backend/utils/fair_use_disclosure.py",
+        "backend/utils/admin_key.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/admin/fair-use/case/{case_ref}",
+        "GET /v1/admin/fair-use/flagged",
+        "GET /v1/fair-use/status"
+      ]
+    },
     "memory-history": {
       "python_sources": [
         "backend/routers/memories.py",
@@ -269,14 +309,20 @@
       "python_sources": [
         "backend/config/app_channel.py",
         "backend/config/conversations_v3.py",
+        "backend/config/firestore_read_levers.py",
+        "backend/config/monthly_usage.py",
+        "backend/config/support_credit.py",
         "backend/database/auth.py",
         "backend/database/conversation_search_index_jobs.py",
         "backend/database/conversations.py",
         "backend/database/conversations_v3_live.py",
+        "backend/database/fsr_read_cache.py",
         "backend/database/home_feed_writer.py",
         "backend/database/legal_holds.py",
+        "backend/database/monthly_usage_totals.py",
         "backend/database/people_stats_cache.py",
         "backend/database/redis_db.py",
+        "backend/database/user_usage.py",
         "backend/models/conversation.py",
         "backend/models/structured.py",
         "backend/routers/conversations.py",
@@ -294,7 +340,8 @@
         "backend/utils/conversations/v3/sync_repeats.py",
         "backend/utils/other/endpoints.py",
         "backend/utils/speakers/display.py",
-        "backend/utils/subscription.py"
+        "backend/utils/subscription.py",
+        "backend/utils/support_credit.py"
       ],
       "routes": [
         "DELETE /v1/conversations/{conversation_id}/calendar-event",

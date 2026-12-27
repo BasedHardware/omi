@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 import httpx
@@ -51,6 +51,19 @@ def _external_task_id(result: Dict[str, Any]) -> Optional[str]:
     if isinstance(external_id, str) and external_id:
         return external_id
     return None
+
+
+def _all_day_due(action_item: Dict[str, Any]) -> Optional[date]:
+    """The calendar day of a date-only reminder, which is stored with ``due_at`` null on purpose."""
+    due = action_item.get("due")
+    if action_item.get("due_at") or not isinstance(due, dict) or due.get("kind") != "date":
+        return None
+    try:
+        return date.fromisoformat(due["date"])
+    except (KeyError, TypeError, ValueError):
+        # An unreadable day must not stop the export of the task itself.
+        logger.warning("Exporting task without its unreadable all-day date item=%s", action_item.get("id"))
+        return None
 
 
 class _CloudAttempt:
@@ -166,9 +179,6 @@ async def _sync_to_cloud_service(
                 attempt.note("not_sent")
             return {"synced": True, "platform": app_key, "reason": "already_exported"}
 
-    if attempt is not None and not attempt.begin_provider(app_key):
-        return {"synced": False, "reason": "lease_lost"}
-
     async with httpx.AsyncClient(timeout=10.0) as client:
         result = await create_task_internal(
             uid=uid,
@@ -176,8 +186,13 @@ async def _sync_to_cloud_service(
             integration=integration,
             title=action_item["description"],
             due_date=action_item.get("due_at"),
+            due_day=_all_day_due(action_item),
             client=client,
+            before_create=attempt.begin_provider if attempt is not None else None,
         )
+
+    if result.get("error_code") == "lease_lost":
+        return {"synced": False, "reason": "lease_lost"}
 
     if result.get("success"):
         external_id = _external_task_id(result)
