@@ -213,6 +213,7 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
         decision = LanguageDecision(code.lower(), float(confidence), 'audio_lid', seconds)
         return decision, outcome
     except server_text_send.SourceUnavailable:
+        record_breaker_other_failure(ENDPOINT_LID)  # Nothing was sent: release a half-open trial.
         raise
     except Exception as e:
         if sent and guard.refused(e):

@@ -1,9 +1,12 @@
 # Voice teaching on recordings
 
-Owner and person teaching use the current transcript intervals and check the audio clock for each cut and search.
+Audio teaching for owners and people uses the current transcript intervals and checks the audio clock for each cut and search.
 Workers check the source before each speech or embedding request, including retries. Both profile transactions
-check the recording claims, cuts, blocks and relevant delete records before publishing. A changed recording or
-unavailable read uses the existing job retry. A label spanning conversations teaches from the lines still present.
+check the recording claims, cuts, blocks and relevant delete records before publishing. The final claim can grow at its end during teaching.
+Other boundary changes and unavailable reads use the existing job retry. A label spanning conversations teaches from the lines still present.
+
+With vector enrolment enabled, person labels on recording rows stop before audio teaching. The person audio
+path on those rows applies when vector enrolment is disabled or fails.
 
 Voice prompts check the source before using cached evidence and before saving verification results. An unavailable
 source read leaves the list eligible for another check. No new flag or wire change.

@@ -11,7 +11,6 @@ import numpy as np
 from database import conversations as conversations_db
 from database.conversation_disclosure import audio_window_present
 from database.speaker_profile_authority import publication_fields
-from utils.async_tasks import create_named_task
 from database import speaker_learning as speaker_learning_db
 from database import users as users_db
 from database import voice_profiles as voice_profiles_db
@@ -1193,48 +1192,32 @@ async def extract_speaker_samples(
             return outcome
         expected_updated_at = person.get('updated_at')
 
-        def upload():
+        def publish():
+            # One worker call, so a cancelled job cannot reconcile an upload whose transaction is still running.
             check_source()
-            return upload_person_speech_sample_from_bytes(sample_audio, uid, person_id, sample_rate)
-
-        cancelled = False
-
-        async def publish():
-            path = await run_blocking(storage_executor, upload)
+            path = upload_person_speech_sample_from_bytes(sample_audio, uid, person_id, sample_rate)
             old_samples = None
             try:
-                if not cancelled:
-                    old_samples = await run_blocking(
-                        db_executor,
-                        users_db.replace_person_speech_profile,
-                        uid,
-                        person_id,
-                        expected_updated_at,
-                        path,
-                        transcript,
-                        embedding_list,
-                        conversation_id,
-                        contributing_ids,
-                        speech_seconds=clean_seconds,
-                        expected_receipt_generation=receipt.get('generation', 0),
-                        **publication_fields(conversation),
-                        **_audio_enrollment_kwargs(enrollment_guard),
-                    )
-                return path, old_samples
+                old_samples = users_db.replace_person_speech_profile(
+                    uid,
+                    person_id,
+                    expected_updated_at,
+                    path,
+                    transcript,
+                    embedding_list,
+                    conversation_id,
+                    contributing_ids,
+                    speech_seconds=clean_seconds,
+                    expected_receipt_generation=receipt.get('generation', 0),
+                    **publication_fields(conversation),
+                    **_audio_enrollment_kwargs(enrollment_guard),
+                )
             finally:
-                if old_samples is None and not await run_blocking(
-                    db_executor, users_db.person_references_sample, uid, person_id, path
-                ):
-                    await run_blocking(storage_executor, delete_sample_from_storage, path)
+                if old_samples is None and not users_db.person_references_sample(uid, person_id, path):
+                    delete_sample_from_storage(path)
+            return path, old_samples
 
-        # Let the worker settle before reconciling a unique upload against the committed profile.
-        publication = create_named_task(publish(), name='publish-person-speech')
-        try:
-            path, old_samples = await asyncio.shield(publication)
-        except asyncio.CancelledError:
-            cancelled = True
-            await publication
-            raise
+        path, old_samples = await run_blocking(storage_executor, publish)
         if old_samples is None:
             outcome = 'stale_assignment'
             return outcome

@@ -13,6 +13,24 @@ def recording_snapshot(row):
     return {key: row.get(key) for key in RECORDING_FIELDS}
 
 
+def same_recording(row, checked):
+    current = recording_snapshot(row)
+    if current == checked:
+        return True
+    if any(current[key] != checked[key] for key in ('deleted_spans', recording_cuts.SEND_BLOCKED)):
+        return False
+
+    # An open conversation can extend its last interval as speech arrives. Preserve every earlier boundary.
+    def intervals(snapshot):
+        return sorted(snapshot['claims'] or [], key=lambda c: (c['start'], c['end'], c['conversation_id']))
+
+    before, after = intervals(checked), intervals(current)
+    if not before or not after or before[:-1] != after[:-1]:
+        return False
+    last = before[-1]
+    return after[-1]['end'] > last['end'] and after[-1] == {**last, 'end': after[-1]['end']}
+
+
 def publication_fields(row) -> dict[str, Any]:
     # Versioned sources also bind the absence of any recording fields.
     if row.get('updated_at') is None and not any(key in row for key in RECORDING_FIELDS):
@@ -71,7 +89,7 @@ def current_source(
     # scope; its speech must not publish either.
     if not raw or _unavailable(raw) or raw.get('discarded') or raw.get('is_locked'):
         return None
-    if checked_recording is not None and recording_snapshot(raw) != checked_recording:
+    if checked_recording is not None and not same_recording(raw, checked_recording):
         raise RuntimeError('Voice teaching source changed')
     if publication_client is not None and source_deleted(
         publication_client, uid, conversation_id, raw, transaction=transaction

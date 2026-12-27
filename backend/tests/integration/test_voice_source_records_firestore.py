@@ -244,10 +244,16 @@ def test_publication_uses_current_source(recording, monkeypatch, target):
 
 
 @pytest.mark.parametrize('target', ['owner', 'person'])
-@pytest.mark.parametrize('change', ['marker', 'claims', 'cut'])
-def test_publication_uses_current_recording(recording, monkeypatch, target, change):
+@pytest.mark.parametrize('change', ['marker', 'claims', 'cut', 'shrink', 'split', 'move', 'grow'])
+@pytest.mark.parametrize('phase', ['verify', 'store'])
+def test_publication_uses_current_recording(recording, monkeypatch, target, change, phase):
     w = recording
     files = w.rows['rec'].pop('audio_files')
+    if change == 'move':
+        first = w.rows['rec']['claims'][0]
+        boundary = audio.AT + timedelta(seconds=20)
+        w.rows['rec']['claims'].append(dict(conversation_id='next', start=boundary, end=first['end']))
+        first['end'] = boundary
     save(w, 'rec', [0], audio_files=[], status='in_progress')
     save(w, 'card', [0])
     models = Models(monkeypatch, target)
@@ -265,22 +271,45 @@ def test_publication_uses_current_recording(recording, monkeypatch, target, chan
     retired = []
     monkeypatch.setattr(people, 'delete_sample_from_storage', retired.append)
 
-    def publish(*args, **kwargs):
+    def update_recording():
         if change == 'marker':
             monkeypatch.setattr(tomb, '_plan_recordings', lambda *a, **kw: [])
             tomb.accept_deletion(w.uid, 'card', expected_exists=True, voice_samples_too=False)
         elif change == 'claims':
             ref.update({'claims': []})
-        else:
+        elif change == 'cut':
             span = dict(
                 conversation_id='other', start=audio.AT + timedelta(seconds=22), end=audio.AT + timedelta(seconds=23)
             )
             ref.update({'deleted_spans': [span]})
+        else:
+            claims = ref.get().to_dict()['claims']
+            boundary = audio.AT + timedelta(seconds=5)
+            if change == 'grow':
+                claims[-1]['end'] += timedelta(seconds=5)
+            else:
+                if change == 'split':
+                    claims.append({**claims[0], 'start': boundary + timedelta(seconds=10)})
+                if change == 'move':
+                    claims[1]['start'] = boundary
+                claims[0]['end'] = boundary
+            ref.update({'claims': claims})
+
+    def publish(*args, **kwargs):
+        if phase == 'store':
+            update_recording()
         return store(*args, **kwargs)
 
+    if phase == 'verify':
+        models.on_verify = update_recording
     monkeypatch.setattr(module, name, publish)
     outcome = asyncio.run(learning._execute_job(w.uid, 'rec', job))
-    assert models.heard == ['first', 'embedding'] and not taught(w, target)
+    if change == 'grow':
+        assert outcome == 'stored' and taught(w, target)
+        assert models.heard == ['first', 'embedding'] and not retired
+        return
+    assert not taught(w, target)
+    assert models.heard == (['first'] if phase == 'verify' else ['first', 'embedding'])
     if change != 'marker':
         assert outcome == 'error'
-    assert retired == (['sample.wav'] if target == 'person' else [])
+    assert retired == (['sample.wav'] if target == 'person' and phase == 'store' else [])

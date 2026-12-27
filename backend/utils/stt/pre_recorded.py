@@ -767,7 +767,10 @@ def modulate_prerecorded_from_bytes(
         long_finish_metrics.observe('modulate', burn_seconds, 'billable')
         return modulate_batch_words(response.json(), return_language, language)
 
-    except (TranscriptionFailure, server_text_send.SourceUnavailable):
+    except server_text_send.SourceUnavailable:
+        record_breaker_other_failure(ENDPOINT_STT)  # Nothing was sent: release a half-open trial.
+        raise
+    except TranscriptionFailure:
         # Typed terminal failures never retry and never re-wrap into the
         # generic RuntimeError (which erases the outcome the sync job counts).
         raise

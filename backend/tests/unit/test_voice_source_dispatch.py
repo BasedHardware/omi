@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import threading
 from unittest.mock import Mock
 
 import httpx
@@ -13,7 +14,7 @@ from tests.unit.test_speaker_learning_pool import world  # noqa: F401
 from tests.unit.test_speaker_tag_prompts_service import NOW, World
 from utils import speaker_sample
 from utils.speaker_tag_prompts import service
-from utils.stt import pre_recorded as stt, speaker_embedding
+from utils.stt import batch_language, pre_recorded as stt, server_text_send, speaker_embedding, vendor_guard
 
 PCM = b'\x01\x00' * (service.CLIP_SAMPLE_RATE * 6)
 TEXT = 'one two three four five six'
@@ -150,7 +151,21 @@ def test_teaching_worker_checks_before_embedding(world, monkeypatch):
     post.assert_not_called()
 
 
-async def test_cancelled_upload_reconciles_sample(world, monkeypatch):
+@pytest.fixture
+def storage_calls(monkeypatch):
+    calls = []
+    submit = pool.teaching.storage_executor.submit
+
+    def track(*args, **kwargs):
+        future = submit(*args, **kwargs)
+        calls.append(future)
+        return future
+
+    monkeypatch.setattr(pool.teaching.storage_executor, 'submit', track)
+    return calls
+
+
+async def test_cancelled_upload_reconciles_sample(world, monkeypatch, storage_calls):
     pool.set_conversation(world, pool.conversation([pool.seg('s1', 0, 12)]))
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
@@ -163,8 +178,66 @@ async def test_cancelled_upload_reconciles_sample(world, monkeypatch):
     monkeypatch.setattr(pool.teaching, 'upload_person_speech_sample_from_bytes', cancel)
     with pytest.raises(asyncio.CancelledError):
         await pool.teaching.extract_speaker_samples(pool.UID, pool.PERSON, pool.CONV, ['s1'])
-    assert len(world.uploads) == 1 and world.deleted == world.uploads
-    assert not world.store.rows[pool.PERSON_PATH].get('speech_samples')
+    await asyncio.wrap_future(storage_calls[-1])
+    assert len(world.uploads) == 1
+    samples = world.store.rows[pool.PERSON_PATH].get('speech_samples') or []
+    assert (samples, world.deleted) in [(world.uploads, []), ([], world.uploads)]
+
+
+def test_loop_shutdown_during_store_keeps_published_sample(world, monkeypatch, storage_calls):
+    pool.set_conversation(world, pool.conversation([pool.seg('s1', 0, 12)]))
+    started, resume = threading.Event(), threading.Event()
+    authorize = pool.users.person_teaching_authorized
+
+    def pause_transaction(*args, **kwargs):
+        started.set()
+        assert resume.wait(10)
+        return authorize(*args, **kwargs)
+
+    monkeypatch.setattr(pool.users, 'person_teaching_authorized', pause_transaction)
+
+    async def stop_during_store():
+        task = asyncio.create_task(pool.teaching.extract_speaker_samples(pool.UID, pool.PERSON, pool.CONV, ['s1']))
+        assert await asyncio.to_thread(started.wait, 5)
+        assert not task.done()
+
+    try:
+        asyncio.run(stop_during_store())
+    finally:
+        resume.set()
+    storage_calls[-1].result(timeout=5)
+    assert len(world.uploads) == 1 and not world.deleted
+    assert world.store.rows[pool.PERSON_PATH]['speech_samples'] == world.uploads
+
+
+@pytest.mark.parametrize('endpoint', [vendor_guard.ENDPOINT_STT, vendor_guard.ENDPOINT_LID])
+def test_source_refusal_releases_half_open_trial(monkeypatch, endpoint):
+    monkeypatch.setenv('MODULATE_API_KEY', 'synthetic')
+    monkeypatch.setattr(batch_language, 'probe_wav', lambda audio: (audio, 1.0))
+    now = 1000.0
+    monkeypatch.setattr(vendor_guard, '_clock', lambda: now)
+
+    trials = []
+
+    def refuse():
+        trials.append(vendor_guard.breaker_refuses(endpoint))
+        raise RuntimeError('changed')
+
+    vendor_guard.reset_vendor_guard_for_tests()
+    try:
+        for _ in range(vendor_guard.BREAKER_FAILURE_THRESHOLD):
+            vendor_guard.record_breaker_quota_error(endpoint)
+        now += vendor_guard.BREAKER_OPEN_SECONDS + 1
+        with server_text_send.sound_of('u', check=refuse), pytest.raises(server_text_send.SourceUnavailable):
+            if endpoint == vendor_guard.ENDPOINT_STT:
+                stt.modulate_prerecorded_from_bytes(b'RIFF')
+            else:
+                batch_language.detect(b'RIFF')
+        now += vendor_guard.BREAKER_OPEN_SECONDS + 1
+        assert trials == [True]
+        assert vendor_guard.breaker_allows(endpoint)
+    finally:
+        vendor_guard.reset_vendor_guard_for_tests()
 
 
 def test_clip_source_read_is_retryable(monkeypatch, clip):

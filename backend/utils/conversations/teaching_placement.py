@@ -32,7 +32,13 @@ from prometheus_client import Counter
 from database import conversations
 from database._client import get_firestore_client
 from database.conversation_disclosure import audio_window_present
-from database.speaker_profile_authority import RECORDING_FIELDS, present_segments, source_deleted
+from database.speaker_profile_authority import (
+    RECORDING_FIELDS,
+    present_segments,
+    recording_snapshot,
+    same_recording,
+    source_deleted,
+)
 from utils import speaker_sample
 from utils.conversations.audio_placement import (
     TEXT_ANCHOR_MAX_WORDS,
@@ -103,14 +109,20 @@ def _has_unplaced_overlap(conversation: Mapping[str, Any], start: float, end: fl
 
 def require_same_source(uid: str, conversation_id: str, row: Mapping[str, Any]) -> None:
     """Raise if the source changed or was deleted since ``row`` was read, or if that cannot be read."""
-    fields = ['deleted', 'v3_audio_erased', 'v3_audio_purge_pending', *RECORDING_FIELDS]
+    state = ['deleted', 'v3_audio_erased', 'v3_audio_purge_pending']
     versioned = row.get('updated_at') is not None  # every row that Firestore returns
     if versioned:
-        current = conversations.get_conversation_raw_snapshot(uid, conversation_id, field_paths=fields)
+        current = conversations.get_conversation_raw_snapshot(
+            uid, conversation_id, field_paths=[*state, *RECORDING_FIELDS]
+        )
     else:
         # Unversioned readers use their original view for both sides of the comparison.
         current = conversations.get_conversation(uid, conversation_id)
-    if current is None or any(current.get(key) != row.get(key) for key in fields):
+    if (
+        current is None
+        or any(current.get(key) != row.get(key) for key in state)
+        or not same_recording(current, recording_snapshot(row))
+    ):
         raise RuntimeError('Voice teaching source changed')
     if not versioned:
         return
