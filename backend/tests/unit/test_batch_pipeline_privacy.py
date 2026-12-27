@@ -64,7 +64,7 @@ class Ref:
 
     document = collection
 
-    def get(self):
+    def get(self, transaction=None):
         data = self.rows.get(self.path)
         return SimpleNamespace(exists=data is not None, to_dict=lambda: data)
 
@@ -74,6 +74,9 @@ class Ref:
         if self.path in self.rows:
             raise AlreadyExists('synthetic existing tombstone')
         self.rows[self.path] = data
+
+    def update(self, data):
+        self.rows[self.path].update(data)
 
     def delete(self):
         self.rows.pop(self.path, None)
@@ -88,10 +91,13 @@ def test_tombstone_precedes_batch_cleanup_and_failure_is_retryable(monkeypatch, 
     batch = SimpleNamespace(delete=staged.append, commit=lambda: [ref.delete() for ref in staged])
     client = SimpleNamespace(collection=lambda key: Ref(rows, key), batch=lambda: batch)
     monkeypatch.setattr(conversation_tombstones, 'db', client)
+    transaction = SimpleNamespace(create=Ref.create, update=Ref.update)
+    monkeypatch.setattr(conversation_tombstones, '_in_transaction', lambda _client, body: body(transaction))
 
     def reject(uid, **kwargs):
         assert kwargs == {'conversation_id': 'c'}
         assert 'users/u/deleted_conversations/c' in rows
+        assert rows['users/u/conversations/c']['deleted'] is True
         raise RuntimeError('synthetic cleanup failure')
 
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', reject)

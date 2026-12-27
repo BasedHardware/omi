@@ -11,8 +11,10 @@ from uuid import UUID
 import typesense
 
 from config.lexical_recall import lexical_recall_enabled
+from config.long_plain_search_guard import long_plain_search_guard_enabled
 from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN_CAP
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.metrics import OMI_CONVERSATION_PLAIN_SEARCH_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from utils.retrieval.lexical_recall import (
@@ -360,6 +362,14 @@ def browse_conversations_by_speaker(
     }
 
 
+def _long_plain_search_params(stripped_query: str) -> tuple[str, Dict[str, Any]]:
+    if len(stripped_query.split()) < 6:
+        return 'not_applicable', {}
+    if not long_plain_search_guard_enabled():
+        return 'disabled', {}
+    return 'applied', {'num_typos': 1, 'min_len_1typo': 7, 'prefix': False}
+
+
 def search_conversations(
     uid: str,
     query: str,
@@ -408,6 +418,7 @@ def search_conversations(
         # Firestore documents, which do carry transcript_segments; here speaker_id only widens the
         # browse (see has_filter_only_browse above).
 
+        guard, guard_params = _long_plain_search_params(stripped_query)
         search_parameters = {
             'q': stripped_query or '*',
             'query_by': 'structured.overview, structured.title',
@@ -416,13 +427,21 @@ def search_conversations(
             'per_page': per_page,
             'page': page,
             'search_cutoff_ms': PLAIN_SEARCH_CUTOFF_MS,
+            **guard_params,
         }
 
         search_client = _get_typesense_search_client(read_budget) if read_budget is not None else client
-        results: Dict[str, Any] = cast(
-            Dict[str, Any],
-            search_client.collections['conversations'].documents.search(search_parameters),
-        )  # type: ignore[reportUnknownMemberType]  # typesense client untyped
+        started = time.monotonic()
+        try:
+            results: Dict[str, Any] = cast(
+                Dict[str, Any],
+                search_client.collections['conversations'].documents.search(search_parameters),
+            )  # type: ignore[reportUnknownMemberType]  # typesense client untyped
+        finally:
+            elapsed = time.monotonic() - started
+            OMI_CONVERSATION_PLAIN_SEARCH_TOTAL.labels(
+                long_query_guard=guard, over_4s='true' if elapsed >= 4.0 else 'false'
+            ).inc()
         if results.get('search_cutoff') is True:
             raise ConversationSearchUnavailableError('Typesense search timed out in the index')
         memories: List[Dict[str, Any]] = []

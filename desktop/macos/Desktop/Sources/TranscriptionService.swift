@@ -170,6 +170,7 @@ class TranscriptionService: @unchecked Sendable {
   }
 
   // Reconnection (internal for @testable import)
+  var socketOpenedAt: SuspendingClock.Instant?
   var reconnectAttempts = 0
   let maxReconnectAttempts = 10
   private var reconnectTask: Task<Void, Never>?
@@ -965,8 +966,11 @@ class TranscriptionService: @unchecked Sendable {
 
   func handleWebSocketOpen() {
     guard !isConnected, accountIsCurrent() else { return }
+    // Preserve the backoff across short connections, but an open socket earns
+    // another retry. Only consecutive failures to open can exhaust the budget.
+    reconnectAttempts = min(reconnectAttempts, maxReconnectAttempts - 1)
+    socketOpenedAt = .now
     openAndFlushPendingAudio()
-    reconnectAttempts = 0
     lastDataReceivedAt = Date()
     log("TranscriptionService: WebSocket opened (handshake complete)")
     startWatchdog()
@@ -1013,6 +1017,11 @@ class TranscriptionService: @unchecked Sendable {
   func handleDisconnection() {
     guard accountIsCurrent(), isConnected else { return }
 
+    // A stable connection resets the backoff completely.
+    if let socketOpenedAt, socketOpenedAt.duration(to: .now) >= .seconds(120) {
+      reconnectAttempts = 0
+    }
+    socketOpenedAt = nil
     isConnected = false
     Task { @MainActor [weak self] in self?.detachClientState() }
     watchdogTask?.cancel()

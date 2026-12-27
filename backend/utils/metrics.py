@@ -1602,22 +1602,22 @@ OMI_CONVERSATION_LIST_PAGES_TOTAL = Counter(
     ['paging', 'include_discarded'],
 )
 
+OMI_CONVERSATION_PLAIN_SEARCH_TOTAL = Counter(
+    'omi_conversation_plain_search_total',
+    'Plain conversation Typesense calls by long-query guard and duration of at least four seconds',
+    ['long_query_guard', 'over_4s'],
+)
+
 LIST_READ_REQUEST_TOTAL = Counter(
-    'list_read_requests_total',
-    'Bounded list GET read outcomes by route',
-    ['route', 'outcome'],
+    'list_read_requests_total', 'Bounded list GET read outcomes by route', ['route', 'outcome']
 )
 
 LIST_READ_DOCUMENTS_TOTAL = Counter(
-    'list_read_documents_total',
-    'Documents scanned by bounded list GET reads by route',
-    ['route'],
+    'list_read_documents_total', 'Documents scanned by bounded list GET reads by route', ['route']
 )
 
 LIST_READ_SECONDS = Histogram(
-    'list_read_seconds',
-    'Wall-clock seconds spent in bounded list GET reads by route',
-    ['route'],
+    'list_read_seconds', 'Wall-clock seconds spent in bounded list GET reads by route', ['route']
 )
 
 for _list_route in ('action-items', 'conversations', 'memories'):
