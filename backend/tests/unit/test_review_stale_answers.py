@@ -47,6 +47,12 @@ def question(item_id='same_person:toy'):
 def harness(monkeypatch):
     db = DreamFirestore()
     monkeypatch.setattr(store, 'client', lambda: db)
+    monkeypatch.setattr(review.conversations, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(
+        review.conversations,
+        'get_conversation',
+        lambda uid, key: store.user(uid).collection('conversations').document(key).get().to_dict(),
+    )
     monkeypatch.setattr(store.firestore, 'transactional', lambda fn: fn)
     monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')
     monkeypatch.setattr(review, 'dream_visible', lambda uid: True)
@@ -242,6 +248,7 @@ def test_dream_staging_key_becomes_a_matching_review_id_and_answers_work(harness
     )
     assert staging.question_key(item).startswith('agent:question:')
     records = {'conversations/toy': {'transcript_segments': [{'id': 's1', 'text': item.quote}]}}
+    conversation()
     dream_review_policy.ask(UID, item, records)
     items = client.get('/v2/review/items').json()['items']
     item_id = items[0]['item_id']
@@ -418,8 +425,11 @@ def test_conversation_availability_uses_real_reader_and_refunds_reservation(harn
         assert client.get('/v2/review/items').json()['items'] == []
         assert store.remaining_today(UID) == 3
     else:
+        if condition == 'discarded':  # Out of the list only while it is discarded.
+            assert client.get('/v2/review/items').json()['items'] == []
+            row.pop(condition)
         assert_released(client, item_id)
-        row.pop(condition)
+        row.pop(condition, None)
         response = accept_vocabulary(client, item_id)
         assert response.status_code == 200, response.text
         assert response.json()['applied'] is True
@@ -645,3 +655,103 @@ def test_refused_write_releases_the_offered_answer_for_retry(
     monkeypatch.setattr(review_changes, 'merge_review_entities', Mock())
     assert answer(client, item_id).status_code == 200
     assert proposal(item_id).get().to_dict()['status'] == 'resolved'
+
+
+def spelling(item_id, *, source_ref):
+    return ReviewItem(
+        item_id=item_id,
+        kind='spelling',
+        title='How is this spelled?',
+        quote='Jonh',
+        source_ref=source_ref,
+        created_at=NOW,
+        spelling={'term_id': item_id, 'options': ['John', 'Jonh'], 'allow_custom': True},
+    )
+
+
+def conversation(key='toy', **fields):
+    ref = store.user(UID).collection('conversations').document(key)
+    ref.set({'id': key, 'status': 'completed', 'transcript_segments': [{'id': 's1', 'text': 'Jonh'}], **fields})
+    return ref
+
+
+def shown(client, version='v2'):
+    response = client.get(f'/{version}/review/items')
+    assert response.status_code == 200, response.text
+    return [item['item_id'] for item in response.json()['items']]
+
+
+@pytest.mark.parametrize('version', ['v1', 'v2'])
+@pytest.mark.parametrize('cited_by', ['source_ref', 'records'])
+@pytest.mark.parametrize('gone', ['erased', 'deleted', 'discarded'])
+def test_question_leaves_the_list_with_its_conversation(harness, version, cited_by, gone):
+    client, db = harness
+    ref = conversation()
+    conversation('kept')
+    line = 'conversations/toy#s1'
+    records = {'conversations/toy': {'transcript_segments': []}} if cited_by == 'records' else {}
+    first = spelling('spelling:first', source_ref=line if cited_by == 'source_ref' else None)
+    store.enqueue_review_proposal(UID, first, evidence_version='v1', source={'records': records})
+    store.enqueue_review_proposal(
+        UID, spelling('spelling:kept', source_ref='conversations/kept#s1'), evidence_version='v1'
+    )
+    store.enqueue_review_proposal(UID, question(), evidence_version='v1')
+    assert set(shown(client, version)) == {'spelling:first', 'spelling:kept', 'same_person:toy'}
+    if gone == 'erased':
+        del db.rows[ref.path]
+    else:
+        ref.set({gone: True}, merge=True)
+    assert set(shown(client, version)) == {'spelling:kept', 'same_person:toy'}
+
+
+@pytest.mark.parametrize('version', ['v1', 'v2'])
+def test_answer_to_a_question_about_a_deleted_conversation_is_refused(harness, monkeypatch, version):
+    client, db = harness
+    ref = conversation()
+    save = Mock()
+    monkeypatch.setattr(entity_pages, 'save_user_fact', save)
+    store.enqueue_review_proposal(UID, spelling('spelling:q', source_ref='conversations/toy#s1'), evidence_version='v1')
+    assert shown(client, version) == ['spelling:q']
+    del db.rows[ref.path]
+    response = client.post(f'/{version}/review/items/spelling:q/answer', json={'spelling': {'value': 'John'}})
+    assert response.status_code == 409, response.text
+    save.assert_not_called()
+    assert store.remaining_today(UID) == 3
+    assert proposal('spelling:q').get().to_dict()['resolution'] == 'stale'
+
+
+def test_failed_check_leaves_out_one_question_and_keeps_it_answerable(harness, monkeypatch):
+    client, _ = harness
+    conversation()
+    conversation('kept')
+    for key in ('toy', 'kept'):
+        store.enqueue_review_proposal(
+            UID, spelling(f'spelling:{key}', source_ref=f'conversations/{key}#s1'), evidence_version='v1'
+        )
+    monkeypatch.setattr(entity_pages, 'save_user_fact', Mock())
+    assert set(shown(client)) == {'spelling:toy', 'spelling:kept'}
+    read = review.conversations.get_conversation_raw_snapshot
+
+    def fail(uid, key, **kwargs):
+        if key == 'toy':
+            raise Aborted('Synthetic read failure')
+        return read(uid, key, **kwargs)
+
+    body = {'spelling': {'value': 'John'}}
+    with monkeypatch.context() as broken:
+        broken.setattr(review.conversations, 'get_conversation_raw_snapshot', fail)
+        assert shown(client) == ['spelling:kept']
+        assert client.post('/v2/review/items/spelling:toy/answer', json=body).status_code == 409
+        assert store.remaining_today(UID) == 3
+    assert set(shown(client)) == {'spelling:toy', 'spelling:kept'}
+    assert client.post('/v2/review/items/spelling:toy/answer', json=body).status_code == 200
+
+
+def test_entity_page_leaves_out_a_question_about_a_deleted_conversation(harness):
+    client, db = harness
+    ref = conversation()
+    item = question().model_copy(update={'source_ref': 'conversations/toy#s1', 'quote': 'Jonh'})
+    store.enqueue_review_proposal(UID, item, evidence_version='v1')
+    assert entity_pages._pending_identity_question(UID, ['person:a']).item_id == item.item_id
+    del db.rows[ref.path]
+    assert entity_pages._pending_identity_question(UID, ['person:a']) is None

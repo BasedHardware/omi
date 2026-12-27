@@ -565,6 +565,7 @@ def test_task_answer_uses_real_candidate_resolution_with_edits(harness, monkeypa
             'source_surface': 'conversation',
         }
     )
+    user.collection('conversations').document('c').set({'id': 'c', 'status': 'completed'})
     record = candidates.create_candidate(uid, proposal, idempotency_key='task-review', account_generation=3)
     item = review._task_item(uid, record)
     store.offer_item(uid, item, record.model_dump(mode='python'), 'v1')
@@ -632,6 +633,7 @@ def test_speaker_answer_delegates_existing_teaching(harness, monkeypatch):
         'structured': {'title': 'Meeting'},
         'transcript_segments': [{'id': 's', 'text': 'A useful quote', 'speaker_id': 0, 'start': 1}],
     }
+    user.collection('conversations').document('c').set(conversation)
     monkeypatch.setattr(review.conversations, 'get_conversation', lambda *a: conversation)
     teaching = Mock()
     monkeypatch.setattr(review.speakers, 'apply_answer', teaching)
