@@ -73,7 +73,10 @@ class _RestoreAccountState extends State<RestoreAccount> {
       if (accountToDelete().uid != asked.uid) return;
       asked = accountToDelete(); // Getting the token can be what makes this sign-in known.
       // From here the server's word decides about recordings, also if the app closes before it has used the answer.
-      if (restoring) await endUnfinishedDeletion(asked.uid);
+      if (restoring) {
+        await chooseToRestore();
+        await endUnfinishedDeletion(asked.uid);
+      }
       final result = restoring
           ? await (widget.restore ?? const AccountDeletionApi().restore)()
           : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
@@ -274,6 +277,11 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
   late Future<ApiResult<AccountDeletionStatus>> _status;
   Future<ApiResult<AccountDeletionStatus>>? _following;
   bool _answered = false;
+  final _restorePage = GlobalKey<_RestoreAccountState>();
+
+  /// Whether the person is doing something on the restore page. An answer that comes meanwhile must not replace it:
+  /// it would finish the deletion while the account is being restored.
+  bool get _restorePageInUse => !(_restorePage.currentState?._idle() ?? true);
 
   @override
   void initState() {
@@ -315,6 +323,10 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
     _following = newer;
     final result = await newer;
     if (!mounted || !identical(newer, _following) || result is! ApiSuccess<AccountDeletionStatus>) return;
+    if (_restorePageInUse) {
+      _following = null; // The next redraw may take it.
+      return;
+    }
     if (_answered && opensAccount(result.data)) return;
     setState(() => _watch(newer, admits: true));
   }
@@ -346,11 +358,13 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
         builder: (context, snapshot) {
           final result = snapshot.data;
           if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
-            if (confirmsPutOffDeletion(data)) {
+            // Asked here too: "Restore my account" can be tapped before this answer is drawn.
+            if (confirmsPutOffDeletion(data) && !_restorePageInUse) {
               return FinishPutOffDeletion(checkAgain: _retry, onFinished: widget.onFinished);
             }
             if (opensAccount(data)) return widget.productBuilder(context);
             return RestoreAccount(
+              key: _restorePage,
               status: data,
               onRestored: () {
                 _watch(widget.check(refresh: true));
