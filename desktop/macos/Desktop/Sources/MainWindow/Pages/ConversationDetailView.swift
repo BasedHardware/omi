@@ -649,7 +649,8 @@ struct ConversationDetailView: View {
     Task { @MainActor in
       await separation.separate(recordingID: recording.id) {
         guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return }
-        let refreshed = await appState.loadConversationDetail(displayConversation)
+        let refreshed = await appState.loadConversationDetail(
+          displayConversation, onUnavailable: { closeUnavailable(requestGeneration) })
         guard isCurrentDetailRequest(requestGeneration) else { return }
         applyLoadedConversation(refreshed)
         onCaptureGroupChanged?()
@@ -764,7 +765,8 @@ struct ConversationDetailView: View {
     Task { @MainActor in
       await move(conversation.id, folderId)
       guard isCurrentDetailRequest(requestGeneration), let appState = AppState.current else { return }
-      let refreshed = await appState.loadConversationDetail(displayConversation)
+      let refreshed = await appState.loadConversationDetail(
+        displayConversation, onUnavailable: { closeUnavailable(requestGeneration) })
       guard isCurrentDetailRequest(requestGeneration) else { return }
       applyLoadedConversation(refreshed)
     }
@@ -1380,6 +1382,11 @@ struct ConversationDetailView: View {
 
   // MARK: - Reprocess
 
+  /// An answer without words doesn't prove that there are none, so the ones on screen stay.
+  private func keepingWords(_ answer: ServerConversation) -> ServerConversation {
+    ConversationReconciliationPolicy.retainingLoadedTranscript(server: answer, current: displayConversation)
+  }
+
   private func restoreConversation() async {
     guard displayConversation.discarded, !isReprocessing, let appState = AppState.current else { return }
     let generation = detailLoadGeneration
@@ -1388,7 +1395,7 @@ struct ConversationDetailView: View {
     do {
       let restored = try await appState.restoreConversation(conversation.id)
       guard isCurrentDetailRequest(generation) else { return }
-      loadedConversation = restored
+      loadedConversation = keepingWords(restored)
       OmiToastCenter.shared.confirm("Conversation restored")
     } catch is CancellationError {
       // The account changed before the response arrived.
@@ -1422,11 +1429,12 @@ struct ConversationDetailView: View {
     do {
       // The route returns the updated conversation; adopting it repaints the
       // summary pane with the selected app as primary.
-      let updated = try await APIClient.shared.reprocessConversation(
+      let answer = try await APIClient.shared.reprocessConversation(
         conversationId: conversation.id,
         appId: app.id
       )
       guard isCurrentDetailRequest(requestGeneration) else { return }
+      let updated = keepingWords(answer)
       loadedConversation = updated
       AppState.current?.replaceConversation(updated)
     } catch {
