@@ -1467,11 +1467,22 @@ CHECK_MARKS = wave_plan.check_deletion_marks  # The fixture above switches it of
 
 def test_what_the_pod_says_about_deleted_lines_is_what_the_readers_do():
     manifest = subprocess.check_output(["helm", "template", "dark", HERE, *PROD_INSTALL], text=True)
-    CHECK_MARKS(manifest, {"GET /v1/conversations/{conversation_id}", "GET /v1/review/changes", "GET /v1/goals"})
-    for unread in ("POST /v1/mcp", "POST /v1/mcp/sse", "GET /v1/dev/user/conversations"):
+    def check(manifest, *keys, **more):
+        CHECK_MARKS(manifest, [{**dict(zip(("method", "pattern"), key.split())), **more} for key in keys])
+    check(manifest, "GET /v1/conversations/{conversation_id}", "GET /v1/review/changes", "GET /v1/goals")
+    for unread in ("POST /v1/mcp", "POST /v1/mcp/sse", "GET /v1/dev/user/conversations", "GET /v1/conversations"):
         with pytest.raises(ValueError, match="port the reader"):
-            CHECK_MARKS(manifest, {unread})
-    CHECK_MARKS(None, {"GET /v1/goals"})
+            check(manifest, unread)
+    check(None, "GET /v1/goals")
+    # The list is only free of words while the route itself asks for recordings in progress.
+    captures = {"name": "statuses", "exactMatch": "in_progress"}
+    check(None, "GET /v1/conversations", queryParameterMatches=[captures, {"name": "limit", "exactMatch": "1"}])
+    for other in ([], [{"name": "limit", "exactMatch": "1"}], [{**captures, "exactMatch": "completed"}],
+                  [{"name": "statuses", "presentMatch": True}]):
+        with pytest.raises(ValueError, match="pass --apid-manifest"):
+            check(None, "GET /v1/conversations", queryParameterMatches=other)
+    with pytest.raises(ValueError, match="does not leave deleted lines out of"):
+        CHECK_MARKS(manifest + "\n---\n" + manifest, [{"method": "GET", "pattern": "/v1/review/changes"}])
     go, python = HERE.parents[1] / "internal/adapters", HERE.parents[2] / "backend/database/conversation_disclosure.py"
     for reader in ("conversationviews/readmodel/disclosure/disclosure.go", "reviewstore/beside_deletion.go"):
         assert '"v3_beside_unmarked"' in (go / reader).read_text()
@@ -1479,11 +1490,10 @@ def test_what_the_pod_says_about_deleted_lines_is_what_the_readers_do():
 
 
 # Every other route that a wave can send to Go. None answers with the words of a stored conversation: a capture poll has
-# recordings only (rowvisible.go CaptureOnly), and a task, a goal, a memory, a recap or a chat is a record of its own.
+# recordings only (CAPTURES_ONLY), and a task, a goal, a memory, a recap or a chat is a record of its own.
 WITHOUT_WORDS = """
     GET /v1/action-items/shared/{token},
     GET /v1/users/stats/chat-messages, GET /v2/chat-sessions, GET /v2/chat-sessions/{session_id},
-    GET /v1/conversations,
     GET /.well-known/apple-developer-domain-association.txt, GET /v2/agent/status, POST /v2/agent/provision,
     POST /v2/agent/vm/stop-self,
     GET /v1/health, HEAD /v1/health, GET /v1/static-map, GET /v1/jit/knowledge-ledger/prompt-snapshot,

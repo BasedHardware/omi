@@ -1,14 +1,29 @@
 """What a conversation says about lines that were deleted beside it, and what its reader makes of that."""
 
+import asyncio
+from copy import deepcopy
 import logging
+import time
 
 import pytest
 
+from database import conversations as conversations_db
 from database.conversation_disclosure import CLEAN_OF, CLEANED_AT, UNMARKED
-from tests.unit.test_history_gate_surfaces import app_folder, app_list, text, world  # noqa: F401
+from models.conversation import SearchRequest
+from routers import conversations as app_routes
+from tests.unit.test_history_gate_surfaces import (  # noqa: F401
+    UID as OWNER,
+    app_folder,
+    app_list,
+    app_search,
+    app_tasks_page,
+    text,
+    world,
+)
 from tests.unit.test_integration_deleted_pieces import SPEECH, _add, _at, _claim, _source
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from utils.conversations import media_disclosure
+from utils.other.list_budget import ListReadBudget
 
 LINES = [dict(SPEECH[0], start=0, end=1), dict(SPEECH[2], start=2, end=3)]
 NOTES = dict(title='from every line', overview='from every line', action_items=[dict(description='from every line')])
@@ -104,12 +119,27 @@ def test_a_list_leaves_the_named_line_out_without_a_read(store, mark):
     }
 
 
-@pytest.mark.parametrize('mark', [None, [], 'x', _mark(ids=['gone-too']), _mark(start=_at(5), end=_at(6))])
+@pytest.mark.parametrize('mark', [None, [], 'x', _mark(ids=['gone-too']), _mark(start=_at(50), end=_at(60))])
 def test_a_list_keeps_the_card_that_stores_no_named_line(store, mark):
     row = _stored(store, mark)
     assert media_disclosure.without_named_lines(row) is row
-    row.pop('transcript_segments')  # Read without its lines. What was written again stays.
-    assert media_disclosure.without_named_lines(row) is row
+    row.pop('transcript_segments')  # Read without its lines, so it can hold what a mark names.
+    named = mark == _mark(ids=['gone-too'])
+    shown = media_disclosure.without_named_lines(row)
+    assert ('every line' not in str(shown)) is named and (shown is row) is not named
+    assert 'transcript_segments' not in shown
+
+
+@pytest.mark.parametrize('lines', [LINES, None])
+@pytest.mark.parametrize('start, end', [(1.2, 1.8), (5, 6)])
+def test_a_deleted_time_beside_the_lines_takes_the_notes_on_the_page_and_in_a_list(store, start, end, lines):
+    """Nobody could read what was said there, so the title can retell it. The lines themselves stay."""
+    mark = _mark(start=_at(start), end=_at(end))
+    row = _stored(store, mark, lines=lines)
+    shown = media_disclosure.without_named_lines(row)
+    assert 'every line' not in str(shown) and shown['transcript_segments'] == lines
+    page = media_disclosure.project_card(UID, 'card', deepcopy(row), owner=True)
+    assert 'every line' not in str(page) and (_ids(page) == ['a', 'c'] if lines else True)
 
 
 def test_a_list_leaves_nothing_of_a_card_that_stores_only_named_lines(store):
@@ -117,12 +147,111 @@ def test_a_list_leaves_nothing_of_a_card_that_stores_only_named_lines(store):
     assert shown['transcript_segments'] == [] and 'every line' not in str(shown)
 
 
-@pytest.mark.parametrize('listed', [app_list, app_folder])
-def test_the_app_lists_leave_the_named_line_out(world, listed):
-    assert 'Fresh words' in text(listed(world)) and 'Fresh title' in text(listed(world))
+def exact_search(world):
+    return app_search(world, query='conversation:new')
+
+
+def word_search(world):
+    """It quotes the lines that match."""
+    return app_search(world, query='fresh words')
+
+
+def speaker_browse(world):
+    world.patch(app_routes.conversation_scan_db, speaker_browse_scan=lambda *_a, **_k: iter(world.list()))
+    request = SearchRequest(query='', speaker_id='user')
+    return asyncio.run(app_routes._search_conversation_page(request, OWNER, None, None))['items']
+
+
+def task_candidates(world):
+    """What the page of conversations with tasks searches through."""
+    app_search(world)  # It puts the search in place.
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 30)
+    page = app_routes._search_conversation_page(
+        SearchRequest(query='zebra'), OWNER, None, None, candidate_budget=budget
+    )
+    return asyncio.run(page)['items']
+
+
+def renamed(world):
+    world.patch(conversations_db, update_conversation_title=lambda *_a: None)
+    world.patch(app_routes, _require_shareable_conversation=lambda *_a: None)
+    return app_routes.patch_conversation_title('new', 'x', uid=OWNER)
+
+
+def starred(world):
+    world.patch(conversations_db, set_conversation_starred=lambda *_a: None)
+    world.patch(app_routes, _require_shareable_conversation=lambda *_a: None)
+    return app_routes.set_conversation_starred('new', True, uid=OWNER)
+
+
+APP_ANSWERS = [
+    app_list,
+    app_folder,
+    app_search,
+    exact_search,
+    word_search,
+    speaker_browse,
+    task_candidates,
+    app_tasks_page,
+    renamed,
+    starred,
+]
+
+
+@pytest.mark.parametrize('answered', APP_ANSWERS)
+def test_no_answer_of_the_app_shows_the_named_line_or_a_note_from_it(world, answered):
+    """The page itself reads the recordings. These answer from the stored row, the search with a piece of the line too."""
+    world.rule = False
+    before = text(answered(world))
+    assert 'Fresh words' in before and 'Fresh title' in before
     world.rows['new'][UNMARKED] = _mark(ids=['s1'])
-    answer = text(listed(world))
+    answer = text(answered(world))
     assert '"new"' in answer and 'Fresh words' not in answer and 'Fresh title' not in answer
+    assert 'Fresh overview' not in answer and 'Fresh app' not in answer
+    assert 'Ancient words' in answer or 'Ancient' not in before
+
+
+@pytest.mark.parametrize('gone', [None, '', 7, 'a/b', ['gone']])
+def test_a_deletion_without_a_readable_id_is_cleaned_of_by_nobody(store, gone):
+    """A list of what a card is clean of can hold such a value too. The two must not match."""
+    card = media_disclosure.project_card(UID, 'card', _cleaned(store, 10, gone), owner=True)
+    assert _ids(card) == ['a'] and 'every line' not in str(card)
+
+
+def _cleaned(store, end, gone='gone'):
+    """A card whose notes were written again without the deleted piece at 2 to 3. It claims its time up to ``end``."""
+    row = _add(store, 'card', speech=LINES[:1], sources=['source'], **{CLEAN_OF: [gone]})
+    _source(store, 'source', [_claim('card', 0, 2), _claim('card', 3, end)], deleted_spans=[_claim(gone, 2, 3)])
+    row.update(structured=NOTES, transcript_segments=LINES[:1], transcript_segments_compressed=False)
+    return row
+
+
+@pytest.mark.parametrize('end, shown', [(10, True), (9, False)])
+def test_notes_written_again_are_shown_only_when_all_the_rest_is_the_cards(store, end, shown):
+    card = media_disclosure.project_card(UID, 'card', _cleaned(store, end), owner=True)
+    assert _ids(card) == ['a'] and ('every line' in str(card)) is shown
+
+
+@pytest.mark.parametrize('structured', [None, 'x', ['x'], 7])
+def test_notes_of_another_kind_break_no_page(store, structured):
+    row = {**_cleaned(store, 10), 'structured': structured}
+    card = media_disclosure.project_card(UID, 'card', row, owner=True)
+    assert _ids(card) == ['a'] and card['structured']['title'] == ''
+
+
+def test_a_card_less_a_named_line_replaces_the_copy_a_client_holds(store, monkeypatch):
+    """The mark can come with a write of the recording alone. A client keeps the copy with the later revision."""
+    row = _stored(store, _mark(ids=['c']), updated_at=_at(20))
+    monkeypatch.setattr(media_disclosure, '_revision', lambda _doc: _at(500))
+    assert media_disclosure.project_card(UID, 'card', row, owner=True)['updated_at'] == _at(500)
+
+
+def test_the_owners_list_reads_the_lines_of_a_card_that_names_only_an_id(store):
+    full = _stored(store, _mark(ids=['c']), external_data={}, sync_merged_from=[])
+    row = {key: value for key, value in full.items() if key != 'transcript_segments'}
+    asked = []
+    (card,) = media_disclosure.visible_cards(UID, [row], owner=True, load=lambda ids: asked.append(ids) or [full])
+    assert asked == [['card']] and _ids(card) == ['a'] and 'every line' not in str(card)
 
 
 def test_a_mark_with_words_says_so_to_nobody(store):

@@ -94,7 +94,8 @@ deletion marks lines on the conversation beside it (`v3_beside_unmarked`), and o
 knows the field leaves them out. `CARD_ROUTES` names the routes that answer with a conversation's
 words; the pod annotation `omi.ai/deletion-marks` names the ones whose reader is ported. Add a route
 there together with its reader; a test wants every route of every wave named as one or the other.
-MCP and the Developer list are not ported, so they stay at 0. A backend that writes the marks needs
+MCP and the Developer list are not ported, so they stay at 0. The app's list counts too, unless its
+route asks for `statuses=in_progress`, as P1 does: those are recordings, not conversations. A backend that writes the marks needs
 this apid first; on the way back the writer goes first.
 
 Install and rollback hold `prod-train`; the image publish does not.
@@ -190,7 +191,8 @@ marks update-policy. A route graduates in the PR that deletes its handler, after
   their other routes until the graduated ones have a rule of their own. A `gate` `ROLLBACK`
   on those waves cannot be planned.
 - `wave_plan.py restore` (back to the pre-conversion map) refuses a saved map that would send
-  a graduated route to a Python that no longer serves it.
+  a graduated route to a Python that no longer serves it, or, without `--apid-manifest`, any
+  conversation to apid.
 - Their app-client contract lives in `backend/scripts/openapi_go_app_client.json`. A contract
   change is made there and in Go.
 - The dev project's own Python backend and local Python return 404 or 405 for these routes.
@@ -402,7 +404,8 @@ an `error`. `done.json` keeps the final operation for evidence.
    map with only `api-omi-me` and the api.omi.me tests put back from `before.json`, so later
    changes to other hosts survive. It drops the output-only fields and keeps the live fingerprint.
    It refuses if the hosts that select `api-omi-me` differ between the two maps, or if the saved
-   map would send a graduated route back to Python. Then run one call:
+   map would send a graduated route back to Python. If it sends conversations to apid, it needs the
+   installed release with `--apid-manifest` and refuses one that would show deleted lines. Then run one call:
    `write_map PUT rollback.json`; on a 412, read `live.json` again and rebuild. Route
    rules carry no state, so nothing is lost. A wave staged after the conversion is rolled back
    with it; plan such waves to 0 first if their traffic must stop in a known order.

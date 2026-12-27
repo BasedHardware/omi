@@ -344,6 +344,11 @@ def _heal_locked_conversations_if_eligible(uid: str, conversations: List[Dict[st
         raise _PaidLockRecoveryUnavailable() from error
 
 
+def _as_listed(row: dict[str, Any]) -> dict[str, Any]:
+    """A stored row as a list or the answer to an edit shows it."""
+    return media_disclosure.without_named_lines(v3_sync_repeats.as_served(row))
+
+
 def _get_valid_conversation_by_id(
     uid: str,
     conversation_id: str,
@@ -1992,7 +1997,7 @@ def get_conversations(
                 historical_projection.project(
                     transcribing_hold.project(
                         home_step.project(
-                            media_disclosure.without_named_lines(v3_sync_repeats.as_served(row)),
+                            _as_listed(row),
                             show_held=show_held,
                         ),
                         home_list=True,
@@ -2368,7 +2373,7 @@ def patch_conversation_title(conversation_id: str, title: str, uid: str = Depend
     conversations_db.update_conversation_title(uid, conversation_id, title)
     return {
         'status': 'Ok',
-        'conversation': v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id)),
+        'conversation': _as_listed(_get_valid_conversation_by_id(uid, conversation_id)),
     }
 
 
@@ -3773,9 +3778,7 @@ def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Dep
     conversations_db.set_conversation_starred(uid, conversation_id, starred)
     return {
         "status": "Ok",
-        "conversation": transcribing_hold.project(
-            v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id))
-        ),
+        "conversation": transcribing_hold.project(_as_listed(_get_valid_conversation_by_id(uid, conversation_id))),
     }
 
 
@@ -3916,7 +3919,7 @@ async def _search_exact_conversation_reference(
     if exact_page != 1:
         conversations = []
     if not candidates_only:
-        conversations = [transcribing_hold.project(v3_sync_repeats.as_served(row)) for row in conversations]
+        conversations = [transcribing_hold.project(_as_listed(row)) for row in conversations]
         redact_conversations_for_list(conversations)
     return {
         'items': conversations[:exact_per_page],
@@ -3998,7 +4001,9 @@ async def _browse_speaker_conversations(
             browse_results['total_pages'] = browse_page
     except paid_lock_recovery.RecoveryUnavailable as error:
         raise tag_raise_site(_PaidLockRecoveryUnavailable(), 'conversation_search_recovery_unavailable') from error
-    browse_results['items'] = [transcribing_hold.project(row) for row in browse_results['items']]
+    browse_results['items'] = [
+        transcribing_hold.project(media_disclosure.without_named_lines(row)) for row in browse_results['items']
+    ]
     redact_conversations_for_list(browse_results['items'])
     return browse_results
 
@@ -4303,8 +4308,9 @@ async def _search_conversation_page(
         and conversation_matches_date_range(conversation, start_timestamp, end_timestamp)
     ]
     conversations = [c for i, c in enumerate(conversations) if i < effective_per_page or c.get('id') in typesense_ids]
-    if not candidates_only:  # task candidates still go to the lock repair, a write
-        conversations = [v3_sync_repeats.as_served(row) for row in conversations]
+    # Task candidates still go to the lock repair, a write.
+    shown = media_disclosure.without_named_lines if candidates_only else _as_listed
+    conversations = [shown(row) for row in conversations]
     # Attach grep-style transcript snippets (start/end for seek-to-moment) before list redaction
     # clears segments on locked rows.
     if (search_request.query or '').strip():

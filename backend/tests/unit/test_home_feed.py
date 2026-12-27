@@ -209,6 +209,8 @@ def test_home_read_masks_keep_the_processing_clocks(store, monkeypatch):
         *masks,
     ):
         assert set(home_step.WAIT_FIELDS) <= set(fields)
+    # A read that leaves the transcript out must know that the card can hold a deleted line.
+    assert all('v3_beside_unmarked' in fields for fields in (home_feed.FEED_FIELDS, *masks))
 
 
 def test_compact_projection_and_indexed_home_list_keep_independent_visibility(store, monkeypatch):
@@ -304,6 +306,20 @@ def test_prepared_feed_labels_only_unlocked_receipt_bearing_ready_recordings(sto
     assert [card['home_step'] for card in cards] == [home_feed.home_step.READY]
     assert [card['title'] for card in cards] == [title]
     assert [card['preview'] for card in cards] == [preview]
+
+
+@pytest.mark.parametrize(
+    'mark, shown', [([{'ids': ['gone']}], False), ([{'ids': []}], True), ('x', True), (None, True)]
+)
+def test_prepared_feed_shows_no_words_of_a_card_that_names_a_deleted_line(store, mark, shown):
+    """The feed reads no transcript, so it cannot tell which words came from the line. A mark that names none hides none."""
+    store.put('users/u/conversations/c', conversation(v3_beside_unmarked=mark))
+    drain(store)
+    (card,) = home_feed.feed('u', firestore_client=store)['items']
+    assert (card['title'], card['preview'], card['summary_available']) == (
+        ('A useful conversation', 'Useful notes', True) if shown else ('', '', False)
+    )
+    assert card['id'] == 'conversation:c' and card['status'] == 'completed'
 
 
 @pytest.mark.parametrize('title', ['Discussion notes', 'Discussion 7'])

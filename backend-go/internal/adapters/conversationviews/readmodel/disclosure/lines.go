@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // offsets are a line's start and end in seconds from the card's start.
@@ -18,8 +19,8 @@ func lineOffsets(line any) (offsets, bool) {
 	if !ok {
 		return offsets{}, false
 	}
-	start, okA := number(fields["start"])
-	end, okB := number(fields["end"])
+	start, okA := pyvalue.Number(fields["start"])
+	end, okB := pyvalue.Number(fields["end"])
 	finite := func(f float64) bool { return !math.IsInf(f, 0) && !math.IsNaN(f) }
 	return offsets{start, end}, okA && okB && finite(start) && finite(end)
 }
@@ -94,7 +95,7 @@ func cut(row readmodel.Row, cuts, owned []window) (readmodel.Row, error) {
 	default:
 		return nil, ErrHidden // _instant reads no epoch seconds
 	}
-	origin, _ := instant(row["started_at"])
+	origin, _ := pyvalue.Instant(row["started_at"])
 	var kept []any
 	for _, line := range as[[]any](row["transcript_segments"]) {
 		at, ok := lineOffsets(line)
