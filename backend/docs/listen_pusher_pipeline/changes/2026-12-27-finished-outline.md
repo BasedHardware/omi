@@ -6,7 +6,8 @@ transcript wait still applies.
 
 With the outline tail guard on, finishing a stretch rechecks an exact cache hit that an earlier
 open pass copied from a shorter transcript. The paid line count distinguishes this case from an
-unchanged outline. A separate timing preview still follows the existing preview policy.
+unchanged outline. If the refresh fails, the builder keeps the prior outline and its preview.
+The existing per-fingerprint attempt limits still apply.
 When a published card splits a joined window, each fragment takes its overview and participants
 from topics that start on its own lines, even if their titles repeat.
 

@@ -934,10 +934,11 @@ async def _outlines_by_lines(
                 preview = unmatched_previews.pop(matched_key)
                 consumed_previews.add(matched_key)
         # Growth reuse saves the longer transcript's key but keeps the original paid line count.
-        if reuse and hit and group.get('finished') and outline_tail_bleed_guard_enabled():
-            if 0 < (hit.get('c_lines') or 0) < len(group['lines']):
-                hit = preview = None
         asked = group['outline_ready'] or on_open
+        refresh_hit = None
+        if asked and reuse and hit and group.get('finished') and outline_tail_bleed_guard_enabled():
+            if 0 < (hit.get('c_lines') or 0) < len(group['lines']):
+                refresh_hit, hit, preview = hit, None, None
         preview_fields = {}
         if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
             entries = [dict(PLACEHOLDER_OUTLINE)]
@@ -990,6 +991,18 @@ async def _outlines_by_lines(
             evidence.visited(False)
             continue
         evidence.visited(not hit and preview is None and asked)
+        if refresh_hit and any(entry.get('_outline_failed') for entry in entries):
+            # Keep the paid baseline and its preview until a refresh succeeds under the same attempt cap.
+            record_fallback(
+                component='conversations_v3',
+                from_mode='outline_refresh',
+                to_mode='stored_outline',
+                reason='unavailable',
+                outcome='degraded',
+            )
+            outlines.append(refresh_hit['entries'])
+            cache.append(refresh_hit)
+            continue
         outlines.append(entries)
         if hit and hit.get('settled'):
             # Keep synthetic card text out of exact-key and preview hits on later passes.
