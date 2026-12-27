@@ -1659,7 +1659,7 @@ def test_a_clock_that_cannot_be_right_proves_nothing_on_a_desktop_either(monkeyp
     held = switch_on(monkeypatch, {'uid1': before(1.0)})
     now = datetime(2026, 12, 20, tzinfo=timezone.utc)
     monkeypatch.setattr(developer.developer_segments, 'time', SimpleNamespace(time=now.timestamp))
-    segment = SimpleNamespace(start=first, end=last)
+    segment = SimpleNamespace(start=first, end=last, text='line')
     request = SimpleNamespace(
         transcript_segments=[segment],
         started_at=now + timedelta(seconds=begun),
@@ -1719,3 +1719,18 @@ def test_text_without_a_date_waits_and_an_unread_time_asks_to_come_back(monkeypa
     answer = segment_api_client.post('/v1/conversations/from-segments', json=body)
     assert answer.status_code == 503 and answer.headers['Retry-After'] == '60'
     assert [count._value.get() for count in counts] == [value + 1 for value in earlier]
+
+
+def test_same_named_session_at_two_starts_lists_two_recordings(monkeypatch):
+    held = switch_on(monkeypatch, {'uid1': before(NOW.timestamp())})
+    for days in (3, 4, 3):
+        request = SimpleNamespace(
+            transcript_segments=[SimpleNamespace(start=0, end=2, text='same')],
+            started_at=NOW - timedelta(days=days),
+            client_session_id='same',
+            source='desktop',
+        )
+        with pytest.raises(HTTPException) as refused:
+            developer.developer_segments.refuse_deleted_time('uid1', request, device='mac', platform='macos')
+        assert refused.value.status_code == 422
+    assert [row['start'] for row in held.of('uid1')] == [NOW.timestamp() - days * 86400 for days in (3, 4)]

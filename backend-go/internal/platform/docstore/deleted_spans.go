@@ -16,7 +16,8 @@ type DeletionBinding struct {
 	Start, End float64
 	Untrusted  bool
 	// Unproven says that its sender does not mark the times it guesses. Only a deleted time looks at it.
-	Unproven bool
+	Unproven   bool
+	Unreadable bool // the account could not be read when the operator row was written
 	// Arrived is when an upload came in, zero for what the server recorded itself. Only a deleted time looks at it.
 	Arrived time.Time
 	// Key and Device name the chunk for the person who looks at what waits.

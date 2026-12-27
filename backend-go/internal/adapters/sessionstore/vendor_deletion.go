@@ -164,12 +164,14 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 	case UnsettledDeletion(cause):
 		longest = 750
 	}
+	// A temporary time check refunds even the last reservation. Keep its final-try marker and budget debit.
+	terminal := "(" + finalTry + " AND NOT $8)"
 	var extra bool
 	var charged string // the month whose claim reserved the chunk's seconds
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
- state=CASE WHEN $4 OR `+finalTry+` THEN 'failed' ELSE 'pending' END,
- settled_at=CASE WHEN $4 OR `+finalTry+` THEN statement_timestamp() END,
- attempts=attempts-CASE WHEN $4 OR `+finalTry+` THEN 0 ELSE 1 END,
+ state=CASE WHEN $4 OR `+terminal+` THEN 'failed' ELSE 'pending' END,
+ settled_at=CASE WHEN $4 OR `+terminal+` THEN statement_timestamp() END,
+ attempts=attempts-CASE WHEN $4 OR `+terminal+` THEN 0 ELSE 1 END,
  metadata=CASE WHEN $5 OR NOT EXISTS(SELECT FROM soniox_staging j WHERE j.path=metadata->>'vendor_job'
    AND j.retry_at > statement_timestamp()+`+refusalPause+`+interval '2 minutes') THEN metadata-'vendor_job' ELSE metadata END,
  paid=paid OR $5,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
@@ -177,8 +179,8 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
  FROM (SELECT 0.8+0.4*random() AS jitter) spread
  WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
  AND route IN ('modulate','soniox') AND result IS NULL AND (authorized_at IS NOT NULL)=$6
- RETURNING COALESCE(metadata->>'free_period',''),`+finalTry,
-		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest).Scan(&charged, &extra)
+ RETURNING COALESCE(metadata->>'free_period',''),`+terminal,
+		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest, errors.Is(cause, docstore.ErrTimeWaiting)).Scan(&charged, &extra)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return session.ErrLease
 	}

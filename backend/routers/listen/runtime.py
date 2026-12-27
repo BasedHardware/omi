@@ -1747,10 +1747,13 @@ async def run_listen_session(request: ListenRequest) -> None:
         runtime = ListenSessionRuntime(request)
         client = runtime.client_device_context
         device = client.client_device_id or client.platform
-        await deleted_time.watch_connection(
+        stop_watching = await deleted_time.watch_connection(
             request.uid, device=device, source=request.source, own_provider=runtime.use_custom_stt
         )
-        await runtime.run()
+        try:
+            await runtime.run()
+        finally:
+            stop_watching()
     finally:
         if runtime is not None and runtime.state.first_audio_byte_timestamp is None:
             record_listen_no_audio_teardown(

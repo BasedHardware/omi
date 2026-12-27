@@ -67,21 +67,29 @@ func (s *sessionRuntime) renewDeletedTimeCopies(ctx context.Context) error {
 
 // renewCopies does what it can: one copy that fails keeps no other from being renewed, and is tried again in the next pass.
 func (s sessionGPU) renewCopies(ctx context.Context, a queue.Admitting) error {
-	chunks, failed := s.store.WaitingCopies(ctx, a)
-	for _, c := range chunks {
-		work, cancel := context.WithTimeout(ctx, deletedTimeRenewal)
-		ref, err := s.objects.Renew(work, a, c.Key, time.Now().Add(-sessionstore.DeletedTimeCopyAge))
-		if err == nil && ref != c.Object {
-			err = s.store.Replaced(ctx, a, c.Key, c.Object, ref)
+	var after session.Chunk
+	var failed error
+	for {
+		chunks, err := s.store.WaitingCopies(ctx, a, after)
+		if err != nil || len(chunks) == 0 {
+			return errors.Join(failed, err)
 		}
-		cancel()
-		if err != nil {
-			// backend/deploy/monitoring/deleted-time.metric.json counts the line.
-			s.logger.Error("event=deleted_time_alarm kind=not_renewed", "exception_type", fmt.Sprintf("%T", err))
-			failed = errors.Join(failed, err)
+		// Advance on failures as well. Renewed copies change generation and leave this query.
+		after = chunks[len(chunks)-1]
+		for _, c := range chunks {
+			work, cancel := context.WithTimeout(ctx, deletedTimeRenewal)
+			ref, err := s.objects.Renew(work, a, c.Key, time.Now().Add(-sessionstore.DeletedTimeCopyAge))
+			if err == nil && ref != c.Object {
+				err = s.store.Replaced(ctx, a, c.Key, c.Object, ref)
+			}
+			cancel()
+			if err != nil {
+				// backend/deploy/monitoring/deleted-time.metric.json counts the line.
+				s.logger.Error("event=deleted_time_alarm kind=not_renewed", "exception_type", fmt.Sprintf("%T", err))
+				failed = errors.Join(failed, err)
+			}
 		}
 	}
-	return failed
 }
 
 // withhold puts back the claimed chunks that may not be recognised, because of their owner or their time, and returns

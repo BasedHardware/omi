@@ -30,6 +30,9 @@ func dated(b DeletionBinding) bool {
 }
 
 func heldReason(b DeletionBinding) string {
+	if b.Unreadable {
+		return "account_unreadable"
+	}
 	if b.Untrusted || b.Unproven || !dated(b) {
 		return "no_sure_date"
 	}

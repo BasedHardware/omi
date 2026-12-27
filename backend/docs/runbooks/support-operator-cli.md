@@ -169,14 +169,15 @@ The order for one account:
 
 0. Check that **every** server that takes or sends sound runs a version with this feature and has it on. This command
    cannot see that. A time that one server does not know is not in force: do not set it, and erase nothing. Check too
-   that **every phone** on the account runs a build containing `c0163870`. An older app stops sending the remaining
-   transcripts at the first refusal. If any build is unknown or missing the fix, leave the account unchanged.
+   that **every phone** runs a build containing `c0163870` and has on-device queue isolation active. Verify the
+   effective value of `mobile-on-device-queue-isolation-disabled` is false on each phone. A refusal can otherwise
+   block the remaining transcripts. If either check fails or is unknown on any phone, leave the account unchanged.
    Verify that the alert is installed and routes to an operator across every service.
 1. `set` the time and wait until `erase_nothing_before`, an hour later. Require a full hour with zero `old_list` alarms
    across the fleet after setting the time before treating it as active or starting erasure. Restart the hour after any
    such alarm. If monitoring is incomplete, stop. The optional 30-minute fallback is disabled in this build and requires
    explicit approval from the Chief of Staff before enabling it.
-2. Look at the 24 hours after the time ends, and at the first live connection of every device since: its first 10
+2. Look at the 24 hours after the time ends, and at every device already connected when the time was set or first connected since. Check its first 10
    minutes, or all of it with an own transcription provider. A device that lost its connection sends older sound then,
    and it is dated as it arrives. If you cannot tell, do not erase, and ask.
 3. Erase everything recorded before the time, by its recording time, and check that it is gone. The command erases
@@ -184,7 +185,8 @@ The order for one account:
 4. Run `held` each day for 90 days. Decide about each `piece` within three days. The clock of a `piece` on the Go servers
    is `copy_kept_until`: seven days after its stored copy was last written, not after it was listed. The server writes the
    copy anew each day while it waits, so the date moves on. If it is less than four days away, or the alarm says
-   `not_renewed`, tell Infra the same day. A `piece` without this date is not deleted by age. A `file` waits on the phone. An
+   `not_renewed`, tell Infra the same day. If the account is unreadable, check deadlines and escalate immediately. Do not
+   release or erase anything until the account can be read. A `piece` without this date is not deleted by age. A `file` waits on the phone. An
    operator alarm (`backend/deploy/monitoring/deleted-time.alert.json`) comes with each device's first live connection.
 
 **A time that is not proven is neither published nor erased.** So sound up to 24 hours outside a deleted time waits too,

@@ -847,12 +847,12 @@ and ends more than ten minutes ahead.
 | Path | Held result |
 | --- | --- |
 | `POST /v2/sync-local-files` | Go routes listed accounts to Python. Return `409 record_capture_conflict` before storage. For mixed batches, phones since 1.0.573 split on `413 deleted_time_mixed`. Others keep the batch on 409. |
-| Age limit | For accounts with current or lifted cutoffs, use 409 for age alone and list as `too_old`. A final 422 would retire older files too. Only an independent exception or prior deletion hold permits retry past the limit. |
-| `from-segments` | Return 422 before replay. Require `c0163870` on every phone so later recordings continue. |
+| Age limit | For accounts with current or lifted cutoffs, check each file, split mixed batches on supported clients, and use 409 with `too_old` listing for age alone. A final 422 would retire older files too. Only an independent exception or prior deletion hold permits retry past the limit. |
+| `from-segments` | Return 422 before replay. Require `c0163870` and active on-device queue isolation on every phone so later recordings continue. |
 | `held-audio/commit` | List all blocked items and return `409 deleted_time`. |
 | Vendor, GPU, Finish | Preserve attempts, skip fast Finish and recheck at write. Go discards withheld GPU results immediately and Python uses staged cleanup. Retain on legal hold or unreadable hold status. |
 | Publication | Python skips held units until release. Go waits for the whole session. Existing cards stay visible. |
-| Live sockets | No original timestamp. List and alert on the first connection per device after each cutoff, except `LISTEND_DIRECT`. Imports and connected apps are outside this rule. |
+| Live sockets | No original timestamp. List and alert on devices already connected or first connecting after each cutoff, except `LISTEND_DIRECT`. Imports and connected apps are outside this rule. |
 
 Workerd checks unpublished copies every five minutes and renews those at least a day old. The seven-day
 `copy_kept_until` clock begins at the last storage write. Failures raise `not_renewed`. Monthly allowance

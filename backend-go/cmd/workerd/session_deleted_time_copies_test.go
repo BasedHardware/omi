@@ -1,22 +1,26 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchobjects"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -212,5 +216,110 @@ func TestDeletedTimeKeepsTheCopyOfWhatWaits(t *testing.T) {
 	}
 	if err := runtime.renewDeletedTimeCopies(t.Context()); !errors.Is(err, session.ErrCopyGone) || bucket.writes != 2 || bucket.copies[name(parkedKey(100))] != 0 {
 		t.Fatalf("%v, %d writes", err, bucket.writes)
+	}
+}
+
+type renewalClock struct {
+	sessionstore.DeletedTimes
+	calls int
+}
+
+func (c *renewalClock) DeletedTimeOwners() []string { c.calls++; return nil }
+
+func TestDeletedTimeRenewalInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		probe := &renewalClock{}
+		runtime := &sessionRuntime{store: &sessionstore.Store{DeletedTimes: probe}}
+		ctx, cancel := context.WithCancel(t.Context())
+		var group sync.WaitGroup
+		runtime.startDeletedTimeCopies(ctx, slog.Default(), &group)
+		synctest.Wait()
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		cancel()
+		group.Wait()
+		if probe.calls != 1 {
+			t.Fatalf("renewal passes in five minutes: %d", probe.calls)
+		}
+	})
+}
+
+func TestDeletedTimeFinalTryWaits(t *testing.T) {
+	for _, phase := range []string{"before", "reopened", "unreadable", "unreadable_reopened"} {
+		t.Run(phase, func(t *testing.T) {
+			f := twoErrors(t)
+			d := f.deletedTime()
+			f.exec("UPDATE session_chunks SET object_generation=(extract(epoch FROM statement_timestamp()-interval '25 hours')*1000000)::bigint")
+			reopened := strings.HasSuffix(phase, "reopened")
+			if reopened {
+				f.retryDue()
+				f.want(session.Pending, session.Modulate)
+			}
+			unreadable := strings.HasPrefix(phase, "unreadable")
+			if unreadable {
+				d.set(map[string]any{"spans": "invalid"})
+			} else {
+				d.everything()
+			}
+			f.retryDue()
+			v := &countingVendor{words: heardWords()}
+			f.vendor(session.Modulate, v)
+			var retry bool
+			if err := f.pool.QueryRow(t.Context(), `SELECT ready_at>now() AND
+            (state='failed' AND metadata ? 'second_error_due' OR state='pending' AND attempts=0 AND metadata->>'vendor_resend'='second_error')
+            FROM session_chunks`).Scan(&retry); err != nil || !retry {
+				t.Fatalf("missing retry: %v", err)
+			}
+			rows := d.listed()
+			if v.sends != 0 || len(rows) != 1 || rows[0]["stored_at"] == nil || unreadable && rows[0]["reason"] != "account_unreadable" {
+				t.Fatalf("sent %d, review rows %d", v.sends, len(rows))
+			}
+			f.tenant(func(a queue.Admitting) error {
+				copies, e := f.gpu.store.WaitingCopies(t.Context(), a, session.Chunk{})
+				if len(copies) != 1 {
+					t.Errorf("renewable copies: %d", len(copies))
+				}
+				return e
+			})
+			d.set(nil)
+			f.exec("UPDATE session_chunks SET ready_at=now()-interval '1 second'")
+			f.retryDue()
+			f.vendor(session.Modulate, v)
+			if v.sends != 1 {
+				t.Fatalf("sent after lift: %d", v.sends)
+			}
+		})
+	}
+}
+
+func TestDeletedTimeRenewalContinuesPastFailures(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.deletedTime().everything()
+	old := time.Now().Add(-25 * time.Hour).UnixMicro()
+	bucket := &ageRule{copies: map[string]int64{}}
+	f.gpu.objects = bucket.serve(t, crypt.New(strings.Repeat("a", 32)))
+	runtime := &sessionRuntime{gpu: f.gpu, store: f.gpu.store}
+	f.tenant(func(a queue.Admitting) error {
+		for i := range 201 {
+			at := 100.0 + float64(i)*15
+			key := parkedKey(at)
+			ref := session.ObjectRef{URI: handoverURI("owner", key), Generation: old}
+			if i == 200 {
+				ref.Generation++
+				bucket.copies[strings.TrimPrefix(ref.URI, "gs://fixture/")] = ref.Generation
+			}
+			_, _, err := f.gpu.store.Admit(t.Context(), a, session.Chunk{UID: "owner", Key: key, CaptureStart: at, CaptureEnd: at + 10, State: session.Pending, Route: session.GPU, Object: ref, Metadata: json.RawMessage(`{"engine_epoch":1,"client_device_id":"ios_1"}`)})
+			if err != nil {
+				return err
+			}
+		}
+		first, err := f.gpu.store.WaitingCopies(t.Context(), a, session.Chunk{})
+		if len(first) != 200 {
+			t.Errorf("first page has %d copies", len(first))
+		}
+		return err
+	})
+	if err := runtime.renewDeletedTimeCopies(t.Context()); !errors.Is(err, session.ErrCopyGone) || bucket.writes != 1 {
+		t.Fatalf("renewals after the first page of failures: %d", bucket.writes)
 	}
 }

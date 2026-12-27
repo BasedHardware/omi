@@ -207,6 +207,8 @@ func (s *Store) Recover(ctx context.Context, conn *pgx.Conn, p *RecoveryPiece, s
 
 func (s *Store) recoverPiece(ctx context.Context, conn *pgx.Conn, a queue.Admitting, p *RecoveryPiece, send bool) (RecoveryOutcome, error) {
 	switch err := s.CheckVendorDeletion(ctx, a, session.IdempotencyKey(p.Key), ""); {
+	case errors.Is(err, docstore.ErrTimeWaiting):
+		return RecoveryUnknown, ctx.Err()
 	case errors.Is(err, session.ErrDeleted), errors.Is(err, docstore.ErrSpanOverlap), errors.Is(err, docstore.ErrSpanUnknown):
 		return RecoveryRefused, nil
 	case err != nil:

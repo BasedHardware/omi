@@ -453,7 +453,8 @@ async def test_the_first_live_connection_of_each_device_calls_the_operator(monke
     held, seen = switch_on(monkeypatch, accounts), alarms(Alarm.FIRST_CONNECTION)
 
     async def connect(uid: str, device: str) -> None:
-        await stored.watch_connection(uid, device=device, source='desktop', own_provider=True)
+        close = await stored.watch_connection(uid, device=device, source='desktop', own_provider=True)
+        close()
         await asyncio.gather(*asyncio.all_tasks() - {asyncio.current_task()})
 
     for device in ('mac_1', 'mac_1', 'ios_1'):
@@ -464,8 +465,8 @@ async def test_the_first_live_connection_of_each_device_calls_the_operator(monke
         ('connection', 'ios_1', True),
     ]
     # Setting a time asks again, also the same one after a part of it was let through (reviewer's case).
-    for at in (30_000.0, 48_000.0):
-        accounts[UID] = replace(before(10_000.0), since=at)
+    for _ in range(2):
+        accounts[UID] = replace(before(10_000.0), since=time.time())
         stored.borders.refresh()
         for _ in range(2):
             await connect(UID, 'mac_1')
@@ -626,9 +627,9 @@ async def too_old(*files: UploadFile, **given: Any) -> int | None:
 
 async def test_files_that_waited_pass_the_age_limit_once_the_time_is_taken_back(account):
     """In any order: the final answer to a newer file would make the phone give up the released one before it is sent."""
-    account.accounts[UID] = Account((), (), (Span(None, account.now - 10 * DAY),))
+    account.accounts[UID] = Account((), (), (Span(None, account.now - 80 * DAY),))
     stored.borders.refresh()
-    waited, other = file(name(account.now - 95 * DAY)), file(name(account.now - 5 * DAY))
+    waited, other = file(name(account.now - 95 * DAY)), file(name(account.now - 60 * DAY))
     assert [await too_old(other), await too_old(waited), await too_old(waited, other)] == [409, None, 413]
     assert [one['reason'] for one in account.held.of(UID)] == ['too_old']
 
@@ -730,3 +731,59 @@ async def test_an_unread_time_pauses_the_uploads_and_costs_no_file_a_try(monkeyp
     assert answer.status_code == 429 and answer.headers['Retry-After'] == '60'
     assert answer.headers['X-Omi-Rate-Limit-Reason'] == 'backfill_capacity'
     assert counted(Site.UPLOAD, UNREADABLE) == seen + 1 and UID not in caplog.text
+
+
+def test_production_does_not_opt_into_old_lists():
+    assert not stored.borders._allow_old_list
+
+
+async def test_refresh_finds_a_phone_that_is_still_connected(monkeypatch):
+    accounts = {}
+    rows = switch_on(monkeypatch, accounts)
+    close = await stored.watch_connection(UID, device='phone', source='omi', own_provider=False)
+    gone = await stored.watch_connection(UID, device='gone', source='omi', own_provider=False)
+    gone()
+    assert not rows.of(UID)
+    for i in range(2):
+        since = time.time()
+        accounts[UID] = replace(before(since - DAY), since=since)
+        await asyncio.to_thread(stored.borders.refresh)
+        await asyncio.gather(*asyncio.all_tasks() - {asyncio.current_task()})
+        assert [r['device'] for r in rows.of(UID)] == ['phone'] * (i + 1)
+        assert rows.of(UID)[-1]['start'] == since
+    accounts[UID] = replace(before(time.time() - DAY), since=time.time())
+    close()  # disconnected after set but before refresh
+    await asyncio.to_thread(stored.borders.refresh)
+    await asyncio.gather(*asyncio.all_tasks() - {asyncio.current_task()})
+    assert len(rows.of(UID)) == 3
+    assert not stored.borders._connections
+
+
+async def test_a_dated_file_with_unknown_length_needs_the_same_bytes(account):
+    title = name(account.now - 15 * DAY)
+    first = file(title, raw=b'\x02\x00\x00\x00abxx')
+    assert await status(first) == 409
+    ((_, item),) = account.held.rows
+    assert account.held.of(UID)[0]['seconds'] is None
+    account.accounts[UID] = Account(account.accounts[UID].spans, items=frozenset({item}))
+    stored.borders.refresh()
+    assert await status(first) is None
+    assert first.file.tell() == 0
+    assert await status(file(title, raw=b'\x02\x00\x00\x00cdxx')) == 409
+    assert await status(file(title)) == 409
+
+
+async def test_two_hours_can_cross_a_border_or_lie_wholly_after_it(account):
+    border = account.now - 10 * DAY
+    assert await status(file(name(border - 3600), frames=360000)) == 409
+    assert await status(file(name(border + 2 * DAY), frames=360000)) is None
+
+
+async def test_only_the_old_files_wait_for_age(account):
+    account.accounts[UID] = before(account.now - 150 * DAY)
+    stored.borders.refresh()
+    old, older, fresh = [file(name(account.now - age)) for age in (95 * DAY, 96 * DAY, 600)]
+    assert await too_old(old, fresh) == await too_old(fresh, old) == 413
+    assert await too_old(old, fresh, version='1.0.572') == 409
+    assert await too_old(old, older) == 409
+    assert sorted(row['start'] for row in account.held.of(UID)) == [int(account.now - d * DAY) for d in (96, 95)]

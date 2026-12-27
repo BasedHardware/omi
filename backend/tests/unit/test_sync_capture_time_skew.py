@@ -1440,3 +1440,15 @@ def test_v2_route_takes_a_file_no_more_readily_because_it_was_refused_for_its_ag
     accounts['synthetic-uid'] = Account((), (), before(now - 200 * 86400).spans)
     deleted_time.borders.refresh()
     assert [ask(aged), ask(held)] == [409, 202]
+
+
+def test_mixed_age_batch_splits_before_listing_the_old_file(client, monkeypatch):
+    held = switch_on(monkeypatch, {'synthetic-uid': before(time.time() - 150 * 86400)})
+    old, fresh = _opus(-95 * 86400), _opus(-600)
+    for files in ([old, fresh], [fresh, old]):
+        answer = client.post('/v2/sync-local-files', files=files, headers=PHONE)
+        assert answer.status_code == 413 and answer.json()['code'] == 'deleted_time_mixed'
+    assert client.post('/v2/sync-local-files', files=[fresh], headers=PHONE).status_code == 202
+    assert client.post('/v2/sync-local-files', files=[old], headers=PHONE).status_code == 409
+    (row,) = held.of('synthetic-uid')
+    assert row['reason'] == 'too_old' and row['start'] < time.time() - 90 * 86400

@@ -440,3 +440,15 @@ def test_a_time_that_is_none_never_hides_the_list(monkeypatch, operator, waiting
     shown = operator.run('held')['held']
     assert len(shown) == 5 and shown[-1]['from']
     assert [one['item'] for one in shown[:4]] == ['0', '1', '2', '3']
+
+
+def test_review_keeps_the_copy_deadline_when_the_account_is_unreadable(operator, waiting):
+    operator.run('set', *EVERYTHING, '--apply')
+    operator.store.rows[PLACE]['spans'] = 'damaged'
+    waiting['1'] = {**waits('piece', BORDER.timestamp() - DAY), 'stored_at': NOW, 'reason': 'account_unreadable'}
+    result = operator.run('held')
+    assert 'unreadable' in result['warning']
+    (row,) = result['held']
+    assert row['waits'] == 'unknown' and row['copy_kept_until'] == str(NOW + timedelta(days=7))
+    with pytest.raises(command.DeletedTimeCommandError):
+        operator.run('lift', '--index', '0', '--apply')

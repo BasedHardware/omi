@@ -19,6 +19,9 @@ import (
 // ErrDeletedTimeMode names a setting that is neither off nor on.
 var ErrDeletedTimeMode = errors.New("docstore: DELETED_TIME_ENABLED must be off or on")
 
+// ErrTimeWaiting distinguishes a reversible hold from a final privacy refusal.
+var ErrTimeWaiting = errors.New("docstore: waiting for a deleted time decision")
+
 // ParseDeletedTime reads the setting. Empty is off.
 func ParseDeletedTime(raw string) (bool, error) {
 	switch raw {
@@ -80,6 +83,7 @@ type deletedTimes struct {
 	mu           sync.Mutex
 	asked        time.Time
 	accounts     map[string]*pb.Document
+	protect      map[string]bool // extra owners seen while the full list is unavailable
 	direct       bool
 	old          bool
 	allowOldList bool // Disabled independently of the watcher pending rollout approval.
@@ -129,6 +133,7 @@ func (d *deletedTimes) refresh(ctx context.Context, limit time.Duration) bool {
 	}
 	d.mu.Lock()
 	d.asked, d.accounts, d.direct, d.old = asked, accounts, false, false
+	d.protect = nil
 	d.mu.Unlock()
 	if d.events.Listed != nil {
 		d.events.Listed(len(accounts))
@@ -190,10 +195,13 @@ func (d *deletedTimes) check(ctx context.Context, uid string, chunks []DeletionB
 		return nil
 	}
 	waits, err := d.waiting(ctx, uid, chunks)
-	if err == nil && slices.Contains(waits, true) {
-		return ErrSpanOverlap
+	if err != nil {
+		return errors.Join(ErrTimeWaiting, err)
 	}
-	return err
+	if slices.Contains(waits, true) {
+		return errors.Join(ErrTimeWaiting, ErrSpanOverlap)
+	}
+	return nil
 }
 
 // waiting says of each chunk whether it must wait, and returns nothing for an owner without a deleted time. A chunk that
@@ -201,7 +209,20 @@ func (d *deletedTimes) check(ctx context.Context, uid string, chunks []DeletionB
 // error, and the caller asks again soon.
 func (d *deletedTimes) waiting(ctx context.Context, uid string, chunks []DeletionBinding) ([]bool, error) {
 	account, err := d.account(ctx, uid)
+	if err != nil || len(account.spans) > 0 {
+		d.protectWhileDirect(uid)
+	}
 	if err != nil {
+		var unknown []DeletionBinding
+		for _, b := range chunks {
+			if b.Key != "" {
+				b.Unreadable = true
+				unknown = append(unknown, b)
+			}
+		}
+		if noteErr := d.note(ctx, uid, unknown); noteErr != nil {
+			d.alarm("not_listed", noteErr)
+		}
 		d.judged("unreadable")
 		return nil, ErrSpanUnknown
 	}
@@ -276,21 +297,34 @@ func (r *DeletionReader) DeletedTimeApplies(ctx context.Context, live Live) (boo
 	return len(account.spans) > 0, nil
 }
 
-// DeletedTimeOwners returns the owners with a deleted time that the last list named.
+// A direct lookup can find a new hold during an outage. Protect its copies until the next complete refresh.
+func (d *deletedTimes) protectWhileDirect(uid string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.direct {
+		return
+	}
+	if d.protect == nil {
+		d.protect = make(map[string]bool)
+	}
+	d.protect[uid] = true
+}
+
+// DeletedTimeOwners includes owners found by direct lookup while the list is unavailable.
 func (r *DeletionReader) DeletedTimeOwners() []string {
 	if r.times == nil {
 		return nil
 	}
 	r.times.mu.Lock()
 	defer r.times.mu.Unlock()
-	var owners []string
+	owners := slices.Collect(maps.Keys(r.times.protect))
 	for uid, doc := range r.times.accounts {
 		if account, err := parseDeletedTime(doc); err != nil || len(account.spans) > 0 {
 			owners = append(owners, uid)
 		}
 	}
 	slices.Sort(owners)
-	return owners
+	return slices.Compact(owners)
 }
 
 // DeletedTimeWaits says of each chunk whether it waits because its owner deleted that time. It returns nothing for an

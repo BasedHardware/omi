@@ -1074,8 +1074,10 @@ async def sync_local_files_v2(
     # draining/dark (M3 review; batch intake reads the mode the same way).
     legacy_mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
     legacy_allowed = legacy_dark.legacy_admission_allowed(legacy_mode)
+    lane_now = time.time()
     lane_decision = classify_sync_lane(
         filenames,
+        now=lane_now,
         client_device_id=client_device_context.client_device_id if has_server_capture_proof else None,
         # Preserve allowed promotion in ON, including ramp-read failures, without
         # the retired Redis budget. DARK/draining still pass False unchanged.
@@ -1163,7 +1165,7 @@ async def sync_local_files_v2(
     if not lane_decision.automatic_recovery_allowed and repair_identity is None:
         past_limit = await run_blocking(db_executor, waiting_uploads.past_limit, uid, filenames, lane_decision)
         if past_limit is not None:
-            past_limit = await deleted_time_door.past_limit(uid, door, past_limit)
+            past_limit = await deleted_time_door.past_limit(uid, door, past_limit, now=lane_now)
         if past_limit is not None:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
             return past_limit

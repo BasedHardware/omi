@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+
 	pb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -222,6 +224,10 @@ func TestDeletedTimesInMemory(t *testing.T) {
 	check("without", send, nil)
 	readErr = errors.New("down")
 	check("without", send, ErrSpanUnknown)
+	reader := &DeletionReader{times: d}
+	if !slices.Contains(reader.DeletedTimeOwners(), "without") {
+		t.Fatal("unreadable owner's copy unprotected")
+	}
 	check("with", send, ErrSpanUnknown)
 	if !slices.Equal(alarms, []string{"refresh_failed", "direct_lookup"}) {
 		t.Fatalf("unexpected default fallback: %v", alarms)
@@ -255,6 +261,9 @@ func TestDeletedTimesInMemory(t *testing.T) {
 	reads, listErr = 0, nil
 	d.refresh(t.Context(), time.Second)
 	check("without", send, nil)
+	if slices.Contains(reader.DeletedTimeOwners(), "without") {
+		t.Fatal("direct lookup outlived a full refresh")
+	}
 	if rows != 1 { // one piece, however often it is asked about
 		t.Fatalf("%d rows", rows)
 	}
@@ -337,5 +346,25 @@ func TestDeletedTimeSaysWhenNoDateIsSure(t *testing.T) {
 				t.Errorf("%+v: %s", b, got)
 			}
 		}
+	}
+}
+
+func TestDeletedTimeWatcherStartsStrict(t *testing.T) {
+	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	if host == "" {
+		t.Skip("requires Firestore emulator")
+	}
+	r, err := OpenDeletionReader(t.Context(), Config{Project: "demo-cutoff-default", Emulator: host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	r.WatchDeletedTime(t.Context(), clock.System{}, DeletedTimeEvents{})
+	if r.times.allowOldList {
+		t.Fatal("watcher enabled stale reads")
 	}
 }

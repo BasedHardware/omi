@@ -12,6 +12,7 @@ runbook lets nobody erase before an hour without that alarm.
 What was held is listed under ``users/{uid}/deletion_held`` for a person: time, length, device and reason, no content.
 """
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 import logging
@@ -124,6 +125,19 @@ class Borders:
         self._direct = False
         self._old = -1
         self._allow_old_list = allow_old_list
+        self._connections: dict[Callable[[Account], None], tuple[str, float | None]] = {}
+
+    def follow(self, uid: str, notify: Callable[[Account], None]) -> Callable[[], None]:
+        """Register before checking memory so a concurrent refresh cannot miss this connection."""
+        with self._tried:
+            self._connections[notify] = (uid, None)
+
+        def close() -> None:
+            with self._tried:
+                # A cutoff can already exist even if the last list missed it.
+                self._connections[notify] = (uid, time.time())
+
+        return close
 
     def start(self) -> None:
         with self._tried:
@@ -138,17 +152,26 @@ class Borders:
             self._wake.clear()
 
     def refresh(self) -> bool:
-        asked, listed = self._clock(), None
+        asked, wall, listed = self._clock(), time.time(), None
         try:
             listed = self._load()
         except Exception as error:  # noqa: BLE001 - the last list stands. SDK errors can carry a document path
             alarm(Alarm.REFRESH_FAILED, error)
+        pending: list[tuple[Callable[[Account], None], Account]] = []
         with self._tried:
             if listed is not None:
                 self._last, self._direct = (asked, listed), False
                 ACCOUNTS.set(len(listed))
+            for notify, (uid, ended) in list(self._connections.items()):
+                found = listed.get(uid) if listed is not None else None
+                if found and found.spans and (ended is None or ended >= found.since):
+                    pending.append((notify, found))
+                if ended is not None and ended <= wall and (listed is not None or wall - ended > LEASE_SECONDS):
+                    del self._connections[notify]
             self._tries += 1
             self._tried.notify_all()
+        for notify, found in pending:
+            notify(found)
         return listed is not None
 
     def known(self, uid: str, *, lease: float = LEASE_SECONDS) -> Account:
@@ -302,40 +325,63 @@ def waited_before(uid: str, keys: Sequence[str]) -> list[bool]:
     return [reasons.get(ref.id) in ('deleted_time', 'no_sure_date') for ref in refs]
 
 
-async def watch_connection(uid: str, *, device: str | None, source: str | None, own_provider: bool) -> None:
-    """For the event loop: tells the operator of a device's first live connection after a border. It holds up nobody.
-
-    A phone can stream sound from before the border then, and the server dates it as it arrives.
-    """
+async def watch_connection(
+    uid: str, *, device: str | None, source: str | None, own_provider: bool
+) -> Callable[[], None]:
+    """Keep the socket in the next refresh even if the current list predates a new cutoff."""
     if mode() is Mode.OFF:
-        return
+        return lambda: None
+    loop, owner = asyncio.get_running_loop(), threading.current_thread()
+    connected = time.time()
+    noted: float | None = None
+
+    async def record(found: Account | None) -> None:
+        nonlocal noted
+        noted = await run_blocking(db_executor, _first_connection, uid, device, source, own_provider, connected, found)
+
+    def schedule(found: Account | None) -> None:
+        if found is None or (found.spans and found.since != noted):
+            start_background_task(record(found), name='deleted_time_connection')
+
+    def on_refresh(found: Account) -> None:
+        # The list is renewed on a separate thread. Database writes must never delay its next refresh.
+        try:
+            if threading.current_thread() is owner:
+                schedule(found)
+            else:
+                loop.call_soon_threadsafe(schedule, found)
+        except RuntimeError:  # event loop shut down
+            alarm(Alarm.FIRST_CONNECTION)
+
+    close = borders.follow(uid, on_refresh)
     try:
-        if not borders.known(uid).spans:
-            return
+        schedule(borders.known(uid))
     except (_NoList, DeletedTimeUnreadable):
-        pass
-    noted = run_blocking(db_executor, _first_connection, uid, device, source, own_provider)
-    start_background_task(noted, name='deleted_time_connection')
+        schedule(None)
+    return close
 
 
-def _first_connection(uid: str, device: str | None, source: str | None, own_provider: bool) -> None:
+def _first_connection(
+    uid: str, device: str | None, source: str | None, own_provider: bool, connected: float, found: Account | None
+) -> float | None:
     try:
-        found = account(uid)
+        found = found or account(uid)
         if not found.spans:
-            return
+            return None
         # By when a time was set last: after each time the next connection is a first one again.
         key = f'connection:{found.since}:{device}:{source}'
         row = {'what': 'connection', 'device': device, 'source': source, 'own_provider': own_provider}
         now = datetime.now(timezone.utc)
         _held(uid, key).create(
-            {**row, 'start': now.timestamp(), 'last_at': now}, retry=None, timeout=ACCOUNT_READ_SECONDS
+            {**row, 'start': max(connected, found.since), 'last_at': now}, retry=None, timeout=ACCOUNT_READ_SECONDS
         )
     except AlreadyExists:
-        return
+        return found.since
     except Exception as error:  # noqa: BLE001 - unknown is not "seen before"
         alarm(Alarm.FIRST_CONNECTION, error)
-        return
+        return None
     alarm(Alarm.FIRST_CONNECTION)
+    return found.since
 
 
 def _held(uid: str, key: str) -> Any:

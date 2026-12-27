@@ -39,6 +39,7 @@ from utils.request_validation import parse_sync_filename_timestamp
 from utils.sync.capture_clock import is_early_capture_time
 from utils.sync.clock_run import capture_clock_run_from_path
 from utils.sync.files import MAX_SYNC_FRAME_BYTES
+from utils.sync.lanes import classify_sync_lane
 from utils.sync.input_limits import opus_frame_samples, sync_pcm_format
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ class Door:
 
     answer: JSONResponse | None = None
     files: Sequence[_Row] = ()
+    names: Sequence[str] = ()
     opened: Sequence[bool] = ()
     splits: bool = False
 
@@ -79,21 +81,21 @@ def _read(file: UploadFile, now: float, marks_guesses: bool) -> _File:
     try:
         start = float(parse_sync_filename_timestamp(name, enforce_window=False))
     except (IndexError, ValueError):
-        return _undated(file, name)
-    if is_early_capture_time(start):
-        return _undated(file, name)
+        start = None
+    if start is not None and is_early_capture_time(start):
+        start = None
     seconds = _seconds(file, name)
-    ahead = start + (seconds or 0.0) > now + CLOCK_SKEW_SECONDS
+    if start is None or seconds is None:
+        # Support can approve an item without a complete interval. Its name alone can be reused.
+        digest = hashlib.sha256()
+        try:
+            while block := file.file.read(256 * 1024):
+                digest.update(block)
+        finally:
+            file.file.seek(0)
+        return _File(name, start, seconds, False, digest.hexdigest())
+    ahead = start + seconds > now + CLOCK_SKEW_SECONDS
     return _File(name, start, seconds, marks_guesses and not ahead and not capture_clock_run_from_path(name))
-
-
-def _undated(file: UploadFile, name: str) -> _File:
-    """A recorder that lost its clock can give two recordings the same name, so a person opens this one by its bytes."""
-    file.file.seek(0)
-    digest = hashlib.sha256()
-    while block := file.file.read(256 * 1024):
-        digest.update(block)
-    return _File(name, None, _seconds(file, name), False, digest.hexdigest())
 
 
 def _seconds(file: UploadFile, name: str) -> float | None:
@@ -170,16 +172,21 @@ async def check(
     splits = _phone_since(SPLITS_BATCHES_FROM, platform, app_version)
     if Verdict.HOLD in verdicts:
         return Door(_one_by_one() if splits and Verdict.KEEP in verdicts else live_upload.deleted_time_conflict())
-    return Door(files=rows, opened=opened, splits=splits)
+    return Door(files=rows, names=[f.filename or '' for f in files], opened=opened, splits=splits)
 
 
-async def past_limit(uid: str, door: Door, ordinary: JSONResponse) -> JSONResponse | None:
+async def past_limit(uid: str, door: Door, ordinary: JSONResponse, *, now: float | None = None) -> JSONResponse | None:
     """The answer to an upload that is too old and has none of the ordinary exceptions. None: it goes on."""
     if not door.files:
         return ordinary
     try:
         waited = await run_blocking(sync_executor, waited_before, uid, [key for key, _ in door.files])
         eligible = [opened or before for opened, before in zip(door.opened, waited)]
+        # The oldest file decided the batch. Apply the same rule and clock to each sibling.
+        if len(eligible) > 1:
+            for i, name in enumerate(door.names):
+                if classify_sync_lane([name], client_device_id=None, now=now).automatic_recovery_allowed:
+                    eligible[i] = True
         if all(eligible):
             return None
         if any(eligible) and door.splits:

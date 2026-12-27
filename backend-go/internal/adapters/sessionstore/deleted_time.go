@@ -37,12 +37,14 @@ const waitingCopiesSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation
  FROM session_chunks c JOIN sessions s USING(uid,session_id)
  WHERE c.uid=$1 AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL AND c.object_generation>1000000000000000
  AND to_timestamp(c.object_generation/1000000.0)<statement_timestamp()-$2::bigint*interval '1 microsecond'
- AND (c.state='pending' AND NOT ` + parkedChunk + ` OR c.state='complete' AND (COALESCE(c.result_revision,0)=0 OR c.result_revision>s.flushed))
- AND ` + visibleSession + ` ORDER BY c.object_generation LIMIT 200`
+ AND (c.state='pending' AND NOT ` + parkedChunk + `
+ OR c.state='failed' AND c.metadata ? 'second_error_due'
+ OR c.state='complete' AND (COALESCE(c.result_revision,0)=0 OR c.result_revision>s.flushed))
+ AND ` + visibleSession + ` AND (c.object_generation,c.chunk_key)>($3,$4) ORDER BY c.object_generation,c.chunk_key LIMIT 200`
 
-// WaitingCopies returns the owner's unpublished chunks whose stored copy is older than DeletedTimeCopyAge, oldest first.
-func (s *Store) WaitingCopies(ctx context.Context, a queue.Admitting) ([]session.Chunk, error) {
-	rows, err := s.pool.Query(ctx, waitingCopiesSQL, a.Tenant(), DeletedTimeCopyAge.Microseconds())
+// WaitingCopies returns the owner's unpublished chunks whose stored copy is older than DeletedTimeCopyAge, oldest first after the previous page.
+func (s *Store) WaitingCopies(ctx context.Context, a queue.Admitting, after session.Chunk) ([]session.Chunk, error) {
+	rows, err := s.pool.Query(ctx, waitingCopiesSQL, a.Tenant(), DeletedTimeCopyAge.Microseconds(), after.Object.Generation, after.Key)
 	if err != nil {
 		return nil, err
 	}

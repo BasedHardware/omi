@@ -13,7 +13,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -52,8 +51,12 @@ func (d deletedTimeOwner) set(fields map[string]any) {
 			d.t.Error(err)
 		}
 	})
-	reader.WatchDeletedTime(d.t.Context(), clock.System{}, docstore.DeletedTimeEvents{})
-	d.store.ReadDeletion, d.store.DeletedTimes = reader.Deleted, reader
+	d.store.DeletedTimes = nil
+	holdDeletedTime(d.t.Context(), config{session: sessionConfig{deletedTime: true}}, d.store, reader, docstore.DeletedTimeEvents{})
+	if d.store.DeletedTimes != reader {
+		d.t.Fatal("deleted time watcher was not installed")
+	}
+	d.store.ReadDeletion = reader.Deleted
 }
 
 // everything is the owner's request to delete all sound recorded so far. The fixtures record before it.

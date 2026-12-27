@@ -121,10 +121,16 @@ def show(args: argparse.Namespace, _ctx: ActionContext, record: ActionRecord) ->
 def held(args: argparse.Namespace, _ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     """Times, lengths, devices and reasons. Nothing of what was said."""
     client = _firestore_client()
-    account = parse(_guarded(lambda: deleted_time_changes.read_document(args.uid, client=client)))
+    try:
+        account = parse(_guarded(lambda: deleted_time_changes.read_document(args.uid, client=client)))
+    except DeletedTimeCommandError:
+        # Review rows have an independent storage deadline even when the account cannot be read.
+        account = None
     rows = _guarded(lambda: deleted_time_changes.held_rows(args.uid, client=client, after=args.after))
     record.summary = {'held': len(rows)}
     more = {'next': rows[-1]['item']} if len(rows) == deleted_time_changes.PAGE else {}
+    if account is None:
+        more['warning'] = 'Account unreadable. Do not release or erase anything. Check copy deadlines now.'
     shown = sorted((_line(account, row) for row in rows), key=lambda line: str(line.get('last_at')), reverse=True)
     return {'held': shown, 'complete': not more, **more}
 
@@ -133,7 +139,9 @@ def _line(account: Any, row: dict[str, Any]) -> dict[str, Any]:
     start, seconds = row.get('start'), row.get('seconds')
     line = {key: row.get(key) for key in ('what', 'device', 'source', 'own_provider', 'reason', 'last_at')}
     if row.get('what') != 'connection':
-        line.update(seconds=seconds, waits=deleted_time_changes.waits(account, row))
+        line.update(
+            seconds=seconds, waits=deleted_time_changes.waits(account, row) if account is not None else 'unknown'
+        )
         if not deleted_time_changes.has_time(row):
             line['item'] = row['item']
     if isinstance(row.get('stored_at'), datetime):
