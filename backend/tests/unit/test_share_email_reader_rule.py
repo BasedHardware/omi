@@ -1,6 +1,8 @@
 """The mail with a summary says no more of a conversation than its shared page shows."""
 
+from functools import partial
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi import HTTPException
@@ -142,10 +144,13 @@ def _make_private(store):
 
 
 @pytest.mark.parametrize(
-    'change,answer', [(_cut_whole, 404), (_delete_a_source_of_whole, 404), (_make_private, 409), (_fail, 503)]
+    'change,answer',
+    [(_cut_whole, 404), (_delete_a_source_of_whole, 404), (_make_private, 409), (_fail, 503), (None, 503)],
 )
-def test_what_changed_after_the_request_stops_the_mail(mail, store, change, answer):
-    mail.meanwhile = lambda: change(store)
+def test_what_changed_after_the_request_stops_the_mail(mail, store, monkeypatch, change, answer):
+    unread = Mock(side_effect=ServiceUnavailable('synthetic'))
+    lose_the_conversation = lambda: monkeypatch.setattr(routes, '_get_valid_conversation_by_id', unread)
+    mail.meanwhile = partial(change, store) if change else lose_the_conversation
     with pytest.raises(HTTPException) as refused:
         mail.send('whole')
     assert refused.value.status_code == answer

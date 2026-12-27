@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 
 from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.test_integration_deleted_pieces import _claim
@@ -82,9 +83,17 @@ def test_a_conversation_that_is_not_stored_is_not_sent(made, monkeypatch):
     assert as_sent(UID, made()) is None
 
 
-def test_a_conversation_that_cannot_be_read_now_is_neither_sent_nor_given_up(made, unreadable):
+def test_a_conversation_that_cannot_be_checked_now_is_neither_sent_nor_given_up(made, unreadable):
     with pytest.raises(ConversationMarkersUnavailable):
         as_sent(UID, made())
+
+
+def test_a_conversation_that_cannot_be_read_now_is_neither_sent_nor_given_up(made, monkeypatch):
+    conversation = made()
+    unread = MagicMock(side_effect=ServiceUnavailable('synthetic'))
+    monkeypatch.setattr('database.conversations.get_conversation', unread)
+    with pytest.raises(ConversationMarkersUnavailable):
+        as_sent(UID, conversation)
 
 
 # Every send asks again.
