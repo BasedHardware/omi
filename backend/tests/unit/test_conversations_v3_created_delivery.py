@@ -59,6 +59,7 @@ def delivery(strict, monkeypatch):
         ],
     )
     monkeypatch.setattr(created.conversations_db, 'get_conversation', lambda uid, cid: dict(strict.rows[C]))
+    monkeypatch.setattr(created, 'visible_cards', lambda _uid, rows: rows)
     monkeypatch.setattr(created, 'deserialize_conversation', lambda data: SimpleNamespace(id=data['id']))
     sent, wakes, failures = [], [], []
 

@@ -14,6 +14,7 @@ from database import conversations as conversations_db, conversations_v3_process
 from models.finalization_owner import python_owns_finalization
 from utils.app_integrations import ExternalIntegrationFanoutError, trigger_external_integrations
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations.media_disclosure import visible_cards
 from utils.conversations.v3 import metrics, pass_budget, policy
 from utils.conversations.v3.triggers import enqueue
 from utils.executors import db_executor, run_blocking
@@ -47,7 +48,9 @@ async def deliver(uid):
             data.setdefault('id', cid)
             if not python_owns_finalization(data):
                 continue
-            if not policy.created_eligible(data):
+            # An app is sent what it can read with its key. A failed check is retried like a failed send.
+            cards = await run_blocking(db_executor, visible_cards, uid, [data]) if policy.created_eligible(data) else []
+            if not cards:
                 # Re-checked on the payload actually sent: a row that turned private, hidden, locked or
                 # deleted after the claim must never reach an external integration.
                 await run_blocking(
@@ -57,7 +60,7 @@ async def deliver(uid):
                 continue
             await trigger_external_integrations(
                 uid,
-                deserialize_conversation(data),
+                deserialize_conversation(cards[0]),
                 idempotency_key=idempotency_key(cid),
                 require_delivery=True,
                 last_delivery_attempt=attempt >= writers.CREATED_MAX_ATTEMPTS,

@@ -179,6 +179,9 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
             'models.notification_message',
             NotificationMessage=notification_message,
         ),
+        'utils.conversations.media_disclosure': _module(
+            'utils.conversations.media_disclosure', visible_cards=lambda _uid, rows, **_: rows
+        ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
             deserialize_conversation=lambda v: v,
@@ -758,6 +761,9 @@ def _loaded_send_path(
             try_acquire_notifications_job_run_lock=lambda *_args, **_kwargs: True,
             release_notifications_job_run_lock=lambda *_args, **_kwargs: None,
             r=FakeRedis(),
+        ),
+        'utils.conversations.media_disclosure': _module(
+            'utils.conversations.media_disclosure', visible_cards=lambda _uid, rows, **_: rows
         ),
         'utils.conversations.factory': _module(
             'utils.conversations.factory',

@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import database.conversations as conversations_db
 import database.daily_summaries as daily_summaries_db
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils.conversations.media_disclosure import visible_cards
 
 LOOKBACK = timedelta(days=3)
 MAX_ROWS = 1000
@@ -84,6 +85,14 @@ def may_read(row: Dict[str, Any]) -> bool:
     return not row.get('is_locked') and _may_cover(row)
 
 
+def as_shown(uid: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The rows a recap may cover, as their owner sees them. A recap can be shared, and its text outlives them.
+
+    Raises ConversationMarkersUnavailable when that cannot be read now.
+    """
+    return visible_cards(uid, [row for row in rows if _may_cover(row)], owner=True)
+
+
 def read_started_between(
     uid: str, start: datetime, end: datetime, keep: Callable[[Dict[str, Any]], bool] = lambda row: True
 ) -> List[Dict[str, Any]]:
@@ -96,8 +105,7 @@ def read_started_between(
     )
     ids = [str(row['id']) for row in index if keep(row)]
     rows = conversations_db.get_conversations_by_id(uid, ids) if ids else []
-    rows = [row for row in rows if _may_cover(row)]
-    return sorted(rows, key=lambda row: parse_utc(row.get('started_at')) or end)
+    return sorted(as_shown(uid, rows), key=lambda row: parse_utc(row.get('started_at')) or end)
 
 
 def uncovered_inputs(
@@ -140,7 +148,7 @@ def recorded_rows(uid: str, summary: Dict[str, Any]) -> Optional[List[Dict[str, 
     if not ids or not (summary.get('window_start') or summary.get('coverage_basis') == COVERAGE_BASIS):
         return None
     rows = conversations_db.get_conversations_by_id(uid, ids) or []
-    return [row for row in rows if _may_cover(row)]
+    return as_shown(uid, rows)
 
 
 def stored_fields(summary: Dict[str, Any]) -> Dict[str, Any]:

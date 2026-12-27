@@ -59,7 +59,7 @@ def test_generate_persona_prompt_tolerates_missing_connected_accounts(monkeypatc
     async def _rb(executor, fn, *args, **kwargs):
         if fn is utils_apps.get_user_name:
             return 'Ada'
-        if fn is utils_apps.get_conversations or isinstance(fn, MagicMock):
+        if fn in (utils_apps.get_conversations, utils_apps.visible_cards) or isinstance(fn, MagicMock):
             return []
         return 'condensed'
 
