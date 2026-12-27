@@ -442,15 +442,19 @@ async def test_a_granted_hand_off_clears_an_earlier_pacing_deferral(hook, monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('projected, erased', [(True, [('erase',)]), (False, [])], ids=['projected', 'pending'])
-async def test_reselecting_a_batch_admitted_row_erases_only_after_projection(hook, monkeypatch, projected, erased):
+@pytest.mark.parametrize('projected', [True, False])
+async def test_python_projection_is_not_an_audio_acknowledgement(hook, monkeypatch, projected):
     hook.row.update(state='batch_admitted', batch_job_id='bp_job')
     monkeypatch.setattr(cap_hold, 'claim', lambda *a: pytest.fail('terminal hand-off claimed again'))
     monkeypatch.setattr(adapter, 'admit_held', lambda *a: pytest.fail('terminal hand-off re-admitted'))
     monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: projected)
-    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'release_projected', lambda *a: None)
+    retain = Mock(return_value=True)
+    monkeypatch.setattr(cap_hold_recovery.cap_hold_reservations, 'retain_python', retain)
+    monkeypatch.setattr(
+        cap_hold_recovery.cap_hold_reservations, 'private_cloud_sync_explicitly_disabled', lambda uid: False
+    )
     assert await cap_hold_recovery.recover_selected(UID, hook.snapshot) is True
-    assert hook.events == erased  # never settles (no double bill); never erases unprojected audio
+    assert hook.events == [] and retain.call_count == int(projected)
 
 
 @pytest.mark.asyncio

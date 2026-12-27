@@ -70,7 +70,8 @@ def resume_audio_after(last):
 
 def owner_audio_page(uid, after):
     query = get_firestore_client().collection('users').document(uid).collection('stt_cap_holds')
-    query = query.where(filter=firestore.FieldFilter('state', '==', 'awaiting_audio')).order_by('__name__')
+    # Set atomically when a settled source starts waiting for owner action.
+    query = query.where(filter=firestore.FieldFilter('audio_opt_out_pending', '==', True)).order_by('__name__')
     if after is not None:
         query = query.start_after(after)
     return list(query.limit(HANDOFF_PAGE).stream(timeout=5, retry=None))

@@ -15,6 +15,7 @@ This module imports nothing from ``utils.sync.legacy_segment_core`` (C11 keeps t
 """
 
 from dataclasses import dataclass
+from functools import partial
 import hashlib
 import logging
 from pathlib import Path
@@ -22,6 +23,7 @@ from typing import Any, Literal, Mapping
 
 from utils.batch_pipeline.audio import RATE, audio_unit
 from utils.batch_pipeline.capture_decode import UNIT_FRAMES, canonical_pcm
+from utils.sync.cap_source_cut import SourceBinding
 from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.legacy_dark import LegacySyncMode
 
@@ -85,7 +87,8 @@ def handoff_projected(uid: str, batch_job_id: str, *, store: Any = None) -> bool
 def eligible(row: Mapping[str, Any]) -> bool:
     """No legacy spend has started on this hold and its source is sealed."""
     return (
-        not row.get('piece_receipts')
+        not row.get('source_cut')
+        and not row.get('piece_receipts')
         and not row.get('processed_paths')
         and row.get('state') not in _UNSEALED
         and row.get('state') not in _DONE
@@ -101,7 +104,7 @@ def enabled_for(row: Mapping[str, Any], mode: LegacySyncMode | None = None, *, u
     return mode is not LegacySyncMode.ON and eligible(row)
 
 
-def wav_units(path: str, capture_at: float, max_seconds: float):
+def wav_units(path: str, capture_at: float, max_seconds: float, *, binding=None):
     """One held WAV as bounded capture units, on the capture clock (as ``decode_units`` packs WAL)."""
     unit_frames = min(UNIT_FRAMES, int(max_seconds * RATE))
     if unit_frames < 1 or max_seconds > 7200:
@@ -109,6 +112,8 @@ def wav_units(path: str, capture_at: float, max_seconds: float):
     pcm = canonical_pcm(path)
     if not pcm:
         raise ValueError('empty held audio')
+    if binding is not None:
+        binding.total = len(pcm) // 2
     step = unit_frames * 2
     for offset in range(0, len(pcm), step):
         yield audio_unit(capture_at + offset / (2 * RATE), pcm[offset : offset + step])
@@ -157,13 +162,19 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     directory = await run_blocking(storage_executor, cap_hold.recovery_directory, uid)
     try:
         path = str(Path(directory.name) / 'held.wav')
-        await run_blocking(storage_executor, cap_hold.read_audio, uid, dict(row), path)
+        source = dict(row, _measure_source=True)
+        await run_blocking(storage_executor, cap_hold.read_audio, uid, source, path)
+        binding = SourceBinding(uid, snapshot, source)
         capture_at = float(meta['timestamp'])
-        decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
+        decoder = HeldDecoder(uid, path, capture_at, meta, legacy=partial(wav_units, binding=binding))
         period = funded_processing.period_id()
         response = await intake.accept_upload(
             backfill=Backfill(
-                content_id, period, backlog_release.source.get() or '', accepted_at=row.get('created_at')
+                content_id,
+                period,
+                backlog_release.source.get() or '',
+                accepted_at=row.get('created_at'),
+                binding=binding,
             ),
             uid=uid,
             job_id=content_id[:32],

@@ -457,9 +457,21 @@ def _read_single_audio(uid: str, row: dict[str, Any], path: str) -> None:
     if not row['audio_path'].startswith(expected):
         raise ValueError('hold audio owner mismatch')
     blob = get_private_cloud_sync_bucket().blob(row['audio_path'])
+    if row.get('_measure_source'):
+        if row.get('audio_generation'):
+            blob = get_private_cloud_sync_bucket().blob(row['audio_path'], generation=int(row['audio_generation']))
+        else:
+            blob.reload(timeout=10)
+        row['_measured_generation'] = int(blob.generation)
     blob.chunk_size = 8 * AUDIO_CHUNK_BYTES
     with TemporaryFile(dir=Path(path).parent) as encrypted:
         blob.download_to_file(encrypted)
+        if row.get('_measure_source'):
+            encrypted.seek(0)
+            digest = hashlib.sha256()
+            while block := encrypted.read(AUDIO_CHUNK_BYTES):
+                digest.update(block)
+            row['_measured_sha256'] = digest.hexdigest()
         encrypted.seek(0)
         try:
             with open(path, 'wb') as output:
@@ -481,6 +493,8 @@ def _read_single_audio(uid: str, row: dict[str, Any], path: str) -> None:
 
 @object_get_reader(Reader.SYNC_RECOVERY)
 def read_audio(uid: str, row: dict[str, Any], path: str) -> None:
+    if row.get('source_cut') or row.get('state') == 'awaiting_audio':
+        raise ValueError('settled hold cannot be replayed')
     if row.get('source_slice'):
         return _read_source_slice(uid, row, path)
     if row.get('audio_codec') == 'ogg_opus':

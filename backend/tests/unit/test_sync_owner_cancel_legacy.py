@@ -379,7 +379,7 @@ def test_projected_audio_is_never_reported_cancelled(mixed):
         assert not eraser.archives and store.rows[('hold', OWNER, 'h1')] == waiting
         if mixed:
             assert len(eraser.erased) == 1 and ('hold', OWNER, 'h2') not in store.rows
-            assert store.rows[('ledger', OWNER, CONTENT)]['pending_cap_hold_ids'] == ['h1']
+            assert store.rows[('ledger', OWNER, CONTENT)]['pending_cap_hold_ids'] == []
             assert store.rows[('summary', OWNER, 'current')]['seconds'] == 90
         else:
             assert store.rows == before
@@ -411,7 +411,7 @@ def test_mixed_cancellation_after_go_settlement_preserves_processed_part(state):
         hold(30, state='retained', failed_reconciliation=True, batch_job_id='bp_go_job'),
         hold(30, piece_receipts={'piece': {'state': 'transcribed'}}),
         hold(30, processed_paths=['piece']),
-        hold(30, batch_job_id='bp_go_job'),
+        hold(30, finalized=True),
         hold(30, settled=True),
     ],
 )
@@ -424,9 +424,9 @@ def test_uncertain_or_accounted_part_prevents_whole_upload_cancellation(other):
     eraser = FakeLegacyEraser(store)
     for _ in range(2):
         assert cancel(store, eraser).outcome is Outcome.NOT_CANCELLABLE
-        assert store.rows.get(('hold', OWNER, 'h1')) == other
+        assert ('hold', OWNER, 'h1') not in store.rows
         assert ('hold', OWNER, 'h2') not in store.rows
-        assert len(eraser.erased) == 1 and not eraser.archives
+        assert len(eraser.erased) == (2 if other else 1) and not eraser.archives
 
 
 @pytest.mark.parametrize(
@@ -461,3 +461,108 @@ def test_retained_with_speech_or_coverage_is_already_processed(evidence):
     eraser = FakeLegacyEraser(store)
     assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
     assert store.rows == before and not eraser.archives and not eraser.erased
+
+
+@pytest.mark.parametrize('failed', [True, False])
+def test_terminal_go_zero_speech_is_erasable_even_with_batch_handle(failed):
+    store = MemoryLegacyStore()
+    held_upload(
+        store,
+        {
+            'h1': hold(
+                10,
+                state='retained',
+                go_usage_job='bp_go_job',
+                batch_job_id='bp_go_job',
+                go_usage_seconds=0.0,
+                failed_reconciliation=failed,
+            )
+        },
+    )
+    eraser = FakeLegacyEraser(store)
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.NOT_CANCELLABLE
+        assert len(eraser.erased) == 1 and not eraser.archives
+        ledger = store.rows['ledger', OWNER, CONTENT]
+        assert ledger['status'] == 'owner_cancelled' and not ledger['pending_cap_hold_ids']
+        assert ledger['result']['new_memories'] == []
+
+
+def test_partly_transcribed_held_remainder_is_never_claimed_after_fence():
+    store = MemoryLegacyStore()
+    held_upload(
+        store,
+        {
+            'h1': hold(
+                30,
+                piece_plan={'a': {'seconds': 10}, 'b': {'seconds': 20}},
+                piece_receipts={'a': {'state': 'transcribed', 'has_content': True}},
+            )
+        },
+    )
+    eraser = FakeLegacyEraser(store, fail_holds=1)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert not recovery_claim(store, 'h1', NOW + 3600)
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+        assert len(eraser.erased) == 1 and not eraser.archives
+        assert store.rows['summary', OWNER, 'current']['seconds'] == 80
+        assert not recovery_claim(store, 'h1', NOW + 3600)
+
+
+def test_detached_batch_handle_cannot_race_a_late_publisher():
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(20, batch_job_id='bp_go_job'), 'h2': hold(10)})
+    eraser = FakeLegacyEraser(store)
+    before = deepcopy(store.rows)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    assert store.rows == before and not eraser.erased
+    row = store.rows['hold', OWNER, 'h1']
+    row.update(state='batch_admitted')
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    store.rows['hold', OWNER, 'h1'].update(state='awaiting_audio', go_usage_seconds=20)
+    assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+    assert len(eraser.erased) == 1 and not eraser.archives
+
+
+def test_previous_partial_fence_does_not_hide_newly_eligible_sibling():
+    store = MemoryLegacyStore()
+    held_upload(
+        store,
+        {'h2': hold(10, state='retained', failed_reconciliation=True)},
+        cap_hold_ids=['h1', 'h2'],
+        partially_cancelled_hold_ids=['h1'],
+    )
+    eraser = FakeLegacyEraser(store)
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.NOT_CANCELLABLE
+        assert len(eraser.erased) == 1 and not eraser.archives
+
+
+def test_completed_ledger_does_not_strand_a_fenced_erase():
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(10, processed_paths=['a'])})
+    eraser = FakeLegacyEraser(store, fail_holds=1)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    store.rows['ledger', OWNER, CONTENT].update(
+        status='completed',
+        result={
+            'new_memories': ['one'],
+            'updated_memories': [],
+            'failed_segments': 0,
+            'total_segments': 1,
+            'errors': [],
+        },
+    )
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+        assert len(eraser.erased) == 1 and not eraser.archives
+
+
+def test_owner_can_remove_retained_python_handoff_without_cancelled_claim():
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(10, state='retained', python_projected=True, batch_job_id='bp_test')})
+    eraser = FakeLegacyEraser(store)
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+        assert len(eraser.erased) == 1 and not eraser.archives

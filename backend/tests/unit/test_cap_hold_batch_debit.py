@@ -230,7 +230,10 @@ def full_reservation_ledger(reservation_db):
 @pytest.mark.asyncio
 async def test_projected_handoff_frees_a_slot_in_a_full_ledger(full_reservation_ledger, monkeypatch):
     db = full_reservation_ledger
-    snapshot = SimpleNamespace(id='hold-0', to_dict=lambda: {'state': 'batch_admitted', 'batch_job_id': 'bp_0'})
+    ref = db.collection('users').document(UID).collection('stt_cap_holds').document('hold-0')
+    db.rows[ref.path] = {'state': 'batch_admitted', 'batch_job_id': 'bp_0'}
+    snapshot = ref.get()
+    monkeypatch.setattr(reservations, 'private_cloud_sync_explicitly_disabled', lambda uid: False)
     original = deepcopy(entries(db))
     released = reservations.CAP_HOLD_RESERVATIONS_RELEASED.labels(outcome='projected')
     before = released._value.get()
@@ -245,9 +248,6 @@ async def test_projected_handoff_frees_a_slot_in_a_full_ledger(full_reservation_
     def unavailable(*args, **kwargs):
         raise RuntimeError('reservation store unavailable')
 
-    def erase(uid, snap, row):
-        assert entries(db) == expected  # release committed before the hold can disappear
-
     monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: True)
     with monkeypatch.context() as patch:
         patch.setattr(reservations, 'external_write_fence', unavailable)
@@ -255,9 +255,11 @@ async def test_projected_handoff_frees_a_slot_in_a_full_ledger(full_reservation_
             await cap_hold_recovery.finish_handoff(UID, snapshot)
     assert entries(db) == original
 
-    monkeypatch.setattr(cap_hold_recovery, '_erase', erase)
-    assert await cap_hold_recovery.finish_handoff(UID, snapshot)
-    assert await cap_hold_recovery.finish_handoff(UID, snapshot)  # duplicate sweep / erasure retry
+    assert not await cap_hold_recovery.finish_handoff(UID, snapshot)
+    assert entries(db) == expected and db.rows[ref.path]['state'] == 'retained'
+    assert db.rows[ref.path]['python_projected'] is True
+    assert not await cap_hold_recovery.finish_handoff(UID, snapshot)  # stale sweep
+    assert not await cap_hold_recovery.finish_handoff(UID, ref.get())
     assert released._value.get() == before + 1
     monkeypatch.setattr(reservations, 'batch_status', lambda *args: pytest.fail('under-bound reserve scanned ledger'))
     reservations.reserve(UID, 'next-hold', units=1, period=PERIOD, batch_job_id='bp_next')

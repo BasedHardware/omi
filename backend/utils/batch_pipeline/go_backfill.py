@@ -1,6 +1,7 @@
 """Server-owned backfill evidence. Never constructed from upload context."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 from datetime import datetime, timezone
 import math
 import re
@@ -17,6 +18,7 @@ class Backfill:
     release: str = ''
     pinned_hold: bool = False
     accepted_at: float | None = None
+    binding: Any = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         # Without a usable time in seconds the file is released all the same, and its card is an ordinary one.

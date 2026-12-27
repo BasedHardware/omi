@@ -13,18 +13,20 @@ import (
 
 // BackfillReceipt binds the original server-held obligation to its committed upload.
 type BackfillReceipt struct {
-	Content             string  `json:"content_id"`
-	Cancelled           bool    `json:"cancelled"`
-	Terminal            bool    `json:"terminal,omitempty"`
-	PurgeTerminal       bool    `json:"purge_terminal,omitempty"`
-	Found               bool    `json:"found"`
-	Handle              string  `json:"job_id"`
-	Segments            int     `json:"segments"`
-	Projected           bool    `json:"projected"`
-	RemainingAudioSaved bool    `json:"remaining_audio_saved"`
-	Failed              bool    `json:"failed"`
-	Seconds             float64 `json:"seconds"`
-	Period              string  `json:"period"`
+	Content             string            `json:"content_id"`
+	Cancelled           bool              `json:"cancelled"`
+	Terminal            bool              `json:"terminal,omitempty"`
+	PurgeTerminal       bool              `json:"purge_terminal,omitempty"`
+	Found               bool              `json:"found"`
+	Handle              string            `json:"job_id"`
+	Segments            int               `json:"segments"`
+	Projected           bool              `json:"projected"`
+	RemainingAudioSaved bool              `json:"remaining_audio_saved"`
+	PurgedCount         int               `json:"purged_count"`
+	AudioParts          map[string]string `json:"audio_parts"`
+	Failed              bool              `json:"failed"`
+	Seconds             float64           `json:"seconds"`
+	Period              string            `json:"period"`
 }
 
 // Backfill reads all keys in the original manifest, including silent and failed
@@ -43,6 +45,9 @@ func (s *Store) Backfill(ctx context.Context, a queue.Admitting, content string)
  WHERE uid=$1 AND content_id=$2 AND committed ORDER BY epoch DESC LIMIT 1), manifest AS (
  SELECT r.handle,r.keys,r.cancelled,r.purged_count,r.purged_unprojected,r.purged_hold_seconds,
  c.chunk_key,c.state,c.metadata,c.speech_seconds,
+ CASE WHEN c.state='silent' THEN 'silence'
+ WHEN c.state='complete' AND c.result IS NULL THEN 'no_words'
+ WHEN (`+transcribed+`) THEN COALESCE(c.audio_state,'pending') ELSE 'unknown' END AS audio_outcome,
  (`+transcribed+`) AND c.audio_state='saved' AS audio_saved,
  s.deleted_at IS NULL AND (c.state='silent' OR
  (c.state='complete' AND (c.result IS NULL OR (s.flushed>=COALESCE(c.backfill_revision,s.revision) AND s.conversation_id IS NOT NULL)))) AS projected
@@ -57,9 +62,10 @@ func (s *Store) Backfill(ctx context.Context, a queue.Admitting, content string)
  count(chunk_key)+purged_count=cardinality(keys)
  AND COALESCE(bool_and(projected OR state='failed') FILTER(WHERE chunk_key IS NOT NULL),true),
  cardinality(keys)>0 AND count(chunk_key)+purged_count=cardinality(keys)
- AND count(chunk_key) FILTER(WHERE audio_saved)=count(chunk_key)
+ AND count(chunk_key) FILTER(WHERE audio_saved)=count(chunk_key),
+ purged_count,COALESCE(jsonb_object_agg(chunk_key,audio_outcome) FILTER(WHERE chunk_key IS NOT NULL),'{}'::jsonb)
  FROM manifest r
- GROUP BY r.handle,r.keys,r.cancelled,purged_count,purged_unprojected,purged_hold_seconds`, a.Tenant(), content).Scan(&out.Handle, &out.Segments, &out.Cancelled, &out.Projected, &out.Failed, &out.Seconds, &out.Period, &out.Terminal, &out.RemainingAudioSaved)
+ GROUP BY r.handle,r.keys,r.cancelled,purged_count,purged_unprojected,purged_hold_seconds`, a.Tenant(), content).Scan(&out.Handle, &out.Segments, &out.Cancelled, &out.Projected, &out.Failed, &out.Seconds, &out.Period, &out.Terminal, &out.RemainingAudioSaved, &out.PurgedCount, &out.AudioParts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}

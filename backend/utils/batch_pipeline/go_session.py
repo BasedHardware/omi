@@ -105,6 +105,7 @@ class Upload:
         self._file.write(wav)
         self._file.write(suffix)
         self._chunks.append((key, len(prefix) + len(wav) + len(suffix)))
+        return key
 
     def __len__(self):
         return len(self._chunks)

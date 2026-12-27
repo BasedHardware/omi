@@ -539,6 +539,10 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
     """
 
     current: dict[str, Any] = row if row is not None else (snapshot.to_dict() or {})
+    if current.get('state') == 'retained' and current.get('python_projected') is True:
+        if not await run_blocking(db_executor, cap_hold_reservations.private_cloud_sync_explicitly_disabled, uid):
+            return False
+        return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     if cleanup_due(current):
         return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     job_id = current.get('batch_job_id')
@@ -571,6 +575,15 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
             saved = receipt.get('remaining_audio_saved', False)
             if type(saved) is not bool:
                 return False
+            if 'purged_count' in receipt or (receipt.get('cancelled') and not saved):
+                fields = cap_hold_reservations.cut_fields(current, receipt)
+                blocked = fields['partial_audio_blocked']
+                if waiting and any(current.get(k) != v for k, v in fields.items()):
+                    blocked = not await run_blocking(
+                        db_executor, cap_hold_reservations.refresh_cut, uid, snapshot, job_id, receipt
+                    )
+                if blocked:
+                    saved = False
             if not saved and not await run_blocking(
                 db_executor, cap_hold_reservations.private_cloud_sync_explicitly_disabled, uid
             ):
@@ -585,7 +598,11 @@ async def finish_handoff(uid: str, snapshot: Any, row: dict[str, Any] | None = N
         logger.warning('event=cap_hold_handoff outcome=status_deferred exception_type=%s', type(error).__name__)
         return False
     if not job_id.startswith('bp_go_'):
-        await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
+        if not await run_blocking(db_executor, cap_hold_reservations.retain_python, uid, snapshot, job_id):
+            return False
+        if not await run_blocking(db_executor, cap_hold_reservations.private_cloud_sync_explicitly_disabled, uid):
+            return False
+        current = {**current, 'state': 'retained', 'python_projected': True, 'settled': True}
     return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
 
 

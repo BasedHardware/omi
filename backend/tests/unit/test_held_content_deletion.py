@@ -485,8 +485,14 @@ async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_rec
     row.update(state='batch_admitted', batch_job_id='bp_done')
     snapshot.id = 'synthetic'
     monkeypatch.setattr(recovery.cap_hold_admission, 'handoff_projected', lambda *_: True)
-    release = Mock()
-    monkeypatch.setattr(recovery.cap_hold_reservations, 'release_projected', release)
+
+    def retain(*args):
+        row.update(state='retained', python_projected=True, settled=True)
+        return True
+
+    release = Mock(side_effect=retain)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'retain_python', release)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'private_cloud_sync_explicitly_disabled', lambda uid: True)
     monkeypatch.setattr(recovery, '_recover_row', Mock(side_effect=AssertionError('STT repeated')))
     legal_holds.place_legal_hold('synthetic', issuer='admin')
     assert not await recovery.finish_handoff('synthetic', snapshot, row)
@@ -689,3 +695,58 @@ async def test_projected_conversation_purge_releases_waiting_original(monkeypatc
     receipt.update(purge_terminal=True, remaining_audio_saved=True)
     assert await recovery.finish_handoff('synthetic', snapshot, row)
     assert not objects
+
+
+@pytest.mark.asyncio
+async def test_python_retention_only_releases_on_fresh_opt_out(monkeypatch, artifacts):
+    row, paths, objects, _, snapshot = artifacts
+    row.update(state='retained', settled=True, python_projected=True, batch_job_id='bp_job')
+    policy = Mock(side_effect=[False, True, False, True, True])
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'private_cloud_sync_explicitly_disabled', policy)
+    for _ in range(2):
+        assert not await recovery.finish_handoff('synthetic', snapshot, row)
+        assert objects == paths
+    assert await recovery.finish_handoff('synthetic', snapshot, row)
+    assert not objects
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'outcome', ['silence', 'no_words', 'sync_off', 'row_sync_off', 'staged_missing', 'no_retained_text']
+)
+async def test_pre_binding_partial_purge_blocks_whole_source_but_not_full_owner_purge(monkeypatch, authority, outcome):
+    from database import batch_pipeline_backfill_usage
+    from utils.batch_pipeline import go_session
+
+    handle = 'bp_go_' + 'a' * 64
+    ref = authority.collection('users').document('synthetic').collection('stt_cap_holds').document('source')
+    authority.rows[ref.path] = {'state': 'awaiting_audio', 'batch_job_id': handle, 'go_usage_job': handle}
+    receipt = dict(
+        content_id=recovery.cap_hold_admission.held_content_id('synthetic', ref.id),
+        job_id=handle,
+        found=True,
+        projected=True,
+        seconds=0,
+        cancelled=True,
+        purge_terminal=True,
+        purged_count=1,
+        segments=2,
+        audio_parts={'left': outcome},
+        remaining_audio_saved=False,
+    )
+    monkeypatch.setattr(go_session, '_call', lambda *args: receipt)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'get_firestore_client', lambda: authority)
+    monkeypatch.setattr(
+        batch_pipeline_backfill_usage, 'publish', lambda c, u, write: transactional(write)(c.transaction())
+    )
+    erase = Mock()
+    monkeypatch.setattr(recovery, '_erase', erase)
+    for _ in range(2):
+        assert not await recovery.finish_handoff('synthetic', ref.get())
+        assert authority.rows[ref.path]['partial_audio_blocked']
+        assert authority.rows[ref.path]['source_cut']['complete'] is False
+        assert authority.rows[ref.path]['source_cut']['revision'] == 1
+    erase.assert_not_called()
+    receipt.update(purged_count=2, audio_parts={}, remaining_audio_saved=True)
+    assert await recovery.finish_handoff('synthetic', ref.get())
+    erase.assert_called_once()

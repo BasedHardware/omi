@@ -81,16 +81,18 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
     if not ledger or ledger.get('job_id') != job_id:
         return CancelResult(Outcome.NOT_FOUND), ()
     hold_ids = tuple(sorted({h for h in ledger.get('cap_hold_ids') or () if isinstance(h, str) and h}))
-    if ledger.get('status') == LEDGER_STATUS:
+    previous: set[str] = set(ledger.get('partially_cancelled_hold_ids') or ())
+    if ledger.get('status') == LEDGER_STATUS and not previous:
         erased = ledger.get('owner_cancel_erased_at') is not None
         paths = tuple(ledger.get('raw_capture_paths') or ()) if not erased else ()
         return (
             CancelResult(Outcome.CANCELLED, erasure='complete' if erased else 'pending', archive_paths=paths),
             hold_ids,
         )
-    if ledger.get('status') == 'completed' and is_valid_completed_sync_content_result(ledger.get('result')):
+    completed = ledger.get('status') == 'completed' and is_valid_completed_sync_content_result(ledger.get('result'))
+    if completed and not previous:
         return CancelResult(Outcome.ALREADY_PROCESSED, conversation_ids(ledger.get('result'))), ()
-    if ledger.get('dispatch_protocol') != HOLD_PROTOCOL or ledger.get('status') != 'held':
+    if ledger.get('dispatch_protocol') != HOLD_PROTOCOL or (ledger.get('status') != 'held' and not previous):
         return CancelResult(Outcome.NOT_CANCELLABLE), ()
     # Every read precedes every write (Firestore transaction rule).
     holds = {hold_id: tx.get('hold', uid, hold_id) for hold_id in hold_ids}
@@ -98,54 +100,60 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
     # Only a complete, pending set of untouched holds proves whole-upload cancellation.
     # A Go projection can already have cleared its source without settling this ledger.
     result = ledger.get('result') or {}
-    projected = bool(result.get('new_memories') or result.get('updated_memories'))
-    pending_ids = set(ledger.get('pending_cap_hold_ids') or ())
+    projected = bool(
+        completed
+        or ledger.get('partial_outcome') == Outcome.ALREADY_PROCESSED.value
+        or result.get('new_memories')
+        or result.get('updated_memories')
+    )
+    pending_ids: set[str] = set(ledger.get('pending_cap_hold_ids') or ())
     uncertain = pending_ids != set(hold_ids) or bool(result.get('recovered_segments'))
     summary = tx.get('summary', uid, 'current')
     fenced: dict[str, dict] = {}
+    resume = []
     for hold_id, row in holds.items():
-        if not row or row.get('state') in ERASED_HOLD_STATES or is_owner_cancelled_hold(row):
+        if not row or row.get('state') in ERASED_HOLD_STATES:
             uncertain = True
             continue
-        # Keep the owner's existing right to erase unprocessed retained audio.
-        # Permission to erase one part is separate from proof of whole-upload cancellation.
+        if is_owner_cancelled_hold(row):
+            resume.append(hold_id)
+            continue
+        state = row.get('state')
+        # Neither a stale lease nor a status lookup proves an external publisher
+        # cannot commit later. Require the terminal transition on the hold itself.
+        if float(row.get('lease_until') or 0) > now or (state == 'held' and row.get('batch_job_id')):
+            return CancelResult(Outcome.IN_PROGRESS), ()
         receipts = (row.get('piece_receipts') or {}).values()
-        processed = (
+        processed = bool(
             row.get('go_usage_seconds')
             or row.get('text_coverage')
             or any(r.get('has_content') or r.get('coverage_committed') or r.get('coverage_delegated') for r in receipts)
         )
-        if row.get('state') == 'awaiting_audio' or (row.get('state') == 'retained' and processed):
+        if state == 'awaiting_audio' or (state == 'retained' and processed):
             projected = True
             continue
         if not _detached(row, now):
             return CancelResult(Outcome.IN_PROGRESS), ()
-        if row.get('state') == 'retained' and row.get('failed_reconciliation') and not row.get('batch_job_id'):
-            uncertain = True
-        elif (
-            hold_id not in pending_ids
-            or processed
-            or any(
-                row.get(k)
-                for k in (
-                    'go_usage_job',
-                    'batch_job_id',
-                    'processed_paths',
-                    'piece_receipts',
-                    'settled',
-                    'finalized',
-                    'failed_reconciliation',
-                    'ledger_already_settled',
-                )
+        # Publication evidence affects the answer and the shared archive, never
+        # the owner's right to remove the detached remainder of a held source.
+        projected |= processed or row.get('python_projected') is True
+        uncertain |= hold_id not in pending_ids or any(
+            row.get(k)
+            for k in (
+                'go_usage_job',
+                'batch_job_id',
+                'processed_paths',
+                'piece_receipts',
+                'settled',
+                'finalized',
+                'failed_reconciliation',
+                'ledger_already_settled',
             )
-        ):
-            uncertain = True
-            continue
+        )
         fenced[hold_id] = row
     partial = CancelResult(Outcome.ALREADY_PROCESSED if projected else Outcome.NOT_CANCELLABLE)
-    if ledger.get('partially_cancelled_hold_ids'):
-        pending = tuple(key for key, row in holds.items() if row and is_owner_cancelled_hold(row))
-        return partial, pending
+    if not fenced and (previous or resume):
+        return partial, tuple(resume)
     if projected and not fenced:
         return partial, ()
     if not fenced:
@@ -171,6 +179,7 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
             {
                 **row,
                 'state': FENCED_HOLD_STATE,
+                'audio_opt_out_pending': False,
                 'failed_reconciliation': False,
                 'lease_until': 0,
                 'lease_token': '',
@@ -183,20 +192,24 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
     if (delta_seconds or delta_count) and summary.get('version') == 2:
         tx.put('summary', uid, 'current', cap_hold.summary_after(summary, delta_seconds, delta_count))
     updated = datetime.fromtimestamp(now, timezone.utc)
-    if projected or uncertain:
-        pending = sorted(pending_ids.difference(fenced))
+    if projected or uncertain or previous or resume:
+        # Every live producer above vetoes the entire transaction. Only finished
+        # or fenced parts remain, so close the pending set without inventing success.
+        ledger.pop('expires_at', None)
         tx.put(
             'ledger',
             uid,
             content_id,
             {
                 **ledger,
-                'partially_cancelled_hold_ids': sorted(fenced),
-                'pending_cap_hold_ids': pending,
+                'status': 'completed' if completed else LEDGER_STATUS,
+                'partially_cancelled_hold_ids': sorted(previous.union(fenced, resume)),
+                'partial_outcome': partial.outcome.value,
+                'pending_cap_hold_ids': [],
                 'updated_at': updated,
             },
         )
-        return partial, tuple(fenced)
+        return partial, (*resume, *fenced)
     ledger.pop('expires_at', None)
     tx.put(
         'ledger',

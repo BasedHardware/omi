@@ -256,7 +256,7 @@ async def _settle_fleet_snapshot(task: asyncio.Task[Any] | None) -> None:
         logger.warning('event=cap_hold_redrive outcome=fleet_snapshot_slow')
 
 
-async def _finish_rows(handoffs, counts: dict, *, deadline: float | None = None) -> int:
+async def _finish_rows(handoffs: list[Any], counts: dict, *, deadline: float | None = None) -> int:
     visited = 0
     for snap in handoffs:
         if visited and deadline is not None and time.monotonic() >= deadline:
