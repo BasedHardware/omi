@@ -16,7 +16,7 @@ final class WALServiceOrphanSdCardTests: XCTestCase {
     .appendingPathComponent("wal-orphan-test-\(UUID().uuidString)", isDirectory: true)
   private lazy var service = WALService(
     apiClient: APIClient(session: URLSession(configuration: .ephemeral)),
-    walDirectoryForTesting: walDir
+    walDirectory: walDir
   )
 
   override func setUp() async throws {

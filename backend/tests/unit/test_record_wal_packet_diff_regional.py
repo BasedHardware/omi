@@ -108,6 +108,8 @@ def test_the_proof_finds_every_pack_wherever_it_is_stored(archive, homes):
     result = archive.verdict(*blobs)
     assert (result.state, result.unmatched_runs) == ('matched', {})
     assert result.matched_seconds == pytest.approx(0.48)
+    proven = {'capture_start': 1000.0, 'file_seconds': 0.48, 'matched_seconds': 0.48}
+    assert result.receipt() == {'packet_match': proven}
 
 
 @pytest.mark.parametrize('broken', ['shared', 'regional', 'receipts'])

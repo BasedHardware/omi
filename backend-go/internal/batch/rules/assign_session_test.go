@@ -1,8 +1,11 @@
 package rules
 
 import (
+	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -230,5 +233,87 @@ func TestRebuildSessionKeepsCorrectedLinesInPlace(t *testing.T) {
 				current["transcript_segments"] = next
 			}
 		})
+	}
+}
+
+// Placing spans through the index must give what checking every line against every span gives.
+func TestRebuildSessionIndexMatchesCheckingEveryLine(t *testing.T) {
+	slow := func(current AssignmentRow, origin time.Time, spans []SessionSpan) []AssignmentRow {
+		at := assignmentTimestamp(origin)
+		segments := assignList(current["transcript_segments"])
+		allocator, receipt, cover := newAssignmentSpeakers(segments), AssignmentRow{}, sessionCover(spans)
+		for _, span := range spans {
+			var retained, covered []AssignmentRow
+			for _, line := range segments {
+				source := assignText(line, "speaker_id_scope")
+				start, end := assignNumber(line, "start")+at, assignNumber(line, "end")+at
+				mid := (start + end) / 2
+				if source == span.Scope || !strings.HasPrefix(source, "final:batch:") && start < span.End && end > span.Start &&
+					mid >= span.Start-sessionSeam && mid < span.End+sessionSeam &&
+					slices.ContainsFunc(cover, func(c assignmentRange) bool { return start >= c.start && end <= c.end }) {
+					covered = append(covered, line)
+				} else {
+					retained = append(retained, line)
+				}
+			}
+			replacement := assignPlaceRecord(span.Incoming, nil, false, at, allocator)
+			if len(covered) != 0 && assignProtectedRecord(current, covered, receipt) {
+				replacement = sessionKeepAnnotated(span.Incoming, covered, replacement, receipt, allocator)
+			}
+			segments = slices.Concat(retained, replacement)
+		}
+		slices.SortStableFunc(segments, assignRecordOrder)
+		return assignApplyManual(segments, receipt)
+	}
+	random := rand.New(rand.NewPCG(1, 2))
+	for run := range 300 {
+		var old []sessionLine
+		for i := range random.IntN(20) {
+			start := float64(random.IntN(400)) / 4
+			scope := []string{"", "sync:x", "final:batch:gone"}[random.IntN(3)]
+			old = append(old, sessionLine{start, start + float64(random.IntN(30))/4, fmt.Sprintf("old line %d", i), scope})
+		}
+		current := AssignmentRow{"started_at": partAt(0), "transcript_segments": sessionRows(old...), "apps_results": run%2 == 0}
+		var spans []SessionSpan
+		for at := 0.0; at < 100; at += 10 + float64(random.IntN(3))*.05 {
+			if random.IntN(4) == 0 {
+				continue // A piece without a result yet leaves a gap.
+			}
+			spans = append(spans, sessionChunk(at, at+10, sessionLine{at + 1, at + 7 + float64(random.IntN(5)), fmt.Sprintf("heard at %v", at), ""}))
+		}
+		for range 2 { // The second pass replays the results over its own output.
+			got, want := RebuildSession(current, partAt(0), spans), slow(current, partAt(0), spans)
+			if !slices.EqualFunc(got, want, maps.Equal) {
+				t.Fatalf("run %d: got %v, want %v", run, got, want)
+			}
+			next := make([]any, len(got))
+			for i := range got {
+				next[i] = got[i]
+			}
+			current["transcript_segments"] = next
+		}
+	}
+}
+
+func TestRebuildSessionKeepsFallbackScope(t *testing.T) {
+	incoming, err := BuildAssignmentIncoming(AssignmentBuildInput{
+		Media: AssignmentMedia{SegmentID: "a", Duration: 2, AudioSeconds: 2, RecoveryVersion: 1,
+			Words: []AssignmentWord{{Text: "first", Start: 1, End: 1.5, Speaker: "SPEAKER_00"}}},
+		AuthoritativeLabels: true, VendorTurns: true, UUIDv5URL: func(s string) string { return s },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans := []SessionSpan{
+		{Start: 0, End: 2, Scope: "final:batch:a", Incoming: incoming},
+		sessionChunk(1, 3, sessionLine{2, 3, "second", ""}),
+	}
+	current := AssignmentRow{"started_at": partAt(0)}
+	for range 2 {
+		rows := RebuildSession(current, partAt(0), spans)
+		if len(rows) != 2 || rows[0]["text"] != "First" || rows[0]["speaker_id_scope"] != "sync:a" || rows[1]["text"] != "second" {
+			t.Fatalf("overlapping upload lost speech: %v", rows)
+		}
+		current["transcript_segments"] = rows
 	}
 }

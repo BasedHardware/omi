@@ -183,13 +183,12 @@ def transcript_membership(segments) -> str:
     import json
 
     def field(segment, name):
-        return segment.get(name) if isinstance(segment, Mapping) else getattr(segment, name, None)
+        value = segment.get(name) if isinstance(segment, Mapping) else getattr(segment, name, None)
+        # Stored JSON can hold a whole second as 6 where the model holds 6.0.
+        return float(value) if name in times and isinstance(value, int) else value
 
+    times = ('start', 'end', 'audio_capture_start', 'audio_capture_end')
     rows = [
-        {
-            name: field(segment, name)
-            for name in ('id', 'text', 'start', 'end', 'audio_capture_start', 'audio_capture_end', 'audio_capture_run')
-        }
-        for segment in segments
+        {name: field(segment, name) for name in ('id', 'text', *times, 'audio_capture_run')} for segment in segments
     ]
     return hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(',', ':'), default=str).encode()).hexdigest()

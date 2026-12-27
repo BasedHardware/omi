@@ -16,6 +16,7 @@ from go_port_tasks import (
     load_oracle_reports,
     load_port_map,
     needs_go_check,
+    needs_uncached_go_tests,
     port_tasks,
     publish_tasks,
     unexplained_delta,
@@ -93,6 +94,13 @@ class PortTaskTests(unittest.TestCase):
         self.assertTrue(needs_go_check({"backend-go/internal/finalization/run.go"}, self.families))
         self.assertTrue(needs_go_check({".github/workflows/backend-go-checks.yml"}, self.families))
         self.assertFalse(needs_go_check({"backend/tests/unit/test_finalizer.py"}, self.families))
+
+    def test_an_in_scope_change_outside_the_module_forbids_cached_test_results(self):
+        module = "backend-go/internal/finalization/run.go"
+        self.assertFalse(needs_uncached_go_tests({module}, self.families))
+        self.assertFalse(needs_uncached_go_tests({module, "backend/tests/unit/test_finalizer.py"}, self.families))
+        self.assertTrue(needs_uncached_go_tests({module, FINALIZER}, self.families))
+        self.assertTrue(needs_uncached_go_tests({".github/workflows/backend-go-checks.yml"}, self.families))
 
     def test_drift_opens_a_port_task_with_value_free_difference_report(self):
         report = self.drift_report()

@@ -1,23 +1,35 @@
 """The user's Lead Agent and each MCP API key's voice inbox configuration.
 
-``users/{uid}.lead_agent_key_id`` names the MCP API key that receives pendant prompts.
+``users/{uid}.lead_agent_key_id`` names the MCP API key that receives pendant prompts, or a hosted agent
+(``agent:chatgpt``, ``database/button_agents.py``). ``lead_agent_chosen`` is false when Omi picked it as that
+agent was set up; a row without the field counts as the person's choice.
 ``mcp_api_keys/{key_id}.voice_inbox`` holds how that agent listens. The webhook signing
 secret is encrypted with the owner's key and never leaves this module through a summary.
 """
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, NamedTuple, Optional
 
 from google.api_core.exceptions import NotFound
 
-from config.mcp_agents import key_supports_voice_inbox
+import database.button_agents as button_agents_db
+from config.mcp_agents import button_agent_for_id, key_supports_voice_inbox
 from database._client import get_firestore_client
+from database.live_account_writes import merge_user_row
 from utils import encryption
 
 logger = logging.getLogger(__name__)
 
 LISTENING_WINDOW = timedelta(seconds=90)
+# An agent may poll every few seconds, so its stamp is refreshed only when it is older than this.
+SEEN_STAMP_INTERVAL = timedelta(seconds=30)
+
+
+class StoredLeadAgent(NamedTuple):
+    agent_id: Optional[str]
+    works: bool
+    chosen: bool
 
 
 def _key_ref(key_id: str, firestore_client: Any) -> Any:
@@ -59,35 +71,63 @@ def get_owned_key(uid: str, key_id: str, *, firestore_client: Any = None) -> Opt
     return data if data.get('user_id') == uid else None
 
 
-def get_lead_agent_key(uid: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
-    """The Lead Agent's key document with its ``id``.
+def _read_pointer(uid: str, firestore_client: Any) -> Dict[str, Any]:
+    snapshot = _user_ref(uid, firestore_client).get(['lead_agent_key_id', 'lead_agent_chosen'])
+    return (snapshot.to_dict() or {}) if snapshot.exists else {}
 
-    None when unset, since deleted, or held by an agent that cannot receive prompts (chosen before
-    that was refused), so Omi answers instead of queuing prompts nobody reads.
-    """
-    snapshot = _user_ref(uid, firestore_client).get(['lead_agent_key_id'])
-    key_id = (snapshot.to_dict() or {}).get('lead_agent_key_id') if snapshot.exists else None
-    if not isinstance(key_id, str) or not key_id:
-        return None
+
+def stored_lead_agent_id(uid: str, *, firestore_client: Any = None) -> Optional[str]:
+    agent_id = _read_pointer(uid, firestore_client).get('lead_agent_key_id')
+    return agent_id if isinstance(agent_id, str) and agent_id else None
+
+
+def get_listening_key(uid: str, key_id: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+    """The user's key document with its ``id``, or None when that key's agent cannot receive prompts."""
     key_data = get_owned_key(uid, key_id, firestore_client=firestore_client)
     if key_data is None or not key_supports_voice_inbox(key_data.get('name')):
         return None
     return {**key_data, 'id': key_id}
 
 
-def set_lead_agent_key_id(uid: str, key_id: Optional[str], *, firestore_client: Any = None) -> None:
-    _user_ref(uid, firestore_client).set({'lead_agent_key_id': key_id}, merge=True)
+def set_lead_agent_key_id(
+    uid: str, key_id: Optional[str], *, chosen: bool = True, firestore_client: Any = None
+) -> None:
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    merge_user_row(uid, {'lead_agent_key_id': key_id, 'lead_agent_chosen': chosen}, client=client)
 
 
-def clear_lead_agent_for_deleted_key(uid: str, key_id: str, *, firestore_client: Any = None) -> None:
-    """Best effort: readers already treat a pointer to a deleted key as unset."""
-    try:
-        user_ref = _user_ref(uid, firestore_client)
-        snapshot = user_ref.get()
-        if snapshot.exists and (snapshot.to_dict() or {}).get('lead_agent_key_id') == key_id:
-            user_ref.update({'lead_agent_key_id': None})
-    except Exception as e:
-        logger.warning('Failed to clear lead agent uid=%s key_id=%s: %s', uid, key_id, type(e).__name__)
+def read_stored_lead_agent(uid: str, *, firestore_client: Any = None) -> StoredLeadAgent:
+    """The stored Lead Agent, whether it is set up to receive prompts, and whether the person chose it.
+
+    The id is returned even when its key was deleted: deleting a key leaves the pointer, so the
+    next Lead Agent can take over the prompts still pending for it.
+    """
+    pointer = _read_pointer(uid, firestore_client)
+    agent_id = pointer.get('lead_agent_key_id')
+    if not isinstance(agent_id, str) or not agent_id:
+        return StoredLeadAgent(None, False, False)
+    hosted = button_agent_for_id(agent_id)
+    if hosted:
+        works = button_agents_db.find_receiver(uid, hosted, firestore_client=firestore_client) is not None
+    else:
+        key_data = get_listening_key(uid, agent_id, firestore_client=firestore_client)
+        works = voice_inbox_config(key_data or {}).get('mode') in ('webhook', 'long_poll')
+    return StoredLeadAgent(agent_id, works, pointer.get('lead_agent_chosen') is not False)
+
+
+def switch_lead_agent(
+    uid: str, agent_id: str, *, keep: Optional[Literal['working', 'chosen']] = None, firestore_client: Any = None
+) -> Optional[str]:
+    """Make ``agent_id`` the Lead Agent. Without ``keep`` this is the person's own choice.
+
+    ``keep='chosen'`` leaves a different working one that the person chose, ``keep='working'`` any working one.
+    Returns the replaced agent when it could not receive prompts, because its pending ones must move.
+    """
+    old = read_stored_lead_agent(uid, firestore_client=firestore_client)
+    if keep and (old.agent_id == agent_id or (old.works and (keep == 'working' or old.chosen))):
+        return None
+    set_lead_agent_key_id(uid, agent_id, chosen=keep is None, firestore_client=firestore_client)
+    return None if old.works or old.agent_id == agent_id else old.agent_id
 
 
 def save_voice_inbox_config(
@@ -120,10 +160,15 @@ def webhook_secret(uid: str, key_data: Dict[str, Any]) -> Optional[str]:
 def record_agent_seen(key_id: str, *, adopt_long_poll: bool = False, firestore_client: Any = None) -> None:
     """Stamp a pull request from the agent; a first wait also selects long-poll mode."""
     ref = _key_ref(key_id, firestore_client)
-    patch: Dict[str, Any] = {'voice_inbox.last_seen_at': datetime.now(timezone.utc)}
+    now = datetime.now(timezone.utc)
+    patch: Dict[str, Any] = {'voice_inbox.last_seen_at': now}
     if adopt_long_poll:
         snapshot = ref.get()
-        if snapshot.exists and not voice_inbox_config(snapshot.to_dict() or {}).get('mode'):
+        config = voice_inbox_config(snapshot.to_dict() or {}) if snapshot.exists else {}
+        seen_at = config.get('last_seen_at')
+        if config.get('mode') and isinstance(seen_at, datetime) and now - seen_at < SEEN_STAMP_INTERVAL:
+            return
+        if snapshot.exists and not config.get('mode'):
             patch['voice_inbox.mode'] = 'long_poll'
     _update_if_present(ref, patch)
 

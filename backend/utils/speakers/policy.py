@@ -10,7 +10,7 @@ from math import isfinite
 from typing import Literal
 import os
 
-POLICY_VERSION = 'wespeaker-operating-points-v2'
+POLICY_VERSION = 'wespeaker-operating-points-v3'
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,9 @@ class OperatingPoint:
 LIVE = OperatingPoint(0.65)
 FINALIZE = OperatingPoint(float(os.getenv('CONVERSATION_SPEAKER_VOICE_MATCH_THRESHOLD', '0.50')))
 CONTINUITY = OperatingPoint(0.35)
-CROSS_SCOPE_CLUSTER = OperatingPoint(0.60)
+# A provider label is local to one upload. A false cross-upload merge
+# propagates a single identity to every sentence in both groups.
+CROSS_SCOPE_CLUSTER = OperatingPoint(0.45)
 CROSS_EPOCH = FINALIZE  # historically shares the finalize env override
 ONLINE_CLUSTER = OperatingPoint(float(os.getenv('SPEAKER_CLUSTERING_THRESHOLD', '0.60')))
 PARAKEET_CLUSTER = OperatingPoint(float(os.getenv('PARAKEET_SPEAKER_CLUSTERING_THRESHOLD', '0.60')))
@@ -42,7 +44,7 @@ ROSTER_PRIOR = 0.10
 # Owner arbitration keeps its stricter finalize point. These are operating points,
 # not claimed empirical posterior probabilities.
 ENROLLED_PERSON = LIVE
-SURPLUS_MERGE = CROSS_SCOPE_CLUSTER
+SURPLUS_MERGE = OperatingPoint(0.60)
 SURPLUS_RATIO = 2
 NEAR_FIELD_GAP_DB = 10.0
 NEAR_FIELD_MIN_CLIPS = 3

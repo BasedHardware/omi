@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Test-only change: the background WAL drain cadence test waits for WAL I/O quiescence instead of a fixed sleep. No app behavior changes."
+}

@@ -305,53 +305,6 @@ def _mix_budget_units(budget: Mapping[str, Any], rate_card_version: str) -> int:
     return int(total.to_integral_value(rounding=ROUND_CEILING))
 
 
-def _speech_hour_units(mix: Mapping[str, Any], rate_card_version: str) -> Decimal:
-    # Shares describe accepted speech, not session-start counts. No observed mix:
-    # use the pinned conservative Free-routable managed maximum, never cheapest.
-    shares = mix.get('speech_provider_shares')
-    if shares is None:
-        shares = {mix.get('speech_provider', _card(rate_card_version)['default_speech_provider']): 1}
-    if not isinstance(shares, Mapping) or not shares:
-        raise ValueError('speech_provider_shares must be a nonempty provider/share mapping')
-    weights = {provider: _d(share) for provider, share in shares.items()}
-    if sum(weights.values()) != 1:
-        raise ValueError('speech_provider_shares must sum to 1')
-    total = Decimal(0)
-    for provider, share in weights.items():
-        if provider not in _card(rate_card_version)['transcription'] or provider == 'unknown':
-            raise ValueError('display speech provider requires a known rate')
-        total += (
-            share
-            * Decimal(
-                price_transcription(
-                    3600,
-                    provider=provider,
-                    accepted=True,
-                    rate_card_version=rate_card_version,
-                )['micro_units']
-            )
-            / 1_000_000
-        )
-    return total
-
-
-def display_equivalents(
-    remaining_units: Any,
-    mix: Mapping[str, Any] | None = None,
-    *,
-    rate_card_version: str | None = None,
-) -> dict[str, float]:
-    version = _resolve_rate_card_version(rate_card_version)
-    mix = mix or {}
-    remaining = _d(remaining_units)
-    recording_hour = _speech_hour_units(mix, version) + _d(mix.get('recording_overhead_units_per_hour', 0))
-    chat = standard_chat_units(version) + _d(mix.get('chat_overhead_units', 0))
-    return {
-        'recording_hours': float(remaining / recording_hour) if recording_hour else 0.0,
-        'chat_messages': float(remaining / chat) if chat else 0.0,
-    }
-
-
 @lru_cache(maxsize=1)
 def _recording_rate_card() -> dict[str, Any]:
     """Versioned presentation rates; v1 event pricing and historical identities stay intact."""

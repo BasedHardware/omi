@@ -76,23 +76,60 @@ def monotonic_frame_start(start: float, previous_end: float | None) -> float:
     return start
 
 
+# Every refusal of validate_frames: the pack's own bytes and manifest are intact, but its frames have no
+# trustworthy place in the recording.
+FRAME_TABLE_REFUSALS = {
+    'invalid capture frame table': 'frame_table_shape',
+    'invalid capture frame': 'frame_field',
+    'capture frames overlap': 'frame_overlap',
+    'capture gap marker differs from frame positions': 'frame_gap_marker',
+}
+# The other faults of a pack: its integrity is broken, or it is not the pack its manifest describes.
+BROKEN_PACK_REFUSALS = frozenset(
+    {
+        'capture frame media mismatch',
+        'capture gap count differs from frame table',
+        'capture pack owner mismatch',
+        'frame manifest checksum mismatch',
+        'frame manifest exceeds read bound',
+        'frame manifest owner mismatch',
+        'frame manifest requires generation',
+        'frame receipt owner mismatch',
+        'frame receipt sample mismatch',
+        'regional raw-live manifest requires a committed route',
+        'unknown capture frame schema',
+    }
+)
+
+
+def broken_pack_refusal(error: Exception) -> str:
+    """The exact fault for the job. Only our own texts: another error may name a storage path or quote the manifest."""
+    return str(error) if str(error) in BROKEN_PACK_REFUSALS else type(error).__name__
+
+
 class CaptureFrameOverlap(ValueError):
     """An immutable frame table violates capture order."""
 
 
-def validate_frames(frames: list[dict], sample_rate: int, *, allow_empty: bool = False) -> int:
+def validate_frames(
+    frames: list[dict], sample_rate: int, *, allow_empty: bool = False, overlaps: list[str] | None = None
+) -> int:
     """Validate a frame table; ``allow_empty`` admits retained zero-sample frames.
 
     A pack whose writer did not declare ``frame_schema`` may still carry a
     custody manifest. Its frames can include zero-sample rows: the producer
     retained an undecodable packet as a diagnostic, and the writer counted it
     as a gap. Those rows carry no audio and contribute no samples.
+
+    ``overlaps`` is for a read-only exact packet comparison, which proves order from
+    the packets themselves: an overlap adds its kind there instead of raising.
     """
     if not frames or len(frames) > MAX_FRAMES or sample_rate <= 0:
         raise ValueError('invalid capture frame table')
     total = 0
     previous_sequence = None
     previous_end = None
+    previous_samples = None
     for frame in frames:
         start, samples = frame['start'], frame['samples']
         sequence = frame['sequence']
@@ -111,11 +148,14 @@ def validate_frames(frames: list[dict], sample_rate: int, *, allow_empty: bool =
         ):
             raise ValueError('invalid capture frame')
         if previous_end is not None and start - previous_end < -AUDIO_TIMELINE_CONTINUITY_TOLERANCE:
-            raise CaptureFrameOverlap('capture frames overlap')
+            if overlaps is None:
+                raise CaptureFrameOverlap('capture frames overlap')
+            overlaps.append('audio' if samples and previous_samples else 'empty')
         if previous_end is not None and frame['gap_before'] != (abs(start - previous_end) > 0.002):
             raise ValueError('capture gap marker differs from frame positions')
         previous_sequence = sequence
         previous_end = start + samples / sample_rate
+        previous_samples = samples
         total += samples
     return total
 
@@ -343,14 +383,15 @@ def _manifest(
     manifest = json.loads(raw)
     if manifest['schema'] != 'audio_custody_v1':
         raise ValueError('unknown capture frame schema')
+    # Before the frames: a manifest of other media says nothing about this pack, not even that it is unreadable.
+    if expected_media is not None and manifest['media'] != expected_media:
+        raise ValueError('capture frame media mismatch')
     if require_frame_schema:
         if manifest['capture'].get('frame_schema') != FRAME_SCHEMA:
             raise ValueError('unknown capture frame schema')
         validate_frames(manifest['frames'], int(manifest['capture']['sample_rate']))
     else:
         validate_frames(manifest['frames'], int(manifest['capture']['sample_rate']), allow_empty=True)
-    if expected_media is not None and manifest['media'] != expected_media:
-        raise ValueError('capture frame media mismatch')
     if expected_gap_count is not None:
         # The writer counts both discontinuities and retained zero-sample frames.
         frames = manifest['frames']
@@ -694,7 +735,8 @@ def append_projection_entries(
         if strict:
             raise
         if skipped is not None:
-            skipped.append({'reason': 'projection', **_projection_bounds(blob)})
+            stored = {key: entry[key] for key in ('path', 'generation', 'bucket') if key in entry}
+            skipped.append({'reason': 'projection', **_projection_bounds(blob), **stored})
         return
     if max_count is not None and len(chunks) > max_count:
         raise TimeoutError('speaker audio listing budget exhausted')

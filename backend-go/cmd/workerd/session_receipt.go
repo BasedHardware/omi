@@ -67,10 +67,26 @@ func (s sessionHTTP) receipt(w http.ResponseWriter, r *http.Request, uid string)
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "epoch": request.Epoch, "content_id": request.Content, "receipt": status})
 }
 
+// survivingChunks keeps the sent chunks whose keys survive. Every one must be on the manifest.
+func survivingChunks(uid string, sent []sessionAudioWire, manifest, keys []session.IdempotencyKey) ([]sessionAudioWire, error) {
+	var kept []sessionAudioWire
+	for _, chunk := range sent {
+		key := session.Key(uid, chunk.Capture, sha256.Sum256(chunk.Bytes))
+		if !slices.Contains(manifest, key) {
+			return nil, session.ErrPrepareManifestKey
+		}
+		if slices.Contains(keys, key) {
+			kept = append(kept, chunk)
+		}
+	}
+	return kept, nil
+}
+
 // Keep the original manifest and proof. Only existing live chunks may
 // be restaged after partial purge, under the usual capture privacy lock.
 func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAdmissionWire, proof sessionOwnerProof, details session.UploadDetails, input []session.Audio, spans []sessionprivacy.Capture) (session.UploadReceipt, bool, error) {
 	var receipt session.UploadReceipt
+	var narrowed bool
 	prepare := func() ([]sessionprivacy.Capture, error) {
 		if details.ContentID == "" || len(details.Keys) < 2 {
 			return spans, nil
@@ -84,15 +100,10 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 		if err != nil || keys == nil {
 			return spans, err
 		}
-		var kept []sessionAudioWire
-		for _, chunk := range wire.Chunks {
-			key := session.Key(uid, chunk.Capture, sha256.Sum256(chunk.Bytes))
-			if !slices.Contains(details.Keys, key) {
-				return nil, session.ErrPrepareManifestKey
-			}
-			if slices.Contains(keys, key) {
-				kept = append(kept, chunk)
-			}
+		narrowed = true
+		kept, err := survivingChunks(uid, wire.Chunks, details.Keys, keys)
+		if err != nil {
+			return nil, err
 		}
 		var reason string
 		input, spans, reason, _ = s.admissionChunks(uid, details.Kind, kept, proof.funding)
@@ -102,10 +113,8 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 		return spans, nil
 	}
 	upload := func() error {
-		if err := s.checkClaim(ctx, wire, proof); err != nil {
-			return err
-		}
-		if len(input) == 0 {
+		// An upload that only repeats held audio (SCA-10803) also sends nothing, and still needs its receipt.
+		if narrowed && len(input) == 0 {
 			receipt.Handle = session.UploadHandle(details.Keys)
 			return s.confirmReplayPage(ctx, uid, details, receipt.Handle)
 		}
@@ -114,7 +123,7 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 		return err
 	}
 	err := s.admitUpload(ctx, uid, prepare, session.CaptureGap.Seconds(), upload)
-	return receipt, len(input) == 0, err
+	return receipt, narrowed && len(input) == 0, err
 }
 
 // A page containing only purged keys can be the final page. Acknowledge

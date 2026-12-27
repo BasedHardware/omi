@@ -40,6 +40,8 @@ from routers import mcp as rest
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items as action_items_handler
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 UID = "uid-sync"
 NOW = datetime(2026, 6, 11, tzinfo=timezone.utc)
 SINCE = datetime(2026, 6, 1, tzinfo=timezone.utc)
@@ -277,7 +279,7 @@ class TestActionItemsUpdatedSinceTool:
     def test_updated_since_routes_to_sync_page_and_emits_watermark(self, monkeypatch):
         seen = {}
 
-        def fake_page(uid, *, updated_since, after, limit):
+        def fake_page(uid, *, updated_since, after, limit, budget):
             seen.update(updated_since=updated_since, after=after, limit=limit)
             return ([{"id": "a1", "description": "task", "completed": False, "updated_at": NOW}], (NOW, "a1"))
 
@@ -291,7 +293,7 @@ class TestActionItemsUpdatedSinceTool:
         assert "deleted" not in item
         assert result["next_cursor"]
 
-        def empty_page(uid, *, updated_since, after, limit):
+        def empty_page(uid, *, updated_since, after, limit, budget):
             seen.update(after=after)
             return ([], None)
 
@@ -474,7 +476,8 @@ class TestRestListIncludeTranscript:
             calls.append({"after": after, "limit": limit})
             return (rows if after is None else [], resume if after is None else None)
 
-        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None):
+        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None, extra_field_paths=None):
+            assert 'apps_results' in extra_field_paths
             assert include_transcript is True and include_discarded is False
             return [docs[i] for i in ids if i in docs]
 
@@ -656,7 +659,7 @@ class TestRestListCursorContract:
         assert [m["id"] for m in resp2.json()] == ["m2", "m3"]
 
     def test_action_items_sync_feed(self, monkeypatch, client):
-        def fake_page(uid, *, updated_since, after, limit):
+        def fake_page(uid, *, updated_since, after, limit, budget):
             rows = [
                 {"id": "a1", "description": "live", "completed": False, "updated_at": NOW},
                 {

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Sequence
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.summary_context.composer_context_budget import bounded_gather
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ def live(row: Mapping[str, Any]) -> bool:
         or row.get('superseded_by')
         or row.get('source_state') in {'deleted', 'tombstoned', 'purged'}
         or row.get('status') in {'deleted', 'rejected', 'invalidated', 'tombstoned', 'superseded'}
+        or is_pre_pairing_quarantined(row)
     )
 
 

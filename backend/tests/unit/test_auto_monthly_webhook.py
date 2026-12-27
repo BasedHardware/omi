@@ -33,7 +33,11 @@ def handled(monkeypatch):
     calls = []
     event = {'id': 'evt_1', 'type': 'invoice.payment_failed', 'data': {'object': dict(INVOICE)}}
     monkeypatch.setattr(payment.stripe_utils, 'parse_event', lambda payload, sig: event)
-    monkeypatch.setattr(auto_monthly_runner, 'handle_payment_failed', lambda invoice: calls.append(invoice) or 'paid')
+
+    async def follow(invoice):
+        calls.append(invoice)
+
+    monkeypatch.setattr(auto_monthly_runner, 'follow_payment_failed', follow)
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', lambda *a, **k: pytest.fail('no Stripe read here'))
     monkeypatch.setattr(payment.stripe.Invoice, 'retrieve', lambda *a, **k: pytest.fail('no Stripe read here'))
     return calls
@@ -52,18 +56,27 @@ def test_no_flag_store_means_no_rule(handled):
     assert handled == []
 
 
-def test_with_an_active_rule_the_event_reaches_the_runner_after_the_answer(handled, monkeypatch):
+def test_with_an_active_rule_the_event_reaches_the_runner_without_holding_the_answer(handled, monkeypatch):
+    """The runner may wait a minute for Stripe: neither the answer nor the event's other tasks wait for it."""
     monkeypatch.setattr(auto_monthly_runner, 'rule_active', lambda: True)
-    tasks = BackgroundTasks()
-    assert asyncio.run(payment.stripe_webhook(_Request(), 'sig', tasks)) == {"status": "success"}
-    assert handled == []  # Stripe is answered first
-    asyncio.run(tasks())
-    assert handled == [INVOICE]
+    release = asyncio.Event()
 
+    async def follow(invoice):
+        await release.wait()
+        handled.append(invoice)
 
-def test_without_background_tasks_the_runner_runs_inline(handled, monkeypatch):
-    monkeypatch.setattr(auto_monthly_runner, 'rule_active', lambda: True)
-    assert asyncio.run(payment.stripe_webhook(_Request(), 'sig')) == {"status": "success"}
+    monkeypatch.setattr(auto_monthly_runner, 'follow_payment_failed', follow)
+
+    async def run():
+        tasks = BackgroundTasks()
+        assert await payment.stripe_webhook(_Request(), 'sig', tasks) == {"status": "success"}
+        await tasks()
+        assert handled == []
+        release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
     assert handled == [INVOICE]
 
 

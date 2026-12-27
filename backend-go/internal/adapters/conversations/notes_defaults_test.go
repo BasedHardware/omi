@@ -23,3 +23,18 @@ func TestNotesWriteFillsCanonicalPresentationDefaultsWithoutOverwritingStoredVal
 		}
 	}
 }
+
+// Shared pages show sections before the overview, so new ones would hide the user's words.
+func TestGeneratedSectionsNeverJoinTheUsersOverview(t *testing.T) {
+	t.Parallel()
+	overview := "Generated"
+	sections := []finalization.NoteSection{{Heading: "Generated", Body: "Generated text."}}
+	patch := Finalization{Overview: &overview, Sections: &sections}
+	for user, want := range map[any]int{"My words": 0, nil: 1, "": 1} {
+		fields, _ := finalizationFields(map[string]any{"user_overview": user}, patch)
+		wrote, ok := fields["structured.sections"].([]map[string]any)
+		if !ok || len(wrote) != want {
+			t.Errorf("user overview %q: sections = %v, want %d", user, fields["structured.sections"], want)
+		}
+	}
+}

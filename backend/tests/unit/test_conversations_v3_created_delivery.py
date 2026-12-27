@@ -471,6 +471,7 @@ def _prior(**updates):
         ({'home_hidden': False}, False),
         ({'v3_notes_written': False}, False),
         ({'v3_created_delivered_at': AT}, False),
+        ({'v3_created_withheld': True}, False),
     ],
 )
 async def test_hidden_window_with_notes_owes_delivery_when_it_first_shows(builder, monkeypatch, updates, owed):
@@ -591,6 +592,21 @@ def test_on_open_notes_arm_a_completed_visible_row(strict, monkeypatch):
     assert strict.rows[C]['v3_created_pending'] is True and strict.rows[C]['v3_notes_written'] is True
     strict.rows[C].update(v3_created_pending=False, v3_created_delivered_at=AT)
     assert writers.store_summary('synthetic', 'c', token, 1, {'title': 'Plan'}, AT, firestore_client=strict) is False
+
+
+def test_notes_written_on_open_keep_the_users_own_summary(strict, monkeypatch):
+    monkeypatch.setattr(
+        writers.conversations, '_prepare_conversation_for_write', lambda row, *a, **kw: {**row}, raising=False
+    )
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    shown = []
+    for own in ('My words.', None):
+        strict.rows[C] = derived(structured={}, user_overview=own)
+        notes = {'title': 'Plan', 'overview': 'Generated', 'sections': [{'heading': 'New', 'body_markdown': 'Text'}]}
+        writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict)
+        saved = strict.rows[C]['structured']
+        shown.append((saved['overview'], len(saved['sections'])))
+    assert shown == [('My words.', 0), ('Generated', 1)]
 
 
 @pytest.mark.asyncio
@@ -731,6 +747,53 @@ async def test_quiet_repair_drops_pending_app_retry_and_rewrite(strict, delivery
     assert not settle(strict)
     assert await created.deliver('synthetic') == 0
     assert not delivery.sent
+
+
+@pytest.mark.parametrize('quiet, notes', [(True, True), (True, False), (False, True)])
+def test_only_a_quiet_repair_with_notes_owes_its_memories(strict, quiet, notes):
+    strict.rows[C] = derived(v3_process_pending=True, **({'v3_quiet_repair': True} if quiet else {}))
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    writers.settle_processing('synthetic', 'c', token, 1, AT, notes=notes, content_hash='h1', firestore_client=strict)
+    armed = {key: strict.rows[C].get(key) for key in writers.memory_patch('h1')}
+    assert (armed == writers.memory_patch('h1')) is (quiet and notes)
+    assert strict.rows[C]['v3_process_pending'] is False and not (quiet and strict.rows[C].get('v3_created_pending'))
+
+
+@pytest.mark.parametrize('quiet, wakes', [(True, 1), (False, 0)])
+def test_a_settled_quiet_repair_wakes_the_memory_stage(monkeypatch, quiet, wakes):
+    from utils.conversations import process_conversation as processor
+    from utils.conversations.v3 import summary_wake
+
+    def notes(uid, language, conversation, **kw):
+        kw['persistence_observer'](True)
+        return SimpleNamespace(status='completed', structured=None)
+
+    order = []
+    monkeypatch.setattr(writers, 'begin_processing', lambda *a, **kw: True)
+    monkeypatch.setattr(writers, 'settle_processing', lambda *a, **kw: order.append('settle'))
+    monkeypatch.setattr(summary_wake, 'publish', lambda *a: None)
+    monkeypatch.setattr(service, 'process_conversation', notes, raising=False)
+    monkeypatch.setattr(processor, 'process_conversation', notes)
+
+    def wake(uid):
+        order.append('wake')
+        raise RuntimeError  # The redrive sweep finds the mark, so a lost wake must not fail the settled pass.
+
+    monkeypatch.setattr(service, 'enqueue_memory', wake)
+    row = derived(
+        id='w',
+        kind='conversation',
+        language='en',
+        started_at=AT - timedelta(minutes=5),
+        created_at=AT - timedelta(minutes=5),
+        finished_at=AT,
+        transcript_segments=[
+            dict(text='word ' * 60, start=0.0, end=50.0, speaker='SPEAKER_00', speaker_id=0, is_user=True)
+        ],
+        v3_quiet_repair=quiet,
+    )
+    service._process('u', row, 'token')
+    assert order == ['settle'] + ['wake'] * wakes
 
 
 def test_failed_transcription_retry_runs_from_stored_words_without_live_audio(strict):

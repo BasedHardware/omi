@@ -11,7 +11,7 @@ from typing import Annotated, Optional, List
 from datetime import datetime, timezone
 
 import database.action_items as action_items_db
-from utils.action_item_visibility import removed_action_item_sources, visible_action_items
+from utils.action_item_visibility import MARKER_RESERVE_SECONDS, removed_action_item_sources, visible_action_items
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.conversations as conversations_db
 import database.redis_db as redis_db
@@ -48,8 +48,6 @@ from utils.other import endpoints as auth
 from utils.product_metrics import record_product_event
 from utils.other.list_budget import (
     ListReadBudget,
-    OMI_LIST_TRUNCATED_HEADER,
-    OMI_LIST_TRUNCATED_VALUE,
     list_read_budget_for_request,
     finish_list_budget,
 )
@@ -355,16 +353,15 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
                 reason='other',
                 outcome='degraded',
             )
-            if data.get('completed') is True:
+            if data.get('completed') is True or ('due_at' in data and data['due_at'] is None):
                 # The committed write alone proves the reminder must not fire:
-                # cancel it without the follow-up read (best-effort). A completed
-                # row reconciles to the cancel message, so reuse the shared path.
+                # completion and an explicit date clear both cancel the alert.
                 try:
                     sync_action_item_reminder(
                         user_id=uid,
                         action_item_id=update['id'],
                         description='',
-                        completed=True,
+                        completed=data.get('completed') is True,
                         due_at=None,
                     )
                 except Exception:
@@ -556,6 +553,14 @@ def _serve_action_items_list_from_cache(
     body = entry['body']
     rows = body['action_items']
     visible = visible_action_items(uid, rows, budget=budget)
+    if budget is not None and budget.truncated:
+        # A partial recheck cannot validate the cached ETag, even for If-None-Match: *.
+        partial = JSONResponse(
+            content={**body, 'action_items': visible, 'truncated': True, 'has_more': True},
+            headers={'Cache-Control': 'private, no-store'},
+        )
+        finish_list_budget(partial, budget)
+        return partial
     etag = entry['etag']
     if len(visible) != len(rows):
         # A deletion marker can precede the task write that bumps the cache version.
@@ -667,29 +672,29 @@ def get_action_items(
     # Pin fills before the Firestore read so an intervening write cannot
     # address an old result with the newer version it just created.
     cache_version = get_action_items_list_version(uid) if lever_enabled('action_items_page', uid) else None
-    action_items = action_items_db.get_action_items(
-        uid=uid,
-        conversation_id=conversation_id,
-        completed=completed,
-        start_date=start_date,
-        end_date=end_date,
-        due_start_date=due_start_date,
-        due_end_date=due_end_date,
-        limit=limit + 1,
-        offset=offset,
-        budget=budget,
-    )
+    with budget.reserve_time(MARKER_RESERVE_SECONDS):
+        action_items = action_items_db.get_action_items(
+            uid=uid,
+            conversation_id=conversation_id,
+            completed=completed,
+            start_date=start_date,
+            end_date=end_date,
+            due_start_date=due_start_date,
+            due_end_date=due_end_date,
+            limit=limit + 1,
+            offset=offset,
+            budget=budget,
+        )
 
+    has_lookahead = len(action_items) > limit
+    action_items = visible_action_items(uid, action_items[:limit], budget=budget)
     truncated = budget.truncated
     # A lookahead-derived has_more cannot report complete when the budget ended
     # the aggregate scan before the lookahead resolved.
-    has_more = truncated or len(action_items) > limit
-    action_items = visible_action_items(uid, action_items[:limit], budget=budget)
+    has_more = truncated or has_lookahead
 
     response_items = _safe_action_item_responses(action_items, uid=uid)
-    if truncated and response is not None:
-        response.headers[OMI_LIST_TRUNCATED_HEADER] = OMI_LIST_TRUNCATED_VALUE
-    budget.observe('truncated' if truncated else 'complete')
+    finish_list_budget(response, budget)
 
     result = {"action_items": response_items, "has_more": has_more, "truncated": truncated}
 
@@ -756,27 +761,33 @@ def list_action_item_ids(
 ):
     """Return the user's action-item IDs (lightweight reconciliation).
 
-    Without ``completed``: returns every ID with no field reads — the cheapest
+    Without ``completed``: returns every ID, soft-deleted ones included — the cheapest
     way for a client to know which tasks it has without paging the full list.
 
     With ``completed``: returns only non-deleted IDs in the requested bucket. The
     ``completed`` bucket is filtered server-side; only documents in that bucket are
-    streamed (a two-field ``completed``, ``deleted`` projection), and the ``deleted``
+    streamed (a ``completed``, ``deleted``, ``conversation_id`` projection), and the ``deleted``
     exclusion is still applied in Python since Firestore equality filters would drop
-    undeleted rows that have no ``deleted`` field.
+    undeleted rows that have no ``deleted`` field. Tasks whose source conversation was
+    deleted are left out.
+
+    Both forms answer 503 when the read is cut short, never a partial list.
 
     Declared before /v1/action-items/{action_item_id} so the static path is not
     captured as an action item id.
     """
     budget = list_read_budget_for_request(request, route='action-item-ids')
     if completed is None:
-        result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget)}
+        result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget, product=True)}
     else:
-        result = {
-            "ids": action_items_db.get_visible_action_item_ids(uid, completed=completed, budget=budget),
-            "completed_scope": completed,
-        }
+        refs = action_items_db.get_visible_action_item_refs(uid, completed=completed, budget=budget)
+        if not budget.truncated:
+            refs = visible_action_items(uid, refs, budget=budget)
+        result = {"ids": [ref['id'] for ref in refs], "completed_scope": completed}
     finish_list_budget(response, budget)
+    if budget.truncated:
+        # Clients delete local tasks missing from this list, so a partial list must fail.
+        raise HTTPException(status_code=503, detail='Action items temporarily unavailable')
     return result
 
 
@@ -784,9 +795,6 @@ def list_action_item_ids(
 def get_action_item(action_item_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Get a specific action item by ID."""
     action_item = _get_valid_action_item(uid, action_item_id)
-
-    if not action_item:
-        raise HTTPException(status_code=404, detail="Action item not found")
 
     return ActionItemResponse(**action_item)
 
@@ -801,8 +809,6 @@ def update_action_item(
     """Update an action item."""
     # Check if action item exists
     existing_item = _get_valid_action_item(uid, action_item_id)
-    if not existing_item:
-        raise HTTPException(status_code=404, detail="Action item not found")
 
     proposed_goal_id = request.goal_id if 'goal_id' in request.model_fields_set else existing_item.get('goal_id')
     proposed_workstream_id = (
@@ -882,8 +888,6 @@ def toggle_action_item_completion(
     """Mark an action item as completed or uncompleted."""
     # Check if action item exists
     existing_item = _get_valid_action_item(uid, action_item_id)
-    if not existing_item:
-        raise HTTPException(status_code=404, detail="Action item not found")
 
     # Update completion status
     success = action_items_db.mark_action_item_completed(uid, action_item_id, completed)
@@ -960,18 +964,17 @@ def batch_delete_action_items(
     vector store delete and the FCM cancellation message both use their batch
     helpers — no per-id loop on this hot path.
     """
-    # Chunk the locked-task preflight so large Select All batches (up to 10,000
-    # IDs) stay within Firestore's batch-get limits and avoid loading tens of
-    # megabytes of document data in one RPC before any deletion begins.
-    for i in range(0, len(request.ids), 500):
-        existing_items = action_items_db.get_action_items_by_ids(uid, request.ids[i : i + 500])
-        if any(item.get('is_locked', False) for item in existing_items):
-            raise HTTPException(status_code=402, detail="A paid plan is required to delete locked action items.")
+    hidden, locked = action_items_db.hidden_action_item_ids(uid, request.ids)
+    if locked:
+        raise HTTPException(status_code=402, detail="A paid plan is required to delete locked action items.")
 
-    deleted_ids = action_items_db.delete_action_items_batch(uid, request.ids)
+    # A hidden task stays, and is reported like an ID that does not exist.
+    deletable = [item_id for item_id in request.ids if item_id not in hidden]
+    action_items_db.delete_action_items_batch(uid, deletable)
+    deleted_ids = request.ids
 
     if deleted_ids:
-        delete_action_item_vectors_batch(uid, deleted_ids)
+        delete_action_item_vectors_batch(uid, deletable)
         send_action_items_batch_deletion_message(user_id=uid, action_item_ids=deleted_ids)
 
     if deleted_ids:

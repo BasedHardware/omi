@@ -241,9 +241,9 @@ export function previewBullets(structured, max = 3, maxLength = 64) {
 
 /** Transcript offsets are elapsed seconds from the conversation start. */
 export function transcriptTimestamp(seconds) {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0)
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds))
     return 'Time unknown';
-  const total = Math.floor(seconds);
+  const total = Math.max(0, Math.floor(seconds));
   return [Math.floor(total / 3600), Math.floor(total / 60) % 60, total % 60]
     .map((part) => String(part).padStart(2, '0'))
     .join(':');
@@ -293,6 +293,8 @@ export function transcriptSpeakerResolver(
     const participant = speaker ? participantsByName.get(speaker.toLowerCase()) : '';
     if (participant) return participant;
     if (segment?.is_user) return 'Owner';
+    // Speech placed with no voice takes no number, as in the phone app.
+    if (speaker?.startsWith('BATCH_UNASSIGNED_')) return 'Speaker';
     if (segment?.speaker_id != null) return `Speaker ${segment.speaker_id}`;
     return 'Speaker unknown';
   };
@@ -315,7 +317,12 @@ export function actionItemFacts(item) {
   return {
     owner: ownerKnown ? rawOwner : 'Unknown',
     ownerKnown,
-    due: due ? { ...due, certainty: item?.due_certainty === 'tentative' ? 'tentative' : 'confirmed' } : null,
+    due: due
+      ? {
+          ...due,
+          certainty: item?.due_certainty === 'tentative' ? 'tentative' : 'confirmed',
+        }
+      : null,
     context: item?.context?.trim() || '',
   };
 }

@@ -3,12 +3,12 @@ package speakerstore
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 type fields = map[string]any
@@ -18,12 +18,17 @@ const conversations = "conversations"
 // Store owns speaker metadata under one fenced user subtree.
 type Store struct {
 	docs             *docstore.Store
+	Visible          func(map[string]any, time.Time) (bool, error)
+	PrepareTitles    func(docstore.TenantReadTx, map[string]fields, time.Time, string, string, string)
+	FreeHistory      func(context.Context, apix.Call) (string, bool)
 	hideSettlingRows bool
 }
 
 // New uses the configured HOME_HIDE_BELOW_FLOOR_ROWS value for conversation visibility.
 func New(docs *docstore.Store, hideSettlingRows bool) *Store {
-	return &Store{docs: docs, hideSettlingRows: hideSettlingRows}
+	s := &Store{docs: docs, hideSettlingRows: hideSettlingRows}
+	s.Visible = func(row fields, now time.Time) (bool, error) { return s.visible(row, now), nil }
+	return s
 }
 
 func stateRef(owner string) (docstore.Ref, error) {
@@ -52,51 +57,7 @@ func field[T any](row fields, key string) T {
 	return *new(T)
 }
 
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case []any:
-		return len(v) != 0
-	case fields:
-		return len(v) != 0
-	default:
-		return true
-	}
-}
-
-func timestamp(value any) time.Time {
-	switch v := value.(type) {
-	case time.Time:
-		return v
-	case string:
-		raw := strings.TrimSpace(v)
-		for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05Z07:00", "2006-01-02T15:04:05", "2006-01-02 15:04:05", time.DateOnly} {
-			if parsed, err := time.Parse(layout, raw); err == nil {
-				return parsed
-			}
-		}
-	}
-	return time.Time{}
-}
-
-func wireTime(value time.Time) string {
-	if value.IsZero() {
-		return ""
-	}
-	if value.Nanosecond()/1000 != 0 {
-		return value.Format("2006-01-02T15:04:05.000000Z07:00")
-	}
-	return value.Format(time.RFC3339)
-}
+func truthy(value any) bool { return pyvalue.Truthy(value) }
 
 func updateState(tx *docstore.Tx, ref docstore.Ref, exists bool, update fields) error {
 	if exists {

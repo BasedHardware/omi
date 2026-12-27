@@ -40,8 +40,8 @@ func TestModulateUploadsOnceAndRecoversPartialTranscript(t *testing.T) {
 		Audio: []byte("fLaC synthetic audio"), Language: "en", OwnerKey: "ignore-unselected-key",
 	})
 	want := Transcript{Language: "es", Utterances: []Utterance{
-		{Text: "Okay.", Start: 0.1, End: 0.3, Speaker: "SPEAKER_00", SpeakerFallback: true},
-		{Text: "Muchas gracias por venir.", Start: 0.5, End: 3.1, Speaker: "SPEAKER_01", SpeakerFallback: true},
+		{Text: "Okay.", Start: 0.1, End: 0.3, Speaker: "SPEAKER_00", SpeakerFallback: true, Language: "en"},
+		{Text: "Muchas gracias por venir.", Start: 0.5, End: 3.1, Speaker: "SPEAKER_01", SpeakerFallback: true, Language: "ES-mx"},
 	}}
 	checkTranscript(t, got, err, want)
 

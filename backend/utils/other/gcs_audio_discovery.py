@@ -45,6 +45,7 @@ def list_chunk_inventory(
     list_raw,
     strict_raw=False,
     skipped=None,
+    raw_gaps=None,
 ) -> list[dict[str, Any]]:
     bucket = client.bucket(primary_bucket)
     prefix = f'chunks/{uid}/{conversation_id}/'
@@ -94,6 +95,8 @@ def list_chunk_inventory(
                 if skipped is not None:
                     skipped.append({'reason': 'name'})
             else:
+                if skipped is not None:
+                    entry['record_sample_rate'] = (blob.metadata or {}).get('record_sample_rate')
                 if source_metadata and hasattr(blob, 'metadata'):
                     entry['metadata'] = dict(blob.metadata or {})
                     entry['metageneration'] = getattr(blob, 'metageneration', None)
@@ -132,6 +135,7 @@ def list_chunk_inventory(
             on_archive_error=archive_failed,
             strict_raw=strict_raw,
             skipped=skipped,
+            raw_gaps=raw_gaps,
         )
 
     collect(blobs if probe_primary else chain(blobs, derived_blobs))

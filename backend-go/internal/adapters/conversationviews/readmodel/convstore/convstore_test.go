@@ -384,6 +384,44 @@ func TestTombstonedReadsTheDeletionMarker(t *testing.T) {
 	}
 }
 
+// Get reads the marker with the row, so a detail read makes no second round trip for it: once Get
+// has run, Tombstoned answers without a read, even after the snapshot can serve no more.
+func TestGetReadsTheDeletionMarkerWithTheRow(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	put(t, b, "reader", seed())
+	for _, id := range []string{"b", "purged"} {
+		if _, err := b.Raw.Doc("users/reader/deleted_conversations/"+id).Set(t.Context(), map[string]any{"deleted_at": base}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	err := b.Store.ReadTenant(ctx, live{"reader"}, func(tx docstore.TenantReadTx) error {
+		src := convstore.New(tx, "reader", &readmodel.Budget{MaxDocuments: 25000})
+		for id, exists := range map[string]bool{"a": true, "b": true, "purged": false} {
+			if _, found, err := src.Get(id); err != nil || found != exists {
+				t.Errorf("get %s: %v %v", id, found, err)
+			}
+		}
+		cancel()
+		for id, want := range map[string]bool{"a": false, "b": true, "purged": true} {
+			if gone, err := src.Tombstoned(id); err != nil || gone != want {
+				t.Errorf("%s: gone %v, %v; want %v", id, gone, err, want)
+			}
+		}
+		if _, _, err := src.Get("c"); !errors.Is(err, readmodel.ErrMarkerUnread) {
+			t.Errorf("get after cancel: %v, want ErrMarkerUnread", err)
+		}
+		if _, err := src.Tombstoned("c"); !errors.Is(err, readmodel.ErrMarkerUnread) {
+			t.Errorf("marker after cancel: %v, want ErrMarkerUnread", err)
+		}
+		return nil
+	})
+	if err == nil {
+		t.Error("a cancelled snapshot committed")
+	}
+}
+
 // A charge that overdraws the allowance fails the read, as Python's charge() raises.
 func TestAnOverdrawnBudgetFailsTheRead(t *testing.T) {
 	t.Parallel()

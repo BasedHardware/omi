@@ -37,7 +37,9 @@ the UI isolate (`MobileBatchBuffer`, a durability trade).
 - **Work that grows with history goes through `offUiIsolate`** (`lib/utils/off_ui_isolate.dart`).
   It runs inline below a size threshold and on a background isolate above it; the closure must be
   pure. Tests assert `offUiIsolateFallbacks == 0` so a payload that cannot cross isolates does not
-  silently move back to the UI.
+  silently move back to the UI. Build the closure in a static or top-level function that takes only
+  its input: all closures of one method share one context, so next to a closure that uses `this` it
+  carries the whole object, with its streams and their listeners.
 - **No synchronous `dart:io`** in `lib/`. `listSync`/`existsSync` on a directory with thousands of
   WAL files blocks the frame.
 - **Proxy update hooks return early when nothing changed.** They run on every upstream notify.

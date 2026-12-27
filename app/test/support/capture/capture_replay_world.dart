@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
 import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
 import 'package:omi/services/capture/calendar_capture_gap_monitor.dart';
@@ -41,7 +42,7 @@ import 'virtual_capture_time.dart';
 
 /// Fake transport under the REAL [TranscriptSegmentSocketService]. Connects
 /// and closes only when the scenario says so; records every payload sent.
-class ScriptedPureSocket implements IPureSocket {
+class ScriptedPureSocket implements ListenProgress {
   IPureSocketListener? _listener;
   PureSocketStatus _status = PureSocketStatus.notConnected;
 
@@ -145,7 +146,14 @@ class ScriptedPureSocket implements IPureSocket {
   }
 
   /// Server pushes a transcript/message event through the real decode path.
-  void emitServerMessage(String json) => _listener?.onMessage(json);
+  void emitServerMessage(String json) {
+    if (listenFrames != null) listenFrames = listenFrames! + 1;
+    _listener?.onMessage(json);
+  }
+
+  @override
+  int? listenFrames;
+  void emitHeartbeat() => listenFrames = (listenFrames ?? 0) + 1;
 }
 
 /// One recorded upload attempt against the upload boundary.
@@ -370,6 +378,9 @@ class CaptureReplayWorld {
   CalendarCaptureGapMonitor? calendarGapMonitor;
   Future<void> Function(String, bool)? deviceMuteWriter;
   Future<bool?> Function(String)? deviceMuteReader;
+
+  /// The phone's clock since it was switched on, which no change of date moves. Null when it has none.
+  late Duration? Function() bootClock = () => clock.now().difference(defaultStart);
   CaptureWedgeMonitor? captureWedgeMonitor;
   ConversationLocationCapture? conversationLocationCapture;
 
@@ -532,6 +543,7 @@ class CaptureReplayWorld {
       deviceConnectionLoader: (deviceId) async => await deviceConnectionOverride?.call(deviceId) ?? deviceConnection,
       deviceMuteWriter: deviceMuteWriter,
       deviceMuteReader: deviceMuteReader,
+      bootClock: () => bootClock(),
       omiCallState: omiCall,
       deleteDiscardedConversation: (id) async {
         discardDeletes.add(id);
@@ -585,7 +597,7 @@ class CaptureReplayWorld {
     _controllerDisposed = false;
   }
 
-  CaptureController get controller => _controller!;
+  CaptureProvider get controller => _controller!;
 
   void setConnected(bool value) {
     if (connected == value) return;
@@ -689,7 +701,7 @@ class CaptureReplayWorld {
 /// [CaptureController.openConversationSocket]: it returns a REAL
 /// [TranscriptSegmentSocketService] over the scripted transport, mirroring
 /// the pool (start, then null when not connected).
-class _ReplayCaptureController extends CaptureController {
+class _ReplayCaptureController extends CaptureProvider {
   final CaptureReplayWorld world;
 
   _ReplayCaptureController({
@@ -713,6 +725,7 @@ class _ReplayCaptureController extends CaptureController {
     super.calendarGapMonitor,
     super.deviceMuteWriter,
     super.deviceMuteReader,
+    super.bootClock,
     super.captureWedgeMonitor,
     super.bleListeners,
   });

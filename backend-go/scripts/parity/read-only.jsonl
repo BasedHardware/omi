@@ -122,3 +122,15 @@
 {"method":"GET","path":"/v1/mcp/chat/wait"}
 {"method":"HEAD","path":"/v1/mcp"}
 {"method":"HEAD","path":"/v1/mcp/sse"}
+{"method":"GET","path":"/v1/admin/fair-use/case/fixture"}
+{"method":"GET","path":"/v1/admin/fair-use/flagged"}
+{"method":"GET","path":"/v1/speaker-tag-prompts/ignored-voices"}
+{"method":"GET","path":"/v1/users/voice-profile-settings"}
+{"method":"GET","path":"/v3/speech-profile"}
+{"method":"GET","path":"/v3/speech-profile/status"}
+{"method":"GET","path":"/v2/messages"}
+{"method":"GET","path":"/v2/messages/shared/fixture"}
+{"method":"GET","path":"/v1/mcp/voice-inbox/guide"}
+{"method":"GET","path":"/v1/users/lead-agent"}
+{"method":"GET","path":"/download"}
+{"method":"GET","path":"/updates/latest"}

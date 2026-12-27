@@ -19,6 +19,7 @@ os.environ.setdefault("BASE_API_URL", "http://localhost:8080")
 import routers.new_owner_offer as offer_router  # noqa: E402
 import routers.payment as payment  # noqa: E402
 from routers.payment import CreateCheckoutRequest  # noqa: E402
+from tests.unit.fixtures.deletion_marks import DeletionMarks  # noqa: E402
 from utils import new_owner_offer, omi_flags  # noqa: E402
 from utils import paywall_decline_offer as decline  # noqa: E402
 
@@ -414,3 +415,17 @@ def test_the_endpoint_passes_the_phone_platform_to_the_superwall_check(monkeypat
         uid='uid_1', x_app_platform='android', x_app_build='1700', x_storefront_region=None
     )
     assert seen['platform'] == 'android'
+
+
+def test_the_last_call_sweep_leaves_out_accounts_that_asked_for_deletion(monkeypatch):
+    closing = new_owner_offer.new_window(datetime.now(timezone.utc) - timedelta(days=6, hours=1))
+    marks = DeletionMarks(monkeypatch)
+    pushed = []
+    monkeypatch.setattr(offer_router.new_owner_offer, 'due_records', lambda: [('a', closing), ('b', closing)])
+    monkeypatch.setattr(offer_router.new_owner_offer, 'reader_for', lambda uid: NEW_OWNER)
+    monkeypatch.setattr(offer_router.new_owner_offer, 'mark_last_call_sent', lambda uid: None)
+    monkeypatch.setattr(offer_router, 'dispatch_notification', lambda intent: pushed.append(intent.user_id))
+    marks.uids = {'a'}
+    assert offer_router.new_owner_offer_last_call_sweep(0) == {'sent': 1, 'failed': 0} and pushed == ['b']
+    marks.readable = False
+    assert offer_router.new_owner_offer_last_call_sweep(0) == {'sent': 0, 'failed': 0} and marks.loads == 2

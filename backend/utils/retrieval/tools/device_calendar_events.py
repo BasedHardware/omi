@@ -22,8 +22,7 @@ logger = logging.getLogger(__name__)
 
 DEVICE_CALENDAR_KEY = 'device_calendar'
 DEVICE_CALENDAR_SOURCES = frozenset({'ios_calendar', 'android_calendar'})
-# Page size and page cap per tool call. A search pages back through the whole range
-# (up to the cap) so an older match is not hidden behind the newest page.
+# Bound reads even when removed or unrelated meetings fill entire pages.
 DEVICE_MEETING_SCAN_LIMIT = 200
 DEVICE_MEETING_MAX_PAGES = 10
 
@@ -32,6 +31,7 @@ DEVICE_MEETING_MAX_PAGES = 10
 class DeviceCalendarResult:
     events: List[Dict[str, Any]]
     truncated: bool
+    more_may_exist: bool = False
 
 
 def device_calendar_connected(uid: str) -> bool:
@@ -127,31 +127,49 @@ def read_device_events(
     time_max: datetime,
     search_query: Optional[str] = None,
     *,
-    device_only: bool,
+    google_events: Optional[List[Dict[str, Any]]],
+    newest_first: bool,
+    max_results: int,
 ) -> Optional[DeviceCalendarResult]:
-    """Events and search truncation status, or None when the device calendar is not connected.
+    """Events and scan truncation status, or None when the device calendar is not connected.
 
-    ``device_only`` keeps only meetings the phone app synced; without it every stored
-    meeting counts (used when Google Calendar is not connected at all).
+    When Google is connected, only add meetings the phone synced. Otherwise
+    every stored meeting counts.
     """
     if not device_calendar_connected(uid):
         return None
     events: List[Dict[str, Any]] = []
     seen: set = set()
-    end = time_max
-    for _ in range(DEVICE_MEETING_MAX_PAGES if search_query else 1):
-        page = calendar_db.list_meetings(uid, start_date=time_min, end_date=end, limit=DEVICE_MEETING_SCAN_LIMIT)
+    # Read in display order so later pages cannot displace a full result.
+    # Mixed Google keyword searches keep their existing newest-first scan.
+    descending = newest_first or bool(search_query)
+    for _ in range(DEVICE_MEETING_MAX_PAGES):
+        page = calendar_db.list_meetings(
+            uid, start_date=time_min, end_date=time_max, limit=DEVICE_MEETING_SCAN_LIMIT, newest_first=descending
+        )
         fresh = [meeting for meeting in page if meeting.get('id') not in seen]
         seen.update(meeting.get('id') for meeting in fresh)
-        events.extend(_matching_events(fresh, search_query, device_only))
-        if not search_query or len(page) < DEVICE_MEETING_SCAN_LIMIT:
+        events.extend(_matching_events(fresh, search_query, google_events is not None))
+        if len(page) < DEVICE_MEETING_SCAN_LIMIT:
             return DeviceCalendarResult(events, truncated=False)
-        oldest = coerce_utc_datetime(page[-1].get('start_time'))
-        if not fresh or oldest is None:
+        boundary = coerce_utc_datetime(page[-1].get('start_time'))
+        if boundary is not None and descending == newest_first:
+            # Count only distinct results that the next device page cannot displace.
+            candidates = merge_events(google_events, events) if google_events is not None else events
+            if newest_first:
+                complete = sum(event_start(e) >= boundary for e in candidates)
+            else:
+                complete = sum(event_start(e) <= boundary for e in candidates)
+            if complete >= max_results:
+                return DeviceCalendarResult(events, truncated=False, more_may_exist=True)
+        if not fresh or boundary is None:
             # A full page with no progress can still hide rows at the same timestamp.
             return DeviceCalendarResult(events, truncated=True)
-        # Inclusive boundary: meetings sharing the oldest start are re-read and skipped by id.
-        end = oldest
+        # Inclusive boundary: re-read ties and skip previously seen ids.
+        if descending:
+            time_max = boundary
+        else:
+            time_min = boundary
     logger.info('device calendar search stopped at %d pages', DEVICE_MEETING_MAX_PAGES)
     return DeviceCalendarResult(events, truncated=True)
 

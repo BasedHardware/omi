@@ -10,17 +10,12 @@ python3 "$ROOT/.github/scripts/check_git_author_identity.py" --pending || exit 1
 STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACM)
 
 if [ -n "$STAGED_FILES" ]; then
-  conflict_found=0
-  while IFS= read -r file; do
-    [ -n "$file" ] || continue
-    if git grep --cached -n -I -E '^(<<<<<<<|>>>>>>>)' -- "$file"; then
-      conflict_found=1
-    fi
-  done <<EOF
-$STAGED_FILES
-EOF
-
-  if [ "$conflict_found" -eq 1 ]; then
+  # One scan for all staged files. A git process per file loads the whole index
+  # each time, which made merge commits here take 15-35 minutes.
+  CONFLICT_MARKERS=$(git diff --cached --name-only --diff-filter=ACM -z |
+    xargs -0 git --literal-pathspecs grep --cached -n -I -E '^(<<<<<<<|>>>>>>>)' --)
+  if [ -n "$CONFLICT_MARKERS" ]; then
+    printf '%s\n' "$CONFLICT_MARKERS"
     echo "Unresolved merge conflict markers found in staged files" >&2
     exit 1
   fi
@@ -31,17 +26,18 @@ fi
 # the formatters below must not rewrite it (or refuse over its toolchain): doing
 # so sweeps unrelated churn into the merge. Conflict resolutions and this
 # branch's own edits differ from MERGE_HEAD and are still formatted.
+# Git lists the differing paths once; the list is this branch's own changes.
+MERGING=""
+if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  MERGING=1
+  OWN_FILES=$(git diff --cached --no-renames --name-only --diff-filter=ACMT MERGE_HEAD) || exit 1
+fi
 drop_merge_incoming() {
-  if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  if [ -z "$MERGING" ]; then
     cat
-    return
+  else
+    { printf '%s\n' "$OWN_FILES" //; cat; } | awk '$0 == "//" { own = 1; next } !own { mine[$0]; next } $0 in mine'
   fi
-  while IFS= read -r file; do
-    [ -n "$file" ] || continue
-    if [ "$(git rev-parse -q --verify ":$file" 2>/dev/null)" != "$(git rev-parse -q --verify "MERGE_HEAD:$file" 2>/dev/null)" ]; then
-      printf '%s\n' "$file"
-    fi
-  done
 }
 
 # Dart formatting for app/
@@ -286,7 +282,7 @@ elif len(matches) > 1:
 fi
 
 # C/C++ formatting for firmware/
-STAGED_C_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(c|cpp|cc|cxx|h|hpp)$' | grep -E '^(omi/|omiGlass/)')
+STAGED_C_FILES=$(git diff --cached --name-only --diff-filter=ACM | grep -E '\.(c|cpp|cc|cxx|h|hpp)$' | grep -E '^(omi/|omiGlass/)' | drop_merge_incoming)
 
 if [ -n "$STAGED_C_FILES" ]; then
   # CI's Formatting check runs the ubuntu runner's clang-format 18. clang-format

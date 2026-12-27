@@ -121,19 +121,47 @@ NIGHTLY_ONLY_WORKFLOWS = {
 # Repo Checks' metadata job moved to the event-only workflow above; it must not
 # run from the pinned nightly reusable call that has no PR body or labels.
 REMOVED_NIGHTLY_JOBS = {
-    "mobile-app-checks.yml": {"admit"},
+    "mobile-app-checks.yml": {
+        # Paid-runner admission, removed with the paid runners.
+        "admit",
+        # Merge-queue copies; the workflow has no merge_group trigger.
+        "merge-group-scope",
+        "generated-files-merge-group",
+        "analyze-and-test-merge-group",
+        "journeys-hermetic-merge-group",
+        "ios-compile-check-merge-group",
+    },
     "repo-checks.yml": {"metadata-preflight"},
-    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
+    "backend-hermetic-e2e.yml": {
+        "replay-harness-phase0a-gauntlet",
+        # SCA-9202: backend-unit-tests.yml runs hermetic-e2e for merge groups.
+        "hermetic-e2e-merge-group",
+        "listen-pusher-stack-gauntlet-merge-group",
+        "sync-cloud-tasks-stack-gauntlet-merge-group",
+        "cancel-failed-hermetic-e2e-merge-group",
+        "cancel-failed-listen-pusher-stack-gauntlet-merge-group",
+        "cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group",
+    },
+    # Ran on main pushes only, where its one output was always false.
+    "backend-go-checks.yml": {"port-tasks"},
 }
 ADDED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"main-push-manifest"},
     # SCA-9202: the proof job became a scope job, three shards and a slim gate.
     "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate"},
+    # SCA-9202: pull requests and manual runs, and merge groups; neither starts in a nightly call.
+    "backend-unit-tests.yml": {"backend-unit-shard-pr", "hermetic-e2e"},
 }
 
 # 2026-12-10 CI queue: two shell-only gates moved to the one-CPU ubuntu-slim
 # label, whose jobs started in 0.9 min (p50) while ubuntu-latest jobs queued 21.
 SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
+
+# SCA-9202: slim on pull requests only; every other event keeps its runner.
+PR_SLIM_RUNNER = (
+    "${{ github.event_name == 'pull_request' && vars.OMI_CI_SLIM_DISABLED != 'true' "
+    "&& 'ubuntu-slim' || 'ubuntu-latest' }}"
+)
 
 # SCA-9202: a merge group's plan runs on ubuntu-latest so a one-shard group can
 # finish its guardrails and shard in the same job. 90 minutes is the sum of the
@@ -164,7 +192,7 @@ INTENTIONAL_BUDGET_CHANGES = {
     # 10-minute recovery step, so the job ceiling must admit both plus the
     # contract checks instead of cancelling a recovering job at 15 minutes.
     ("openapi-contract.yml", "openapi-contract", "timeout-minutes"): "30",
-    ("mobile-app-checks.yml", "changes", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "changes", "runs-on"): PR_SLIM_RUNNER,
     # SCA-9085 (FC-blobless-checkout-truncated-hydration): each detect/scope job
     # now carries a 10-minute checkout ceiling and a 10-minute hydration
     # recovery that runs only when that checkout fails. The job ceiling must
@@ -192,6 +220,11 @@ INTENTIONAL_BUDGET_CHANGES = {
     # admit both plus the existing image builds.
     ("role_images.yml", "roles", "timeout-minutes"): "80",
     ("role_images.yml", "edge", "timeout-minutes"): "65",
+    # SCA-10974 (FC-shallow-checkout-fetch-outage-terminal): Runtime Image
+    # Contracts' shallow checkout now carries a 10-minute ceiling and a
+    # 10-minute fetch recovery under the same wall-clock retry window, so the
+    # job ceiling must admit both plus the closure check.
+    ("runtime_image_contracts.yml", "source-closure", "timeout-minutes"): "30",
     ("mobile-app-checks.yml", "mobile-release-eligibility", "runs-on"): "ubuntu-latest",
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
@@ -199,9 +232,7 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "30",
     # Lane 8 adds a port-map job to the reusable workflow. It is skipped on
     # the pinned nightly, and its PR and main-push budget is fixed here.
-    ("backend-go-checks.yml", "port-tasks", "runs-on"): "ubuntu-latest",
-    ("backend-go-checks.yml", "port-tasks", "timeout-minutes"): "90",
-    ("backend-go-checks.yml", "port-task-tests", "runs-on"): "ubuntu-latest",
+    ("backend-go-checks.yml", "port-task-tests", "runs-on"): PR_SLIM_RUNNER,
     # SCA-9085: the scope job's 15-minute ceiling no longer covers its 10-minute
     # checkout, the 10-minute hydration recovery that follows it, and the scope
     # work; 30 keeps a recovering checkout inside the line.
@@ -219,23 +250,11 @@ INTENTIONAL_BUDGET_CHANGES = {
     # 39634604539 attempt 1), cancelling a healthy cold job after every real
     # step passed. 50 restores wedge headroom; budget_p50 stays 19.
     ("mobile-app-checks.yml", "ios-compile-check", "timeout-minutes"): "50",
-    # Dart Analyze & Tests: the 30-min ceiling sat below the measured suite
-    # path — main's healthy runs took 27-29.6 min (run 41736391155: 29:36 for
-    # 8207 tests) — so run 41693050609 was cancelled at the cap with all 7842
-    # executed tests passing and ~360 unexecuted, failing Mobile Release
-    # Eligibility downstream. 40 restored wedge headroom; budget_p50 stays 17.
-    # 2026-12-02: the healthy path grew to 32:48-39:26 whole-job (suite alone
-    # 26:31-34:51 plus ~1 min far-timezone verification; runs 46847539169,
-    # 46850536550, 46883833443, 46948021123 attempt 2), so 40 sat at the
-    # observed maximum: four attempts were cancelled at 40:11-40:30 with
-    # "All tests passed!" already printed. 50 restores headroom above that
-    # path; budget_p50 stays 17.
-    # 2026-12-19: the healthy path measured 34:39-49:39 whole-job on main
-    # (runs 50502156136, 50494013606, 50506687855, 50494780449, 50507302246)
-    # and PR #29292 attempt 1 was cancelled at 50:14 with 14666 of 14679 tests
-    # run and none hung (attempt 2 passed in 35:43), so 50 sat at the observed
-    # maximum again. 65 restores headroom above that path; budget_p50 stays 17.
-    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "65",
+    # The same full-suite runner now feeds a lightweight check with the original name.
+    ("mobile-app-checks.yml", "dart-shards", "runs-on"): "ubuntu-latest",
+    ("mobile-app-checks.yml", "dart-shards", "timeout-minutes"): "65",
+    ("mobile-app-checks.yml", "analyze-and-test", "runs-on"): "ubuntu-slim",
+    ("mobile-app-checks.yml", "analyze-and-test", "timeout-minutes"): "2",
     # SCA-3899 splits the far-timezone pass into one job per zone so each suite
     # owns a 60-minute ceiling. The sequential pair spent 59m51s of steps on
     # top of a 2m36s prelude on the 2026-11-23 scheduled run (45113684750) and
@@ -300,26 +319,8 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "30",
-    # These merge-group-only lanes self-scope so the queue path skips the
-    # separate detector runner. They are excluded from the pinned nightly graph.
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "25",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
-    # Mobile merge-group lanes use their own scope resolution after checkout,
-    # and start only when one slim merge-group-scope runner selected them or
-    # could not decide (SCA-9202: 96 of 120 groups selected no mobile lane).
-    ("mobile-app-checks.yml", "merge-group-scope", "runs-on"): SLIM_RUNNER,
-    ("mobile-app-checks.yml", "merge-group-scope", "timeout-minutes"): "15",
-    ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
-    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
-    # Kept in sync with analyze-and-test's measured ceiling.
-    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "65",
-    ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "timeout-minutes"): "30",
+    # The Android merge-group copies never start (the workflow has no
+    # merge_group trigger); test_android_maven_mirror.py still reads them.
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
     # SCA-6903: Gradle's Maven Central 429 retry window is shared by every
     # Android job (app/android/gradle.properties: 6 attempts from 10 s, 310 s)
@@ -335,8 +336,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("mobile-app-checks.yml", "android-unit-tests-merge-group", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "timeout-minutes"): "35",
-    ("mobile-app-checks.yml", "ios-compile-check-merge-group", "runs-on"): "macos-26",
-    ("mobile-app-checks.yml", "ios-compile-check-merge-group", "timeout-minutes"): "50",
     # Linux package smoke: the apt runtime-deps step budget is 20m (cold
     # cache on a degraded mirror measured ~40-45 KB/s pool throughput in
     # jobs 120062237675 and 120074210159 — ~14.4 min of pure download), and
@@ -388,7 +387,7 @@ class WorkflowTests(unittest.TestCase):
     def test_selected_mobile_suites_require_a_successful_classifier(self):
         worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
         for name, body in worker.items():
-            if "    needs: changes\n" in body:
+            if re.search(r"(?m)^    needs: (changes|\[changes, [\w-]+\])$", body):
                 self.assertIn("    if: >-\n      !cancelled() && needs.changes.result == 'success'\n      && (", body, name)
 
     def test_pr_schema_writers_stay_outside_the_offline_nightly_graph(self):
@@ -611,6 +610,46 @@ class WorkflowTests(unittest.TestCase):
 
     def test_adversarial_role_images_checkout_recovery_removal_detected(self):
         text = (WORKFLOWS / "role_images.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        for tamper, replacement in (
+            ("continue-on-error: true", "continue-on-error: false"),
+            ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+            ("TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}", "TARGET_SHA: ${{ github.ref }}"),
+            ("git diff --quiet HEAD --", "true"),
+            ("git checkout --progress --force", "git checkout"),
+            ("--depth=1", "--depth=2"),
+            ("retry_deadline=$(( SECONDS + 480 ))", "retry_deadline=$(( SECONDS + 90 ))"),
+            ("remaining=$(( retry_deadline - SECONDS ))", "remaining=0"),
+            ("exit 1", "exit 0"),
+        ):
+            self.assertIn(tamper, text)
+            mutated = text.replace(tamper, replacement)
+            self.assertTrue(shallow_checkout_recovery_gaps(mutated), tamper)
+
+    def test_runtime_image_contracts_shallow_checkout_retries_through_a_github_outage(self):
+        """SCA-10974: a brief github.com outage must not red Runtime Image Contracts.
+
+        Runtime Image Contracts run 50377892328 attempt 1 (source-closure job
+        155421833126, PR 29140, commit 1e44b9068c95) died inside its shallow
+        fetch-depth: 1 checkout with `fatal: unable to access
+        'https://github.com/BasedHardware/omi/': The requested URL returned
+        error: 503` across all three built-in retries; attempt 2 of the same
+        commit passed. The checkout had no recovery step, and
+        actions/checkout's own retries span only about 40 s.
+        """
+        text = (WORKFLOWS / "runtime_image_contracts.yml").read_text()
+        self.assertEqual(shallow_checkout_recovery_gaps(text), [])
+        shallow_jobs = [
+            name for name, job_text in jobs(text).items()
+            if any(
+                "uses: actions/checkout@" in step and "filter: blob:none" not in step
+                for step in steps(job_text)
+            )
+        ]
+        self.assertEqual(shallow_jobs, ["source-closure"])
+
+    def test_adversarial_runtime_image_contracts_checkout_recovery_removal_detected(self):
+        text = (WORKFLOWS / "runtime_image_contracts.yml").read_text()
         self.assertEqual(shallow_checkout_recovery_gaps(text), [])
         for tamper, replacement in (
             ("continue-on-error: true", "continue-on-error: false"),

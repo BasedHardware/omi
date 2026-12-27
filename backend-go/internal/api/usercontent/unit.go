@@ -19,6 +19,8 @@ type Record = map[string]any
 var (
 	// ErrMissing denotes absent or inaccessible content.
 	ErrMissing = errors.New("user content missing")
+	// ErrRecapSources denotes a failed conversation visibility check.
+	ErrRecapSources = errors.New("recap sources unavailable")
 	// ErrRecap denotes an unavailable recap projection.
 	ErrRecap = errors.New("daily recap unavailable")
 	// ErrUnavailable denotes an unavailable dependency.
@@ -85,7 +87,7 @@ type Recaps interface {
 
 // People provides people operations.
 type People interface {
-	People(context.Context, apix.Call, PersonOptions) ([]Record, error)
+	People(context.Context, apix.Call, PersonOptions) ([]Record, bool, error)
 	Person(context.Context, apix.Call, string, PersonOptions) (Record, error)
 	CreatePerson(context.Context, apix.Call, string) (Record, error)
 	RenamePerson(context.Context, apix.Call, string, string) error
@@ -150,7 +152,8 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 			return profileOutput(s.Profiles.PatchProfile(ctx, c, r))
 		})},
 		{Method: "GET", Pattern: root + "/people", Policy: people, Handle: route(peopleOptions(true), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
-			return s.People.People(ctx, c, r.options)
+			rows, truncated, err := s.People.People(ctx, c, r.options)
+			return peoplePage{rows, truncated}, err
 		})},
 		{Method: "GET", Pattern: root + "/people/{person_id}", Policy: people, Handle: route(peopleOptions(false), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
 			return s.People.Person(ctx, c, r.id, r.options)
@@ -163,12 +166,19 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 	}}
 }
 
+type peoplePage struct {
+	rows      []Record
+	truncated bool
+}
+
 func route[T any](decode func(apix.Input) (T, *apix.Error), missing string, run func(context.Context, apix.Call, T) (any, error)) apix.HandlerFunc {
 	return apix.Typed(decode, func(ctx context.Context, c apix.Call, r T) (any, error) {
 		result, err := run(ctx, c, r)
 		switch {
 		case errors.Is(err, ErrMissing):
 			return nil, &apix.Error{Status: 404, Reason: "content_missing", Detail: missing}
+		case errors.Is(err, ErrRecapSources):
+			return nil, &apix.Error{Status: 503, Reason: "content_unavailable", Detail: "Conversation temporarily unavailable", Header: map[string]string{"Retry-After": "2"}}
 		case errors.Is(err, ErrRecap):
 			return nil, &apix.Error{Status: 503, Reason: "content_unavailable", Detail: "Daily recap data is temporarily unavailable"}
 		case errors.Is(err, ErrUnavailable):
@@ -176,7 +186,16 @@ func route[T any](decode func(apix.Input) (T, *apix.Error), missing string, run 
 		default:
 			return result, err
 		}
-	}, func(result any) apix.Output { return apix.Output{Body: result} })
+	}, func(result any) apix.Output {
+		if page, ok := result.(peoplePage); ok {
+			out := apix.Output{Body: page.rows}
+			if page.truncated {
+				out.Header = map[string]string{"X-Omi-List-Truncated": "true"}
+			}
+			return out
+		}
+		return apix.Output{Body: result}
+	})
 }
 
 func record(run func(context.Context, apix.Call, string) (Record, error)) func(context.Context, apix.Call, string) (any, error) {
@@ -249,7 +268,7 @@ func page(search bool) func(apix.Input) (Page, *apix.Error) {
 			p.Limit, ceiling = 10, 50
 			p.Query, issues = apix.QueryString(in, "query")
 			if issues == nil && p.Query == "" {
-				issues = append(issues, apix.Issue{Type: "string_too_short", Loc: []any{"query", "query"}, Input: p.Query, Msg: "String should have at least 1 character"})
+				issues = append(issues, apix.Issue{Type: "string_too_short", Context: map[string]any{"min_length": 1}, Loc: []any{"query", "query"}, Input: p.Query, Msg: "String should have at least 1 character"})
 			}
 		}
 		if len(in.Query("limit")) > 0 {
@@ -259,9 +278,9 @@ func page(search bool) func(apix.Input) (Page, *apix.Error) {
 			case parseIssues != nil:
 				issues = append(issues, parseIssues...)
 			case p.Limit < 1:
-				issues = append(issues, pageIssue(in, "limit", "greater_than_equal", "Input should be greater than or equal to 1"))
+				issues = append(issues, pageIssue(in, "limit", "ge", 1))
 			case p.Limit > ceiling:
-				issues = append(issues, pageIssue(in, "limit", "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(ceiling)))
+				issues = append(issues, pageIssue(in, "limit", "le", ceiling))
 			}
 		}
 		if !search && len(in.Query("offset")) > 0 {
@@ -269,7 +288,7 @@ func page(search bool) func(apix.Input) (Page, *apix.Error) {
 			p.Offset, parseIssues = apix.QueryInt(in, "offset")
 			issues = append(issues, parseIssues...)
 			if p.Offset < 0 {
-				issues = append(issues, pageIssue(in, "offset", "greater_than_equal", "Input should be greater than or equal to 0"))
+				issues = append(issues, pageIssue(in, "offset", "ge", 0))
 			}
 		}
 		if len(issues) > 0 {
@@ -279,9 +298,13 @@ func page(search bool) func(apix.Input) (Page, *apix.Error) {
 	}
 }
 
-func pageIssue(in apix.Input, field, kind, msg string) apix.Issue {
+func pageIssue(in apix.Input, field, bound string, value int) apix.Issue {
 	raw, _ := apix.QueryString(in, field)
-	return apix.Issue{Type: kind, Loc: []any{"query", field}, Input: raw, Msg: msg}
+	kind, word := "greater_than_equal", "greater"
+	if bound == "le" {
+		kind, word = "less_than_equal", "less"
+	}
+	return apix.Issue{Type: kind, Loc: []any{"query", field}, Input: raw, Msg: "Input should be " + word + " than or equal to " + strconv.Itoa(value), Context: map[string]any{bound: value}}
 }
 
 type personRequest struct {

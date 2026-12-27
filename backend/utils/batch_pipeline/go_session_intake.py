@@ -6,6 +6,7 @@ from functools import partial
 import hashlib
 import logging
 import time
+from typing import Any
 
 from prometheus_client import Counter
 
@@ -37,8 +38,9 @@ from database.batch_engine_pin import (
     settle_parked_go_owner,
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
-from utils.batch_pipeline import go_session
-from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
+from utils.batch_pipeline import go_session, go_session_repeats
+from utils.batch_pipeline.artifact_policy import artifacts_for
+from utils.batch_pipeline.go_transport import AdmissionFailure, GoAdmissionUnavailable
 from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
 from utils.batch_pipeline.intake_support import (
     next_unit,
@@ -448,8 +450,6 @@ def _submit_admitted(uid, upload, total_files, lane, journal, byok=False, allowa
     backfill = journal.pop('backfill', None)
     if backfill and not backfill.enabled(uid):
         return None
-    if 'claim_deadline' in journal:
-        admit_by = min(admit_by, journal.pop('claim_deadline'))
     grant = allowance_claim() if callable(allowance_claim) else allowance_claim
     external = bool(journal)  # Step 0 owners send no content journal
     if external:
@@ -548,10 +548,13 @@ async def admit_session_upload(
     content_id=None,
     backfill=None,
     wal_target=None,
+    v3_required=False,
     byok=False,
     client_platform=None,
     allowance_claim=None,
+    trim_repeats: object = True,  # object: intake.py unpacks an optional backfill into these keywords
 ):
+    arguments = dict(locals())
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
     if record_owned:
@@ -583,6 +586,36 @@ async def admit_session_upload(
         priority=int(seed.priority),
         sync_predecessor=False,
     )
+    repeats = spare_directory = None
+    spares: list[str] = []
+    if (
+        trim_repeats
+        and content_id
+        and backfill is None
+        and wal_target is None
+        and decoder is None
+        and not seed.conversation_id
+        and not step0_session_cohort_contains(uid)
+    ):
+        # Any of these may be the retry of a trimmed upload, with or without its first headers.
+        repeats = go_session_repeats.Repeats(
+            uid,
+            device=device,
+            source=source,
+            locked=locked,
+            epoch=pin.epoch,
+            generation=context.generation,
+            content_id=content_id,
+            artifacts=partial(artifacts_for, store),
+            conversations=go_session_repeats.conversation_row,
+            compare=go_session_repeats.eligible(uid, intake_context, device=device, platform=client_platform),
+        )
+
+    async def resend_whole(trimmed):
+        trimmed.resent()
+        whole: dict[str, Any] = {**arguments, 'paths': spares, 'trim_repeats': False}
+        return await admit_session_upload(**whole)
+
     if decoder is None:
         from utils.capture.batch_coverage import decode_for_intake
 
@@ -598,9 +631,24 @@ async def admit_session_upload(
     maximum = min(provider_config().max_unit_seconds, go_session.MAX_ADMISSION_UNIT_SECONDS)
     upload = await run_blocking(sync_executor, go_session.Upload, uid)
     try:
+        if repeats is not None and repeats.comparing:
+            try:  # Decoding deletes its inputs.
+                spare_directory, spares = await run_blocking(sync_executor, go_session_repeats.spare_inputs, paths)
+            except OSError as error:
+                logger.warning('event=go_repeat_trim outcome=unsure exception_type=%s', type(error).__name__)
+                repeats.comparing = False
         iterator = decoder(maximum)
+        if repeats is not None:
+            iterator = repeats.prepare(iterator)
         try:
             while unit := await run_blocking(sync_executor, next_unit, iterator):
+                if (
+                    repeats is not None
+                    and repeats.covered
+                    and not repeats.by_receipt
+                    and len(upload) >= go_session.MAX_UPLOAD_CHUNKS
+                ):
+                    return await resend_whole(repeats)  # Trimming cut it into more pieces than one upload may have.
                 capture = getattr(unit, 'stored_capture_at', None)
                 if capture is None:
                     capture = unit.capture_at
@@ -665,7 +713,17 @@ async def admit_session_upload(
                 )
             ):
                 return sync_unavailable_response('go_record_target')
-        if not upload:
+        if repeats is not None and repeats.covered:
+            if repeats.unfinished:
+                return sync_unavailable_response('go_receipt_unfinished')
+            if not repeats.by_receipt and (
+                len(repeats.covered.union(upload.keys())) > go_session.MAX_UPLOAD_CHUNKS
+                or not upload.fits_one_request()
+            ):
+                # One request or none: staged parts could not be withdrawn if a covered chunk went away.
+                return await resend_whole(repeats)
+            repeats.record(upload)
+        if not upload and not upload.covered:
             return covered_response()
         facts = await capture_facts(intake_context, client_platform)
         from utils.conversations.v3 import triggers as v3_triggers
@@ -673,6 +731,10 @@ async def admit_session_upload(
         # Same v3 admission as Python's projection, or admitted owners get legacy duplicates.
         if await run_blocking(db_executor, v3_triggers.admits_new, uid, {'source': source or 'omi'}):
             facts['v3'] = True
+        elif v3_required:
+            return sync_unavailable_response('go_v3_closed')
+        if backfill:
+            facts |= backfill.capture_facts()
         if facts:
             upload.bind_capture(facts)
         if not session_cohort_contains(uid, established=True):
@@ -682,11 +744,6 @@ async def admit_session_upload(
             if not journal or not backfill.enabled(uid):
                 return sync_unavailable_response('go_cohort_closed')
             journal['backfill'] = backfill
-            if backfill.generation is not None:
-                bucket, journal['claim_deadline'] = await run_blocking(
-                    db_executor, store.prepare_go, uid, upload.keys()
-                )
-                upload.bind_journal(bucket, store.claim_token)
         if journal and not content_id:
             return sync_unavailable_response('go_content_missing')
         try:
@@ -701,21 +758,27 @@ async def admit_session_upload(
             return sync_unavailable_response('go_privacy_pending')
         except Exception as error:
             reason = error.reason if isinstance(error, GoAdmissionUnavailable) else 'unexpected'
+            if repeats is not None and upload.covered and reason is AdmissionFailure.INVALID_COVERED_CHANGED:
+                return await resend_whole(repeats)  # A definitive 422: nothing of this attempt was admitted.
             batch_rollout.go_intake_error(reason).inc()
             logger.warning('event=go_session_submit outcome=error reason=%s', reason)
             raise
         if receipt is None:
             return sync_unavailable_response('go_submit_not_sent')
         batch_rollout.go_intake_ok.inc()
+        if repeats is not None and upload.covered:
+            repeats.accepted()
         if receipt['disposition'] == 'accepted':  # a cache_hit retry is not a new admission
             batch_rollout.observe_byok_intake('go', byok, user)
     finally:
         await run_blocking(sync_executor, upload.close)
+        if spare_directory is not None:
+            await run_blocking(sync_executor, go_session_repeats.drop_spares, spare_directory)
     if wal_target is not None:
         receipt_replayed()
     if evidence is not None and receipt['disposition'] == 'accepted':
         evidence.batch_accepted = True
-    return queued_response(receipt['upload_id'], lane, len(paths), len(upload))
+    return queued_response(receipt['upload_id'], lane, len(paths), len(upload) + len(upload.covered))
 
 
 def queued_response(handle: str, lane: str, files: int, segments: int):

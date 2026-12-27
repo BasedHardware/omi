@@ -309,8 +309,9 @@ def test_daily_summaries_database_and_recap_inputs_exclude_quarantined_and_hidde
     now = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
     q_conv = {'id': 'bss-q', QUARANTINE_FIELD: True, 'started_at': now - timedelta(hours=3)}
     ok_conv = {'id': 'conv-ok', 'started_at': now - timedelta(hours=2)}
-    monkeypatch.setattr(recap_window, '_read_all', lambda uid, start, end: [q_conv, ok_conv])
-    rows, _ = recap_window.read_window_conversations('owner-synth', now - timedelta(days=1), now, [])
+    monkeypatch.setattr(recap_window.conversations_db, 'get_conversations', lambda *a, **k: [q_conv, ok_conv])
+    monkeypatch.setattr(recap_window.conversations_db, 'get_conversations_by_id', lambda *a, **k: [q_conv, ok_conv])
+    rows = recap_window.read_started_between('owner-synth', now - timedelta(days=1), now)
     assert [r['id'] for r in rows] == ['conv-ok']
 
     monkeypatch.setattr(notifications_mod, 'account_deletion_blocks_user_work', lambda uid: False)

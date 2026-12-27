@@ -3,6 +3,7 @@
 from __future__ import annotations
 from utils.conversations import recording_retry
 from utils.conversations.layer import read_product as read_product_conversation
+from utils.conversations.media_disclosure import refuse_deleted_text
 
 import hashlib
 import logging
@@ -87,7 +88,7 @@ def run_claimed_retry(
 
     Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
     """
-    from routers.conversations import execute_reprocess
+    from routers.conversations import execute_reprocess, read_card
     from database import conversations as conversations_db
     from utils.conversations.factory import deserialize_conversation
 
@@ -102,7 +103,8 @@ def run_claimed_retry(
             operation['state'] = 'succeeded'
             return
         conversation = deserialize_conversation(raw)
-        if not store.owns_live_claim(uid, operation):
+        card = read_card(uid, conversation.id, raw)
+        if card.view is None or card.holds_deleted or not store.owns_live_claim(uid, operation):
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
             return
@@ -123,6 +125,7 @@ def run_claimed_retry(
                 None,
                 first_party_only=first_party_only,
                 automatic_retry=automatic,
+                before_persist=refuse_deleted_text(uid, conversation.id, raw),
             )
         finally:
             if deadline is not None:

@@ -22,6 +22,8 @@ const harness = vi.hoisted(() => ({
   detail: vi.fn(),
   merge: vi.fn(),
   refresh: vi.fn(),
+  remove: vi.fn(),
+  deleteConversation: vi.fn(),
   bulkMoveConversationsToFolder: vi.fn(),
   showToast: vi.fn(),
   setContext: vi.fn(),
@@ -57,7 +59,8 @@ vi.mock('@/hooks/useConversations', () => ({
     error: null,
     hasMore: false,
     loadMore: vi.fn(),
-    replaceConversation: vi.fn(),
+    updateConversation: vi.fn(),
+    removeConversations: harness.remove,
     refresh: harness.refresh,
   }),
 }));
@@ -111,7 +114,13 @@ vi.mock('@/components/conversations/FolderTabs', () => ({
 }));
 vi.mock('@/components/conversations/DateFilter', () => ({ DateFilter: () => null }));
 vi.mock('@/components/conversations/DeleteConversationsDialog', () => ({
-  DeleteConversationsDialog: () => null,
+  DeleteConversationsDialog: ({
+    isOpen,
+    onConfirm,
+  }: {
+    isOpen: boolean;
+    onConfirm: () => void;
+  }) => (isOpen ? <button onClick={onConfirm}>Confirm delete</button> : null),
 }));
 vi.mock('@/components/conversations/FolderDialog', () => ({
   FolderDialog: () => null,
@@ -129,7 +138,7 @@ vi.mock('@/lib/api', () => ({
   searchConversations: harness.search,
   getHomeFailurePlacement: async () => false,
   toggleStarred: vi.fn(),
-  deleteConversation: vi.fn(),
+  deleteConversation: harness.deleteConversation,
 }));
 
 const workFolder: Folder = {
@@ -206,6 +215,23 @@ describe('ConversationSplitView move to folder', () => {
     );
     expect(harness.showToast).not.toHaveBeenCalled();
   });
+});
+
+it('says that folders could not be read, on the page and in Move, and reads them again', async () => {
+  harness.getFolders.mockRejectedValue(new Error('offline'));
+  render(<ConversationSplitView />);
+  await screen.findByText('Couldn’t load your folders');
+  fireEvent.doubleClick(screen.getByRole('button', { name: 'team-sync' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+  expect(screen.getAllByText('Couldn’t load your folders')).toHaveLength(2);
+  expect(screen.queryByText(/No folders yet/)).toBeNull();
+
+  harness.getFolders.mockResolvedValue([workFolder]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[1]);
+  expect((await screen.findAllByRole('button', { name: /Work/ })).length).toBeGreaterThan(
+    0,
+  );
+  expect(screen.queryByText(/couldn’t load/i)).toBeNull();
 });
 
 const row = (id: string) => conversation(id, '2026-08-11T12:00:00Z');
@@ -336,11 +362,11 @@ it('ignores an earlier detail editor completing after navigation', async () => {
   const finishEditingA = result.current.update;
   rerender('B');
   await waitFor(() => expect(result.current.conversation?.id).toBe('B'));
-  act(() => finishEditingA(row('A')));
+  act(() => finishEditingA('A', row('A')));
   expect(result.current.conversation?.id).toBe('B');
   const edit = row('B');
-  act(() => result.current.update(edit));
-  expect(result.current.conversation).toBe(edit);
+  act(() => result.current.update('B', edit));
+  expect(result.current.conversation).toEqual(edit);
 });
 
 it('distinguishes failed search from no hits and retries the same query', async () => {
@@ -351,7 +377,7 @@ it('distinguishes failed search from no hits and retries the same query', async 
   });
   render(<ConversationSplitView />);
   search();
-  const retry = await screen.findByRole('button', { name: 'Retry search' });
+  const retry = await screen.findByRole('button', { name: 'Retry' });
   expect(screen.queryByText('No conversations found')).toBeNull();
   fireEvent.click(retry);
   expect(await screen.findByText('hit')).toBeVisible();
@@ -375,7 +401,7 @@ it('keeps earlier results when the next page fails and retries the search', asyn
   search();
   await screen.findByText('first');
   fireEvent.scroll(screen.getByTestId('conversation-gallery-scroller'));
-  const retry = await screen.findByRole('button', { name: 'Retry search' });
+  const retry = await screen.findByRole('button', { name: 'Retry' });
   expect(button('first')).toBeVisible();
   fireEvent.click(retry);
   expect(await screen.findByText('next')).toBeVisible();
@@ -385,4 +411,31 @@ it('keeps earlier results when the next page fails and retries the search', asyn
     page: 1,
     perPage: 20,
   });
+});
+
+it('takes the deleted conversations out of the list when others could not be deleted', async () => {
+  harness.conversations = [row('A'), row('B'), row('C')];
+  harness.remove.mockReset();
+  harness.deleteConversation.mockImplementation(async (id: string) => {
+    if (id === 'B') throw new Error('offline');
+  });
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  render(<ConversationSplitView />);
+  fireEvent.doubleClick(button('A'));
+  fireEvent.click(button('B'));
+  fireEvent.click(button('C'));
+  fireEvent.click(button('Delete'));
+  fireEvent.click(button('Confirm delete'));
+
+  await waitFor(() => expect(harness.refresh).toHaveBeenCalledOnce());
+  expect(harness.remove).toHaveBeenCalledWith(['A', 'C']);
+  expect(harness.remove.mock.invocationCallOrder[0]).toBeLessThan(
+    harness.refresh.mock.invocationCallOrder[0],
+  );
+  expect(harness.showToast).toHaveBeenCalledWith(
+    'Failed to delete conversations. Please try again.',
+    'error',
+  );
+  expect(screen.getByText('1 selected')).toBeVisible();
+  log.mockRestore();
 });

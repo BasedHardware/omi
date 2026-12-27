@@ -82,14 +82,6 @@ def entries():
             domains={'collection': ['conversations', 'action_items', 'people', 'memory_items']},
         ),
         DriverEntry(
-            'database.dream_history.history_from_key',
-            base={'uid': UID},
-            domains={
-                'collection': ['conversations', 'action_items', 'people', 'memory_items'],
-                'key': ['00000000', 'ffffffff'],
-            },
-        ),
-        DriverEntry(
             'database.dream_scheduler.candidates',
             patchers=(producer_mode,),
             domains={'limit': [1, 100]},

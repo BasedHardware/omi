@@ -29,11 +29,17 @@ type audioSink interface {
 
 // speakerLearner schedules one opcode-105 request for the age gate.
 type speakerLearner interface {
+	ProjectionApplied(ctx context.Context, uid, conversation string) error
 	Learn(ctx context.Context, uid string, sampleRate int, item pushd.SpeakerItem) error
+}
+
+type finalizationReader interface {
+	FinalizationStatus(context.Context, string, pushd.Process) (string, error)
 }
 
 // sinks are the named transcript and audio destinations of one binary.
 type sinks struct {
+	jobs        finalizationReader
 	settings    settingsSource
 	transcripts map[string]transcriptSink
 	audio       map[pushd.AudioKind]audioSink
@@ -73,6 +79,7 @@ func (shadow) Transcript(context.Context, string, string, pushd.TranscriptItem) 
 
 func (shadow) Audio(context.Context, string, pushd.AudioItem) error { return nil }
 
+func (shadow) ProjectionApplied(context.Context, string, string) error     { return nil }
 func (shadow) Learn(context.Context, string, int, pushd.SpeakerItem) error { return nil }
 
 func shadowSinks(settings pushd.Settings) sinks {

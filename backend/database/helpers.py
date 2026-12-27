@@ -191,7 +191,10 @@ def prepare_for_write(
 
 
 def prepare_for_read(
-    decrypt_func: Callable[..., Optional[Dict[str, Any]]], *, read_budget_arg: Optional[str] = None
+    decrypt_func: Callable[..., Optional[Dict[str, Any]]],
+    *,
+    read_budget_arg: Optional[str] = None,
+    complete_func: Optional[Callable[..., Optional[Dict[str, Any]]]] = None,
 ) -> Callable[[F], F]:
     """
     Decorator to decrypt data after reading from the database.
@@ -201,6 +204,7 @@ def prepare_for_read(
     Assumes 'uid' is an argument to the decorated function to be used for decryption.
     An explicit read_budget_arg forwards that getter argument into its decoder;
     existing unbudgeted read contracts retain their two-argument decoder call.
+    complete_func replaces decrypt_func for a call with complete=True, which may not lose a row.
     """
 
     def decorator(func: F) -> F:
@@ -210,6 +214,7 @@ def prepare_for_read(
             bound_args = sig.bind(*args, **kwargs)
             bound_args.apply_defaults()
             uid = bound_args.arguments.get('uid')
+            decode = complete_func if complete_func and bound_args.arguments.get('complete') else decrypt_func
             if not uid:
                 raise TypeError(f"Function {func.__name__} decorated with prepare_for_read must have a 'uid' argument.")
 
@@ -223,8 +228,8 @@ def prepare_for_read(
                     # The decrypt_func is responsible for checking the level and acting accordingly
                     read_budget = bound_args.arguments.get(read_budget_arg) if read_budget_arg else None
                     if read_budget is not None:
-                        return decrypt_func(cast(Dict[str, Any], item), uid, read_budget=read_budget)
-                    return decrypt_func(cast(Dict[str, Any], item), uid)
+                        return decode(cast(Dict[str, Any], item), uid, read_budget=read_budget)
+                    return decode(cast(Dict[str, Any], item), uid)
                 return item
 
             if isinstance(result, dict):

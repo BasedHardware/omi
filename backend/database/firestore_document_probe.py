@@ -79,6 +79,7 @@ from database.firestore_read_origin import current_read_origin
 from database.firestore_workload import current_workload
 from database.plane_leak_probe import record_plane_leak
 from database.privacy_check_metrics import current_read_caller as current_privacy_read_caller
+from utils.observability import home_reads
 from utils.observability.firestore_request_reads import trace_request_reads
 
 logger = logging.getLogger(__name__)
@@ -849,7 +850,8 @@ def _wrap_lookup_get(original: Any) -> Any:
 
     def get(self: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
-        snapshot = original(self, *args, **kwargs)
+        timer = home_reads.observe('get')
+        snapshot = timer.call(original, self, *args, **kwargs) if timer else original(self, *args, **kwargs)
         _record(
             getattr(self, '_path', ()),
             bool(getattr(snapshot, 'exists', False)),
@@ -885,7 +887,7 @@ def _wrap_get_all(original: Any) -> Any:
 
     def get_all(self: Any, references: Any, *args: Any, **kwargs: Any) -> Any:
         caller = call_site()
-        for snapshot in original(self, references, *args, **kwargs):
+        for snapshot in home_reads.timed_batch(original(self, references, *args, **kwargs)):
             reference = getattr(snapshot, 'reference', None)
             _record(
                 getattr(reference, '_path', ()),
@@ -929,6 +931,7 @@ class _ObservedSync:
         self._on_item = on_item
         self._on_finish = on_finish
         self._done = False
+        self._timer = home_reads.observe('query')
         _copy_explain(self, inner)
 
     def __iter__(self) -> '_ObservedSync':
@@ -936,7 +939,7 @@ class _ObservedSync:
 
     def __next__(self) -> Any:
         try:
-            item = next(self._inner)
+            item = self._timer.call(next, self._inner) if self._timer else next(self._inner)
         except BaseException:
             self._finish()
             raise

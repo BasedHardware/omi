@@ -6,13 +6,33 @@ const { getWebDeviceIdHash } = vi.hoisted(() => ({ getWebDeviceIdHash: vi.fn() }
 vi.mock('@/lib/firebase', () => ({ getIdToken }));
 vi.mock('@/lib/clientDevice', () => ({ getWebDeviceIdHash }));
 
-import { createMemory, getMemories, getMemoriesPage } from '@/lib/api';
+import {
+  createMemory,
+  findMemoriesByIds,
+  getMemories,
+  getMemoriesPage,
+  updateMemoryContent,
+} from '@/lib/api';
 
 describe('getMemories ledger boundary', () => {
   beforeEach(() => {
     getIdToken.mockResolvedValue('test-token');
     getWebDeviceIdHash.mockResolvedValue(null);
     vi.unstubAllGlobals();
+  });
+
+  it('sends edited text in the body, not in the address', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({ status: 'ok' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await updateMemoryContent('m1', 'synthetic edit');
+
+    const [address, init] = fetchMock.mock.calls[0];
+    expect(String(address)).toMatch(/\/v3\/memories\/m1$/);
+    expect(init?.method).toBe('PATCH');
+    expect(JSON.parse(String(init?.body))).toEqual({ value: 'synthetic edit' });
   });
 
   it('normalizes malformed/future rows at the used API consumer without dropping text rows', async () => {
@@ -169,4 +189,71 @@ describe('getMemories ledger boundary', () => {
     expect(memory).not.toHaveProperty('curation_weight');
     expect(memory).not.toHaveProperty('intent_backed');
   });
+});
+
+describe('memories only their owner can see', () => {
+  const row = (extra: Record<string, unknown>) => ({
+    id: 'memory-1',
+    uid: 'web-user-1',
+    content: 'Allergic to penicillin',
+    created_at: '2026-08-23T00:00:00Z',
+    updated_at: '2026-08-23T00:00:00Z',
+    layer: 'long_term',
+    ...extra,
+  });
+  const serve = (rows: unknown[]) => {
+    const fetchMock = vi.fn<(input: RequestInfo | URL) => Promise<Response>>(
+      async () =>
+        new Response(JSON.stringify(rows), {
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    return () => new URL(String(fetchMock.mock.calls[0][0]), 'https://x').searchParams;
+  };
+
+  beforeEach(() => {
+    getIdToken.mockResolvedValue('test-token');
+    getWebDeviceIdHash.mockResolvedValue(null);
+  });
+
+  it('asks only when told to, on every page, and keeps the mark', async () => {
+    const query = serve([row({ owner_only: true })]);
+    const page = await getMemoriesPage({ cursor: 'next', includeOwnSensitive: true });
+    expect(query().get('include_own_sensitive')).toBe('true');
+    expect(query().get('cursor')).toBe('next');
+    expect(page.memories[0].owner_only).toBe(true);
+  });
+
+  it('reads an old server, which ignores the question and sends no mark', async () => {
+    serve([row({})]);
+    const page = await getMemoriesPage({ includeOwnSensitive: true });
+    expect(page.memories[0].content).toBe('Allergic to penicillin');
+    expect(page.memories[0]).not.toHaveProperty('owner_only');
+  });
+
+  it('other readers of the same route send the old request', async () => {
+    const plain = serve([]);
+    await getMemories();
+    expect(plain().toString()).toBe('limit=100&offset=0');
+    const byId = serve([]);
+    await findMemoriesByIds(['memory-1']);
+    expect(byId().toString()).toBe('limit=500&offset=0');
+  });
+});
+
+it('sends an edited memory in the body, never in the address', async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ status: 'ok' }), {
+      headers: { 'content-type': 'application/json' },
+    }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+
+  await updateMemoryContent('memory-1', 'Allergic to penicillin & latex');
+
+  const [url, init] = fetchMock.mock.calls[0];
+  expect(String(url)).toMatch(/\/v3\/memories\/memory-1$/);
+  expect(init.method).toBe('PATCH');
+  expect(JSON.parse(init.body)).toEqual({ value: 'Allergic to penicillin & latex' });
 });

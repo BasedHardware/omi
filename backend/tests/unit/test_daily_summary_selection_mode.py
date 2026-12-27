@@ -18,6 +18,7 @@ from typing import Any, Iterator, List, Tuple
 
 import pytest
 
+from tests.unit.fixtures.work_contracts import assert_retries
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 # Imported for its cost, not its API. The job imports learned_today, which builds
@@ -42,7 +43,7 @@ async def _fake_run_blocking(_executor: Any, fn: Any, *args: Any) -> Any:
 
 
 @contextmanager
-def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType]]:
+def _loaded_notifications(*, real_backoff=False) -> Iterator[Tuple[ModuleType, ModuleType, ModuleType]]:
     async def no_async_work(*_args: Any, **_kwargs: Any) -> None:
         return None
 
@@ -104,6 +105,7 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -117,7 +119,8 @@ def _loaded_notifications() -> Iterator[Tuple[ModuleType, ModuleType, ModuleType
             'utils.other.notifications',
             str(BACKEND_DIR / 'utils' / 'other' / 'notifications.py'),
         )
-        notifications._RUN_LOCK_RETRY_DELAY_SECONDS = 0
+        if not real_backoff:
+            notifications._RUN_LOCK_RETRY_DELAY_SECONDS = 0
         yield notifications, notification_db, redis_db
 
 
@@ -203,49 +206,35 @@ def test_start_cron_job_skips_when_lock_held(caplog) -> None:
         assert 'notifications_job_run_skipped reason=overlap' in caplog.text
 
 
-def test_start_cron_job_runs_and_releases_same_token() -> None:
-    with _loaded_notifications() as (notifications, _db, redis_db):
-        acquired: list[str] = []
-        released: list[str] = []
+@pytest.mark.parametrize('failures, backoff', [(0, []), (1, [45]), (None, [45])], ids=['pass', 'recover', 'persistent'])
+def test_run_lock_retries_preserve_token_and_recap(monkeypatch, caplog, failures, backoff):
+    with _loaded_notifications(real_backoff=True) as (notifications, _db, redis_db):
+        attempts, delays, released = [], [], []
 
         def acquire(token: str, ttl: int = 55 * 60) -> bool:
-            acquired.append(token)
             assert ttl == 55 * 60
+            attempts.append(token)
+            if failures is None or len(attempts) <= failures:
+                raise RuntimeError('redis down')
             return True
 
+        async def wait(seconds):
+            delays.append(seconds)
+
+        monkeypatch.setattr(notifications.asyncio, 'sleep', wait)
         redis_db.try_acquire_notifications_job_run_lock = acquire
-        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
+        redis_db.release_notifications_job_run_lock = released.append
         calls = _install_send_spies(notifications)
-
-        asyncio.run(notifications.start_cron_job())
-
-        assert calls == ['daily', 'summary']
-        assert acquired == released
-        assert len(acquired) == 1
-        assert acquired[0]
-
-
-def test_start_cron_job_fails_open_when_acquire_raises(caplog) -> None:
-    with _loaded_notifications() as (notifications, _db, redis_db):
-        attempts: list[str] = []
-
-        def acquire(token: str, ttl: int = 55 * 60) -> bool:
-            attempts.append(token)
-            raise RuntimeError('redis down')
-
-        released: list[str] = []
-        redis_db.try_acquire_notifications_job_run_lock = acquire
-        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
-        calls = _install_send_spies(notifications)
-
         with caplog.at_level(logging.WARNING):
             asyncio.run(notifications.start_cron_job())
 
-        assert len(attempts) == 2
-        assert calls == ['summary_unlocked']
+        assert_retries(attempts, delays, backoff)
         assert released == [attempts[0]]
-        assert 'notifications_job_run_lock_acquire_failed' in caplog.text
-        assert 'redis down' in caplog.text
+        assert calls == (['summary_unlocked'] if failures is None else ['daily', 'summary'])
+        assert ('notifications_job_run_lock_acquire_retry' in caplog.text) == (failures != 0)
+        assert ('notifications_job_run_lock_acquire_failed' in caplog.text) == (failures is None)
+        if failures is None:
+            assert 'redis down' in caplog.text
 
 
 def test_start_cron_job_fails_open_and_releases_lock_after_lost_acquire_reply(caplog) -> None:
@@ -277,32 +266,6 @@ def test_start_cron_job_fails_open_and_releases_lock_after_lost_acquire_reply(ca
         assert calls == ['summary_unlocked']
         assert owner is None
         assert 'notifications_job_run_lock_acquire_failed' in caplog.text
-
-
-def test_start_cron_job_retries_acquire_once_and_runs_locked(caplog) -> None:
-    """#27749: a rollout's Redis client spike must not cost the tick its run lock."""
-    with _loaded_notifications() as (notifications, _db, redis_db):
-        attempts: list[str] = []
-
-        def acquire(token: str, ttl: int = 55 * 60) -> bool:
-            attempts.append(token)
-            if len(attempts) == 1:
-                raise RuntimeError('max number of clients reached')
-            return True
-
-        released: list[str] = []
-        redis_db.try_acquire_notifications_job_run_lock = acquire
-        redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
-        calls = _install_send_spies(notifications)
-
-        with caplog.at_level(logging.WARNING):
-            asyncio.run(notifications.start_cron_job())
-
-        assert len(attempts) == 2 and attempts[0] == attempts[1]
-        assert calls == ['daily', 'summary']
-        assert released == [attempts[0]]
-        assert 'notifications_job_run_lock_acquire_retry' in caplog.text
-        assert 'notifications_job_run_lock_acquire_failed' not in caplog.text
 
 
 def test_silent_device_pass_failure_keeps_the_recap(caplog) -> None:
@@ -609,7 +572,9 @@ def test_send_daily_wear_caps_one_send_per_uid(caplog) -> None:
             ('u1', ['t1'], 'America/New_York'),
             ('u2', [], 'America/New_York'),
             ('u3', ['t3a', 't3b'], 'America/New_York'),
+            ('asked-for-deletion', ['t4'], 'America/New_York'),
         ]
+        notifications.mass_sends.skips = lambda: {'asked-for-deletion'}.__contains__
         held: list[str] = []
 
         def wear_lock(uid: str, _date: str, ttl: int = 60 * 60 * 24) -> bool:

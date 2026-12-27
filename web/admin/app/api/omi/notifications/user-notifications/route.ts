@@ -3,43 +3,73 @@ import { getDb, getAdminAuth } from "@/lib/firebase/admin";
 import { requireScope } from "@/lib/auth";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
 import { auditUserDataRead } from "@/lib/audit-user-read";
+import {
+  linesAreClear,
+  NEARBY_LEAD_MS,
+  NEARBY_WINDOW_MS,
+  readVisibleContent,
+  type SentMessage,
+  type VisibleConversation,
+} from "@/lib/deleted-content";
+import { isRecord, micros } from "@/lib/deletion-marks";
 import zlib from "zlib";
 
 export const dynamic = "force-dynamic";
 
 // Decompress transcript_segments stored in Firestore. The backend stores
 // them as compressed bytes (standard), a raw array (legacy) or, for
-// enhanced data protection, ciphertext this dashboard never decrypts.
-function extractTranscriptSegments(convo: any): any[] {
+// enhanced data protection, ciphertext this dashboard never decrypts. Null when
+// the lines are missing or unreadable, unlike a stored empty list.
+function extractTranscriptSegments(convo: any): any[] | null {
   const raw = convo.transcript_segments;
-  if (!raw || convo.data_protection_level === "enhanced") return [];
+  if (!raw || convo.data_protection_level === "enhanced") return null;
 
   // Legacy: already an array
   if (Array.isArray(raw)) return raw;
 
-  if (convo.transcript_segments_compressed !== true) return [];
+  if (convo.transcript_segments_compressed !== true) return null;
   try {
     // Firestore returns bytes fields as Buffer or Uint8Array
     if (raw instanceof Uint8Array) {
       const decompressed = zlib.inflateSync(Buffer.from(raw)).toString("utf-8");
-      return JSON.parse(decompressed);
+      const segments = JSON.parse(decompressed);
+      return Array.isArray(segments) ? segments : null;
     }
   } catch (e) {
-    console.error("Failed to extract transcript_segments:", e);
+    // The message of a parse error quotes the text.
+    const name = e instanceof Error ? e.name : "unknown";
+    console.error("Failed to extract transcript_segments:", name);
   }
 
-  return [];
+  return null;
 }
 
-/** Placeholder for enhanced-protection text, which stays encrypted. */
-const ENCRYPTED_PLACEHOLDER = "[encrypted]";
+/**
+ * For AI text whose source cannot be checked: messages, memories and goals do
+ * not record every conversation they retell, so their text is not even read.
+ */
+const UNAVAILABLE_PLACEHOLDER = "[not available]";
+/** The fields read of a message. */
+const MESSAGE_FIELDS = [
+  "chat_session_id",
+  "sender",
+  "plugin_id",
+  "app_id",
+  "created_at",
+  "memories_id",
+];
 
-function buildConvoContext(convo: any, id: string) {
+/** Null when the decoded lines show that a deletion reaches the text. */
+function buildConvoContext(visible: VisibleConversation) {
+  const { id } = visible;
+  const convo: any = visible.row;
   const title = convo.structured?.title || convo.title || "";
   const overview = convo.structured?.overview || convo.overview || "";
 
   let transcript = "";
-  const segments = extractTranscriptSegments(convo);
+  const lines = extractTranscriptSegments(convo);
+  if (!linesAreClear(visible, lines)) return null;
+  const segments = (lines ?? []).filter(isRecord);
   if (segments.length > 0) {
     const sampled =
       segments.length > 50
@@ -56,6 +86,14 @@ function buildConvoContext(convo: any, id: string) {
   }
 
   return { id, title, overview, transcript };
+}
+
+type ConvoContext = NonNullable<ReturnType<typeof buildConvoContext>>;
+
+/** The conversations a message names; null when the list is malformed. */
+function linkedIdsOf(message: any): string[] | null {
+  const ids = message.memories_id ?? [];
+  return Array.isArray(ids) && ids.every(isSafeDocumentId) ? ids : null;
 }
 
 export async function GET(request: NextRequest) {
@@ -82,8 +120,6 @@ export async function GET(request: NextRequest) {
       fieldsAccessed: [
         "messages",
         "conversations",
-        "memories",
-        "goals",
         "auth.displayName",
         "mentor_notification_frequency",
       ],
@@ -98,10 +134,11 @@ export async function GET(request: NextRequest) {
       .collection("messages")
       .orderBy("created_at", "desc")
       .limit(200)
+      .select(...MESSAGE_FIELDS)
       .get();
 
-    const conversationIds = new Set<string>();
     const rawMessages: any[] = [];
+    const sent: SentMessage[] = [];
     for (const doc of messagesSnap.docs) {
       if (rawMessages.length >= 20) break;
       const data = doc.data();
@@ -111,10 +148,13 @@ export async function GET(request: NextRequest) {
       if (data.sender && data.sender !== "ai") continue;
       // Must have an app/plugin source (skip desktop chat messages which have null plugin_id)
       if (!data.plugin_id && !data.app_id) continue;
-      for (const memId of data.memories_id || []) {
-        conversationIds.add(memId);
-      }
       rawMessages.push({ id: doc.id, ...data });
+      const time = micros(data.created_at);
+      sent.push({
+        at: time === null ? new Date() : new Date(time / 1_000),
+        // Without a time nothing says what the message is about.
+        links: time === null ? null : linkedIdsOf(data),
+      });
     }
 
     // 2. Fetch recent conversations (sorted by time) to match with notifications by timestamp
@@ -134,65 +174,22 @@ export async function GET(request: NextRequest) {
       allConversations.push({ id: doc.id, data, createdAt });
     }
 
-    // Also batch-fetch any explicitly linked conversations (in case memories_id is populated)
-    const conversations: Record<string, any> = {};
-    if (conversationIds.size > 0) {
-      const convoRef = userRef.collection("conversations");
-      const docRefs = Array.from(conversationIds).map((id) => convoRef.doc(id));
-      const docs = await db.getAll(...docRefs);
-      for (const doc of docs) {
-        if (doc.exists) {
-          conversations[doc.id] = doc.data()!;
-        }
-      }
-    }
+    // What the owner deleted is never returned. This also loads the explicitly
+    // linked conversations (in case memories_id is populated).
+    const visible = await readVisibleContent(userRef, {
+      conversations: new Map(allConversations.map((c) => [c.id, c.data])),
+      messages: sent,
+    });
 
-    // 3. Fetch user memories (split into generated vs manually_added)
-    const memoriesSnap = await userRef.collection("memories").limit(1000).get();
-
-    const generatedMemories: string[] = [];
-    const manualMemories: string[] = [];
-    for (const doc of memoriesSnap.docs) {
-      const data = doc.data();
-      if (data.deleted === true) continue;
-      // Enhanced-protection memories are ciphertext; never decrypted here.
-      if (data.data_protection_level === "enhanced") continue;
-      const text = data.structured?.content || data.content || "";
-      if (!text) continue;
-      if (data.manually_added === true) {
-        manualMemories.push(text);
-      } else {
-        generatedMemories.push(text);
-      }
-    }
-
-    // 4. Fetch active goals
-    const goalsSnap = await userRef
-      .collection("goals")
-      .where("is_active", "==", true)
-      .limit(3)
-      .get();
-
-    const goals = goalsSnap.docs.map(
-      (doc: FirebaseFirestore.QueryDocumentSnapshot) => {
-        const data = doc.data();
-        return {
-          title: data.title || "",
-          description: data.description || "",
-          checkpoints: (data.checkpoints || []).map(
-            (cp: any) => cp.title || cp.description || ""
-          ),
-        };
-      }
-    );
-
-    // 5. Get user name and notification frequency
+    // 3. Get user name and notification frequency
     let userName = "User";
-    try {
-      const userRecord = await getAdminAuth().getUser(uid);
-      userName = userRecord.displayName || "User";
-    } catch {
-      // User may not exist in Auth
+    if (visible.accountOpen) {
+      try {
+        const userRecord = await getAdminAuth().getUser(uid);
+        userName = userRecord.displayName || "User";
+      } catch {
+        // User may not exist in Auth
+      }
     }
 
     const userDoc = await userRef.get();
@@ -200,62 +197,57 @@ export async function GET(request: NextRequest) {
       ? userDoc.data()?.mentor_notification_frequency ?? 3
       : 3;
 
-    // 6. Format user_facts matching backend pattern
-    let userFacts = `you already know the following facts about ${userName}: \n${generatedMemories
-      .map((m, i) => `${i + 1}. ${m}`)
-      .join("\n")}.`;
-    if (manualMemories.length > 0) {
-      userFacts += `\n\n${userName} also shared the following about self: \n${manualMemories
-        .map((m, i) => `${i + 1}. ${m}`)
-        .join("\n")}`;
-    }
-    userFacts += "\n";
+    const contexts = new Map<string, ConvoContext | null>();
+    const contextOf = (
+      conversation: VisibleConversation | null
+    ): ConvoContext | null => {
+      if (!conversation) return null;
+      const known = contexts.get(conversation.id);
+      if (known !== undefined) return known;
+      const context = buildConvoContext(conversation);
+      contexts.set(conversation.id, context);
+      return context;
+    };
 
-    // 7. Format notifications (enhanced-protection text stays encrypted)
-    const notifications = rawMessages.map((msg: any) => {
-      const createdAt =
-        msg.created_at?.toDate?.() ??
-        (msg.created_at ? new Date(msg.created_at) : new Date());
-
-      const text =
-        msg.data_protection_level === "enhanced"
-          ? ENCRYPTED_PLACEHOLDER
-          : msg.text || "";
+    // 4. Format notifications
+    const notifications = rawMessages.map((msg: any, index) => {
+      const { at: createdAt, links } = sent[index];
 
       // Get linked conversation context with transcript
-      let linkedConversations = (msg.memories_id || [])
-        .filter((id: string) => conversations[id])
-        .map((id: string) => buildConvoContext(conversations[id], id));
+      const linked = (links ?? []).map((id) =>
+        contextOf(visible.linked(id, createdAt))
+      );
+      let linkedConversations = linked.filter(
+        (context, i): context is ConvoContext =>
+          context !== null && linked.indexOf(context) === i
+      );
 
-      // If no linked conversations (memories_id empty), find by timestamp
-      if (linkedConversations.length === 0 && allConversations.length > 0) {
+      // If the message names no conversation, find the closest one by timestamp
+      if (links?.length === 0) {
         const notifTime = createdAt.getTime();
-        // Find the conversation closest to (and before/around) the notification time
-        // A notification is sent during or shortly after a conversation
-        let bestMatch: { id: string; data: any } | null = null;
-        let bestDiff = Infinity;
-        for (const convo of allConversations) {
-          const diff = notifTime - convo.createdAt.getTime();
-          // Notification should be within 30 min after conversation start
-          if (
-            diff >= -60000 &&
-            diff < 30 * 60 * 1000 &&
-            Math.abs(diff) < bestDiff
-          ) {
-            bestDiff = Math.abs(diff);
-            bestMatch = convo;
+        // A notification is sent during or shortly after a conversation:
+        // within 30 min after conversation start
+        const nearby = allConversations
+          .map(({ id, createdAt: start }) => ({
+            id,
+            diff: notifTime - start.getTime(),
+          }))
+          .filter(
+            ({ diff }) => diff >= -NEARBY_LEAD_MS && diff < NEARBY_WINDOW_MS
+          )
+          .sort((a, b) => Math.abs(a.diff) - Math.abs(b.diff));
+        for (const { id } of nearby) {
+          const context = contextOf(visible.conversation(id));
+          if (context) {
+            linkedConversations = [context];
+            break;
           }
-        }
-        if (bestMatch) {
-          linkedConversations = [
-            buildConvoContext(bestMatch.data, bestMatch.id),
-          ];
         }
       }
 
       return {
         id: msg.id,
-        text,
+        text: UNAVAILABLE_PLACEHOLDER,
         created_at: createdAt.toISOString(),
         sender: msg.sender || "ai",
         plugin_id: msg.plugin_id || msg.app_id || null,
@@ -263,26 +255,13 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    // 8. Format goals text
-    const goalsText =
-      goals.length > 0
-        ? goals
-            .map((g: any, i: number) => {
-              let text = `${i + 1}. ${g.title}`;
-              if (g.description) text += `: ${g.description}`;
-              if (g.checkpoints.length > 0)
-                text += `\n   Checkpoints: ${g.checkpoints.join(", ")}`;
-              return text;
-            })
-            .join("\n")
-        : "No active goals set.";
-
     return authResult.json({
+      partial: visible.partial,
       notifications,
       user_context: {
         user_name: userName,
-        user_facts: userFacts,
-        goals: goalsText,
+        user_facts: UNAVAILABLE_PLACEHOLDER,
+        goals: UNAVAILABLE_PLACEHOLDER,
         notification_frequency: notificationFrequency,
       },
     });

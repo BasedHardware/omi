@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Sends one anonymous daily count of failed recordings still on the phone. No screen, upload, retry or deletion changes."
+}

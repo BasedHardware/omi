@@ -135,6 +135,10 @@ Map<String, dynamic> paymentErrorFromBody(int statusCode, String body) {
     // Not JSON: the caller shows its own text.
   }
   message = message?.trim();
+  if (message == monthlyProCodeDetail) {
+    code = 'monthly_only';
+    message = null;
+  }
   if (message != null && _bareCode.hasMatch(message)) {
     code ??= message;
     message = null;
@@ -480,7 +484,6 @@ Future<Map<String, String>?> createCustomerPortalSession() async {
     final generated = wire.GeneratedCustomerPortalSessionResponse.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     );
-    Logger.debug('createCustomerPortalSession response: ${response.body}');
     return {'url': generated.url};
   }
   return null;

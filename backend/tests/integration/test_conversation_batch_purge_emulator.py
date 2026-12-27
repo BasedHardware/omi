@@ -447,6 +447,7 @@ def _reconcile(monkeypatch):
     from utils.conversations import deletion_batch_purge
 
     sent = []
+    monkeypatch.setattr(deletion_batch_purge, '_clock', lambda: 0.0)  # A loaded test host is not a slow Firestore.
     monkeypatch.setattr(deletion_batch_purge, 'conversation_batch_purge_consumer_ready', lambda: True)
     monkeypatch.setattr(deletion_batch_purge, 'conversation_batch_purge_task_pending', lambda *a, **k: False)
     monkeypatch.setattr(
@@ -1006,8 +1007,9 @@ def test_delayed_pass_keeps_every_member_under_a_legal_hold(plane, route, monkey
     legal_holds.place_legal_hold(plane.uid, issuer='admin')
     now = datetime.now(timezone.utc) + timedelta(days=2)
     monkeypatch.setattr(jobs, '_now', lambda: now)
-    [(leader, generation)] = _reconcile(monkeypatch)
-    assert _quick(leader, generation) == 'held'
+    assert _reconcile(monkeypatch) == []  # Nothing starts for a held person.
+    leader = jobs.post_window_job(plane.client, plane.uid, cids[0])[0].id  # Nor does a run already sent erase.
+    assert _quick(leader, jobs.claim_dispatch(leader)[0]) == 'held'
     assert [_results_left(plane, cid) for cid in cids] == [1, 1]
     assert len(list(plane.client.collection(jobs.COLLECTION).stream())) == 2
 
@@ -2902,7 +2904,6 @@ def test_account_wipe_fences_late_intake_mark_and_redefer(
         raise processing_hold.ProcessingDeferred('fixture_byok_retry', 900)
 
     monkeypatch.setattr(outbox, 'mark', delayed_mark)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *_a, **_kw: None)
     monkeypatch.setattr(user_data_deletion, 'generation_ref', lambda _ref: SimpleNamespace(delete=lambda: None))
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
@@ -3265,11 +3266,13 @@ def test_non_cascade_audio_purge_failure_and_legal_hold_on_emulator(monkeypatch,
 
     attempts = []
 
-    def fail_once(uid, cid, *, source_ids=None):
+    def fail_once(uid, cid, *, source_ids=None, owner_delete=False, keep_shared_originals=False):
         attempts.append(cid)
         if len(attempts) == 1:
             raise StoragePrefixPurgeError('synthetic gcs failure')
-        storage.delete_privacy_conversation_audio(uid, cid, source_ids=source_ids)
+        storage.delete_privacy_conversation_audio(
+            uid, cid, source_ids=source_ids, owner_delete=owner_delete, keep_shared_originals=keep_shared_originals
+        )
 
     monkeypatch.setattr(route.routes, 'delete_privacy_conversation_audio', fail_once)
 
@@ -3321,7 +3324,9 @@ def test_developer_delete_purges_primary_audio_and_respects_legal_hold_on_emulat
 
     app = FastAPI()
     app.include_router(dev_routes.router)
-    app.dependency_overrides[dev_routes.get_uid_with_conversations_write] = lambda: plane.uid
+    app.dependency_overrides[dev_routes.get_auth_for_conversation_delete] = lambda: dev_routes.ApiKeyAuth(
+        uid=plane.uid, scopes=['conversations:write']
+    )
 
     with TestClient(app) as client:
         resp = client.delete(f'/v1/dev/user/conversations/{target_id}')
@@ -3427,7 +3432,9 @@ def test_developer_delete_arms_deferred_batch_purge_job_on_emulator(monkeypatch,
 
     app = FastAPI()
     app.include_router(dev_routes.router)
-    app.dependency_overrides[dev_routes.get_uid_with_conversations_write] = lambda: plane.uid
+    app.dependency_overrides[dev_routes.get_auth_for_conversation_delete] = lambda: dev_routes.ApiKeyAuth(
+        uid=plane.uid, scopes=['conversations:write']
+    )
 
     with TestClient(app) as client:
         resp = client.delete(f'/v1/dev/user/conversations/{target_id}')

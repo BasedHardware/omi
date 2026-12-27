@@ -596,6 +596,20 @@ def test_a_boosted_wave_cannot_take_weight_until_apid_carries_the_boost(monkeypa
         assert wave_plan.current_weight(apply(live, wave_plan.plan(live, name, 0, 10)), name) == 10
 
 
+def test_prod_monthly_usage_settings_match_python():
+    backend = HERE.parents[2] / "backend"
+    env = {entry["name"]: entry["value"] for entry in wave_plan.values("developer-cards")["env"]}
+    for name in ("backend-listen/prod_omi_backend_listen_values.yaml", "pusher/prod_omi_pusher_values.yaml"):
+        values = yaml.safe_load((backend / "charts" / name).read_text())
+        launch, = (entry["value"] for entry in values["env"] if entry["name"] == "SUBSCRIPTION_LAUNCH_DATE")
+        assert env["SUBSCRIPTION_LAUNCH_DATE"] == launch
+    overlay = yaml.safe_load((backend / "deploy/runtime_env/prod.overlay.yaml").read_text())["overlay"]
+    incumbent = overlay["cloud_run"]["services"]["backend"]["env"]
+    assert env["FSR_USAGE_MONTH_TOTAL_EPOCH"] == incumbent["FSR_USAGE_MONTH_TOTAL_EPOCH"]["value"]
+    for key in ("usage_month_total", "usage_month_cache"):
+        assert json.loads(env["FIRESTORE_READ_LEVERS"])[key] == json.loads(incumbent["FIRESTORE_READ_LEVERS"]["value"])[key]
+
+
 def test_boosted_rate_limits_match_python():
     """Each wave route names its Python policy exactly when RATE_LIMIT_BOOST multiplies it
     (backend/route_policy_manifest.yaml, backend/utils/rate_limit_config.py)."""
@@ -942,22 +956,23 @@ def test_gate_refuses_unattributable_observations(obs, name, weight):
 
 
 def test_cli(tmp_path):
-    (tmp_path / "map.json").write_text(json.dumps(snapshot()))
+    live = snapshot(wave_plan.rule(wave_plan.wave("2A"), 10))
+    (tmp_path / "map.json").write_text(json.dumps(live))
     (tmp_path / "obs.json").write_text(json.dumps(observation()))
     apid, python = dumps()
     (tmp_path / "apid.json").write_text(json.dumps(apid))
     (tmp_path / "py.json").write_text(json.dumps(python))
     cli = [sys.executable, HERE / "wave_plan.py"]
     run = lambda *a: json.loads(subprocess.check_output([*cli, *a]))
-    patch = run("plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "10")
-    assert wave_plan.current_weight(apply(snapshot(), patch), "2A") == 10
-    assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 0}
+    patch = run("plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "10", "--to-weight", "100")
+    assert wave_plan.current_weight(apply(live, patch), "2A") == 100
+    assert run("current", tmp_path / "map.json", "--wave", "2A") == {"wave": "2A", "weight": 10}
     assert run("gate", tmp_path / "obs.json", "--wave", "2A", "--revision", REVISION, "--weight", "10")["decision"] == "ADVANCE"
     assert run("values", "--wave", "2A") == wave_plan.values("2A")
     audit = run("audit", tmp_path / "apid.json", tmp_path / "py.json")
     assert sorted(audit.pop("path_rule_unsafe")) == sorted(MCP_PATH_WARNINGS)
     assert audit == {"clean": True, "problems": []}
-    python.remove({"method": "GET", "path": "/v1/daily-score"})
+    python.remove({"method": "GET", "path": "/v1/static-map"})
     (tmp_path / "py.json").write_text(json.dumps(python))
     assert subprocess.run([*cli, "audit", tmp_path / "apid.json", tmp_path / "py.json"], capture_output=True).returncode == 1
     assert subprocess.run([*cli, "plan", tmp_path / "map.json", "--wave", "2A", "--from-weight", "0", "--to-weight", "100"],
@@ -1139,6 +1154,26 @@ def test_transcript_percent_is_safe_only_for_the_exact_capture_poll():
         broader["name"] = name
         broader["routes"][0]["queryParameterMatches"][0]["exactMatch"] = "completed"
         assert "outside the capture poll" in wave_plan.backend_drift(broader, serving)[0][0]
+
+
+@pytest.mark.parametrize("name, value", [
+    ("OMI_HOME_VISIBILITY_INDEX_PERCENT", "1"), ("OMI_HOME_VISIBILITY_INDEX_ENABLED", "false")])
+def test_the_home_index_ramp_and_its_rollback_hold_only_the_default_home_list(name, value):
+    for wave in ("P1", "P2", "D1"):
+        serving = matching_backend(wave_plan.wave(wave))
+        serving["backend-prod-00001"].append({"name": name, "value": value})
+        problems, notes = wave_plan.backend_drift(wave_plan.wave(wave), serving)
+        assert problems == [] and any(name in n and "reported" in n for n in notes)
+        assert name not in wave_plan.apid_compared_names(wave_plan.wave(wave))
+    broader = deepcopy(wave_plan.wave("P1"))
+    del broader["routes"][0]["queryParameterMatches"]
+    problems, _ = wave_plan.backend_drift(broader, serving)
+    assert any(f"{name} is {value!r} on backend, None in apid" in p for p in problems)
+    # A chart that carries the value is not enough: the installed release must carry it too.
+    broader["env"] = [*broader["env"], {"name": name, "value": value}]
+    assert not any(name in p for p in wave_plan.backend_drift(broader, serving)[0])
+    stale = installed_manifest([e for e in broader["env"] if e["name"] != name])
+    assert wave_plan.apid_install_drift(broader, stale) == [f"{name} is None in the installed apid, {value!r} in the wave"]
 
 
 def test_transcript_certified_owners_still_hold_p1():
@@ -1418,7 +1453,7 @@ def test_sync_upload_requires_pinned_env_and_exact_writes(tmp_path):
 
 # --- Graduated routes: the Python handler is deleted -----------------------------------------
 
-@pytest.mark.parametrize("name", ["2B", "2C", "receipts-wait", "2E"])
+@pytest.mark.parametrize("name", ["2A", "2B", "2C", "receipts-wait", "2E"])
 def test_a_wave_with_a_graduated_route_never_goes_below_100(name):
     w = wave_plan.wave(name)
     assert wave_plan.graduated(w)

@@ -22,6 +22,8 @@ type UploadStatus struct {
 	PollAfter     int           `json:"poll_after_ms"`
 	Reason        string        `json:"reason_code,omitempty"`
 	Result        *UploadResult `json:"result,omitempty"`
+	// aside counts the chunks a release set aside as already recorded.
+	aside int
 }
 
 // UploadResult lists the conversations and failure counts for a finished upload.
@@ -49,7 +51,7 @@ const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
-		` + heldChunk + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `,
+		` + heldChunk + `, ` + setAside + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `,
 		COALESCE(` + expiredHold + ` AND ` + reopenScope + `,false)
 		FROM c JOIN queue_tenants t ON t.uid=$1 LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1`
@@ -77,10 +79,10 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	speechSeconds := 0.0
 	for rows.Next() {
 		var state session.State
-		var deleted, dirty, hasResult, noText, creates, held, byok, lapsed bool
+		var deleted, dirty, hasResult, noText, creates, held, aside, byok, lapsed bool
 		var cid string
 		var chunkSpeech float64
-		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &chunkSpeech, &byok, &lapsed); err != nil {
+		if err := rows.Scan(&state, &deleted, &dirty, &hasResult, &noText, &cid, &creates, &status.Files, &status.Lane, &held, &aside, &chunkSpeech, &byok, &lapsed); err != nil {
 			return UploadStatus{}, err
 		}
 		if noText && !deleted && state == session.Complete {
@@ -91,7 +93,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		if !deleted && !byok && state == session.Complete && (!hasResult || !dirty && cid != "") && chunkSpeech > 0 {
 			speechSeconds += chunkSpeech
 		}
-		status.addChunk(result, state, deleted, dirty, hasResult, cid, creates)
+		status.addChunk(result, state, deleted, dirty, hasResult, cid, creates, aside)
 	}
 	if err := rows.Err(); err != nil {
 		return UploadStatus{}, err
@@ -99,7 +101,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	if status.Total == 0 {
 		return UploadStatus{}, session.ErrAbsent
 	}
-	status.finalize(result, speechSeconds, parked)
+	status.finalize(result, speechSeconds, parked, status.waiting())
 	// Only an upload whose every chunk lapsed unfunded may be sent again as new.
 	if status.Status == "failed" && expired == status.Total {
 		status.Reason = "allowance_expired"
@@ -107,7 +109,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	return status, nil
 }
 
-func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64, parked int) {
+func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64, parked, aside int) {
 	if status.Processed == status.Total {
 		status.Status = "completed"
 		if status.Failed == status.Total {
@@ -130,15 +132,35 @@ func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64
 		status.Status = "processing"
 	}
 	// A mixed upload keeps polling normally while any other work can progress.
-	if parked > 0 && parked+status.Processed == status.Total {
+	if held := parked + aside; held > 0 && held+status.Processed == status.Total {
 		status.Reason = "allowance_held"
 		status.PollAfter = 300000
+		// No plan or minutes release a repeat. This is the answer that makes the phone keep its copy
+		// without showing the recording as waiting for them.
+		if parked == 0 {
+			status.Status, status.Reason = "processing", "batch_unit_held"
+		}
 	}
 }
 
-func (status *UploadStatus) addChunk(result *UploadResult, state session.State, deleted, dirty, hasResult bool, cid string, creates bool) {
+// waiting is how many set-aside chunks keep the upload waiting, so that the phone keeps
+// their only other copy. Next to a chunk that failed they fail too: the phone sends an
+// upload again only once it is over, and the failed chunk may need that.
+func (status *UploadStatus) waiting() int {
+	if status.Failed == 0 {
+		return status.aside
+	}
+	status.Failed += status.aside
+	status.Processed += status.aside
+	status.aside = 0
+	return 0
+}
+
+func (status *UploadStatus) addChunk(result *UploadResult, state session.State, deleted, dirty, hasResult bool, cid string, creates, aside bool) {
 	status.Total++
 	switch {
+	case aside && !deleted:
+		status.aside++
 	case deleted || state == session.Failed:
 		status.Failed++
 		status.Processed++
@@ -159,9 +181,9 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 // duplicates included; as in statusSQL, each distinct handle is looked up once
 // and the owner filter and queue_tenants key apply outside the lookup.
 const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2::text[]) AS w(uid,handle)),
-		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.result FROM (SELECT DISTINCT handle FROM w) h
+		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.allowance_deadline,c.authorized_at,c.result,c.metadata FROM (SELECT DISTINCT handle FROM w) h
 			JOIN session_chunks c ON c.upload_ids @> ARRAY[h.handle])
-		SELECT w.uid, w.handle, c.state,
+		SELECT w.uid, w.handle, c.state, ` + setAside + `,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),
 		c.result IS NOT NULL,COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false)
@@ -192,9 +214,9 @@ func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error
 	for rows.Next() {
 		var u Upload
 		var state session.State
-		var deleted, dirty, hasResult, creates bool
+		var aside, deleted, dirty, hasResult, creates bool
 		var cid string
-		if err := rows.Scan(&u.UID, &u.Handle, &state, &deleted, &dirty, &hasResult, &cid, &creates); err != nil {
+		if err := rows.Scan(&u.UID, &u.Handle, &state, &aside, &deleted, &dirty, &hasResult, &cid, &creates); err != nil {
 			return nil, err
 		}
 		status := statuses[u]
@@ -202,14 +224,14 @@ func (s *Store) Finished(ctx context.Context, uploads []Upload) ([]Upload, error
 			status = &UploadStatus{}
 			statuses[u] = status
 		}
-		status.addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, creates)
+		status.addChunk(&UploadResult{}, state, deleted, dirty, hasResult, cid, creates, aside)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	var finished []Upload
 	for _, u := range uploads {
-		if status := statuses[u]; status != nil && status.Total > 0 && status.Processed == status.Total {
+		if status := statuses[u]; status != nil && status.Total > 0 && status.waiting() == 0 && status.Processed == status.Total {
 			finished = append(finished, u)
 			delete(statuses, u)
 		}

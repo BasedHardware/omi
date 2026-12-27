@@ -93,7 +93,7 @@ class _HomeTrialSheetOnLaunchState extends State<HomeTrialSheetOnLaunch> with Wi
 
     if (eligible() && await PaywallRouter.openSuperwallInstead(context, source: _source, beforeOpen: claim)) return;
     if (!mounted || !claim()) return;
-    final bought = await routeToPage(context, const TrialPaywallPage(source: _source));
+    final bought = await routeToPage(context, const TrialPaywallPage(source: _source), fullWindow: true);
     if (bought != true && mounted && _homeVisible) await NewOwnerCloseOffer.showAfterClose(context, source: _source);
   }
 

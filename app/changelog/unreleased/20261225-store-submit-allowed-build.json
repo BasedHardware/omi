@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Release tooling only: a store submission needs a repository variable that names the build. No app behavior changes."
+}

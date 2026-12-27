@@ -148,7 +148,23 @@ void main() {
   testWidgets('the carousel says its first title once', (tester) async {
     await _pump(tester);
     final carousel = find.byType(PageView);
-    expect(find.descendant(of: carousel, matching: find.text('Unlimited summaries, kept forever')), findsOneWidget);
+    expect(
+        find.descendant(of: carousel, matching: find.text('Unlimited summaries, always open on Pro')), findsOneWidget);
+  });
+
+  test('every language ties the summaries line to Pro', () {
+    for (final locale in AppLocalizations.supportedLocales) {
+      expect(lookupAppLocalizations(locale).paywallTrialSlideSummariesTitle, contains('Pro'), reason: '$locale');
+    }
+  });
+
+  test('every language names the 1,000 questions a month instead of promising unlimited ones', () {
+    for (final locale in AppLocalizations.supportedLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final line in [l10n.paywallTrialSlideAskTitle, l10n.paywallTrialFeatureAsk]) {
+        expect(line.replaceAll(RegExp(r'[\s\u00A0\u202F.,]'), ''), contains('1000'), reason: '$locale: $line');
+      }
+    }
   });
 
   testWidgets('at the default text size the header stays 44pt tall', (tester) async {

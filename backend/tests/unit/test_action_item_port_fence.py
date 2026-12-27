@@ -56,6 +56,16 @@ def test_uow_tickets_are_busy_at_commit_and_effects_follow_commit(redis, monkeyp
     assert versions.version(UID) not in (before, None)
 
 
+def test_a_staged_delete_forgets_what_was_built_from_the_task_after_the_commit(redis, monkeypatch):
+    events = []
+    client = StrictFirestore({('users', UID, 'action_items', 'task'): {'description': 'Synthetic'}})
+    commit = StrictFirestoreTransaction._commit
+    monkeypatch.setattr(StrictFirestoreTransaction, '_commit', lambda tx: (commit(tx), events.append('commit'))[0])
+    monkeypatch.setattr(action_items, '_purge_proactivity_source', lambda uid, task_id: events.append((uid, task_id)))
+    FirestoreSpaceStore(UID, firestore_client=client).run(lambda tx: tx.action_items.stage_write('delete', 'task'))
+    assert events == ['commit', (UID, 'task')] and not client.rows
+
+
 def test_read_only_uow_takes_no_ticket(redis, monkeypatch):
     store = FirestoreSpaceStore(UID, firestore_client=StrictFirestore({}))
     before = versions.version(UID)
@@ -196,7 +206,8 @@ def test_each_standalone_writer_fences_its_actual_commit(redis, monkeypatch, sur
         outbox_query = data_plane.collection.return_value.where.return_value.select.return_value.limit.return_value
         outbox_query.stream.return_value = []
         monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
-        monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda *a, **k: [])
+        monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
+        monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda *a, **k: [])
         monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *a: None)
         monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
         client.collections.return_value = [SimpleNamespace(id='action_items')]

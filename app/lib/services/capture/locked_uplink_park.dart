@@ -132,6 +132,7 @@ class LockedUplinkPark {
     this.exitNative,
     this.nativeDisabled,
     this.nativeRetryReady,
+    this.onUplinkOwed,
     this.heldDispatches,
   })  : _emitInterval = emitInterval ?? const TypedEvents().emit,
         _scheduling = scheduling,
@@ -150,6 +151,9 @@ class LockedUplinkPark {
 
   /// Native handoff attempts after a retryable refusal, per park interval. Each one seals the live WAL.
   static const maxNativeRetries = 3;
+
+  /// Live marks arrive every few seconds. A refusal they cannot by themselves clear waits this long.
+  static const nativeRetrySpacing = Duration(seconds: 30);
 
   /// Blockers a ring custody event can clear (a BLE stream blip or a frame the WAL briefly refused).
   /// Once the debounce has passed, custody progress re-evaluates these at once instead of after another 30 s.
@@ -185,6 +189,9 @@ class LockedUplinkPark {
   /// recording, device and session are unchanged, and the contiguous proof now reaches the write head.
   final bool Function()? nativeRetryReady;
 
+  /// The park did not resume after [defersUplink] held the live socket back: reopen it now.
+  final void Function()? onUplinkOwed;
+
   /// Monotonic count of transfer passes the park held (diagnostic; interval telemetry reports the delta).
   final int Function()? heldDispatches;
   Future<bool>? _entry;
@@ -207,6 +214,7 @@ class LockedUplinkPark {
   bool _parked = false;
   bool _closed = false;
   bool _awaitingReconnect = false;
+  bool _uplinkOwed = false;
   Timer? _recheck;
   Timer? _burst;
   Future<void>? _tail;
@@ -218,6 +226,10 @@ class LockedUplinkPark {
   bool get parked => _parked;
   bool get hasRefusedFrames => _refusedFrames.isNotEmpty;
   bool get awaitingReconnect => _awaitingReconnect;
+
+  /// True from a session change in the background (a pendant reconnect) until the park resumes or its
+  /// recheck finds it cannot. Reopening the live socket for those seconds would only wake the radio.
+  bool get defersUplink => _uplinkOwed;
 
   /// Holds a WAL-refused frame while the uplink recovers after leaving the park.
   void holdRefusedFrame(List<int> payload) {
@@ -271,6 +283,7 @@ class LockedUplinkPark {
   void appResumed() {
     _pausedSince = null;
     _lastBlocker = null;
+    _uplinkOwed = false;
     _recheck?.cancel();
     _recheck = null;
     unpark('app_resumed');
@@ -331,6 +344,7 @@ class LockedUplinkPark {
 
   void _park() {
     _interval++;
+    _uplinkOwed = false;
     _parkedAt = _now();
     _bursts = 0;
     _heldAtPark = heldDispatches?.call() ?? 0;
@@ -384,8 +398,8 @@ class LockedUplinkPark {
         if (LockedParkV2.enabled && (!_parked || interval != _interval || blocker != null)) return false;
       }
       return await enterNative!();
-    } catch (_) {
-      Logger.debug('[Capture] native park rejected, keeping WAL bursts');
+    } catch (error) {
+      Logger.debug('[Capture] native park rejected, keeping WAL bursts: ${error.runtimeType}');
       return false;
     }
   }
@@ -393,8 +407,8 @@ class LockedUplinkPark {
   Future<void> _handBack(Future<bool> entry) async {
     try {
       if (await entry) await exitNative!();
-    } catch (_) {
-      Logger.debug('[Capture] native park handback failed, retaining native files');
+    } catch (error) {
+      Logger.debug('[Capture] native park handback failed, retaining native files: ${error.runtimeType}');
     }
   }
 
@@ -413,6 +427,7 @@ class LockedUplinkPark {
     if (!_parked) return;
     _parked = false;
     _awaitingReconnect = true;
+    _uplinkOwed = reason == 'session_changed' && _pausedSince != null;
     _burst?.cancel();
     _burst = null;
     Logger.debug('[Capture] locked_uplink_park: unparked ($reason)');
@@ -449,7 +464,7 @@ class LockedUplinkPark {
     _lastBlocker = switch (reason) {
       'no_durable_custody' || 'noDurableCustody' => LockedUplinkParkBlocker.noDurableCustody,
       'wal_refused' || 'walRefused' => LockedUplinkParkBlocker.walRefused,
-      'notPendantLive' => LockedUplinkParkBlocker.notPendantLive,
+      'notPendantLive' || 'session_changed' => LockedUplinkParkBlocker.notPendantLive,
       _ => null,
     };
     if (_pausedSince != null && !_closed && !_waitForCustody) _armRecheck();
@@ -500,6 +515,10 @@ class LockedUplinkPark {
       final reason = evaluate();
       // An account without the experiment is not polled every 30 s in the background.
       if (reason != null && reason != LockedUplinkParkBlocker.experimentOff && !_waitForCustody) _armRecheck();
+      if (reason != null && _uplinkOwed) {
+        _uplinkOwed = false;
+        onUplinkOwed?.call();
+      }
     });
   }
 

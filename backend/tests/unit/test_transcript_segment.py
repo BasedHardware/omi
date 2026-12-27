@@ -8,6 +8,16 @@ def _segment(text, speaker="SPEAKER_00", is_user=False, start=0.0, end=1.0):
     return TranscriptSegment(text=text, speaker=speaker, is_user=is_user, start=start, end=end)
 
 
+def test_transcript_export_clamps_each_offset_without_changing_the_segment():
+    early = _segment("Ready?", start=-5, end=3)
+    normal = _segment("Yes.", start=65.9, end=3665)
+    text = TranscriptSegment.segments_as_string([early, normal], include_timestamps=True)
+    assert "[0:00:00 - 0:00:03]" in text
+    assert "[0:01:05 - 1:01:05]" in text
+    assert early.start == -5
+    assert _segment("Hello", start=-5, end=-2).get_timestamp_string() == "0:00:00 - 0:00:00"
+
+
 def _concat_texts(texts):
     return " ".join(text.strip() for text in texts if text).strip()
 

@@ -32,6 +32,7 @@ from config import reliability_experiments, sync_reprocess  # noqa: E402
 from database import conversations_v3 as store, conversations_v3_leases as leases  # noqa: E402
 from database import conversations_v3_processing as writers  # noqa: E402
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION  # noqa: E402
+from database.conversation_markers import ConversationMarkersUnavailable  # noqa: E402
 from database.conversation_tombstones import COLLECTION as TOMBSTONES  # noqa: E402
 from models.memory_contracts import MemoryExtractionError  # noqa: E402
 from utils.conversations import processing_retry  # noqa: E402
@@ -45,6 +46,7 @@ from utils.conversations.v3 import (
     memory,
     pass_budget,
     policy,
+    recovery_sweep,
     service,
     summary_wake,
     triggers,
@@ -160,7 +162,7 @@ def inline(monkeypatch):
     async def run(_executor, fn, *args, **kwargs):
         return fn(*args, **kwargs)
 
-    for module in (service, memory, handoff, created):
+    for module in (service, memory, handoff, created, recovery_sweep):
         monkeypatch.setattr(module, 'run_blocking', run)
 
 
@@ -647,12 +649,13 @@ async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(
     retirement_calls = []
     monkeypatch.setattr(service, 'enqueue', lambda uid, **_: woken.append(uid))
 
-    def retire(now):
+    def retire(now, *, firestore_client, raise_on_error):
+        assert firestore_client is None and not raise_on_error
         retirement_calls.append(now)
         if retirement_fails:
             raise ValueError('invalid retirement checkpoint')
 
-    monkeypatch.setattr(service.transcript_part_retirement, 'sweep_due_parts', retire)
+    monkeypatch.setattr(recovery_sweep.transcript_part_retirement, 'sweep_due_parts', retire)
     try:
         assert await service.sweep() == 2  # both owners had work started for them
     finally:
@@ -1590,6 +1593,29 @@ async def test_summary_budget_yield_refunds_the_attempt_and_the_next_delivery_se
 
 
 @pytest.mark.asyncio
+async def test_an_unreadable_deletion_marker_costs_the_summary_no_attempt(monkeypatch, request_, strict):
+    off(monkeypatch)
+    row = owed_row()
+    key = ('users', UID, 'conversations', row['id'])
+    strict.rows[key] = {**row, 'v3_process_attempts': 1, 'v3_process_fingerprint': writers.processing_hash(row)}
+    monkeypatch.setattr(live_tail, 'for_conversation', lambda *_: ('', None, None))
+    monkeypatch.setattr(summary_wake, 'publish', lambda *_: None)
+
+    def notes(*_args, **_kwargs):
+        assert strict.rows[key]['v3_process_attempts'] == 2
+        raise ConversationMarkersUnavailable('down')
+
+    monkeypatch.setattr(processor, 'process_conversation', notes)
+    for delivery in range(3):  # One more than a conversation may fail.
+        with pytest.raises(ConversationMarkersUnavailable):
+            await route.reconcile(
+                route.ReconcileRequest(uid=UID, stage='summary', cid=row['id']), request_, _retry=delivery
+            )
+    assert strict.rows[key]['v3_process_pending'] and strict.rows[key]['v3_process_attempts'] == 1
+    assert not strict.rows[key].get('v3_process_failed')
+
+
+@pytest.mark.asyncio
 async def test_provider_wait_is_cancelled_at_budget_before_returning_retry(monkeypatch):
     monkeypatch.setattr(pass_budget, 'PASS_SECONDS', 0.01)
     cancelled = asyncio.Event()
@@ -1664,9 +1690,8 @@ async def test_the_memory_route_answers_busy_and_provider_faults_with_the_409_re
 
 
 @pytest.mark.asyncio
-async def test_quiet_repair_drops_deferred_memory_even_on_redrive(stage):
+async def test_the_memory_stage_takes_a_quiet_repair_once(stage):
     stage.rows[C] = derived(**writers.memory_patch('h1'), v3_quiet_repair=True)
     assert await memory.run_task(UID, 'c') == 'done'
     assert await memory.run_task(UID, 'c') == 'done'
-    assert not stage.extracted
-    assert stage.rows[C]['v3_memory_pending'] is False
+    assert stage.extracted == [('c', 1)] and stage.rows[C]['v3_memory_pending'] is False

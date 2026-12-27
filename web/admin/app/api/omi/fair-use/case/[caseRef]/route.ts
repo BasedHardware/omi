@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
 import { getDb } from "@/lib/firebase/admin";
+import { withoutClassifierText } from "@/lib/deleted-content";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,7 @@ export async function GET(
     }
 
     const doc = snapshot.docs[0];
-    const data = doc.data();
+    const data = withoutClassifierText(doc.data());
     const pathParts = doc.ref.path.split("/");
     const uid = pathParts.length >= 2 ? pathParts[1] : "";
 

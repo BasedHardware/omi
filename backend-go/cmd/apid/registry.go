@@ -41,6 +41,7 @@ func requiresRedis(name string) bool {
 		"chat-sessions",
 		"conversations",
 		"desktop-prompts",
+		"desktop-realtime",
 		"entitlements",
 		"folders",
 		"insights",
@@ -49,11 +50,18 @@ func requiresRedis(name string) bool {
 		"review",
 		"screen-frames",
 		"speech-stt-availability",
+		"task-asana",
+		"task-attribution",
+		"task-clickup",
 		"task-integrations-reads",
 		"task-presence",
+		"task-provider",
 		"usage-quota",
 		userstail.MigrationName,
 		"userstail",
+		"voice-inbox",
+		"voice-proxy",
+		"workstream-detail",
 		"workstreams":
 		return false
 	default:
@@ -126,6 +134,26 @@ func (b *batch) accountReads() (apix.Unit, error) {
 }
 
 func (b *batch) sttAvailability() (apix.Unit, error) { return transcribehttp.AvailabilityUnit() }
+
+func (b *batch) taskAttribution() (apix.Unit, error) {
+	return taskintegrations.AttributionUnit(taskintegrationsstore.New(b.docs, taskintegrationsstore.Subjects{}, nil, nil), clock.System{}), nil
+}
+
+func (b *batch) taskContext() (apix.Unit, error) {
+	promoter, err := b.promoter()
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return taskintegrations.ContextUnit(taskintegrationsstore.New(b.docs, taskintegrationsstore.Subjects{}, promoter, nil), clock.System{}), nil
+}
+
+func (b *batch) taskOAuth() (apix.Unit, error) {
+	return taskintegrations.OAuthUnit(taskintegrationsstore.OAuthStates{Redis: b.redis}, clock.System{}, os.Getenv), nil
+}
+
+func (b *batch) taskSettings() (apix.Unit, error) {
+	return taskintegrations.SettingsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil), clock.System{}), nil
+}
 
 func (b *batch) taskIntegrationReads() (apix.Unit, error) {
 	return taskintegrations.ReadsUnit(taskintegrationsstore.New(b.docs, nil, nil, nil))
