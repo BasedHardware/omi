@@ -13,7 +13,7 @@ import (
 )
 
 func memoryCase(id string) bool {
-	if strings.HasPrefix(id, "messaging-proofs-") || strings.HasPrefix(id, "voice-inbox-") {
+	if strings.HasPrefix(id, "chat-data-") || strings.HasPrefix(id, "messaging-proofs-") || strings.HasPrefix(id, "voice-inbox-") {
 		return true
 	}
 	return strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
@@ -38,7 +38,7 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		t.Fatal(err)
 	}
 	var reads atomic.Int64
-	if strings.HasPrefix(id, "messaging-proofs-") || strings.HasPrefix(id, "voice-inbox-") {
+	if strings.HasPrefix(id, "chat-data-") || strings.HasPrefix(id, "messaging-proofs-") || strings.HasPrefix(id, "voice-inbox-") {
 		t.Cleanup(func() {
 			if n := reads.Load(); n > int64(c.Then.Cost.Reads) {
 				t.Errorf("Firestore reads %d exceed Python %d", n, c.Then.Cost.Reads)
@@ -60,7 +60,7 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if !memoryCase(id) {
 		return
 	}
-	if strings.HasPrefix(id, "messaging-proofs-") || strings.HasPrefix(id, "voice-inbox-") {
+	if strings.HasPrefix(id, "chat-data-") || strings.HasPrefix(id, "messaging-proofs-") || strings.HasPrefix(id, "voice-inbox-") {
 		for name, values := range got.Header() {
 			key := strings.ToLower(name)
 			switch key {

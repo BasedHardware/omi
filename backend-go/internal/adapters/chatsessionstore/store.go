@@ -7,11 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/api/identitytoolkit/v1"
+
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
 const (
@@ -27,7 +30,12 @@ type Store struct {
 	id    func() string
 	codec *crypt.Codec
 	// thumbs signs chat file thumbnails at read time; the zero value can sign nothing.
-	thumbs *Thumbnails
+	thumbs             *Thumbnails
+	results            *redisx.Client
+	directory          *identitytoolkit.Service
+	shareBase, project string
+	HistoryHidden      func(docstore.TenantReadTx, map[string]any, string, string, string) bool
+	HistoryPayload     func(context.Context, apix.Call) string
 }
 
 // New takes a deployment-validated codec or nil when enhanced reads are gated.

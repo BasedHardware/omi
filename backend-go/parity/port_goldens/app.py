@@ -595,6 +595,16 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
             auth.verify_id_token = Mock(return_value={'uid': 'uid-test-w1'})
 
+        if unit == 'chat-data' and when['path'] == '/v2/messages/share':
+            from firebase_admin import auth
+
+            def directory_user(uid):
+                assert uid == 'uid-test-w1'
+                return SimpleNamespace(uid=uid, email=None, email_verified=False, phone_number=None,
+                                       display_name=given.get('firebase_name'), photo_url=None, disabled=False)
+
+            auth.get_user = directory_user
+
         # A seeded document's update time is a server timestamp too; under load seeding runs
         # seconds before the request, so the masked window starts here.
         seeded = time.time()

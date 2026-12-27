@@ -69,6 +69,7 @@ func registeredUnits() registry {
 			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
 			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
 		full((*batch).sessions),
+		mixed((*batch).chatData, "/v2/messages"),
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
 		mixed((*batch).conversations),
 		readUnit(desktop.Declaration(), (*batch).desktop),

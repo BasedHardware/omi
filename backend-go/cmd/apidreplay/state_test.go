@@ -201,7 +201,8 @@ func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string
 	t.Helper()
 	out := map[string]any{}
 	for _, key := range scanKeys(ctx, t, rdb) {
-		if !namesOwner(key, uid) {
+		chatKey := strings.Contains(t.Name(), "/chat-data-") && chatFixtureKey(key)
+		if !namesOwner(key, uid) && !chatKey {
 			continue
 		}
 		kind, err := rdb.Do(ctx, "TYPE", key)

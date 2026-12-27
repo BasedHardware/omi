@@ -1,6 +1,33 @@
 {
   "note": "Trimmed on lane/apid-conv-read (SCA-9191) to the one unit recorded here, conversations-read, whose DESIGN note is docs/ports/conversations-read/DESIGN.md. The W1-corpus entries return with W1's own PR and their notes. The port_goldens recorder reads python_sources and routes from this file. conversations-count (SCA-9191) is the count and hidden-noise-counts routes of the same port, recorded apart so their cases carry no component taps.",
   "units": {
+    "chat-data": {
+      "python_sources": [
+        "backend/routers/chat.py",
+        "backend/routers/chat_first.py",
+        "backend/database/chat.py",
+        "backend/database/redis_db.py",
+        "backend/database/auth.py",
+        "backend/database/conversation_sources.py",
+        "backend/models/chat.py",
+        "backend/models/chat_first.py",
+        "backend/utils/chat_session_target.py",
+        "backend/utils/device_tools.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/utils/task_intelligence/chat_first_eligibility.py"
+      ],
+      "routes": [
+        "GET /v2/messages",
+        "GET /v2/messages/shared/{token}",
+        "POST /v1/chat-first/blocks/validate",
+        "POST /v1/chat/deferrals",
+        "POST /v1/chat/materialize-prompts",
+        "POST /v2/chat/materialize-prompts",
+        "POST /v2/messages/device-tool/{call_id}/result",
+        "POST /v2/messages/share",
+        "POST /v2/messages/{message_id}/report"
+      ]
+    },
     "conversations-read": {
       "case_floor": 50,
       "go_paths": [
