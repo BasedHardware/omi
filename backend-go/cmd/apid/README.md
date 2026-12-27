@@ -119,6 +119,7 @@ allowlist before any client opens.
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
+| desktop-control | 4 | 0 | 0 | 0 | 0 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
@@ -163,7 +164,7 @@ allowlist before any client opens.
 | user-notifications | 8 | 0 | 0 | 0 | 0 |
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
-| voice-proxy | 4 | 3 | 3 | 0 | 0 |
+| voice-proxy | 6 | 5 | 5 | 2 | 2 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |
 | x-account | 2 | 0 | 0 | 0 | 0 |
 

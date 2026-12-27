@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +13,7 @@ import (
 
 func TestDesktopClientUnitsStayOff(t *testing.T) {
 	t.Parallel()
-	names := []string{"screen-admission", "voice-proxy"}
+	names := []string{"desktop-control", "screen-admission", "voice-proxy"}
 	reg := registeredUnits()
 	units, err := reg.resolve(ModeFull, names)
 	if err != nil || len(units) != len(names) {
@@ -42,10 +43,29 @@ func TestDesktopClientUnitsStayOff(t *testing.T) {
 	}
 	want := []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}
 	for _, unit := range units {
-		if _, err := reg.resolve(ModeReadOnly, []string{unit.Declaration.Name}); err == nil {
+		reads, err := reg.resolve(ModeReadOnly, []string{unit.Declaration.Name})
+		if unit.Declaration.Name == "voice-proxy" {
+			if err != nil || len(reads) != 1 || len(reads[0].Declaration.Routes) != 2 {
+				t.Fatalf("public releases: %v", err)
+			}
+			for _, r := range reads[0].Declaration.Routes {
+				if r.Method != http.MethodGet || (r.Pattern != "/download" && r.Pattern != "/updates/latest") || !slices.Equal(r.Policy.Auth, []apix.AuthClass{apix.AuthNone}) || r.Policy.Effect != apix.EffectPureRead {
+					t.Errorf("unexpected public route %s %s", r.Method, r.Pattern)
+				}
+			}
+		} else if err == nil {
 			t.Errorf("%s admitted in read-only mode", unit.Declaration.Name)
 		}
 		for _, r := range unit.Declaration.Routes {
+			if unit.Declaration.Name == "desktop-control" {
+				if r.Policy.Effect != apix.EffectMutation || slices.Contains(r.Policy.Auth, apix.AuthNone) {
+					t.Errorf("unexpected operator policy on %s", r.Pattern)
+				}
+				continue
+			}
+			if r.Pattern == "/download" || r.Pattern == "/updates/latest" {
+				continue
+			}
 			if !slices.Equal(r.Policy.Auth, want) || r.Policy.Deletion != apix.GateEnforced || r.Policy.AuthActivity != apix.AuthWithActivityHooks {
 				t.Errorf("unexpected admission policy on %s %s", r.Method, r.Pattern)
 			}

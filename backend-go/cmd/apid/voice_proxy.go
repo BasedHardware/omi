@@ -10,7 +10,7 @@ import (
 
 func (b *batch) voiceProxy() (apix.Unit, error) {
 	if b.docs == nil {
-		return voiceproxy.ClientUnit(nil, voiceproxy.ClientKeys{}), nil
+		return voiceproxy.DesktopUnit(nil, voiceproxy.ClientKeys{}, nil), nil
 	}
 	prefs, err := voiceproxystore.NewVoicePrefs(b.docs)
 	if err != nil {
@@ -22,5 +22,5 @@ func (b *batch) voiceProxy() (apix.Unit, error) {
 		}
 		return nil
 	}
-	return voiceproxy.ClientUnit(prefs, voiceproxy.ClientKeys{Firebase: key("FIREBASE_API_KEY"), Calendar: key("GOOGLE_CALENDAR_API_KEY")}), nil
+	return voiceproxy.DesktopUnit(prefs, voiceproxy.ClientKeys{Firebase: key("FIREBASE_API_KEY"), Calendar: key("GOOGLE_CALENDAR_API_KEY")}, voiceproxystore.PublicReleases{Docs: b.docs}), nil
 }

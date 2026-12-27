@@ -525,6 +525,8 @@ def _request_args(when: dict) -> dict:
         'params': [tuple(pair) for pair in when.get('query') or []],
         'headers': [tuple(pair) for pair in when.get('headers') or []],
     }
+    if when['path'] == '/download':
+        request['follow_redirects'] = False
     bodies = [field for field in ('text', 'body', 'json') if when.get(field) is not None]
     if len(bodies) > 1:
         raise ValueError('when.text, when.body and when.json are mutually exclusive')

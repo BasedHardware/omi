@@ -72,6 +72,7 @@ func registeredUnits() registry {
 		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
 		mixed((*batch).conversations),
 		readUnit(desktop.Declaration(), (*batch).desktop),
+		full((*batch).desktopPublishers),
 		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),
 		full((*batch).developerCards),
 		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags"),
@@ -119,7 +120,7 @@ func registeredUnits() registry {
 		full((*batch).notifications),
 		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
 		full((*batch).userAudio),
-		full((*batch).voiceProxy),
+		mixed((*batch).voiceProxy),
 		full((*batch).workstreams),
 		full((*batch).xAccount),
 	}

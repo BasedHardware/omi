@@ -29,6 +29,27 @@ type ClientKeys struct {
 	Calendar *string `json:"google_calendar_api_key,omitempty"`
 }
 
+// DesktopUnit adds the two uncached public reads to the desktop client routes.
+func DesktopUnit(voices VoicePrefs, keys ClientKeys, releases Releases) apix.Unit {
+	unit := ClientUnit(voices, keys)
+	unit.Reasons = append(unit.Reasons, feedUnavailable, noLiveRelease)
+	ports := Ports{Releases: releases}
+	public := apix.Policy{
+		Effect: apix.EffectPureRead,
+		Auth:   []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone,
+		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
+		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceDesktopUpdate,
+		DataDomain: apix.DomainDesktopUpdates,
+	}
+	unit.Routes = append(unit.Routes,
+		apix.Route{Method: "GET", Pattern: "/updates/latest", Policy: public,
+			Handle: apix.Typed(nothing, ports.latest, jsonOutput)},
+		apix.Route{Method: "GET", Pattern: "/download", Policy: public,
+			Handle: apix.Typed(nothing, ports.download, rawOutput)},
+	)
+	return unit
+}
+
 // ClientUnit mounts only authenticated desktop settings and preferences.
 func ClientUnit(voices VoicePrefs, keys ClientKeys) apix.Unit {
 	uid := voicePolicy(apix.AuthWithActivityHooks)

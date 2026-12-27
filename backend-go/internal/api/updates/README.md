@@ -49,3 +49,50 @@ value in it is typed by hand.
 | The manifest contract refuses what Python refuses, with the same wire detail, and digests the same bytes. | `TestManifestContractRefusesWhatPythonRefusesWithTheSameDetail`, `TestCanonicalJSONIsPythonsSortedCompactEncoding` |
 | The update policy is decided as Python for every document, platform and build; a maintenance notice replaces the macOS banner unless an update is required; a malformed notice payload is no notice. | `TestUpdatePolicyIsDecidedAsPythonForEveryDocumentPlatformAndBuild`, `TestMaintenanceNoticeReplacesTheMacOSBannerUnlessAnUpdateIsRequired`, `TestNoticePayloadMustCarryItsOwnStopAndAMalformedOneIsNoNotice` |
 | Closed sets list each value once; each refusal has its own wire detail. | `TestEveryClosedSetListsEachOfItsValuesOnce` |
+
+## Desktop preview publishing
+
+The full-mode `desktop-control` routes for publish and delist use
+`DESKTOP_PREVIEW_PUBLISH_KEY`. Grant Firestore read and create on
+`desktop_preview_manifests` and read, write and delete on
+`desktop_preview_pointers`. Each transaction reads at most two documents
+for publish and one for delist in both implementations. A retry of the
+same artifact preserves the timestamp and generation. Delisting removes
+only the slug pointer. No SQL, cache or secondary index is needed.
+
+TestDesktopPublishersPython replays the Python responses and store changes.
+Unpack `cmd/apidreplay/testdata/desktop-control.tar.gz`, refresh with the
+[recorder](../../../parity/port_goldens/README.md) using
+`--unit desktop-control --dir <directory>`, then repack the JSON files
+including MANIFEST.json at the archive root. The credentials in the archive
+are the recorder's synthetic test values. These are global release records
+with no account, user visibility filters or paging.
+
+## Beta candidate publishing
+
+The same full-mode unit binds reservation and candidate promotion to
+`BETA_PROMOTION_TOKEN`. Grant access to read and update
+`desktop_beta_admission/control`, create and read `desktop_release_manifests`
+and read and update `desktop_update_channels/macos-beta`. Initial reservation
+creates the control document with promotion paused. An existing operator
+workflow must enable it. The operator routes remain on Python.
+
+Candidate promotion requires `GITHUB_TOKEN` for release and source evidence
+and access to GitHub release assets. `BETA_CANDIDATE_MAX_AGE_SECONDS` defaults
+to 604800. Grant Redis DEL on the namespaced `github_releases_desktop` and
+`desktop_update_pointer:macos:beta` cache entries. An exact retry repeats
+both invalidations. Neither operation needs SQL or a composite index.
+
+In both implementations reservation reads one document and successful
+promotion reads four, including a second admission check inside the commit.
+Rejected authorization and invalid bodies use no Firestore reads.
+TestDesktopPublishersPython includes reservation. To refresh the compressed
+TestDesktopPublisherValidation and TestDesktopBeta fixtures, use disposable
+local stores from backend-go. The Python recorder checks provider calls
+against loopback stubs and measures Firestore operations per request.
+
+```sh
+scripts/with-firestore.sh scripts/with-redis.sh env PYTHONPATH="$PWD" \
+  ../backend/.venv/bin/python internal/api/updates/rules/testdata/record_control.py
+scripts/with-firestore.sh scripts/with-redis.sh go test ./cmd/apidreplay -run TestDesktop
+```

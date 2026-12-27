@@ -1,6 +1,22 @@
 {
   "note": "Trimmed on lane/apid-conv-read (SCA-9191) to the one unit recorded here, conversations-read, whose DESIGN note is docs/ports/conversations-read/DESIGN.md. The W1-corpus entries return with W1's own PR and their notes. The port_goldens recorder reads python_sources and routes from this file. conversations-count (SCA-9191) is the count and hidden-noise-counts routes of the same port, recorded apart so their cases carry no component taps.",
   "units": {
+    "desktop-control": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/updates.py",
+        "backend/database/desktop_previews.py",
+        "backend/database/desktop_update_channels.py",
+        "backend/utils/beta_breakglass_evidence.py",
+        "backend/utils/beta_candidate_evidence.py"
+      ],
+      "routes": [
+        "DELETE /v2/desktop/previews/{slug}",
+        "POST /v2/desktop/beta/candidates/reserve",
+        "POST /v2/desktop/beta/promote-candidate",
+        "POST /v2/desktop/previews/publish"
+      ]
+    },
     "voice-proxy": {
       "python_sources": [
         "backend/routers/desktop_core.py",
@@ -11,6 +27,8 @@
         "backend/database/live_account_writes.py"
       ],
       "routes": [
+        "GET /download",
+        "GET /updates/latest",
         "GET /v1/config/api-keys",
         "GET /v1/tts/voices",
         "GET /v1/users/voice",
