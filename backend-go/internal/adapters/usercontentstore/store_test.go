@@ -300,3 +300,24 @@ func TestRecapPagesKeepWholeFloatCountsAndDurations(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedRecapStoredCounts(t *testing.T) {
+	docs := docstoretest.Open(t)
+	cache := redistest.Open(t, os.Getenv)
+	ctx := t.Context()
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	store := usercontentstore.New(docs.Store, cache, clock.Fixed{}, nil)
+	id := redistest.Unique(t, "shared-")
+	if _, err := cache.Do(ctx, "SET", "daily-summary:"+id, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []any{"5", true} {
+		row := map[string]any{"visibility": "shared", "stats": map[string]any{"total_conversations": value}}
+		if _, err := docs.Raw.Doc("users/owner/daily_summaries/"+id).Set(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Shared(ctx, call, id); !errors.Is(err, usercontent.ErrMissing) {
+			t.Errorf("shared recap accepted %T count: %v", value, err)
+		}
+	}
+}
