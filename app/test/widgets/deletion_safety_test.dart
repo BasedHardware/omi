@@ -1,16 +1,29 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/delete_account.dart';
 import 'package:omi/pages/settings/restore_account.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/auth/finish_account_deletion.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-Widget deletionTestHost(Widget child) => MaterialApp(
+import '../helpers/real_fonts.dart';
+
+Widget deletionTestHost(Widget child, {GlobalKey<NavigatorState>? navigatorKey, double textScale = 1}) => MaterialApp(
+      navigatorKey: navigatorKey,
+      builder: (context, child) =>
+          MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)), child: child!),
       theme: buildOmiTheme(brightness: Brightness.light),
       localizationsDelegates: const [
         AppLocalizations.delegate,
@@ -22,8 +35,9 @@ Widget deletionTestHost(Widget child) => MaterialApp(
       home: child,
     );
 
-Future<void> confirmStep(WidgetTester tester, DeletionPendingData data) async {
-  await tester.pumpWidget(deletionTestHost(DeleteAccount(loadPendingData: () async => data)));
+Future<void> confirmStep(WidgetTester tester, DeletionPendingData data,
+    [Widget Function(Widget child) host = deletionTestHost]) async {
+  await tester.pumpWidget(host(DeleteAccount(loadPendingData: () async => data)));
   await tester.tap(find.text('Privacy concerns'));
   await tester.pump();
   await tester.tap(find.text('Continue'));
@@ -32,8 +46,85 @@ Future<void> confirmStep(WidgetTester tester, DeletionPendingData data) async {
   await tester.pumpAndSettle();
 }
 
+class _Phone extends Fake implements LocalWalSync {
+  @override
+  Future<List<Wal>> getAllWals() async => [];
+}
+
+class _Session extends Fake implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot? get currentUser => const AuthUserSnapshot(uid: 'owner');
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async =>
+      RefreshedAuthToken(token: 'token', expirationTime: DateTime.now().add(const Duration(hours: 1)));
+}
+
 void main() {
-  setUp(() => OmiColors.active = OmiColors.forBrightness(Brightness.light));
+  setUpAll(loadFonts); // The widths of the real letters.
+  setUp(() {
+    phoneForDeletionTesting = _Phone();
+    OmiColors.active = OmiColors.forBrightness(Brightness.light);
+    AuthService.installLocalHarnessTokenGateway(_Session());
+  });
+
+  for (final (scale, held) in [(1.0, true), (1.35, true), (53 / 17, true), (53 / 17, false)]) {
+    testWidgets('restore page on a 320 pt phone, text x${scale.toStringAsFixed(2)}, held: $held: buttons stay usable',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({'uid': 'owner'});
+      await SharedPreferencesUtil.init();
+      await tester.pumpWidget(deletionTestHost(
+          RestoreAccount(
+            status: held
+                ? const AccountDeletionStatus(standing: AccountStanding.onHold)
+                : AccountDeletionStatus(
+                    pendingDeletion: true,
+                    standing: AccountStanding.deleting,
+                    wipeAt: DateTime.now().add(const Duration(days: 12, hours: 3))),
+            restore: () async => const ApiFailure(ApiProblem(ApiProblemKind.server)),
+            onRestored: () {},
+            onFinished: () {},
+          ),
+          textScale: scale));
+      final restore = find.byKey(const Key('restore_my_account'));
+      final signOut = find.byKey(const Key('restore_page_sign_out'));
+      expect(signOut, held ? findsOneWidget : findsNothing);
+      void expectWhole(Iterable<Finder> buttons) {
+        for (final button in buttons) {
+          expect(button.hitTestable(), findsOneWidget);
+          expect(tester.getRect(button).bottom, lessThanOrEqualTo(568));
+          final label =
+              tester.renderObject<RenderParagraph>(find.descendant(of: button, matching: find.byType(RichText)).first);
+          expect(label.didExceedMaxLines, isFalse, reason: '${label.text.toPlainText()} is cut off');
+        }
+      }
+
+      final finish = find.byKey(const Key('finish_deleting'));
+      expectWhole([restore, finish, if (held) signOut]);
+      await tester.tap(finish);
+      await tester.pumpAndSettle();
+      expectWhole([restore, find.byKey(const Key('finish_deleting_confirm')), if (held) signOut]);
+
+      await tester.tap(restore);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SnackBar), findsOneWidget);
+      // The message can be closed, and goes away by itself after eight seconds.
+      expect(
+          find.descendant(of: find.byType(SnackBar), matching: find.byType(IconButton)).hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      if (!held) return;
+      await tester.tap(signOut);
+      await tester.pump(); // The button turns while its question is open, so nothing settles.
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Sign Out?'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('grace keeps server recordings and delays erasure; only phone audio warns of loss', (tester) async {
     await confirmStep(tester, const DeletionPendingData(processingCount: 14, notUploadedCount: 3, gracePeriodDays: 14));
