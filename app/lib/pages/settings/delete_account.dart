@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import 'package:omi/backend/http/api/users.dart';
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/core/app_shell.dart';
 import 'package:omi/pages/settings/data_export.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
@@ -333,7 +332,9 @@ class _DeleteConfirmStepState extends State<_DeleteConfirmStep> {
 
     try {
       asked = accountToDelete();
-      final token = SharedPreferencesUtil().authToken;
+      final token = await tokenToDelete();
+      if (accountToDelete().uid != asked.uid) return;
+      asked = accountToDelete(); // Getting the token can be what makes this sign-in known.
       DateTime? wipeAt;
       final ok = await deleteAccount(reason: _flow.reason, reasonDetails: details, onAccepted: (date) => wipeAt = date);
       if (!ok) {

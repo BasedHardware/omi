@@ -12,6 +12,9 @@ import 'package:omi/pages/settings/restore_account.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/auth/finish_account_deletion.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -38,15 +41,24 @@ Future<void> confirmStep(WidgetTester tester, DeletionPendingData data,
   await tester.pumpAndSettle();
 }
 
+class _Phone extends Fake implements LocalWalSync {
+  @override
+  Future<List<Wal>> getAllWals() async => [];
+}
+
 class _Session extends Fake implements AuthTokenGateway {
   @override
   AuthUserSnapshot? get currentUser => AuthUserSnapshot(uid: uid);
   String uid = 'owner';
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async =>
+      RefreshedAuthToken(token: 'token', expirationTime: DateTime.now().add(const Duration(hours: 1)));
 }
 
 void main() {
   late _Session session;
   setUp(() {
+    phoneForDeletionTesting = _Phone();
     OmiColors.active = OmiColors.forBrightness(Brightness.light);
     AuthService.installLocalHarnessTokenGateway(session = _Session());
   });

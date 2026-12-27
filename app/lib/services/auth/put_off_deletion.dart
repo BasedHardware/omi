@@ -22,7 +22,9 @@ bool get deletionPutOff {
   final prefs = SharedPreferencesUtil();
   final saved = prefs.getStringList(_putOffKey);
   if (saved.length != 3 || saved[0] != prefs.uid) return false;
-  return prefs.authToken.isEmpty || saved[1] == '${idTokenSignInTime(prefs.authToken)}';
+  if (prefs.authToken.isEmpty) return true;
+  final signedIn = idTokenSignInTime(prefs.authToken);
+  return signedIn != null && saved[1] == '$signedIn';
 }
 
 /// The date the request that waits was answered with.
@@ -32,6 +34,13 @@ DateTime? get putOffDeletionDate =>
 /// Whether [status] is the word the deletion waits for.
 bool confirmsPutOffDeletion(AccountDeletionStatus status) =>
     deletionPutOff && status.confirmsDeletion(putOffDeletionDate);
+
+/// Whether the app opens for an account with [status]. While a deletion waits here, only the server's word that the
+/// account works opens it: a deletion that can't be undone any more and an unclear answer have no `pendingDeletion` either.
+bool opensAccount(AccountDeletionStatus status) =>
+    !status.pendingDeletion && (!deletionPutOff || _works.contains(status.standing));
+
+const _works = {AccountStanding.active, AccountStanding.billingFailed};
 
 /// The server says that [uid] is not being deleted.
 Future<void> dropPutOffDeletion(String uid) async {

@@ -162,13 +162,15 @@ class AuthenticationProvider extends BaseProvider {
     if (_auth.currentUser?.uid != uid) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
       final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
-      final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
+      final changed = opensAccount(data) ? pending.remove(uid) : pending.add(uid);
       if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
       // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
-      if (changed && !data.pendingDeletion && data.standing != AccountStanding.deleting) {
+      if (changed &&
+          !data.pendingDeletion &&
+          !const {AccountStanding.deleting, AccountStanding.onHold}.contains(data.standing)) {
         AuthService.instance.accountReturned(uid);
       }
-      if (data.standing != AccountStanding.deleting && data.standing != AccountStanding.unknown) {
+      if (const {AccountStanding.active, AccountStanding.billingFailed}.contains(data.standing)) {
         await dropPutOffDeletion(uid);
       }
       await settleDeletedAccount(uid, data.standing);
