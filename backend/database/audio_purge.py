@@ -30,10 +30,10 @@ _DELETE_TIMEOUT = 10
 # time, so one delete's retries always end before recovery may claim it.
 _RETRY_SECONDS = 30
 # Since then the mark of a delete says who started it, and the mark of a source that a merge took over does not.
-_MARKS_SAY_WHO = datetime(2026, 12, 27, 3, 0, tzinfo=timezone.utc)
+MARKS_SAY_WHO = datetime(2026, 12, 27, 3, 0, tzinfo=timezone.utc)
 # One look at a conversation. No retry: the account is held, and the delete stays owed when a look fails.
 _LOOKUP = {'timeout': 2, 'retry': None}
-# How long one delete looks at what earlier deletes had to leave. The next delete looks at the rest.
+# How long one delete looks at what earlier deletes had to leave.
 _EARLIER_SECONDS = 10
 _PREFIXES = frozenset(
     ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal', 'raw-sync', 'raw-mobile-batch')
@@ -94,7 +94,7 @@ def _is_needed_by(uid, deleting, name):
                 target = archive_links.manual_target(client, uid, name, None, sure=True, **_LOOKUP)
                 if not target:
                     since = mark.get('deleted_at')
-                    older = isinstance(since, datetime) and since <= _MARKS_SAY_WHO
+                    older = isinstance(since, datetime) and since <= MARKS_SAY_WHO
                     return not (had_card and older and name == deleting)
             name = target
     except archive_links.UnresolvedRedirect:

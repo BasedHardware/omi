@@ -39,6 +39,8 @@ def pending(client, uid, content):
 
 
 LINK_LIMIT = 2000
+# The words of such an upload may still go somewhere.
+OPEN_STATES = ['waiting', 'ready', 'unresolved']
 
 
 def open_paths(uid, *, firestore_client=None):
@@ -48,7 +50,7 @@ def open_paths(uid, *, firestore_client=None):
     # Finished receipts last as long as their file, so they must not use up the limit.
     query = (
         work.where(filter=firestore.FieldFilter('owner', '==', uid))
-        .where(filter=firestore.FieldFilter('state', 'in', ['waiting', 'ready', 'unresolved']))
+        .where(filter=firestore.FieldFilter('state', 'in', OPEN_STATES))
         .limit(LINK_LIMIT)
     )
     for index, snapshot in enumerate(query.stream(timeout=2, retry=None), 1):

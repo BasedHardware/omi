@@ -15,7 +15,8 @@ from database import archive_links as links, legal_holds, owner_data_registry
 from database import conversation_batch_purge_jobs as queue, session_audio_purge_jobs as jobs
 from database import conversation_tombstones as tombstones
 from database._client import delete_collection_recursive
-from database.privacy_check_metrics import SESSION_AUDIO_PURGE_PASSES
+from database.privacy_check_metrics import ORIGINAL_STOCK, SESSION_AUDIO_PURGE_PASSES
+from scripts import list_late_originals
 from tests.integration.test_card_delete_atomic_firestore import _sealed_merge
 from tests.integration.test_session_audio_purge_emulator import _deliver, _pass, bucket, plane, purge_tasks, route, sent
 from utils.batch_pipeline import archive_followup as follow
@@ -714,7 +715,7 @@ def test_the_merged_source_of_one_that_was_taken_over(plane, bucket, tap, monkey
 @pytest.mark.parametrize('days, kept', [(1, True), (-1, False)])
 def test_an_older_mark_cannot_say_who_deleted(plane, bucket, days, kept):
     """It is trusted for the conversation that is deleted right now, and for no other one."""
-    when = storage.audio_purge._MARKS_SAY_WHO + timedelta(days=days)
+    when = storage.audio_purge.MARKS_SAY_WHO + timedelta(days=days)
     marks = plane.client.collection(f'users/{plane.uid}/deleted_conversations')
     for cid in 'cn':
         marks.document(cid).set({'created_at': when, 'deleted_at': when})
@@ -778,6 +779,38 @@ def test_merges_that_disagree_keep_only_their_own_file(plane, bucket, jobs_known
     assert [row.get().get('last_outcome') for row in records(plane)] == ['shared']
 
 
+def merged_by_hand(plane, cid, *targets):
+    job = dict(uid=plane.uid, kind='conversation_merge', status='completed', phase='done', conversation_ids=[cid])
+    for index, target in enumerate(targets):
+        plane.client.document(f'conversation_finalization_jobs/{cid}{index}').set({**job, 'merge_target_id': target})
+
+
+@pytest.mark.parametrize('why', ['nothing', 'its card was gone', 'two targets', 'more merges than can be read'])
+def test_what_an_older_mark_of_this_delete_proves(plane, bucket, sent, why):
+    """It takes the file only when it had a card, and when no merge is known or the merges can all be read."""
+    when = storage.audio_purge.MARKS_SAY_WHO - timedelta(hours=1)
+    mark_of(plane, 'c').set({'deleted_at': when, 'created_at': None if why == 'its card was gone' else when})
+    merged_by_hand(plane, 'c', *{'two targets': ['n', 'm'], 'more merges than can be read': [None] * 11}.get(why, []))
+    blob = original(plane, bucket)
+    sweep(plane)
+    assert blob.exists() == (why != 'nothing')
+    assert [row.get().get('last_outcome') for row in records(plane)] == ['shared'] * blob.exists()
+    assert links.manual_target(plane.client, plane.uid, 'c', None) is None  # Only the one that must be sure raises.
+
+
+@pytest.mark.parametrize('row', [{}, {'deleted': True}], ids=['lives', 'hidden without a mark'])
+def test_a_conversation_that_is_still_there_is_not_followed(plane, bucket, sent, row):
+    """An earlier merge of ``n`` proves nothing while its row is there, although the target was deleted since."""
+    for cid in 'cm':
+        card(plane, cid)
+    card(plane, 'n', **row)
+    merged_by_hand(plane, 'n', 'm')
+    blob = original(plane, bucket, final_conversation_ids='["c","n"]')
+    for cid in 'mc':
+        owner_deletes(plane, cid)
+        assert blob.exists()
+
+
 @pytest.mark.parametrize('known', [True, False], ids=['its job is known', 'its job is gone'])
 @pytest.mark.parametrize('order', ['cs', 'sc'])
 @pytest.mark.parametrize('how', [{}, {'query': ''}], ids=['tapped', 'without cascade'])
@@ -798,7 +831,7 @@ def test_a_source_that_a_merge_removed_is_no_deleted_one(plane, bucket, tap, mon
 @pytest.mark.parametrize('merged', [True, False])
 def test_an_older_delete_that_is_still_owed(plane, bucket, sent, hours, merged):
     """Marks did not say then who deleted. A known merge comes first, and otherwise the owed delete takes the file."""
-    when = storage.audio_purge._MARKS_SAY_WHO - timedelta(hours=hours)
+    when = storage.audio_purge.MARKS_SAY_WHO - timedelta(hours=hours)
     mark_of(plane, 'c').set({'deleted_at': when, 'created_at': when, 'started_at': when})
     if merged:
         card(plane, 'n')
@@ -881,3 +914,120 @@ def test_a_merged_source_does_not_take_what_its_words_left_to_another(plane, buc
             assert blob.exists() == (order == 'cn' and not index)
         else:
             assert blob.exists() == (not index or final == 'unreadable')
+
+
+@pytest.mark.parametrize('sent_to', ['unknown', 'n'])
+@pytest.mark.parametrize('others', ['none', 'lives', 'deleted later'])
+def test_a_delete_before_the_file_named_it_is_not_forgotten(plane, bucket, sent, monkeypatch, sent_to, others):
+    monkeypatch.setattr(follow, '_OWES_SINCE', 0)
+    for cid in 'cn':
+        card(plane, cid)
+    blob = original(plane, bucket, cid=sent_to)
+    link = left_waiting(plane, blob, 'waiting', 30)
+    owner_deletes(plane, 'c')
+    if others == 'none':
+        owner_deletes(plane, 'n')
+    link.update({'state': 'ready', 'ids': ['c'] if sent_to == 'n' else ['c', 'n']})
+    before = {row.id for row in records(plane)}
+    follow.deliver(plane.client, bucket, link.get())
+    assert not link.get().exists and blob.exists()
+    owed = [row.get().get('original_id') for row in records(plane) if row.id not in before]
+    assert 'c' in owed and set(owed) <= {'c', 'n'}
+    for row in records(plane):
+        due(row)
+        _pass(sent)
+    assert blob.exists() == (others != 'none')
+    assert [row.get().get('last_outcome') for row in records(plane)] == ([] if others == 'none' else ['shared'])
+    if others == 'deleted later':
+        owner_deletes(plane, 'n')
+        assert not blob.exists() and not records(plane)
+
+
+@pytest.mark.parametrize('how', ['switch off', 'an older upload', 'paused', 'nobody knows who deleted'])
+def test_what_a_late_link_records_erases_nothing_by_itself(plane, bucket, sent, monkeypatch, how):
+    monkeypatch.setattr(follow, '_OWES_SINCE', time.time() + (60 if how == 'an older upload' else -60))
+    card(plane, 'c')
+    blob = original(plane, bucket, cid='unknown')
+    link = register(plane, blob)
+    if how == 'nobody knows who deleted':
+        plane.client.document(f'users/{plane.uid}/conversations/c').delete()
+        plane.client.document(f'users/{plane.uid}/deleted_conversations/c').set({'deleted_at': jobs._now()})
+    else:
+        owner_deletes(plane, 'c')
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', str(how != 'switch off').lower())
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', str(how == 'paused').lower())
+    link.update({'state': 'ready', 'ids': ['c']})
+    follow.deliver(plane.client, bucket, link.get())
+    assert not link.get().exists and len(records(plane)) == (how not in ('switch off', 'an older upload'))
+    for row in records(plane):
+        due(row)
+        assert ('"paused"' if how == 'paused' else '"shared"') in _pass(sent)[0][1]
+    assert blob.exists()
+
+
+@pytest.mark.parametrize('hours, owed', [(1, False), (0, False), (-1, True), (None, False)])
+@pytest.mark.parametrize('merged', [True, False])
+def test_a_link_records_no_delete_whose_mark_cannot_say_who(plane, bucket, sent, monkeypatch, hours, owed, merged):
+    """``d`` went into ``m`` by itself, and ``m`` into another one by hand. That merge left such a mark for ``d``."""
+    monkeypatch.setattr(follow, '_OWES_SINCE', 0)
+    when = None if hours is None else storage.audio_purge.MARKS_SAY_WHO - timedelta(hours=hours)
+    if merged:
+        card(plane, 'd', started_at=when, sync_merged_into='m', deleted=True)
+        tombstones.record_deletion(plane.uid, 'd', voice_samples_too=None)
+        mark_of(plane, 'd').update({'deleted_at': when})
+        plane.client.document(f'users/{plane.uid}/conversations/d').delete()
+        merged_by_hand(plane, 'm', 'n')
+    else:
+        mark_of(plane, 'd').set({'deleted_at': when, 'created_at': when})
+    blob = original(plane, bucket, cid='unknown')
+    link = register(plane, blob)
+    link.update({'state': 'ready', 'ids': ['d']})
+    follow.deliver(plane.client, bucket, link.get())
+    assert not link.get().exists and len(records(plane)) == owed
+    for row in records(plane):
+        due(row)
+        assert '"shared"' in _pass(sent)[0][1]
+    assert blob.exists()
+
+
+def test_late_originals_are_counted_and_listed(plane, bucket, sent, monkeypatch, capsys):
+    stock = lambda state: ORIGINAL_STOCK.labels(state)._value.get()
+    now = jobs._now()
+    for index, days in enumerate([14, 16, 40, 20]):
+        cid = f'talk{index}'
+        card(plane, cid)
+        left_waiting(plane, original(plane, bucket, cid=cid, name=cid), 'waiting', days, wait_reason='private words')
+        owner_deletes(plane, cid)
+        (row,) = [row for row in records(plane) if row.get().get('original_id') == cid]
+        row.update({'original_open': now - timedelta(days=days, minutes=1), 'round': days})
+    links.pending(plane.client, plane.uid, 'other').set(
+        {'owner': plane.uid, 'state': 'unresolved', 'paths': [f'raw-sync/{plane.uid}/x']}
+    )
+    links.pending(plane.client, plane.uid, 'done').set({'owner': plane.uid, 'state': 'covered'})
+    assert not _pass(sent)
+    assert (stock('open'), stock('late')) == (4, 3)
+
+    monkeypatch.setattr(list_late_originals.firestore, 'Client', lambda **target: plane.client)
+    list_late_originals.main(['--project', plane.client.project, '--most', '2'])
+    out = capsys.readouterr().out
+    first, *listed = map(json.loads, out.splitlines())
+    assert first == {'late': 3, 'listed': 2, 'limit_days': 15}
+    assert [(row['days'], row['asked'], row['answer']) for row in listed] == [(40, 40, 'open'), (20, 20, 'open')]
+    assert all(row['links'] == {'unresolved': 1, 'waiting:other': 1} for row in listed)
+    assert not any(word in out for word in (plane.uid, 'talk', 'raw-', 'private'))
+    assert len(records(plane)) == 4
+
+
+def test_the_list_has_an_end_and_reads_only_the_links_of_its_owner(plane, monkeypatch):
+    now = jobs._now()
+    for index in range(3):
+        row = {'originals': True, 'original_owner': plane.uid, 'original_open': now - timedelta(days=20 + index)}
+        plane.client.collection(queue.SESSION_AUDIO_COLLECTION).document(f'late{index}').set(row)
+    for owner, state in [(plane.uid, 'ready'), (plane.uid, 'unresolved'), ('someone else', 'waiting')]:
+        links.pending(plane.client, owner, state).set({'owner': owner, 'state': state})
+    monkeypatch.setattr(list_late_originals, 'MOST', 2)
+    total, listed = list_late_originals.late(plane.client, now, 5)
+    assert total == 3 and [row['days'] for row in listed] == [22, 21]
+    assert all(row['links'] == {'ready': 1, 'unresolved': 1} for row in listed)
+    monkeypatch.setattr(list_late_originals, 'LINKS', 1)
+    assert [sum(row['links'].values()) for row in list_late_originals.late(plane.client, now, 5)[1]] == [1, 1]

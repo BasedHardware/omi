@@ -9,6 +9,7 @@ import inspect
 import logging
 import hashlib
 from dataclasses import dataclass, field
+from datetime import timedelta
 import threading
 import time
 
@@ -156,7 +157,8 @@ POST_WINDOW_CENSUS_OBSERVED_AT = Gauge(
 
 ORIGINAL_DECISIONS = Counter('omi_sync_original_cleanup_total', 'Archive cleanup decisions', ['outcome'])
 ORIGINAL_STOCK = Gauge('omi_sync_original_cleanup_records', 'Archive cleanup records', ['state'])
-# Nearly every upload has found its conversations by then. An older record stays owed and counts as overdue.
+# Nearly every upload has found its conversations by then. An older record stays owed, counts as overdue and late,
+# and is on the list of scripts/list_late_originals.py.
 ORIGINAL_OPEN_LIMIT = 15 * 86400
 ORIGINAL_AGE = Gauge('omi_sync_original_cleanup_oldest_seconds', 'Oldest open archive cleanup age')
 
@@ -185,8 +187,9 @@ def observe_session_audio_overdue(collection, now) -> None:
         age = (now - oldest.get('original_open')).total_seconds() if oldest else 0
         ORIGINAL_AGE.set(max(0, age))
         overdue |= age >= ORIGINAL_OPEN_LIMIT
+        late = active.where(filter=FieldFilter('original_open', '<=', now - timedelta(seconds=ORIGINAL_OPEN_LIMIT)))
         shared = collection.where(filter=FieldFilter('last_outcome', '==', 'shared'))
-        for label, query in [('open', active), ('shared', shared)]:
+        for label, query in [('open', active), ('late', late), ('shared', shared)]:
             ORIGINAL_STOCK.labels(label).set(query.count().get(timeout=5, retry=None)[0][0].value)
         result = 'overdue' if overdue else 'clear'
     except Exception as error:  # noqa: BLE001 - a failed count is counted and must not stop the dispatch

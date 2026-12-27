@@ -1,6 +1,6 @@
 from types import SimpleNamespace
-from datetime import timedelta
-from unittest.mock import Mock
+from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock, call
 
 import pytest
 from google.api_core.exceptions import NotFound, PreconditionFailed
@@ -83,17 +83,22 @@ def test_delivery_interleavings(store, monkeypatch, when, event):
     ref = waiting(store, state='ready', ids=['source'])
     b, blob = bucket()
     monkeypatch.setattr(links, 'manual_target', lambda *a: 'target' if event.startswith('manual') else None)
+    owed = Mock()
+    monkeypatch.setattr(follow.jobs, 'owe_originals', owed)
+    monkeypatch.setattr(follow, '_OWES_SINCE', 1)
+
+    deleted = {'deleted_at': datetime.now(timezone.utc)}
 
     def mutate(**kwargs):
         if event == 'delete':
-            store.rows[(*MARK, 'source')] = {'deleted': True}
+            store.rows[(*MARK, 'source')] = deleted
         else:
             if event.startswith('merge'):
                 store.rows[SOURCE] = {'deleted': True, 'sync_merged_into': 'target'}
             else:
                 store.rows.pop(SOURCE)
             if event.endswith('delete'):
-                store.rows[(*MARK, 'target')] = {'deleted': True}
+                store.rows[(*MARK, 'target')] = deleted
             elif event != 'gone':
                 store.rows[TARGET] = {'deleted': False}
 
@@ -121,6 +126,10 @@ def test_delivery_interleavings(store, monkeypatch, when, event):
         follow.deliver(store, b, snapshot(ref))
     assert ref.path not in store.rows
     assert links.final_ids(blob.metadata) == ({'source'} if event == 'delete' else {'source', 'target'})
+    end = 'source' if event == 'delete' else 'target'
+    due = [call('owner', end, 'open', firestore_client=store)] if event.endswith('delete') else []
+    # A repeated delivery owes the same again, which changes nothing.
+    assert owed.call_args_list[:1] == due and all(again in due for again in owed.call_args_list)
     assert blob.metadata['conversation_id'] == 'hint'
     assert blob.patch.call_args.kwargs['if_generation_match'] == 4
     assert blob.patch.call_args.kwargs['if_metageneration_match'] == 7

@@ -158,8 +158,8 @@ def _original_schedule(at):
     return {'original_due': at, 'original_overdue_at': at + OVERDUE_AFTER}
 
 
-def owe_originals(uid, cid, outcome):
-    client = get_firestore_client()
+def owe_originals(uid, cid, outcome, *, firestore_client=None):
+    client = firestore_client if firestore_client is not None else get_firestore_client()
     job = hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40]
     ref = _ref(client, job)
     now = _now()

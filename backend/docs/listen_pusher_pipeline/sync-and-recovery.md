@@ -1096,16 +1096,20 @@ Owner deletes revisit matching originals after pending archive delivery. An orig
 link of it is `waiting`, `ready` or `unresolved`, however old: time alone never allows an erasure. The
 delete stays owed, asks again at most a day later and runs once the links are settled. While
 `CONVERSATIONS_V3_AUDIO_PURGE_PAUSED` is on it asks again but erases nothing. Shared work stays outside
-dispatch and overdue scans.
+dispatch and overdue scans. A delete can also come before the original names its conversation. Then the
+link records that delete as owed when it brings the name (uploads since 28 December, deletes since
+27 December).
 An original stays while a conversation that it names lives. A merged conversation counts as the one it
 went into, also when its owner deleted it after the merge, and an unknown one as living. So does one
 whose card was gone before its delete: a merge can have had its words. The last of the owner's deletes
 takes the file, in any order: each delete looks at the account's `shared` records again, for ten seconds
-at most, and retires those with nothing left. Records are never swept on their own, so a file whose
-conversations are all gone waits for the next delete.
+at most, and retires those with nothing left.
 Turning the switch off restores inline cleanup and registration while existing queue records continue.
 
 Use daily increases of `omi_sync_original_cleanup_total` by outcome and the latest
 `omi_sync_original_cleanup_records` by state and `omi_sync_original_cleanup_oldest_seconds` from the
 dispatcher. The existing session audio alert includes a cleanup with no answer an hour after its due
-time, or open for more than 15 days, a pause included. `lookup_limit` counts accounts with too many pending links to check.
+time, or open for more than 15 days, a pause included. The state `late` counts the latter.
+`scripts/list_late_originals.py` lists the oldest 100 of them, read-only and without any content: age, times
+asked, last answer, and the open links of the account by reason. Settle the reason, never delete a record.
+`lookup_limit` counts accounts with too many pending links to check.

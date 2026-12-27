@@ -12,7 +12,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from prometheus_client import Counter, Gauge
 
 from config.record_audio import record_identity
-from database import archive_links as links
+from database import archive_links as links, audio_purge, conversation_tombstones, session_audio_purge_jobs as jobs
 from database._client import get_firestore_client
 from database.sync_content_documents import sync_content_document
 from utils.executors import run_blocking, storage_executor
@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 _next_counts = 0.0
 # Only new originals participate. A create-only upload can reuse a much older generation.
 _FIRST_CREATION = datetime(2026, 12, 25, 18, 51, tzinfo=timezone.utc)
+# For uploads since then, a link records the owner's delete that came before the file named the conversation.
+_OWES_SINCE = datetime(2026, 12, 28, tzinfo=timezone.utc).timestamp()
 
 
 def _load_original(blob, uid):
@@ -88,6 +90,13 @@ def _retired(row, outcome):
         OUTCOMES.labels(_outcome(row, outcome), within).inc()
 
 
+def _owner_deleted(client, uid, cid, tx):
+    """Whether a link may record this delete. An older mark does not say who started it, so it can be a merge's."""
+    marks = client.collection('users').document(uid).collection(conversation_tombstones.COLLECTION)
+    since = (marks.document(cid).get(transaction=tx).to_dict() or {}).get('deleted_at')
+    return isinstance(since, datetime) and since > audio_purge.MARKS_SAY_WHO
+
+
 def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partial, gone=False):
     """The final deletion and redirect reads share the queue acknowledgement transaction."""
     ref = snapshot.reference
@@ -110,6 +119,10 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
         resolved = dict(edges)
         states = [links.resolve(client, uid, cid, tx, resolved) for cid in applied]
         deleted = {cid for cid, state in states if state == 'deleted'}
+        if links.cleanup_enabled() and row['since'] >= _OWES_SINCE:
+            for cid in [cid for cid in deleted if _owner_deleted(client, uid, cid, tx)]:
+                # Its delete came before the file named it, so nothing is owed yet. Recorded before this link can go.
+                jobs.owe_originals(uid, cid, 'open', firestore_client=client)
         now = time.time()
         if suppressed:
             debt = ref.parent.document(links.key('missed', uid, blob.name, str(blob.generation)))
