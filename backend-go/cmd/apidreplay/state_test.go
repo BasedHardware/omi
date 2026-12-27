@@ -215,6 +215,20 @@ func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string
 				t.Fatal(getErr)
 			}
 			value = text
+		case "zset":
+			items, readErr := rdb.Do(ctx, "ZRANGE", key, "0", "-1", "WITHSCORES")
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			var pairs [][]any
+			for i := 0; i < len(items.Items); i += 2 {
+				score, parseErr := strconv.ParseFloat(items.Items[i+1].Str, 64)
+				if parseErr != nil {
+					t.Fatal(parseErr)
+				}
+				pairs = append(pairs, []any{items.Items[i].Str, score})
+			}
+			value = pairs
 		case "set":
 			members, membersErr := rdb.SMembers(ctx, key)
 			if membersErr != nil {

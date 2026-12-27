@@ -224,6 +224,30 @@ func (b *batch) insights() (apix.Unit, error) {
 	return insights.Unit(insightstore.New(b.docs, clock.System{}, rand.Text, b.cursorKey, b.cursorTTL)), nil
 }
 
+func (b *batch) promoter() (stagedtaskstore.Promoter, error) {
+	if b.mode == 0 {
+		return stagedtaskstore.Promoter{}, nil
+	}
+	s, err := stagedtaskstore.NewResolution(b.docs, b.redis, clock.System{})
+	if err != nil {
+		return stagedtaskstore.Promoter{}, err
+	}
+	return stagedtaskstore.Promoter{ResolutionStore: s, Items: b.itemStore().Invalidator(),
+		RemindersDisabled: stagedtaskstore.ReminderPolicyDisabled(os.LookupEnv("ACTION_ITEM_REMINDER_REDESIGN_ENABLED")),
+		EmptyTTL:          stagedtaskstore.PromotionTTL(os.Getenv("OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED"), os.Getenv("OMI_STAGED_PROMOTE_LONG_TTL_ENABLED")),
+	}, nil
+}
+
+func (b *batch) createCandidate() (apix.Unit, error) {
+	store, err := b.promoter()
+	return stagedtasks.CreateUnit(store), err
+}
+
+func (b *batch) staging() (apix.Unit, error) {
+	store, err := b.promoter()
+	return stagedtasks.WritesUnit(store), err
+}
+
 func (b *batch) tasks() (apix.Unit, error) {
 	c := clock.System{}
 	u, err := stagedtasks.Unit(stagedtaskstore.New(b.docs), c)
@@ -287,6 +311,14 @@ func (b *batch) content() (apix.Unit, error) {
 func (b *batch) frames() (apix.Unit, error) {
 	s := screenframestore.Store{Docs: b.docs, Clock: clock.System{}, Codec: crypt.New(b.secret)}
 	return screenframes.Unit(screenframes.Ports{Activity: s, Requests: s, Promotions: s, Screenshots: s, NewID: rand.Text}), nil
+}
+
+func (b *batch) workIntents() (apix.Unit, error) {
+	return workstreams.IntentUnit(workstreamstore.Intents{Store: workstreamstore.New(b.docs, clock.System{}, nil), Items: b.itemStore().Invalidator()}), nil
+}
+
+func (b *batch) workstreamDetail() (apix.Unit, error) {
+	return workstreams.DetailUnit(workstreamstore.New(b.docs, clock.System{}, nil).Detail(goalstore.WorkstreamTasks)), nil
 }
 
 func (b *batch) workstreams() (apix.Unit, error) {
