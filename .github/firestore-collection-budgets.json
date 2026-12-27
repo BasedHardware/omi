@@ -35,6 +35,17 @@
   },
   "budgets": [
     {
+      "collection": "audio_erasure_debt_windows",
+      "owner": "Backend Sync",
+      "unit": "one completed UTC rotation",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 1,
+      "basis": "planning-bound",
+      "source": "backend/database/audio_erasure_debt.py writes one summary per completed rotation in the cursor batch. Zero summary reads by the writer. Reserve one point read per day for reporting. Retries replace the same window.",
+      "ttl_field": "expires_at",
+      "reviewed": "2026-12-27"
+    },
+    {
       "collection": "marketplace_drafts",
       "owner": "Marketplace",
       "unit": "one queue refresh or one draft write",

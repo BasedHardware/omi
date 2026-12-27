@@ -4,6 +4,8 @@ No intent is manufactured here. A cursor advances even past blocked owners so
 repeated bounded pages eventually cover every pre-existing obligation.
 """
 
+from datetime import datetime
+from typing import Any
 import os
 
 from google.cloud import firestore
@@ -151,7 +153,9 @@ def fleet_snapshot(firestore_client=None, timeout: float | None = None) -> dict:
     }
 
 
-def retained_page(before, *, after=None, limit=800, firestore_client=None):
+def retained_page(
+    before: datetime, *, after: dict | None = None, limit: int = 800, firestore_client: Any = None
+) -> list[Any]:
     """Only dated, terminal sources. The cursor survives erasure of its last row."""
     client = firestore_client or get_firestore_client()
     query = client.collection_group('stt_cap_holds').where(filter=firestore.FieldFilter('retained_at', '<=', before))
@@ -165,6 +169,7 @@ def retained_page(before, *, after=None, limit=800, firestore_client=None):
             'failed_reconciliation',
             'retained_conversation_ids',
             'retained_segments',
+            'retained_links_complete',
             'batch_job_id',
             'whole_audio_job',
             'text_coverage',

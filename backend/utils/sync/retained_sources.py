@@ -1,7 +1,7 @@
 """Revisit settled sources after a storage choice or a completed owner deletion."""
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 import logging
 import time
@@ -9,7 +9,13 @@ import time
 from google.api_core.exceptions import FailedPrecondition
 from google.cloud import firestore
 
-from database import cap_hold_redrive as store, conversation_sources
+from database import (
+    archive_links,
+    audio_erasure_debt,
+    cap_hold_redrive as store,
+    conversation_sources,
+    conversation_tombstones,
+)
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.batch_pipeline import go_session
 from utils.sync import cap_hold, cap_hold_erasure, cap_hold_recovery
@@ -31,8 +37,8 @@ def _settled(row: dict[str, Any]) -> bool:
 
 
 def _links(row: dict[str, Any]) -> set[str]:
-    # A destination for one gap or one of several units cannot authorize erasing
-    # the rest. Older admissions have no proof of the untrimmed input.
+    # Recheck even a positive marker. Before the marker existed, only a
+    # single untrimmed segment with a single destination was conclusive.
     ids = row.get('retained_conversation_ids')
     job = row.get('batch_job_id')
     if (
@@ -46,10 +52,44 @@ def _links(row: dict[str, Any]) -> set[str]:
         or not go_session.is_handle(job)
         or row.get('whole_audio_job') != job
         or type(row.get('retained_segments')) is not int
-        or row['retained_segments'] != 1
+        or len(ids) != len(set(ids))
+        or row['retained_segments'] != len(ids)
+        or row.get('retained_links_complete', len(ids) == 1) is not True
     ):
         return set()
     return set(ids)
+
+
+def _terminal(client: Any, uid: str, cid: str) -> str | None:
+    seen = set()
+    while conversation_sources.names_a_document(cid) and cid not in seen and len(seen) < 32:
+        seen.add(cid)
+        target, state = archive_links.resolve(client, uid, cid)
+        if state != 'deleted' or not conversation_sources.names_a_document(target):
+            return None
+        if conversation_tombstones.deletion_of(client, uid, target):
+            return target
+        # A merge can leave only its marker after the source card is gone.
+        marker = client.collection('users').document(uid).collection('deleted_conversations').document(target)
+        mark = marker.get(timeout=5, retry=None).to_dict() or {}
+        if mark.get('legal_hold_deferred'):
+            return None
+        cid = mark.get('sync_merged_into')
+        if not cid and mark.get('kept_by_merge'):
+            cid = archive_links.manual_target(client, uid, target, None)
+        if not isinstance(cid, str):
+            return None
+    return None
+
+
+def _deleted(uid: str, ids: set[str]) -> set[str]:
+    client = cap_hold.get_firestore_client()
+    ends = {cid: _terminal(client, uid, cid) for cid in ids}
+    targets = {end for end in ends.values() if end}
+    if not targets:
+        return set()
+    removed = conversation_sources.deletions_carried_out(uid, targets, client=client)
+    return {cid for cid, end in ends.items() if end in removed}
 
 
 def _authorized(uid: str, row: dict[str, Any]) -> bool:
@@ -60,7 +100,7 @@ def _authorized(uid: str, row: dict[str, Any]) -> bool:
     ids = _links(row)
     # The app sends DELETE only after Undo ends. A pending marker, merge
     # or queued deletion alone is not a carried-out owner deletion.
-    return bool(ids) and conversation_sources.deletions_carried_out(uid, ids) == ids
+    return bool(ids) and _deleted(uid, ids) == ids
 
 
 def _visit(snap: Any, choices: dict[str, bool], deleted: dict[str, dict[str, bool]], owner: str | None = None) -> str:
@@ -82,10 +122,10 @@ def _visit(snap: Any, choices: dict[str, bool], deleted: dict[str, dict[str, boo
         seen = deleted.setdefault(uid, {})
         missing = ids.difference(seen)
         if missing:
-            confirmed = conversation_sources.deletions_carried_out(uid, missing)
+            confirmed = _deleted(uid, missing)
             seen.update({key: key in confirmed for key in missing})
         if not all(seen[key] for key in ids):
-            return 'kept'
+            return 'partial' if any(seen[key] for key in ids) else 'kept'
     return 'erased' if cap_hold_erasure.erase_retained(uid, snap, _authorized) else 'changed'
 
 
@@ -102,14 +142,15 @@ def _check(rows: list[Any], owner: str | None = None) -> Any:
         if time.monotonic() >= deadline:
             break
     logger.info(
-        'event=cap_retained_recheck trigger=%s visited=%d erased=%d unknown_link=%d deferred=%d',
+        'event=cap_retained_recheck trigger=%s visited=%d erased=%d unknown_link=%d partial=%d deferred=%d',
         'owner' if owner else 'daily',
         sum(counts.values()),
         counts['erased'],
         counts['unknown_link'],
+        counts['partial'],
         counts['deferred'] + counts['invalid'] + counts['changed'],
     )
-    return last
+    return last, counts
 
 
 def owner_rows(uid: str, conversation_id: str | None) -> list[Any]:
@@ -145,14 +186,39 @@ def daily_page():
         except FailedPrecondition:
             logger.error('event=cap_retained_recheck trigger=daily outcome=index_unavailable')
             return
-        last = _check(rows)
+        last, counts = _check(rows)
+        totals = Counter(previous.get('totals') or {})
+        totals.update(
+            unknown_link=counts['unknown_link'],
+            partial=counts['partial'],
+            deferred=counts['deferred'] + counts['changed'] + counts['invalid'],
+        )
         done = len(rows) < PAGE and (not rows or last is rows[-1])
         after = None if done else {'path': last.reference.path, 'at': last.to_dict()['retained_at']}
-        fields = {'after': after, 'completed': today if done else None, 'before': None if done else before}
+        start = previous.get('window_start') or before - timedelta(days=1)
+        fields = {
+            'after': after,
+            'completed': today if done else None,
+            'before': None if done else before,
+            'totals': {} if done else dict(totals),
+            'window_start': before if done else start,
+        }
+        batch = client.batch()
+        if done:
+            audio_erasure_debt.add_cap_window(
+                batch,
+                client,
+                start,
+                before,
+                unknown_link=totals['unknown_link'],
+                partial=totals['partial'],
+                deferred=totals['deferred'],
+            )
         # A crash replays the last page. A slower overlapping pass cannot rewind it.
         if progress.exists:
-            cursor.update(fields, option=firestore.LastUpdateOption(progress.update_time), timeout=5, retry=None)
+            batch.update(cursor, fields, option=firestore.LastUpdateOption(progress.update_time))
         else:
-            cursor.create(fields, timeout=5, retry=None)
+            batch.create(cursor, fields)
+        batch.commit(timeout=5, retry=None)
     except Exception:
         logger.warning('event=cap_retained_recheck trigger=daily outcome=deferred')

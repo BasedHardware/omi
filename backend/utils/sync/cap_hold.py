@@ -471,6 +471,8 @@ def _read_single_audio(uid: str, row: dict[str, Any], path: str) -> None:
 
 @object_get_reader(Reader.SYNC_RECOVERY)
 def read_audio(uid: str, row: dict[str, Any], path: str) -> None:
+    if row.get('state') == 'retained':
+        raise ValueError('retained source is not available for recovery')
     if row.get('source_slice'):
         return _read_source_slice(uid, row, path)
     if row.get('audio_codec') == 'ogg_opus':

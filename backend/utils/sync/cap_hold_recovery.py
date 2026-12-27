@@ -439,6 +439,10 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
 
 
 def storage_disabled(uid: str) -> bool:
+    return _storage_disabled(uid)
+
+
+def _storage_disabled(uid: str) -> bool:
     owner = cap_hold.get_firestore_client().collection('users').document(uid)
     data = owner.get(field_paths=['private_cloud_sync_enabled'], timeout=2, retry=None).to_dict() or {}
     return data.get('private_cloud_sync_enabled') is False
@@ -491,14 +495,42 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
             ):
                 return {}
             result = status['result']
+            # Go contributes at most one destination per chunk and deduplicates
+            # its lists. Only a distinct destination per segment proves full coverage.
+            segments = receipt['segments']
+            complete = (
+                row.get('whole_audio_job') == job == receipt.get('job_id')
+                and receipt.get('projected') is True
+                and receipt.get('cancelled') is False
+                and not any(row.get(k) for k in ('text_coverage', 'source_slice', 'audio_parts'))
+                and type(status.get('total_segments')) is int
+                and all(
+                    type(obj.get(key)) is int and obj[key] == expected
+                    for obj, key, expected in (
+                        (status, 'successful_segments', segments),
+                        (status, 'processed_segments', segments),
+                        (status, 'failed_segments', 0),
+                        (result, 'failed_segments', 0),
+                        (result, 'total_segments', segments),
+                    )
+                )
+                and result.get('errors') == []
+                and isinstance(result.get('new_memories'), list)
+                and isinstance(result.get('updated_memories'), list)
+            )
         else:
+            complete = False
             result = receipt if job else row.get('recovery_response') or {}
         new, updated = result.get('new_memories', []), result.get('updated_memories', [])
         if not isinstance(new, list) or not isinstance(updated, list):
             return {}
         ids = sorted(set(new + updated))
         if ids and len(ids) <= 128 and all(isinstance(key, str) and 0 < len(key) <= 128 for key in ids):
-            return {'retained_conversation_ids': ids, 'retained_segments': result.get('total_segments')}
+            return {
+                'retained_conversation_ids': ids,
+                'retained_segments': result.get('total_segments'),
+                'retained_links_complete': complete and len(ids) == len(new + updated) == result['total_segments'],
+            }
     except Exception:
         logger.warning('event=cap_hold_retention outcome=link_unknown')
     return {}
@@ -520,6 +552,7 @@ def _retain_source(uid: str, snapshot: Any, row: dict, receipt: dict, reason: st
             'cleanup_pending': False,
             'retention_reason': reason,
             'retained_at': firestore.SERVER_TIMESTAMP,
+            'retained_links_complete': False,
             **links,
             'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT,
         },
@@ -537,7 +570,7 @@ def _erase_after_processing(uid: str, snapshot: Any, row: dict, receipt: dict | 
             saved = None
         if saved is not True:
             try:
-                disabled = storage_disabled(uid)
+                disabled = _storage_disabled(uid)
             except Exception:
                 disabled, saved = False, None
             if not disabled:
