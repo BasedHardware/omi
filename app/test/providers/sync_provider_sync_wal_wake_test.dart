@@ -75,11 +75,11 @@ class _FakeWalService implements IWalService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('stale phone WAL inventory is reported to upload-health monitoring', () async {
+  test('old imports trigger upload health only after an observed wait', () async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     SyncRateLimiter.instance.clear();
-    final now = DateTime.utc(2026, 9, 26, 12);
+    var now = DateTime.utc(2026, 9, 26, 12);
     final events = <String>[];
     var recoveryWakes = 0;
     final monitor = CaptureWedgeMonitor(
@@ -107,6 +107,11 @@ void main() {
     await provider.initialized;
     await pumpEventQueue();
 
+    expect(recoveryWakes, 0);
+    expect(monitor.uploadStall, isNull);
+    now = now.add(const Duration(hours: 3));
+    await provider.refreshWals();
+    await pumpEventQueue();
     expect(recoveryWakes, 1);
     expect(events, contains('Capture Wedge Detected'));
     // Upload silence is telemetry-only; the pending-transcriptions chip is its user-facing surface.
