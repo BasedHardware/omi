@@ -1,14 +1,19 @@
 """Regression cases for the path-only full-suite fallback."""
 
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 BACKEND = Path(__file__).resolve().parents[2]
 # The CLI imports backend_import_graph from its script directory.
 with patch.object(sys, 'path', [str(BACKEND), str(BACKEND / 'scripts'), *sys.path]):
     from scripts import select_emulator_proofs as selector
+    from testing import required_proof
 
 
 class SelectorTest(unittest.TestCase):
@@ -63,10 +68,66 @@ class SelectorTest(unittest.TestCase):
             command = proofs[index][2]
             self.assertIn(path, command.split())
             self.assertNotIn('-k', command.split())
+            self.assertIn('testing.required_proof', command.split())
+            self.assertEqual('--postgres' in command.split(), filename.endswith('_postgres.py'))
             if filename.endswith('_postgres.py'):
                 self.assertIn('OMI_REQUIRE_STORE_BACKENDS=emulator,postgres', command.split())
                 self.assertIn('-u OMI_TEST_POSTGRES_DSN', command)
                 self.assertIn('-u OMI_TEST_POSTGRES_IAM', command)
+
+    def test_required_proof_rejects_a_different_postgres_version_before_running_tests(self):
+        connect = MagicMock()
+        connect.return_value.__enter__.return_value.info.server_version = 160015
+        with patch.object(required_proof, 'postgres_connect', return_value=connect), patch.object(
+            required_proof.pytest, 'main'
+        ) as run_tests, patch.object(sys, 'argv', ['required_proof', '--postgres', 'test_pg.py']):
+            self.assertEqual(required_proof.main(), 1)
+            run_tests.assert_not_called()
+
+    def test_runner_rejects_incomplete_proofs_even_when_pytest_returns_success(self):
+        # Run the real shell and pytest in an empty backend with one synthetic proof.
+        label = 'memory outbox erasure'
+        index = next(i for i, proof in enumerate(selector.inventory()) if proof[0] == label)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            runner = root / 'scripts/run-emulator-proofs.sh'
+            runner.parent.mkdir()
+            shutil.copyfile(BACKEND / 'scripts' / runner.name, runner)
+            proof = root / 'tests/integration/test_memory_outbox_erasure_firestore.py'
+            proof.parent.mkdir(parents=True)
+            passing = 'def test_runs(): pass\n'
+            skipped = 'def test_skips(): pytest.skip("injected")\n'
+            for body, options, expected in (
+                (passing, '', 'PASS'),
+                (passing + skipped, '', 'FAIL'),
+                (skipped, '', 'FAIL'),
+                (passing, '--collect-only', 'FAIL'),
+                (passing + 'def test_other(): pass\n', '-k runs', 'FAIL'),
+                ('', '', 'FAIL'),
+            ):
+                with self.subTest(body=body, options=options):
+                    proof.write_text('import pytest\n' + body)
+                    result = subprocess.run(
+                        ['bash', str(runner)],
+                        env=dict(
+                            os.environ,
+                            PYTHON=sys.executable,
+                            PYTHONPATH=str(BACKEND),
+                            PYTEST_DISABLE_PLUGIN_AUTOLOAD='1',
+                            PYTEST_ADDOPTS=options,
+                            FIRESTORE_EMULATOR_HOST='127.0.0.1:1',
+                            EMULATOR_PROOF_SELECTION=str(index),
+                            EMULATOR_PROOF_SHARD='',
+                        ),
+                        capture_output=True,
+                        text=True,
+                        timeout=20,
+                    )
+                    self.assertEqual(result.returncode, int(expected == 'FAIL'), result.stdout + result.stderr)
+                    self.assertIn(f'{expected} {label}', result.stdout)
+                    if body == passing + skipped:
+                        self.assertIn('1 passed, 1 skipped', result.stdout)
+                        self.assertIn('Incomplete proof', result.stdout)
 
     def test_pushd_recordings(self):
         proofs = list(selector.inventory())
