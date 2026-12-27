@@ -101,8 +101,8 @@ struct CapturePlaybackArtifact: Equatable, Sendable {
 
 extension CapturePlaybackResolution {
   /// Media offset for a transcript moment, or nil when this resolution cannot
-  /// place the moment exactly. Mirrors `CaptureTranscriptFollowPolicy`, which
-  /// already treats a sole-part fallback's media time as capture time.
+  /// place the moment exactly. `CaptureTranscriptFollowPolicy` is the same rule
+  /// in the other direction.
   func playbackOffset(forWallOffset wallOffset: TimeInterval) -> TimeInterval? {
     switch self {
     case .readyAggregate(let artifact):
@@ -121,11 +121,8 @@ enum CaptureTranscriptFollowPolicy {
     switch resolution {
     case .readyAggregate(let artifact):
       return artifact.wallOffset(forArtifactOffset: playbackOffset)
-    case .fileFallback:
-      // The fallback is exposed only as a single capture part, whose media
-      // timeline begins at the capture's first transcript timestamp.
-      return max(0, playbackOffset)
-    case .pending, .locked, .unavailable, .noAudio:
+    case .fileFallback, .pending, .locked, .unavailable, .noAudio:
+      // A part without a known place in the capture says nothing about which line is playing.
       return nil
     }
   }

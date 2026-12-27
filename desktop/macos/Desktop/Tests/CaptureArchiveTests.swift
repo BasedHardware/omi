@@ -242,7 +242,7 @@ final class CaptureArchiveTests: XCTestCase {
     XCTAssertNil(artifact.wallOffset(forArtifactOffset: 13))
   }
 
-  func testTranscriptFollowMapsPlaybackAcrossAggregateSpansAndFileFallback() {
+  func testTranscriptFollowsPlaybackOnlyWhereTheServerPlacedTheAudio() {
     let segments = [
       TranscriptSegment(
         id: "first", text: "First", speaker: "SPEAKER_1", isUser: false, personId: nil, start: 12,
@@ -270,11 +270,12 @@ final class CaptureArchiveTests: XCTestCase {
       CaptureTranscriptFollowPolicy.activeSegmentID(
         atPlaybackOffset: 30, resolution: aggregate, segments: segments)
     )
-    XCTAssertEqual(
-      CaptureTranscriptFollowPolicy.activeSegmentID(
-        atPlaybackOffset: 17.5, resolution: fallback, segments: segments),
-      "server-second"
-    )
+    for offset in [0, 17.5, 39] {
+      XCTAssertNil(
+        CaptureTranscriptFollowPolicy.activeSegmentID(
+          atPlaybackOffset: offset, resolution: fallback, segments: segments),
+        "Second \(offset) of a part without a known place must not highlight a line")
+    }
   }
 
   func testPlaybackKeepsPendingLockedUnavailableAndFileFallbackHonest() {
