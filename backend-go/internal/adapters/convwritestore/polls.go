@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ type Polls struct {
 	Redis                  *redisx.Client
 	Clock                  clock.Clock
 	Admission              func(context.Context, docstore.TenantReadTx, string, time.Time, bool, bool, bool) (bool, bool)
+	OpenGist               func(string, string) ([]byte, error)
 	Prepare                func(docstore.TenantReadTx, string, time.Time, map[string]any) (map[string]any, error)
 	Experiment             func(context.Context, apix.Call, string) bool
 	mu                     sync.Mutex
@@ -115,13 +117,17 @@ func (s *Polls) noteBeta(ctx context.Context, c docstore.Live, beta bool) (bool,
 }
 
 // Live checks the holdout only when a complete scan found no active window.
-func (s *Polls) Live(ctx context.Context, c apix.Call, beta bool) (bool, map[string]any, error) {
-	beta, err := s.noteBeta(ctx, c, beta)
-	if err != nil {
-		return false, nil, err
-	}
+func (s *Polls) Live(ctx context.Context, c apix.Call, beta, refresh bool) (bool, map[string]any, error) {
 	uid, now := c.Tenant(), s.Clock.Now()
-	capable := s.note(ctx, capablePrefix+uid, now, false)
+	var err error
+	capable := false
+	if refresh {
+		beta, err = s.noteBeta(ctx, c, beta)
+		if err != nil {
+			return false, nil, err
+		}
+		capable = s.note(ctx, capablePrefix+uid, now, false)
+	}
 	var enabled bool
 	var card map[string]any
 	err = s.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
@@ -167,7 +173,8 @@ func (s *Polls) window(tx docstore.TenantReadTx, uid string, now time.Time) (map
 	left := 200
 	for _, start := range []time.Time{recent, now.Add(-2 * time.Hour)} {
 		q := docstore.Stream{Collection: "conversations", Limit: left, Orders: []docstore.ScanOrder{{Field: "finished_at"}},
-			Fields: []string{"id", "structured", "user_title", "data_protection_level", "started_at", "created_at", "finished_at", "status", "tile_state", "v3_derived", "recording", "home_hidden", "deleted", "discarded", "is_locked", "v3_recording_ids", "v3_capture_device_id"},
+			Fields: []string{"id", "structured", "user_title", "data_protection_level", "started_at", "created_at", "finished_at", "status", "tile_state", "v3_derived", "recording", "home_hidden", "deleted", "discarded", "is_locked", "v3_recording_ids", "v3_capture_device_id",
+				"v3_live_title_state", "v3_early_name", "sync_content_revision", "title_locked", "manual_end", "imported", "is_deleted", "v3_owner_deleted", "backfilled", "hidden", "sync_merged_into", "processing_tier", "home_content_invalidated", "pre_pairing_quarantined", "home_hidden_reason", "v3_audio_erased", "v3_recording_text_erased", "v3_silent_recovery"},
 			Filters: []docstore.Filter{
 				{Field: "v3_derived", Operator: "==", Value: true},
 				{Field: "finished_at", Operator: ">=", Value: start},
@@ -193,10 +200,79 @@ func (s *Polls) window(tx docstore.TenantReadTx, uid string, now time.Time) (map
 			return false, nil
 		})
 		if err != nil || best != nil || left == 0 {
+			s.attachOverview(tx, uid, best)
 			return best, best != nil || left > 0, err
 		}
 	}
 	return nil, true, nil
+}
+
+func (s *Polls) attachOverview(tx docstore.TenantReadTx, uid string, card map[string]any) {
+	if gist := s.overview(uid, card); gist != "" && sourcesCurrent(tx, card) {
+		card["early_overview"] = gist
+	}
+}
+
+// Speech may already be stored while the builder still owes the updated card.
+func sourcesCurrent(tx docstore.TenantReadTx, card map[string]any) bool {
+	raw, hasIDs := card["v3_recording_ids"].([]any)
+	state, hasState := card["v3_early_name"].(map[string]any)
+	planned, hasPlan := state["sources"].([]any)
+	if !hasIDs || !hasState || !hasPlan || len(raw) != len(planned) {
+		return false
+	}
+	ids := make([]string, len(raw))
+	for i, value := range raw {
+		id, ok := value.(string)
+		if !ok {
+			return false
+		}
+		ids[i] = id
+	}
+	blocked := []string{"deleted", "is_deleted", "v3_owner_deleted", "discarded", "is_locked", "backfilled", "imported", "sync_merged_into", "home_hidden", "hidden", "home_content_invalidated", "v3_audio_erased", "v3_recording_text_erased", "v3_silent_recovery", "pre_pairing_quarantined", "v3_manual_end", "v3_manual_end_requested"}
+	fields := slices.Concat(blocked, []string{"sync_content_revision", "v3_speech_landed_at", "processing_tier", "data_protection_level", "home_hidden_reason"})
+	rows, err := tx.GetMasked("conversations", ids, fields)
+	if err != nil || len(rows) != len(ids) {
+		return false
+	}
+	for i, row := range rows {
+		before, ok := planned[i].(map[string]any)
+		data := row.Fields
+		if !ok || !row.Exists || before["sync_content_revision"] != data["sync_content_revision"] ||
+			before["v3_speech_landed_at"] != data["v3_speech_landed_at"] || data["processing_tier"] == "historical" ||
+			data["data_protection_level"] == "private" || data["data_protection_level"] == "e2ee" ||
+			data["home_hidden_reason"] == "pre_account_untrusted_capture" {
+			return false
+		}
+		for _, field := range blocked {
+			if truthy(data[field]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (s *Polls) overview(uid string, card map[string]any) string {
+	state, hasState := card["v3_early_name"].(map[string]any)
+	revision, hasRevision := card["sync_content_revision"].(int64)
+	ciphertext, sealed := state["ciphertext"].(string)
+	if !hasState || !hasRevision || !sealed || !active(card) || card["v3_derived"] != true || card["v3_live_title_state"] != "published" ||
+		revision < 1 || state["covered"] != revision || ciphertext == "" || s.OpenGist == nil ||
+		card["processing_tier"] == "historical" || card["data_protection_level"] == "private" ||
+		card["data_protection_level"] == "e2ee" || card["home_hidden_reason"] == "pre_account_untrusted_capture" {
+		return ""
+	}
+	for _, k := range []string{"is_locked", "title_locked", "user_title", "manual_end", "imported", "is_deleted", "v3_owner_deleted", "backfilled", "hidden", "sync_merged_into", "home_content_invalidated", "pre_pairing_quarantined", "v3_audio_erased", "v3_recording_text_erased", "v3_silent_recovery"} {
+		if truthy(card[k]) {
+			return ""
+		}
+	}
+	plain, err := s.OpenGist(uid, ciphertext)
+	if err != nil || string(plain) == ciphertext {
+		return ""
+	}
+	return string(plain)
 }
 
 func active(card map[string]any) bool {

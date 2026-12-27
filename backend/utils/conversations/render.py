@@ -280,6 +280,7 @@ def redact_conversation_for_list(conv: Dict[str, Any]) -> Dict[str, Any]:
     # The authenticated detail route owns the live preview and its encrypted cache receipt.
     conv.pop('live_summary', None)
     conv.pop('v3_live_summary', None)
+    conv.pop('v3_early_name', None)
     redact_legacy_live_recap_sections(conv)
     _strip_match_scores(conv)
     if not conv.get('is_locked', False):
@@ -321,6 +322,7 @@ def redact_conversation_for_integration(conv: Dict[str, Any]) -> Dict[str, Any]:
     # The authenticated detail route owns the live preview and its encrypted cache receipt.
     conv.pop('live_summary', None)
     conv.pop('v3_live_summary', None)
+    conv.pop('v3_early_name', None)
     redact_legacy_live_recap_sections(conv)
     _strip_match_scores(conv)
     conv.pop('geolocation', None)

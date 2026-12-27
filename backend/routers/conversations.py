@@ -283,6 +283,17 @@ def get_live_conversation(
         beta_client_marker.note_client_seen(uid)
     # Only v3-capable builds call this route, on any channel: that call is what stage all admits.
     v3_client_capability.note_capable(uid)
+    return _live_response(uid)
+
+
+@router.get(
+    '/v1/conversations/live/preview', response_model=ConversationsLiveResponse, response_model_exclude_unset=True
+)
+def get_live_preview(uid: str = Depends(auth.get_current_user_uid_readonly)):
+    return _live_response(uid)
+
+
+def _live_response(uid):
     enabled = conversations_v3_enabled(uid)
     if not enabled:
         return {'v3': False, 'conversation': None}
@@ -332,6 +343,8 @@ def get_live_conversation(
         compact['structured'] = {
             key: compact['structured'][key] for key in ('title', 'emoji') if key in compact['structured']
         }
+        if overview := conversations_v3_live.early_overview(uid, row):
+            compact['structured']['overview'] = overview
     return {'v3': True, 'conversation': compact}
 
 
@@ -2368,6 +2381,7 @@ def get_conversation_by_id(
         redact_legacy_live_recap_sections(conversation)
     conversation.pop('live_summary', None)
     conversation.pop(v3_policy.LIVE_SUMMARY_FIELD, None)
+    conversation.pop(v3_policy.EARLY_NAME, None)
     if preview:
         conversation['live_summary'] = preview
     admission = transcribing_hold.read_admissions(uid, [conversation]).get(conversation.get('id'))

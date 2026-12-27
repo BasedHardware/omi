@@ -303,6 +303,20 @@ def enqueue(
     return created
 
 
+def enqueue_early_name(uid, cid, wake):
+    revision, due = wake
+    digest = hashlib.sha256(f'{uid}\0{cid}\0{revision}\0{due}'.encode()).hexdigest()
+    created = enqueue_named_task(
+        queue(),
+        task_base() + '/v1/conversations-v3/early-name',
+        'early-name-' + digest,
+        {'uid': uid, 'cid': cid, 'revision': revision, 'due': due},
+        schedule_at=due,
+        timeout=3,
+    )
+    metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('created' if created else 'duplicate').inc())
+
+
 def _stage_task_id(stage, uid, cid, stamp, *, slot_seconds=STAGE_NAME_SLOT_SECONDS):
     slot = int(datetime.now(timezone.utc).timestamp()) // slot_seconds
     owner = hashlib.sha256(uid.encode()).hexdigest()[:32]

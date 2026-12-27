@@ -6,10 +6,16 @@ exist. The field mask is unconditional and carries no transcript: the live tile 
 its identity, title, times, state and the visibility flags.
 """
 
+import base64
 import logging
+
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, TypeGuard
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from database.conversations_v3_source_fence import sync_landing_changed
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
@@ -23,7 +29,8 @@ from database.account_deletion_policy import account_deletion_marker_blocks_acce
 from database.conversations import conversations_collection, prepare_conversation_for_read
 from database.sync_ledger import sync_content_ledger_ref
 from utils.observability.fallback import record_fallback
-from utils.conversations.v3 import metrics as v3_metrics
+from utils.encryption import derive_key
+from utils.conversations.v3 import metrics as v3_metrics, policy
 from utils.conversations.v3.live import (
     FINISH_FIELDS,
     FINISH_RECORDING_FIELD,
@@ -40,6 +47,15 @@ logger = logging.getLogger(__name__)
 LIVE_FIELDS = [
     'id',
     'structured',
+    policy.EARLY_NAME,
+    policy.LIVE_TITLE_STATE,
+    'sync_content_revision',
+    'processing_tier',
+    'title_locked',
+    'manual_end',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    *(key for key in policy.NAME_EXCLUSIONS if key not in {'is_locked', 'home_hidden', 'deleted', 'discarded'}),
     'user_title',
     'data_protection_level',
     'started_at',
@@ -68,6 +84,50 @@ PAGE = 50
 READ_CAP = 200
 # Clock skew allowance for a window that started a moment "in the future".
 START_SKEW = timedelta(minutes=5)
+
+
+def _sources_current(uid, ids, planned):
+    # Go and Python can commit new words before the next derived window is visible.
+    if not ids:
+        return True
+    if len(ids) != len(planned) or not all(_valid_document_id(rid) for rid in ids):
+        return False
+    client = get_firestore_client()
+    coll = client.collection('users').document(uid).collection(conversations_collection)
+    docs = client.get_all([coll.document(rid) for rid in ids], field_paths=policy.NAME_SOURCE_FIELDS)
+    rows = {doc.id: doc.to_dict() for doc in docs}
+    for rid, before in zip(ids, planned):
+        source = rows.get(rid)
+        if (
+            not source
+            or not policy.name_allowed(source)
+            or source.get('v3_manual_end')
+            or source.get('v3_manual_end_requested')
+        ):
+            return False
+        if before is None or sync_landing_changed(before, source):
+            return False
+    return True
+
+
+def early_overview(uid, row):
+    state = row.get(policy.EARLY_NAME) or {}
+    ciphertext = state.get('ciphertext')
+    if not (
+        ciphertext
+        and state.get('covered')
+        and row.get('sync_content_revision') == state['covered']
+        and row.get(policy.LIVE_TITLE_STATE) == 'published'
+        and policy.live_title_candidate(row)
+        and _sources_current(uid, row.get('v3_recording_ids') or [], state.get('sources') or [])
+    ):
+        return ''
+    # The general reader logs the owner and returns the envelope on failure. A preview must do neither.
+    try:
+        raw = base64.b64decode(ciphertext, validate=True)
+        return AESGCM(derive_key(uid)).decrypt(raw[:12], raw[12:], None).decode()
+    except (ValueError, TypeError, InvalidTag):
+        return ''
 
 
 def _recent_window_query(collection, now, max_idle):

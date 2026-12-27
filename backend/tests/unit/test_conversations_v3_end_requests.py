@@ -594,19 +594,17 @@ def test_the_notes_write_leaves_other_rows_without_a_title_stamp(notes_writer):
     assert metrics.FIRST_TITLE_FIELD not in notes_writer.commits[1]
 
 
-def test_the_live_title_write_stamps_the_title_it_publishes(strict):
-    strict.rows[CID] = {
+def test_only_the_finished_title_is_timed_after_an_early_name():
+    prior = {
         'v3_derived': True,
         'status': 'in_progress',
         'tile_state': 'live',
-        'sync_content_revision': 1,
-        policy.LIVE_TITLE_STATE: 'attempted',
+        'structured': {'title': 'Launch plan'},
+        policy.LIVE_TITLE_STATE: 'published',
     }
-    token = leases.acquire(UID, 'builder', firestore_client=strict)
-    before = datetime.now(timezone.utc)
-    assert store.write_live_title_preview(UID, token, 'c', 1, title='Launch plan', firestore_client=strict)
-    assert strict.rows[CID]['structured']['title'] == 'Launch plan'
-    assert before <= strict.rows[CID][metrics.FIRST_TITLE_FIELD] <= datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    assert not metrics.first_title_stamp(prior, prior, now)
+    assert metrics.first_title_stamp(prior, {**prior, 'status': 'completed'}, now) == {metrics.FIRST_TITLE_FIELD: now}
 
 
 def test_the_builder_commit_stamps_a_first_title_and_keeps_it_on_later_commits(monkeypatch, strict):

@@ -24,10 +24,10 @@ func (b *batch) convwrite() (apix.Unit, error) {
 	}
 	s := livepoll.New(b.docs, b.redis, clock.System{}, crypt.New(b.secret), os.LookupEnv)
 	s.RefusePaidLock = b.conversationReads.RefuseActionRecovery
-	if os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
+	if b.mode != ModeReadOnly && os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
 		s.WithOwnerLookup(b.primary.Project, "")
 	}
-	if host := os.Getenv("TYPESENSE_HOST"); host != "" && !strings.ContainsAny(host, "/:?#@") {
+	if host := os.Getenv("TYPESENSE_HOST"); b.mode != ModeReadOnly && host != "" && !strings.ContainsAny(host, "/:?#@") {
 		if port := os.Getenv("TYPESENSE_HOST_PORT"); port != "" {
 			host = net.JoinHostPort(host, port)
 		}

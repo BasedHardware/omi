@@ -223,12 +223,29 @@ starting at or after that elapsed time starts a separate v3 stretch. Set the
 value to `0` or `off` to disable the cap. See the
 [v3 runbook](../runbooks/conversations-v3.md) for bounds and rollout readback.
 
-`CONVERSATIONS_V3_LIVE_TITLE=on` is the default for v3 builder runtimes.
-Set it to `off` to stop new automatic title previews. An open, untitled derived
-row becomes eligible after 180 seconds of transcribed speech, with overlapping
-segments counted once. Its durable claim limits it to one title-only provider
-attempt. The builder publishes the preview through `structured.title` while the
-row is live. User titles and the final outline take precedence.
+### Early recording names
+
+`CONVERSATIONS_V3_LIVE_TITLE=on` enables the quiet task. Set it to `off` to stop scheduling,
+claims and publication. Python and Go recording commits wake the same builder. Its projection
+reserves one named task on the builder queue for `finished_at` plus 60 seconds. Late words can
+be due immediately. The task rechecks the deadline and moves it if speech continued.
+The model reads up to 6,000 o200k tokens of transcript. For longer recordings it reads the first
+and last 3,000. Allow 200 tokens for framing and 80 for the reply.
+
+`POST /v1/conversations-v3/early-name` requires task OIDC. The payload holds `uid`, `cid`,
+`revision` and `due` (Unix seconds). The row's `v3_early_name` map holds the wake, claimed
+revision and word count, first publication time, paid word count, covered revision and encrypted
+gist. It also carries the source speech revisions and landing times in recording order.
+One attempt per input, refunded only for a missing gateway lane. A crash after the claim
+waits for new words. Another 20 words trigger a rewrite. Shorter additions renew coverage
+after quiet without moving the paid word count.
+
+`GET /v1/conversations/live` and `GET /v1/conversations/live/preview` expose the open title
+and project the current gist into `structured.overview` only for matching revisions.
+Preview reads existing admission without renewing it. The gist stays separate from stored notes.
+An owner edit wins. The final outline can correct a draft on a cache miss.
+
+See the [rollout note](changes/2026-12-27-early-recording-names.md).
 
 `CONVERSATIONS_V3_BATCH_COMMIT_READS=on` is the default. The projection commit uses
 transactional BatchGet chunks for input revisions, tombstones, and new-target existence

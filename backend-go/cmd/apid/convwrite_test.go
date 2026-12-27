@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 func TestRecordingActions(t *testing.T) {
@@ -102,4 +105,80 @@ func checkActionRefusal(t *testing.T, reg *prometheus.Registry) {
 		}
 	}
 	t.Fatal("expected one counted paid lock refusal")
+}
+
+func TestLivePreviewDoesNotEnroll(t *testing.T) {
+	ctx := t.Context()
+	fs := docstoretest.Open(t)
+	redis := redistest.Open(t, os.Getenv)
+	codec := crypt.New("test-encryption-secret-for-e2e-testing-32chars!")
+	const owner = "live-preview-owner"
+	t.Setenv("CONVERSATIONS_V3", "on")
+	t.Setenv("CONVERSATIONS_V3_STAGE", "all")
+	t.Setenv("CONVERSATIONS_V3_HOLDOUT", "off")
+	for _, admitted := range []bool{false, true} {
+		if admitted {
+			t.Setenv("CONVERSATIONS_V3_UID_ALLOWLIST", owner)
+		} else {
+			t.Setenv("CONVERSATIONS_V3_UID_ALLOWLIST", "")
+		}
+		s := livepoll.New(fs.Store, redis, clock.System{}, codec, os.LookupEnv)
+		kit := apitest.Open(t, convwrite.Actions(s), apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+		sealed, err := codec.Seal(owner, []byte("Draft"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-time.Minute)
+		source := fs.Raw.Doc("users/" + owner + "/conversations/source")
+		if _, err = source.Set(ctx, map[string]any{"sync_content_revision": 1}); err != nil {
+			t.Fatal(err)
+		}
+		doc := fs.Raw.Doc("users/" + owner + "/conversations/card")
+		rec, err := doc.Set(ctx, map[string]any{
+			"status": "in_progress", "tile_state": "live", "started_at": at, "finished_at": at, "created_at": at,
+			"structured": map[string]any{"title": "Heading"}, "v3_recording_ids": []string{"source"},
+			"v3_derived": true, "sync_content_revision": 1, "v3_live_title_state": "published",
+			"v3_early_name": map[string]any{"ciphertext": sealed, "covered": 1, "sources": []any{map[string]any{"sync_content_revision": 1}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(ctx, "GET", "/v1/conversations/live/preview", nil)
+		req.Header.Set("Authorization", apitest.Bearer(owner))
+		req.Header.Set("X-Omi-App-Channel", "beta")
+		resp := httptest.NewRecorder()
+		kit.Handler().ServeHTTP(resp, req)
+		var body struct {
+			V3           bool `json:"v3"`
+			Conversation *struct {
+				Structured map[string]string `json:"structured"`
+				IDs        []string          `json:"v3_recording_ids"`
+			} `json:"conversation"`
+		}
+		if err = json.Unmarshal(resp.Body.Bytes(), &body); err != nil || resp.Code != 200 || body.V3 != admitted || (body.Conversation != nil) != admitted {
+			t.Fatalf("unexpected admission %t, status %d, error %v", body.V3, resp.Code, err)
+		}
+		if admitted && (body.Conversation.Structured["overview"] != "Draft" || len(body.Conversation.IDs) != 1) {
+			t.Fatal("expected the current overview and source")
+		}
+		if admitted {
+			if _, err = source.Set(ctx, map[string]any{"sync_content_revision": 2}); err != nil {
+				t.Fatal(err)
+			}
+			resp = httptest.NewRecorder()
+			kit.Handler().ServeHTTP(resp, req.Clone(ctx))
+			body.Conversation = nil
+			if err = json.Unmarshal(resp.Body.Bytes(), &body); err != nil || body.Conversation == nil || body.Conversation.Structured["overview"] != "" {
+				t.Fatal("stale overview")
+			}
+		}
+		for _, prefix := range []string{"episodes:client_seen:", "conversations_v3:client_capable:"} {
+			if mark, err := redis.Do(ctx, "EXISTS", prefix+owner); err != nil || mark.Int != 0 {
+				t.Fatalf("preview wrote admission, error %v", err)
+			}
+		}
+		if after, err := doc.Get(ctx); err != nil || !after.UpdateTime.Equal(rec.UpdateTime) {
+			t.Fatalf("preview changed recording: %v", err)
+		}
+	}
 }
