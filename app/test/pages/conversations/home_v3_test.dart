@@ -435,7 +435,8 @@ ServerConversation _conversation(String id, DateTime start, String title,
       createdAt: start,
       startedAt: start,
       finishedAt: v3?.tileState == ConversationTileState.live ? lastSpeech : start.add(length),
-      structured: Structured(title, 'Overview of $title.', emoji: '💬', category: 'work'),
+      structured: Structured(title, v3?.tileState == ConversationTileState.live ? '' : 'Overview of $title.',
+          emoji: '💬', category: 'work'),
       transcriptSegments: segments,
       v3: v3,
     );
@@ -2359,8 +2360,7 @@ void main() {
     });
   });
 
-  testWidgets('title_at_end: a live conversation the server named still reads Listening, on Home and on its page',
-      (tester) async {
+  testWidgets('a live title stays visible on Home and detail even with a stale title_at_end flag', (tester) async {
     ReliabilityExperiments.overrideForTesting({'title_at_end'});
     addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
     await withClock(Clock.fixed(_now), () async {
@@ -2368,8 +2368,7 @@ void main() {
       expect(home.liveTitle, 'Launch checklist');
 
       final live = find.byKey(const ValueKey('live-1'));
-      expect(find.descendant(of: live, matching: find.text('Listening')), findsOneWidget);
-      expect(find.text('Launch checklist'), findsNothing);
+      expect(find.descendant(of: live, matching: find.text('Launch checklist')), findsOneWidget);
       expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data,
           startsWith('20m 0s · Priya'));
 
@@ -2377,8 +2376,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
-      // What the page draws as the title; the name stays in the (invisible) edit field for an edit.
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_title_at_rest'))).data, 'Listening');
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_title_at_rest'))).data, 'Launch checklist');
       await _dispose(tester, home);
     });
   });

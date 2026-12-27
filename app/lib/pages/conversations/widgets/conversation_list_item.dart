@@ -790,8 +790,17 @@ class _ConversationListItemState extends State<ConversationListItem> {
                     .map((segment) => segment.text.trim())
                     .where((text) => text.isNotEmpty)
                     .firstOrNull;
-                if (latest != null) {
-                  return Text([if (duration.isNotEmpty) duration, latest].join(' · '),
+                // An open window's finishedAt is the last speech time, even on a compact
+                // live read without transcript segments. The live clock already ticks in silence.
+                final end = conversation.finishedAt;
+                final overview = conversation.structured.overview.trim();
+                final quiet = end != null && LiveRunningLength.now().difference(end) >= const Duration(seconds: 5);
+                final showGist = quiet && overview.isNotEmpty && !awaitsLiveTitle(conversation);
+                if (showGist || latest != null) {
+                  final preview = showGist
+                      ? overview.replaceAll('\n', ' ')
+                      : [if (duration.isNotEmpty) duration, latest].join(' · ');
+                  return Text(preview,
                       key: const Key('conversation_row_live_length'),
                       style: style,
                       maxLines: 1,
