@@ -84,6 +84,10 @@ def test_room_noise_in_an_unspoken_language_ends_as_no_speech(ask, transcript):
         ('Да.', {'primary': 'ru'}),
         ('Yes.', {}),
         ('Oui.', {}),
+        # A short calculation or time question is not a stock word, regardless of digit script.
+        ('1+1等于几？', {}),
+        ('۳ ساعت؟', {}),
+        ('２時？', {}),
         ('Yes.', {'primary': 'ja'}),
         # A real question in another language is longer than a fragment.
         ('明日の予定を教えてください。', {}),
@@ -101,6 +105,9 @@ def test_room_noise_in_an_unspoken_language_ends_as_no_speech(ask, transcript):
         ('何時？', {'learned': [{'en': 12, 'ja': 9}]}),
         ('何時？', {'history': [('ai', 'Sure.'), ('human', '明日の会議は何時からですか')]}),
         ('几点了？', {'history': [('human', '现在几点？'), ('human', '今天天气怎么样？')]}),
+        # The same longer message can show more than one language, in either order.
+        ('はい。', {'history': [('human', '明日の会議は何時からですか？ Во сколько завтра встреча?')]}),
+        ('Да.', {'history': [('human', '明日の会議は何時からですか？ Во сколько завтра встреча?')]}),
         # The caller declared the language.
         ('はい。', {'language': 'ja'}),
         # No single language to compare with.
@@ -133,8 +140,9 @@ def test_earlier_noise_turns_do_not_count_as_speaking_the_language(ask):
     assert [name for name, _ in ask('うん。', history=history)] == ['error']
 
 
-def test_an_ordinary_question_costs_no_language_lookup(ask):
-    ask('What is on my calendar?')
+@pytest.mark.parametrize('transcript', ['What is on my calendar?', '1+1等于几？'])
+def test_an_ordinary_question_costs_no_language_lookup(ask, transcript):
+    ask(transcript)
 
     ask.chat.get_live_language_sessions.assert_not_called()
     ask.chat_db.get_messages.assert_called_once()  # the answer's own history read
@@ -142,6 +150,7 @@ def test_an_ordinary_question_costs_no_language_lookup(ask):
 
 def test_script_language_rules():
     assert stray_fragment_languages('はい') == {'ja'}
+    assert stray_fragment_languages('даあ') == frozenset()  # a mixed-script fragment has no single language
     assert stray_fragment_languages('待って') == {'ja'}  # Han narrowed by kana
     assert stray_fragment_languages('好的') == {'ja', 'yue', 'zh'}
     assert stray_fragment_languages('コーヒ') == {'ja'}

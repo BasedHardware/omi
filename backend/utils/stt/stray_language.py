@@ -2,7 +2,7 @@
 
 A clip of room noise that passes VAD can come back from an auto-detecting recognizer as a stock word in an
 unrelated language. The provider's language label is unreliable on text this short, so only the script counts:
-Latin text is never judged, and neither is anything longer than one short word.
+Latin text, numeric questions and anything longer than one short word are kept.
 """
 
 from typing import FrozenSet, Mapping
@@ -50,14 +50,28 @@ def _letter_languages(letter: str) -> FrozenSet[str]:
     )
 
 
-def written_languages(text: str) -> FrozenSet[str]:
-    """Languages that fit every letter of a listed script in ``text``; other letters are ignored."""
-    fits = [languages for letter in _LETTER.findall(text) if (languages := _letter_languages(letter))]
-    return fits[0].intersection(*fits) if fits else _NONE
+def written_languages(text: str, *, allow_mixed: bool = False) -> FrozenSet[str]:
+    """A fragment must fit a single language. A longer chat message can show several."""
+    seen = current = _NONE
+    for letter in _LETTER.findall(text):
+        languages = _letter_languages(letter)
+        if not languages:
+            continue
+        # Han plus kana narrows to Japanese. An unrelated script starts a new run in history.
+        if current and current.isdisjoint(languages):
+            if not allow_mixed:
+                return _NONE
+            seen = seen | current
+            current = _NONE
+        current = current & languages if current else languages
+    return seen | current
 
 
 def is_fragment(text: str) -> bool:
-    """Whether ``text`` is one short word, said once or repeated."""
+    """Whether the entire transcript is one short word, said once or repeated."""
+    # Tokenizing letters alone would turn a calculation like "1+1等于几？" into a stock word.
+    if any(char.isnumeric() for char in text):
+        return False
     words = {word.casefold() for word in _WORD.findall(text)}
     if len(words) != 1:
         return False

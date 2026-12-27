@@ -413,7 +413,7 @@ def _user_never_speaks(uid: str, languages: FrozenSet[str], request_language: st
             return False
         # Earlier fragments may be the same noise, so only a longer message shows the user's own language.
         return not any(
-            speaks_any(languages, written_languages(message['text']))
+            speaks_any(languages, written_languages(message['text'], allow_mixed=True))
             for message in chat_db.get_messages(uid, limit=SPOKEN_LANGUAGE_CHAT_MESSAGES)
             if message.get('sender') == 'human' and message.get('text') and not is_fragment(message['text'])
         )
