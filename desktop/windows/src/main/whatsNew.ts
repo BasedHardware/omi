@@ -7,9 +7,8 @@
 // desktop/macos/changelog/unreleased/*.json). Until the Windows fragment
 // consolidation script lands, import the notes we intend to surface this build.
 //
-// The notes describe the app in normal use, not while an emergency switch is on.
-// Two lines stop being true under `windows_recording_recovery_kill`; its entry in
-// config/feature-flags.yaml says which, so whoever turns it on knows.
+// Two of these lines are untrue while `windows_recording_recovery_kill` is on, so the
+// main window does not ask for the pop-up then (renderer/src/lib/whatsNew.ts).
 import { app } from 'electron'
 import { getAppSettings, setAppSettings } from './appSettings'
 import releaseFragment from '../../changelog/unreleased/20261226-whats-new.json'
