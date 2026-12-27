@@ -38,6 +38,7 @@ def test_finish_clock_alone(seconds, expected):
 )
 def test_no_witness(patch):
     row = source(**{'finished_at': NOW - timedelta(hours=3), **patch})
+    assert park_observation.speech_finish({'r': row}, NOW) is None
     assert not park_observation.recent_speech({'r': row}, NOW)
 
 
@@ -161,3 +162,48 @@ async def test_open_and_account_deletion_never_count_speech(owner, monkeypatch, 
     assert await service.reconcile('u', on_open=on_open) == 'blocked'
     assert owner.rows[LEASE]['v3_blocked_count'] == 11
     assert counter._value.get() == before
+
+
+@pytest.mark.parametrize(
+    'park_seconds,speech_seconds,expected',
+    [(7200, 10800, False), (7201, 0, True), (7201, -1, False), (7201, 604800, True), (7201, 604801, False)],
+)
+def test_owner_clock_boundaries(park_seconds, speech_seconds, expected):
+    since = NOW - timedelta(seconds=park_seconds)
+    finish = NOW - timedelta(seconds=speech_seconds)
+    assert store._observe_backoff_owner({}, since, finish, NOW) is expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fresh', [True, False])
+async def test_owner_clock_is_independent_of_event_clock(lease, fresh):
+    row = lease.rows[LEASE]
+    row.update(v3_blocked_count=0 if fresh else 1, v3_blocked_since=NOW - timedelta(hours=3))
+    recordings = {'r': source(finished_at=NOW - timedelta(hours=3 if fresh else 1))}
+    owners = metrics.BACKOFF_OWNERS.labels(SIZE)
+    events = metrics.RECENT_SPEECH_BLOCKED.labels(SIZE)
+    before, old = owners._value.get(), events._value.get()
+    await service._record_park(
+        'u', 'token', service.Conflict(SIZE), SIZE, 1, None, recordings, on_open=False, derive=False
+    )
+    assert owners._value.get() == before + int(not fresh)
+    assert events._value.get() == old + int(fresh)
+
+
+def test_owner_sampling_is_fenced_and_shared_across_reasons(lease):
+    row = lease.rows[LEASE]
+    row.update(v3_blocked_count=2, v3_blocked_since=NOW - timedelta(hours=3))
+    counter = metrics.BACKOFF_OWNERS.labels(SIZE)
+    before = counter._value.get()
+    assert not store.record_blocked('u', 'stale', SIZE, speech_finish=NOW)
+    assert store.record_blocked('u', 'token', SIZE, on_open=True, speech_finish=NOW)
+    assert 'v3_backoff_owner_observed_at' not in row
+    assert store.record_blocked('u', 'token', SIZE, speech_finish=NOW)
+    observed = row['v3_backoff_owner_observed_at']
+    assert store.record_blocked('u', 'token', SIZE, speech_finish=NOW)
+    assert store.record_blocked('u', 'token', BUDGET, speech_finish=NOW)
+    assert row['v3_backoff_owner_observed_at'] == observed
+    assert counter._value.get() == before + 1
+    row['v3_backoff_owner_observed_at'] = NOW - timedelta(minutes=76)
+    assert store.record_blocked('u', 'token', SIZE, speech_finish=NOW)
+    assert counter._value.get() == before + 2

@@ -538,7 +538,7 @@ struct SBOnboardingView: View {
     switch model.localFileProfileState {
     case .idle:
       permStepWidget(
-        "full_disk_access", "Full Disk Access", "so I can cite your files — read-only, and it stays on this Mac"
+        "full_disk_access", "Full Disk Access", "so I can point to your files, read-only"
       ) {
         model.answerFiles()
       }
@@ -556,7 +556,7 @@ struct SBOnboardingView: View {
     case .complete(let fileCount, let memoryCount, let deniedFolders):
       VStack(alignment: .leading, spacing: 10) {
         Text("Your local profile is ready").inkStyle(InkType.rowCopy, color: Ink.primary)
-        Text("\(fileCount.formatted()) files indexed · \(memoryCount) profile memories saved")
+        Text("\(fileCount.formatted()) files indexed · \(memoryCount) facts saved to your Omi account")
           .inkStyle(InkType.statusLabel, color: Ink.secondary)
           .fixedSize(horizontal: false, vertical: true)
         if !deniedFolders.isEmpty {

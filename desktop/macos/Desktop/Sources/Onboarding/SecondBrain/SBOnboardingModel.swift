@@ -250,7 +250,7 @@ final class SBOnboardingModel: ObservableObject {
       }
       let fileCount = coordinator.scanSnapshot?.fileCount ?? outcome.indexedFileCount
       if fileCount > 0, coordinator.localFileMemoriesSaved == 0 {
-        return .failed(message: "Your files were indexed, but Omi couldn't save your profile memories. Try again.")
+        return .failed(message: "Your files were indexed, but Omi couldn't save your profile. Try again.")
       }
       return .complete(
         fileCount: fileCount,
@@ -324,8 +324,10 @@ final class SBOnboardingModel: ObservableObject {
       return
         "Let me see your screen. I'll take a picture every few seconds so you can scrub back to anything you saw — that's Rewind. The pictures stay on this Mac, and you can turn it off anytime in the top bar."
     case .files:
+      // Setup saves these facts through `OnboardingPagedIntroCoordinator`. The assistant's `read` tool can open a
+      // file later and sends its text to the model that answers, so "it stays on this Mac" would be false.
       return
-        "Let me read your files, so I can point to your real documents. Read-only, it stays on this Mac, and you can turn it off anytime."
+        "Let me see your files, so I can point to your real documents. Setup reads only their names and dates. It saves project names, technologies and the number of files to your Omi account. The text inside a file leaves this Mac only when I need it to answer you. You can turn it off anytime."
     case .accessibility:
       return "Turn on Accessibility, so I can use your shortcut and click and type for you."
     case .automation:
