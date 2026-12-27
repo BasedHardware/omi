@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
@@ -38,6 +39,7 @@ from tests.unit.test_conversation_delete_gate_wait import (  # noqa: F401 - fixt
     GATE_PATH,
     HOLD_PATH,
     UID,
+    _Snapshot,
     _Transaction,
     _gate_doc,
     gate_client,
@@ -1441,3 +1443,126 @@ def test_gate_wait_and_running_check_forbid_account_deletion_or_unreadable_as_pe
             peer_kinds=frozenset({forbidden}),
         ):
             pass
+
+
+EXPECTED = 'X-Omi-Expected-Updated-At'
+EPOCH = '1970-01-01T00:00:00Z'  # _Snapshot.update_time
+
+
+@pytest.mark.parametrize('road', ['immediate', 'busy', 'peer_at_gate', 'held', 'held_partial', 'partial'])
+@pytest.mark.parametrize('change', ['microsecond', 'missing', 'redirect', 'manual_merge', 'unavailable'])
+def test_conditional_delete_checks_the_transaction_before_any_effect(plane, cascade, monkeypatch, road, change):
+    if road.startswith('held'):
+        _hold(plane)
+    elif road in ('busy', 'peer_at_gate'):
+        plane.docs[GATE_PATH] = _gate_doc()
+        if road == 'peer_at_gate':
+            monkeypatch.setattr(conversations, '_same_account_delete_running', lambda *args: False)
+    row = plane.docs[_conversation_path('c1')]
+    row['updated_at'] = _Snapshot.update_time  # A stored timestamp has no authority.
+    row['sync_merged_from'] = 'invalid'  # A stale request must not even enumerate the donors.
+    if change == 'missing':
+        del plane.docs[_conversation_path('c1')]
+    elif change == 'redirect':
+        row['sync_merged_into'] = 'c2'
+    elif change == 'manual_merge':
+        row['transcript_corrections_moved_to'] = 'c2'
+    elif change == 'unavailable':
+        monkeypatch.setattr(_Snapshot, 'update_time', None)
+    else:
+        monkeypatch.setattr(_Snapshot, 'update_time', _Snapshot.update_time + timedelta(microseconds=1))
+
+    def state():
+        return {key: value for key, value in plane.docs.items() if key != GATE_PATH}
+
+    before = deepcopy(state())
+    with TestClient(cascade.app) as client:
+        url = '/v1/conversations/c1' + ('' if road.endswith('partial') else '?cascade=true')
+        response = client.delete(url, headers={EXPECTED: EPOCH, 'X-Delete-Intent': 'person'})
+    if change == 'unavailable':
+        assert response.status_code == 503
+    else:
+        assert (response.status_code, response.json()) == (412, {'detail': 'conversation_revision_changed'})
+    assert 'X-Omi-Delete-Outcome' not in response.headers
+    assert state() == before and not cascade.erased and not cascade.voices_hidden and not cascade.sent
+    conversations.delete_owner_prompt_embedding_cache.assert_not_called()
+    conversations.delete_privacy_conversation_audio.assert_not_called()
+    conversations.action_items_db.delete_action_items_for_conversation.assert_not_called()
+    conversations.delete_vector.assert_not_called()
+    conversations.record_product_event.assert_not_called()
+
+
+@pytest.mark.parametrize('road', ['immediate', 'busy', 'peer_at_gate', 'held', 'held_partial', 'partial'])
+def test_lost_204_never_rearms_changes_scope_or_accepts_a_live_reuse(plane, cascade, monkeypatch, road):
+    if road.startswith('held'):
+        _hold(plane)
+    elif road in ('busy', 'peer_at_gate'):
+        plane.docs[GATE_PATH] = _gate_doc()
+        if road == 'peer_at_gate':
+            monkeypatch.setattr(conversations, '_same_account_delete_running', lambda *args: False)
+    partial = road.endswith('partial')
+    path = '/v1/conversations/c1'
+    url = path if partial else path + '?cascade=true'
+    headers = {EXPECTED: EPOCH, 'X-Delete-Intent': 'person'}
+    with TestClient(cascade.app) as client:
+        first = client.delete(url, headers=headers)
+        assert first.status_code == 204
+        assert _tombstone(plane, 'c1')['owner_delete'] == {
+            'revision': _Snapshot.update_time,
+            'cascade': not partial,
+            'voice_samples': not partial,
+        }
+        assert _hidden(plane, 'c1')
+        if road in ('held', 'busy', 'peer_at_gate'):
+            assert _erasure(plane, 'c1') and not cascade.erased
+        before = deepcopy(plane.docs)
+        effects = (list(cascade.erased), list(cascade.voices_hidden))
+        monkeypatch.setattr(_Snapshot, 'update_time', _Snapshot.update_time + timedelta(seconds=5))
+        retry = client.delete(url, headers={**headers, EXPECTED: '1970-01-01T01:00:00.000000+01:00'})
+        assert (retry.status_code, retry.content, retry.headers['X-Omi-Delete-Outcome']) == (
+            204,
+            b'',
+            'already_deleted',
+        )
+        assert client.delete(url, headers={**headers, EXPECTED: '1970-01-01T00:00:00.000001Z'}).status_code == 412
+        assert client.delete(path + ('?cascade=true' if partial else ''), headers=headers).status_code == 412
+        if not partial:
+            assert client.delete(url, headers={EXPECTED: EPOCH}).status_code == 412
+        assert before == plane.docs
+        plane.docs[_conversation_path('c1')] = {'id': 'c1', 'deleted': False}
+        assert client.delete(url, headers=headers).status_code == 412
+        assert not _hidden(plane, 'c1')
+        assert (cascade.erased, cascade.voices_hidden) == effects
+        conversations.record_product_event.assert_called_once()
+
+
+def test_held_partial_delete_continues_after_release_with_the_confirmed_scope(plane, cascade, monkeypatch):
+    _hold(plane)
+    accept = conversation_tombstones.accept_deletion
+
+    def release_after_accept(*args, **kwargs):
+        accept(*args, **kwargs)
+        monkeypatch.setattr(_Snapshot, 'update_time', _Snapshot.update_time + timedelta(seconds=2))
+        _hold(plane, active=False)
+
+    monkeypatch.setattr(conversation_tombstones, 'accept_deletion', release_after_accept)
+    with TestClient(cascade.app) as client:
+        response = client.delete('/v1/conversations/c1', headers={EXPECTED: EPOCH})
+    assert (response.status_code, response.headers['X-Omi-Delete-Outcome']) == (204, 'tombstoned')
+    assert cascade.erased == ['c1'] and not _erasure(plane, 'c1')
+    assert _tombstone(plane, 'c1')['legal_hold_deferred'] is False
+    conversations.action_items_db.delete_action_items_for_conversation.assert_not_called()
+
+
+def test_precommit_handoff_to_acceptance_still_requires_the_original_revision(plane, cascade, monkeypatch):
+    def unresolved(*args, **kwargs):
+        assert kwargs['condition'].revision == _Snapshot.update_time
+        monkeypatch.setattr(_Snapshot, 'update_time', _Snapshot.update_time + timedelta(microseconds=1))
+        raise conversation_tombstones.SourcesUndecided
+
+    monkeypatch.setattr(conversation_tombstones, 'record_deletion', unresolved)
+    with TestClient(cascade.app) as client:
+        response = client.delete('/v1/conversations/c1?cascade=true', headers={EXPECTED: EPOCH})
+    assert (response.status_code, response.json()) == (412, {'detail': 'conversation_revision_changed'})
+    assert not _tombstone(plane, 'c1') and not _erasure(plane, 'c1') and not _hidden(plane, 'c1')
+    conversations.record_product_event.assert_not_called()
