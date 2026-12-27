@@ -168,10 +168,12 @@ def test_checkout_rejects_wrong_price_before_reactivation(short, target):
 
 
 @pytest.mark.parametrize('target', [MONTH, YEAR, PLUS])
-def test_hosted_entry_only_for_monthly_prices(case, target):
+def test_checkout_without_preapplied_code_keeps_hosted_entry(case, target):
     response = case.client.post(CHECKOUT, json={'price_id': target})
     assert response.status_code == 200, response.text
-    assert case.checkout.call_args.kwargs.get('allow_promotion_codes', False) is (target != YEAR)
+    params = case.checkout.call_args.kwargs
+    assert params['allow_promotion_codes'] is True
+    assert ('choose Monthly' in params['custom_text']['submit']['message']) is (target == YEAR)
 
 
 @pytest.mark.parametrize('status', ['trialing', 'active'])
@@ -210,9 +212,11 @@ def test_monthly_phase_gets_promotion(short):
     assert short.phases.call_args.kwargs['phases'][1]['discounts'] == [{'promotion_code': 'promo_fixture'}]
 
 
-@pytest.mark.parametrize('coupon_id', ['omi_shopify_pro_year_20261102', 'omi_shopify_pro_2year_20261227', 'rWZbg1Do'])
-def test_other_codes_still_pass_through_on_yearly(case, coupon_id):
-    case.coupon.update(id=coupon_id, duration_in_months=12 if coupon_id.startswith('omi_') else 3)
+@pytest.mark.parametrize(
+    'coupon_id,months', [('omi_shopify_pro_year_20261102', 12), ('omi_shopify_pro_2year_20261227', 24), ('rWZbg1Do', 3)]
+)
+def test_other_codes_still_pass_through_on_yearly(case, coupon_id, months):
+    case.coupon.update(id=coupon_id, duration_in_months=months)
     for path in (CHECKOUT, CHANGE):
         response = case.client.post(path, json={'price_id': YEAR, 'promotion_code': 'TEST'})
         assert response.status_code == 200, response.text

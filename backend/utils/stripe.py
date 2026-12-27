@@ -320,16 +320,20 @@ def create_subscription_checkout_session(
             submit_lines.append('All amounts are in USD (US dollars).')
         elif local_amount is not None:
             submit_lines.append(f'All amounts are in {currency.upper()}.')
-        if submit_lines:
-            session_params['custom_text'] = {'submit': {'message': ' '.join(submit_lines)}}
-
         if coupon_id:
             session_params['discounts'] = [{'coupon': coupon_id}]
         elif promotion_code_id:
             session_params['discounts'] = [{'promotion_code': promotion_code_id}]
-        elif recurring.get('interval') == 'month' and recurring.get('interval_count') == 1:
-            # Stripe scopes hosted codes to products. Monthly and yearly Pro share one product.
+        else:
+            # Released clients direct annual prepaid buyers to enter their codes here.
             session_params['allow_promotion_codes'] = True
+            if recurring.get('interval') == 'year':
+                submit_lines.append(
+                    'Have a 1-month or 3-month Pro code? Go back and choose Monthly. '
+                    'On Yearly you still pay the remaining annual balance.'
+                )
+        if submit_lines:
+            session_params['custom_text'] = {'submit': {'message': ' '.join(submit_lines)}}
 
         if customer_id:
             session_params['customer'] = customer_id
