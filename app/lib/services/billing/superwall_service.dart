@@ -297,11 +297,13 @@ class _OmiPurchaseController extends PurchaseController {
 /// Android only: superwallkit_flutter 2.9.0 refuses a custom store product in its Android bridge
 /// before the purchase reaches Dart, so an Android paywall's buy buttons fire these custom actions
 /// instead of a Purchase action. iOS paywalls use Purchase actions and ignore them.
+/// [redeemCode] works on both: a paywall's "Have a code?" opens the app's own code sheet.
 abstract final class SuperwallPaywallActions {
   static const buyYearly = 'omi_buy_yearly';
   static const buyMonthly = 'omi_buy_monthly';
+  static const redeemCode = 'omi_redeem_code';
 
-  static final List<void Function(bool yearly)> _handlers = [];
+  static final List<ValueChanged<String>> _handlers = [];
 
   static final SuperwallDelegate delegate = _Delegate();
 
@@ -309,20 +311,19 @@ abstract final class SuperwallPaywallActions {
 
   /// The page showing a paywall takes the actions; the page opened last answers, and when it
   /// closes the page under it (the paywall a decline offer was opened from) answers again.
-  static void attach(void Function(bool yearly) handler) => _handlers.add(handler);
+  static void attach(ValueChanged<String> handler) => _handlers.add(handler);
 
-  static void detach(void Function(bool yearly) handler) => _handlers.remove(handler);
+  static void detach(ValueChanged<String> handler) => _handlers.remove(handler);
 
   /// Unknown names are ignored: the paywall can only ask for the actions this build knows.
   @visibleForTesting
   static void dispatch(String name, {bool? platformUsesActions}) {
-    if (!(platformUsesActions ?? _platformUsesActions)) return;
-    final yearly = switch (name) {
-      buyYearly => true,
-      buyMonthly => false,
-      _ => null,
+    final known = switch (name) {
+      buyYearly || buyMonthly => platformUsesActions ?? _platformUsesActions,
+      redeemCode => true,
+      _ => false,
     };
-    if (yearly != null) _handlers.lastOrNull?.call(yearly);
+    if (known) _handlers.lastOrNull?.call(name);
   }
 }
 

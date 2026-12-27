@@ -71,6 +71,33 @@ import os
       range.reduce(into: Data()) { $0.append(chunk($1)) }
     }
 
+    func testSilentSocketReconnectsAfterWallClockMovesBackAnHour() throws {
+      let service = try makeService(FrameLog())
+      service.connectHookForTesting = {}
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in })
+      service.handleWebSocketOpen()
+      let opened = try XCTUnwrap(service.socketOpenedAt)
+
+      service.checkWatchdog(at: opened + .seconds(60))
+      XCTAssertTrue(service.isConnected)
+      // At the next tick 90 seconds have elapsed, even if the wall clock now reads
+      // 3,510 seconds before open. Only the suspending clock can drive this check.
+      service.checkWatchdog(at: opened + .seconds(90))
+      XCTAssertFalse(service.isConnected)
+      XCTAssertEqual(service.reconnectAttempts, 1)
+    }
+
+    func testWatchdogCountsSilenceFromLatestHeartbeat() throws {
+      let service = try makeService(FrameLog())
+      service.handleWebSocketOpen()
+      let opened = try XCTUnwrap(service.socketOpenedAt)
+      service.handleMessage(.string("ping"), at: opened + .seconds(30))
+      service.checkWatchdog(at: opened + .seconds(90))
+      XCTAssertTrue(service.isConnected)
+      service.checkWatchdog(at: opened + .seconds(120))
+      XCTAssertFalse(service.isConnected)
+    }
+
     func testFailedHandshakesExhaustRetriesAndLeaveAudioForFallback() throws {
       let service = try makeService(FrameLog())
       service.connectHookForTesting = {}
