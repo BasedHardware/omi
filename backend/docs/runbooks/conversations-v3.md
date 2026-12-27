@@ -962,9 +962,9 @@ Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive
   a conversation delete leave an upload original that names other conversations in its
   `conversation_ids` or `final_conversation_ids`; these lists and the deletion tombstone say what is
   owed. A final link to a conversation that was merged with the deleted one, or that its owner deleted
-  too, does not count. Account erasure and
-  operator erasures ignore the switch. To resume, set it to `false` on backend, backend-sync and
-  backend-integration. The next sweep runs every owed purge. Shared originals do not resume by themselves.
+  too, does not count. Account erasure and operator erasures ignore the switch. To resume, set it to
+  `false` on backend, backend-sync and backend-integration. The next sweep runs every owed purge.
+  Shared originals do not resume by themselves.
 
 After rollout, check 24 hours of backend-sync request logs for HTTP 200 under 600 s,
 zero 504s and zero sweep 500s. Check for recurring `stale_owners` failures, especially

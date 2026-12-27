@@ -5833,6 +5833,10 @@ for _entry in (
         neutrals={'edges': (None, 'remembered destinations affect resolution only after the same lookup')},
     ),
     DriverEntry(
+        'database.archive_links.end_of',
+        base={'uid': UID, 'cid': 'conv-1'},
+    ),
+    DriverEntry(
         'database.archive_links.manual_target',
         base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
     ),

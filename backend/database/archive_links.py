@@ -312,3 +312,14 @@ def resolve(client, uid, cid, tx=None, edges=None):
             edges[cid] = target
         cid = target
     raise UnresolvedRedirect('unresolved archive redirect')
+
+
+def end_of(client, uid, cid):
+    """Where a conversation is now, and its state there. A merge by hand cleans up its sources one by one, and until
+    then only its job says where a source goes."""
+    for _ in range(8):
+        end, state = resolve(client, uid, cid)
+        cid = manual_target(client, uid, end, None)
+        if not cid:
+            return end, state
+    raise UnresolvedRedirect('unresolved merge by hand')

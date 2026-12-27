@@ -42,12 +42,29 @@ def _is_another(uid, conversation_id, link):
     """Whether a final link is a conversation of its own that its owner did not delete."""
     client = get_firestore_client()
     try:
-        end, state = archive_links.resolve(client, uid, link)
-        if end == archive_links.resolve(client, uid, conversation_id)[0]:
-            return False  # One was merged into the other.
+        end, state = archive_links.end_of(client, uid, link)
+        if end == archive_links.end_of(client, uid, conversation_id)[0]:
+            return False  # They were merged, one into the other or both into a third.
     except archive_links.UnresolvedRedirect:
         return True
     return state != 'deleted' or conversation_tombstones.deletion_of(client, uid, end) is None
+
+
+def _asked_once(ask):
+    """One lookup for each link, also when it fails: a delete holds the gate of the account meanwhile."""
+    answers: dict[str, Any] = {}
+
+    def answer(link):
+        if link not in answers:
+            try:
+                answers[link] = ask(link)
+            except Exception as error:
+                answers[link] = error
+        if isinstance(answers[link], Exception):
+            raise answers[link]
+        return answers[link]
+
+    return answer
 
 
 def _shared(metadata, conversation_id, is_another):
@@ -66,12 +83,13 @@ def _shared(metadata, conversation_id, is_another):
     return any(is_another(link) for link in final)
 
 
-def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shared=False):
+def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shared=False) -> Exception | None:
+    """Returns the lookup that failed, if one did. The caller raises it when the rest is erased."""
     # Original sync files may span conversations; deleting a linked
     # conversation removes the shared original too, so its audio cannot
     # remain in another conversation's canonical object. ``keep_shared`` leaves
     # it for now: its links and the deletion tombstone still say what is owed.
-    is_another = functools.cache(functools.partial(_is_another, uid, conversation_id))
+    is_another = _asked_once(functools.partial(_is_another, uid, conversation_id))
     failed = None
     for prefix in ('raw-sync', 'raw-mobile-batch'):
         for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
@@ -93,8 +111,7 @@ def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, keep_shar
                     delete_generation(blob)
                 else:
                     blob.delete()
-    if failed is not None:
-        raise failed
+    return failed
 
 
 def _check_target(uid, path, generation, metageneration):

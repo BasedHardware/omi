@@ -247,6 +247,10 @@ def test_an_original_is_only_left_when_another_conversation_may_need_it(metadata
         ('["c", "merged"]', False),
         ('["c", "merged twice"]', False),
         ('["c", "merged by hand"]', False),
+        ('["c", "merged with it"]', False),
+        ('["c", "merged with it, deleted"]', False),
+        ('["c", "merged by hand elsewhere"]', True),
+        ('["c", "round by hand"]', True),
         ('["c", "merged elsewhere"]', True),
         ('["c", "round"]', True),
         ('["c", "deleted too"]', False),
@@ -268,7 +272,14 @@ def test_the_conversations_that_got_words_of_an_original_count(db, monkeypatch, 
     db.rows['users', UID, 'deleted_conversations', 'deleted too'] = {'conversation_id': 'deleted too'}
     db.rows['users', UID, 'deleted_conversations', 'removed by a merge'] = {'kept_by_merge': True}
     monkeypatch.setattr(audio_purge, 'get_firestore_client', lambda: db)
-    by_hand = {'merged by hand': 'c'}  # Its row is gone. The job of that merge says where it went.
+    # Its row is gone, or a source is not cleaned up yet. The job of that merge says where it went.
+    db.rows['users', UID, 'conversations', 'merged with it'] = {'status': 'merging'}
+    db.rows['users', UID, 'conversations', 'joined'] = {'status': 'completed'}
+    db.rows['users', UID, 'deleted_conversations', 'merged with it, deleted'] = {'kept_by_merge': True}
+    by_hand = {'merged by hand': 'c', 'merged with it': 'joined', 'merged with it, deleted': 'joined'}
+    by_hand |= {'merged by hand elsewhere': 'other', 'round by hand': 'round by hand'}
+    if 'merged with it' in final:
+        by_hand['c'] = 'joined'
     monkeypatch.setattr(audio_purge.archive_links, 'manual_target', lambda client, uid, cid, tx: by_hand.get(cid))
     item = blob('raw-mobile-batch/owner/original')
     item.metadata = {'conversation_id': 'c', 'final_conversation_ids': final}
@@ -286,6 +297,7 @@ def test_a_merge_takes_the_original_of_what_it_joins(db, monkeypatch):
     db.rows['users', UID, 'conversations', 'joined'] = {'sync_merged_into': 'c'}
     db.rows['users', UID, 'conversations', 'c'] = {'status': 'completed'}
     monkeypatch.setattr(audio_purge, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(audio_purge.archive_links, 'manual_target', lambda *_: None)
     item = blob('raw-mobile-batch/owner/original')
     item.metadata = {'conversation_id': 'joined', 'final_conversation_ids': '["c", "joined"]'}
     bucket = Mock()
@@ -296,7 +308,7 @@ def test_a_merge_takes_the_original_of_what_it_joins(db, monkeypatch):
 
 
 def test_a_link_that_cannot_be_looked_up_keeps_only_its_own_original(monkeypatch):
-    links = ['["c", "y"]', '["c", "x"]', '["c"]', '["c", "x"]']
+    links = ['["c", "y"]', '["c", "x"]', '["c"]', '["c", "x"]', '["c", "y"]']
     items = [blob(f'raw-mobile-batch/owner/{at}') for at in range(len(links))]
     for item, final in zip(items, links):
         item.metadata = {'conversation_id': 'c', 'final_conversation_ids': final}
@@ -312,10 +324,11 @@ def test_a_link_that_cannot_be_looked_up_keeps_only_its_own_original(monkeypatch
 
     monkeypatch.setattr(audio_purge, 'get_firestore_client', Mock())
     monkeypatch.setattr(audio_purge.archive_links, 'resolve', resolve)
-    with pytest.raises(ServiceUnavailable):
-        audio_purge.delete_linked_originals(bucket, UID, 'c', real_gcs=False, keep_shared=True)
-    assert [item.delete.called for item in items] == [False, False, True, False]
-    assert asked.count('x') == 1, 'one look for each conversation'
+    monkeypatch.setattr(audio_purge.archive_links, 'manual_target', lambda *_: None)
+    failed = audio_purge.delete_linked_originals(bucket, UID, 'c', real_gcs=False, keep_shared=True)
+    assert isinstance(failed, ServiceUnavailable)
+    assert [item.delete.called for item in items] == [False, False, True, False, False]
+    assert asked.count('x') == asked.count('y') == 1, 'one look for each conversation'
 
 
 def test_stale_scan_cannot_send_next_delete_or_finish_successor(db):

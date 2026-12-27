@@ -1362,6 +1362,7 @@ def delete_conversation_audio_files(
     bucket_names = {private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip()}
     blocked: dict[tuple[str, str, int], str] = {}
     unverified = 0
+    unanswered = None
     for bucket_name in filter(None, bucket_names):
         bucket = _get_storage_client().bucket(bucket_name)
         for prefix in ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox'):
@@ -1379,7 +1380,7 @@ def delete_conversation_audio_files(
                 tolerate_object_races=False,
             )
         if bucket_name == private_cloud_sync_bucket:
-            audio_purge.delete_linked_originals(
+            unanswered = audio_purge.delete_linked_originals(
                 bucket,
                 uid,
                 conversation_id,
@@ -1403,6 +1404,8 @@ def delete_conversation_audio_files(
 
         delete_conversation_routes(uid, conversation_id)
         invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
+    if unanswered is not None:
+        raise unanswered
 
 
 def delete_conversation_chunks(uid: str, conversation_id: str) -> None:

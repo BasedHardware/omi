@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import ServiceUnavailable
 
 from database import archive_links, audio_purge, conversation_batch_purge_jobs as purge_jobs
 from routers import conversations
@@ -30,18 +31,21 @@ ORIGINAL = f'raw-mobile-batch/{UID}/original'
 @pytest.fixture
 def stored(plane, cascade, monkeypatch):  # noqa: F811
     """The originals in the bucket. ``c1`` took in ``merged``, as an automatic merge does it."""
-    items = {}
-    bucket, client = MagicMock(), MagicMock()
-    bucket.list_blobs.side_effect = lambda *, prefix, **_: [item for name, item in items.items() if prefix in name]
-    client.bucket.return_value = bucket
+    items, regional, by_hand = {}, [], {}
+    buckets = {name: MagicMock() for name in ('private', 'regional')}
+    buckets['private'].list_blobs.side_effect = lambda *, prefix, **_: [
+        item for name, item in items.items() if prefix in name
+    ]
+    buckets['regional'].list_blobs.side_effect = lambda *, prefix, **_: regional.append(prefix) or []
     for name in ('BUCKET_CANONICAL_AUDIO', 'BUCKET_AUDIO_DERIVED', 'CONVERSATIONS_V3_AUDIO_PURGE_PAUSED'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
-    monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
-    monkeypatch.setattr(storage, 'canonical_regional_bucket', lambda: '')
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: MagicMock(bucket=buckets.get))
+    monkeypatch.setattr(storage, 'canonical_regional_bucket', lambda: 'regional')
+    monkeypatch.setattr('database.raw_live_route_writes.delete_conversation_routes', MagicMock())
     monkeypatch.setattr(storage, 'invalidate_pack_index', lambda *_: None)
     monkeypatch.setattr(audio_purge, 'get_firestore_client', lambda: plane)
-    monkeypatch.setattr(archive_links, 'manual_target', lambda *_: None)
+    monkeypatch.setattr(archive_links, 'manual_target', lambda client, uid, cid, tx: by_hand.get(cid))
     monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
     for name in (
         'MemoryService',
@@ -54,7 +58,8 @@ def stored(plane, cascade, monkeypatch):  # noqa: F811
     ):
         monkeypatch.setattr(merge_conversations, name, MagicMock())
     rows = merge_conversations.conversations_db
-    monkeypatch.setattr(rows, 'delete_conversation_photos', MagicMock())
+    for name in ('delete_conversation_photos', 'delete_pipeline_ledger_row'):
+        monkeypatch.setattr(rows, name, MagicMock())
     monkeypatch.setattr(
         rows, 'delete_conversation', lambda uid, cid, **_: plane.docs.pop(_conversation_path(cid), None)
     )
@@ -79,6 +84,7 @@ def stored(plane, cascade, monkeypatch):  # noqa: F811
         items[ORIGINAL] = item
         return items
 
+    put.regional, put.by_hand = regional, by_hand
     return put
 
 
@@ -94,7 +100,7 @@ def stored(plane, cascade, monkeypatch):  # noqa: F811
         ('merged', ['c1', 'other'], True),
     ],
 )
-def test_the_original_goes_with_the_last_conversation_that_got_words_of_it(
+def test_a_delete_takes_the_original_unless_another_conversation_has_words_of_it(
     stored, plane, cascade, road, sent_to, final, kept  # noqa: F811
 ):
     """A merged conversation is gone, and so is the row that said where it went, when the purge asks."""
@@ -111,3 +117,51 @@ def test_the_original_goes_with_the_last_conversation_that_got_words_of_it(
     assert not {_conversation_path('c1'), _conversation_path('merged')} & set(plane.docs)
     assert _erasure(plane, 'c1') is None, 'nothing is owed any more'
     assert (ORIGINAL in items) is kept
+
+
+@pytest.fixture
+def merge_by_hand(stored, plane, monkeypatch):  # noqa: F811
+    """What the job of such a merge does at its end: it cleans up its sources one by one."""
+    monkeypatch.setattr(merge_conversations, 'fence_record_audio_removal', lambda *_, **__: False)
+    for cid in 'abc':
+        plane.docs[_conversation_path(cid)] = {'created_at': 'x', 'status': 'completed'}
+
+    def merge(sources, target):
+        stored.by_hand.update(dict.fromkeys(sources, target))
+        plane.docs[_conversation_path(target)] = {'created_at': 'x', 'status': 'completed'}
+        for cid in sources:
+            plane.docs[_conversation_path(cid)].update(status='merging', transcript_corrections_moved_to=target)
+        for cid in sources:
+            merge_conversations.delete_merged_source(UID, cid, target)
+
+    return merge
+
+
+@pytest.mark.parametrize('more, kept', [([], False), (['other'], True)], ids=['only these', 'another one too'])
+@pytest.mark.parametrize('merges', [['ab>m'], ['ba>m'], ['bc>m', 'ma>n'], ['bc>m', 'am>n']])
+def test_conversations_merged_by_hand_are_one(stored, plane, cascade, merge_by_hand, merges, more, kept):  # noqa: F811
+    """Nothing is left of the original when the owner has deleted what they were merged into."""
+    items = stored('a', ['a', 'b', *more])
+    for sources, last in (merge.split('>') for merge in merges):
+        merge_by_hand(list(sources), last)
+    with TestClient(cascade.app) as client:
+        assert client.delete(f'/v1/conversations/{last}?cascade=true').status_code == 204
+    _drain_erasures(plane, cascade, passes=2)
+
+    assert not {_conversation_path(cid) for cid in ('a', 'b', last)} & set(plane.docs)
+    assert (ORIGINAL in items) is kept
+
+
+def test_a_failed_lookup_leaves_nothing_else_behind(stored, plane, cascade, monkeypatch):  # noqa: F811
+    """The row of the merged conversation goes even so, and nobody would ask for its other files again."""
+    stored('merged', ['c1', 'other'])
+    monkeypatch.setattr(archive_links, 'resolve', MagicMock(side_effect=ServiceUnavailable('down')))
+    with TestClient(cascade.app) as client:
+        assert client.delete('/v1/conversations/c1?cascade=true').status_code == 204
+
+    others = {f'{prefix}/{UID}/merged/' for prefix in ('record-wal', 'raw-live', 'audio-outbox')}
+    assert others <= set(stored.regional)
+    stored.regional.clear()
+    with pytest.raises(ServiceUnavailable):  # Whoever can ask again hears of it.
+        storage.delete_conversation_audio_files(UID, 'merged', keep_shared_originals=True)
+    assert others <= set(stored.regional)
