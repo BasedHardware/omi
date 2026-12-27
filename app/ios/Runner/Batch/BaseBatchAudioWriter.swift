@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Free space on a volume. Counting purgeable space asks the CacheDelete service, so that
@@ -376,23 +377,34 @@ class BaseBatchAudioWriter {
             setStorageFullFlag(false)
         }
 
-        let url = dir.appendingPathComponent(fileName)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil)
+        var url = dir.appendingPathComponent(fileName)
+        let audio = url.deletingPathExtension()
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.path) || fm.fileExists(atPath: audio.path)
+            || fm.fileExists(atPath: audio.path + ".geolocation.json")
+            || fm.fileExists(atPath: audio.path + ".geolocation.json.part") {
+            // Keep the device marker and the true start time. Parked uploads already have a stamped UUID.
+            guard let prefix = ["audio_omibatch_", "audio_omibatchoverflow_", "audio_omibatchlimitless_"]
+                .first(where: { fileName.hasPrefix($0) }) else { return false }
+            url = dir.appendingPathComponent(prefix + "cut" + UUID().uuidString + "_" + fileName.dropFirst(prefix.count))
         }
-        guard let fh = try? FileHandle(forWritingTo: url) else {
-            NSLog("[\(tag)] open failed for \(fileName)")
+        do {
+            try Data().write(to: url, options: .withoutOverwriting)
+        } catch {
             return false
         }
-        let end = (try? fh.seekToEnd()) ?? 0 // append-safe (same-second restart reuses the file)
+        guard let fh = try? FileHandle(forWritingTo: url) else {
+            NSLog("[\(tag)] open failed for \(url.lastPathComponent)")
+            return false
+        }
         fileHandle = fh
         currentURL = url
         currentStartSec = startSec
-        currentBytes = Int64(end)
+        currentBytes = 0
         currentFrames = 0
         lastFsyncMs = nowMs
         onOpenedLocked(url)
-        NSLog("[\(tag)] opened \(fileName)")
+        NSLog("[\(tag)] opened \(url.lastPathComponent)")
         return true
     }
 
@@ -459,12 +471,12 @@ class BaseBatchAudioWriter {
                 if currentBytes > 0, synced {
                     // Atomically promote .bin.part -> .bin so it becomes ingestable.
                     let finalURL = part.deletingPathExtension() // strip ".part" -> "....bin"
-                    try? FileManager.default.removeItem(at: finalURL)
                     do {
-                        try FileManager.default.moveItem(at: part, to: finalURL)
+                        try promote(part, to: finalURL)
                         NSLog("[\(tag)] finalized \(finalURL.lastPathComponent) (\(currentFrames) frames, \(currentBytes) bytes, reason=\(reason))")
                         onFinalizedLocked(finalURL, reason: reason)
                     } catch {
+                        closeSyncFailed = true
                         NSLog("[\(tag)] finalize failed: \(error)")
                     }
                 } else if currentBytes > 0 {
@@ -544,6 +556,13 @@ class BaseBatchAudioWriter {
         }
     }
 
+    // Publish without replacing a file that appeared after open. On failure the part stays recoverable.
+    private func promote(_ part: URL, to finalURL: URL) throws {
+        guard renamex_np(part.path, finalURL.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
     // MARK: - Crash recovery
 
     /// Promote any leftover `*.bin.part` from a previous (crashed) process to `.bin`
@@ -555,13 +574,14 @@ class BaseBatchAudioWriter {
         for url in items {
             let name = url.lastPathComponent
             guard (name.hasPrefix(recoveryPrefix) || (recoveryPrefix == "audio_omibatch_" && name.hasPrefix("audio_omibatchoverflow_"))), name.hasSuffix(".bin.\(partSuffix)") else { continue }
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { continue }
             if size > 0 {
                 let finalURL = url.deletingPathExtension()
-                try? FileManager.default.moveItem(at: url, to: finalURL)
+                do { try promote(url, to: finalURL) } catch { continue }
                 NSLog("[\(tag)] recovered stale batch file -> \(finalURL.lastPathComponent)")
             } else {
-                try? FileManager.default.removeItem(at: url)
+                guard !FileManager.default.fileExists(atPath: url.deletingPathExtension().path) else { continue }
+                do { try FileManager.default.removeItem(at: url) } catch { continue }
                 removeRecordingGeolocationSidecars(forPartURL: url)
             }
         }
