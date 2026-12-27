@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -24,10 +25,21 @@ func TestAudioFile(t *testing.T) {
 		if opusdec.Version() == "" && (strings.Contains(f.ID, "-original") && len(f.Then.Effects) == 3 || strings.HasSuffix(f.ID, "-opus")) {
 			t.Skip("requires -tags libopus")
 		}
+		if strings.HasSuffix(f.ID, "-flac") {
+			needFLAC(t)
+		}
 		v := f.Given.Env
 		p := playbackwire.File(audioPorts(t, e), v["OMI_ENV_STAGE"], v["ENCRYPTION_SECRET"], func(k string) string { return v[k] })
 		return synchttp.AudioFileUnit(p)
 	})
+}
+
+// needFLAC skips a decode case where the test host has no ffmpeg.
+func needFLAC(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("requires ffmpeg")
+	}
 }
 
 // Python fans out independent chunk reads. Match by object and bound each
