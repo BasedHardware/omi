@@ -1,9 +1,9 @@
 import type { ActionItem } from '@/types/conversation';
 
-function deadline(task: ActionItem, raw = false): string {
+function deadline(task: ActionItem): string {
   if (task.due?.kind === 'date') return task.due.date || '';
   if (!task.due_at) return '';
-  return raw ? task.due_at : new Date(task.due_at).toLocaleDateString();
+  return new Date(task.due_at).toLocaleDateString();
 }
 
 /**
@@ -17,14 +17,16 @@ export function exportTasksToCSV(tasks: ActionItem[]): string {
     'completed',
     'created_at',
     'completed_at',
+    'due_date',
   ];
   const rows = tasks.map((t) => [
     t.id,
     `"${t.description.replace(/"/g, '""')}"`, // Escape quotes in CSV
-    deadline(t, true),
+    t.due_at || '',
     t.completed ? 'true' : 'false',
     t.created_at || '',
     t.completed_at || '',
+    t.due?.kind === 'date' ? t.due.date || '' : '',
   ]);
   return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
 }
