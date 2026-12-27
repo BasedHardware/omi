@@ -242,6 +242,15 @@ describe('useChat session ownership', () => {
 });
 
 describe('useChat sendMessage acceptance', () => {
+  it('rejects an empty stream without starting another history read', async () => {
+    vi.mocked(sendMessageStream).mockResolvedValueOnce(undefined);
+    const { result } = renderHook(() => useChat());
+    await act(async () => {
+      expect(await result.current.sendMessage('hello')).toBe(false);
+    });
+    expect(getMessages).not.toHaveBeenCalled();
+  });
+
   it('keeps partial text and rejects a stream ending before done', async () => {
     vi.mocked(sendMessageStream).mockImplementationOnce(async (_, emit) => {
       emit({ type: 'data', text: 'first words' });

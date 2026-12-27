@@ -233,6 +233,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
           { appId, chatSessionId, fileIds, context: context || null },
         );
         if (!completed && !failed && isCurrent() && sameAccount()) {
+          if (!accumulatedText) throw new Error('Failed to send message');
           // Older streams may end without a final frame. Only accept a new,
           // matching turn saved in this thread, never an earlier repeated prompt.
           const { items } = await getMessages(appId, chatSessionId);
