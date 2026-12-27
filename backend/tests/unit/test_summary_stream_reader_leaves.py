@@ -41,6 +41,7 @@ def notes(monkeypatch):
     monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: None)
     monkeypatch.setattr(summary.store, 'user_conversations', lambda *args: reference)
     monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snap: dict(row))
+    monkeypatch.setattr(summary.media_disclosure, '_marked_now', lambda uid, cid, row: row)
     monkeypatch.setattr(summary.leases, 'acquire', acquire)
     monkeypatch.setattr(summary.leases, 'release', release)
     monkeypatch.setattr(

@@ -1586,6 +1586,7 @@ async def test_summary_holder_stores_before_releasing_lease_and_detail_sees_resu
         return fn(*args, **kwargs)
 
     monkeypatch.setattr(summary, 'run_blocking', blocking)
+    monkeypatch.setattr(summary.media_disclosure, 'get_firestore_client', lambda: strict)
     monkeypatch.setattr(
         summary,
         'write',

@@ -51,6 +51,10 @@ What is left after those stays on the marker, and the conversation stays without
 gone by then, so a conversation that could not be compared with them loses its title, its summary and all its template
 results. It gets a new title and summary; the template results are not made again.
 
+A deletion that begins less than two minutes after the end of a conversation can reach into its last line. The change
+journal in Go reads no line, so it holds back every change of that conversation until it is clean of the deletion. One
+that was compared and keeps everything is therefore marked as clean too, and nothing else of it is written.
+
 A conversation counts as clean only after a comparison. When the words are gone and another device recorded a line at the
 same time, nothing can tell whether that line repeats them. The conversation then does not name the deletion as done, and
 the marker lists it under `blind`: later passes, a merge and the next deletion do not count it as clean either, and it is
@@ -89,7 +93,8 @@ conversation, and it gets them when it is opened later.
 
 **Summaries made while the page is open.** The summary on opening and the live catch-up read the stored transcript
 themselves. Both ask the reader's rule before the model is called, and again right before the result is stored. While a
-deleted line is still stored, or when that cannot be read, they answer that there is no summary now and store nothing.
+deleted line is still stored, or when that cannot be read, no model is asked and nothing is stored. A conversation that
+names such a line is answered on opening as its page is: without title and summary.
 Finished notes and a finished live recap are given out as the conversation page would show them.
 
 **Transcripts in parts.** They are not edited here. The conversation names the lines it would have lost, and readers leave
@@ -100,6 +105,7 @@ New fields, none of which holds readable text:
 | Field | On | Meaning |
 |---|---|---|
 | `v3_clean_of_deletions` | conversation | Deletions this step is done with. Beside these the reader shows title and summary. |
+| `v3_cleaned_at` | conversation | When it last became clean of one. A save of text that was read before is refused, and the change journal hides what was written until then. |
 | `v3_notes_after_erasure` | conversation | Deletions its notes still wait for. `policy.processing_due` is false while it is set. |
 | `v3_notes_void_before` | conversation | The content revision at which a deletion invalidated an earlier notes pass. A pass that read an older one stores nothing. |
 | `v3_rewrite_was_quiet` | conversation | These notes replace earlier ones. Holds the value `v3_quiet_repair` gets back when they are stored. |
@@ -126,8 +132,8 @@ look reaches any conversation in their time, also one a builder pass made in bet
 conversation page. A search result keeps a title that was written again.
 
 **Go.** The detail read in `apid` follows the rule too (`readmodel/disclosure`, held to Python by `TestPythonAnswers`).
-In both a mark of an unknown shape hides the conversation, and a transcript that was not decoded counts as one that holds
-a named line.
+In both a mark that cannot be read hides nothing: the living words must not go with it. A transcript that was not decoded
+counts as one that holds a named line.
 Release `apid` before the backend: an older one hides the new title and summary and does not know `v3_beside_unmarked`.
 
 **An earlier deletion nearby.** One whose own check is finished is cleaned up together with the new one. One whose check
