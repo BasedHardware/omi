@@ -9,7 +9,7 @@ from functools import lru_cache
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.conversation_markers import has_untrusted
-from database.conversation_sources import CHECK_READS, summary_can_stay
+from database.conversation_sources import CHECK_READS, answer_sources, summary_can_stay
 from database.recent_removals import STAMP_MARGIN, removed_since
 from utils import encryption
 from utils.other.list_budget import ListReadBudget
@@ -91,7 +91,7 @@ def _fence(row, account, documents):
     }
 
 
-def assert_nothing_deleted(messaging, uid, state, activity_sources, timeout):
+def assert_nothing_deleted(messaging, uid, state, activity, timeout):
     """What was prepared for this turn may hold a conversation that was deleted since it was read."""
     deadline = time.monotonic() + timeout
     read_at = state['prefetch_read_at'] - CLOCK_MARGIN  # The activity digest was read about then.
@@ -100,7 +100,8 @@ def assert_nothing_deleted(messaging, uid, state, activity_sources, timeout):
     summary_sources = state['sources']['ids'] if state.get('summary') else []
     if summary_sources is not None:
         budget = ListReadBudget(deadline_monotonic=deadline, max_documents=CHECK_READS)
-        if summary_can_stay(uid, {*summary_sources, *activity_sources}, client=messaging.db, budget=budget):
+        sources = {*summary_sources, *answer_sources(activity)}
+        if summary_can_stay(uid, sources, client=messaging.db, budget=budget):
             return
     raise PermissionError('Conversation deleted during context preparation')
 

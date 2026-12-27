@@ -25,8 +25,8 @@ class ChatContextStore:
     def validate_for_turn(self, uid, session_id, state, timeout):
         chat_context_prefetch.validate(self.messaging, uid, session_id, state, timeout)
 
-    def assert_nothing_deleted_for_turn(self, uid, state, activity_sources, timeout):
-        chat_context_prefetch.assert_nothing_deleted(self.messaging, uid, state, activity_sources, timeout)
+    def assert_nothing_deleted_for_turn(self, uid, state, activity, timeout):
+        chat_context_prefetch.assert_nothing_deleted(self.messaging, uid, state, activity, timeout)
 
     def assert_access(self, uid, session_id):
         ref = self.messaging.user(uid).collection('chat_sessions').document(session_id)

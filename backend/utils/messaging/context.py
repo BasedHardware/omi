@@ -14,7 +14,6 @@ from config.messaging import MESSAGING_CHANNELS
 from database.chat_context import ChatContextStore
 from database.chat_context_prefetch import MAX_SUMMARY_SOURCES
 from database.chat_history_window import cache_aligned_history_limit
-from database.conversation_sources import answer_sources
 from utils.executors import (
     db_executor,
     get_context_executor,
@@ -204,7 +203,7 @@ class ContextPreparation:
         self.result = None
         self.tasks = []
         self.store = store
-        self.activity_sources = set()
+        self.activity = []
         if not self.scoped:
             return
 
@@ -213,9 +212,8 @@ class ContextPreparation:
             return await run_blocking(get_context_executor(), self.store.load_for_turn, uid, session_id)
 
         async def activity_digest():
-            activity = await run_blocking(get_context_executor(), recent_activity, uid, '', session_id)
-            self.activity_sources = answer_sources(activity)
-            return digest_text(activity)
+            self.activity = await run_blocking(get_context_executor(), recent_activity, uid, '', session_id)
+            return digest_text(self.activity)
 
         async def read(phase, operation):
             try:
@@ -276,7 +274,7 @@ class ContextPreparation:
                     checks: list[tuple] = [(self.store.validate_for_turn, *self.identity, state, FENCE_SECONDS)]
                     if state.get('summary') or (digest and isinstance(digest, str)):
                         check = self.store.assert_nothing_deleted_for_turn
-                        checks.append((check, self.identity[0], state, self.activity_sources, FENCE_SECONDS))
+                        checks.append((check, self.identity[0], state, self.activity, FENCE_SECONDS))
                     await measured(
                         'fence_check',
                         asyncio.gather(*(run_blocking(get_context_executor(), *check) for check in checks)),
