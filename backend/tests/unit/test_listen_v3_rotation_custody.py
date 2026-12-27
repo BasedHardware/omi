@@ -300,6 +300,7 @@ def _failed_create_store(monkeypatch, stray_updates=None):
     from utils.conversations import lifecycle
 
     current, stray = _row('current', False), _row('stray', False)
+    stray['external_data'] = {**stray['external_data'], 'recording_session_id': 'session-2'}
     stray.update({'server_batch_audio_received': False, **(stray_updates or {})})
     db = _FakeFirestore({_key('current'): current})
     monkeypatch.setattr(recording_sessions.firestore, 'transactional', lambda fn: fn)

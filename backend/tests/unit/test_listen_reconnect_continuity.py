@@ -900,8 +900,8 @@ async def test_a_rollover_that_adopts_another_generation_keeps_its_bound_loser(m
     refused = []
     attempted = asyncio.Event()
 
-    def refuse(uid, cid, sid, *, allow_empty_server_batch):
-        assert allow_empty_server_batch
+    def refuse(uid, cid, sid, *, allow_empty_server_batch, creator_only):
+        assert allow_empty_server_batch and creator_only
         refused.append(cid)
         attempted.set()
         return False
