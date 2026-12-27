@@ -81,7 +81,7 @@ func hidden(tx docstore.TenantReadTx, e convwrite.Edit, payload string, data map
 	if _, err := tx.Get(nil, &user); err != nil || !historygate.Applies(rule, user, now) {
 		return false
 	}
-	return client == historygate.ClientReady || convstore.OwnerHasApp(tx, rule)
+	return client == historygate.ClientReady || historygate.OwnerHasApp(tx, rule)
 }
 
 func renderCard(data map[string]any, now time.Time, hold bool) (json.RawMessage, error) {

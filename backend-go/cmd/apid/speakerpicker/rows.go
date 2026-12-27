@@ -135,7 +135,7 @@ func history(tx docstore.TenantReadTx, q speakerstail.PickerQuery, rule string, 
 		if _, err := tx.Get(nil, &user); err != nil || !historygate.Applies(settings, user, now) {
 			return false
 		}
-		applies = client == historygate.ClientReady || convstore.OwnerHasApp(tx, settings)
+		applies = client == historygate.ClientReady || historygate.OwnerHasApp(tx, settings)
 		return applies
 	}
 }

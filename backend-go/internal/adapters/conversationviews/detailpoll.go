@@ -174,7 +174,7 @@ func hiddenHistory(tx docstore.TenantReadTx, history *historyRule, row map[strin
 	if _, err := tx.Get(nil, &user); err != nil || !historygate.Applies(history.Settings, user, now) {
 		return false
 	}
-	return history.client == historygate.ClientReady || convstore.OwnerHasApp(tx, history.Settings)
+	return history.client == historygate.ClientReady || historygate.OwnerHasApp(tx, history.Settings)
 }
 
 // detailRow is the read and projection inside one snapshot. Python's detail path has no read
