@@ -37,6 +37,6 @@ def within_paid_time(subscription: Mapping) -> bool:
     cancel_at, period_end = subscription.get('cancel_at'), subscription.get('current_period_end')
     if not isinstance(cancel_at, int) or not isinstance(period_end, int):
         return False
-    if cancel_at <= (prepaid_year.year_end(subscription) or 0):
+    if cancel_at <= (prepaid_year.term_end(subscription) or 0):
         return True
     return cancel_at <= period_end and cancel_at != own_period_end(subscription)

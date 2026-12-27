@@ -327,7 +327,7 @@ def create_subscription_checkout_session(
             session_params['discounts'] = [{'coupon': coupon_id}]
         elif promotion_code_id:
             session_params['discounts'] = [{'promotion_code': promotion_code_id}]
-        elif monthly_coupon.is_monthly_pro(price):
+        elif monthly_coupon.is_monthly(price):
             # Stripe scopes hosted codes to products. Monthly and yearly Pro share one product.
             session_params['allow_promotion_codes'] = True
 
@@ -413,7 +413,7 @@ def _extract_discount_coupon_id(discount: Mapping) -> Optional[str]:
 
 
 def _prepaid_year_targets(phase: Mapping) -> set[tuple[Optional[str], int]]:
-    """Return the prepaid item price IDs, with None for a phase-wide coupon."""
+    """Return (price, term months) pairs, with None as the price for a phase-wide coupon."""
     targets: set[tuple[Optional[str], int]] = set()
     coupon = subscription_schedule_discounts.discount_coupon_id(phase)
     if coupon in prepaid_year.YEAR_MONTHS:

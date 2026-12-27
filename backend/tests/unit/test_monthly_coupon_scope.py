@@ -168,10 +168,10 @@ def test_checkout_rejects_wrong_price_before_reactivation(short, target):
 
 
 @pytest.mark.parametrize('target', [MONTH, YEAR, PLUS])
-def test_hosted_entry_only_for_monthly_pro(case, target):
+def test_hosted_entry_only_for_monthly_prices(case, target):
     response = case.client.post(CHECKOUT, json={'price_id': target})
     assert response.status_code == 200, response.text
-    assert case.checkout.call_args.kwargs.get('allow_promotion_codes', False) is (target == MONTH)
+    assert case.checkout.call_args.kwargs.get('allow_promotion_codes', False) is (target != YEAR)
 
 
 @pytest.mark.parametrize('status', ['trialing', 'active'])

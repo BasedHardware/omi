@@ -64,17 +64,23 @@ def term_end(stripe_sub: Mapping) -> Optional[int]:
         recurring = price.get('recurring') or {}
         if recurring.get('interval') != 'month' or recurring.get('interval_count', 1) != 1:
             return None
-        if (
-            stripe_sub.get('currency', price.get('currency')) != 'usd'
-            or not 0 < (price.get('unit_amount') or 0) <= 2999
-        ):
+        details = discount.get('coupon') or (discount.get('source') or {}).get('coupon')
+        if not isinstance(details, Mapping):
+            return None
+        currency = stripe_sub.get('currency') or price.get('currency')
+        if not currency or currency != price.get('currency') or currency != details.get('currency'):
+            return None
+        if not 0 < (price.get('unit_amount') or 0) <= (details.get('amount_off') or 0):
             return None
         start = _timestamp(discount.get('start'))
         trial = _timestamp(stripe_sub.get('trial_end'))
         anchor = max(start or 0, trial or 0)
+        months = SHORT_MONTHS[coupon]
+        if months == 1 and stripe_sub.get('status') == 'active':
+            # A once coupon still attached to an active plan has not yet paid its invoice.
+            anchor = _timestamp(stripe_sub.get('current_period_end')) or 0
         if not anchor:
             return None
-        months = SHORT_MONTHS[coupon]
         if months == 1:
             # A once discount has no end. The first invoice after a trial uses it.
             return add_months(anchor, 1)
@@ -86,7 +92,7 @@ def term_end(stripe_sub: Mapping) -> Optional[int]:
 
 
 def kept_end(stripe_sub: Mapping) -> Optional[int]:
-    """The prepaid year's end when a cancel already ends the subscription there, or None."""
+    """A fixed cancellation already set to the prepaid end."""
     end = term_end(stripe_sub)
     if end is None or stripe_sub.get('status') not in _RUNNING or stripe_sub.get('cancel_at_period_end') is True:
         return None
@@ -94,9 +100,7 @@ def kept_end(stripe_sub: Mapping) -> Optional[int]:
 
 
 def cancel_end(stripe_sub: Mapping, now: int) -> Optional[int]:
-    """Where a cancel must end this subscription: the prepaid year's end, while a cancel at the period end would end
-    the year early. None: cancel at the period end as usual (no prepaid year, the year is over, the period already
-    reaches the year's end, or a cancel already ends it there), or a fixed earlier end (a refund) must stay."""
+    """Preserve the purchased term only when a period-end cancellation would cut it short."""
     end = term_end(stripe_sub)
     if end is None or end <= now or stripe_sub.get('status') not in _RUNNING or kept_end(stripe_sub) is not None:
         return None
@@ -119,5 +123,5 @@ def scheduled_cancel(stripe_sub: Mapping) -> bool:
 
 
 def cut_short(stripe_sub: Mapping, now: int) -> bool:
-    """A cancel at period end that would end the prepaid year early (portal, Support or Dashboard)."""
+    """A cancel at period end that would end the prepaid term early (portal, Support or Dashboard)."""
     return stripe_sub.get('cancel_at_period_end') is True and cancel_end(stripe_sub, now) is not None

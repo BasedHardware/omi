@@ -560,3 +560,17 @@ def test_two_year_term_keeps_stripe_end_and_refund_wins():
     assert prepaid_year.cancel_end(sub, NOW) == end
     assert prepaid_year.cancel_end(dict(sub, status='canceled'), NOW) is None
     assert prepaid_year.cancel_end(dict(sub, cancel_at=NOW + DAY), NOW) is None
+
+
+@pytest.mark.parametrize('coupon', ['31HHBoYp', 'J772qq1M'])
+def test_waiting_once_credit_starts_after_current_paid_month(coupon):
+    paid_end = NOW + 15 * DAY
+    sub = _sub(coupon=coupon, status='active', trial_end=None, current_period_end=paid_end)
+    sub['discount'].update(coupon={'id': coupon, 'amount_off': 2999, 'currency': 'usd'}, end=None)
+    price = {'recurring': {'interval': 'month'}, 'currency': 'usd', 'unit_amount': 2999}
+    sub['items']['data'][0]['price'] = price
+    expected = prepaid_year.add_months(paid_end, 1)
+    assert prepaid_year.cancel_end(sub, NOW) == expected
+    assert prepaid_year.kept_end(dict(sub, cancel_at=expected)) == expected
+    price['unit_amount'] += 1
+    assert prepaid_year.cancel_end(sub, NOW) is None
