@@ -38,7 +38,7 @@ async def _inline(_executor, function, *args, **kwargs):
 
 
 @pytest.fixture
-def pipeline(monkeypatch):
+def pipeline(monkeypatch, nothing_deleted_meanwhile):
     store = StrictFirestore()
     occasion = SimpleNamespace(reason=None)
     # Explicitly isolated unless a test supplies an episode. StrictFirestore is

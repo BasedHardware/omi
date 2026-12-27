@@ -2491,6 +2491,7 @@ async def _deliver_capture(epoch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures('nothing_deleted_meanwhile')
 class TestFinalizationTaskCapture:
     """Drive the real deferred runner and replay from a fresh copy of the persisted notes."""
 

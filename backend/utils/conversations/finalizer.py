@@ -620,6 +620,7 @@ async def _finalize_admitted_conversation(
                     recovery_transcript_decoded=conversation_data.get('_recovery_transcript_decoded') is True,
                     defer_derived_effects=True,
                     before_persist=register_retained,
+                    stored_row=conversation_data,
                     finalization_fence=(finalization_job_id, dispatch_generation, lease_epoch),
                     recovery_final_attempt=final_attempt or recovery_minimum_terminal_enabled(),
                     persistence_observer=lambda owned: persistence.__setitem__('owned', owned),

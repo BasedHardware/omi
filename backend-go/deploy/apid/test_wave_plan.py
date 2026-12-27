@@ -1475,13 +1475,17 @@ def test_what_the_pod_says_about_deleted_lines_is_what_the_readers_do():
         with pytest.raises(ValueError, match="port the reader"):
             check(manifest, unread)
     check(None, "GET /v1/goals")
-    # The list is only free of words while the route itself asks for recordings in progress.
+    # The list is only ported for a route that itself asks for recordings in progress.
     captures = {"name": "statuses", "exactMatch": "in_progress"}
-    check(None, "GET /v1/conversations", queryParameterMatches=[captures, {"name": "limit", "exactMatch": "1"}])
+    polls = [captures, {"name": "limit", "exactMatch": "1"}]
+    check(manifest, "GET /v1/conversations", queryParameterMatches=polls)
+    for older in (None, manifest.replace(", GET /v1/conversations?statuses=in_progress", "")):
+        with pytest.raises(ValueError, match="pass --apid-manifest|port the reader"):
+            check(older, "GET /v1/conversations", queryParameterMatches=polls)
     for other in ([], [{"name": "limit", "exactMatch": "1"}], [{**captures, "exactMatch": "completed"}],
                   [{"name": "statuses", "presentMatch": True}]):
-        with pytest.raises(ValueError, match="pass --apid-manifest"):
-            check(None, "GET /v1/conversations", queryParameterMatches=other)
+        with pytest.raises(ValueError, match="port the reader"):
+            check(manifest, "GET /v1/conversations", queryParameterMatches=other)
     with pytest.raises(ValueError, match="does not leave deleted lines out of"):
         CHECK_MARKS(manifest + "\n---\n" + manifest, [{"method": "GET", "pattern": "/v1/review/changes"}])
     go, python = HERE.parents[1] / "internal/adapters", HERE.parents[2] / "backend/database/conversation_disclosure.py"
@@ -1493,54 +1497,12 @@ def test_what_the_pod_says_about_deleted_lines_is_what_the_readers_do():
     assert "UNMARKED = 'v3_beside_unmarked'" in python.read_text()
 
 
-# Every other route that a wave can send to Go. None answers with the words of a stored conversation: a capture poll has
-# recordings only (CAPTURES_ONLY), and a task, a goal, a memory, a recap or a chat is a record of its own.
-WITHOUT_WORDS = """
-    GET /v1/action-items/shared/{token},
-    GET /v1/users/stats/chat-messages, GET /v2/chat-sessions, GET /v2/chat-sessions/{session_id},
-    GET /.well-known/apple-developer-domain-association.txt, GET /v2/agent/status, POST /v2/agent/provision,
-    POST /v2/agent/vm/stop-self,
-    GET /v1/health, HEAD /v1/health, GET /v1/static-map, GET /v1/jit/knowledge-ledger/prompt-snapshot,
-    GET /v1/jit/knowledge-ledger/mirror-snapshot, GET /v1/jit/rollout-decision, GET /v1/jit/trigger-snapshot,
-    GET /v1/proactivity/feed, GET /v1/flags, GET /v1/trends, GET /v1/frame-requests/temporary/{request_id}/image,
-    POST /v1/jit/trigger-feedback, POST /v1/jit/proactivity/reservations,
-    POST /v1/proactivity/items/{item_id}/outcomes,
-    GET /v1/users/me/paywall, GET /v1/users/me/trial, GET /v1/users/me/llm-usage/top-features,
-    GET /v1/users/me/llm-usage/total, GET /v1/users/me/usage, GET /v1/users/me/llm-usage,
-    GET /v1/folders/{folder_id},
-    GET /v1/goals/all, GET /v1/goals/canonical/list, GET /v1/daily-score, GET /v1/scores, GET /v1/goals,
-    GET /v1/goals/{goal_id}, GET /v1/goals/{goal_id}/detail, GET /v1/goals/{goal_id}/history,
-    GET /v1/goals/{goal_id}/progress-events,
-    GET /v1/advice, GET /v1/wrapped/{year},
-    GET /v1/mcp/chat/wait, GET /v1/mcp, HEAD /v1/mcp, DELETE /v1/mcp, GET /v1/mcp/sse, HEAD /v1/mcp/sse,
-    DELETE /v1/mcp/sse,
-    GET /v3/memories/review-queue/{review_id},
-    GET /v1/entities,
-    GET /v1/candidates/control, POST /v1/staged-tasks/migrate, POST /v1/staged-tasks/migrate-conversation-items,
-    POST /v1/action-items/restore-legacy-conversation-items, POST /v1/candidates/migrate-staged,
-    GET /v1/candidates, GET /v1/candidates/{candidate_id}, GET /v1/staged-tasks,
-    GET /v2/sync-local-files/held-audio,
-    POST /v2/sync-local-files/receipts/wait,
-    GET /v2/sync-local-files/{job_id},
-    POST /v2/sync-local-files,
-    GET /v1/announcements/changelogs, GET /v1/announcements/features, GET /v1/announcements/general,
-    GET /v1/announcements/all, GET /v1/announcements/{announcement_id},
-    GET /v2/firmware/latest, GET /v2/firmware/stable, GET /v2/firmware/version, GET /v2/desktop/appcast.xml,
-    GET /v2/desktop/download/latest, GET /v2/desktop/download/beta, GET /v2/desktop/download/windows,
-    GET /v2/desktop/update-feed/windows, GET /v2/desktop/releases/{release_id}, GET /v2/desktop/previews/{slug},
-    GET /v2/desktop/previews/{slug}/{source_sha},
-    GET /v1/daily-summaries/{summary_id}/shared,
-    POST /v1/users/migration/batch-requests,
-    GET /v1/users/profile, GET /v1/users/available-languages, GET /v1/users/assistant-settings,
-    GET /v1/users/language, GET /v1/users/location-context-consent, GET /v1/users/private-cloud-sync,
-    GET /v1/users/store-recording-permission, GET /v1/users/training-data-opt-in,
-    GET /v1/users/transcription-preferences,
-"""
-
-
-def test_every_route_that_go_can_answer_is_one_or_the_other():
-    """A new route, in whichever unit, has to be called one that answers with a conversation or one that does not."""
-    known = {line.strip() for line in WITHOUT_WORDS.replace("\n", " ").split(",")} - {""}
-    found = {wave_plan.route_key(r) for n in NAMES for r in wave_plan.wave(n)["routes"]}
-    assert not known & wave_plan.CARD_ROUTES
-    assert known <= found <= known | wave_plan.CARD_ROUTES
+def test_every_route_of_a_wave_is_named_without_words_or_has_to_be_ported():
+    """A new route counts as one that answers with a conversation until somebody names it as one that does not."""
+    found = {wave_plan.words_key(r) for n in NAMES for r in wave_plan.wave(n)["routes"]}
+    assert wave_plan.WITHOUT_WORDS < found
+    assert found - wave_plan.WITHOUT_WORDS == {
+        "GET /v1/conversations?statuses=in_progress", "GET /v1/conversations/{conversation_id}",
+        "GET /v1/dev/user/conversations", "GET /v1/review/changes", "POST /v1/mcp", "POST /v1/mcp/sse"}
+    with pytest.raises(ValueError, match="pass --apid-manifest"):
+        CHECK_MARKS(None, [{"method": "GET", "pattern": "/v1/speaker-tag-prompts/ignored-voices"}])

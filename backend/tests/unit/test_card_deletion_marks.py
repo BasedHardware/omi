@@ -388,8 +388,12 @@ def test_a_deleted_time_between_the_lines_takes_the_notes_of_a_card_that_ends_be
 
 
 def test_a_line_that_only_touches_a_deleted_time_is_not_of_it(store):
-    row = _stored(store, _mark(start=_at(1), end=_at(2)))
+    row = _stored(store, None)
+    store._rows['source']['deleted_spans'] = [_claim('gone', 1, 2)]
     assert not media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
+    # The card itself names a time only when the words there could not be read. A line of it can hold them.
+    row[UNMARKED] = _mark(start=_at(1), end=_at(2))
+    assert media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
 
 
 def test_nothing_is_saved_when_nobody_can_read_what_was_deleted_since(store, monkeypatch):
@@ -415,6 +419,38 @@ def test_lines_that_could_not_be_decoded_can_hold_the_named_one(store, mark, who
     assert media_disclosure.read_card(UID, 'card', undecoded, owner=True).holds_deleted is not whole
     if mark == _mark(ids=['c']):
         assert media_disclosure.without_named_lines(empty) is empty
+
+
+@pytest.mark.parametrize('mark', [[{}], ['bad'], 'broken', dict(ids=['x']), _mark(ids=['gone-too'])])
+def test_a_mark_that_says_nothing_of_the_card_brings_back_no_word(store, mark):
+    """A word at one instant stays only on a card with a mark that counts. This one was hidden before."""
+    lines = [LINES[0], dict(SPEECH[0], id='word', start=1.5, end=1.5)]
+
+    def shown(mark):
+        row = _stored(store, mark, lines=lines)
+        store._rows['source']['deleted_spans'] = [_claim('gone', 2, 3)]
+        return _ids(media_disclosure.project_card(UID, 'card', row, owner=True))
+
+    assert shown(mark) == shown(None) == ['a']
+
+
+@pytest.mark.parametrize('second', [3, 3.5])
+def test_a_named_time_after_the_end_of_the_card_takes_a_word_said_there(store, second):
+    word = dict(SPEECH[0], id='word', start=second, end=second)
+    row = _stored(store, _mark(start=_at(second), end=_at(5)), lines=[LINES[0], word])
+    row['finished_at'] = _at(3)
+    assert _ids(media_disclosure.without_named_lines(row)) == ['a']
+    assert media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
+
+
+@pytest.mark.parametrize('spans, said', [((0.3, 1), (0.1, 0.1 + 0.2)), ((2, 3), (1, 2.0000001))])
+def test_a_list_and_the_page_compare_the_same_seconds(store, spans, said):
+    line = dict(SPEECH[0], id='edge', start=said[0], end=said[1])
+    row = _stored(store, _mark(start=_at(spans[0]), end=_at(spans[1])), lines=[line, dict(LINES[1], start=5, end=6)])
+    row['finished_at'] = _at(60)
+    page = media_disclosure.project_card(UID, 'card', deepcopy(row), owner=True)
+    assert _ids(media_disclosure.without_named_lines(row)) == _ids(page) == ['c']
+    assert media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
 
 
 @pytest.mark.parametrize('second, holds', [(1.9, False), (2, True), (2.5, True), (3, True), (3.1, False)])

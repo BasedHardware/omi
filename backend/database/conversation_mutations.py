@@ -152,7 +152,7 @@ def apply_conversation_sync_mutation(
         conversation_snapshot = conversation_ref.get(transaction=transaction)
         current = (conversation_snapshot.to_dict() or {}) if getattr(conversation_snapshot, 'exists', False) else {}
         # Before the receipt: an earlier answer holds the title too.
-        if current.get('deleted') or is_pre_pairing_quarantined(current):
+        if not current or current.get('deleted') or is_pre_pairing_quarantined(current):
             raise ConversationMutationNotFoundError(conversation_id)
         shown = without_named_lines(current)
         retitled = _sync_state(shown, None) if shown is not current else None
@@ -173,9 +173,6 @@ def apply_conversation_sync_mutation(
             if retitled is None and _precedes_cleaning(receipt_snapshot, current):
                 retitled = _sync_state(current, None)
             return
-
-        if not getattr(conversation_snapshot, 'exists', False):
-            raise ConversationMutationNotFoundError(conversation_id)
 
         if current.get('is_locked', False):
             raise ConversationMutationLockedError(conversation_id)

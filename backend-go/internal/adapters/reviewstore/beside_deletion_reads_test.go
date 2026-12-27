@@ -248,3 +248,51 @@ func TestAChangeWithoutATimeCountsAsAnOldOne(t *testing.T) {
 		}
 	}
 }
+
+// manyMerges is this many markers of merges, and then one of a deletion.
+type manyMerges int
+
+func (manyMerges) GetMasked(string, []string, []string) ([]docstore.Snapshot, error) { return nil, nil }
+
+func (n manyMerges) ScanChildren(_ []string, scan docstore.GroupScan) ([]docstore.ScanRow, error) {
+	first := 0
+	if scan.AfterPath != "" {
+		last, err := strconv.Atoi(scan.AfterPath[strings.LastIndex(scan.AfterPath, "/")+1:])
+		if err != nil {
+			return nil, err
+		}
+		first = last + 1
+	}
+	var rows []docstore.ScanRow
+	for i := first; i <= min(int(n), first+scan.Limit-1); i++ {
+		row := docstore.ScanRow{Path: "users/u/deleted_conversations/" + strconv.Itoa(i), Fields: map[string]any{"deleted_at": time.Unix(int64(-i), 0)}}
+		if i < int(n) {
+			row.Fields["kept_by_merge"] = true
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+func TestTheLastDeletionIsFoundBehindManyMerges(t *testing.T) {
+	for _, n := range []int{0, markerPage - 1, markerPage, maxBeside - 1} {
+		rows, err := latestDeletion(manyMerges(n))
+		if err != nil || len(rows) != 1 || rows[0].Fields["deleted_at"] != time.Unix(int64(-n), 0) {
+			t.Errorf("%d merges: %v, %v", n, rows, err)
+		}
+	}
+	rows, err := latestDeletion(manyMerges(maxBeside))
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("too many merges: %v, %v", rows, err)
+	}
+	since := func() ([]docstore.ScanRow, error) { return rows, nil }
+	if hidden, err := deletedSince(map[string]any{"created_at": time.Now()}, since); err != nil || !hidden {
+		t.Errorf("too many merges: hidden = %v, %v; want it to count as a deletion of any time", hidden, err)
+	}
+	if rows, err := latestDeletion(oneFailing{deletionMarkers, "unchecked"}); !errors.Is(err, docstore.ErrDeletionsUnread) || rows != nil {
+		t.Errorf("a failed read: %v, %v; want the refusal", rows, err)
+	}
+	if rows, err := latestDeletion(oneFailing{}); err != nil || rows != nil {
+		t.Errorf("no deletion at all: %v, %v", rows, err)
+	}
+}

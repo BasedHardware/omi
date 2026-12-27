@@ -148,7 +148,7 @@ func unrecorded(row readmodel.Row) (readmodel.Row, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if !named && !slices.ContainsFunc(own.removed, func(w window) bool { return reaches(row, card, w) }) {
+	if !named && !slices.ContainsFunc(own.removed, func(w window) bool { return reaches(row, card, w, true) }) {
 		return row, false, nil
 	}
 	own.allowed = []window{card}

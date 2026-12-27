@@ -25,6 +25,7 @@ from database import conversations as conversations_db
 from database import processing_attention as attention_db
 from database import redis_db
 from database import users as users_db
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_read_metrics import FirestoreReadSite
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations import history_gate, transcribing_hold
@@ -297,6 +298,11 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
             release(slots)
             raise HTTPException(status_code=403, detail='account_deletion_in_progress') from error
         raise _retry(error) from error
+    except ProcessingPersistenceFenced as error:
+        # A piece was deleted while the model read. The text is asked for again, so this one does not count.
+        attention_db.finish(uid, operation, 'failed')
+        release(slots)
+        raise _retry(outcome=Outcome.FENCED) from error
     except Exception as error:
         attention_db.finish(uid, operation, 'failed')
         raise _retry(error) from error

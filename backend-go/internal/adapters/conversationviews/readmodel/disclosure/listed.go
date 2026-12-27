@@ -62,7 +62,7 @@ func (c *claims) reachedIn(row readmodel.Row, lines []any) (card, line bool) {
 				return inside
 			}
 			left, right := seconds(whole.start, gone.start), seconds(whole.start, gone.end)
-			edge := inside && at.start == at.end && (at.start == left || at.start == right)
+			edge := at.start == at.end && (at.start == left || at.start == right)
 			return min(at.start, at.end) < right && max(at.start, at.end) > left || edge
 		})
 		card, line = card || inside || on, line || on

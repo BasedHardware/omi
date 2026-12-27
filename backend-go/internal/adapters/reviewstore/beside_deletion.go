@@ -65,24 +65,48 @@ func (q quoted) hides(created any) bool {
 }
 
 // goneFor adds to the deleted conversations those whose words, in a change of this time, can be the words of one that was
-// deleted beside them. That is not known of a lost or a missing one, so it counts when a conversation was deleted since
-// the change was made. origins are those its memories and tasks came from.
-func goneFor(row map[string]any, origins []string, deleted docstore.DeletedSet, older map[string]quoted, newest func() ([]docstore.ScanRow, error)) (docstore.DeletedSet, error) {
-	gone := maps.Clone(deleted)
+// deleted beside them (retelling). That is not known of a lost or a missing one, so it counts when a conversation was
+// deleted since the change was made. origins are those its memories and tasks came from.
+func goneFor(row map[string]any, origins []string, deleted docstore.DeletedSet, older map[string]quoted, latest func() ([]docstore.ScanRow, error)) (gone, retelling docstore.DeletedSet, err error) {
+	gone, retelling = maps.Clone(deleted), docstore.DeletedSet{}
 	for _, id := range slices.Concat(changeConversations(row), origins) {
 		q := older[id]
 		hidden := q.hides(row["created_at"])
-		if !hidden && (q.lost || q.missing) {
-			var err error
-			if hidden, err = deletedSince(row, newest); err != nil {
-				return nil, err
+		if hidden {
+			retelling[id] = true
+		} else if q.lost || q.missing {
+			if hidden, err = deletedSince(row, latest); err != nil {
+				return nil, nil, err
 			}
 		}
 		if hidden {
 			gone[id] = true
 		}
 	}
-	return gone, nil
+	return gone, retelling, nil
+}
+
+// latestDeletion returns the marker of the last conversation that the owner deleted, or no row. The marker of a merge is
+// passed over. After too many of those it returns a row without a time, which counts as a deletion of any time.
+func latestDeletion(tx besideReads) ([]docstore.ScanRow, error) {
+	scan := docstore.GroupScan{Collection: deletionMarkers, Fields: markerFields(), Limit: markerPage,
+		Orders: []docstore.ScanOrder{{Field: "deleted_at", Descending: true}}, DocumentIDDescending: true}
+	for read := 0; read < maxBeside; read += markerPage {
+		rows, err := tx.ScanChildren(nil, scan)
+		if err != nil {
+			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+		}
+		if i := slices.IndexFunc(rows, func(row docstore.ScanRow) bool { return !merged(row.Fields) }); i >= 0 {
+			return rows[i : i+1], nil
+		}
+		if len(rows) < scan.Limit {
+			return nil, nil
+		}
+		if scan, err = scan.AfterRow(rows[len(rows)-1]); err != nil {
+			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+		}
+	}
+	return []docstore.ScanRow{{}}, nil
 }
 
 // deletedBeside answers for the conversations that changes quote and nobody deleted. A recording holds several
@@ -96,14 +120,21 @@ func deletedBeside(tx besideReads, living map[string]docstore.Snapshot) (map[str
 			cards[id] = row.Fields // Also one without a recording: a second device can have heard what was deleted.
 		}
 	}
-	if len(cards) == 0 {
+	if len(out) == 0 {
 		return out, nil
 	}
-	recordings, err := recordingsOf(tx, cards)
+	unchecked, err := uncheckedMarkers(tx)
 	if err != nil {
 		return nil, err
 	}
-	unchecked, err := uncheckedMarkers(tx)
+	for id, q := range out {
+		// Nothing says when a missing one was, so each open comparison counts that names it, or names none yet.
+		q.every = q.missing && slices.ContainsFunc(slices.Collect(maps.Values(unchecked)), func(marker map[string]any) bool {
+			return !merged(marker) && waits(marker[uncheckedBeside], id, nil, true)
+		})
+		out[id] = q
+	}
+	recordings, err := recordingsOf(tx, cards)
 	if err != nil {
 		return nil, err
 	}

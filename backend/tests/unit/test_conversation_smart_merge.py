@@ -179,7 +179,7 @@ class World:
             return None
         return SimpleNamespace(noul=lambda name: answer)
 
-    def process(self, uid, language, conversation, *, trigger, persistence_observer, smart_merge_refresh):
+    def process(self, uid, language, conversation, *, trigger, persistence_observer, smart_merge_refresh, stored_row):
         if self.process_error:
             raise self.process_error
         if not self.process_persisted:

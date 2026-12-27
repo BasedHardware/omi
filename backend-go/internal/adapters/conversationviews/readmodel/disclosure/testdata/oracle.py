@@ -306,14 +306,14 @@ def odd_clock(rng, seconds):
     return rng.choice([
         when.isoformat(), f'{year}-W{week:02}-{day}T{when:%H:%M:%S}.250Z', f'{year}W{week:02}{day}T{when:%H%M%S}', f'{when:%Y%m%dT%H%M%S}Z',
         f'{when:%Y-%m-%d %H:%M:%S},5+0000', f'{when:%Y-%m-%dT%H}', f'{when:%Y-%m-%dT%H:%M}+00:00:30', f'{when:%Y-%m-%d}',
-        f'{when:%Y-%m-%dT}9:00:02', f'{when:%Y-%m-%dT%H:%M:%S}z', f'{when:%d.%m.%Y}', f'{when:%Y-%m-%dT%H:%M:%S}+0', '', 'soon',
+        f' {when.isoformat()} ', f'{when:%Y-%m-%dT}9:00:02', f'{when:%Y-%m-%dT%H:%M:%S}z', f'{when:%d.%m.%Y}', f'{when:%Y-%m-%dT%H:%M:%S}+0', '', 'soon',
     ])  # fmt: skip
 
 
 def naming(rng):
     """A card that names deleted lines itself, mostly without recordings, with clocks of every kind and with none."""
     store, card = beside(rng)
-    clocks = [at(0), at(LENGTH), at(20), None, 'none', 'text']
+    clocks = [at(0), at(LENGTH), at(20), None, 'none', 'text', at(0).timestamp()]
     for field, usual in (('started_at', at(0)), ('finished_at', at(LENGTH))):
         kind = rng.choice([usual, usual, usual, *clocks])
         if kind == 'none':
@@ -332,6 +332,9 @@ def naming(rng):
                 {'start': at(20), 'end': at(30)},
                 {'start': at(70), 'end': at(80)},
                 {'start': at(LENGTH), 'end': at(75)},
+                {'start': at(65), 'end': at(75)},
+                {'start': at(0.3), 'end': at(1)},
+                {'start': at(12), 'end': at(13)},
             ]
         )
         marks.append({'conversation_id': 'gone', **({'ids': ids} if ids else {}), **times})
@@ -346,6 +349,14 @@ def naming(rng):
     if rng.random() < 0.15 and (placed := [line for line in stored if isinstance(line, dict)]):
         # A line that ends before it starts, or of which nobody knows when it does.
         rng.choice(placed).update(rng.choice([{'start': 35.0, 'end': 15.0}, {'start': None}, {'start': True}]))
+    if rng.random() < 0.3:
+        # Offsets that no clock can hold: each reader has to compare the same numbers.
+        a, b = rng.choice([(0.1, 0.1 + 0.2), (11.0, 12.0000001), (12.9999999, 14.0), (29.9999999, 31.0), (11.0, 12.0)])
+        stored.append({'id': 'close', 'start': a, 'end': b, 'text': 'Synthetic.', 'speaker': 'SPEAKER_00'})
+    if rng.random() < 0.05:
+        card['recorded_start'] = at(0)
+    if rng.random() < 0.05:
+        card[UNMARKED] = rng.choice([[{}], ['bad'], 'broken', {'ids': ['s1']}, [{'ids': ['x']}]])
     if rng.random() < 0.1:
         # Nobody knows what its recording holds, and it ends before it starts.
         card.update(v3_recording_ids=['r9'], started_at=at(LENGTH), finished_at=at(0))

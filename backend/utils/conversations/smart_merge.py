@@ -991,6 +991,7 @@ def _refresh_claimed(
                 ),
                 persistence_observer=lambda owned: persistence.__setitem__('owned', owned),
                 smart_merge_refresh=(claimed, owner),
+                stored_row=row,
             )
         except FinalizationOwnedElsewhere as error:
             raise processing_hold.finalization_owner_deferral(target_id=survivor_id) from error

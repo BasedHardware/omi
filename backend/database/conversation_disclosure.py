@@ -71,7 +71,7 @@ class Disclosure:
 
 def _instant(value):
     if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        value = datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
     if not isinstance(value, datetime):
         raise ValueError('Missing recording clock')
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)

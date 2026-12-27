@@ -745,6 +745,7 @@ def _reprocess_conversation_after_update(
                 first_party_only=first_week_forced,
                 user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
                 persistence_observer=_require_current_conversation_persistence,
+                stored_row=conversation_data,
                 # The raw row retains the prior relevance decision.
                 prior_relevance_decision=prior_decision if isinstance(prior_decision, dict) else None,
             )

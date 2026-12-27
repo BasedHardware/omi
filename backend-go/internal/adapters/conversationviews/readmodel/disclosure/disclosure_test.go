@@ -335,14 +335,14 @@ func TestPairingUnknown(t *testing.T) {
 }
 
 // Speech recognition can time a word at a single instant. On the edge of a deleted time nobody can tell on which side it was
-// said, unless that time does not reach the card at all.
+// said, also where the card ends.
 func TestAListedWordOnTheEdgeOfADeletedTime(t *testing.T) {
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	for _, c := range []struct {
 		word       float64
 		start, end int
 		stays      bool
-	}{{19, 20, 30, true}, {20, 20, 30, false}, {25, 20, 30, false}, {30, 20, 30, false}, {31, 20, 30, true}, {60, 60, 75, true}} {
+	}{{19, 20, 30, true}, {20, 20, 30, false}, {25, 20, 30, false}, {30, 20, 30, false}, {31, 20, 30, true}, {60, 60, 75, false}, {60, 61, 75, true}} {
 		mark := map[string]any{"conversation_id": "gone", "start": at.Add(time.Duration(c.start) * time.Second), "end": at.Add(time.Duration(c.end) * time.Second)}
 		row := readmodel.Row{"started_at": at, "finished_at": at.Add(time.Minute), "v3_beside_unmarked": []any{mark},
 			"transcript_segments": []any{map[string]any{"id": "word", "start": c.word, "end": c.word, "text": "Synthetic."}}}

@@ -35,6 +35,7 @@ from utils.llm import goals
 from utils.open_loops import daily
 from utils.other import notifications, recap_window
 
+AT = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
 NAMED = [dict(conversation_id='gone', ids=['s1'])]
 NOTES = ('Fresh title', 'Fresh overview', 'Fresh words', 'Fresh app')
 # The fixture stands in for what cuts the card before these see it, so it says nothing about them
@@ -401,3 +402,18 @@ def test_the_transcripts_of_the_providers_are_not_shown_beside_a_named_line(worl
     world.rows['new'][UNMARKED] = NAMED if named else None
     shown = app_routes.get_conversation_transcripts_by_models('new', uid=UID)
     assert shown == ({'deepgram': [], 'soniox': []} if named else lines)
+
+
+def test_a_list_hides_the_title_when_the_named_line_is_already_hidden_as_a_repeat():
+    """A second copy of what was heard is left out first. The mark names it, and the title can still say it."""
+    said = 'the lilac review is on friday and we need to finish the agenda'
+    live = dict(id='live', text=said, start=0, end=12, is_user=True)
+    copy = dict(id='s1', text=said + ' violet', start=0, end=12, is_user=True, speaker_id_scope='sync:foo')
+    row = dict(id='new', started_at=AT, finished_at=AT + timedelta(seconds=12), transcript_segments=[live, copy])
+    row['structured'] = dict(title='Violet', overview='')
+    shown = app_routes._as_listed(row)
+    assert [line['id'] for line in shown['transcript_segments']] == ['live'] and shown['structured'] == row[
+        'structured'
+    ]
+    marked = app_routes._as_listed({**row, UNMARKED: NAMED})
+    assert marked['transcript_segments'] == shown['transcript_segments'] and 'Violet' not in str(marked)

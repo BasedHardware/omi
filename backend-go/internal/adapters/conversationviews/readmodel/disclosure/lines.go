@@ -29,14 +29,17 @@ func seconds(from, to time.Time) float64 { return float64(to.Sub(from).Microseco
 
 // reaches mirrors _reaching. A line may extend past either edge of the card.
 // This check also applies to legacy cards that would otherwise keep their entire text. A card that ends before it
-// starts says nothing about its time.
-func reaches(row readmodel.Row, card, removed window) bool {
+// starts says nothing about its time. marked: the card itself names the time, so it also reaches a word at a single
+// instant on its edge where the card ends.
+func reaches(row readmodel.Row, card, removed window, marked bool) bool {
 	if card.end.Before(card.start) || card.overlaps(removed) {
 		return true
 	}
 	left, right := seconds(card.start, removed.start), seconds(card.start, removed.end)
 	for _, line := range as[[]any](row["transcript_segments"]) {
-		if at, ok := lineOffsets(line); ok && min(at.start, at.end) < right && max(at.start, at.end) > left {
+		at, ok := lineOffsets(line)
+		edge := marked && at.start == at.end && (at.start == left || at.start == right)
+		if ok && (edge || min(at.start, at.end) < right && max(at.start, at.end) > left) {
 			return true
 		}
 	}

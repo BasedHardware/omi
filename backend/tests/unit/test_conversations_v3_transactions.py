@@ -131,6 +131,26 @@ def test_nothing_is_written_from_a_row_that_names_a_line_it_still_holds(strict, 
     assert (strict.rows[path] == {**row, 'v3_beside_unmarked': marks}) is not begins
 
 
+@pytest.mark.parametrize('force', [False, True])
+@pytest.mark.parametrize('read, begins', [(1, False), (2, True)])
+def test_nothing_is_written_from_text_read_before_a_deleted_line_was_taken_out(
+    strict, monkeypatch, read, begins, force
+):
+    """The stored row names no line any more. A row made from the model does not say when it was cleaned."""
+    uid, cid = 'synthetic', 'cleaned'
+    path = ('users', uid, 'conversations', cid)
+    row = {'id': cid, 'status': 'processing', 'v3_derived': True, 'v3_process_pending': True}
+    kept = [{'id': 'kept', 'text': 'Keep this', 'start': 0, 'end': 1}]
+    said = [{'id': 'said', 'text': 'Deleted beside it', 'start': 1, 'end': 2}] if read == 1 else []
+    stored = {**row, 'sync_content_revision': 2, 'transcript_segments': kept}
+    strict.rows[path] = {**stored, 'v3_clean_of_deletions': ['gone'], 'v3_cleaned_at': AT}
+    token = leases.acquire(uid, 'summary-' + cid, firestore_client=strict)
+    monkeypatch.setattr(store.conversations, 'db', strict)
+
+    scanned = {**row, 'sync_content_revision': read, 'transcript_segments': [*kept, *said]}
+    assert (writers.begin_processing(uid, scanned, token, force=force, firestore_client=strict) is True) is begins
+
+
 @pytest.mark.parametrize('writer', ['on_open', 'completion'])
 def test_stored_speech_repairs_a_stale_end_record(strict, monkeypatch, writer):
     uid, cid = 'synthetic', 'end'

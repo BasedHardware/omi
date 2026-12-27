@@ -199,7 +199,11 @@ def _process_text(uid, identity) -> AttemptOutcome:
     try:
         with speaker_budget.path('backlog'):
             result = process_conversation(
-                uid, row.get('language') or 'en', Conversation(**row), trigger=ProcessingTrigger.BACKLOG_CHOICE
+                uid,
+                row.get('language') or 'en',
+                Conversation(**row),
+                trigger=ProcessingTrigger.BACKLOG_CHOICE,
+                stored_row=row,
             )
         return AttemptOutcome.DEFERRED if result.processing_deferred else AttemptOutcome.COMPLETE
     except FinalizationOwnedElsewhere:

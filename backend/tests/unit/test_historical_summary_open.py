@@ -324,7 +324,8 @@ def test_a_line_deleted_while_the_model_reads_stops_the_save(monkeypatch):
 
     gates.process.side_effect = generate
     error = _refusal()
-    assert error.status_code == 503 and gates.finished == ['failed']
+    assert error.status_code == 503 and error.detail['code'] == 'historical_summary_retry'
+    assert gates.finished == ['failed'] and gates.reserved and set(gates.reserved) == set(gates.released)
     gates.submitted.assert_not_called()
 
 

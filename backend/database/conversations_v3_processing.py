@@ -37,7 +37,7 @@ from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
-from database.conversation_disclosure import MARKS_BESIDE
+from database.conversation_disclosure import CLEANED_AT, MARKS_BESIDE
 from utils.conversations.media_disclosure import without_named_lines
 from utils.encryption import encrypt, decrypt
 from utils.sync.custody_keep_metrics import record_custody_cohort_signal
@@ -1179,10 +1179,15 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         if conversations.end_record_repair(uid, current) is None:
             return False
         named = {**row, **{key: current.get(key) for key in MARKS_BESIDE}}
-        if without_named_lines(named) is not named:
-            return (
-                False  # It still holds lines the owner deleted beside it. The writer of that deletion takes them out.
-            )
+        cleaned = current.get(CLEANED_AT) != row.get(CLEANED_AT)
+        if (
+            without_named_lines(named) is not named
+            or cleaned
+            and current.get('sync_content_revision') != row.get('sync_content_revision')
+        ):
+            # The worker's text holds lines the owner deleted beside it, or did until the writer of that deletion took
+            # them out of the stored row. That gives the row a new revision. A row made from the model has no CLEANED_AT.
+            return False
         attempts = (
             current.get('v3_process_attempts', 0)
             if not force and current.get('v3_process_fingerprint') == fingerprint

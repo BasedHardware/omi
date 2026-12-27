@@ -442,11 +442,12 @@ func TestJournalHidesOldTasksAndMemoriesOfAConversationBesideADeletion(t *testin
 		change("task-missing", map[string]any{"edits": []any{map[string]any{"collection": "action_items", "document_id": "missing"}}})
 		change("rewrite-missing", map[string]any{"before": closedMemory("one", "Words", "missing")})
 		change("both-missing", map[string]any{"before": closedMemory("one", "Words", "missing", "apart")})
+		// Its words can be from either one, so one that was beside a deletion is enough.
 		change("both", map[string]any{"before": closedMemory("one", "Words", "kept", "apart")})
 	}
 	want := []string{
 		"new-both", "new-both-missing", "new-label", "new-line", "new-merge", "new-rewrite-apart", "new-rewrite-kept", "new-rewrite-missing",
-		"new-task-apart", "new-task-kept", "new-task-missing", "new-title", "old-both", "old-both-missing", "old-rewrite-apart", "old-task-apart",
+		"new-task-apart", "new-task-kept", "new-task-missing", "new-title", "old-both-missing", "old-rewrite-apart", "old-task-apart",
 	}
 	if got, _ := b.shown(t); !slices.Equal(got, want) {
 		t.Errorf("shown = %v, want %v", got, want)

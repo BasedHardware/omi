@@ -252,6 +252,14 @@ def test_a_retry_from_before_the_conversation_was_cleaned_has_its_new_title(clea
     assert answer() == {**first, 'conversation': {**first['conversation'], 'title': title}}
 
 
+def test_a_retry_after_the_conversation_is_gone_does_not_answer_with_its_title():
+    database = _Firestore(_conversation())
+    assert _apply(database)['conversation']['title'] == 'My title'
+    del database.rows[database.conversation_path]
+    with pytest.raises(mutations_db.ConversationMutationNotFoundError):
+        _apply(database)
+
+
 def test_retry_replays_before_rechecking_a_new_lock():
     database = _Firestore(_conversation())
     first = _apply(database)

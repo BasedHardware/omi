@@ -602,22 +602,58 @@ def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> 
     return {'routed': sorted(routed), 'allowlist': allowlist}
 
 
-# The routes that answer with the words of a stored conversation. A deletion marks lines on the conversation beside it
-# (`v3_beside_unmarked`, backend/database/conversation_disclosure.py), and a reader that does not know the field shows them.
-CARD_ROUTES = frozenset({
-    'GET /v1/conversations', 'GET /v1/conversations/{conversation_id}', 'GET /v1/conversations/{conversation_id}/transcripts',
-    'GET /v1/dev/user/conversations', 'GET /v1/review/changes', 'GET /v1/attention-items', 'POST /v1/mcp', 'POST /v1/mcp/sse',
-    # In no wave yet. Their readers are not ported either: a folder's list, the answer to a move, somebody else's link, and
-    # the titles that a chat message holds of the conversations it came from, on the phone and on the computer.
-    'GET /v1/folders/{folder_id}/conversations', 'PATCH /v1/conversations/{conversation_id}/folder',
-    'GET /v1/conversations/{conversation_id}/shared', 'GET /v2/messages', 'GET /v2/messages/shared/{token}', 'POST /v2/messages',
-    'GET /v2/desktop/messages', 'GET /v2/desktop/messages/reconcile',
-})
+# The routes of the waves that answer without the words of a stored conversation: a task, a goal, a memory, a recap or a chat
+# is a record of its own. A deletion marks lines on the conversation beside it (`v3_beside_unmarked`,
+# backend/database/conversation_disclosure.py), and a reader that does not know the field shows them. So each route that is
+# not named here, also a new one, needs an installed apid that names it: that its reader leaves the lines out.
+WITHOUT_WORDS = frozenset(' '.join(route.split()) for route in '''
+    GET /v1/action-items/shared/{token},
+    GET /v1/users/stats/chat-messages, GET /v2/chat-sessions, GET /v2/chat-sessions/{session_id},
+    GET /.well-known/apple-developer-domain-association.txt, GET /v2/agent/status, POST /v2/agent/provision,
+    POST /v2/agent/vm/stop-self,
+    GET /v1/health, HEAD /v1/health, GET /v1/static-map, GET /v1/jit/knowledge-ledger/prompt-snapshot,
+    GET /v1/jit/knowledge-ledger/mirror-snapshot, GET /v1/jit/rollout-decision, GET /v1/jit/trigger-snapshot,
+    GET /v1/proactivity/feed, GET /v1/flags, GET /v1/trends, GET /v1/frame-requests/temporary/{request_id}/image,
+    POST /v1/jit/trigger-feedback, POST /v1/jit/proactivity/reservations,
+    POST /v1/proactivity/items/{item_id}/outcomes,
+    GET /v1/users/me/paywall, GET /v1/users/me/trial, GET /v1/users/me/llm-usage/top-features,
+    GET /v1/users/me/llm-usage/total, GET /v1/users/me/usage, GET /v1/users/me/llm-usage,
+    GET /v1/folders/{folder_id},
+    GET /v1/goals/all, GET /v1/goals/canonical/list, GET /v1/daily-score, GET /v1/scores, GET /v1/goals,
+    GET /v1/goals/{goal_id}, GET /v1/goals/{goal_id}/detail, GET /v1/goals/{goal_id}/history,
+    GET /v1/goals/{goal_id}/progress-events,
+    GET /v1/advice, GET /v1/wrapped/{year},
+    GET /v1/mcp/chat/wait, GET /v1/mcp, HEAD /v1/mcp, DELETE /v1/mcp, GET /v1/mcp/sse, HEAD /v1/mcp/sse,
+    DELETE /v1/mcp/sse,
+    GET /v3/memories/review-queue/{review_id},
+    GET /v1/entities,
+    GET /v1/candidates/control, POST /v1/staged-tasks/migrate, POST /v1/staged-tasks/migrate-conversation-items,
+    POST /v1/action-items/restore-legacy-conversation-items, POST /v1/candidates/migrate-staged,
+    GET /v1/candidates, GET /v1/candidates/{candidate_id}, GET /v1/staged-tasks,
+    GET /v2/sync-local-files/held-audio,
+    POST /v2/sync-local-files/receipts/wait,
+    GET /v2/sync-local-files/{job_id},
+    POST /v2/sync-local-files,
+    GET /v1/announcements/changelogs, GET /v1/announcements/features, GET /v1/announcements/general,
+    GET /v1/announcements/all, GET /v1/announcements/{announcement_id},
+    GET /v2/firmware/latest, GET /v2/firmware/stable, GET /v2/firmware/version, GET /v2/desktop/appcast.xml,
+    GET /v2/desktop/download/latest, GET /v2/desktop/download/beta, GET /v2/desktop/download/windows,
+    GET /v2/desktop/update-feed/windows, GET /v2/desktop/releases/{release_id}, GET /v2/desktop/previews/{slug},
+    GET /v2/desktop/previews/{slug}/{source_sha},
+    GET /v1/daily-summaries/{summary_id}/shared,
+    POST /v1/users/migration/batch-requests,
+    GET /v1/users/profile, GET /v1/users/available-languages, GET /v1/users/assistant-settings,
+    GET /v1/users/language, GET /v1/users/location-context-consent, GET /v1/users/private-cloud-sync,
+    GET /v1/users/store-recording-permission, GET /v1/users/training-data-opt-in,
+    GET /v1/users/transcription-preferences,
+'''.split(',') if route.strip())
 
 
-# Asked for these alone, the list answers with recordings in progress, which are no conversations yet
-# (internal/adapters/conversationviews rowvisible.go).
-CAPTURES_ONLY = ('GET /v1/conversations', {'name': 'statuses', 'exactMatch': 'in_progress'})
+def words_key(route: dict) -> str:
+    """A route as the pod names it. The app's list has a reader of its own for the polls that ask for recordings in progress."""
+    key = route_key(route)
+    captures = {'name': 'statuses', 'exactMatch': 'in_progress'} in route.get('queryParameterMatches', [])
+    return f'{key}?statuses=in_progress' if key == 'GET /v1/conversations' and captures else key
 
 
 def routed_words(snapshot: dict) -> list[dict]:
@@ -629,13 +665,11 @@ def check_deletion_marks(manifest: str | None, routes: list[dict]) -> None:
     """No route sends an owner's deleted lines: its reader in the installed apid must leave them out."""
     import yaml
 
-    captures, only = CAPTURES_ONLY
-    served = CARD_ROUTES & {route_key(r) for r in routes
-                            if route_key(r) != captures or only not in r.get('queryParameterMatches', [])}
+    served = {words_key(r) for r in routes} - WITHOUT_WORDS
     if not served:
         return
     if not manifest:
-        raise ValueError(f'{sorted(served)} answer with conversations: pass --apid-manifest with the installed release')
+        raise ValueError(f'{sorted(served)} can answer with conversations: pass --apid-manifest with the installed release')
     pods = [d['spec']['template']['metadata'] for d in yaml.safe_load_all(manifest) if d and d.get('kind') == 'Deployment']
     known = [set(((pod.get('annotations') or {}).get('omi.ai/deletion-marks') or '').split(', ')) for pod in pods]
     if unread := sorted(served.difference(*known[:1]) if len(known) == 1 else served):

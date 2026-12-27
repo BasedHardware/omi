@@ -850,7 +850,9 @@ def test_legacy_deferral_records_lazy_store_lifecycle(monkeypatch, pc, persisted
     ],
 )
 @pytest.mark.parametrize('claim_status', ['claimed', 'fenced', 'completed'])
-async def test_finalizer_summary_vector_requires_winning_claim(monkeypatch, pc, anyio_backend, mode, claim_status):
+async def test_finalizer_summary_vector_requires_winning_claim(
+    monkeypatch, pc, anyio_backend, nothing_deleted_meanwhile, mode, claim_status
+):
     """#21111: replay and suppressed intelligence still index behind the claim.
 
     The processing case exercises the current coordinator and deferred bundle.
@@ -1275,7 +1277,9 @@ def test_custom_stt_exhausted_budget_persists_completed_transcript_row(monkeypat
 
 
 @pytest.mark.anyio
-async def test_preview_registration_denial_precedes_result_write(monkeypatch, pc, anyio_backend):
+async def test_preview_registration_denial_precedes_result_write(
+    monkeypatch, pc, anyio_backend, nothing_deleted_meanwhile
+):
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
     finalizer = _load_finalizer()

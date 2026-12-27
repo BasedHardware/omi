@@ -347,7 +347,10 @@ def _heal_locked_conversations_if_eligible(uid: str, conversations: List[Dict[st
 
 def _as_listed(row: dict[str, Any]) -> dict[str, Any]:
     """A stored row as a list or the answer to an edit shows it."""
-    return media_disclosure.without_named_lines(v3_sync_repeats.as_served(row))
+    served = v3_sync_repeats.as_served(row)
+    # A line that is hidden as a repeat can be one that the row names. The title can still say it.
+    one_hidden = served is not row and media_disclosure.without_named_lines(row) is not row
+    return media_disclosure.without_named_lines(served, one_hidden=one_hidden)
 
 
 def _finish_answer(row: dict[str, Any], conversation: Conversation | None = None) -> CreateConversationResponse:
@@ -543,6 +546,7 @@ def _enrich_deferred_conversation(uid: str, conversation: dict, *, include_disca
                     conv_obj,
                     app_usage_attribution=AppUsageAttribution.NON_USER_REPROCESS,
                     trigger=ProcessingTrigger.FIRST_OPEN,
+                    stored_row=conversation,
                     **(
                         {'idle_first_open_at': admitted_at, 'persistence_observer': persisted.append}
                         if idle_first

@@ -562,7 +562,9 @@ def test_contexts_do_not_leak_between_first_late_and_reprocess(env, monkeypatch)
     assert delta('late', before[1]) == {('resolver_exit', 'disabled'): 1}
 
 
-def test_first_finalization_pipeline_emits_funnel_without_counting_reprocess(env, monkeypatch, baseline_module):
+def test_first_finalization_pipeline_emits_funnel_without_counting_reprocess(
+    env, monkeypatch, baseline_module, nothing_deleted_meanwhile
+):
     store = StrictFirestore()
     lifecycle, pipeline = _wire_sync_store(monkeypatch, store)
     _stub_sync_enrichment(monkeypatch, store)

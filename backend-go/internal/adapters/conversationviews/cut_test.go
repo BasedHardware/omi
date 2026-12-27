@@ -197,15 +197,18 @@ func TestDetailOfUndecodableLinesThatCanHoldANamedOne(t *testing.T) {
 		{"b", "enhanced", []byte("not zlib"), http.StatusNotFound},
 		{"b", "standard", []any{}, http.StatusOK}, // It can be read, and holds none.
 	} {
-		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
-		f.capture("card", listNow.Add(-time.Hour), map[string]any{
-			"status": "completed", "source": "omi", "has_photos": false, "structured": map[string]any{"title": "Synthetic title"},
-			"transcript_segments": c.lines, "transcript_segments_compressed": true, "data_protection_level": c.level,
-			"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{c.ids}}},
-		})
-		for _, query := range []string{poll, ""} {
-			if res := f.detail("card", query); res.Code != c.code || strings.Contains(res.Body.String(), "Synthetic title") != (c.code == http.StatusOK) {
-				t.Errorf("names %q, %s %v, %q: %d %s", c.ids, c.level, c.lines, query, res.Code, res.Body.String())
+		// With a recording that is stored no longer, the owner is shown the text without what was said about the recording.
+		for _, recordings := range []any{nil, []any{"lost"}} {
+			f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+			f.capture("card", listNow.Add(-time.Hour), map[string]any{
+				"status": "completed", "source": "omi", "has_photos": false, "structured": map[string]any{"title": "Synthetic title"},
+				"transcript_segments": c.lines, "transcript_segments_compressed": true, "data_protection_level": c.level,
+				"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{c.ids}}}, "v3_recording_ids": recordings,
+			})
+			for _, query := range []string{poll, ""} {
+				if res := f.detail("card", query); res.Code != c.code || strings.Contains(res.Body.String(), "Synthetic title") != (c.code == http.StatusOK) {
+					t.Errorf("names %q, %s %v, recordings %v, %q: %d %s", c.ids, c.level, c.lines, recordings, query, res.Code, res.Body.String())
+				}
 			}
 		}
 	}

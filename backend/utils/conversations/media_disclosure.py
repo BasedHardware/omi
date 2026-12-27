@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import math
 from typing import Any, TypeGuard
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
@@ -274,33 +275,40 @@ def _touches(claim: dict[str, Any], left: datetime, right: datetime) -> bool:
     return start is None or end is None or (start < right and end > left)
 
 
-def _placed(line: Any, start: Any) -> _Window | None:
-    """Where a line lies, or None when its times do not say."""
+def _placed(line: Any) -> tuple[float, float] | None:
+    """The seconds of a line from the start of its card, as ``project_intervals`` compares them. None: they do not say."""
     try:
-        if any(isinstance(line[key], bool) for key in ('start', 'end')):
+        if any(isinstance(line[key], bool) or not math.isfinite(line[key]) for key in ('start', 'end')):
             return None
-        left, right = sorted(start + timedelta(seconds=line[key]) for key in ('start', 'end'))
+        left, right = sorted(float(line[key]) for key in ('start', 'end'))
     except (TypeError, KeyError, ValueError, OverflowError):
         return None
     return left, right
 
 
-def _reaching(row: dict[str, Any], windows: list[_Window]) -> tuple[list[_Window], bool]:
+def _reaching(
+    row: dict[str, Any], windows: list[_Window], marked: list[_Window] | None = None
+) -> tuple[list[_Window], bool]:
     """The windows that reach this card, and whether one reaches a line of it or it has no lines.
 
     A line can run past the end of its card. A card that ends before it starts says nothing about its time.
+    ``marked``: the times that the card itself names.
     """
     if not windows:
         return [], False
     start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
-    lines = [_placed(line, start) for line in _lines(row) or []]
+    lines = [_placed(line) if start is not None else None for line in _lines(row) or []]
     found, holds = [], False
     for a, b in windows:
         inside = start is None or end is None or start > end or (a < end and b > start)
-        on_line = any(line[0] < b and line[1] > a if line else inside for line in lines)
-        # Nobody can tell on which side of an edge a word at a single instant was said.
-        on_edge = inside and any(line and line[0] == line[1] and line[0] in (a, b) for line in lines)
-        if inside or on_line:
+        left, right = ((at - (start or at)).total_seconds() for at in (a, b))
+        on_line = any(line[0] < right and line[1] > left if line else inside for line in lines)
+        # Nobody can tell on which side of an edge a word at a single instant was said. Where the card only ends at a
+        # deletion, a word there is its own, unless the card names that time.
+        on_edge = (inside or (a, b) in (marked or [])) and any(
+            line and line[0] == line[1] and line[0] in (left, right) for line in lines
+        )
+        if inside or on_line or on_edge:
             found.append((a, b))
             holds = holds or on_line or on_edge or not lines
     return found, holds
@@ -429,8 +437,9 @@ def _project(
     elsewhere: list[dict[str, Any]],
     clean: list[_Window],
     named: set[str],
+    marked: list[_Window],
 ) -> dict[str, Any] | None:
-    """``named``: the ids of deleted lines among those of the card."""
+    """``named``: the ids of deleted lines among those of the card. ``marked``: the deleted times it names."""
     if not allowed:
         return None
     start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
@@ -471,7 +480,7 @@ def _project(
     ):
         return row
     owned = spans([w for w in intervals if w[0] < w[1]])
-    result = project_intervals(row, spans(cuts), claims=owned, points=bool(row.get(UNMARKED)))
+    result = project_intervals(row, spans(cuts), claims=owned, points=bool(named) or any(cut in marked for cut in cuts))
     if not result.row:
         return None
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
@@ -755,8 +764,10 @@ def read_card(
         removed = [*deleted, *unavailable]
         if listed and (removed or ids_out) and 'transcript_segments' not in row:
             return CardRead(None, needs_lines=True)
-        cuts, _ = _reaching(row, removed)
-        _, holds_deleted = _reaching(row, deleted)
+        cuts, _ = _reaching(row, removed, times_out)
+        _, holds_deleted = _reaching(row, deleted, times_out)
+        # What was said in a time that the card itself names could not be read. A line of it can hold the words.
+        holds_deleted = holds_deleted or any(cut in times_out for cut in cuts)
         # A deletion elsewhere in the same recording says nothing about this card.
         clear = not withheld and not cuts and not named
         if clear and (page and owner or not ids):
@@ -764,7 +775,7 @@ def read_card(
         if uncertain:
             view = _owner_text(row) if owner and clear else None
         else:
-            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere, clean, named)
+            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere, clean, named, times_out)
         if view is not None and view is not row:
             if (cuts or named) and (owner or page is None):
                 # A cut must supersede the cached full card, including on the owner's list.
@@ -781,23 +792,26 @@ def read_card(
         return CardRead(None, holds_deleted=True, releasing=releasing)
 
 
-def without_named_lines(row: dict[str, Any]) -> dict[str, Any]:
+def without_named_lines(row: dict[str, Any], *, one_hidden: bool = False) -> dict[str, Any]:
     """A stored row less the deleted lines it names. It reads nothing, so a list can ask for each of its rows.
 
     As on the card's own page, a deleted time that reaches the card takes its title and summary, also between two lines:
-    the words there could not be read. So do named lines when the row came without its lines.
+    the words there could not be read. So do named lines when the row came without its lines, and when
+    ``one_hidden``: the stored row holds one that this view of it leaves out already.
     """
     ids, times = _unmarked(row)
     if not ids and not times:
         return row
     stored = _lines(row)
     kept = None if stored is None else [line for line in stored if _line_id(line) not in ids]
-    reached, said = _reaching({**row, 'transcript_segments': kept}, times)
+    reached, said = _reaching({**row, 'transcript_segments': kept}, times, times)
     if said and kept:
         cuts = [dict(start=a, end=b) for a, b in times]
-        shown = project_intervals({**row, 'transcript_segments': kept}, cuts, points=True).row
+        # The clock that told whether a time reaches a line. Without one no line has a place.
+        timed = {**row, 'started_at': pairing.utc_datetime(row.get('started_at')), 'recorded_start': None}
+        shown = project_intervals({**timed, 'transcript_segments': kept}, cuts, points=True).row
         kept = shown['transcript_segments'] if shown else []
-    if not reached and (not ids if kept is None else kept == stored):
+    if not reached and not one_hidden and (not ids if kept is None else kept == stored):
         return row
     rest = {key: value for key, value in row.items() if key not in _RETELLS}
     return {
@@ -815,20 +829,28 @@ def _marked_now(uid: str, cid: str, row: dict[str, Any]) -> dict[str, Any]:
     return {**row, **{key: stored.get(key) for key in MARKS_BESIDE}}
 
 
+def refuse_deleted_row(uid: str, cid: str, row: dict[str, Any], now: dict[str, Any]) -> None:
+    """Raises when the text of ``row`` can hold what was deleted, as the stored copy of today (``now``) tells it."""
+    try:
+        card = read_card(uid, cid, now, owner=True)
+    except CardUnreadable as error:
+        raise ProcessingPersistenceFenced('deletion_state_unreadable') from error
+    # Lines were taken out of the stored copy since: the save would put them back.
+    if now.get(CLEANED_AT) != row.get(CLEANED_AT):
+        raise ProcessingPersistenceFenced(PIECE_DELETED)
+    if card.holds_deleted:
+        raise ProcessingPersistenceFenced('deletion_state_unreadable' if card.releasing else PIECE_DELETED)
+
+
 def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[Any], None]:
     """The check just before the save: a piece can be deleted while the model reads the text of ``row``."""
 
     def check(_conversation: Any) -> None:
         try:
             now = _marked_now(uid, cid, row)
-            card = read_card(uid, cid, now, owner=True)
-        except (*READ_ERRORS, CardUnreadable) as error:
+        except READ_ERRORS as error:
             raise ProcessingPersistenceFenced('deletion_state_unreadable') from error
-        # Lines were taken out of the stored copy since: the save would put them back.
-        if now[CLEANED_AT] != row.get(CLEANED_AT):
-            raise ProcessingPersistenceFenced(PIECE_DELETED)
-        if card.holds_deleted:
-            raise ProcessingPersistenceFenced('deletion_state_unreadable' if card.releasing else PIECE_DELETED)
+        refuse_deleted_row(uid, cid, row, now)
 
     return check
 

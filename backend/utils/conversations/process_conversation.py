@@ -105,7 +105,7 @@ from utils.conversations.relevance import content_minimum
 from utils.conversations.relevance_salience import finish_home_salience
 from utils.conversations.relevance_content import exclude_from_derived, noise_hidden_from_home
 from utils.conversations.relevance_media_metrics import observe_owner_memory_admission
-from utils.conversations import admission as life_graph_admission, l1_admission, quality_levers
+from utils.conversations import admission as life_graph_admission, l1_admission, media_disclosure, quality_levers
 from utils.llm.finalization_notes_operation import notes_input_revision, notes_operation_active
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
@@ -3856,7 +3856,28 @@ def _scoped_processing_steps(uid, language_code, conversation, *args, **kwargs):
             return conversation.model_copy(update={'status': ConversationStatus.failed})
 
 
+def _refuse_deleted_text(function):
+    """With ``stored_row``, the row a conversation was read from: no text that was deleted reaches a model or a save."""
+
+    @wraps(function)
+    def guarded(uid, language_code, conversation, *args, stored_row=None, before_persist=None, **kwargs):
+        if stored_row is None:
+            return function(uid, language_code, conversation, *args, before_persist=before_persist, **kwargs)
+        media_disclosure.refuse_deleted_row(uid, conversation.id, stored_row, stored_row)
+        still_whole = media_disclosure.refuse_deleted_text(uid, conversation.id, stored_row)
+
+        def check(result):
+            still_whole(result)
+            if before_persist is not None:
+                before_persist(result)
+
+        return function(uid, language_code, conversation, *args, before_persist=check, **kwargs)
+
+    return guarded
+
+
 @v3_service.recording_short_path
+@_refuse_deleted_text
 @_preserve_capture_on_budget_denial
 @wraps(_process_conversation_steps, assigned=('__module__', '__doc__', '__annotations__'))
 def process_conversation(*args, **kwargs):

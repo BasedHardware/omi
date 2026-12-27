@@ -91,14 +91,14 @@ the units that rule needs are unknown. To drop a routed unit, first plan its rou
 
 It also refuses, as `plan` does, a release whose readers would show an owner's deleted lines. A
 deletion marks lines on the conversation beside it (`v3_beside_unmarked`), and only a reader that
-knows the field leaves them out. `CARD_ROUTES` names the routes that answer with a conversation's
-words; the pod annotation `omi.ai/deletion-marks` names the ones whose reader is ported. Add a route
-there together with its reader; a test wants every route of every wave named as one or the other.
-Some are named although no wave has them yet: the provider transcripts, the attention items, a
-folder's list, a move to a folder, a shared link, and the chat messages with the titles they came from.
-MCP and the Developer list are not ported, so they stay at 0. The app's list counts too, unless its
-route asks for `statuses=in_progress`, as P1 does: that poll leaves the lines out itself. A backend that writes the marks needs
-this apid first; on the way back the writer goes first.
+knows the field leaves them out. `WITHOUT_WORDS` names the routes that answer with no words of a
+conversation. Every other one, a new one too, can only get traffic while the pod annotation
+`omi.ai/deletion-marks` names it: add a route there together with its reader. MCP, the Developer list
+and the app's list are not ported, so they stay at 0. The app's polls for recordings in progress (P1)
+have a reader of their own and are named as `GET /v1/conversations?statuses=in_progress`.
+A backend that writes the marks needs this apid first; on the way back the writer goes first. An apid
+from before the annotation serves none of these routes, so a rollback to one needs P1 at 0 first.
+A plan to 0 is never refused.
 
 Install and rollback hold `prod-train`; the image publish does not.
 

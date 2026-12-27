@@ -449,8 +449,7 @@ def test_guard_reads_route_rules():
 
 
 CHECK_MARKS = wave_plan.check_deletion_marks
-# P1 asks the list for recordings in progress only.
-MARKED = [n for n in NAMES if n != "P1" and wave_plan.CARD_ROUTES & {wave_plan.route_key(r) for r in wave_plan.wave(n)["routes"]}]
+MARKED = [n for n in NAMES if {wave_plan.words_key(r) for r in wave_plan.wave(n)["routes"]} - wave_plan.WITHOUT_WORDS]
 
 
 def apid_that_marks(*routes):
@@ -465,7 +464,7 @@ def apid_that_marks(*routes):
 @pytest.mark.parametrize("name", MARKED)
 def test_no_conversation_is_routed_to_an_apid_that_would_show_deleted_lines(monkeypatch, cards_budget_accepted, name):
     w = wave_plan.wave(name)
-    routes = {wave_plan.route_key(r) for r in w["routes"]} & wave_plan.CARD_ROUTES
+    routes = {wave_plan.words_key(r) for r in w["routes"]} - wave_plan.WITHOUT_WORDS
     ready = apid_that_marks(*routes)
     refused = [apid_that_marks(), ready.replace("omi.ai/deletion-marks", "omi.ai/other"),
                *(apid_that_marks(*(routes - {one}), "GET /other") for one in routes)]
