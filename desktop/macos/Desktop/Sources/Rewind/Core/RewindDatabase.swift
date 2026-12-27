@@ -263,6 +263,12 @@ actor RewindDatabase {
       .appendingPathComponent(userId, isDirectory: true)
   }
 
+  /// The open account's recordings that wait for an answer.
+  func signedOutRecordings() -> SignedOutRecordings? {
+    guard dbQueue != nil, let openedForUserId else { return nil }
+    return SignedOutRecordings(ownerDirectory: userBaseDirectory(for: openedForUserId))
+  }
+
   /// Static version of userBaseDirectory for nonisolated markCleanShutdown
   private static func staticUserBaseDirectory() -> URL {
     let userId = currentUserId ?? "anonymous"
@@ -524,6 +530,13 @@ actor RewindDatabase {
     }
     if recoveredDatabaseAwaitingMigration == dbPath {
       recoveredDatabaseAwaitingMigration = nil
+    }
+
+    // Before anything else can read them. A failure leaves the rows here, where they still never upload.
+    do {
+      try SignedOutRecordings(ownerDirectory: omiDir).setAside(from: activeQueue)
+    } catch {
+      logError("RewindDatabase: Could not set aside recordings made while signed out", error: error)
     }
 
     dbQueue = activeQueue
@@ -2448,6 +2461,7 @@ actor RewindDatabase {
     ProactivityRetirementMigration.registerMigration(on: &migrator)
     migrator = addingSpeakerLabelSourceMigration(migrator)
     RewindHotPathSchema.registerMigrations(on: &migrator)
+    Self.registerSignedOutRecordingMigration(on: &migrator)
     return migrator
   }
 
@@ -2520,6 +2534,12 @@ actor RewindDatabase {
   static func registerConversationCaptureGroupMigration(on migrator: inout DatabaseMigrator) {
     migrator.registerMigration("addConversationCaptureGroup") { db in
       try Self.addTranscriptionSessionColumnIfMissing(db, name: "captureGroupJson", type: .text)
+    }
+  }
+
+  static func registerSignedOutRecordingMigration(on migrator: inout DatabaseMigrator) {
+    migrator.registerMigration("addSignedOutRecordingStretch") { db in
+      try Self.addTranscriptionSessionColumnIfMissing(db, name: "signedOutStretch", type: .text)
     }
   }
 

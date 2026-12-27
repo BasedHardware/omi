@@ -71,7 +71,8 @@ actor TranscriptionStorage {
       clientConversationId: clientConversationId,
       conversationRole: conversationRole,
       finalizationStrategy: finalizationStrategy,
-      captureAttemptId: captureAttemptId
+      captureAttemptId: captureAttemptId,
+      signedOutStretch: SignInHistory().markForNewRecording()
     )
 
     let record = try await db.write { database in
@@ -82,6 +83,19 @@ actor TranscriptionStorage {
       "TranscriptionStorage: Started session \(record.id ?? -1) (source: \(source), device: \(inputDeviceName ?? "unknown"))"
     )
     return record.id!
+  }
+
+  /// A recording that could not be split when the login ended counts as signed out as a whole.
+  func markRecordedSignedOut(id: Int64) async throws {
+    guard let stretch = SignInHistory().markForNewRecording() else { return }
+    let db = try await ensureInitialized()
+    try await db.write { database in
+      try database.execute(
+        sql: """
+          UPDATE transcription_sessions SET signedOutStretch = ?
+          WHERE id = ? AND signedOutStretch IS NULL AND status = ?
+          """, arguments: [stretch, id, TranscriptionSessionStatus.recording.rawValue])
+    }
   }
 
   struct StopTail: Sendable {
@@ -299,6 +313,12 @@ actor TranscriptionStorage {
 
       guard record.status != .completed && !record.backendSynced else {
         log("TranscriptionStorage: Skipping markSessionUploading for completed backend-synced session \(id)")
+        return false
+      }
+
+      // The one claim every upload goes through.
+      if let stretch = record.signedOutStretch, stretch != SignInHistory().stretch {
+        log("TranscriptionStorage: Session \(id) was recorded while signed out and waits for an answer")
         return false
       }
 
