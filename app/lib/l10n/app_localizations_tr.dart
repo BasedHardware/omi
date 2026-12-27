@@ -18355,6 +18355,19 @@ class AppLocalizationsTr extends AppLocalizations {
   String get waitingForSound => 'Ses bekleniyor';
 
   @override
+  String get agentHandoffNotDelivered => 'Teslim edilmedi';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name sınırına ulaştı';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name bağlı değil';
+  }
+
+  @override
   String get pendantButtonTitle => 'Kolye Düğmesi';
 
   @override

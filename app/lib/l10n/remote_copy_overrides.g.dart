@@ -174,6 +174,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'additionalSpeechSampleRemoved',
     'advanced',
     'advancedSettings',
+    'agentHandoffNotDelivered',
     'agreeAndContinue',
     'agreeToContributeData',
     'aiAppGeneratorBannerTitle',
@@ -4685,6 +4686,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'addedToService': ['serviceName'],
     'addingToService': ['serviceName'],
     'additionalSampleIndex': ['index'],
+    'agentHandoffAtLimit': ['name'],
+    'agentHandoffNotConnected': ['name'],
     'aiGenErrorOccurredWithDetails': ['message'],
     'alreadyExportedTo': ['platform'],
     'annualBillingSummary': ['months', 'price'],
@@ -5871,6 +5874,18 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get advancedSettings => RemoteCopy.active?.text('advancedSettings', localeName) ?? super.advancedSettings;
+
+  @override
+  String agentHandoffAtLimit(String name) =>
+      RemoteCopy.active?.format('agentHandoffAtLimit', localeName, [name]) ?? super.agentHandoffAtLimit(name);
+
+  @override
+  String agentHandoffNotConnected(String name) =>
+      RemoteCopy.active?.format('agentHandoffNotConnected', localeName, [name]) ?? super.agentHandoffNotConnected(name);
+
+  @override
+  String get agentHandoffNotDelivered =>
+      RemoteCopy.active?.text('agentHandoffNotDelivered', localeName) ?? super.agentHandoffNotDelivered;
 
   @override
   String get agreeAndContinue => RemoteCopy.active?.text('agreeAndContinue', localeName) ?? super.agreeAndContinue;

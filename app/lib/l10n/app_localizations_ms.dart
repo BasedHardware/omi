@@ -18385,6 +18385,19 @@ class AppLocalizationsMs extends AppLocalizations {
   String get waitingForSound => 'Menunggu bunyi';
 
   @override
+  String get agentHandoffNotDelivered => 'Tidak dihantar';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name telah mencapai had';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name tidak disambungkan';
+  }
+
+  @override
   String get pendantButtonTitle => 'Butang Pendant';
 
   @override

@@ -18333,6 +18333,19 @@ class AppLocalizationsDa extends AppLocalizations {
   String get waitingForSound => 'Venter på lyd';
 
   @override
+  String get agentHandoffNotDelivered => 'Ikke leveret';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name har nået sin grænse';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name er ikke tilsluttet';
+  }
+
+  @override
   String get pendantButtonTitle => 'Vedhængsknap';
 
   @override

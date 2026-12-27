@@ -18355,6 +18355,19 @@ class AppLocalizationsFi extends AppLocalizations {
   String get waitingForSound => 'Odotetaan ääntä';
 
   @override
+  String get agentHandoffNotDelivered => 'Ei toimitettu';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name on saavuttanut rajansa';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ei ole yhdistetty';
+  }
+
+  @override
   String get pendantButtonTitle => 'Riipuksen painike';
 
   @override

@@ -1,0 +1,302 @@
+// The card under a request that went to the person's agent, in every state, and the one that asks to connect an
+// agent. Images: --dart-define=OMI_RENDER_OUTPUT=<dir>.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/agent_delivery.dart';
+import 'package:omi/backend/schema/message.dart';
+import 'package:omi/env/env.dart';
+import 'package:omi/pages/chat/widgets/ai_message.dart';
+import 'package:omi/pages/chat/widgets/message_action_bar.dart';
+import 'package:omi/pages/chat/widgets/user_message.dart';
+import 'package:omi/pages/settings/integrations_page.dart';
+import 'package:omi/providers/message_provider.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
+
+import '../../helpers/render_shells.dart';
+
+const _chatGpt = 'agent:chatgpt';
+
+ServerMessage _asked(String id, String text, {String? agentId, String? agent, String? status, String? error}) =>
+    ServerMessage.fromJson({
+      'id': id,
+      'created_at': '2026-12-27T12:00:00Z',
+      'text': text,
+      'sender': 'human',
+      'type': 'text',
+      if (agentId != null) 'routed_to_agent_key_id': agentId,
+      if (agent != null) 'routed_to_agent_name': agent,
+      if (status != null) 'delivery_status': status,
+      if (error != null) 'delivery_error': error,
+    });
+
+ServerMessage _line(
+  String forId,
+  String task, {
+  String agentId = _chatGpt,
+  String agent = 'ChatGPT',
+  String status = 'delivered',
+  String? error,
+  String? text,
+  String? summary,
+}) =>
+    ServerMessage.fromJson({
+      'id': 'line-$forId',
+      'created_at': '2026-12-27T12:00:02Z',
+      'text': text ?? summary ?? 'Sent to $agent',
+      'sender': 'ai',
+      'type': 'text',
+      'content_blocks': [
+        {
+          'type': 'agentHandoff',
+          'id': 'handoff_$forId',
+          'messageId': forId,
+          'agentId': agentId,
+          'agentName': agent,
+          'task': task,
+          'summary': summary ?? 'Sent to $agent',
+          'deliveryStatus': status,
+          'deliveryError': error,
+        },
+      ],
+    });
+
+ServerMessage _connect(String forId) => ServerMessage.fromJson({
+      'id': 'line-$forId',
+      'created_at': '2026-12-27T12:00:02Z',
+      'text': "Connect an agent and I'll pass this on.",
+      'sender': 'ai',
+      'type': 'text',
+      'content_blocks': [
+        {'type': 'connectAgent', 'id': 'connect_$forId', 'messageId': forId},
+      ],
+    });
+
+AgentDelivery _delivery(AgentDeliveryState state, {String name = 'ChatGPT'}) =>
+    AgentDelivery(agentId: _chatGpt, agentName: name, state: state);
+
+void main() {
+  setUpAll(loadFonts);
+  setUp(() async {
+    PlatformManager.initializeForLocalHarness();
+    Env.overrideApiBaseUrl('http://127.0.0.1:9/');
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+  });
+  tearDown(Env.clearApiBaseUrlOverrideForTesting);
+
+  Future<MessageProvider> pump(
+    WidgetTester tester,
+    List<ServerMessage> messages, {
+    Brightness brightness = Brightness.light,
+    MessageProvider? provider,
+  }) async {
+    final chat = provider ?? MessageProvider();
+    chat.messages = [...messages];
+    await pumpRenderApp(
+      tester,
+      Scaffold(
+        body: SafeArea(
+          child: Consumer<MessageProvider>(
+            builder: (_, chat, __) => ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                for (final message in chat.messages)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: message.sender == MessageSender.human
+                        ? HumanMessage(message: message)
+                        : AIMessage(
+                            message: message,
+                            sendMessage: (_) {},
+                            displayOptions: false,
+                            updateConversation: (_) {},
+                            setMessageNps: (_, {reason}) {},
+                          ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      brightness: brightness,
+      fresh: brightness == Brightness.light,
+      providers: [ChangeNotifierProvider<MessageProvider>(create: (_) => chat)],
+    );
+    return chat;
+  }
+
+  /// Leaves the page, so that no later check outlives the test.
+  Future<void> close(WidgetTester tester) => tester.pumpWidget(const SizedBox.shrink());
+
+  for (final brightness in Brightness.values) {
+    testWidgets('the approved pictures, ${brightness.name}', (tester) async {
+      await pump(
+        tester,
+        [
+          _asked('m1', 'Text Anna that I’m running 10 minutes late',
+              agentId: _chatGpt, agent: 'ChatGPT', status: 'delivered'),
+          _line('m1', 'Text Anna that I’m running 10 minutes late'),
+          _asked('m2', 'Text Peter hi on Telegram', agentId: 'key-1', agent: 'Chief of Staff', status: 'delivered'),
+          _line('m2', 'Text Peter hi on Telegram', agentId: 'key-1', agent: 'Chief of Staff'),
+          _asked('m3', 'Book a table for two tonight at 8'),
+          _connect('m3'),
+        ],
+        brightness: brightness,
+      );
+      expect(find.text('Sent to ChatGPT'), findsOneWidget, reason: 'the card replaces the line it says the same as');
+      expect(find.text('Sent to Chief of Staff'), findsOneWidget);
+      expect(find.text('Delivered'), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('sent_to_agent')), findsNothing, reason: 'the card says it');
+      expect(find.textContaining("Connect an agent and I'll pass this on."), findsOneWidget);
+      expect(find.text('Connect an Agent'), findsOneWidget);
+      expect(tester.getTopLeft(find.byType(MessageActionBar)).dy,
+          greaterThan(tester.getBottomLeft(find.text('Connect an Agent')).dy),
+          reason: 'the card belongs to the text above it');
+      await captureRenderFrame(tester, 'cards-${brightness.name}');
+      await close(tester);
+    });
+
+    testWidgets('requests that did not arrive, ${brightness.name}', (tester) async {
+      await pump(
+        tester,
+        [
+          _line('m1', 'Text Anna that I’m late',
+              status: 'pending', error: 'failed', summary: 'ChatGPT did not get that'),
+          _line('m2', 'Order more coffee filters',
+              status: 'pending', error: 'limit', summary: 'ChatGPT is at its limit'),
+          _line('m3', 'Cancel my gym membership',
+              status: 'pending', error: 'not_connected', summary: 'ChatGPT is not connected'),
+          _line('m4', 'Fix the login bug', agentId: 'key-1', agent: 'Hermes', status: 'pending'),
+          _line('m5', 'Text Anna that I’m late', text: 'I passed it to ChatGPT.'),
+        ],
+        brightness: brightness,
+      );
+      expect(find.text('Not delivered'), findsOneWidget);
+      expect(find.text('ChatGPT is at its limit'), findsOneWidget);
+      expect(find.text('ChatGPT is not connected'), findsOneWidget);
+      expect(find.text('Try Again'), findsNWidgets(2));
+      expect(find.text('Reconnect'), findsOneWidget);
+      expect(find.text('Queued'), findsOneWidget);
+      expect(find.textContaining('I passed it to ChatGPT.'), findsOneWidget, reason: 'Omi’s own answer stays');
+      await captureRenderFrame(tester, 'undelivered-${brightness.name}');
+      await close(tester);
+    });
+  }
+
+  testWidgets('large text and a long request fit', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pump(tester, [
+      _line('m1', 'Text Anna that I’m late ' * 10, status: 'pending', error: 'failed'),
+      _connect('m2'),
+    ]);
+    await captureRenderFrame(tester, 'large-text');
+    await close(tester);
+  });
+
+  testWidgets('Try Again sends it once and shows what came of it', (tester) async {
+    final sent = <String>[];
+    var answer = AgentDeliveryState.atLimit;
+    final provider = MessageProvider()
+      ..handoffRetrier = (id) async {
+        sent.add(id);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        return _delivery(answer);
+      };
+    await pump(tester, [_line('m1', 'Text Anna', status: 'pending', error: 'failed')], provider: provider);
+    final card = find.byKey(const Key('chat-block-agentHandoff-handoff_m1'));
+
+    await tester.tap(card);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(card);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(sent, ['m1']);
+    expect(find.text('ChatGPT is at its limit'), findsOneWidget);
+
+    answer = AgentDeliveryState.delivered;
+    await tester.tap(card);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(sent, ['m1', 'm1']);
+    expect(find.text('Sent to ChatGPT'), findsOneWidget);
+    expect(find.text('Delivered'), findsOneWidget);
+    expect(find.text('Try Again'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('a retry that reaches nobody says so and stays possible', (tester) async {
+    final answers = [() => null, () => throw Exception('offline')];
+    final provider = MessageProvider()
+      ..legacyMessagesLoader = (({appId, dropdownSelected = false}) async => [])
+      ..handoffRetrier = (_) async => answers.removeAt(0)();
+    await pump(tester, [_line('m1', 'Text Anna', status: 'pending', error: 'failed')], provider: provider);
+    final card = find.byKey(const Key('chat-block-agentHandoff-handoff_m1'));
+    await tester.tap(card);
+    await settleRenderFrames(tester);
+    expect(find.text('ChatGPT is not connected'), findsOneWidget);
+    await tester.tap(card);
+    await settleRenderFrames(tester);
+    expect(find.text('Try Again'), findsOneWidget);
+    expect(answers, isEmpty);
+    await close(tester);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('a queued request turns into a delivered one while the card is there', (tester) async {
+    var loads = 0;
+    final asked = _asked('m1', 'Fix the login bug', agentId: 'key-1', agent: 'Hermes', status: 'pending');
+    final done = _asked('m1', 'Fix the login bug', agentId: 'key-1', agent: 'Hermes', status: 'delivered');
+    final provider = MessageProvider()
+      ..legacyMessagesLoader = (({appId, dropdownSelected = false}) async => [++loads < 2 ? asked : done]);
+    final line = _line('m1', 'Fix the login bug', agentId: 'key-1', agent: 'Hermes', status: 'pending')
+      ..createdAt = DateTime.now();
+    await pump(tester, [asked, line], provider: provider);
+    expect(find.text('Queued'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('Delivered'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 5));
+    expect(loads, 2, reason: 'it stops looking once the request arrived');
+    expect(provider.messages, hasLength(2));
+    await close(tester);
+  });
+
+  testWidgets('an old queued request is left alone', (tester) async {
+    var loads = 0;
+    final provider = MessageProvider()
+      ..legacyMessagesLoader = (({appId, dropdownSelected = false}) async {
+        loads++;
+        return [];
+      });
+    final line = _line('m1', 'Fix it', agentId: 'key-1', agent: 'Hermes', status: 'pending')
+      ..createdAt = DateTime.now().subtract(const Duration(hours: 1));
+    await pump(tester, [line], provider: provider);
+    await tester.pump(const Duration(minutes: 5));
+    expect(loads, 0);
+    await close(tester);
+  });
+
+  testWidgets('Connect an Agent opens Integrations, and the request that went out then takes its place',
+      (tester) async {
+    final provider = MessageProvider()
+      ..legacyMessagesLoader = (({appId, dropdownSelected = false}) async => [
+            _asked('m1', 'Book a table', agentId: _chatGpt, agent: 'ChatGPT', status: 'delivered'),
+            _line('m1', 'Book a table'),
+          ]);
+    await pump(tester, [_asked('m1', 'Book a table'), _connect('m1')..id = 'other'], provider: provider);
+    await tester.tap(find.byKey(const Key('chat-block-connectAgent-connect_m1')));
+    await settleRenderFrames(tester);
+    expect(find.byType(IntegrationsPage), findsOneWidget);
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await settleRenderFrames(tester);
+    await tester.pump(const Duration(seconds: 3));
+    await settleRenderFrames(tester);
+    expect(find.text('Connect an Agent'), findsNothing);
+    expect(find.text('Sent to ChatGPT'), findsOneWidget);
+    await close(tester);
+  });
+}

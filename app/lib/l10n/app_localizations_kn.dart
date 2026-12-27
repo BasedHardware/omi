@@ -18397,6 +18397,19 @@ class AppLocalizationsKn extends AppLocalizations {
   String get waitingForSound => 'ಧ್ವನಿಗಾಗಿ ಕಾಯುತ್ತಿದೆ';
 
   @override
+  String get agentHandoffNotDelivered => 'ತಲುಪಿಲ್ಲ';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ತನ್ನ ಮಿತಿಯನ್ನು ತಲುಪಿದೆ';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ಸಂಪರ್ಕಗೊಂಡಿಲ್ಲ';
+  }
+
+  @override
   String get pendantButtonTitle => 'ಪೆಂಡೆಂಟ್ ಬಟನ್';
 
   @override

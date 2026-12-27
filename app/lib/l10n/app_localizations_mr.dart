@@ -18340,6 +18340,19 @@ class AppLocalizationsMr extends AppLocalizations {
   String get waitingForSound => 'आवाजाची प्रतीक्षा';
 
   @override
+  String get agentHandoffNotDelivered => 'पोहोचले नाही';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ची मर्यादा संपली आहे';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name कनेक्ट केलेले नाही';
+  }
+
+  @override
   String get pendantButtonTitle => 'पेंडंट बटण';
 
   @override

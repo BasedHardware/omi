@@ -13,6 +13,8 @@
 /// text fallback instead of losing content.
 library;
 
+import 'package:omi/backend/schema/agent_delivery.dart';
+
 sealed class ChatContentBlock {
   const ChatContentBlock({required this.id});
 
@@ -149,6 +151,26 @@ sealed class ChatContentBlock {
           output: _string(raw, 'output') ?? '',
           status: _string(raw, 'status') ?? 'completed',
         );
+      case 'agentHandoff':
+      case 'agent_handoff':
+        final messageId = _string(raw, 'messageId', 'message_id');
+        final delivery = AgentDelivery.from(
+          agentId: _string(raw, 'agentId', 'agent_id'),
+          agentName: _string(raw, 'agentName', 'agent_name'),
+          status: _string(raw, 'deliveryStatus', 'delivery_status'),
+          error: _string(raw, 'deliveryError', 'delivery_error'),
+        );
+        if (messageId == null || delivery == null) return null;
+        return AgentHandoffContentBlock(
+          id: id,
+          messageId: messageId,
+          task: _string(raw, 'task') ?? '',
+          delivery: delivery,
+        );
+      case 'connectAgent':
+      case 'connect_agent':
+        final messageId = _string(raw, 'messageId', 'message_id');
+        return messageId == null ? null : ConnectAgentContentBlock(id: id, messageId: messageId);
       default:
         return UnknownContentBlock(id: id, type: type, raw: Map.unmodifiable(raw));
     }
@@ -466,6 +488,36 @@ class AgentCompletionContentBlock extends ChatContentBlock {
 
   @override
   String get type => 'agentCompletion';
+}
+
+/// A request Omi passed on to the person's agent.
+class AgentHandoffContentBlock extends ChatContentBlock {
+  const AgentHandoffContentBlock({
+    required super.id,
+    required this.messageId,
+    required this.task,
+    required this.delivery,
+  });
+
+  /// The person's message with the request. That message has the current [AgentDelivery].
+  final String messageId;
+  final String task;
+
+  /// As it was when this block was written.
+  final AgentDelivery delivery;
+
+  @override
+  String get type => 'agentHandoff';
+}
+
+/// A request no agent could take, because none is connected. The first one connected soon after gets it.
+class ConnectAgentContentBlock extends ChatContentBlock {
+  const ConnectAgentContentBlock({required super.id, required this.messageId});
+
+  final String messageId;
+
+  @override
+  String get type => 'connectAgent';
 }
 
 /// What an `editReceipt` changed. A kind this client does not know decodes to

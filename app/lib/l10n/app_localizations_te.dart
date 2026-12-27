@@ -18410,6 +18410,19 @@ class AppLocalizationsTe extends AppLocalizations {
   String get waitingForSound => 'ధ్వని కోసం ఎదురుచూస్తోంది';
 
   @override
+  String get agentHandoffNotDelivered => 'డెలివరీ కాలేదు';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name దాని పరిమితికి చేరుకుంది';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name కనెక్ట్ కాలేదు';
+  }
+
+  @override
   String get pendantButtonTitle => 'పెండెంట్ బటన్';
 
   @override

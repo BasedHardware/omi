@@ -18331,6 +18331,19 @@ class AppLocalizationsCs extends AppLocalizations {
   String get waitingForSound => 'Čekání na zvuk';
 
   @override
+  String get agentHandoffNotDelivered => 'Nedoručeno';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name dosáhl limitu';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name není připojen';
+  }
+
+  @override
   String get pendantButtonTitle => 'Tlačítko přívěsku';
 
   @override

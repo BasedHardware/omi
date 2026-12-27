@@ -18330,6 +18330,19 @@ class AppLocalizationsFa extends AppLocalizations {
   String get waitingForSound => 'در انتظار صدا';
 
   @override
+  String get agentHandoffNotDelivered => 'تحویل داده نشد';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name به سقف مجاز خود رسیده است';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name متصل نیست';
+  }
+
+  @override
   String get pendantButtonTitle => 'دکمه آویز';
 
   @override

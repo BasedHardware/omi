@@ -18494,6 +18494,19 @@ class AppLocalizationsTa extends AppLocalizations {
   String get waitingForSound => 'ஒலிக்காகக் காத்திருக்கிறது';
 
   @override
+  String get agentHandoffNotDelivered => 'வழங்கப்படவில்லை';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name அதன் வரம்பை எட்டியது';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name இணைக்கப்படவில்லை';
+  }
+
+  @override
   String get pendantButtonTitle => 'பெண்டண்ட் பொத்தான்';
 
   @override

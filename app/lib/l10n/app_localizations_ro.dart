@@ -18419,6 +18419,19 @@ class AppLocalizationsRo extends AppLocalizations {
   String get waitingForSound => 'Se așteaptă sunet';
 
   @override
+  String get agentHandoffNotDelivered => 'Nelivrat';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name și-a atins limita';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nu este conectat';
+  }
+
+  @override
   String get pendantButtonTitle => 'Butonul pendantului';
 
   @override

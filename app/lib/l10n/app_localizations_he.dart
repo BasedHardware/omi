@@ -18193,6 +18193,19 @@ class AppLocalizationsHe extends AppLocalizations {
   String get waitingForSound => 'ממתין לצליל';
 
   @override
+  String get agentHandoffNotDelivered => 'לא נמסר';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name הגיע למגבלה';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name לא מחובר';
+  }
+
+  @override
   String get pendantButtonTitle => 'כפתור התליון';
 
   @override

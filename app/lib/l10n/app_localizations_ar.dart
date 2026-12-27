@@ -18224,6 +18224,19 @@ class AppLocalizationsAr extends AppLocalizations {
   String get waitingForSound => 'في انتظار الصوت';
 
   @override
+  String get agentHandoffNotDelivered => 'لم يتم التسليم';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'بلغ $name حدّه';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name غير متصل';
+  }
+
+  @override
   String get pendantButtonTitle => 'زر القلادة';
 
   @override

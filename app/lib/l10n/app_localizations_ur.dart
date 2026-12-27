@@ -18352,6 +18352,19 @@ class AppLocalizationsUr extends AppLocalizations {
   String get waitingForSound => 'آواز کا انتظار';
 
   @override
+  String get agentHandoffNotDelivered => 'نہیں پہنچا';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name اپنی حد تک پہنچ گیا ہے';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name منسلک نہیں ہے';
+  }
+
+  @override
   String get pendantButtonTitle => 'پینڈنٹ کا بٹن';
 
   @override

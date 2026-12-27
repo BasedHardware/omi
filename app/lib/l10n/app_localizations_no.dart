@@ -18336,6 +18336,19 @@ class AppLocalizationsNo extends AppLocalizations {
   String get waitingForSound => 'Venter på lyd';
 
   @override
+  String get agentHandoffNotDelivered => 'Ikke levert';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name har nådd grensen';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name er ikke koblet til';
+  }
+
+  @override
   String get pendantButtonTitle => 'Pendant-knappen';
 
   @override

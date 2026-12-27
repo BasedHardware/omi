@@ -18495,6 +18495,19 @@ class AppLocalizationsTl extends AppLocalizations {
   String get waitingForSound => 'Naghihintay ng tunog';
 
   @override
+  String get agentHandoffNotDelivered => 'Hindi naihatid';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'Naabot na ng $name ang limitasyon nito';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return 'Hindi nakakonekta ang $name';
+  }
+
+  @override
   String get pendantButtonTitle => 'Button ng Pendant';
 
   @override

@@ -18383,6 +18383,19 @@ class AppLocalizationsPt extends AppLocalizations {
   String get waitingForSound => 'Aguardando áudio';
 
   @override
+  String get agentHandoffNotDelivered => 'Não entregue';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name atingiu o limite';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name não está conectado';
+  }
+
+  @override
   String get pendantButtonTitle => 'Botão do Pendant';
 
   @override

@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/schema/gen/messages_wire.g.dart' as wire;
+import 'package:omi/backend/schema/agent_delivery.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/chat_video_sampler.dart';
@@ -272,10 +273,23 @@ ServerMessageChunk? parseVoiceMessageStreamChunk(String line, String messageId) 
     final fields = details is Map ? details : const {};
     final routedId = fields['message_id'];
     final agentName = fields['agent_name'];
+    ServerMessage? reply;
+    try {
+      if (fields['reply'] case final Map<String, dynamic> json) reply = ServerMessage.fromResponseJson(json);
+    } catch (e) {
+      Logger.debug('Lead Agent frame without a readable reply: ${e.runtimeType}');
+    }
     return ServerMessageChunk(
       routedId is String ? routedId : messageId,
       agentName is String ? agentName : '',
       MessageChunkType.routedToAgent,
+      message: reply,
+      delivery: AgentDelivery.fromMessageJson({
+        'routed_to_agent_key_id': fields['agent_key_id'],
+        'routed_to_agent_name': agentName,
+        'delivery_status': fields['delivery_status'],
+        'delivery_error': fields['delivery_error'],
+      }),
     );
   }
 

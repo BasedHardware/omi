@@ -18334,6 +18334,19 @@ class AppLocalizationsSk extends AppLocalizations {
   String get waitingForSound => 'Čakanie na zvuk';
 
   @override
+  String get agentHandoffNotDelivered => 'Nedoručené';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name dosiahol limit';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nie je pripojený';
+  }
+
+  @override
   String get pendantButtonTitle => 'Tlačidlo pendantu';
 
   @override

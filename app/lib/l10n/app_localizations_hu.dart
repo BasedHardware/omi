@@ -18411,6 +18411,19 @@ class AppLocalizationsHu extends AppLocalizations {
   String get waitingForSound => 'Várakozás a hangra';
 
   @override
+  String get agentHandoffNotDelivered => 'Nincs kézbesítve';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name elérte a korlátját';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nincs csatlakoztatva';
+  }
+
+  @override
   String get pendantButtonTitle => 'Medálgomb';
 
   @override

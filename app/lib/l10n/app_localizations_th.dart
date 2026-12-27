@@ -18250,6 +18250,19 @@ class AppLocalizationsTh extends AppLocalizations {
   String get waitingForSound => 'กำลังรอเสียง';
 
   @override
+  String get agentHandoffNotDelivered => 'ส่งไม่ถึง';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ถึงขีดจำกัดแล้ว';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ไม่ได้เชื่อมต่อ';
+  }
+
+  @override
   String get pendantButtonTitle => 'ปุ่มเพนดันต์';
 
   @override

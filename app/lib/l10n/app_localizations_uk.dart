@@ -18380,6 +18380,19 @@ class AppLocalizationsUk extends AppLocalizations {
   String get waitingForSound => 'Очікування звуку';
 
   @override
+  String get agentHandoffNotDelivered => 'Не доставлено';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name: досягнуто ліміту';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name: немає підключення';
+  }
+
+  @override
   String get pendantButtonTitle => 'Кнопка на кулоні';
 
   @override

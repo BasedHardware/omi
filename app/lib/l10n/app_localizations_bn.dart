@@ -18323,6 +18323,19 @@ class AppLocalizationsBn extends AppLocalizations {
   String get waitingForSound => 'শব্দের জন্য অপেক্ষা';
 
   @override
+  String get agentHandoffNotDelivered => 'পৌঁছায়নি';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name তার সীমায় পৌঁছেছে';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name সংযুক্ত নেই';
+  }
+
+  @override
   String get pendantButtonTitle => 'পেন্ড্যান্ট বোতাম';
 
   @override

@@ -18442,6 +18442,19 @@ class AppLocalizationsCa extends AppLocalizations {
   String get waitingForSound => 'Esperant el so';
 
   @override
+  String get agentHandoffNotDelivered => 'No s\'ha lliurat';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ha arribat al límit';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name no està connectat';
+  }
+
+  @override
   String get pendantButtonTitle => 'Botó del penjoll';
 
   @override

@@ -18420,6 +18420,19 @@ class AppLocalizationsMk extends AppLocalizations {
   String get waitingForSound => 'Се чека звук';
 
   @override
+  String get agentHandoffNotDelivered => 'Не е испорачано';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name го достигна лимитот';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name не е поврзан';
+  }
+
+  @override
   String get pendantButtonTitle => 'Копче на приврзокот';
 
   @override

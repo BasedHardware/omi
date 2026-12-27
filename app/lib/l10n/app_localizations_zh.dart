@@ -18014,6 +18014,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get waitingForSound => '正在等待声音';
 
   @override
+  String get agentHandoffNotDelivered => '未送达';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name 已达到上限';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name 未连接';
+  }
+
+  @override
   String get pendantButtonTitle => '挂坠按钮';
 
   @override

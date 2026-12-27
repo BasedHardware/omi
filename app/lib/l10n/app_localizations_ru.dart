@@ -18395,6 +18395,19 @@ class AppLocalizationsRu extends AppLocalizations {
   String get waitingForSound => 'Ожидание звука';
 
   @override
+  String get agentHandoffNotDelivered => 'Не доставлено';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name: достигнут лимит';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name: нет подключения';
+  }
+
+  @override
   String get pendantButtonTitle => 'Кнопка Pendant';
 
   @override

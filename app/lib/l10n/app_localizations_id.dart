@@ -18364,6 +18364,19 @@ class AppLocalizationsId extends AppLocalizations {
   String get waitingForSound => 'Menunggu audio';
 
   @override
+  String get agentHandoffNotDelivered => 'Tidak terkirim';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name sudah mencapai batas';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name tidak terhubung';
+  }
+
+  @override
   String get pendantButtonTitle => 'Tombol Liontin';
 
   @override

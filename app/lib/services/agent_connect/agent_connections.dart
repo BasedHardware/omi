@@ -103,6 +103,9 @@ enum HostedAgent implements ConnectableAgent {
 
   String get id => 'agent:$label';
 
+  /// Where the person reads its answers. Claude answers the button in a session of its own, listed under Code.
+  Uri get answersUrl => Uri.https(host, this == claude ? '/code' : '/');
+
   /// [link] when it is a plain https page of [host]; throws a [FormatException] for anything else.
   Uri setupPage(String link) {
     final page = Uri.tryParse(link);

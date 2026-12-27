@@ -22863,6 +22863,28 @@
     "@waitingForSound": {
         "description": "Title of the live row on Home when the pendant is connected again but has not sent any sound yet, as in a quiet room. The line under it says Connected. It must not say that Omi is listening. No full stop."
     },
+    "agentHandoffNotDelivered": "Not delivered",
+    "@agentHandoffNotDelivered": {
+        "description": "Status on a chat card: the AI agent did not get the request. Try Again is beside it."
+    },
+    "agentHandoffAtLimit": "{name} is at its limit",
+    "@agentHandoffAtLimit": {
+        "description": "Status on a chat card: the AI agent {name} refused the request because its own usage limit is used up.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "agentHandoffNotConnected": "{name} is not connected",
+    "@agentHandoffNotConnected": {
+        "description": "Status on a chat card: the AI agent {name} did not get the request because its connection to Omi ended.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
     "pendantButtonTitle": "Pendant Button",
     "@pendantButtonTitle": {
         "description": "Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case."

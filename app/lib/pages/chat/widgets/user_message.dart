@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/pages/chat/widgets/files_handler_widget.dart';
+import 'package:omi/providers/message_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/extensions/string.dart';
@@ -75,10 +77,12 @@ class HumanMessage extends StatelessWidget {
             ],
           ),
           if (message.routedToAgentName case final String agent)
-            Padding(
-              padding: const EdgeInsets.only(top: OmiSpacing.xs),
-              child: _SentToAgentLabel(agent: agent, deliveryStatus: message.deliveryStatus),
-            ),
+            // Omi's card under this message says it better.
+            if (!context.select<MessageProvider?, bool>((chat) => chat?.hasHandoffCard(message.id) ?? false))
+              Padding(
+                padding: const EdgeInsets.only(top: OmiSpacing.xs),
+                child: _SentToAgentLabel(agent: agent, deliveryStatus: message.deliveryStatus),
+              ),
         ],
       ),
     );

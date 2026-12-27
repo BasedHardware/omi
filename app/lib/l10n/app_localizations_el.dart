@@ -18485,6 +18485,19 @@ class AppLocalizationsEl extends AppLocalizations {
   String get waitingForSound => 'Αναμονή για ήχο';
 
   @override
+  String get agentHandoffNotDelivered => 'Δεν παραδόθηκε';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'Το $name έφτασε στο όριό του';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return 'Το $name δεν είναι συνδεδεμένο';
+  }
+
+  @override
   String get pendantButtonTitle => 'Κουμπί μενταγιόν';
 
   @override

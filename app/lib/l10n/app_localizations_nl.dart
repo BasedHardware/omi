@@ -18398,6 +18398,19 @@ class AppLocalizationsNl extends AppLocalizations {
   String get waitingForSound => 'Wachten op geluid';
 
   @override
+  String get agentHandoffNotDelivered => 'Niet bezorgd';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name heeft de limiet bereikt';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name is niet gekoppeld';
+  }
+
+  @override
   String get pendantButtonTitle => 'Hangerknop';
 
   @override

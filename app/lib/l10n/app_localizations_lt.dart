@@ -18370,6 +18370,19 @@ class AppLocalizationsLt extends AppLocalizations {
   String get waitingForSound => 'Laukiama garso';
 
   @override
+  String get agentHandoffNotDelivered => 'Nepristatyta';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name pasiekė limitą';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name neprijungtas';
+  }
+
+  @override
   String get pendantButtonTitle => 'Pakabuko mygtukas';
 
   @override

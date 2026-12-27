@@ -18403,6 +18403,19 @@ class AppLocalizationsBg extends AppLocalizations {
   String get waitingForSound => 'Изчакване на звук';
 
   @override
+  String get agentHandoffNotDelivered => 'Не е доставено';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name достигна лимита си';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name не е свързан';
+  }
+
+  @override
   String get pendantButtonTitle => 'Бутон на медальона';
 
   @override

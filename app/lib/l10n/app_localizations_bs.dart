@@ -18370,6 +18370,19 @@ class AppLocalizationsBs extends AppLocalizations {
   String get waitingForSound => 'Čekanje zvuka';
 
   @override
+  String get agentHandoffNotDelivered => 'Nije isporučeno';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name je dostigao ograničenje';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nije povezan';
+  }
+
+  @override
   String get pendantButtonTitle => 'Dugme na medaljonu';
 
   @override

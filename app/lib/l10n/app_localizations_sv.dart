@@ -18359,6 +18359,19 @@ class AppLocalizationsSv extends AppLocalizations {
   String get waitingForSound => 'Väntar på ljud';
 
   @override
+  String get agentHandoffNotDelivered => 'Inte levererat';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name har nått sin gräns';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name är inte ansluten';
+  }
+
+  @override
   String get pendantButtonTitle => 'Pendant-knappen';
 
   @override

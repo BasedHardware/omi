@@ -18374,6 +18374,19 @@ class AppLocalizationsBe extends AppLocalizations {
   String get waitingForSound => 'Чаканне гуку';
 
   @override
+  String get agentHandoffNotDelivered => 'Не дастаўлена';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return 'Агент $name дасягнуў ліміту';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return 'Агент $name не падключаны';
+  }
+
+  @override
   String get pendantButtonTitle => 'Кнопка медальёна';
 
   @override

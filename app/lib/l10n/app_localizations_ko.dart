@@ -18064,6 +18064,19 @@ class AppLocalizationsKo extends AppLocalizations {
   String get waitingForSound => '소리 대기 중';
 
   @override
+  String get agentHandoffNotDelivered => '전달되지 않음';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name의 한도에 도달했습니다';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name이(가) 연결되어 있지 않습니다';
+  }
+
+  @override
   String get pendantButtonTitle => '펜던트 버튼';
 
   @override

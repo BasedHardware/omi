@@ -31989,6 +31989,24 @@ abstract class AppLocalizations {
   /// **'Waiting for sound'**
   String get waitingForSound;
 
+  /// Status on a chat card: the AI agent did not get the request. Try Again is beside it.
+  ///
+  /// In en, this message translates to:
+  /// **'Not delivered'**
+  String get agentHandoffNotDelivered;
+
+  /// Status on a chat card: the AI agent {name} refused the request because its own usage limit is used up.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is at its limit'**
+  String agentHandoffAtLimit(String name);
+
+  /// Status on a chat card: the AI agent {name} did not get the request because its connection to Omi ended.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is not connected'**
+  String agentHandoffNotConnected(String name);
+
   /// Title of a settings card and of the sheet it opens, where the person chooses which AI agent answers when they press the button on their Omi pendant. Title Case.
   ///
   /// In en, this message translates to:

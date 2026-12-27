@@ -18337,6 +18337,19 @@ class AppLocalizationsEt extends AppLocalizations {
   String get waitingForSound => 'Heli ootel';
 
   @override
+  String get agentHandoffNotDelivered => 'Pole kohale toimetatud';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name on jõudnud limiidini';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name pole ühendatud';
+  }
+
+  @override
   String get pendantButtonTitle => 'Ripatsi nupp';
 
   @override

@@ -18377,6 +18377,19 @@ class AppLocalizationsLv extends AppLocalizations {
   String get waitingForSound => 'Gaida skaņu';
 
   @override
+  String get agentHandoffNotDelivered => 'Nav piegādāts';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name ir sasniedzis limitu';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name nav pievienots';
+  }
+
+  @override
   String get pendantButtonTitle => 'Piekariņa poga';
 
   @override

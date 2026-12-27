@@ -18495,6 +18495,19 @@ class AppLocalizationsDe extends AppLocalizations {
   String get waitingForSound => 'Warten auf Ton';
 
   @override
+  String get agentHandoffNotDelivered => 'Nicht zugestellt';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name hat das Limit erreicht';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name ist nicht verbunden';
+  }
+
+  @override
   String get pendantButtonTitle => 'Anhänger-Taste';
 
   @override

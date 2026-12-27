@@ -18340,6 +18340,19 @@ class AppLocalizationsVi extends AppLocalizations {
   String get waitingForSound => 'Đang chờ âm thanh';
 
   @override
+  String get agentHandoffNotDelivered => 'Chưa gửi được';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$name đã đạt giới hạn';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$name chưa được kết nối';
+  }
+
+  @override
   String get pendantButtonTitle => 'Nút trên mặt dây';
 
   @override

@@ -18045,6 +18045,19 @@ class AppLocalizationsJa extends AppLocalizations {
   String get waitingForSound => '音声待ち';
 
   @override
+  String get agentHandoffNotDelivered => '未配信';
+
+  @override
+  String agentHandoffAtLimit(String name) {
+    return '$nameが上限に達しました';
+  }
+
+  @override
+  String agentHandoffNotConnected(String name) {
+    return '$nameが接続されていません';
+  }
+
+  @override
   String get pendantButtonTitle => 'ペンダントボタン';
 
   @override
