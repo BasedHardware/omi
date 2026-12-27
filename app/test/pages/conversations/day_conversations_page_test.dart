@@ -299,13 +299,15 @@ void main() {
       );
       await _pumpPage(tester, day, null, api: api);
       await tester.pumpAndSettle();
-      expect(requests.single.queryParameters['cursor'], isNull);
-      if (acknowledged) expect(find.text('First row'), findsOneWidget);
+      expect(requests.first.queryParameters['cursor'], isNull);
       final more = find.byKey(const ValueKey('day_load_more'));
-      expect(more, findsOneWidget, reason: 'server reports older conversations behind this short page');
-      await tester.tap(more);
-      await tester.pumpAndSettle();
-
+      if (acknowledged) {
+        expect(requests, hasLength(1));
+        expect(find.text('First row'), findsOneWidget);
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+      }
+      expect(requests, hasLength(2));
       expect(requests.last.queryParameters['cursor'], acknowledged ? 'cursor-page-two' : null);
       expect(requests.last.queryParameters['offset'], '7');
       expect(requests.last.queryParameters['start_date'], requests.first.queryParameters['start_date']);
@@ -313,6 +315,78 @@ void main() {
       expect(more, findsNothing);
     });
   }
+
+  group('hidden day pages', () {
+    late List<String?> cursors;
+    late ConversationApi api;
+    late Future<http.Response> Function(int) respond;
+
+    http.Response hidden(int page, {bool more = true}) => http.Response('[]', 200, headers: {
+          'x-omi-day-cursor': '1',
+          'x-omi-conversation-page-size': '7',
+          'x-omi-has-more': '$more',
+          if (more) 'x-omi-next-cursor': 'page-$page',
+        });
+
+    setUp(() {
+      cursors = [];
+      api = ConversationApi(
+          baseUrl: 'https://example.invalid/',
+          send: (request) async {
+            cursors.add(Uri.parse(request.url).queryParameters['cursor']);
+            return respond(cursors.length);
+          });
+    });
+
+    testWidgets('the last hidden page shows the empty day', (tester) async {
+      respond = (n) async => hidden(n, more: n < 3);
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pumpAndSettle();
+      expect(cursors, [null, 'page-1', 'page-2']);
+      expect(find.byType(OmiEmptyState), findsOneWidget);
+    });
+
+    testWidgets('a failure during the scan shows the day error', (tester) async {
+      respond = (n) async => n == 1 ? hidden(n) : http.Response('', 500);
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pumpAndSettle();
+      expect(cursors, [null, 'page-1']);
+      expect(find.byType(OmiErrorState), findsOneWidget);
+    });
+
+    testWidgets('a cursor cycle stops before a repeated request', (tester) async {
+      respond = (n) async => hidden(n % 2);
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pumpAndSettle();
+      expect(cursors, [null, 'page-1', 'page-0']);
+      expect(find.byType(OmiErrorState), findsOneWidget);
+    });
+
+    testWidgets('five pages pause until show more resumes at the next cursor', (tester) async {
+      respond = (n) async => hidden(n, more: n < 6);
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pumpAndSettle();
+      expect(cursors, hasLength(5));
+      await tester.tap(find.byKey(const ValueKey('day_load_more')));
+      await tester.pumpAndSettle();
+      expect(cursors.last, 'page-5');
+      expect(find.byType(OmiEmptyState), findsOneWidget);
+    });
+
+    testWidgets('leaving during the second page stops the scan', (tester) async {
+      final gate = Completer<http.Response>();
+      respond = (n) async => n == 1 ? hidden(n) : await gate.future;
+      await _pumpPage(tester, day, null, api: api);
+      await tester.pump();
+      expect(cursors, hasLength(2));
+      expect(find.byType(OmiSpinner), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      gate.complete(hidden(2));
+      await tester.pumpAndSettle();
+      expect(cursors, hasLength(2));
+      expect(tester.takeException(), isNull);
+    });
+  });
 
   testWidgets('a full page followed by an empty page ends normally, not partial', (tester) async {
     final firstPage = List.generate(50, (i) => _conversation('p1-$i', 'Row $i', DateTime(2026, 9, 12, 9)));

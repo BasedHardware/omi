@@ -83,6 +83,7 @@ class DayConversationsPage extends StatefulWidget {
 }
 
 class _DayConversationsPageState extends State<DayConversationsPage> {
+  static const int _maxPagesPerLoad = 5;
   static const int _limit = 50;
   static const Duration _pageDeadline = Duration(seconds: 15);
 
@@ -98,6 +99,7 @@ class _DayConversationsPageState extends State<DayConversationsPage> {
   bool _hasMore = true;
   int _offset = 0;
   String? _cursor;
+  final _seenCursors = <String>{};
   int _generation = 0;
 
   late final ConversationApi _api = widget.api ?? ConversationApi(baseUrl: Env.apiBaseUrl ?? '');
@@ -151,47 +153,50 @@ class _DayConversationsPageState extends State<DayConversationsPage> {
     _offset += page.storageCount;
     _cursor = page.headers.dayCursorEnabled ? page.headers.nextCursor : null;
     _hasMore = page.headers.more(storageCount: page.storageCount, pageSize: _limit, truncated: page.truncated);
-    _truncated = page.truncated || (_hasMore && page.storageCount <= 0);
+    final repeatedCursor = _cursor != null && !_seenCursors.add(_cursor!);
+    _truncated = page.truncated || (_hasMore && (page.storageCount <= 0 || repeatedCursor));
   }
 
-  Future<void> _loadDay({bool clearRows = false}) async {
+  Future<void> _loadDay({bool clearRows = false, bool resume = false}) async {
     final generation = ++_generation;
     final (start, end) = dayDateBounds(_day);
     setState(() {
-      _loading = clearRows || _provider.conversations.isEmpty;
+      _loading = clearRows || _provider.displayedConversations.isEmpty;
       _loadingMore = false;
       _failed = false;
       _refreshFailed = false;
       _loadMoreFailed = false;
       _truncated = false;
       _hasMore = false;
-      _offset = 0;
-      _cursor = null;
+      if (!resume) {
+        _offset = 0;
+        _cursor = null;
+        _seenCursors.clear();
+      }
       if (clearRows) {
         _provider.conversations = [];
         _provider.groupedConversations = {};
       }
     });
-    final result = await _page(start, end, 0);
-    if (!mounted || generation != _generation) return;
-    setState(() {
-      _loading = false;
+    for (var count = 0; count < _maxPagesPerLoad; count++) {
+      final result = await _page(start, end, _offset, cursor: _cursor);
+      if (!mounted || generation != _generation) return;
       if (!result.ok) {
-        if (_provider.conversations.isEmpty) {
-          _failed = true;
-        } else {
-          _refreshFailed = true;
-        }
-        return;
+        _failed = _loading;
+        _refreshFailed = !_loading;
+        break;
       }
+      _advancePage(result);
       _provider.conversations = result.items;
       _provider.groupConversationsByDate();
-      _advancePage(result);
-    });
+      if (!_loading || _provider.displayedConversations.isNotEmpty || !_hasMore || _truncated) break;
+    }
+    setState(() => _loading = false);
   }
 
   Future<void> _loadMore() async {
     if (_loading || _loadingMore || _failed || _truncated || !_hasMore) return;
+    if (_provider.displayedConversations.isEmpty) return _loadDay(resume: true);
     final generation = _generation;
     final (start, end) = dayDateBounds(_day);
     final offset = _offset;
