@@ -1,3 +1,6 @@
+// The delivery state of a request that Omi passed on to the person's agent.
+// Read from a chat message, a chat card and the answer to a retry.
+
 /// Where a chat request to a connected agent stands.
 enum AgentDeliveryState {
   delivered,

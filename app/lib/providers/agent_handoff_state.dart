@@ -1,3 +1,6 @@
+// The part of the chat that follows requests passed on to an agent:
+// their newest delivery state, Try Again, and the later checks of a queued one.
+
 import 'dart:async';
 
 import 'package:collection/collection.dart';
