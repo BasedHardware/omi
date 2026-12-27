@@ -36,6 +36,7 @@ import 'package:omi/pages/held_audio/processing_backlog_view.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversation_task_presence_provider.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show ConversationUntitledRenderedSurface;
@@ -789,7 +790,12 @@ class _ConversationListItemState extends State<ConversationListItem> {
     final cutoff = LiveRunningLength.now().subtract(_gistQuiet);
     if (end.isAfter(cutoff)) return null;
     final capture = context.read<CaptureProvider?>();
-    if (capture != null && capture.capturesLiveWindow(conversation) && capture.heardSpeechSince(cutoff)) return null;
+    if (capture != null && capture.capturesLiveWindow(conversation)) {
+      // Offline, an old gist must not come back only because time passed: count from the last answered read.
+      final readAt = context.read<ConversationsV3Provider?>()?.liveReadAt;
+      final known = readAt == null ? cutoff : readAt.subtract(_gistQuiet);
+      if (capture.heardSpeechSince(known.isBefore(cutoff) ? known : cutoff)) return null;
+    }
     return overview.replaceAll('\n', ' ');
   }
 

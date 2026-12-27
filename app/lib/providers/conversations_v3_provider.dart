@@ -350,6 +350,10 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   /// The account's open conversation as of the last live read, whatever the finish bookkeeping shows.
   String? get openConversationId => liveOrEnding?.id;
 
+  /// When the last answered live read was sent. A failed read keeps the older conversation and this time.
+  DateTime? get liveReadAt => _liveReadAt;
+  DateTime? _liveReadAt;
+
   /// The open conversation made from [recordingId], when the last live read knows it.
   String? liveWindowIdFor(String recordingId) {
     final live = liveOrEnding;
@@ -501,6 +505,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     _endedAt = null;
     final hadLive = _live != null;
     _live = null;
+    _liveReadAt = null;
     _reading = null;
     if (hadLive) notifyListeners();
   }
@@ -530,12 +535,14 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   }
 
   Future<void> _read(String owner) async {
+    final sentAt = clock.now();
     final result = await _fetchLive();
     if (_disposed || owner != _owner || owner != _uid()) return;
     final wasLive = _live;
     switch (result) {
       case ApiSuccess(:final data):
         final row = data.conversation;
+        _liveReadAt = sentAt;
         _live = row != null &&
                 !row.isMergedDonor &&
                 !row.deleted &&

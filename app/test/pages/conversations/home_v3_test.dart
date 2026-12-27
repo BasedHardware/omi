@@ -507,6 +507,8 @@ class _Home {
 
   /// False once the conversation in progress has closed.
   bool liveOpen = true;
+  bool liveOffline = false;
+  String liveOverview = '';
   String liveId = 'live-1';
 
   /// The server's title for the conversation in progress; empty until the server names it.
@@ -570,11 +572,12 @@ class _Home {
     cached: remembered ? 'owner-1:${v3 ? 1 : 0}' : '',
     fetchLive: () async {
       liveReads++;
+      if (liveOffline) return const ApiFailure(ApiProblem(ApiProblemKind.transport));
       return ApiSuccess(
         ConversationsLiveRead(
           v3: v3,
           conversation: v3 && liveOpen
-              ? _conversation(
+              ? (_conversation(
                   liveId, liveStart, liveTitle,
                   // The server's finished_at for an open window is its last speech: 11 minutes in.
                   lastSpeech: _now.subtract(const Duration(minutes: 9)),
@@ -585,7 +588,7 @@ class _Home {
                     homeHidden: liveHidden,
                     recordingIds: liveRecordingIds,
                   ),
-                )
+                )..structured.overview = liveOverview)
               : null,
         ),
       );
@@ -2403,6 +2406,34 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('Launch checklist'), findsOneWidget);
       expect(find.text('Listening · 20m 0s'), findsOneWidget);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('an old gist stays hidden while live reads fail after new speech', (tester) async {
+    var now = _now;
+    await withClock(Clock(() => now), () async {
+      final preview = _HeardOnPhone();
+      addTearDown(preview.dispose);
+      final home = await _pumpHome(tester, v3: true, prepare: (h) {
+        h.capture.heardOnPhone = preview;
+        h.capture.verifiedLiveServerRecordingId = 'rec-1';
+        h.liveOverview = 'Confirm the speaker list';
+      });
+      expect(find.text('Confirm the speaker list'), findsOneWidget);
+      home.liveOffline = true;
+      preview.say('new', 'One more thing', _now.add(const Duration(seconds: 5)));
+      now = _now.add(const Duration(minutes: 3));
+      await home.conversationsV3.refresh();
+      home.capture.ping();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Confirm the speaker list'), findsNothing);
+      expect(find.text('Listening · 23m 0s'), findsOneWidget);
+      home.liveOffline = false;
+      await home.conversationsV3.refresh();
+      home.capture.ping();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Confirm the speaker list'), findsOneWidget);
       await _dispose(tester, home);
     });
   });
