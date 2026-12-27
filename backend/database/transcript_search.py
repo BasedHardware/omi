@@ -119,8 +119,10 @@ def read_transcript_search_page(
                             elif count + len(batch) + 1 > budget.remaining_documents:
                                 # Leave the earlier cards' markers payable. Resume before this row.
                                 break
-                        # Chat keeps time as well as reads for the markers of the rows it returns.
-                        with budget.reserve_time(0 if owner_view else 1), budget.reserve_documents(markers):
+                        # Once chat has a row to return, keep time as well as reads for its marker.
+                        with budget.reserve_time(1 if batch and not owner_view else 0), budget.reserve_documents(
+                            markers
+                        ):
                             conversation = prepare_conversation_for_read(
                                 {**raw, 'id': doc.id}, uid, firestore_client=client, read_budget=budget
                             )
