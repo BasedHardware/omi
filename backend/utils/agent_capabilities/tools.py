@@ -660,7 +660,13 @@ def apply_people(uid, edit, records, change, key, row, *, expected_records=None,
     if not other or row.get('type') != 'person' or other.get('type') != 'person':
         raise ValueError('agent_invalid_person_merge')
     review_changes.merge_review_entities(
-        uid, change, row['entity_id'], other['entity_id'], edit_key=key, expected_records=expected_records
+        uid,
+        change,
+        row['entity_id'],
+        other['entity_id'],
+        edit_key=key,
+        expected_records=expected_records,
+        owner_merge=authority == 'user',
     )
     return 'applied'
 
@@ -804,7 +810,7 @@ def apply_edit(uid, edit, records, *, expected_records=None, authority='dream'):
         from uuid import uuid4
 
         key = 'agent:user:' + str(uuid4())
-    if authority == 'dream' and (not review_changes.agent_change_allowed(uid, key)):
+    if authority == 'dream' and (not review_changes.agent_change_allowed(uid, key, edit, records)):
         return 'suppressed'
     row = records[base_ref(edit.target)]
     change = dream_change_view.edit_change(uid, edit, records, key)

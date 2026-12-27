@@ -26,10 +26,13 @@ A person keeps `person:{people id}` and a project keeps its workstream id.
   append/supersede. Undo and redo use the existing explicit-user amendment
   boundary with the reserved active-row snapshot, appending a fresh authority-600 tail. Historical memory documents
   remain read-only. A source revision conflict refuses the operation.
-- `database.review_changes.agent_change_allowed(uid, edit_key)` tells the agent
+- `database.review_changes.agent_change_allowed(uid, edit_key, edit, records)` tells the agent
   whether the user has undone a semantic operation. Use a stable operation key
   derived from identifiers, independently of the run and change id. The writer
-  enforces this too. Explicit user redo does not remove the suppression marker.
+  enforces this too. For people merges, Undo also blocks the unordered pair of
+  person IDs, including merges first accepted by the owner. A rename cannot
+  lift the block. An explicit owner merge or Redo clears the pair's markers
+  in the merge transaction. Other edits retain suppression after Redo.
 - Dream entity summaries write the derived `entity_pages` cache through the
   same journal. The existing facts remain authoritative.
 

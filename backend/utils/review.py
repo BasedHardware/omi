@@ -180,8 +180,11 @@ def _sources(uid: str) -> list[tuple[ReviewItem | ReviewItemV2, dict, str]]:
             continue
         if (item.kind == 'agent_proposal' or item.agent_proposal) and not show_dream:
             continue
-        if item.agent_proposal and not review_changes.agent_change_allowed(uid, proposal['source']['edit_key']):
-            continue
+        if item.agent_proposal:
+            source = proposal['source']
+            edit = item.agent_proposal.operation or item.agent_proposal.edit
+            if not review_changes.agent_change_allowed(uid, source['edit_key'], edit, source.get('records')):
+                continue
         result.append((item, proposal.get('source', {}), proposal['evidence_version']))
     return result
 
@@ -376,5 +379,6 @@ def _answer_same_person(uid: str, item_id: str, pair: SamePersonItem, decision: 
         left['entity_id'],
         right['entity_id'],
         edit_key='merge:' + ':'.join(sorted([left['entity_id'], right['entity_id']])),
+        owner_merge=True,
     )
     return True

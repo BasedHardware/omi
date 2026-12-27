@@ -97,7 +97,9 @@ async def stage(
 
         get_kind('vocabulary').validate(operation, records, authority=authority)
         key = dream_tools.vocabulary_key(operation)
-    if authority == 'dream' and not await run_blocking(db_executor, review_changes.agent_change_allowed, uid, key):
+    if authority == 'dream' and not await run_blocking(
+        db_executor, review_changes.agent_change_allowed, uid, key, operation, records
+    ):
         raise ValueError('agent_suppressed')
     scoped = {base_ref(ref): records[base_ref(ref)] for ref in refs}
     source = {'records': scoped}
