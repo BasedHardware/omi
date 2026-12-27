@@ -83,13 +83,13 @@ def test_each_conversation_is_looked_up_once_and_none_after_a_failure():
 
 
 @pytest.mark.parametrize('paused', [True, False])
-def test_an_open_row_erases_nothing_while_the_purge_is_paused(monkeypatch, paused):
+def test_a_waiting_owner_delete_checks_both_prefixes_during_the_pause(monkeypatch, paused):
     monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', str(paused).lower())
     monkeypatch.setattr(purge.jobs, 'shared_originals', lambda uid: {})
     bucket = Mock()
     bucket.list_blobs.return_value = []
     outcome = purge.delete_linked_originals(bucket, 'u', 'c', real_gcs=False, replay=True)
-    assert outcome == ('paused' if paused else 'erased') and bucket.list_blobs.called != paused
+    assert outcome == 'erased' and bucket.list_blobs.call_count == 2
 
 
 def test_open_rows_are_checked_by_owner_and_path(monkeypatch):

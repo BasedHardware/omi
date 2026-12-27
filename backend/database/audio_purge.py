@@ -291,14 +291,14 @@ def delete_linked_originals(
 ):
     """Check named destinations and prior shared records under the account gate.
 
-    During the pause an open replay waits for the next dispatch.
+    ``replay``: an open owner delete can finish on the same proof as a direct one. During the pause,
+    an older mark alone cannot authorize an erase.
 
     ``review``: a bounded page of shared records. Only names on this page can select files.
 
     ``source_of``: the conversation that had taken this one in and is deleted now. This look is for what names this one.
     The look at that conversation covers the account."""
-    if replay and released_audio_purge_paused():
-        return 'paused'
+    paused = replay and released_audio_purge_paused()
     tokens, following = None, {}
     if review is not None:
         tokens = next(iter(review.values())).to_dict().get('shared_tokens', {})
@@ -313,7 +313,7 @@ def delete_linked_originals(
     left = left or {}
     kept = set()
     charge = _ReviewBudget() if review is not None else None
-    ask = functools.partial(_is_needed_by, uid, conversation_id)
+    ask = functools.partial(_is_needed_by, uid, None if paused else conversation_id)
     needs = _Needs(functools.partial(ask, charge=charge) if charge else ask)
     uncertain = set()
     doubtful = []
@@ -418,7 +418,7 @@ def delete_linked_originals(
             observed.get(cid, ()),
             unresolved=unresolved,
         )
-    return outcome
+    return 'paused' if paused and pending else outcome
 
 
 def _check_target(uid, path, generation, metageneration):

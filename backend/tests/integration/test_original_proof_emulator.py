@@ -297,6 +297,21 @@ def test_lease_transfer_withdraws_archive_age():
     assert metrics.ORIGINALS_OWED.labels('merged')._value.get() == 0
 
 
+def test_paused_replay_requires_attribution(plane, bucket, sent, monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
+    card(plane, 'c')
+    blob = original(plane, bucket)
+    link = register(plane, blob)
+    owner_deletes(plane, 'c')
+    old = audio_purge._MARKS_SAY_WHO - timedelta(days=1)
+    mark_of(plane, 'c').set({'deleted_at': old, 'created_at': old})
+    link.delete()
+    (ref,) = records(plane)
+    due(ref)
+    assert '"shared"' in _pass(sent)[0][1]
+    assert blob.exists() and 'original_due' not in ref.get().to_dict()
+
+
 def test_stalled_link_is_overdue_during_pause(plane, bucket, sent, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
     card(plane, 'c')

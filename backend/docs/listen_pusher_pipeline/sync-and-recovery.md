@@ -1108,7 +1108,7 @@ Keep up to 16 displaced results (32 KiB) inside the encrypted 128-row lease cach
 `AUDIO_LINK_CLEANUP_ENABLED` defaults on. Registration joins the account fence in its transaction.
 Owner deletes check all destinations under the account gate, including current recording listings, bounded claims
 and any recorded merge steps. A live or unknown destination prevents erasure. Active links have no age cutoff.
-Waiting owner deletes follow the audio purge pause.
+A waiting owner delete with full proof can finish during the audio purge pause.
 For a single name the ordinary owner rule applies. Multiple names also require a known creation time in the
 delivery window, active follow-up, a final projection without uncertainty and complete claim evidence.
 The archive worker checks at most one account every ten minutes and one group of up to 16 shared records per

@@ -24,7 +24,7 @@ from utils.other import storage
 from utils.other.local_storage import LocalBlob
 
 pytestmark = pytest.mark.integration
-PAUSED_REPLAY_OUTCOME = 'paused'
+PAUSED_REPLAY_OUTCOME = 'shared'
 
 
 @pytest.fixture(autouse=True)
@@ -206,27 +206,37 @@ def test_words_that_come_late_are_waited_for(plane, bucket, sent, state, order):
     assert not blob.exists() and not records(plane)
 
 
-def test_a_pause_keeps_what_is_owed(plane, bucket, sent, monkeypatch):
-    for cid in 'cz':
-        card(plane, cid)
+@pytest.mark.parametrize('reason', ['settled', 'living', 'unknown', 'open', 'unreadable', 'incomplete'])
+def test_a_pause_requires_proof_for_a_waiting_delete(plane, bucket, sent, monkeypatch, reason):
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
+    card(plane, 'c')
     blob = original(plane, bucket)
     link = register(plane, blob)
     owner_deletes(plane, 'c')
     (job,) = records(plane)
-    link.delete()
-    monkeypatch.delenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')  # On by default.
-    for wait in (timedelta(minutes=19), timedelta(minutes=39)):
-        due(job)
-        assert '"paused"' in _pass(sent)[0][1] and blob.exists()
-        row = job.get().to_dict()
-        assert row['last_outcome'] == 'paused' and row['original_open'] == row['armed_at']
-        assert row['original_due'] > jobs._now() + wait
-    alone = original(plane, bucket, cid='z', name='alone')
-    owner_deletes(plane, 'z')
-    assert not alone.exists() and blob.exists(), 'a delete of its owner goes on'
-    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
+    if reason in ('living', 'unknown', 'incomplete'):
+        if reason != 'unknown':
+            card(plane, 'n')
+        blob.metadata = {**blob.metadata, links.FINAL: '["c","n"]'}
+        if reason == 'incomplete':
+            blob.metadata[links.UNCERTAIN] = links.INCOMPLETE
+            owner_deletes(plane, 'n')
+        blob.patch()
+    if reason == 'unreadable':
+        link.update({'paths': 'unreadable'})
+    elif reason != 'open':
+        link.delete()
     due(job)
-    assert '"erased"' in _pass(sent)[0][1] and not blob.exists() and not records(plane)
+    outcome = _pass(sent)[0][1]
+    if reason == 'settled':
+        assert '"erased"' in outcome and not blob.exists() and not records(plane)
+    elif reason in ('living', 'unknown', 'incomplete'):
+        assert '"shared"' in outcome and blob.exists() and 'original_due' not in job.get().to_dict()
+    else:
+        assert '"paused"' in outcome and blob.exists()
+        row = job.get().to_dict()
+        assert row['original_open'] == row['armed_at']
+        assert row['original_due'] > jobs._now() + timedelta(minutes=19)
 
 
 @pytest.mark.parametrize('paused', ['true', 'false'])
@@ -294,10 +304,7 @@ def test_hold_busy_and_resume(plane, bucket, sent, monkeypatch):
     legal_holds.place_legal_hold(plane.uid, issuer='legal_hold_service', active=False)
     monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'true')
     due(job)
-    assert '"paused"' in _pass(sent)[0][1] and 'original_held' not in job.get().to_dict()
-    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
-    due(job)
-    assert '"erased"' in _pass(sent)[0][1] and not blob.exists()
+    assert '"erased"' in _pass(sent)[0][1] and not blob.exists() and not job.get().exists
 
 
 def test_wipe_and_chunk_scope(plane, bucket, sent):
@@ -774,11 +781,7 @@ def test_the_merged_source_of_one_that_was_taken_over(plane, bucket, tap, sent, 
     for ref in records(plane):
         if ref.get().to_dict().get('original_due'):
             due(ref)
-            assert '"paused"' in _pass(sent)[0][1]
-            with monkeypatch.context() as resumed:
-                resumed.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
-                due(ref)
-                assert '"shared"' in _pass(sent)[0][1]
+            assert json.dumps(PAUSED_REPLAY_OUTCOME) in _pass(sent)[0][1]
     tap('c')
     assert blob.exists()
     tap('merged')
