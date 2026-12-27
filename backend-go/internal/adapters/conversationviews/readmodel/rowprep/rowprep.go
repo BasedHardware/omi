@@ -50,13 +50,13 @@ func PrepareFolder(s readmodel.Stored, t readmodel.Transcript, owner string, c c
 }
 
 func prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.Codec,
-	reveal func(any, bool) (any, error), facts readmodel.OwnerFacts, now time.Time, deferTitle bool) (readmodel.Row, bool, error) {
+	reveal func(any, bool) (any, error), facts readmodel.OwnerFacts, now time.Time, folder bool) (readmodel.Row, bool, error) {
 	if len(s.Fields) == 0 {
 		return nil, false, nil
 	}
 	data := copyMap(s.Fields)
 	popReadOnly(data)
-	if present, err := applyTranscript(data, t); !present || err != nil {
+	if present, err := applyTranscript(data, t, folder); !present || err != nil {
 		return nil, false, err
 	}
 	delete(data, "live_transcript_replay_receipt")
@@ -80,7 +80,8 @@ func prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	if err := hydrate(data); err != nil {
 		return nil, false, err
 	}
-	if deferTitle && !truthy(data["has_transcript_corrections"]) {
+	maskEndNotes(data)
+	if folder && !truthy(data["has_transcript_corrections"]) {
 		return readmodel.Row(data), true, nil
 	}
 	titled, err := neutralizeTitle(data, facts.TimeZone)
@@ -131,12 +132,19 @@ func popReadOnly(data map[string]any) {
 // applyTranscript puts storedcodec's answer where Python's decode left transcript_segments.
 // An "ok" outcome with no segments keeps the stored value, as Python keeps a form it does not
 // decode (an uncompressed standard blob).
-func applyTranscript(data map[string]any, t readmodel.Transcript) (bool, error) {
+func applyTranscript(data map[string]any, t readmodel.Transcript, folder bool) (bool, error) {
 	switch t.Outcome {
 	case "row_absent":
 		return false, nil
 	case "unavailable":
-		return false, fmt.Errorf("rowprep: transcript %s unavailable: %w", t.Form, errPython)
+		if !folder || t.Form == "lake" {
+			return false, fmt.Errorf("rowprep: transcript %s unavailable: %w", t.Form, errPython)
+		}
+		if t.Form == "multipart" {
+			return false, nil // prepare_listed_conversation catches MultipartTranscriptUnreadable.
+		}
+		// A locked card or history gate may redact a non-list before model validation.
+		data[fieldSegments] = t.NonList
 	case "unprovable":
 		return false, fmt.Errorf("rowprep: transcript %s: %w", t.Form, readmodel.ErrUnprovable)
 	case "dropped":

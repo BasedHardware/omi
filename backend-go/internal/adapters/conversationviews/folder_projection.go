@@ -39,6 +39,21 @@ func (p *folderPage) reset(s *Store, tx docstore.TenantReadTx, owner string, b *
 	p.facts.SuggestableVoices = voicefacts.New(tx, owner, s.codec, b.clk, &b.Budget)
 }
 
+// Only ValidationError is caught by the folder router. Projection exceptions
+// reach Starlette, while budget exhaustion and unproven Go values fail the page.
+func folderProjectionError(err error) error {
+	switch {
+	case errors.Is(err, convwire.ErrInvalid):
+		return nil
+	case errors.Is(err, readmodel.ErrBudgetExhausted):
+		return err
+	case errors.Is(err, readmodel.ErrUnprovable), errors.Is(err, convwire.ErrUnproven):
+		return folderFallback()
+	}
+	return &apix.Error{Status: 500, Reason: folders.ReasonViewsUnported, Raw: []byte("Internal Server Error"),
+		Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+}
+
 func folderFallback() error {
 	return &apix.Error{Status: 503, Reason: folders.ReasonViewsUnported, Detail: "Conversation list temporarily unavailable"}
 }
@@ -83,22 +98,19 @@ func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, own
 	if spent != nil {
 		return spent
 	}
-	if transcript.Outcome == "unavailable" {
-		return folderFallback()
-	}
 	reveal := func(raw any, compressed bool) (any, error) {
 		return storedcodec.RevealJSON(s.codec, owner, raw, compressed)
 	}
 	stored := readmodel.Stored{ID: id, Fields: fields}
 	row, ok, err := rowprep.PrepareFolder(stored, transcript, owner, s.codec, reveal, p.facts, opts.now)
 	if err != nil {
-		return folderFallback()
+		return folderProjectionError(err)
 	}
 	if !ok {
 		return nil
 	}
 	if err = homeproject.CardHold(row, opts.now); err != nil {
-		return folderFallback()
+		return folderProjectionError(err)
 	}
 	if p.history != nil && historygate.Old(p.history.Settings, row, opts.now) {
 		if p.applies == nil {
@@ -110,14 +122,11 @@ func (s *Store) projectFolder(ctx context.Context, tx docstore.TenantReadTx, own
 	}
 	served, err := homeproject.FolderRow(row, opts.now)
 	if err != nil {
-		return folderFallback()
+		return folderProjectionError(err)
 	}
 	raw, err := convwire.Encode(served)
-	if errors.Is(err, convwire.ErrInvalid) {
-		return nil
-	}
 	if err != nil {
-		return folderFallback()
+		return folderProjectionError(err)
 	}
 	p.views = append(p.views, folders.View{Body: raw})
 	return nil

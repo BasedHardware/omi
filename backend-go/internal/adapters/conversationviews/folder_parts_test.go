@@ -175,3 +175,26 @@ func TestMovePrecheckVisibility(t *testing.T) {
 		t.Fatal("tombstone or part read")
 	}
 }
+
+func TestFolderCorrectionBudgetFailsPage(t *testing.T) {
+	f, _ := folderPartsFixture(t)
+	call := apitest.CallForTest(t, ownerID)
+	seedDetail(t, f.bench, "row", map[string]any{
+		"started_at": nil, "finished_at": nil, "folder_id": "folder", "discarded": false, "status": "completed",
+		"transcript_segments": []any{}, "has_transcript_corrections": true,
+	})
+	ref := f.bench.Raw.Doc("users/" + ownerID + "/transcript_corrections/row")
+	if _, err := ref.Set(t.Context(), map[string]any{"source": []any{}}); err != nil {
+		t.Fatal(err)
+	}
+	// The parent and its tombstone check fit. The correction read does not.
+	f.store.list.cfg.MaxDocuments = 2
+	page := folders.Page{Limit: 1}
+	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); !errors.Is(err, readmodel.ErrBudgetExhausted) || rows != nil {
+		t.Fatalf("correction budget: rows=%d err=%v", len(rows), err)
+	}
+	f.store.list.cfg.MaxDocuments = 3
+	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); err != nil || len(rows) != 1 {
+		t.Fatalf("exact budget: rows=%d err=%v", len(rows), err)
+	}
+}
