@@ -280,7 +280,7 @@ def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_inten
     def purge(uid, cid):
         calls.append(('prompt', tombstones.is_deleted(uid, cid)))
 
-    def purge_audio(uid, cid, *, source_ids=None, keep_shared_originals=False):
+    def purge_audio(uid, cid, *, source_ids=None, owner_delete=False, keep_shared_originals=False):
         calls.append(('audio', tombstones.is_deleted(uid, cid), list(source_ids or [])))
 
     def hard_delete(uid, cid):
@@ -461,7 +461,7 @@ def test_background_audio_purge_reports_provider_outcome_once(error, outcome, re
 
     background_purge('u', 'c', source_ids=['donor'])
 
-    purge.assert_called_once_with('u', 'c', source_ids=['donor'], keep_shared_originals=True)
+    purge.assert_called_once_with('u', 'c', source_ids=['donor'], owner_delete=True, keep_shared_originals=True)
     logger.error.assert_called_once()
     assert logger.error.call_args.args[3] == outcome
     assert reason in logger.error.call_args.args[4]
@@ -699,7 +699,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
     assert calls == ['prompt', 'audio', 'frames', 'parent']
     storage.delete_owner_prompt_embedding_cache.assert_called_once_with('u', 'c')
     storage.delete_privacy_conversation_audio.assert_called_once_with(
-        'u', 'c', source_ids=['donor'], keep_shared_originals=True
+        'u', 'c', source_ids=['donor'], owner_delete=True, keep_shared_originals=True
     )
     screen_frames.delete_conversation_screen_frames.assert_called_once_with('u', 'c')
     frame_evidence.delete_conversation_and_frame_evidence.assert_called_once_with('u', 'c')

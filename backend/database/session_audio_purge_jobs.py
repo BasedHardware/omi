@@ -9,8 +9,8 @@ owes the same for each source it removes, and for its target when it is rolled b
 A Go playable-audio save owes the same for its target before its first upload, and retires it once the target
 is still live after its last one. That covers an account wipe, where the target goes without a delete of its own.
 
-A run erases stored audio chunks and nothing else: it is not a delete, and the owner may have kept the
-conversation's memories and tasks. That is why it is not a flag on ``conversation_erasure_jobs``, whose
+Only explicit originals rows revisit archive links. A chunk pass leaves memories and tasks alone.
+These rows are separate from ``conversation_erasure_jobs``, whose
 older runners would ignore the flag and cascade. Outcomes per target and mixed-version behaviour:
 docs/listen_pusher_pipeline/changes/2026-12-23-go-session-audio-purge.md.
 """
@@ -23,16 +23,18 @@ from uuid import uuid4
 from google.cloud import firestore
 
 from config.record_wal_duplicate import MERGE_TARGET_FIELD
-from database._client import get_firestore_client, run_transactional
+from database._client import get_firestore_client, run_in_transaction, run_transactional
 from database.conversation_batch_purge_jobs import (
     BUSY_RETRY_SECONDS,
     HOLD_RECHECK_SECONDS,
     SESSION_AUDIO_COLLECTION,
     TOMBSTONES,
+    dispatch_generation,
     lost_gate_to_peer,
 )
 from database.go_conversation_purge import merge_end
 from database.legal_holds import LegalHoldActive
+from database.privacy_check_metrics import ORIGINAL_DECISIONS, ORIGINAL_OPEN_LIMIT
 
 # When a row runs, counted from when it was written. Only a run that starts after the last one ends it.
 PASSES = (timedelta(hours=1), timedelta(hours=24))
@@ -148,7 +150,90 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
     return user.collection(TOMBSTONES).document(conversation_id).get().exists
 
 
-def run(job: str, generation: int, *, erase: Callable[[str, list[str]], None], firestore_client: Any = None) -> str:
+def _original_schedule(at):
+    return {'original_due': at, 'original_overdue_at': at + OVERDUE_AFTER}
+
+
+def owe_originals(uid, cid, outcome):
+    client = get_firestore_client()
+    job = hashlib.sha256(f'originals\x00{uid}\x00{cid}'.encode()).hexdigest()[:40]
+    ref = _ref(client, job)
+    now = _now()
+
+    def arm(tx):
+        previous = ref.get(transaction=tx, timeout=5).to_dict() or {}
+        if previous.get('original_due'):
+            # A runner may have released the gate and still be committing its decision.
+            tx.update(ref, {'rechecked_at': now})
+            return False
+        if previous and outcome == 'shared':
+            return False
+        # Distinct payload and clocks: chunk-only consumers cannot retire this row.
+        fields = dict(originals=True, original_owner=uid, original_id=cid, armed_at=now, last_outcome=outcome)
+        if outcome == 'open':
+            fields.update(_original_schedule(now + timedelta(minutes=10)), original_open=now)
+        tx.set(ref, fields)
+        return True
+
+    if run_in_transaction(client, arm):
+        ORIGINAL_DECISIONS.labels('opened').inc()
+        if outcome == 'shared':
+            ORIGINAL_DECISIONS.labels('shared').inc()
+
+
+def _run_originals(client, snapshot, row, sweep):
+    uid, cid = row['original_owner'], row['original_id']
+    if not row.get('dispatched_at') or not row.get('original_due'):
+        return 'superseded'
+    now = _now()
+    delay = min(86400, 600 * 2 ** min(row.get('round', 0) + 1, 8))
+    try:
+
+        def allowed():
+            return snapshot.reference.get().update_time == snapshot.update_time and _erasable(client, uid, cid, cid)
+
+        outcome = sweep(uid, cid, allowed)
+    except LegalHoldActive:
+        outcome, delay = 'held', HOLD_RECHECK_SECONDS
+    except Exception as error:
+        if not lost_gate_to_peer(error, uid):
+            raise
+        outcome, delay = 'busy', BUSY_RETRY_SECONDS
+
+    if outcome == 'unowned':
+        # A replacement may still be in progress. Past the limit, keep the file and stop asking.
+        outcome = 'shared' if (now - row['armed_at']).total_seconds() >= ORIGINAL_OPEN_LIMIT else 'open'
+    option = client.write_option(last_update_time=snapshot.update_time)
+    schedule = _original_schedule(now + timedelta(seconds=delay))
+    if outcome == 'shared':
+        schedule = {field: firestore.DELETE_FIELD for field in schedule}
+    if outcome == 'erased':
+        snapshot.reference.delete(option=option)
+    else:
+        snapshot.reference.update(
+            {
+                **schedule,
+                'original_open': firestore.DELETE_FIELD if outcome in ('held', 'shared') else row['armed_at'],
+                'dispatched_at': firestore.DELETE_FIELD,
+                'last_outcome': outcome,
+                'attempts': 0,
+                'round': row.get('round', 0) + int(outcome == 'open'),
+            },
+            option=option,
+        )
+    if outcome in ('erased', 'shared'):
+        ORIGINAL_DECISIONS.labels(outcome).inc()
+    return outcome
+
+
+def run(
+    job: str,
+    generation: int,
+    *,
+    erase: Callable[[str, list[str]], None],
+    firestore_client: Any = None,
+    sweep_originals: Any = None,
+) -> str:
     """Run one dispatched obligation. Raises on a retryable failure, which leaves it owed.
 
     ``erase`` takes the account gate, which refuses under a legal hold or an account wipe. It is idempotent,
@@ -161,8 +246,10 @@ def run(job: str, generation: int, *, erase: Callable[[str, list[str]], None], f
     if not snapshot.exists:
         return 'missing'
     row = snapshot.to_dict() or {}
-    if int(row.get('generation') or 0) != generation:
+    if dispatch_generation(row) != generation:
         return 'superseded'
+    if row.get('originals') is True:
+        return _run_originals(client, snapshot, row, sweep_originals)
     uid, conversation_ids, armed_at = str(row['uid']), list(row['conversation_ids']), row['armed_at']
     started = _now()
 
