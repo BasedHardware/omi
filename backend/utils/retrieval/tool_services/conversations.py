@@ -25,6 +25,7 @@ from utils.conversations.mcp_transcript_search import (
     search_chat_transcript_chunks,
 )
 from utils.conversations.render import conversations_to_string
+from utils.conversations.list_rows import readable_list_transcript
 from utils.conversations.transcript_for_llm import owner_safe_transcript_segments
 from utils.conversations.search import (
     conversation_matches_date_range,
@@ -189,7 +190,9 @@ def get_conversations_text(
     if conversations_data:
         conversations_data = history_gate.apply(uid, conversations_data)
         locked_count = sum(1 for conversation in conversations_data if conversation.get('is_locked', False))
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and readable_list_transcript(c, 'chat')
+        ]
 
     if not conversations_data:
         message = none_found('conversations', _date_scope(start_dt, end_dt, display_clock))
@@ -241,8 +244,7 @@ def get_conversations_text(
                     truncation_notes[conversation.id] = note
             conversations.append(conversation)
         except Exception as e:
-            logger.error(f"Error parsing conversation {conv_data.get('id')}: {e}")
-            continue
+            transcript_omissions.record_invalid_row('chat', e)
 
     for conversation in conversations[:128]:
         _append_conversation_source(source_sink, conversation)
@@ -408,7 +410,9 @@ def search_conversations_text(
         )
         discarded_count = sum(1 for row in conversations_data if row.get('discarded', False))
         conversations_data = [
-            c for c in conversations_data if not c.get('is_locked', False) and not c.get('discarded', False)
+            c
+            for c in conversations_data
+            if not c.get('is_locked', False) and not c.get('discarded', False) and readable_list_transcript(c, 'chat')
         ]
         if not conversations_data:
             scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
