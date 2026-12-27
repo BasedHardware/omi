@@ -136,8 +136,10 @@ def _checked(conversation_id: str) -> Iterator[None]:
     """A refusal and a doubt store nothing, and a failed read asks for a retry."""
     try:
         yield
-    except RecordingTextRefused:
-        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='refused', reason='none').inc()
+    except RecordingTextRefused as refusal:
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(
+            outcome='refused', reason=reason_label(ReasonFamily.RECORDING_TEXT, refusal.reason, RecordingTextReason)
+        ).inc()
         _not_stored('refused', conversation_id)
     except RecordingTextUnclear as doubt:
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(

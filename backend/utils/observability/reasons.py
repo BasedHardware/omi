@@ -1575,7 +1575,9 @@ class TranscriptRecallMissOutcome(StrEnum):
 
 
 class RecordingTextReason(StrEnum):
-    """``omi_from_segments_text_checks_total{reason}``: why the server can't tell if words were deleted."""
+    """``omi_from_segments_text_checks_total{reason}``: why the server can't tell if words were deleted.
+
+    ``continued`` is a refusal: they were deleted where the server went on with the recording."""
 
     UNKNOWN = 'unknown'
     IDENTITY = 'identity'
@@ -1584,6 +1586,7 @@ class RecordingTextReason(StrEnum):
     MERGED_INTO = 'merged_into'
     MERGE_LOOP = 'merge_loop'
     MERGE_DEPTH = 'merge_depth'
+    CONTINUED = 'continued'
     NONE = 'none'
     UNREADABLE = 'unreadable'
 

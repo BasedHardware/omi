@@ -61,6 +61,10 @@ Span = tuple[datetime, datetime]
 class RecordingTextRefused(Exception):
     """The owner deleted or corrected these words."""
 
+    def __init__(self, reason: RecordingTextReason = RecordingTextReason.NONE):
+        super().__init__(reason)
+        self.reason = reason
+
 
 class RecordingTextUnclear(Exception):
     """The marks are damaged, or they don't tell which words were removed."""
@@ -185,8 +189,12 @@ def removed_speech(client: Any, uid: str, recording_id: str, transaction: Any = 
     """
     removed = _removed_from(client, _document_id(uid), _document_id(recording_id), transaction)
     others = _continuations(client, uid, recording_id, transaction)
-    if any(_removed_from(client, uid, cid, transaction).spans for cid in others):
-        raise RecordingTextRefused
+    try:
+        touched = any(_removed_from(client, uid, cid, transaction).spans for cid in others)
+    except RecordingTextRefused:
+        touched = True
+    if touched:
+        raise RecordingTextRefused(RecordingTextReason.CONTINUED)
     return removed
 
 

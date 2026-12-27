@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import fakeredis
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from google.api_core.exceptions import ServiceUnavailable
+from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
 from google.cloud import firestore
 import pytest
 from redis.exceptions import RedisError
@@ -74,6 +74,10 @@ class Query:
         return self
 
     def stream(self, *, transaction, timeout):
+        assert timeout, 'a request must not wait for this read without an end'
+        if self.collection.store.slow == self.collection.path.split('/')[2]:
+            raise DeadlineExceeded('slow')
+
         def value(row):
             for name in self.condition.field_path.split('.'):
                 row = (row or {}).get(name)
@@ -95,6 +99,7 @@ class Store(Ref):
         self.tapped = True  # A person started the delete that wrote the markers.
         self.unavailable = None
         self.unreadable = False
+        self.slow = None  # The collection whose query runs out of time.
         self.before_create = lambda: None
         self.before_trim = lambda: None
         self.after_admit = lambda conversation_id: None
@@ -568,8 +573,36 @@ def test_words_removed_where_the_server_went_on_with_the_recording_never_return(
     store.tombstones = {'later-1': mark} if mark else {}
     store.sessions = {'session-1': session}
 
+    refused, elsewhere = _checks('refused', 'continued'), _checks('refused')
+
     assert all(_not_stored(client.post(PATH, json=_both())) for _ in range(2))
     assert _uploads(store) == []
+    assert (_checks('refused', 'continued'), _checks('refused')) == (refused + 2, elsewhere)
+
+
+@pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])
+@pytest.mark.parametrize('when', ['choosing', 'storing'])
+@pytest.mark.parametrize('slow', ['conversations', conversation_tombstones.COLLECTION])
+def test_a_slow_search_for_later_conversations_asks_for_a_retry(store, client, request, inline, when, slow):
+    """The client keeps its text and comes back. Never a refusal, and nothing is stored without the answer."""
+    if inline:
+        request.getfixturevalue('byok')
+        developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation
+    if when == 'choosing':
+        store.slow = slow
+    else:
+        store.before_create = lambda: setattr(store, 'slow', slow)
+    unreadable = _checks('unclear', 'unreadable')
+
+    answer = client.post(PATH, json=_both())
+
+    assert (answer.status_code, bool(answer.headers['Retry-After'])) == (503, True)
+    assert (_uploads(store), store.jobs) == ([], [])
+    assert _checks('unclear', 'unreadable') == unreadable + 1
+    store.slow, store.before_create = None, lambda: None
+    store.after_admit = lambda _conversation_id: store.finish()
+    assert client.post(PATH, json=_both()).status_code == 200
+    assert len(_uploads(store)[0]['transcript_segments']) == 2
 
 
 @pytest.mark.parametrize('when', ['between', 'before_the_retry'])
