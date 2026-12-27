@@ -136,6 +136,23 @@ DELETED = {
         **MADE_BY_SYNC,
         'deleted_conversations/donor': {'sync_merged_into': {'to': 'source'}},
     },
+    'its marker keeps in an unknown way': {'deleted_conversations/source': {'kept_by_merge': 'yes'}},
+    'its marker keeps in an unknown way, and one lists it': {
+        'deleted_conversations/source': {'kept_by_merge': 'yes'},
+        'conversations/other': MERGED_BY_HAND,
+    },
+    'its marker keeps in an unknown way and names a place': {
+        'deleted_conversations/source': {'kept_by_merge': 'yes', 'sync_merged_into': 'other'},
+        'conversations/other': {},
+    },
+    'its marker is that of another conversation': {
+        'deleted_conversations/source': {'conversation_id': 'live', 'sync_merged_into': 'other'},
+        'conversations/other': {},
+    },
+    'the marker of one that was merged into it is that of another conversation': {
+        **MADE_BY_SYNC,
+        'deleted_conversations/donor': {'conversation_id': 'live', 'sync_merged_into': 'source'},
+    },
     'deleted after a merge into a hidden one': {
         'deleted_conversations/source': {'sync_merged_into': 'other'},
         'conversations/other': {'deleted': True},
@@ -212,6 +229,11 @@ SENT = [
 UNCLEAR = {
     'its marker is broken': ['broken'],
     'the marker of one that was merged into it is broken': ['broken'],
+    'its marker keeps in an unknown way': ['broken'],
+    'its marker keeps in an unknown way, and one lists it': ['broken'],
+    'its marker keeps in an unknown way and names a place': ['broken'],
+    'its marker is that of another conversation': ['broken'],
+    'the marker of one that was merged into it is that of another conversation': ['broken'],
     'its marker and its row name two places': ['two_places'],
     'merged by the server in a circle': ['circle'],
 }

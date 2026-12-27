@@ -18,6 +18,7 @@ from database.conversation_markers import (
     UnclearMerge,
     as_deleted,
     deleted_ids,
+    merge_is_unclear,
 )
 from database.conversation_sources import (
     SUMMARY_SOURCE_FIELDS,
@@ -261,8 +262,13 @@ def _within_reach(uid: str, *, most: int, client, budget) -> set[str] | None:
         left = _few(reads, rows.where(filter=_DELETED), ['sync_merged_into'], most)
 
         into = {key: row.get('sync_merged_into') for key, row in {**left, **records}.items()}
+        unclear = {key for key, marker in records.items() if merge_is_unclear(marker, key)}
         # A merge by sync points at a conversation. Anything else that is marked as deleted was deleted.
-        merged = {key: end for key, end in into.items() if isinstance(end, str) and names_a_document(end)}
+        merged = {
+            key: end
+            for key, end in into.items()
+            if key not in unclear and isinstance(end, str) and names_a_document(end)
+        }
         reached |= into.keys() - merged.keys()
         # One with a record was deleted as well if its words lead nowhere.
         ends = set()
@@ -333,7 +339,9 @@ def _follow_merges(reads: _Reads, uid: str, ids: set[str], marks: set[str]) -> S
             row = row or {}
             if is_pre_pairing_quarantined(row):
                 deleted.add(key)
-            if into := row.get('sync_merged_into'):
+            if key in marks and merge_is_unclear(row, key):
+                deleted.add(key)  # It doesn't say for sure that a merge kept the words, or where.
+            elif into := row.get('sync_merged_into'):
                 # A target nobody can look up is no conversation. It must not fail every recap on the page.
                 holders[key] = {into} if isinstance(into, str) and names_a_document(into) else set()
                 marked |= {key} & marks

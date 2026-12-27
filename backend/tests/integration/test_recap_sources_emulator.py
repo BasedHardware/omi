@@ -629,6 +629,7 @@ def one_of_each_link(pick, names):
             put[f'deleted_conversations/{name}'] = {
                 **into(),
                 **pick.choice([{}, {}, {'kept_by_merge': True}]),
+                **pick.choice([{}] * 8 + [{'kept_by_merge': 'yes'}, {'conversation_id': 'another'}]),
                 **pick.choice([{}, {}, *BY_THE_OWNER[:2], BY_THE_OWNER[-1]]),
                 **pick.choice([{}, {'merged_source_ids': some()}]),
             }
