@@ -2,6 +2,7 @@ package convwritestore
 
 import (
 	"context"
+	"crypto/rand"
 	"os"
 	"strings"
 	"testing"
@@ -26,20 +27,24 @@ func TestPreviewLimitMatchesPython(t *testing.T) {
 func TestPreviewLimit(t *testing.T) {
 	ctx := context.Background()
 	redis := redistest.Open(t, os.Getenv)
-	s := &Polls{Redis: redis}
-	if !s.allowPreview(ctx) {
+	// Other packages spend from the real counter on the same server.
+	prefix := "test:" + rand.Text() + ":"
+	day := takePreview(ctx, redis, prefix, previewUSD)
+	if day == "" {
 		t.Fatal("refused the first poll")
 	}
-	day, err := redis.Do(ctx, "EVAL", previewTake, "0", previewPrefix, "0.9999", previewsUSD)
-	if err != nil || day.Nil {
-		t.Fatalf("could not spend the allowance: %v", err)
-	}
 	t.Cleanup(func() {
-		if _, err := redis.Do(context.Background(), "DEL", day.Str); err != nil {
+		if _, err := redis.Do(context.Background(), "DEL", day); err != nil {
 			t.Error(err)
 		}
 	})
-	if s.allowPreview(ctx) {
+	if takePreview(ctx, redis, prefix, "0.999990") == "" {
+		t.Fatal("refused a spend inside the limit")
+	}
+	if takePreview(ctx, redis, prefix, previewUSD) == "" {
+		t.Fatal("refused the last poll")
+	}
+	if takePreview(ctx, redis, prefix, previewUSD) != "" {
 		t.Fatal("allowed a poll past the limit")
 	}
 	if (&Polls{}).allowPreview(ctx) {

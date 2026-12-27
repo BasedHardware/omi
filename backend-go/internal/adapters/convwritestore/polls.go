@@ -137,11 +137,16 @@ return key
 
 // allowPreview pays for one Mac or web poll. Without an answer the caller keeps its ordinary list.
 func (s *Polls) allowPreview(ctx context.Context) bool {
-	if s.Redis == nil {
-		return false
+	return s.Redis != nil && takePreview(ctx, s.Redis, previewPrefix, previewUSD) != ""
+}
+
+// takePreview returns the day's counter, or nothing when the spend would pass the limit.
+func takePreview(ctx context.Context, redis *redisx.Client, prefix, usd string) string {
+	day, err := redis.Do(ctx, "EVAL", previewTake, "0", prefix, usd, previewsUSD)
+	if err != nil || day.Nil {
+		return ""
 	}
-	day, err := s.Redis.Do(ctx, "EVAL", previewTake, "0", previewPrefix, previewUSD, previewsUSD)
-	return err == nil && !day.Nil
+	return day.Str
 }
 
 // Live checks the holdout only when a complete scan found no active window.
