@@ -30,6 +30,11 @@ class LogPrivacyTests(unittest.TestCase):
                     if literal[1] is not None:
                         self.assertIn(literal[1], arguments, call)
 
+    def test_sign_in_skips_unused_conversation_read(self):
+        source = (SOURCES / "AuthService.swift").read_text()
+        reads = re.findall(r"\.getConversations\s*\(", source)
+        self.assertEqual(len(reads), 0)
+
     def test_auth(self):
         failure = "Self.authFailureForLog(status: httpResponse.statusCode, data: data)"
         self.check_methods(

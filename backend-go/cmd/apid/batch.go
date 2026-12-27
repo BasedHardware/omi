@@ -160,17 +160,8 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err != nil {
 		return nil, err
 	}
-	if b.docs != nil {
-		// APID_DELETION_MARKER_CACHE=off is the rollback: one Firestore read per gated request.
-		markerRedis := b.redis
-		if os.Getenv("APID_DELETION_MARKER_CACHE") == "off" {
-			markerRedis = nil
-		}
-		// The same TTL pin as Python's: an apid entry never outlives Python's own.
-		ttl := deletionmarkercache.TTLSeconds(os.LookupEnv("FSR_DELETION_NEGATIVE_TTL_SECONDS"))
-		if b.markers, err = deletionmarkercache.New(b.docs, markerRedis, b.primary.Project, b.primary.Database, ttl, clock.System{}, b.metrics); err != nil {
-			return nil, err
-		}
+	if err = b.openMarkers(); err != nil {
+		return nil, err
 	}
 	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
@@ -222,7 +213,7 @@ func (b *batch) configure(opts options) error {
 			continue
 		}
 		switch name {
-		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames", "user-content":
+		case synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "convwrite", "folders", "phone-calls", "screen-frames", "user-content":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -357,25 +348,10 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	docs.OnPrivacyCommits(privacyCommits(b.redis, project, primary.Database))
 	b.docs, b.primary = docs, primary
 	receipts := slices.Contains(names, synchttp.ReceiptsWaitName)
-	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || receipts {
-		cfg := edgestore.FlagsConfig{Redis: b.redis, VersionKey: edgestore.FlagsVersionKey}
-		fp := os.Getenv("OMI_FLAGS_FIRESTORE_PROJECT")
-		// receipt_long_poll is decided per account by the flag store; without one every account
-		// would silently read off.
-		if receipts && fp == "" {
-			return errors.New("OMI_FLAGS_FIRESTORE_PROJECT required for synchttp-receipts-wait")
+	if slices.Contains(names, "edge") || slices.Contains(names, "updates") || slices.Contains(names, "conversations") || slices.Contains(names, "speakers") || slices.Contains(names, "convwrite") || receipts {
+		if err = b.openFlags(ctx, emulator, receipts); err != nil {
+			return err
 		}
-		if fp != "" {
-			if emulator != "" && !demoProject.MatchString(fp) {
-				return errors.New("require demo flag project for emulation")
-			}
-			b.flagDocs, err = docstore.Open(ctx, docstore.Config{Project: fp, Database: os.Getenv("OMI_FLAGS_FIRESTORE_DATABASE"), Emulator: emulator})
-			if err != nil {
-				return errors.New("cannot open flag store")
-			}
-			cfg.Docs = b.flagDocs
-		}
-		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
 	return b.configureRegistryAuth(auth, names, project)
 }

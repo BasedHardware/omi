@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -85,14 +84,7 @@ func (w window) mask(v any) any {
 		if isoTime.MatchString(x) && w.instant(x) {
 			return serverTime
 		}
-		return epochNanos.ReplaceAllStringFunc(x, func(m string) string {
-			digits := strings.TrimFunc(m, func(r rune) bool { return r < '0' || r > '9' })
-			n, err := strconv.ParseInt(digits, 10, 64)
-			if err != nil || !w.inside(float64(n)/1e9) {
-				return m
-			}
-			return strings.Replace(m, digits, serverTime, 1)
-		})
+		return w.maskEpochNanos(x)
 	case float64:
 		if w.inside(x) || w.inside(x/1000) {
 			return serverTime
@@ -207,38 +199,7 @@ func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string
 		if err != nil {
 			t.Fatal(err)
 		}
-		var value any
-		switch kind.Str {
-		case "string":
-			text, _, getErr := rdb.Get(ctx, key)
-			if getErr != nil {
-				t.Fatal(getErr)
-			}
-			value = text
-		case "zset":
-			items, readErr := rdb.Do(ctx, "ZRANGE", key, "0", "-1", "WITHSCORES")
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
-			var pairs [][]any
-			for i := 0; i < len(items.Items); i += 2 {
-				score, parseErr := strconv.ParseFloat(items.Items[i+1].Str, 64)
-				if parseErr != nil {
-					t.Fatal(parseErr)
-				}
-				pairs = append(pairs, []any{items.Items[i].Str, score})
-			}
-			value = pairs
-		case "set":
-			members, membersErr := rdb.SMembers(ctx, key)
-			if membersErr != nil {
-				t.Fatal(membersErr)
-			}
-			slices.Sort(members)
-			value = members
-		default:
-			value = map[string]any{"$type": kind.Str}
-		}
+		value := replayRedisValue(ctx, t, rdb, key, kind.Str)
 		ttl, err := rdb.Do(ctx, "TTL", key)
 		if err != nil {
 			t.Fatal(err)
