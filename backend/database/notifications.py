@@ -24,7 +24,7 @@ from config.plan_catalog import PAID_PLAN_IDS
 from ._client import db, get_firestore_client
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.conversation_effect_fence import require_active_account
-from database.id_sanitizer import clean_id
+from database.id_sanitizer import InvalidIdError, clean_id
 from database.live_account_writes import merge_user_row, set_for_account
 from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
@@ -47,6 +47,20 @@ _PLATFORMS = frozenset({'ios', 'android', 'web', 'macos', 'windows'})
 def _typed_doc(doc: Any) -> Dict[str, Any]:
     raw: object = doc.to_dict()
     return cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+
+
+def _read_safe_uid(uid: str, operation: str) -> Optional[str]:
+    """Sanitized uid for a read path, or None when the uid is malformed.
+
+    Writes stay strict (save_token raises InvalidIdError, the route returns
+    400), but a malformed uid on a read can only mean no such user: degrade
+    to the documented empty result instead of failing unguarded callers.
+    """
+    try:
+        return clean_id(uid, "uid")
+    except InvalidIdError:
+        logger.warning("%s: ignoring malformed uid", operation)
+        return None
 
 
 def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) -> bool:
@@ -151,7 +165,9 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
 
 def remove_token(uid: str, token: str, *, firestore_client: Any = None) -> None:
     """Forget one push token of this account. Repeating the call changes nothing."""
-    safe_uid = clean_id(uid, "uid")
+    safe_uid = _read_safe_uid(uid, "remove_token")
+    if safe_uid is None:
+        return
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user_ref = client.collection('users').document(safe_uid)
     for doc in user_ref.collection('fcm_tokens').stream():
@@ -163,8 +179,10 @@ def remove_token(uid: str, token: str, *, firestore_client: Any = None) -> None:
 
 
 def get_user_time_zone(uid: str) -> Optional[str]:
-    """Get timezone from main user document"""
-    safe_uid = clean_id(uid, "uid")
+    """Get timezone from main user document; None for a malformed uid."""
+    safe_uid = _read_safe_uid(uid, "get_user_time_zone")
+    if safe_uid is None:
+        return None
     user_ref = db.collection('users').document(safe_uid).get()
     if getattr(user_ref, "exists", False):
         user_data = _typed_doc(user_ref)
@@ -179,7 +197,9 @@ def get_cached_user_time_zone(uid: str, *, read_budget: Optional[ListReadBudget]
     Projected field read only. A missing zone is cached as absent too, so Home
     rows without one never re-read per row. Callers treat ``None`` as UTC.
     """
-    safe_uid = clean_id(uid, "uid")
+    safe_uid = _read_safe_uid(uid, "get_cached_user_time_zone")
+    if safe_uid is None:
+        return None
 
     def fetch() -> str:
         ref = db.collection('users').document(safe_uid)
@@ -442,7 +462,9 @@ def get_all_tokens(
     owner, so even tokenless selected owners avoid another parent-document read.
     Token reads go through the injected client when one is supplied.
     """
-    safe_uid = clean_id(uid, "uid")
+    safe_uid = _read_safe_uid(uid, "get_all_tokens")
+    if safe_uid is None:
+        return []
     tokens: List[str] = []
     client = firestore_client if firestore_client is not None else get_firestore_client()
 

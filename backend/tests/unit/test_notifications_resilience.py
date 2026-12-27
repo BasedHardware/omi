@@ -3,7 +3,13 @@ from unittest.mock import MagicMock, call
 
 from database.id_sanitizer import InvalidIdError, clean_id
 import database.notifications as notifications_module
-from database.notifications import save_token, get_all_tokens
+from database.notifications import (
+    get_all_tokens,
+    get_cached_user_time_zone,
+    get_user_time_zone,
+    remove_token,
+    save_token,
+)
 from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 
 
@@ -29,8 +35,8 @@ def test_clean_id_in_notifications():
     with pytest.raises(ValueError, match="device_key contains prohibited path-traversal"):
         save_token("valid_uid", {"device_key": "../bad_key", "fcm_token": "tok123"})
 
-    with pytest.raises(ValueError, match="uid cannot be empty"):
-        get_all_tokens("")
+    # Read paths degrade instead of raising; see the dedicated test below.
+    assert get_all_tokens("") == []
 
 
 def test_clean_id_branches_direct():
@@ -152,7 +158,7 @@ def test_fcm_token_route_returns_400_for_bad_device_header():
     # clean_id (InvalidIdError) before any Firestore call.
     with pytest.raises(HTTPException) as raised:
         notifications_router.save_token(
-            SaveFcmTokenRequest(fcm_token='tok1'),
+            SaveFcmTokenRequest(fcm_token='tok1', time_zone='UTC'),
             uid='user_1',
             x_app_platform='ios',
             x_device_id_hash='../bad',
@@ -174,7 +180,7 @@ def test_fcm_token_route_propagates_non_client_value_error(monkeypatch):
     # the failure to a 400 instead of letting it propagate (FastAPI -> 500).
     with pytest.raises(ValueError, match='Aborted'):
         notifications_router.save_token(
-            SaveFcmTokenRequest(fcm_token='tok1'),
+            SaveFcmTokenRequest(fcm_token='tok1', time_zone='UTC'),
             uid='user_1',
             x_app_platform='ios',
             x_device_id_hash='abc123',
@@ -212,3 +218,18 @@ def test_save_token_safe_uid_reaches_account_writes(monkeypatch):
     )
     assert set_for_account.call_args.args[0] == "user_123"
     assert update_schedule.call_args.args[0] == "user_123"
+
+
+def test_malformed_uid_read_paths_degrade_to_empty():
+    # A malformed uid can only mean no such user on a read: empty results,
+    # no Firestore access, no exception for unguarded callers to trip on.
+    mock_client = MagicMock()
+    assert remove_token("../bad_uid", "tok1", firestore_client=mock_client) is None
+    mock_client.collection.assert_not_called()
+    assert get_user_time_zone("../bad_uid") is None
+    assert get_cached_user_time_zone("../bad_uid") is None
+    assert get_all_tokens("../bad_uid", firestore_client=mock_client) == []
+    mock_client.collection.assert_not_called()
+    # Writes stay strict: the route turns this into a 400.
+    with pytest.raises(InvalidIdError, match="prohibited"):
+        save_token("../bad_uid", {"fcm_token": "tok1"})
