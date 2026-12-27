@@ -2,11 +2,13 @@ package speakerstore
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -74,7 +76,11 @@ func (s *Store) Dismiss(ctx context.Context, call apix.Call, now time.Time) erro
 		if err != nil {
 			return err
 		}
-		update := fields{"consecutive_dismissals": counter(state["consecutive_dismissals"]) + 1, "last_dismissed_at": now}
+		streak, err := increment(state["consecutive_dismissals"])
+		if err != nil {
+			return err
+		}
+		update := fields{"consecutive_dismissals": streak, "last_dismissed_at": now}
 		return updateState(tx, ref, exists, update)
 	})
 }
@@ -132,6 +138,46 @@ func (s *Store) recordBinding(ctx context.Context, call apix.Call, issued issued
 		}
 		return tx.Update(issued.ref, fields{confirmationField + ".shown": true})
 	})
+}
+
+func increment(value any) (int64, error) {
+	if !truthy(value) {
+		return 1, nil
+	}
+	var n int64
+	switch v := value.(type) {
+	case int64:
+		n = v
+	case float64:
+		if math.IsNaN(v) || v >= math.MaxInt64 || v < math.MinInt64 {
+			return 0, speakers.ErrInvalidState
+		}
+		n = int64(v)
+	case bool:
+		n = 1
+	case string:
+		text := strings.TrimSpace(v)
+		if strings.Contains(text, "_") {
+			digit := func(b byte) bool { return b >= '0' && b <= '9' }
+			for i, ch := range text {
+				if ch == '_' && (i == 0 || i+1 == len(text) || !digit(text[i-1]) || !digit(text[i+1])) {
+					return 0, speakers.ErrInvalidState
+				}
+			}
+			text = strings.ReplaceAll(text, "_", "")
+		}
+		parsed, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			return 0, speakers.ErrInvalidState
+		}
+		n = parsed
+	default:
+		return 0, speakers.ErrInvalidState
+	}
+	if n == math.MaxInt64 {
+		return 0, speakers.ErrInvalidState
+	}
+	return n + 1, nil
 }
 
 func counter(value any) int64 {

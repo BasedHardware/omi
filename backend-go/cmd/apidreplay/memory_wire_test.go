@@ -12,8 +12,12 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
+func ownerCase(id string) bool {
+	return strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
+}
+
 func memoryCase(id string) bool {
-	return strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return ownerCase(id) || strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
@@ -21,7 +25,7 @@ func memoryCase(id string) bool {
 func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	t.Helper()
 	id := c.ID
-	if !memoryCase(id) {
+	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -31,8 +35,8 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	}
 	var reads, writes atomic.Int64
 	t.Cleanup(func() {
-		if strings.HasPrefix(id, "convwrite-") && reads.Load() > int64(c.Then.Cost.Reads) {
-			t.Errorf("read budget exceeded: %d > %d", reads.Load(), c.Then.Cost.Reads)
+		if (strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || taskIntegrationCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), c.Then.Cost.Reads)
 		}
 		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
 			t.Errorf("commit count mismatch: %d writes, want %d", writes.Load(), wantWrites)
@@ -50,13 +54,15 @@ func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) {
+	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) {
 		return
 	}
-	for _, h := range []string{"x-omi-lock-reason", "cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
-		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
-			t.Errorf("unexpected header %s", h)
+	checkWireHeaders(t, id, got, want)
+	if want.Status == 204 {
+		if got.Body.Len() != 0 {
+			t.Error("expected empty 204 response")
 		}
+		return
 	}
 	if !strings.Contains(want.Headers["content-type"], "json") {
 		return
@@ -73,7 +79,33 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if err := goBody.Decode(&body); err != nil {
 		t.Fatal(err)
 	}
-	if !same(t, in.mask(body), c.expected().Body) {
-		t.Errorf("wire body\n  go: %s\n  expected: %s", compact(t, in.mask(body)), compact(t, c.expected().Body))
+	peopleReadEffects(t, id, want)
+	expected := c.expected()
+	if id == "owner-people-people-foreignsample" {
+		omitForeignLink(t, expected.Body)
+		omitForeignLink(t, want.Body)
+	}
+	if strings.HasPrefix(id, "owner-recaps-") {
+		omitRecapFields(expected.Body)
+		omitRecapFields(want.Body)
+	}
+	if !same(t, in.mask(body), expected.Body) {
+		t.Errorf("wire body\n  go: %s\n  expected: %s", compact(t, in.mask(body)), compact(t, expected.Body))
+	}
+}
+
+func checkWireHeaders(t *testing.T, id string, got *httptest.ResponseRecorder, want *outcome) {
+	t.Helper()
+	if taskIntegrationCase(id) {
+		for h := range got.Header() {
+			if _, ok := want.Headers[strings.ToLower(h)]; !ok && !strings.EqualFold(h, "Content-Length") {
+				t.Errorf("unexpected response header %s", h)
+			}
+		}
+	}
+	for _, h := range []string{"x-omi-lock-reason", "cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
+		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
+			t.Errorf("unexpected header %s", h)
+		}
 	}
 }
