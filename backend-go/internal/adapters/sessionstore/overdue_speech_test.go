@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -63,7 +64,8 @@ func TestOverdueSpeechConcurrent(t *testing.T) {
 	}
 }
 
-func TestOverdueSpeechPassesBlockedOwners(t *testing.T) {
+func blockedOwners(t *testing.T) coverFixture {
+	t.Helper()
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	for i := range 10 {
@@ -77,6 +79,66 @@ func TestOverdueSpeechPassesBlockedOwners(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return f
+}
+
+func TestOverdueSpeechDoesNotBlockAdmissionBehindTheCursor(t *testing.T) {
+	f := blockedOwners(t)
+	f.exec(age24)
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.one(dueCount) != 1 || f.one(monthlyReserved) != 30 {
+		t.Fatal("expected owner on the second page")
+	}
+	waitingFor(t, f.Store, "owner", map[string]float64{})
+	left, known, err := ownerLeft(t.Context(), f.pool, "owner", thisMonth(), time.Now())
+	if err != nil || !known || left != 40 {
+		t.Fatalf("balance %v known %t error %v", left, known, err)
+	}
+	claim := &session.AllowanceClaim{Period: thisMonth(), Seconds: 30}
+	admitWithMetadata(t, f.Store, "owner", 2000, 30, iPhoneClip, claim)
+	if f.one(othersFreed) != 1 {
+		t.Fatal("admission waited for the second page")
+	}
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.one(dueCount) != 0 || f.one(monthlyReserved) != 30 || f.one(countedSpeech) != 0 {
+		t.Fatal("incorrect balance after the second page")
+	}
+	admitWithMetadata(t, f.Store, "owner", 3000, 30, iPhoneClip, claim)
+	if chunkSeconds(t, f.Store, "owner", true) != 30 {
+		t.Fatal("the same credit funded another file")
+	}
+}
+
+func TestOverdueSpeechCannotCountAcrossTheDeadline(t *testing.T) {
+	f := newCoverFixture(t)
+	settlePhone(t, f, freshPhone)
+	f.exec(age24)
+	// Simulate a worker which started a negative lookup just before the
+	// deadline. It has the original settlement but a stale age decision.
+	d := dueFile{period: thisMonth(), pastGrace: true}
+	if err := f.pool.QueryRow(t.Context(), "SELECT chunk_key,settled_at FROM session_chunks WHERE metadata ? 'speech_due'").Scan(&d.key, &d.settled); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.applyDue(t.Context(), "owner", []dueFile{d}, map[session.IdempotencyKey]float64{d.key: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if f.one(countedSpeech) != 0 || f.one(dueCount) != 1 {
+		t.Fatal("late answer charged expired speech")
+	}
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.one(monthlyReserved) != 0 || f.one(dueCount) != 0 {
+		t.Fatal("late answer prevented expiry")
+	}
+}
+
+func TestOverdueSpeechPassesBlockedOwners(t *testing.T) {
+	f := blockedOwners(t)
 	f.exec(twoHours)
 	for _, want := range []float64{11, 10, 0} {
 		if want == 0 {

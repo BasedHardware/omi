@@ -301,7 +301,7 @@ const waitingSQL = `WITH files AS (
  c.state='failed' OR c.metadata ? 'hold_content' OR (c.state='pending' AND ` + parkedChunk + `) AS open
  FROM session_chunks c WHERE c.uid=$1 AND c.kind='external_upload' AND NOT ` + byokChunk + `
  AND (c.state IN ('pending','reserved') OR (` + expiredHold + ` AND ` + copyKept + `)
-  OR (c.state='complete' AND (c.metadata ? 'speech_due' OR (c.metadata ? 'hold_content' AND c.settled_at>=to_timestamp($5)))))
+  OR (c.state='complete' AND ((c.metadata ? 'speech_due' AND c.settled_at>statement_timestamp()-interval '24 hours') OR (c.metadata ? 'hold_content' AND c.settled_at>=to_timestamp($5)))))
  ), months AS (
  SELECT to_char(to_timestamp(at) AT TIME ZONE 'UTC','YYYY-MM') AS period FROM unnest(ARRAY[$3::float8,$4::float8]) AS at
  UNION SELECT period FROM session_audio_reservations WHERE uid=$1 AND request_key=$2||period AND seconds>=$3::float8)
