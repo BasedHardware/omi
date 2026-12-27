@@ -295,6 +295,43 @@ def test_an_entry_without_words_keeps_no_recap_and_an_unknown_length_is_not_zero
     assert 'total_duration_minutes' not in stats and stats['total_conversations'] == 1
 
 
+TYPED = {'id': 'typed', 'description': KEPT, 'source': 'manual', 'source_conversation_id': None, 'completed': False}
+
+
+@pytest.mark.parametrize(
+    'task, stays',
+    [
+        (TYPED, True),
+        ({**TYPED, 'source_conversation_id': 'live'}, True),
+        ({**TYPED, 'source_conversation_id': 'source'}, False),
+        ({**TYPED, 'source_conversation_id': 'a/b'}, False),
+        ({**TYPED, 'source_conversation_id': 7}, False),
+        *(({**TYPED, 'source': origin}, False) for origin in ('conversation', 'chat', 'unknown', 'screenshot', None)),
+    ],
+)
+def test_a_task_that_its_owner_typed_stays_with_them(account, http, task, stays):
+    task = {**task, 'description': KEPT if stays else GONE}
+    account.recap(**{**MIXED, 'action_items': [*MIXED['action_items'], task]})
+    account.put(DELETED['marker'])
+
+    shown = told(account, http)
+    tasks = http.get('/v1/users/daily-summaries/recap').json()['action_items']
+
+    assert {shown[path] for path in OWNER_PATHS} == {(True, False)}
+    assert [item['description'] for item in tasks] == [KEPT] * (2 if stays else 1)
+    assert (tasks[-1].get('id'), tasks[-1]['source'] == 'manual') == (
+        ('typed', task == TYPED) if stays else (None, False)
+    )
+    assert for_others(shown) == {(False, False)}
+
+
+def test_a_task_alone_is_no_recap(account):
+    account.put(DELETED['marker'])
+    account.recap(**{**OTHER, 'highlights': [], 'action_items': [TYPED]})
+
+    assert daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER) is None
+
+
 @pytest.mark.parametrize(
     'carried, left_over', [(['live', 'source'], ['live']), ('live', None), (['live', {'id': 'source'}], ['live'])]
 )

@@ -487,15 +487,27 @@ def _entries(row: Mapping, field: str) -> list:
     return stored if isinstance(stored, list) else []
 
 
+def _added_by_the_owner(entry, field: str) -> bool:
+    """Whether this is a task that its owner typed. No recording is behind it.
+
+    Recaps keep the origin of a task since October 23 2026. Without it, and with any other origin, the task can have
+    lost the conversation it came from.
+    """
+    return field == 'action_items' and entry.get('source') == 'manual' and not entry.get(_ENTRIES[field])
+
+
 def _kept_entries(row: dict, field: str, gone: set[str]) -> list[dict]:
-    """The entries of a list that surely come from other conversations, with the fields a client may see."""
+    """The entries of a list that surely come from no gone conversation, with the fields a client may see."""
     model, texts = _FIELDS[field]
     kept = []
     for entry in _entries(row, field):
-        named = _names(entry, field)
-        if named and not named & gone and (not texts or any(_readable(entry.get(text)) for text in texts)):
+        if not isinstance(entry, Mapping):
+            continue
+        named, own = _names(entry, field), _added_by_the_owner(entry, field)
+        if (named and not named & gone or own) and (not texts or any(_readable(entry.get(text)) for text in texts)):
             # A task keeps its id, so a client can still open it.
-            kept.append({key: entry[key] for key in entry if key in model.model_fields or key == 'id'})
+            shown = {*model.model_fields, 'id', *(['source'] if own else [])}
+            kept.append({key: entry[key] for key in entry if key in shown})
     return kept
 
 
@@ -515,13 +527,13 @@ def _is_finished(row: dict) -> bool:
 def _what_is_left(row: dict, gone: set[str]) -> dict | None:
     """The recap without all that comes, or may come, from a gone conversation. None if no text is left.
 
-    An entry stays only if it names its conversations and each is there. The headline, the overview and
-    the remembered facts name none, so they go.
+    An entry stays only if it names its conversations and each is there, or if it is a task the owner typed. Such a
+    task alone is no recap. The headline, the overview and the remembered facts name none, so they go.
     """
     if not earlier_recaps_readable(row) or not gone.isdisjoint(earlier_recap_ids(row)):
         return None  # an earlier day's recap was at hand for every entry
     left = {field: _kept_entries(row, field, gone) for field in _ENTRIES}
-    if not any(left[field] for field in _TEXT):
+    if not any(_names(entry, field) for field in _TEXT for entry in left[field]):
         return None
     refs = left['conversation_refs']
     named = {ref['id'] for ref in refs} or set().union(
