@@ -47,6 +47,7 @@ class ReasonFamily(StrEnum):
     SYNC_BRIDGE_CONTAINMENT = 'sync_bridge_containment'
     SYNC_BRIDGE_TERMINAL = 'sync_bridge_terminal'
     SYNC_PROCESSING_HOLD = 'sync_processing_hold'
+    SYNC_OWNER_CANCEL = 'sync_owner_cancel'
     APP_REVIEW_CONFIG = 'app_review_config'
     ADMISSION_HOLD = 'admission_hold'
     CLOUD_ADMISSION = 'cloud_admission'

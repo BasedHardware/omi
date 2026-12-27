@@ -15,6 +15,7 @@ from models.sync_job_status import SyncJobCancelResponse
 from utils.batch_pipeline import go_session, owner_cancel
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.metrics import OMI_SYNC_OWNER_CANCEL_TOTAL
+from utils.observability.reasons import ReasonFamily, SyncOwnerCancelOutcome, reason_label
 from utils.sync.admission_responses import privacy_blocked_response
 from utils.other import endpoints as auth
 from utils.sync.poll_limit import SYNC_POLL_WINDOW_SECONDS, admit_sync_job_poll
@@ -61,11 +62,12 @@ def _processing() -> JSONResponse:
 
 
 def _count(job_id: str, outcome: str) -> None:
-    """``outcome`` is a member of ``owner_cancel.Outcome`` or one of the literals in this module."""
     queue = 'batch' if job_id.startswith(owner_cancel.JOB_PREFIX) else 'legacy'
     if go_session.is_handle(job_id):
         queue = 'go'
-    OMI_SYNC_OWNER_CANCEL_TOTAL.labels(queue=queue, outcome=outcome).inc()
+    OMI_SYNC_OWNER_CANCEL_TOTAL.labels(
+        queue=queue, outcome=reason_label(ReasonFamily.SYNC_OWNER_CANCEL, outcome, SyncOwnerCancelOutcome)
+    ).inc()
 
 
 @router.delete('/v2/sync-local-files/{job_id}', response_model=SyncJobCancelResponse, response_model_exclude_none=True)

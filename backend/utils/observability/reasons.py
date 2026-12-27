@@ -325,6 +325,22 @@ class ReturnedRecordingOutcome(StrEnum):
     REPEAT = 'repeat'
 
 
+class SyncOwnerCancelOutcome(StrEnum):
+    """``omi_sync_owner_cancel_total{outcome}``: one per answer to an owner who deletes an upload."""
+
+    UNKNOWN = 'unknown'
+    CANCELLED = 'cancelled'
+    ERASURE_PENDING = 'erasure_pending'
+    ALREADY_PROCESSED = 'already_processed'
+    NOT_FOUND = 'not_found'
+    IN_PROGRESS = 'in_progress'
+    NOT_CANCELLABLE = 'not_cancellable'
+    GATE_BUSY = 'gate_busy'
+    PRIVACY_BLOCKED = 'privacy_blocked'
+    UNAVAILABLE = 'unavailable'
+    DISABLED = 'disabled'
+
+
 class SyncProcessingHoldOutcome(StrEnum):
     UNKNOWN = 'unknown'
     QUIET_WAIT = 'quiet_wait'

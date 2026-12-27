@@ -14,7 +14,8 @@ import utils.sync.owner_cancel_endpoint as router
 from database.legal_holds import LegalHoldActive
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from tests.unit.test_sync_owner_cancel import FakeEraser, JOB, OWNER, OTHER, admit
-from utils.batch_pipeline import go_session
+from utils.batch_pipeline import go_session, owner_cancel
+from utils.observability.reasons import SyncOwnerCancelOutcome
 from utils.other import endpoints as auth
 
 GO_JOB = 'bp_go_' + 'a' * 64
@@ -320,3 +321,8 @@ def test_a_handle_of_another_shape_is_not_sent_to_workerd(api, workerd):
     for handle in ('bp_go_' + 'a' * 63, 'bp_go_' + 'A' * 64, 'bp_unknown'):
         assert api[0].delete(f'/v2/sync-local-files/{handle}').json()['outcome'] == 'not_found'
     assert workerd.asked == [] and counted('not_found', 'batch') == before + 3
+
+
+def test_the_counter_has_a_name_for_every_answer():
+    named = {'erasure_pending', 'gate_busy', 'privacy_blocked', 'unavailable', 'disabled'}
+    assert set(SyncOwnerCancelOutcome) == {'unknown', *named, *(outcome.value for outcome in owner_cancel.Outcome)}
