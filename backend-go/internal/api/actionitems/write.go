@@ -214,7 +214,7 @@ func (u unit) createBatch(ctx context.Context, call apix.Call, drafts []rules.Dr
 // deleted and is not locked is made again inside the transaction that writes, and the
 // response is the row that transaction left.
 func (u unit) update(ctx context.Context, call apix.Call, req updateRequest) (itemWire, error) {
-	before, found, err := u.p.Reader.Get(ctx, call, req.id)
+	before, found, err := u.p.Reader.Get(ctx, call, req.id, false)
 	if err != nil {
 		return itemWire{}, known(err)
 	}

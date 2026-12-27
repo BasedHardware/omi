@@ -37,6 +37,20 @@ func unprovable(err error) bool { return errors.Is(err, readmodel.ErrUnprovable)
 func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.Codec,
 	reveal func(any, bool) (any, error), facts readmodel.OwnerFacts, now time.Time,
 ) (readmodel.Row, bool, error) {
+	return prepare(s, t, owner, c, reveal, facts, now, false)
+}
+
+// PrepareFolder defers Home title selection unless a transcript correction needs it.
+func PrepareFolder(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.Codec,
+	reveal func(any, bool) (any, error), facts readmodel.OwnerFacts, now time.Time) (readmodel.Row, bool, error) {
+	if !validRecordedClock(s.Fields["clock"]) {
+		return nil, false, nil
+	}
+	return prepare(s, t, owner, c, reveal, facts, now, true)
+}
+
+func prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.Codec,
+	reveal func(any, bool) (any, error), facts readmodel.OwnerFacts, now time.Time, deferTitle bool) (readmodel.Row, bool, error) {
 	if len(s.Fields) == 0 {
 		return nil, false, nil
 	}
@@ -65,6 +79,9 @@ func Prepare(s readmodel.Stored, t readmodel.Transcript, owner string, c crypt.C
 	}
 	if err := hydrate(data); err != nil {
 		return nil, false, err
+	}
+	if deferTitle && !truthy(data["has_transcript_corrections"]) {
+		return readmodel.Row(data), true, nil
 	}
 	titled, err := neutralizeTitle(data, facts.TimeZone)
 	if err != nil {
@@ -187,4 +204,9 @@ func applyUserTitle(data map[string]any, title *string) {
 		data["structured"] = structured
 	}
 	structured["title"] = *title
+}
+
+func validRecordedClock(raw any) bool {
+	_, err := recordedClock(raw)
+	return err == nil
 }

@@ -138,6 +138,60 @@
       "routes": [
         "GET /memory/search"
       ]
+    },
+    "goal-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/database/goals.py",
+        "backend/models/goal.py"
+      ],
+      "routes": [
+        "GET /v1/goals/{goal_id}",
+        "GET /v1/goals/{goal_id}/history"
+      ],
+      "rules": []
+    },
+    "screen-summary": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/focus_sessions.py",
+        "backend/database/screen_activity.py",
+        "backend/models/screen_activity.py"
+      ],
+      "routes": [
+        "GET /v1/screen-activity/summary"
+      ],
+      "rules": []
+    },
+    "item-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/action_items.py",
+        "backend/database/action_items.py",
+        "backend/models/action_item.py",
+        "backend/database/action_items_cache.py"
+      ],
+      "routes": [
+        "GET /v1/action-items/{action_item_id}"
+      ],
+      "rules": []
+    },
+    "folder-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/folders.py",
+        "backend/database/folders.py",
+        "backend/database/conversations.py",
+        "backend/models/conversation.py",
+        "backend/models/pre_pairing_quarantine.py",
+        "backend/utils/conversations/transcribing_hold.py",
+        "backend/models/folder.py"
+      ],
+      "routes": [
+        "GET /v1/folders/{folder_id}/conversations"
+      ],
+      "rules": []
     }
   },
   "version": 1

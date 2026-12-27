@@ -94,13 +94,9 @@ func TestMoveAndFolderApplyManualAssignmentsOnce(t *testing.T) {
 		t.Fatalf("folder page used %d reads, want 5", n)
 	}
 	for _, v := range []folders.View{view, page[0]} {
-		body, ok := v.Body.(map[string]any)
-		if !ok {
-			t.Fatal("missing body")
-		}
-		turns, ok := body["transcript_segments"].([]Segment)
-		if !ok || len(turns) != 3 {
-			t.Fatalf("unexpected turns %T", body["transcript_segments"])
+		turns := folderSegments(t, v)
+		if len(turns) != 3 {
+			t.Fatalf("turns = %d", len(turns))
 		}
 		for _, s := range turns {
 			if !s.IsUser || s.PersonID != nil || s.IdentityStatus != "user" || s.MatchSource != nil || s.LabelSource == nil || *s.LabelSource != "manual" {
@@ -118,7 +114,7 @@ func TestFolderPartBudgetSpansRows(t *testing.T) {
 	f, p := folderPartsFixture(t)
 	call := apitest.CallForTest(t, ownerID)
 	for _, id := range []string{"a", "b"} {
-		blob := sealRowPart(t, id, `[{"text":"fixture","start":0,"end":1}]`)
+		blob := sealRowPart(t, id, `[{"text":"fixture","is_user":false,"start":0,"end":1}]`)
 		digest := sha256.Sum256(blob)
 		key := hex.EncodeToString(digest[:])
 		ref := f.bench.Raw.Doc("users/" + ownerID + "/conversations/" + id + "/transcript_parts/" + key)

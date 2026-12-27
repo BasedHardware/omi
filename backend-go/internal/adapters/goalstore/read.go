@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
@@ -123,7 +125,11 @@ func readGoal(tx docstore.TenantReadTx, ref []string, req goals.Read, now time.T
 		history := make([]goals.Document, 0, len(rows))
 		for _, row := range rows {
 			f := row.Fields
-			history = append(history, goals.Document{"date": text(f["date"]), "value": number(f["value"], 0), "recorded_at": stamp(f["recorded_at"], now)})
+			value := number(f["value"], 0)
+			if _, boolean := f["value"].(bool); boolean {
+				value = 0
+			}
+			history = append(history, goals.Document{"date": text(f["date"]), "value": value, "recorded_at": stamp(f["recorded_at"], now)})
 		}
 		return history, nil
 	case goals.Get, goals.Detail, goals.Current, goals.List, goals.Scores, goals.DailyScore:
@@ -139,6 +145,9 @@ func readGoal(tx docstore.TenantReadTx, ref []string, req goals.Read, now time.T
 	g := normalized(req.ID, data)
 	if req.Operation == goals.Detail {
 		return detail(tx, ref, req.ID, goalWire(g, now))
+	}
+	if !validateRead(g) {
+		return goals.InvalidStoredGoal{}, nil
 	}
 	return goalResponse(g, now), nil
 }
@@ -279,4 +288,60 @@ func MCPGoals(tx docstore.TenantReadTx, inactive bool) ([]goals.Document, error)
 	}
 	slices.SortStableFunc(out, func(a, b goals.Document) int { return compareCreated(b, a) })
 	return out, nil
+}
+
+func validateRead(g goals.Document) bool {
+	criteria, ok := g["success_criteria"].([]any)
+	if !ok {
+		return false
+	}
+	for _, v := range criteria {
+		if _, ok := v.(string); !ok {
+			return false
+		}
+	}
+	return validFocus(g) && validHorizon(g)
+}
+
+func validFocus(g goals.Document) bool {
+	if raw := g["focus_rank"]; raw != nil {
+		switch v := raw.(type) {
+		case int64:
+		case string:
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return false
+			}
+			g["focus_rank"] = n
+		case bool:
+			g["focus_rank"] = integer(v)
+		case float64:
+			if float64(int64(v)) != v {
+				return false
+			}
+			g["focus_rank"] = int64(v)
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validHorizon(g goals.Document) bool {
+	if raw := g["horizon_at"]; raw != nil {
+		t, ok := goals.DateTime(raw)
+		if !ok || t.Year() < 1 {
+			return false
+		}
+		if v, ok := raw.(string); ok && !strings.ContainsAny(v[min(10, len(v)):], "Z+-") {
+			layout := "2006-01-02T15:04:05"
+			if t.Nanosecond() >= 1000 {
+				layout += ".000000"
+			}
+			g["horizon_at"] = t.Format(layout)
+		} else {
+			g["horizon_at"] = t.Truncate(time.Microsecond)
+		}
+	}
+	return true
 }
