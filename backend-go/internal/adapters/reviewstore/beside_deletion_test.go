@@ -17,8 +17,8 @@ import (
 // besideJournal is a journal about one conversation, "kept", which shares the recording "rec" with a deleted one.
 type besideJournal struct {
 	journalBench
-	card, rec map[string]any
-	deleted   time.Time
+	card, rec, marker map[string]any
+	deleted           time.Time
 }
 
 func openBesideJournal(t *testing.T) besideJournal {
@@ -26,8 +26,10 @@ func openBesideJournal(t *testing.T) besideJournal {
 	b := besideJournal{journalBench: openJournal(t)}
 	b.deleted = b.now.Add(-5 * 24 * time.Hour)
 	b.card = map[string]any{
-		"v3_recording_ids": []any{"rec"}, "started_at": b.said(0), "finished_at": b.said(60), "v3_clean_of_deletions": []any{"gone"},
+		"v3_recording_ids": []any{"rec"}, "started_at": b.said(0), "finished_at": b.said(60),
+		"v3_clean_of_deletions": []any{"gone"}, "v3_cleaned_at": b.deleted.Add(time.Minute),
 	}
+	b.marker = map[string]any{"deleted_at": b.deleted}
 	b.rec = map[string]any{"recording": true, "deleted_spans": []any{b.span("gone", 60, 90)}, "claims": []any{b.span("kept", 0, 60)}}
 	return b
 }
@@ -46,8 +48,10 @@ func (b besideJournal) span(id string, start, end int) map[string]any {
 func (b besideJournal) write(t *testing.T) {
 	t.Helper()
 	owner := "users/" + journalOwner
-	b.seed(t, owner+"/deleted_conversations/gone", map[string]any{"deleted_at": b.deleted})
-	b.seed(t, owner+"/conversations/kept", b.card)
+	b.seed(t, owner+"/deleted_conversations/gone", b.marker)
+	if b.card != nil {
+		b.seed(t, owner+"/conversations/kept", b.card)
+	}
 	b.seed(t, owner+"/conversations/rec", b.rec)
 	for name, at := range map[string]time.Time{"old": b.deleted.Add(-24 * time.Hour), "new": b.deleted.Add(48 * time.Hour)} {
 		word := map[string]string{"old": "Secret", "new": "Plain"}[name]
@@ -110,11 +114,19 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 			delete(b.card, "v3_clean_of_deletions")
 			b.rec["deleted_spans"] = []any{b.span("gone", 50, 90)}
 		}, none},
+		"cleaned after the later changes":  {func(b *besideJournal) { b.card["v3_cleaned_at"] = b.deleted.Add(47 * time.Hour) }, none},
+		"nobody knows when it was cleaned": {func(b *besideJournal) { delete(b.card, "v3_cleaned_at") }, none},
 		"a line is named": {func(b *besideJournal) {
 			b.card["v3_beside_unmarked"] = []any{map[string]any{"conversation_id": "gone", "ids": []any{"s"}}}
 		}, newChanges},
 		"a line is named and the rest not cleaned": {func(b *besideJournal) {
-			b.card = map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone"}}}
+			b.card = map[string]any{"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"s"}}}}
+		}, none},
+		"a time is named and the rest not cleaned": {func(b *besideJournal) {
+			b.card = map[string]any{"v3_beside_unmarked": []any{b.span("gone", 3, 9)}}
+		}, none},
+		"a line of an unknown deletion is named": {func(b *besideJournal) {
+			b.card = map[string]any{"v3_beside_unmarked": []any{map[string]any{"ids": []any{"s"}}}}
 		}, none},
 		"only the conversation says so": {func(b *besideJournal) { delete(b.rec, "deleted_spans") }, newChanges},
 		"only its claim is left": {func(b *besideJournal) {
@@ -135,8 +147,27 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 		"nobody knows which one was deleted": {func(b *besideJournal) {
 			b.rec["deleted_spans"] = []any{map[string]any{"start": b.said(60), "end": b.said(90)}}
 		}, none},
-		"the deleted part cannot be read":  {func(b *besideJournal) { b.rec["deleted_spans"] = "x" }, none},
-		"when it was deleted is not known": {func(b *besideJournal) { b.rec["deleted_spans"] = []any{b.span("unknown", 60, 90)} }, none},
+		"nobody knows which one was deleted elsewhere": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.rec["deleted_spans"] = []any{b.span("", 61, 90), b.span("unknown", 61, 90)}
+		}, allChanges},
+		"cleaned, and when it was deleted is not known": {func(b *besideJournal) {
+			b.card["v3_clean_of_deletions"] = []any{"unknown"}
+			b.rec["deleted_spans"] = []any{b.span("unknown", 50, 90)}
+		}, newChanges},
+		"the claim of one that was merged into another": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.marker["sync_merged_into"] = "kept"
+			b.rec = map[string]any{"claims": []any{b.span("gone", 50, 90)}}
+		}, allChanges},
+		"the claim of one that a merge kept": {func(b *besideJournal) {
+			delete(b.card, "v3_clean_of_deletions")
+			b.marker["kept_by_merge"] = true
+			b.rec = map[string]any{"claims": []any{b.span("gone", 50, 90)}}
+		}, allChanges},
+		"it is stored no longer, and nobody deleted it": {func(b *besideJournal) { b.card = nil }, newChanges},
+		"the deleted part cannot be read":               {func(b *besideJournal) { b.rec["deleted_spans"] = "x" }, none},
+		"when it was deleted is not known":              {func(b *besideJournal) { b.rec["deleted_spans"] = []any{b.span("unknown", 60, 90)} }, none},
 		"the end of the deleted part is not known": {func(b *besideJournal) {
 			delete(b.card, "v3_clean_of_deletions")
 			b.rec["deleted_spans"] = []any{map[string]any{"conversation_id": "gone", "start": b.said(60)}}
@@ -148,7 +179,8 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 		}, allChanges},
 		"a mark that cannot be read hides nothing": {func(b *besideJournal) {
 			b.card["v3_clean_of_deletions"] = "x"
-			b.card["v3_beside_unmarked"] = []any{7, map[string]any{"ids": []any{"s"}}}
+			b.card["v3_beside_unmarked"] = []any{7, map[string]any{"conversation_id": "gone"},
+				map[string]any{"conversation_id": "gone", "ids": "s", "start": b.said(9), "end": b.said(3)}, map[string]any{"ids": []any{"a/b", 7}}}
 			delete(b.rec, "deleted_spans")
 		}, allChanges},
 		"it is no conversation over a recording": {func(b *besideJournal) { b.card = map[string]any{"title": "x"} }, allChanges},
@@ -173,6 +205,38 @@ func TestJournalHidesOldChangesOfAConversationBesideADeletion(t *testing.T) {
 	}
 }
 
+// Until a deletion has been compared with the conversation, nothing says that this one holds none of its words.
+func TestJournalWaitsForTheComparison(t *testing.T) {
+	none := []string{}
+	for name, tc := range map[string]struct {
+		unchecked any
+		want      []string
+	}{
+		"with all beside it":  {map[string]any{"recordings": []any{"rec"}}, none},
+		"with this one":       {map[string]any{"left": []any{"other", "kept"}}, none},
+		"it will never be":    {map[string]any{"left": []any{}, "blind": []any{"kept"}}, none},
+		"with another":        {map[string]any{"left": []any{"other"}, "blind": []any{"third"}}, newChanges},
+		"with none":           {map[string]any{"left": []any{}}, newChanges},
+		"that cannot be read": {"x", newChanges},
+	} {
+		for _, clean := range []bool{false, true} {
+			t.Run(name, func(t *testing.T) {
+				b := openBesideJournal(t)
+				b.marker["v3_beside_unchecked"] = tc.unchecked
+				want := newChanges
+				if !clean {
+					delete(b.card, "v3_clean_of_deletions")
+					want = tc.want
+				}
+				b.write(t)
+				if got, _ := b.shown(t); !slices.Equal(got, want) {
+					t.Errorf("clean %v: shown = %v, want %v", clean, got, want)
+				}
+			})
+		}
+	}
+}
+
 // An edit stores what stood there before it, which a pass over the conversation may not have cleaned yet.
 func TestJournalHidesTheFirstDayAfterADeletionBeside(t *testing.T) {
 	for _, tc := range []struct {
@@ -181,8 +245,8 @@ func TestJournalHidesTheFirstDayAfterADeletionBeside(t *testing.T) {
 	}{{24 * time.Hour, []string{}}, {24*time.Hour + time.Second, newChanges}} {
 		t.Run(tc.after.String(), func(t *testing.T) {
 			b := openBesideJournal(t)
+			b.marker["deleted_at"] = b.deleted.Add(48*time.Hour - tc.after)
 			b.write(t)
-			b.seed(t, "users/"+journalOwner+"/deleted_conversations/gone", map[string]any{"deleted_at": b.deleted.Add(48*time.Hour - tc.after)})
 			if got, _ := b.shown(t); !slices.Equal(got, tc.want) {
 				t.Errorf("shown = %v, want %v", got, tc.want)
 			}

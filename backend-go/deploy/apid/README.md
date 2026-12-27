@@ -93,8 +93,9 @@ It also refuses, as `plan` does, a release whose readers would show an owner's d
 deletion marks lines on the conversation beside it (`v3_beside_unmarked`), and only a reader that
 knows the field leaves them out. `CARD_ROUTES` names the routes that answer with a conversation's
 words; the pod annotation `omi.ai/deletion-marks` names the ones whose reader is ported. Add a route
-there together with its reader. MCP and the Developer list are not ported, so they stay at 0. A
-backend that writes the marks needs this apid first; on the way back the writer goes first.
+there together with its reader; a test wants every route of every wave named as one or the other.
+MCP and the Developer list are not ported, so they stay at 0. A backend that writes the marks needs
+this apid first; on the way back the writer goes first.
 
 Install and rollback hold `prod-train`; the image publish does not.
 

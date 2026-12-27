@@ -16,10 +16,13 @@ from utils.observability.fallback import record_fallback
 NO_SPEECH_TITLE = 'No speech detected'
 # On a conversation: the deletions whose words are proven to be in none of its text (conversations_v3_beside_deletion).
 CLEAN_OF = 'v3_clean_of_deletions'
+# On a conversation: when it last became clean of one. What was written about it until then can quote the words
+# (backend-go/internal/adapters/reviewstore/beside_deletion.go).
+CLEANED_AT = 'v3_cleaned_at'
 # On a conversation: when its repeated deleted lines were said that the recording has no room to mark. A builder pass can
 # bring those back, so the reader cuts them and withholds title and summary.
 UNMARKED = 'v3_beside_unmarked'
-MARKS_BESIDE = (CLEAN_OF, UNMARKED)  # what the reader needs of a conversation beside a deletion
+MARKS_BESIDE = (CLEAN_OF, CLEANED_AT, UNMARKED)  # what the reader needs of a conversation beside a deletion
 # On another recording of that conversation: what it heard in the deleted time. No builder pass reads it again.
 UNREAD = 'v3_beside_deleted_spans'
 # On a recording: deleted lines inside time another conversation owns, which no deleted span covers

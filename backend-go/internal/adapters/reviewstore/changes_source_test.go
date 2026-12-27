@@ -235,6 +235,7 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 
 	unnamed := []string{"task", "person", "person-name", "memory", "invalid"}
 	b.seed(t, "users/"+journalOwner+"/action_items/t1", map[string]any{"conversation_id": "live"})
+	b.seed(t, "users/"+journalOwner+"/conversations/live", map[string]any{"title": "Demo"})
 	marker := "users/" + journalOwner + "/deleted_conversations/other"
 	b.seed(t, "users/uid-test-foreign/deleted_conversations/theirs", map[string]any{"deleted_at": b.now})
 	for _, tc := range []struct {

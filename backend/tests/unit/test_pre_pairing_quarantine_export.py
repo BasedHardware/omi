@@ -623,6 +623,9 @@ def test_export_names_no_conversation_whose_erasure_waits_and_no_deleted_task(ex
         claims=[dict(conversation_id='survivor', start=start, end=row['finished_at'])],
         send_blocked_spans=[dict(conversation_id='gone', start=start, end=start + timedelta(seconds=15))],
         action_item_refresh={'keys': {'hash': ['task']}, 'removed': {'task': {'lines': [], 'sketch': b'sketch'}}},
+        v3_clean_of_deletions=['gone'],
+        v3_cleaned_at=start,
+        v3_beside_unmarked=[dict(conversation_id='gone', ids=['line'], text='sealed')],
     )
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: cid == 'gone')
     export_env(start - timedelta(days=1), {}, [row])
@@ -635,6 +638,7 @@ def test_export_names_no_conversation_whose_erasure_waits_and_no_deleted_task(ex
     assert [exported['id'] for exported in json.loads(body)['conversations']] == ['source']
     assert 'send_blocked_spans' not in body and '"gone"' not in body
     assert 'action_item_refresh' not in body and 'sketch' not in body
+    assert not [word for word in ('v3_clean', 'v3_beside', 'sealed') if word in body]
 
 
 @pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])

@@ -8,7 +8,7 @@ from itertools import chain
 from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
 from database import chat as chat_db
-from database.conversation_disclosure import Disclosure, disclose
+from database.conversation_disclosure import MARKS_BESIDE, Disclosure, disclose
 from utils.conversations.media_disclosure import pairing_allows, project_card
 from database import conversations as conversations_db
 from database.action_item_refresh_policy import RECEIPT
@@ -443,8 +443,10 @@ def _iter_user_data_export_from_spool(
             if visible.row is conv and isinstance(conv_id, str) and conv_id:
                 whole_conv_ids.append(conv_id)
             # The first names a conversation the user deleted, and only a vendor send check reads it. The second is the
-            # server's own record of the tasks they deleted.
-            shown = {key: value for key, value in visible.row.items() if key not in (SEND_BLOCKED, RECEIPT)}
+            # server's own record of the tasks they deleted. The rest say what was deleted beside the conversation.
+            shown = {
+                key: value for key, value in visible.row.items() if key not in (SEND_BLOCKED, RECEIPT, *MARKS_BESIDE)
+            }
             yield "    " + _dumps_record(shown, indent=4)
     finally:
         raw_conversations.close()

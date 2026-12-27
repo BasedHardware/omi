@@ -178,6 +178,7 @@ func TestJournalChangesEmptyAndDeletionFence(t *testing.T) {
 
 func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
 	b := openJournal(t)
+	b.seed(t, "users/"+journalOwner+"/conversations/synthetic", map[string]any{"title": "Demo"})
 	const id = "opaque-🎷"
 	codec := crypt.New(journalTestSecret())
 	sealed, err := codec.Seal(journalOwner, []byte(`{
@@ -240,6 +241,7 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/merged", map[string]any{"sync_merged_into": "live"})
 	b.seed(t, "users/"+journalOwner+"/deleted_conversations/only-memory", map[string]any{"deleted_at": b.now})
 	b.seed(t, "users/uid-test-foreign/deleted_conversations/live", map[string]any{"deleted_at": b.now})
+	b.seed(t, "users/"+journalOwner+"/conversations/live", map[string]any{"title": "Demo"})
 	refs := func(kind string, ids ...string) map[string]any {
 		var out []any
 		for _, id := range ids {

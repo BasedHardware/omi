@@ -1991,7 +1991,10 @@ def get_conversations(
             projected = history.row(
                 historical_projection.project(
                     transcribing_hold.project(
-                        home_step.project(v3_sync_repeats.as_served(row), show_held=show_held),
+                        home_step.project(
+                            media_disclosure.without_named_lines(v3_sync_repeats.as_served(row)),
+                            show_held=show_held,
+                        ),
                         home_list=True,
                         admission=admissions.get(row.get('id')),
                     )
