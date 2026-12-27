@@ -344,14 +344,15 @@ class ActionItemsProvider extends ChangeNotifier {
     final startOfTomorrow = DateTime(now.year, now.month, now.day + 1);
     final sevenDaysAgo = now.subtract(const Duration(days: 7));
     try {
-      final response = await _fetchActionItemsPage(
+      final result = await _fetchActionItemsPage(
         limit: 100,
         offset: 0,
         completed: false,
         dueStartDate: sevenDaysAgo,
         dueEndDate: startOfTomorrow.subtract(const Duration(microseconds: 1)),
       );
-      if (response != null && generation == _sessionGeneration && writeRevision == _taskWriteRevision) {
+      if (result case ApiSuccess(data: final response)
+          when generation == _sessionGeneration && writeRevision == _taskWriteRevision) {
         _homeDayItems = _pendingDeletionIds.isEmpty
             ? List.of(response.actionItems)
             : response.actionItems.where((item) => !_pendingDeletionIds.contains(item.id)).toList();
@@ -396,50 +397,53 @@ class ActionItemsProvider extends ChangeNotifier {
   static bool shouldAutoRevealCompleted(List<ActionItemWithMetadata> items) =>
       items.isNotEmpty && items.every((item) => item.completed);
 
-  /// Shared list fetch. A typed outage returns null so Home today and
-  /// load-more keep existing rows instead of looking like an empty account.
-  Future<ActionItemsResponse?> _fetchActionItemsPage({
+  /// Tasks, Home and load-more share one definition of a usable page.
+  Future<ApiResult<ActionItemsResponse>> _fetchActionItemsPage({
     required int limit,
     required int offset,
     bool? completed,
-    String? conversationId,
     DateTime? startDate,
     DateTime? endDate,
     DateTime? dueStartDate,
     DateTime? dueEndDate,
-    void Function(ApiResult<ActionItemsResponse> typed)? onTyped,
   }) async {
     final typedApi = _actionItemsApi;
+    final ApiResult<ActionItemsResponse> result;
     if (typedApi != null) {
-      final typed = await typedApi.list(
+      result = await typedApi.list(
         limit: limit,
         offset: offset,
         completed: completed,
-        conversationId: conversationId,
         startDate: startDate,
         endDate: endDate,
         dueStartDate: dueStartDate,
         dueEndDate: dueEndDate,
       );
-      onTyped?.call(typed);
-      return switch (typed) {
-        ApiSuccess(:final data) => data,
-        ApiFailure() => null,
-      };
+    } else {
+      final page = await _getActionItems(
+        limit: limit,
+        offset: offset,
+        completed: completed,
+        startDate: startDate,
+        endDate: endDate,
+        dueStartDate: dueStartDate,
+        dueEndDate: dueEndDate,
+      );
+      if (page == null) return const ApiFailure(ApiProblem(ApiProblemKind.transport));
+      result = ApiSuccess(page);
     }
-    return _getActionItems(
-      limit: limit,
-      offset: offset,
-      completed: completed,
-      conversationId: conversationId,
-      startDate: startDate,
-      endDate: endDate,
-      dueStartDate: dueStartDate,
-      dueEndDate: dueEndDate,
-    );
+    // A cut-short response with no rows cannot advance a cursor or prove absence.
+    if (result case ApiSuccess(:final data, :final truncated, :final rejectedRows)
+        when data.actionItems.isEmpty && (data.hasMore || data.truncated || truncated || rejectedRows > 0)) {
+      return const ApiFailure(ApiProblem(ApiProblemKind.server));
+    }
+    return result;
   }
 
-  Future<bool> fetchActionItems({bool showShimmer = false}) async {
+  Future<bool> fetchActionItems({bool showShimmer = false}) =>
+      _fetchActionItems(showShimmer: showShimmer, retryAfterWrite: true);
+
+  Future<bool> _fetchActionItems({required bool showShimmer, required bool retryAfterWrite}) async {
     final generation = _sessionGeneration;
     final writeRevision = _taskWriteRevision;
     final editRevision = _taskEditRevision;
@@ -453,35 +457,27 @@ class ActionItemsProvider extends ChangeNotifier {
         readOrdinal == _latestTaskListRead &&
         writeRevision == _taskWriteRevision &&
         query == (includeCompleted: _includeCompleted, startDate: _startDate, endDate: _endDate);
-    var decodedPageIsComplete = true;
     var loaded = false;
     _isLoading = showShimmer || (!_initialLoadCompleted && _actionItems.isEmpty);
     _isFetching = !_isLoading;
     notifyListeners();
 
     try {
-      final response = await _fetchActionItemsPage(
+      final result = await _fetchActionItemsPage(
         limit: 100,
         offset: 0,
         completed: query.includeCompleted ? null : false,
         startDate: query.startDate,
         endDate: query.endDate,
-        onTyped: (result) {
-          if (!ownsQuery()) return;
-          _projectTypedList(result);
-          if (result case ApiSuccess(:final rejectedRows, :final truncated)) {
-            decodedPageIsComplete = rejectedRows == 0 && !truncated;
-          }
-        },
       );
-      if (response != null && ownsQuery()) {
-        _loadedPageSetComplete = decodedPageIsComplete && !response.truncated && _pendingDeletionIds.isEmpty;
-        await _applyFetchedActionItems(
-          response,
-          decodedPageIsComplete: decodedPageIsComplete,
-          readOrdinal: readOrdinal,
-        );
-        loaded = true;
+      if (ownsQuery()) {
+        _projectTypedList(result);
+        if (result case ApiSuccess(:final data, :final rejectedRows, :final truncated)) {
+          final complete = rejectedRows == 0 && !truncated && !data.truncated;
+          _loadedPageSetComplete = complete && _pendingDeletionIds.isEmpty;
+          await _applyFetchedActionItems(data, complete, readOrdinal);
+          loaded = true;
+        }
       }
     } catch (e) {
       Logger.debug('Error fetching action items: $e');
@@ -497,13 +493,14 @@ class ActionItemsProvider extends ChangeNotifier {
     // A point-read receipt can invalidate the first snapshot before the Tasks
     // page opens. Retry that initial read so existing tasks are not stranded
     // behind the single acknowledged row. Outages do not cause retry loops.
-    // An edit discards any snapshot, and the refresh it dropped is still owed.
-    if (!_disposed &&
+    // Retry once after a racing edit, even if another edit invalidates the retry.
+    if (retryAfterWrite &&
+        !_disposed &&
         generation == _sessionGeneration &&
         readOrdinal == _latestTaskListRead &&
         writeRevision != _taskWriteRevision &&
         (!_initialLoadCompleted || editRevision != _taskEditRevision)) {
-      return fetchActionItems(showShimmer: showShimmer);
+      return _fetchActionItems(showShimmer: showShimmer, retryAfterWrite: false);
     }
     return loaded;
   }
@@ -520,20 +517,19 @@ class ActionItemsProvider extends ChangeNotifier {
     );
   }
 
-  Future<void> _applyFetchedActionItems(
-    ActionItemsResponse response, {
-    required bool decodedPageIsComplete,
-    required int readOrdinal,
-  }) async {
+  Future<void> _applyFetchedActionItems(ActionItemsResponse response, bool complete, int readOrdinal) async {
     _loadMoreFailed = false; // a fresh first page restarts pagination (T1)
     // Snapshot server IDs before filtering so tombstone retirement is
     // based on the full server response, not the filtered subset.
     final serverIds = response.actionItems.map((e) => e.id).toSet();
-    // Filter into a new list rather than mutating response.actionItems
-    // in-place: the response list may be unmodifiable, and aliasing it
-    // would cause removeWhere to throw in deleteActionItem/deleteSelectedItems
-    // and retire tombstones prematurely.
-    _actionItems = TaskCategorizationList(response.actionItems.where((item) => !_pendingDeletionIds.contains(item.id)));
+    // Copy the server list so local deletes never mutate an immutable response.
+    // A partial page can update the rows it returned but cannot remove the others.
+    final visible = response.actionItems.where((item) => !_pendingDeletionIds.contains(item.id));
+    _actionItems = TaskCategorizationList([
+      ...visible,
+      if (!complete)
+        ..._actionItems.where((item) => !serverIds.contains(item.id) && !_pendingDeletionIds.contains(item.id)),
+    ]);
     _reapplyUnsavedOrder();
     _loadedTaskPageIds
       ..clear()
@@ -545,8 +541,7 @@ class ActionItemsProvider extends ChangeNotifier {
         !response.hasMore &&
         !hasActiveFilter &&
         _includeCompleted &&
-        decodedPageIsComplete &&
-        !response.truncated &&
+        complete &&
         !_activeListReads.any((ordinal) => ordinal < readOrdinal)) {
       _pendingDeletionIds.removeWhere((id) {
         final acknowledgedAt = _deletionAcknowledgedAtRead[id];
@@ -563,7 +558,7 @@ class ActionItemsProvider extends ChangeNotifier {
     _hasMore = response.hasMore;
     // A rejected wire row or a staged delete is still present on the server.
     // Neither can be interpreted as an authoritative absence in Spotlight.
-    if (!_hasMore && !hasActiveFilter && _loadedPageSetComplete && !response.truncated && _pendingDeletionIds.isEmpty) {
+    if (!_hasMore && !hasActiveFilter && _loadedPageSetComplete) {
       SiriIntegration.current.queueReconcileTasks(_actionItems, includeCompleted: _includeCompleted);
     } else {
       SiriIntegration.current.queueUpsertTasks(_actionItems);
@@ -601,30 +596,24 @@ class ActionItemsProvider extends ChangeNotifier {
     setFetching(true);
 
     try {
-      var decodedPageIsComplete = true;
-      final response = await _fetchActionItemsPage(
+      final result = await _fetchActionItemsPage(
         limit: 50,
         offset: _actionItems.where((item) => _loadedTaskPageIds.contains(item.id)).length,
         completed: _includeCompleted ? null : false,
         startDate: _startDate,
         endDate: _endDate,
-        onTyped: (result) {
-          if (result case ApiSuccess(:final rejectedRows, :final truncated)) {
-            decodedPageIsComplete = rejectedRows == 0 && !truncated;
-          }
-        },
       );
-
-      if (response == null && generation == _sessionGeneration && queryOwner == _latestTaskListRead) {
+      if (generation != _sessionGeneration || queryOwner != _latestTaskListRead) return;
+      if (result is ApiFailure<ActionItemsResponse>) {
         _loadMoreFailed = true;
-      }
-      if (response != null &&
-          generation == _sessionGeneration &&
-          writeRevision == _taskWriteRevision &&
-          queryOwner == _latestTaskListRead) {
+      } else if (result case ApiSuccess(data: final response, :final rejectedRows, :final truncated)
+          when writeRevision == _taskWriteRevision) {
         _loadedTaskPageIds.addAll(response.actionItems.map((item) => item.id));
-        _loadedPageSetComplete =
-            _loadedPageSetComplete && decodedPageIsComplete && !response.truncated && _pendingDeletionIds.isEmpty;
+        _loadedPageSetComplete = _loadedPageSetComplete &&
+            rejectedRows == 0 &&
+            !truncated &&
+            !response.truncated &&
+            _pendingDeletionIds.isEmpty;
         // An optimistic delete shortens the visible list before the server removes the row.
         // Its length can therefore request an overlapping page; keep each server ID once.
         final seenIds = _actionItems.map((item) => item.id).toSet();
@@ -635,11 +624,7 @@ class ActionItemsProvider extends ChangeNotifier {
         _reminders.sync(filtered);
         _revealNewIncompleteTasks();
         _hasMore = response.hasMore;
-        if (!_hasMore &&
-            !hasActiveFilter &&
-            _loadedPageSetComplete &&
-            !response.truncated &&
-            _pendingDeletionIds.isEmpty) {
+        if (!_hasMore && !hasActiveFilter && _loadedPageSetComplete) {
           SiriIntegration.current.queueReconcileTasks(_actionItems, includeCompleted: _includeCompleted);
         } else {
           SiriIntegration.current.queueUpsertTasks(filtered);
