@@ -298,6 +298,36 @@ def test_chat_keeps_the_prefix_before_a_large_transcript(owner):
     assert page.exhausted and seen == ['c0', 'c1', 'c2']
 
 
+@pytest.mark.parametrize('parts,extra', [(22, {'c1': 3}), (0, {f'c{i}': 13 for i in range(25)}), (0, {'c3': 40})])
+def test_chat_resumes_before_a_row_whose_checks_do_not_fit(owner, monkeypatch, parts, extra):
+    client, uid, _ = owner
+    for index in range(25):
+        seed_transcript(owner, index, parts if index == 0 else 0)
+    prepare = store.prepare_conversation_for_read
+
+    def costly(row, *args, read_budget, **kwargs):
+        # Stands in for correction, source and voice reads.
+        read_budget.charge(extra.get(row['id'], 0))
+        return prepare(row, *args, read_budget=read_budget, **kwargs)
+
+    monkeypatch.setattr(store, 'prepare_conversation_for_read', costly)
+    cursor, seen, withheld = None, [], 0
+    for _ in range(26):
+        budget = ListReadBudget.for_request(None, route='chat_transcript_search', seconds=8, max_documents=50)
+        page = store.read_transcript_search_page(
+            uid, 'lastcanary', cursor=cursor, budget=budget, firestore_client=client
+        )
+        seen.extend(row.conversation['id'] for row in page.rows if row.conversation)
+        withheld += page.unreadable
+        if page.exhausted:
+            break
+        assert page.rows
+        cursor = page.rows[-1].cursor
+    lost = {'c3'} if extra.get('c3') == 40 else set()
+    assert page.exhausted and withheld == len(lost)
+    assert seen == [f'c{i}' for i in range(25) if f'c{i}' not in lost]
+
+
 def test_exact_chat_search_can_reach_the_inline_tail(owner):
     _, uid, _ = owner
     seed_transcript(owner, 0, 57)

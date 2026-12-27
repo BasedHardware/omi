@@ -77,6 +77,7 @@ def search_transcripts(
             raise ToolExecutionError('A paid plan is required to access this conversation.', code=-32002)
         require_available_transcript(row)
         entries: List[tuple] = [(row, None)]
+        row_unreadable: List[bool] = []
         exhausted, unreadable = True, 0
     else:
         budget = ListReadBudget.for_request(
@@ -125,6 +126,7 @@ def search_transcripts(
         # A hidden conversation still counts as examined: its cursor moves the scan on.
         entries = [(entry.conversation, entry.cursor) for entry in page.rows]
         exhausted, unreadable = page.exhausted, page.unreadable
+        row_unreadable = [entry.unreadable for entry in page.rows]
 
     matches: List[Dict[str, Any]] = []
     examined = 0
@@ -160,7 +162,7 @@ def search_transcripts(
 
     if not conversation_id and stopped_early:
         # A prefetched failure beyond the cursor belongs to the next call.
-        unreadable -= sum(entry.unreadable for entry in page.rows[examined:])
+        unreadable -= sum(row_unreadable[examined:])
     if unreadable:
         _record_partial('other')
     complete = exhausted and not stopped_early

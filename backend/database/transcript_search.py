@@ -86,6 +86,7 @@ def read_transcript_search_page(
     ordinary_limit = budget.max_documents
     first_cursor = None
     exhausted = False
+    batch: list[TranscriptScanRow] = []
     try:
         while len(rows) < TRANSCRIPT_PAGE_SIZE:
             size = TRANSCRIPT_PAGE_SIZE
@@ -94,7 +95,7 @@ def read_transcript_search_page(
                 size = min(4 if rows else 1, TRANSCRIPT_PAGE_SIZE - len(rows), budget.remaining_documents)
                 if not size:
                     raise ListReadBudgetExhausted('documents')
-            batch: list[TranscriptScanRow] = []
+            batch = []
             # Charge the whole query, even if a later manifest needs its own page.
             docs = budgeted_stream_list(ref.limit(size), budget)
             for doc in docs:
@@ -104,6 +105,8 @@ def read_transcript_search_page(
                     first_cursor = token
                 conversation = None
                 unreadable = False
+                # Each chat row still owes one deletion-marker read. The owner path checks its own below.
+                markers = 0 if owner_view else sum(1 for entry in batch if entry.conversation) + 1
                 if is_visible_conversation(raw) and not raw.get('is_locked') and not raw.get('processing_deferred'):
                     try:
                         segments = raw.get('transcript_segments')
@@ -116,24 +119,22 @@ def read_transcript_search_page(
                             elif count + len(batch) + 1 > budget.remaining_documents:
                                 # Leave the earlier cards' markers payable. Resume before this row.
                                 break
-                        conversation = prepare_conversation_for_read(
-                            {**raw, 'id': doc.id}, uid, firestore_client=client, read_budget=budget
-                        )
-                        unreadable = conversation is None
-                        budget.check()
-                    except ListReadBudgetExhausted:
-                        raise
+                        with budget.reserve_documents(markers):
+                            conversation = prepare_conversation_for_read(
+                                {**raw, 'id': doc.id}, uid, firestore_client=client, read_budget=budget
+                            )
+                            unreadable = conversation is None
+                            budget.check()
+                    except ListReadBudgetExhausted as exc:
+                        if owner_view or not batch or exc.reason != 'documents':
+                            raise
+                        # Keep the rows already read. Resume before this one.
+                        break
                     except Exception as error:
                         unreadable = True
                         logger.warning('transcript search could not decode a record (%s)', type(error).__name__)
                 batch.append(TranscriptScanRow(conversation, token, unreadable))
                 bookmark = BookmarkDict({'created_at': raw['created_at'], '__name__': doc.id})
-                if not owner_view and budget.max_documents > ordinary_limit:
-                    if budget.docs_scanned + len(batch) >= ordinary_limit:
-                        break
-                    budget.set_document_limit(ordinary_limit)
-                if not owner_view and len(batch) >= budget.remaining_documents:
-                    break
             if owner_view:
                 # Only publish a cursor after the card, its sources and neighboring claims were checked.
                 candidates = [entry.conversation for entry in batch if entry.conversation]

@@ -347,6 +347,21 @@ class ListReadBudget:
                 self._exhaustion = None
                 self.mark_partial()
 
+    @contextmanager
+    def reserve_documents(self, documents: int) -> Iterator[None]:
+        """Hold back reads for a later check. They stay payable even if this stage overshoots."""
+        previous = self._exhaustion
+        self._remaining_documents -= documents
+        try:
+            yield
+        finally:
+            self._remaining_documents += documents
+            if documents and previous is None and self._exhaustion in (None, 'documents'):
+                self._remaining_documents = max(self._remaining_documents, documents)
+                if self._exhaustion:
+                    self._exhaustion = None
+                    self.mark_partial()
+
     def set_document_limit(self, limit: int) -> None:
         """Change the ceiling without resetting charges, deadlines or exhaustion."""
         self._remaining_documents += limit - self._max_documents

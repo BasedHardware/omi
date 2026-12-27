@@ -25,10 +25,12 @@ def record(error: Exception) -> None:
     site = _site.get()
     if site is None:
         return
-    if isinstance(error.__cause__, transcript_multipart.MissingTranscriptPart):
-        reason = 'missing'
-    elif isinstance(error.__cause__, transcript_multipart.TranscriptPartMismatch):
-        reason = 'mismatch'
-    else:
-        reason = 'undecodable'
-    OMI_JOURNEY_TRANSCRIPT_OMISSIONS_TOTAL.labels(site=site, reason=reason).inc()
+    cause = error.__cause__
+    OMI_JOURNEY_TRANSCRIPT_OMISSIONS_TOTAL.labels(
+        site=site,
+        reason=(
+            'missing'
+            if isinstance(cause, transcript_multipart.MissingTranscriptPart)
+            else 'mismatch' if isinstance(cause, transcript_multipart.TranscriptPartMismatch) else 'undecodable'
+        ),
+    ).inc()
