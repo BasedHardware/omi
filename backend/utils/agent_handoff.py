@@ -4,8 +4,8 @@ A pendant press with a Lead Agent goes out before Omi answers; ``hand_off_press`
 In every other turn Omi's model calls ``send_to_agent`` when a request needs something Omi cannot do. The tool takes
 no text: the agent gets the person's own stored words, so nothing that Omi read or wrote can give it an order.
 
-The ``agentHandoff`` block names the person's message. That row holds the delivery state, so a card in the chat never
-has a state of its own.
+The ``agentHandoff`` block names the person's message. That row holds the delivery state; the block keeps the state it
+was written with, for an app that does not know that row by its id yet.
 """
 
 import asyncio
@@ -121,6 +121,8 @@ def _block(message: Message, agent: LeadAgent, state: DeliveryState) -> Dict[str
         'task': message.text[:TASK_LENGTH],
         # The whole text of a line Omi's server wrote. A client that draws the card leaves that text out.
         'summary': _summary(agent, state),
+        'deliveryStatus': state.status or 'pending',
+        'deliveryError': state.error,
     }
 
 

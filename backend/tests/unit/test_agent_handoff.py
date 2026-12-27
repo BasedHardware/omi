@@ -135,6 +135,8 @@ async def test_the_agent_gets_the_persons_own_words_once(db, agents):
             'agentName': 'Claude',
             'task': 'Text Anna that I am late',
             'summary': 'Sent to Claude',
+            'deliveryStatus': 'delivered',
+            'deliveryError': None,
         }
     ]
     assert turn.gate.refusal()  # Omi does not also open the phone's own message sheet.
@@ -154,7 +156,8 @@ async def test_a_request_that_did_not_arrive_is_never_called_sent(db, agents, an
     agents.answers = answers
     turn = _turn(_say(db, 'm1', 'Text Anna that I am late'))
     assert await turn.call() == f'Not passed on: {line}. Say exactly that.'
-    assert turn.blocks[0]['summary'] == line
+    block = turn.blocks[0]
+    assert (block['summary'], block['deliveryStatus'], block['deliveryError']) == (line, 'pending', reason)
     assert (_row(db)['delivery_status'], _row(db)['delivery_error']) == ('pending', reason)
     assert Message(**_row(db)).model_dump()['delivery_error'] == reason
     assert agents.pushes.await_args.args[0].title == line
