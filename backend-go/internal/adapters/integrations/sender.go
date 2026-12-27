@@ -88,10 +88,14 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 	}
 	// Resolve before the final read, including on pooled connections.
 	// Only the validated answer can be dialed. Keep the URL host for TLS.
-	timed, cancel := context.WithTimeout(ctx, s.client.Timeout)
-	defer cancel()
-	ips, lookupErr := s.lookup(timed, "ip", request.URL.Hostname())
-	deleted, err := d.Conversations.ConversationDeleted(timed, g, d.ConversationID)
+	// Each step has its own limit: a name server that hangs is the
+	// receiver's failure, never a failed read or a shorter request.
+	lookup, endLookup := context.WithTimeout(ctx, s.client.Timeout)
+	ips, lookupErr := s.lookup(lookup, "ip", request.URL.Hostname())
+	endLookup()
+	read, endRead := context.WithTimeout(ctx, s.client.Timeout)
+	deleted, err := d.Conversations.ConversationDeleted(read, g, d.ConversationID)
+	endRead()
 	if err != nil {
 		return integrationfanout.Result{}, err
 	}
@@ -104,7 +108,7 @@ func (s *Sender) Send(ctx context.Context, g queue.Guarded, d integrationfanout.
 	if safehttp.ValidateAddresses(ips) != nil {
 		return invalidDestination(developer), nil
 	}
-	request = request.WithContext(context.WithValue(timed, resolvedAddresses{}, ips))
+	request = request.WithContext(context.WithValue(ctx, resolvedAddresses{}, ips))
 	resp, err := s.client.Do(request)
 	switch {
 	case err == nil:

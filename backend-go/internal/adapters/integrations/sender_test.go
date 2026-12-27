@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -201,5 +202,27 @@ func TestSenderKeepsAcceptanceWhenAppMessageIsInvalidOrOversized(t *testing.T) {
 		if err != nil || got.Disposition != integrationfanout.Accepted || got.Message != "" {
 			t.Errorf("%s: disposition=%v message length=%d err=%v", path, got.Disposition, len(got.Message), err)
 		}
+	}
+}
+
+type boundedConversation struct{}
+
+func (boundedConversation) ConversationDeleted(ctx context.Context, _ queue.Guarded, _ string) (bool, error) {
+	return false, ctx.Err()
+}
+
+func TestSenderHangingNameServerIsReceiverTimeout(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("request sent without an address") }))
+	defer server.Close()
+	s := testSender(t, server, 20*time.Millisecond)
+	s.lookup = func(ctx context.Context, _, host string) ([]netip.Addr, error) {
+		<-ctx.Done()
+		return nil, &net.DNSError{Err: "i/o timeout", Name: host, IsTimeout: true}
+	}
+	d := integrationfanout.Delivery{Conversations: boundedConversation{}, AppID: "app", URL: server.URL, Body: []byte(`{}`)}
+	result, err := s.Send(t.Context(), queuetest.Guarded(t, "owner", "job"), d)
+	if err != nil || result.Disposition != integrationfanout.Transient || result.Failure != integrationfanout.Timeout {
+		t.Fatalf("got %+v, %v", result, err)
 	}
 }
