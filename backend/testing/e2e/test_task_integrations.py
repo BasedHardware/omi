@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 
@@ -194,3 +195,44 @@ def test_todoist_timeout_returns_failure_without_real_network(client, auth_heade
         "external_task_id": None,
         "error": "Failed to create task due to an internal error",
     }
+
+
+def test_task_requested_by_voice_is_exported_to_the_default_app(client, auth_headers, monkeypatch):
+    """Desktop realtime voice creates tasks through POST /v1/tools/action-items (#29690)."""
+    import utils.task_sync as task_sync
+
+    _save_todoist_integration(client, auth_headers)
+    default = client.put("/v1/task-integrations/default", json={"app_key": "todoist"}, headers=auth_headers)
+    assert default.status_code == 200, default.text
+
+    requests, exports = [], []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(201, json={"id": "todo-voice"})
+
+    def fake_client(**kwargs):
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(task_sync, "httpx", SimpleNamespace(AsyncClient=fake_client))
+    submit = task_sync.submit_with_context
+    monkeypatch.setattr(task_sync, "submit_with_context", lambda *args: exports.append(submit(*args)))
+
+    created = client.post(
+        "/v1/tools/action-items",
+        json={"description": "Buy milk", "due_at": "2099-01-02T15:00:00+00:00"},
+        headers=auth_headers,
+    )
+    assert created.status_code == 200, created.text
+    assert created.json()["is_error"] is False
+    for export in exports:
+        export.result(timeout=10)
+
+    assert [str(request.url) for request in requests] == ["https://api.todoist.com/api/v1/tasks"]
+    payload = json.loads(requests[0].content)
+    assert payload["content"] == "Buy milk"
+    assert payload["due_string"] == "2099-01-02"
+    items = client.get("/v1/action-items", headers=auth_headers).json()["action_items"]
+    assert [(item["description"], item["exported"], item["export_platform"]) for item in items] == [
+        ("Buy milk", True, "todoist")
+    ]

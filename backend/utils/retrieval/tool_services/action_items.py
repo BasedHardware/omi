@@ -22,6 +22,7 @@ from utils.user_clock import clock_for_uid
 from utils.retrieval.tool_services.conversations import parse_iso_date
 from utils.retrieval.safety import safe_isoformat
 from utils.task_intelligence.task_source_validation import validate_task_sources
+from utils.task_sync import queue_created_task_export
 import logging
 
 logger = logging.getLogger(__name__)
@@ -232,6 +233,8 @@ def create_action_item_text(
                 )
             except Exception as notif_error:
                 logger.error(f"Failed to send notification: {notif_error}")
+
+        queue_created_task_export(uid, created_item)
 
         try:
             send_action_item_created_notification(uid, task_desc)

@@ -332,6 +332,7 @@ def test_create_action_item_tool_accepts_valid_conversation(monkeypatch):
     monkeypatch.setattr(action_item_tools, 'send_action_item_created_notification', lambda *args: None)
     monkeypatch.setattr(action_item_tools, 'send_action_item_data_message', lambda **kwargs: None)
     monkeypatch.setattr(action_item_tools, 'sync_action_item_reminder', lambda *args, **kwargs: None)
+    monkeypatch.setattr(action_item_tools, 'queue_created_task_export', lambda *args: None)
 
     result = action_item_tools.create_action_item_tool.func('Test task', conversation_id='conv-1', config=CONFIG)
     assert 'Added' in result

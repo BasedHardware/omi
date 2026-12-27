@@ -254,6 +254,7 @@ def test_reminder_tool_runs_from_channel_projection_and_emits_task_receipt(monke
         action_item_tools, 'send_action_item_data_message', lambda **kwargs: notifications.append(kwargs)
     )
     monkeypatch.setattr(action_item_tools, 'send_action_item_created_notification', lambda *args: None)
+    monkeypatch.setattr(action_item_tools, 'queue_created_task_export', lambda *args: None)
     monkeypatch.setattr(undo.UndoStore, 'record', record)
     monkeypatch.setattr(undo.UndoStore, 'reserve_selection', lambda *args: None)
     monkeypatch.setattr(undo.UndoStore, 'bind_bubble', lambda *args: None)
@@ -663,6 +664,7 @@ def test_relative_reminder_anchors_to_received_time_and_reports_phone_or_late(mo
     monkeypatch.setattr(action_item_tools.action_items_db, 'get_action_item', lambda uid, task: tasks[task])
     monkeypatch.setattr(action_item_tools, 'send_action_item_data_message', lambda **kwargs: pushes.append(kwargs))
     monkeypatch.setattr(action_item_tools, 'send_action_item_created_notification', lambda *args: None)
+    monkeypatch.setattr(action_item_tools, 'queue_created_task_export', lambda *args: None)
     monkeypatch.setattr(
         action_item_tools, 'record_write', lambda uid, kind, object_id, before, after: receipts.append(after) or ''
     )
