@@ -26,17 +26,29 @@ def rollout(uid: str) -> str:
         .get(retry=None, timeout=0.25)
     )
     rule = snapshot.to_dict() or {}
+    lane = _lane(uid, rule, 'stripe_checkout_guard')
+    opt_in = rule.get('verified_checkout')
+    if lane != 'legacy' and isinstance(opt_in, dict) and _lane(uid, opt_in, 'verified_checkout') != 'legacy':
+        return 'verified'
+    return lane
+
+
+def _lane(uid: str, rule: dict[str, Any], salt: str) -> str:
     percent = rule.get('percent', 0)
     qa = rule.get('qa_uid_sha256s', [])
     if rule.get('enabled') is not True or rule.get('disabled', False) is not False:
         return 'legacy'
     if not isinstance(qa, list) or type(percent) is not int or percent not in (0, 10, 100):
         return 'legacy'
+    if salt == 'verified_checkout' and not all(
+        isinstance(d, str) and len(d) == 64 and all(c in '0123456789abcdef' for c in d) for d in qa
+    ):
+        return 'legacy'
     if uid_digest(uid) in qa:
         return 'qa'
     if percent == 100:
         return 'all'
-    if percent == 10 and cohort_bucket(uid, 'stripe_checkout_guard') < 10:
+    if percent == 10 and cohort_bucket(uid, salt) < 10:
         return 'canary'
     return 'legacy'
 

@@ -64,7 +64,7 @@ def completion(event: dict, *, deduplicated: bool) -> None:
     if session.get('mode') != 'subscription' or meta.get('app_id') or not session.get('subscription'):
         return
     lane = meta.get('omi_guard_lane')
-    lane = lane if lane in ('qa', 'canary', 'all') else 'legacy'
+    lane = lane if lane in ('qa', 'canary', 'all', 'verified') else 'legacy'
     amount = session.get('amount_total')
     if session.get('payment_status') == 'paid' and isinstance(amount, int) and amount > 0:
         payment = 'paid'

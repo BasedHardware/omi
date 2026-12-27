@@ -12,7 +12,7 @@ from config.plan_catalog import configured_ladder_prices, validate_ladder_price
 from database.fsr_read_cache import fresh_reader, fresh_reads
 import database.play_subscriptions as play_subscriptions_db
 from database import stripe_checkout
-from utils import new_owner_offer, play_stripe_guard
+from utils import checkout_verification, new_owner_offer, play_stripe_guard
 from utils.observability import checkout as checkout_metrics
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
@@ -638,6 +638,11 @@ def _update_subscription_from_session(uid: str, session: stripe.checkout.Session
         return True
 
 
+EXISTING_SUBSCRIPTION_DETAIL = (
+    'You already have a subscription. Manage your existing subscription instead of starting a new checkout.'
+)
+
+
 @fresh_reader
 def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
     """
@@ -679,7 +684,14 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
     try:
         # Retrieve current subscription from Stripe to check status
         try:
-            stripe_sub = stripe.Subscription.retrieve(current_subscription.stripe_subscription_id)
+            if recovered_from_stripe and checkout_verification.verifying_checkout(uid):
+                stripe_sub = checkout_verification.verified_plan(
+                    uid, current_subscription.stripe_subscription_id, users_db.get_stripe_customer_id(uid), ending=True
+                )
+                if stripe_sub is None:
+                    return None
+            else:
+                stripe_sub = stripe.Subscription.retrieve(current_subscription.stripe_subscription_id)
         except stripe.InvalidRequestError as exc:
             # Only a definitive absence from *retrieve* permits new checkout.
             # A timeout, bad credentials, or a failed modify is not that proof.
@@ -743,10 +755,7 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
         # Nonterminal Stripe state takes precedence over the projected Free
         # plan, even when the root customer ID or local billing period is stale.
         # Plan changes belong on the existing upgrade/management rail.
-        raise HTTPException(
-            status_code=409,
-            detail='You already have a subscription. Manage your existing subscription instead of starting a new checkout.',
-        )
+        raise HTTPException(status_code=409, detail=EXISTING_SUBSCRIPTION_DETAIL)
     except HTTPException:
         raise
     except Exception as exc:
@@ -1101,6 +1110,7 @@ def play_client_refusal(http_request: Optional[Request], uid: str) -> Optional[J
 )
 @fresh_reader
 @checkout_metrics.measure
+@checkout_verification.request_scope()
 def create_checkout_session_endpoint(
     request: CreateCheckoutRequest,
     uid: str = Depends(auth.get_current_user_uid),
@@ -1226,6 +1236,8 @@ def create_checkout_session_endpoint(
         if superwall_metadata:
             checkout_options['superwall_metadata'] = superwall_metadata
         session = stripe_utils.create_subscription_checkout_session(uid, request.price_id, None, **checkout_options)
+    except checkout_verification.ExistingPlan as error:
+        raise HTTPException(status_code=409, detail=EXISTING_SUBSCRIPTION_DETAIL) from error
     except stripe_utils.AlreadySubscribed as error:
         raise HTTPException(status_code=400, detail="User already has an active subscription (pending sync)") from error
     except stripe_utils.AccountChanged as error:

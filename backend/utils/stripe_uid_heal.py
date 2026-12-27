@@ -81,18 +81,22 @@ def query(uid: str) -> str:
 
 def search_active(uid: str, *, all_pages: bool = False) -> list[Any]:
     """Filter marketplace and terminal hits. Charge every page to the caller's read budget."""
-    result = []
+    return [
+        sub
+        for sub in search_hits(uid, all_pages=all_pages)
+        if sub.get('status') in LIVE_STATUSES and not (sub.get('metadata') or {}).get('app_id')
+    ]
+
+
+def search_hits(uid: str, *, all_pages: bool) -> Iterator[Any]:
+    """Yield owner search results without trusting the index for billing decisions."""
     params: dict[str, Any] = {'query': query(uid), 'limit': SEARCH_LIMIT}
     seen = set()
     while True:
         page = stripe_read(stripe.Subscription.search, 'subscriptions', 'search', **params)
-        result.extend(
-            sub
-            for sub in page.data
-            if sub.get('status') in LIVE_STATUSES and not (sub.get('metadata') or {}).get('app_id')
-        )
+        yield from page.data
         if not all_pages or not getattr(page, 'has_more', False):
-            return result
+            return
         token = getattr(page, 'next_page', None)
         if not isinstance(token, str) or not token or token in seen:
             raise stripe.APIConnectionError('Unusable subscription search cursor')

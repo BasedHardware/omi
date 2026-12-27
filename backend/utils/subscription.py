@@ -23,7 +23,7 @@ import stripe
 
 from utils.billing_reads import read_billing_db, read_billing_stripe, stripe_read
 from database.firestore_read_scope import request_read_budget
-from utils import screen_vector_entitlements, stripe_uid_heal
+from utils import checkout_verification, screen_vector_entitlements, stripe_uid_heal
 
 import database.users as users_db
 import database.user_usage as user_usage_db
@@ -1034,6 +1034,8 @@ def _has_active_stripe_subscription(uid: str) -> bool:
     customer_id = users_db.get_stripe_customer_id(uid)
     if not customer_id:
         return False
+    if checkout_verification.verifying_checkout(uid):
+        return any(checkout_verification.linked_plans(uid, customer_id))
     try:
         subs = stripe.Subscription.list(customer=customer_id, status='all', limit=100)
         items = subs.auto_paging_iter() if hasattr(subs, 'auto_paging_iter') else subs.data
@@ -1088,6 +1090,10 @@ def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     different Stripe customer).
     """
     customer_id = users_db.get_stripe_customer_id(uid)
+    if customer_id and checkout_verification.verifying_checkout(uid):
+        ending = checkout_verification.linked_plans(uid, customer_id, ending=True)
+        found = _first_active_paid(uid, list(ending))
+        return found[0] if found else None
     return _find_active_paid_subscription_for_customer(uid, customer_id)
 
 
