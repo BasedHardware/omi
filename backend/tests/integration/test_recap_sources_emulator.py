@@ -1087,8 +1087,9 @@ def test_without_the_deletion_records_the_owner_keeps_the_recap_and_nobody_else_
     assert (sent.pushes, sent.posts) == ([], [])
 
 
-def test_an_owner_keeps_an_old_recap_if_nobody_can_say_what_was_deleted_later(account, monkeypatch):
-    row = account.recap(**{**LIVE, 'conversation_refs': [{'title': KEPT}]})
+@pytest.mark.parametrize('named', ['live', 'a/b'], ids=['one can be looked up', 'none can'])
+def test_an_owner_keeps_an_old_recap_if_nobody_can_say_what_was_deleted_later(account, monkeypatch, named):
+    row = account.recap(**{**entries(KEPT, named), 'conversation_refs': [{'title': KEPT}]})
     outage(monkeypatch, account, 'deleted_conversations')
 
     assert daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER) == row
