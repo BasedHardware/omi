@@ -148,6 +148,10 @@ def check_retained_target(client, transaction, binding):
             raise ProjectionBlocked('retained without transcription')
 
 
+class ProjectedOutputDeleted(ProjectionBlocked):
+    """The canonical output is explicitly deleted. A missing row still retries."""
+
+
 def visible_outputs(
     client,
     transaction,
@@ -188,7 +192,9 @@ def visible_outputs(
                 .to_dict()
                 or {}
             )
-            if not row or (row.get('deleted') and not row.get('sync_merged_into')):
+            if row.get('deleted') and not row.get('sync_merged_into'):
+                raise ProjectedOutputDeleted('projected conversation deleted')
+            if not row:
                 raise ProjectionBlocked('projected conversation deleted')
             target = row.get('sync_merged_into')
             if rows_out is not None and (not target or cid == binding.target_conversation_id):
