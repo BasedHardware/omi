@@ -24,7 +24,9 @@ enum ConversationSearchResultFilter {
     }
 
     return conversations.filter { conversation in
-      if conversation.deleted || (!includeDiscarded && conversation.discarded) { return false }
+      if conversation.status == .inProgress || conversation.deleted || (!includeDiscarded && conversation.discarded) {
+        return false
+      }
       if starredOnly && !conversation.starred { return false }
       if let folderId, conversation.folderId != folderId { return false }
       if let dateRange {
@@ -46,6 +48,8 @@ struct ConversationsPage: View {
   @ObservedObject private var placementAuth = AuthState.shared
   @Binding var selectedConversation: ServerConversation?
   @State private var userOpenedID: String?
+  @StateObject var liveRecording = LiveRecordingPreview()
+  @State private var windowVisible = false
   var brainDestination: MemoryHubDestination? = nil
   var onSelectBrainDestination: ((MemoryHubDestination) -> Void)? = nil
   /// Where the open detail was opened from. Back returns there and names it.
@@ -149,9 +153,11 @@ struct ConversationsPage: View {
         failurePlacement.remember(appState.conversations, for: owner)
       }
       .onReceive(appState.$conversations) { rows in
+        liveRecording.observe(rows)
         failurePlacement.remember(rows, for: placementAuth.userId)
       }
       .onReceive(NotificationCenter.default.publisher(for: .runtimeOwnerDidChange)) { _ in
+        liveRecording.reset()
         failurePlacement.reset()
         Task { await failurePlacement.refresh() }
       }
@@ -675,7 +681,53 @@ struct ConversationsPage: View {
 
   private var homeConversations: [ServerConversation] {
     ConversationFailurePlacement.home(
-      appState.conversations, confirmed: failurePlacement.enabled, stillWorking: failurePlacement.stillWorking)
+      appState.conversations.filter { $0.status != .inProgress },
+      confirmed: failurePlacement.enabled, stillWorking: failurePlacement.stillWorking)
+  }
+
+  private var showsPreview: Bool {
+    searchQuery.isEmpty && !appState.hasActiveConversationFilters && !isMultiSelectMode
+  }
+
+  private var previewSession: RuntimeOwnerAuthorizationSnapshot? {
+    guard showsPreview, windowVisible, placementAuth.isSignedIn else { return nil }
+    return RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+  }
+
+  private func updateVisibility() {
+    let window = ShellSummon.shellWindow()
+    windowVisible =
+      window?.isVisible == true && window?.isMiniaturized == false
+      && window?.occlusionState.contains(.visible) == true && !NSApp.isHidden
+  }
+
+  private func pollPreview() async {
+    guard let session = previewSession else { return }
+    while !Task.isCancelled && previewSession == session {
+      await liveRecording.refresh(for: session) {
+        // /live itself registers capture capability, even for an ordinary GET.
+        try await APIClient.shared.get(
+          "v1/conversations/live/preview", includeBYOK: false, authorizationSnapshot: session)
+      } refreshList: {
+        await appState.refreshConversations()
+      }
+      // The list may already have received this ID before the first preview answered.
+      guard !Task.isCancelled, RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return }
+      liveRecording.observe(appState.conversations)
+      do { try await Task.sleep(for: .seconds(60)) } catch { return }
+    }
+  }
+
+  private var listRows: [ServerConversation] {
+    guard showsPreview else { return homeConversations }
+    return liveRecording.rows(
+      over: homeConversations, capturing: appState.isLiveCapturing,
+      localIDs: [
+        appState.currentBackendConversationId, appState.pendingBackendConversationId,
+        appState.currentClientConversationId,
+      ]
+      .compactMap { $0 }.filter { !$0.isEmpty },
+      finalizing: appState.isFinalizingCapture)
   }
 
   /// Match the list's search branch, including the states that replace old hits with a message.
@@ -778,7 +830,7 @@ struct ConversationsPage: View {
         // A successful filtered request with no rows is different from an
         // account with no conversations. Keep the recovery action beside the
         // state that caused the empty result instead of suggesting recording.
-        if failurePlacement.enabled && !appState.conversations.isEmpty && homeConversations.isEmpty
+        if failurePlacement.enabled && !appState.conversations.isEmpty && listRows.isEmpty
           && !appState.isLoadingConversations && appState.conversationsError == nil
         {
           HomeFailuresMovedState { onSelectBrainDestination?(.activity) }
@@ -788,7 +840,7 @@ struct ConversationsPage: View {
           filteredConversationsEmptyView
         } else {
           ConversationListView(
-            conversations: homeConversations,
+            conversations: listRows,
             isLoading: appState.isLoadingConversations,
             error: appState.conversationsError,
             folders: appState.folders,
@@ -815,11 +867,17 @@ struct ConversationsPage: View {
               }
             },
             embedded: true,
-            appState: appState
+            appState: appState,
+            pinnedID: showsPreview ? liveRecording.pin : nil
           )
         }
       }
     }
+    .onAppear { updateVisibility() }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { _ in
+      updateVisibility()
+    }
+    .task(id: previewSession) { await pollPreview() }
   }
 
   // MARK: - Search Results View

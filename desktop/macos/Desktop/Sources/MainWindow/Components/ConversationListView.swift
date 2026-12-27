@@ -21,6 +21,7 @@ struct ConversationListView: View {
   var embedded: Bool = false
 
   var appState: AppState
+  var pinnedID: String?
 
   /// Flat list item — either a section header or a conversation row.
   /// Using a single flat ForEach avoids nested ForEach attribute graph depth which can cause
@@ -56,7 +57,13 @@ struct ConversationListView: View {
     }
 
     var items: [ListItem] = []
-    for (index, day) in order.sorted(by: >).enumerated() {
+    let pinnedDay = conversations.first?.id == pinnedID ? order.first : nil
+    order.sort(by: >)
+    if let pinnedDay {
+      order.removeAll { $0 == pinnedDay }
+      order.insert(pinnedDay, at: 0)
+    }
+    for (index, day) in order.enumerated() {
       guard let convos = groups[day] else { continue }
       items.append(.header(key: OmiDateFormat.dayHeader(day, now: now, calendar: calendar), isFirst: index == 0))
       for conv in convos {
