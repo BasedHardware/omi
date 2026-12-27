@@ -1,9 +1,8 @@
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-/// Destructive policy: only a resolved false permits reclaim. Unknown retains.
+/// Off in this release. No server flag turns it on.
 class OrphanAudioReclaimPolicy {
-  static const killSwitchFlag = 'orphan_audio_reclaim_off';
-  static Future<bool> isOff() => AnalyticsManager().isFeatureEnabled(killSwitchFlag, fallback: true);
+  static Future<bool> isOff() async => true;
 }
 
 abstract final class ExistingSyncedAudioRetention {

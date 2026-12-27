@@ -822,10 +822,8 @@ supported pass. The automatic drain excludes
 held pending rows; a clean-phone plain `miss` follows the existing automatic
 drain. Normal server confirmation and retention govern uploaded copies.
 
-PostHog `orphan_audio_recovery_off` is a kill switch: only true stops recovery;
-unknown/false keeps it on. This is safe to default on because adoption preserves
-all bytes, a foreign-account trace retains, local-only history/choices preserve a
-hold, and held rows cannot automatically upload. Local caps bound the backlog;
+Recovery is off in code in this release (`OrphanAudioRecoveryPolicy`); no server flag turns it on.
+Rows recovered earlier stay as they are, and held rows cannot automatically upload. Local caps bound the backlog;
 existing server backfill pacing bounds processed-speech cost. This stage makes no storage
 reclamation or duplicate-processing outcome claim. `Orphan Audio Recovery` is
 one typed aggregate event per pass: class/age counts and bytes, adopted count,
@@ -919,12 +917,7 @@ replay: a fresh census and unchanged-file fences are always required. Repeating 
 same identity replaces its attempt; absent files do nothing. Completed history ages
 out by the 200-attempt bound; uninstall removes the device-local journal.
 
-`orphan_audio_reclaim_off` follows the destructive Watch kill-switch pattern: only
-resolved false permits deletion; true, unknown and unreadable retain. It initially
-retains until the mobile custody lead enables David's device, then the fleet by
-2026-11-24 (within one week). Expand only if census unreferenced count falls by exactly
-the deleted count and missing-recording reports do not rise. Setting true stops new
-reclaim; deleted bytes cannot be restored. This PR does not create or enable the flag.
+Reclaim is off in code in this release (`OrphanAudioReclaimPolicy`); no server flag turns it on.
 
 `Orphan Audio Reclaim` emits aggregate files/bytes deleted, bounded skip reasons and
 pass result; no filenames, paths, owners or tombstones. The account-deletion
