@@ -1011,7 +1011,7 @@ _add(
         'database.action_item_sync.get_action_items_sync_page',
         base={'uid': UID},
         domains={'updated_since': [None, T0], 'after': [None, (T0, 'doc-1')]},
-        neutrals={'limit': _LIMIT},
+        neutrals={'limit': _LIMIT, 'budget': _BUDGET},
     )
 )
 _add(

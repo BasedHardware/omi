@@ -189,6 +189,7 @@ export function usePushToTalk(opts: Options): PushToTalk {
   const liveJobsRef = useRef(new Set<Job>())
   // Pending hold timer (armed at key-down; firing starts the capture).
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const spaceDownRef = useRef(false)
   // When the physical key went down — the warm mic backfills from this moment.
   const keyDownAtRef = useRef(0)
   // Draft snapshot taken at key-down, restored when the hold crosses the threshold.
@@ -569,6 +570,7 @@ export function usePushToTalk(opts: Options): PushToTalk {
   }
 
   const cancel = (): void => {
+    spaceDownRef.current = false
     if (holdTimerRef.current !== null) {
       clearTimeout(holdTimerRef.current)
       holdTimerRef.current = null
@@ -600,7 +602,9 @@ export function usePushToTalk(opts: Options): PushToTalk {
    *  The threshold differs by entry path: the textarea Space keeps the
    *  typing-safe HOLD_THRESHOLD_MS; the summon hotkey (beginHold) uses Mac's
    *  220ms boundary (HOTKEY_HOLD_THRESHOLD_MS) — see constants.ts. */
-  const gestureDown = (snapshot: string, thresholdMs: number = HOLD_THRESHOLD_MS): void => {
+  const gestureDown = (snapshot: string, source: 'space' | 'hotkey' = 'space'): void => {
+    spaceDownRef.current = source === 'space'
+    const thresholdMs = source === 'space' ? HOLD_THRESHOLD_MS : HOTKEY_HOLD_THRESHOLD_MS
     keyDownAtRef.current = Date.now()
     touchMic()
     snapshotRef.current = snapshot
@@ -613,6 +617,7 @@ export function usePushToTalk(opts: Options): PushToTalk {
   /** Key-up: resolve the gesture. 'tap' = threshold not reached (the space
    *  types); 'released' = a hold ended (consumed); 'none' = not ours. */
   const gestureUp = (): 'tap' | 'released' | 'none' => {
+    spaceDownRef.current = false
     if (holdTimerRef.current !== null) {
       clearTimeout(holdTimerRef.current)
       holdTimerRef.current = null
@@ -654,7 +659,7 @@ export function usePushToTalk(opts: Options): PushToTalk {
       if (prevLock === 'locked' || lockStateRef.current.phase === 'locked') return
     }
     if (isHolding() || holdTimerRef.current !== null) return
-    gestureDown(optsRef.current.getDraft(), HOTKEY_HOLD_THRESHOLD_MS)
+    gestureDown(optsRef.current.getDraft(), 'hotkey')
   }
   const endHold = (): void => {
     // A locked capture never ends on key-up — the next tap finalizes it.
@@ -715,9 +720,15 @@ export function usePushToTalk(opts: Options): PushToTalk {
       if (!isSpace(e) || inTextField()) return
       if (gestureUp() === 'released') e.preventDefault()
     }
+    // Alt+Tab sends Space key-up to another app. Global hotkeys have their own release.
+    const onBlur = (): void => {
+      if (spaceDownRef.current) gestureUp()
+    }
+    window.addEventListener('blur', onBlur)
     window.addEventListener('keydown', onDown)
     window.addEventListener('keyup', onUp)
     return () => {
+      window.removeEventListener('blur', onBlur)
       window.removeEventListener('keydown', onDown)
       window.removeEventListener('keyup', onUp)
     }
