@@ -75,6 +75,14 @@ func TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain(t *testing.T) {
 	}
 	check("due")
 	f.erase(privacy)
+	// Nothing else says why these pieces have no object.
+	var states []string
+	if err := f.pool.QueryRow(t.Context(), "SELECT array_agg(audio_state) FROM session_chunks WHERE chunk_key=ANY($1)", due).Scan(&states); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(states, []string{"sync_off", "sync_off"}) {
+		t.Fatalf("erased pieces are settled as %v", states)
+	}
 	check("erased")
 	// A save that was out all the while answers for the erased pieces.
 	for _, state := range []string{"no_retained_text", "conflict", "row_sync_off", "unlisted_card", "staged_missing"} {
