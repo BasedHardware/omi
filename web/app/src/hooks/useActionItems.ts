@@ -733,12 +733,13 @@ export function useActionItems(): UseActionItemsReturn {
   // Bulk snooze
   const bulkSnooze = useCallback(
     async (ids: string[], days: number) => {
-      if (items.some((i) => ids.includes(i.id) && editsDueAsDate(i))) {
-        await Promise.all(ids.map((id) => snooze(id, days)));
-        return;
-      }
       const newDate = new Date();
       newDate.setDate(newDate.getDate() + days);
+      // Bulk choices are relative to today, even for already scheduled tasks.
+      if (items.some((i) => ids.includes(i.id) && editsDueAsDate(i))) {
+        await Promise.all(ids.map((id) => setDueDate(id, newDate)));
+        return;
+      }
       const newDueAt = newDate.toISOString();
 
       await changeAll(
@@ -748,7 +749,7 @@ export function useActionItems(): UseActionItemsReturn {
         'Failed to snooze tasks',
       );
     },
-    [changeAll, items, snooze],
+    [changeAll, items, setDueDate],
   );
 
   // Bulk set due date (for no-due-date items)

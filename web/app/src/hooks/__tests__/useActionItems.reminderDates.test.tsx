@@ -116,6 +116,29 @@ describe('reminder date gestures', () => {
     );
   });
 
+  it('uses Tomorrow for both future tasks in a mixed selection', async () => {
+    const { result } = await loaded(
+      reminder({ kind: 'date', date: '2027-01-20', timezone: 'UTC' }),
+      {
+        id: 'timed',
+        description: 'Walk',
+        completed: false,
+        due_at: '2027-01-22T12:00:00Z',
+      },
+    );
+    await act(async () => {
+      await result.current.bulkSnooze(['synthetic-reminder', 'timed'], 1);
+    });
+    expect(updateActionItemDueDate).toHaveBeenCalledWith(
+      'synthetic-reminder',
+      null,
+      expect.objectContaining({ date: '2027-01-15' }),
+    );
+    const tomorrow = new Date(NOW);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    expect(result.current.items[1].due_at).toBe(tomorrow.toISOString());
+  });
+
   it('snoozes an unresolved reminder to an all-day date in a mixed selection', async () => {
     const { result } = await loaded(
       reminder({ kind: 'unresolved', reason: 'missing_timezone' }),
