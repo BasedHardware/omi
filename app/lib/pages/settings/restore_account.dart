@@ -164,14 +164,16 @@ class _RestoreAccountState extends State<RestoreAccount> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(height: OmiSpacing.xl),
-              Text(context.l10n.deleteRestoreTitle, style: OmiType.title2),
-              const SizedBox(height: OmiSpacing.sm),
-              Text(context.l10n.deleteRestoreSubtitle, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-              const SizedBox(height: OmiSpacing.lg),
+              // All text scrolls, so large text can't push the buttons off a small screen.
               Expanded(
                 child: ListView(
                   children: [
+                    const SizedBox(height: OmiSpacing.xl),
+                    Text(context.l10n.deleteRestoreTitle, style: OmiType.title2),
+                    const SizedBox(height: OmiSpacing.sm),
+                    Text(context.l10n.deleteRestoreSubtitle,
+                        style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                    const SizedBox(height: OmiSpacing.lg),
                     OmiSettingsGroup(children: [
                       OmiSettingsRow(title: context.l10n.deleteRestoreKeepData),
                       OmiSettingsRow(title: context.l10n.deleteRestoreBillingNotice),
