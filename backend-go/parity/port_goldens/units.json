@@ -69,39 +69,6 @@
       ],
       "routes": []
     },
-    "integration-callback": {
-      "python_sources": [
-        "backend/database/users.py",
-        "backend/routers/integrations.py",
-        "backend/templates/oauth_callback.html"
-      ],
-      "routes": [
-        "GET /v2/integrations/{app_key}/callback"
-      ]
-    },
-    "integration-url": {
-      "python_sources": [
-        "backend/database/users.py",
-        "backend/routers/integrations.py"
-      ],
-      "routes": [
-        "GET /v1/integrations/{app_key}/oauth-url"
-      ]
-    },
-    "integration-writes": {
-      "python_sources": [
-        "backend/routers/integrations.py",
-        "backend/utils/integrations_registry.py",
-        "backend/database/users.py",
-        "backend/database/live_account_writes.py",
-        "backend/utils/other/endpoints.py"
-      ],
-      "routes": [
-        "DELETE /v1/integrations/{app_key}",
-        "PUT /v1/integrations/apple-health/sync",
-        "PUT /v1/integrations/{app_key}"
-      ]
-    },
     "memory-history": {
       "python_sources": [
         "backend/routers/memories.py",
@@ -170,6 +137,150 @@
       ],
       "routes": [
         "GET /memory/search"
+      ]
+    },
+    "speakers": {
+      "python_sources": [
+        "backend/routers/speaker_tag_prompts.py",
+        "backend/routers/speech_profile.py",
+        "backend/database/voice_profiles.py",
+        "backend/utils/speaker_tag_prompts/service.py",
+        "backend/utils/other/storage.py",
+        "backend/database/conversations.py",
+        "backend/database/conversation_markers.py",
+        "backend/database/redis_db.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/speaker-tag-prompts/ignored-voices",
+        "GET /v1/users/voice-profile-settings",
+        "GET /v3/speech-profile",
+        "GET /v3/speech-profile/status",
+        "POST /v1/speaker-tag-prompts/dismiss"
+      ]
+    },
+    "owner-recaps": {
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/daily_summaries.py",
+        "backend/database/conversation_sources.py",
+        "backend/models/daily_summary.py",
+        "backend/utils/daily_summary_validation.py",
+        "backend/database/conversation_markers.py",
+        "backend/utils/memory/recap_review.py",
+        "backend/utils/daily_summary_search.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/users/daily-summaries",
+        "GET /v1/users/daily-summaries/search",
+        "GET /v1/users/daily-summaries/{summary_id}",
+        "GET /v1/daily-summaries/{summary_id}/shared"
+      ]
+    },
+    "owner-people": {
+      "python_sources": [
+        "backend/routers/users.py",
+        "backend/database/users.py",
+        "backend/models/other.py",
+        "backend/database/speaker_learning_jobs.py",
+        "backend/database/people_stats_cache.py",
+        "backend/database/conversation_scan.py",
+        "backend/utils/people_stats.py",
+        "backend/models/person_confidence.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/users/people",
+        "GET /v1/users/people/{person_id}"
+      ]
+    },
+    "goal-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/goals.py",
+        "backend/database/goals.py",
+        "backend/models/goal.py"
+      ],
+      "routes": [
+        "GET /v1/goals/{goal_id}",
+        "GET /v1/goals/{goal_id}/history"
+      ],
+      "rules": []
+    },
+    "screen-summary": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/focus_sessions.py",
+        "backend/database/screen_activity.py",
+        "backend/models/screen_activity.py"
+      ],
+      "routes": [
+        "GET /v1/screen-activity/summary"
+      ],
+      "rules": []
+    },
+    "item-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/action_items.py",
+        "backend/database/action_items.py",
+        "backend/models/action_item.py",
+        "backend/database/action_items_cache.py"
+      ],
+      "routes": [
+        "GET /v1/action-items/{action_item_id}"
+      ],
+      "rules": []
+    },
+    "folder-reads": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/folders.py",
+        "backend/database/folders.py",
+        "backend/database/conversations.py",
+        "backend/models/conversation.py",
+        "backend/models/pre_pairing_quarantine.py",
+        "backend/utils/conversations/transcribing_hold.py",
+        "backend/models/folder.py"
+      ],
+      "routes": [
+        "GET /v1/folders/{folder_id}/conversations"
+      ],
+      "rules": []
+    },
+    "integration-callback": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/integrations.py",
+        "backend/templates/oauth_callback.html"
+      ],
+      "routes": [
+        "GET /v2/integrations/{app_key}/callback"
+      ]
+    },
+    "integration-url": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/integrations.py"
+      ],
+      "routes": [
+        "GET /v1/integrations/{app_key}/oauth-url"
+      ]
+    },
+    "integration-writes": {
+      "python_sources": [
+        "backend/routers/integrations.py",
+        "backend/utils/integrations_registry.py",
+        "backend/database/users.py",
+        "backend/database/live_account_writes.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/integrations/{app_key}",
+        "PUT /v1/integrations/apple-health/sync",
+        "PUT /v1/integrations/{app_key}"
       ]
     },
     "task-asana": {
@@ -253,60 +364,6 @@
         "GET /v1/x/oauth-url",
         "POST /v1/x/disconnect"
       ]
-    },
-    "goal-reads": {
-      "kind": "http",
-      "python_sources": [
-        "backend/routers/goals.py",
-        "backend/database/goals.py",
-        "backend/models/goal.py"
-      ],
-      "routes": [
-        "GET /v1/goals/{goal_id}",
-        "GET /v1/goals/{goal_id}/history"
-      ],
-      "rules": []
-    },
-    "screen-summary": {
-      "kind": "http",
-      "python_sources": [
-        "backend/routers/focus_sessions.py",
-        "backend/database/screen_activity.py",
-        "backend/models/screen_activity.py"
-      ],
-      "routes": [
-        "GET /v1/screen-activity/summary"
-      ],
-      "rules": []
-    },
-    "item-reads": {
-      "kind": "http",
-      "python_sources": [
-        "backend/routers/action_items.py",
-        "backend/database/action_items.py",
-        "backend/models/action_item.py",
-        "backend/database/action_items_cache.py"
-      ],
-      "routes": [
-        "GET /v1/action-items/{action_item_id}"
-      ],
-      "rules": []
-    },
-    "folder-reads": {
-      "kind": "http",
-      "python_sources": [
-        "backend/routers/folders.py",
-        "backend/database/folders.py",
-        "backend/database/conversations.py",
-        "backend/models/conversation.py",
-        "backend/models/pre_pairing_quarantine.py",
-        "backend/utils/conversations/transcribing_hold.py",
-        "backend/models/folder.py"
-      ],
-      "routes": [
-        "GET /v1/folders/{folder_id}/conversations"
-      ],
-      "rules": []
     }
   },
   "version": 1

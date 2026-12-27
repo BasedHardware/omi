@@ -139,6 +139,7 @@ allowlist before any client opens.
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
+| speakers | 5 | 4 | 4 | 4 | 4 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
 | synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |

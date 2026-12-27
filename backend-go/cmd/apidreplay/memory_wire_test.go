@@ -12,8 +12,12 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
+func ownerCase(id string) bool {
+	return strings.HasPrefix(id, "speakers-") || strings.HasPrefix(id, "owner-recaps-") || strings.HasPrefix(id, "owner-people-")
+}
+
 func memoryCase(id string) bool {
-	return strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return ownerCase(id) || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
@@ -36,6 +40,9 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	}
 	var reads atomic.Int64
 	t.Cleanup(func() {
+		if ownerCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("Firestore reads exceed Python on %s", id)
+		}
 		if taskIntegrationCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
 			t.Errorf("task integration reads exceed Python budget")
 		}
@@ -87,6 +94,15 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	var body any
 	if err := goBody.Decode(&body); err != nil {
 		t.Fatal(err)
+	}
+	peopleReadEffects(t, id, want)
+	if id == "owner-people-people-foreignsample" {
+		omitForeignLink(t, c.Then.Body)
+		omitForeignLink(t, want.Body)
+	}
+	if strings.HasPrefix(id, "owner-recaps-") {
+		omitRecapFields(c.Then.Body)
+		omitRecapFields(want.Body)
 	}
 	if !same(t, in.mask(body), c.Then.Body) {
 		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, c.Then.Body))
