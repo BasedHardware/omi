@@ -212,6 +212,9 @@ func replayPage(t *testing.T, tap readmodeltest.Tap, in map[string]any, nb neigh
 			// fill only needs the sentinel to end the page truncated.
 			return nil, false, fmt.Errorf("row %s: %w", s.ID, readmodel.ErrBudgetExhausted)
 		}
+		if p.err == "MultipartTranscriptUnreadable" {
+			return nil, false, nil // Python's prepare_listed_conversation leaves this row out.
+		}
 		if p.err != "" {
 			return nil, false, errors.New(p.err)
 		}
