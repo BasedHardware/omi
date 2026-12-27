@@ -118,7 +118,9 @@ func deleteQuietEmpty(tx *docstore.Tx, rows quietRows, ref finalization.Ref, rec
 	if err := tx.Update(recording.path, document{"lifecycle_phase": "discarded", "lifecycle_sequence": recording.sequence + 1, "updated_at": now}); err != nil {
 		return err
 	}
-	if err := tx.Set(tombstone, docstore.ConversationTombstone(ref.ID, rows.row, now)); err != nil {
+	marker := docstore.ConversationTombstone(ref.ID, rows.row, now)
+	marker["empty_recording"] = true // No words were removed, so docstore.CurrentProfile stays valid.
+	if err := tx.Set(tombstone, marker); err != nil {
 		return err
 	}
 	return tx.Delete(rows.conversationPath)

@@ -5,8 +5,11 @@ import json
 from langchain_core.tools import StructuredTool
 from database import chat as chat_db
 from database.chat_context_reads import get_recent_activity as recent_activity
+from database.conversation_sources import reusable_messages
 
 __all__ = ['recent_activity', 'summarize', 'history_tool', 'search_history']
+MATCHES = 20
+MAX_CHECKED = 200
 from utils.executors import db_executor, run_blocking
 from utils.llm.clients import get_llm
 from utils.llm.shaped_agent import Mount, Budget, Turn, run_loop
@@ -44,10 +47,15 @@ def history_tool(uid):
 def search_history(uid, query):
     if not query.strip():
         return []
-    matches = []
+    matches, pending, checked = [], [], 0
     for row in chat_db.iter_all_messages(uid, batch_size=100):
         if query.casefold() in row.get('text', '').casefold():
-            matches.append(row)
-            if len(matches) == 20:
-                break
+            pending.append(row)
+            if len(matches) + len(pending) == MATCHES:
+                matches += reusable_messages(uid, pending, client=chat_db.db)
+                checked += len(pending)
+                pending = []
+                if len(matches) == MATCHES or checked >= MAX_CHECKED:
+                    break
+    matches += reusable_messages(uid, pending, client=chat_db.db)
     return list(reversed(matches))

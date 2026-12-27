@@ -60,7 +60,7 @@ def _make_app():
 
 def test_malformed_message_does_not_abort_proactive_notification(proactive_env):
     proactive_env.setattr(
-        app_int, "get_app_messages", lambda uid, app_id, limit=10: [_GOOD_MESSAGE, _MALFORMED_MESSAGE]
+        app_int, "get_app_messages", lambda uid, app_id, limit=10, for_answer=False: [_GOOD_MESSAGE, _MALFORMED_MESSAGE]
     )
 
     result = app_int._process_proactive_notification(
@@ -71,7 +71,9 @@ def test_malformed_message_does_not_abort_proactive_notification(proactive_env):
 
 
 def test_all_messages_malformed_still_sends(proactive_env):
-    proactive_env.setattr(app_int, "get_app_messages", lambda uid, app_id, limit=10: [_MALFORMED_MESSAGE])
+    proactive_env.setattr(
+        app_int, "get_app_messages", lambda uid, app_id, limit=10, for_answer=False: [_MALFORMED_MESSAGE]
+    )
 
     result = app_int._process_proactive_notification(
         "uid-2", _make_app(), {"prompt": "context: {{user_chat}}", "params": ["user_chat"]}

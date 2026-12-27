@@ -50,14 +50,21 @@ func (p *mcpReads) otherRead(ctx context.Context, c apix.Call, tool string, q mc
 }
 
 func (p *mcpReads) profile(ctx context.Context, c apix.Call) (mcpRow, error) {
-	var root struct {
-		Profile map[string]any `firestore:"ai_user_profile"`
-	}
-	_, err := p.docs.ReadTenantRoot(ctx, c, []string{"ai_user_profile"}, &root)
+	var r mcpRow
+	err := p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		var root struct {
+			Profile map[string]any `firestore:"ai_user_profile"`
+		}
+		if _, readErr := tx.Get(nil, &root); readErr != nil {
+			return readErr
+		}
+		var checkErr error
+		r, checkErr = tx.CurrentProfile(root.Profile)
+		return checkErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	r := root.Profile
 	if !visibleMCPRow(r) || mcpString(r, "profile_text") == "" {
 		return mcpRow{"profile": nil, "message": "No profile has been generated for this user yet."}, nil
 	}

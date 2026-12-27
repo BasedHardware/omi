@@ -33,6 +33,9 @@ def sources(monkeypatch):
     document = client.collection.return_value.document.return_value.get.return_value
     document.exists = True
     document.to_dict.return_value = {}
+    deleted = client.collection.return_value.document.return_value.collection.return_value
+    deleted.where.return_value = deleted  # A second check asks for newer records only.
+    deleted.select.return_value.limit.return_value.stream.return_value = []
     cache = Mock()
     monkeypatch.setattr(auth, '_firebase_get_user', firebase)
     monkeypatch.setattr(auth, 'get_firestore_client', Mock(return_value=client))
@@ -144,6 +147,39 @@ def test_resolved_identity_reaches_api_and_both_transcripts(sources):
     assert 'David' in transcript_for_llm.conversation_transcript_for_llm('u', conversation)
     _, speaker_map = transcript_for_llm.conversation_transcript_and_speaker_map('u', conversation)
     assert speaker_map == {'c0': 'David'}
+
+
+def test_two_transcripts_of_one_conversation_look_the_name_up_once(sources, monkeypatch):
+    sources.document.to_dict.return_value = {'ai_user_profile': {'profile_text': '- David Zhang is an engineer.'}}
+    checked = Mock(side_effect=lambda uid, profile, **_: profile)
+    monkeypatch.setattr(auth, 'usable_profile', checked)
+    segment = TranscriptSegment(
+        id='s1', text='Hello.', speaker_id=0, is_user=True, start=0, end=2, speaker_match_source='conversation_voice'
+    )
+    conversation = SimpleNamespace(
+        transcript_segments=[segment],
+        get_transcript=lambda timestamps, people, user_name: f'{user_name}: Hello.',
+    )
+    normal, _, speaker_map = transcript_for_llm.conversation_transcripts_for_llm('u', conversation)
+    assert 'David' in normal and speaker_map == {'c0': 'David'}
+    assert checked.call_count == 1
+
+
+@pytest.mark.parametrize(
+    'profile,checks,expected',
+    [
+        ({'profile_text': '- enjoys hiking'}, 0, None),
+        ({'profile_text': '- David Zhang'}, 1, None),
+        ({'profile_text': '- enjoys hiking', 'user_text': '- Alice Example'}, 1, 'Alice'),
+    ],
+)
+def test_a_profile_is_checked_for_deletions_only_if_it_holds_a_name(sources, monkeypatch, profile, checks, expected):
+    """Each is retired here, so what counts is the person's own text."""
+    sources.document.to_dict.return_value = {'ai_user_profile': profile}
+    checked = Mock(return_value={'profile_text': profile.get('user_text')})
+    monkeypatch.setattr(auth, 'usable_profile', checked)
+    assert auth.get_user_name('u', use_default=False) == expected
+    assert checked.call_count == checks
 
 
 def test_absent_firebase_user_still_uses_ai_identity(sources):

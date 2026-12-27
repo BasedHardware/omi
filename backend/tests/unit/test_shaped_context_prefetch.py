@@ -29,7 +29,11 @@ def reads(monkeypatch):
 def install_reads(
     monkeypatch, summary_gate, digest_gate, *, failure=None, summary_text='Saved continuity', validation_failure=None
 ):
-    store = SimpleNamespace(load_for_turn=lambda *a: None, validate_for_turn=lambda *a: None)
+    store = SimpleNamespace(
+        load_for_turn=lambda *a: None,
+        validate_for_turn=lambda *a: None,
+        assert_nothing_deleted_for_turn=lambda *a: None,
+    )
     monkeypatch.setattr(context, 'ChatContextStore', lambda: store)
     started = set()
 
@@ -45,6 +49,8 @@ def install_reads(
         if function == store.validate_for_turn:
             if validation_failure is not None:
                 raise validation_failure
+            return None
+        if function == store.assert_nothing_deleted_for_turn:
             return None
         assert function is context.recent_activity
         started.add('digest')

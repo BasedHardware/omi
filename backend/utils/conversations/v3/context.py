@@ -42,9 +42,9 @@ def summary(uid, conversation, language, tz):
 
 
 def outline_sources(uid, groups):
-    """One second and at most 53 documents per reconcile, no queued work.
+    """One second and at most 54 documents per reconcile, no queued work.
 
-    Reads run in order profile, people, titles. When the budget runs out part way, the sources already read
+    Reads run in order profile (with its deletion check), people, titles. When the budget runs out part way, the sources already read
     are kept (SCA-8153): the outline loses only what did not arrive, not the whole background."""
     from database import conversations_v3_context as sources
 
@@ -57,7 +57,7 @@ def outline_sources(uid, groups):
     def load():
         stage = 'profile'
         try:
-            budget = ListReadBudget(deadline_monotonic=deadline, max_documents=53, strict_documents=True)
+            budget = ListReadBudget(deadline_monotonic=deadline, max_documents=54, strict_documents=True)
             profile = sources.profile(uid, budget)
             loaded['profile'] = profile
             stage = 'people'

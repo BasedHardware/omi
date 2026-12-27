@@ -1,4 +1,4 @@
-from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources
+from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources, reusable_messages
 from database.chat_history_window import (
     cache_aligned_history_limit as cache_aligned_history_limit,
 )
@@ -365,7 +365,7 @@ def add_summary_message(text: str, uid: str) -> Message:
 
 @prepare_for_read(decrypt_func=_prepare_message_for_read)
 def get_app_messages(
-    uid: str, app_id: str, limit: int = 20, include_conversations: bool = False
+    uid: str, app_id: str, limit: int = 20, include_conversations: bool = False, for_answer: bool = False
 ) -> List[Dict[str, Any]]:
     """Return an app's newest visible messages, up to ``limit``.
 
@@ -427,6 +427,8 @@ def get_app_messages(
         if len(documents) < batch_limit:
             break
 
+    if for_answer:
+        return reusable_messages(uid, messages, client=db)
     conversations_id = filter_chat_sources(uid, messages, client=db)
     if not include_conversations:
         return messages
@@ -459,6 +461,8 @@ def get_messages(
     include_conversations: bool = False,
     app_id: Optional[str] = None,
     chat_session_id: Optional[str] = None,
+    for_answer: bool = False,
+    caller_checks_sources: bool = False,
     *,
     budget: Optional[ListReadBudget] = None,
 ) -> List[Dict[str, Any]]:
@@ -471,6 +475,11 @@ def get_messages(
     spirit as ``get_messages_reconcile_page``) until ``offset`` visible rows are
     skipped and ``limit`` visible rows are collected. Automatic rows do not
     consume that budget; a finite automatic prefix cannot masquerade as EOF.
+
+    ``for_answer`` is for text a model reads, not for a chat screen: answers that cite
+    a deleted conversation are left out, so the page can be shorter than ``limit``.
+    ``caller_checks_sources`` returns the stored rows for an offset pager, which counts them
+    before it passes them through ``reusable_messages`` itself.
     """
     logger.info(f'get_messages {uid} {limit} {offset} {app_id} {include_conversations}')
     user_ref = db.collection('users').document(uid)
@@ -538,6 +547,10 @@ def get_messages(
     # Reaching the scan ceiling without the lookahead does not establish end of history.
     if budget is not None and scanned >= scan_budget and len(messages) < limit:
         raise ListReadBudgetExhausted('documents')
+    if caller_checks_sources:
+        return messages
+    if for_answer:
+        return reusable_messages(uid, messages, client=db)
     conversations_id = filter_chat_sources(uid, messages, client=db, budget=budget)
     if not include_conversations:
         return messages
@@ -667,6 +680,22 @@ def get_messages_reconcile_page(
         next_cursor = None
     filter_chat_sources(uid, messages, client=db)
     return messages, next_cursor, has_more
+
+
+def iter_main_chat_batches(uid: str, first: int, *, budget: ListReadBudget) -> Iterator[List[Dict[str, Any]]]:
+    """The rows ``get_messages`` pages through with ``caller_checks_sources``, newest first, each read once."""
+    messages = db.collection('users').document(uid).collection('messages')
+    query: Any = messages.where(filter=FieldFilter('plugin_id', '==', None))
+    query = query.order_by('created_at', direction=firestore.Query.DESCENDING)
+    size, page = first, query
+    while True:
+        documents = budgeted_stream_list(page.limit(size), budget)
+        rows = [typed_message_document(document) for document in documents]
+        shown = [row for row in rows if not is_automatic_chat_message(row) and row.get('reported') is not True]
+        yield [_prepare_message_for_read(row, uid) or row for row in shown]
+        if len(documents) < size:
+            return
+        size, page = 100, query.start_after(documents[-1])
 
 
 def iter_all_messages(uid: str, batch_size: int = 1000) -> Iterator[Dict[str, Any]]:
