@@ -365,7 +365,15 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// Count-only operator feedback for the UI lane; no per-row repair gesture.
   WalRefusalSummary get refusalSummary => derivedWals.refusalSummary();
 
-  int get terminallyFailedWalsCount => derivedWals.statusCounts[WalStatus.uploadRejected] ?? 0;
+  /// Whether an upload pass has anything to do. A refused recording leaves the pending list, so the
+  /// list of failures is asked too: without that, a refusal alone would never wake its daily retry.
+  @visibleForTesting
+  static bool hasTransferWork(WalDerivedViews views) =>
+      views.legacyPending.any((wal) => !wal.holdForUser && wal.movingToCloud) ||
+      views.uploaded.isNotEmpty ||
+      views.listedFailed.any(isAutoUploadEligible);
+
+  int get terminallyFailedWalsCount => derivedWals.displayCounts[WalSyncDisplayState.uploadRejected] ?? 0;
 
   int get retryingWalsCount => _countWhere((s) => s == WalSyncDisplayState.retrying);
 
@@ -711,10 +719,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         },
         networkChanges: ConnectivityService().onNetworkChange,
         hasAcceptedJobs: () => _isCurrent(generation) && phone.hasUploadedWals,
-        hasPendingWork: () =>
-            pendingWals.any((wal) => !wal.holdForUser && wal.movingToCloud) ||
-            uploadedWals.isNotEmpty ||
-            refusedWals.any(isAutoUploadEligible),
+        hasPendingWork: () => hasTransferWork(derivedWals),
         onPassTimedOut: _onTransferPassTimedOut,
         backlogPaced: _backlogPaced,
       );

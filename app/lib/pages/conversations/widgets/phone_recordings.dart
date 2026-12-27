@@ -24,7 +24,10 @@ String idleSyncTitle(SyncProvider sync, AppLocalizations l, {HeldOnPhone? held})
   if (held != null && held.unresolved) return l.syncCardNoNewRecordings;
   final heldSeconds = held?.availableSeconds;
   if (heldSeconds != null) return heldOnPhoneTitle(heldSeconds, l);
-  return sync.hasPhoneOnlyPending || sync.derivedWals.hasPhoneKeptWaiting || sync.uploadedWals.any((w) => w.serverHeld)
+  return sync.hasPhoneOnlyPending ||
+          sync.derivedWals.hasPhoneKeptWaiting ||
+          sync.terminallyFailedWalsCount > 0 ||
+          sync.uploadedWals.any((w) => w.serverHeld)
       ? l.syncCardNoNewRecordings
       : l.syncCardAllBackedUp;
 }

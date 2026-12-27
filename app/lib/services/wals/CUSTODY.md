@@ -601,6 +601,17 @@ bounded reason and status. `SyncProvider.refusalSummary` exposes count, seconds,
 reported count and `userActionCanHelp=false`; refused rows do not enter user
 attention or offer Retry. Original audio remains in the full inventory.
 
+Both Offline Sync screens list every refused recording with its reason, and neither says
+"All recordings synced" while one is there. A 409 that leaves the file on the phone
+(`SyncUploadHttpException.keepsAudioOnPhone`) keeps the row `miss`, so the row remembers it
+(`Wal.refusedByServer`, saved as `refused_by_server`) and displays as `uploadRejected`, also when it
+is a backup copy of a saved conversation. A record wait, an acceptance or a status change ends it; a
+later 5xx does not. The three-tab screen shows refusals under Failed
+(`WalDerivedViews.listedFailed`), without counting them as attention. The gate alone decides when the
+file is offered again, and `SyncProvider.hasTransferWork` keeps such a row waking the automatic
+passes. Rows refused before this field existed get it with their next answer.
+Guard: `test/unit/refused_recording_views_test.dart`, `test/widgets/offline_sync_refused_rows_test.dart`.
+
 The Catching up dates cover the latest contiguous pending run on one local day.
 Old uploaded handles contribute dates only after a recent authoritative pending
 reply. Completion acknowledges custody; confirmed absence requeues intact audio
@@ -626,7 +637,7 @@ copy is a cloud copy being checked (`walIsConversationCopy`: linked to a saved c
 by `record_capture_pending`) or a phone-only copy linked to one (`WalProcessing.phoneBackup`). When
 on the pendant, waiting to upload, transcribing and untranscribed phone-only audio are all zero,
 Offline Sync and On the Way show the synced state even with backup copies on disk; neither lists
-them as pending. Sync details shows only Your Omi, On your Omi, Waiting to upload, Transcribing and,
+them as pending. A backup copy the server refused is the exception (see Upload refusals and attention). Sync details shows only Your Omi, On your Omi, Waiting to upload, Transcribing and,
 when untranscribed phone-only audio exists, On-device only (never `phoneBackup`); backup-copy
 duration goes only into "Copy details for support". Display only: disk custody, retention,
 deletion, `WalProcessing`, upload eligibility and the record-wait pacing above are unchanged, and

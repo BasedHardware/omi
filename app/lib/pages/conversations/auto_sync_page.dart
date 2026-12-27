@@ -1059,7 +1059,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     return state == WalSyncDisplayState.corrupted ||
         state == WalSyncDisplayState.outsideRecoveryWindow ||
         state == WalSyncDisplayState.unsupportedAudio ||
-        (state == WalSyncDisplayState.uploadRejected);
+        // The server may still take a file it asked the phone to keep: no Delete button for that one.
+        (state == WalSyncDisplayState.uploadRejected && !wal.refusedByServer);
   }
 
   Future<void> _confirmDeleteWals(List<Wal> wals) async {

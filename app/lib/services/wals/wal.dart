@@ -277,6 +277,7 @@ class Wal implements CustodyIndexRow {
     // A row that returns to custody is no longer released by its transcript; the next release decides.
     if (value != WalStatus.synced && _audioEvidence == WalAudioEvidence.transcriptOnly) _audioEvidence = null;
     if (value != WalStatus.miss) {
+      _refusedByServer = false;
       _recordWaitCopy = false;
       _recordWaitLongAnswers = 0;
       _recordWaitUntil = 0;
@@ -1007,6 +1008,13 @@ class Wal implements CustodyIndexRow {
   bool _recordWaitCopy;
   bool get recordWaitCopy => _recordWaitCopy;
 
+  /// The server refused this recording's upload (409) and asked the phone to keep the file. The row
+  /// stays `miss`, because the upload gate may offer it again. Until the server takes it or answers with
+  /// the record wait, it reads as refused ([WalSyncDisplayState.uploadRejected]), never as waiting its
+  /// turn. Display only: custody, deletion, retention and retries never read it.
+  bool _refusedByServer;
+  bool get refusedByServer => _refusedByServer;
+
   /// How many of those answers in a row carried the server's longest hint. An answer
   /// with a shorter hint (a fresh check that can still pass) starts the count again.
   int _recordWaitLongAnswers;
@@ -1032,15 +1040,20 @@ class Wal implements CustodyIndexRow {
     final until = longAnswers > walRecordWaitLongAfterAnswers ? nowSeconds + walRecordWaitLongSeconds : 0;
     if (_recordWaitCopy && longAnswers == _recordWaitLongAnswers && until == _recordWaitUntil) return;
     _changing();
+    _refusedByServer = false;
     _recordWaitCopy = true;
     _recordWaitLongAnswers = longAnswers;
     _recordWaitUntil = until;
     _changed();
   }
 
-  void clearRecordWait() {
-    if (!_recordWaitCopy && _recordWaitLongAnswers == 0 && _recordWaitUntil == 0) return;
+  /// Any other answer ends the record wait. [refused] marks the 409 that leaves the file on the phone; a
+  /// later 5xx or sign-in error does not take that refusal back.
+  void clearRecordWait({bool refused = false}) {
+    refused = refused || _refusedByServer;
+    if (refused == _refusedByServer && !_recordWaitCopy && _recordWaitLongAnswers == 0 && _recordWaitUntil == 0) return;
     _changing();
+    _refusedByServer = refused;
     _recordWaitCopy = false;
     _recordWaitLongAnswers = 0;
     _recordWaitUntil = 0;
@@ -1182,6 +1195,7 @@ class Wal implements CustodyIndexRow {
       case WalStatus.uploadRejected:
         return WalSyncDisplayState.uploadRejected;
       case WalStatus.miss:
+        if (_refusedByServer && !onDeviceOnly) return WalSyncDisplayState.uploadRejected;
         if (retryCount >= walMaxAutoRetries) return WalSyncDisplayState.failed;
         if (retryCount > 0) return WalSyncDisplayState.retrying;
         return WalSyncDisplayState.waiting;
@@ -1312,6 +1326,7 @@ class Wal implements CustodyIndexRow {
     String? custodyDigest,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
+    bool refusedByServer = false,
     bool recordWaitCopy = false,
     int recordWaitLongAnswers = 0,
     int recordWaitUntil = 0,
@@ -1382,6 +1397,7 @@ class Wal implements CustodyIndexRow {
         _custodyDigest = custodyDigest,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
+        _refusedByServer = status == WalStatus.miss && refusedByServer,
         _recordWaitCopy = status == WalStatus.miss && recordWaitCopy,
         _recordWaitLongAnswers =
             status == WalStatus.miss && recordWaitCopy && recordWaitLongAnswers > 0 ? recordWaitLongAnswers : 0,
@@ -1474,6 +1490,7 @@ class Wal implements CustodyIndexRow {
       custodyDigest: json['custody_sha256'] is String ? json['custody_sha256'] as String : null,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
+      refusedByServer: json['refused_by_server'] == true,
       recordWaitCopy: json['record_wait_copy'] == true,
       recordWaitLongAnswers: json['record_wait_long_answers'] is int ? json['record_wait_long_answers'] as int : 0,
       recordWaitUntil: json['record_wait_until'] is int ? json['record_wait_until'] as int : 0,
@@ -1564,6 +1581,7 @@ class Wal implements CustodyIndexRow {
       if (custodyDigest != null) 'custody_sha256': custodyDigest,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
+      if (refusedByServer) 'refused_by_server': true,
       if (recordWaitCopy) 'record_wait_copy': true,
       if (recordWaitLongAnswers > 0) 'record_wait_long_answers': recordWaitLongAnswers,
       if (recordWaitUntil > 0) 'record_wait_until': recordWaitUntil,
@@ -1653,6 +1671,7 @@ class Wal implements CustodyIndexRow {
     if (custodyDigest != null) h = _mixFingerprint(h, custodyDigest.hashCode);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
+    h = _mixFingerprint(h, refusedByServer ? 1 : 0);
     h = _mixFingerprint(h, recordWaitCopy ? 1 : 0);
     h = _mixFingerprint(h, recordWaitLongAnswers);
     h = _mixFingerprint(h, recordWaitUntil);

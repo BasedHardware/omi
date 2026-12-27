@@ -1487,6 +1487,54 @@ void main() {
       expect(copy.recordWaitUntil, 0);
     });
 
+    SyncUploadHttpException conflict(String code) =>
+        SyncUploadHttpException.refused(http.Response('{"code":"$code"}', 409));
+
+    for (final code in ['record_capture_conflict', 'record_capture_privacy_blocked', 'record_capture_byok_conflict']) {
+      test('409 $code keeps the file and reads as refused, also after a restart', () async {
+        final sync = ledger();
+        final copy = await seed(sync);
+        answer = () => conflict(code);
+        await sync.syncAll();
+        expect(posts, hasLength(1));
+        expect(copy.status, WalStatus.miss, reason: 'the gate still owns when it is offered again');
+        expect(copy.syncDisplayState, WalSyncDisplayState.uploadRejected);
+        expect((await WalFileManager.loadWals()).single.syncDisplayState, WalSyncDisplayState.uploadRejected);
+        expect(File('${tempDir.path}/copy.bin').readAsBytesSync(), [1, 0, 0, 0, 42]);
+      });
+    }
+
+    test('a refused conflict is offered again after a day and ends only when it is accepted', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      answer = () => conflict('record_capture_conflict');
+      await sync.syncAll();
+      now = now.add(const Duration(hours: 23));
+      await sync.syncAll();
+      expect(posts, hasLength(1));
+
+      answer = () => const SyncUploadHttpException(500, 'unavailable');
+      now = now.add(const Duration(hours: 1));
+      await sync.syncAll();
+      expect(posts, hasLength(2));
+      expect(copy.syncDisplayState, WalSyncDisplayState.uploadRejected, reason: 'an outage takes no refusal back');
+
+      answer = () => null;
+      now = now.add(const Duration(days: 1));
+      await sync.syncAll();
+      expect(copy.status, WalStatus.uploaded);
+      expect(copy.refusedByServer, isFalse);
+    });
+
+    test('a 409 without a code that keeps the file is not a refusal', () async {
+      final sync = ledger();
+      final copy = await seed(sync);
+      answer = () => conflict('capture_manifest_mismatch');
+      await sync.syncAll();
+      expect(posts, hasLength(1));
+      expect(copy.refusedByServer, isFalse);
+    });
+
     test('repeated missing-job 503s preserve the only local copy across restarts and daily retries', () async {
       var sync = ledger();
       await seed(sync);

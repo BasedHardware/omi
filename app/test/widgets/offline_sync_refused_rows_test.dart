@@ -1,0 +1,148 @@
+// A recording the server refused (400, 409 or 413) is listed on both Offline Sync screens with its
+// reason. Render evidence: --dart-define=OMI_RENDER_OUTPUT=<dir> writes the PNGs.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/env/env.dart';
+import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/pages/conversations/sync_page.dart';
+import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/wals/storage_clear.dart';
+import 'package:omi/services/wals/wal.dart';
+
+import '../../integration_test/visual_audit/fakes.dart';
+import '../helpers/render_shells.dart';
+
+class _EnvFields implements EnvFields {
+  const _EnvFields();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Sync extends InertSyncProvider {
+  _Sync(this.wals);
+  final List<Wal> wals;
+  @override
+  SyncState get syncState => const SyncState();
+  @override
+  List<Wal> get allWals => wals;
+  @override
+  List<Wal> get displaySortedWals => wals;
+  @override
+  StorageAmounts get storageAmounts => StorageAmounts.of(wals);
+  @override
+  WalStatusFilter statusFilter = WalStatusFilter.pending;
+  @override
+  void setStatusFilter(WalStatusFilter filter) {
+    statusFilter = filter;
+    notifyListeners();
+  }
+
+  @override
+  String? get syncError => null;
+  @override
+  Wal? get failedWal => null;
+  @override
+  bool get isSyncing => false;
+  @override
+  bool get isLoadingWals => false;
+  @override
+  bool get isRateLimited => false;
+  @override
+  bool get syncCompleted => false;
+  @override
+  Future<void> refreshWals() async {}
+  @override
+  bool canPlayOrShareWal(Wal wal) => true;
+}
+
+final _newest = DateTime.now().subtract(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000;
+
+/// One saved row as the phone's index stores it, [hours] before the newest.
+Wal _row(int hours, WalStatus status, [Map<String, Object?> stored = const {}]) => Wal.fromJson({
+      'timer_start': _newest - hours * 3600,
+      'codec': 'opus',
+      'channel': 1,
+      'sample_rate': 16000,
+      'seconds': 240,
+      'status': status.name,
+      'storage': WalStorage.disk.name,
+      'device': 'omi-1',
+      'owner_uid': 'owner',
+      'file_path': 'audio_omi_$hours.bin',
+      ...stored,
+    });
+
+Wal _refused(int hours, String reason, int code) =>
+    _row(hours, WalStatus.uploadRejected, {'upload_rejection_reason': reason, 'upload_rejection_status_code': code});
+
+/// A 409 leaves the row `miss`; here it also names the conversation it was recorded for.
+Wal _kept(int hours, {String? conversation = 'conv'}) =>
+    _row(hours, WalStatus.miss, {'conversation_id': conversation, 'refused_by_server': true});
+
+void main() {
+  setUpAll(() async {
+    Env.init(const _EnvFields());
+    await loadFonts();
+  });
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({'uid': 'owner'});
+    await SharedPreferencesUtil.init();
+  });
+
+  Future<void> pump(WidgetTester tester, Widget page, List<Wal> rows) => pumpRenderApp(tester, page,
+      viewport: const Size(390, 1040),
+      providers: [ChangeNotifierProvider<SyncProvider>(create: (_) => _Sync(rows))],
+      settleFrames: 10);
+
+  final pages = <String, (Widget Function(), bool classic)>{
+    'two-tabs': (() => const AutoSyncPage(), false),
+    'three-tabs': (() => const SyncPage(), true),
+  };
+  for (final MapEntry(key: name, value: (page, classic)) in pages.entries) {
+    testWidgets('$name lists every refused recording with its reason', (tester) async {
+      await pump(tester, page(), [
+        _refused(0, WalUploadRejection.serverRefused, 400),
+        _kept(3),
+        _refused(6, WalUploadRejection.tooLarge, 413),
+        _refused(9, WalUploadRejection.invalidCaptureTime, 400),
+      ]);
+      if (classic) await captureRenderFrame(tester, 'refused-$name-pending');
+      if (classic) {
+        await tester.tap(find.textContaining('Failed'));
+        await settleRenderFrames(tester, frames: 10);
+      }
+      await captureRenderFrame(tester, 'refused-$name');
+      expect(find.text('Rejected by server'), findsNWidgets(2));
+      expect(find.text('Too large'), findsOneWidget);
+      expect(find.text('Invalid recording date'), findsOneWidget);
+      expect(find.text('All recordings synced'), findsNothing);
+      expect(find.text('All caught up'), findsNothing);
+      expect(find.textContaining('Needs attention'), findsNothing);
+      expect(find.text('Try Again'), findsNothing);
+    });
+
+    testWidgets('$name does not offer to delete audio the server may still take', (tester) async {
+      await pump(tester, page(), [_kept(0), _kept(3, conversation: null)]);
+      if (classic) {
+        await tester.tap(find.textContaining('Failed'));
+        await settleRenderFrames(tester, frames: 10);
+      }
+      expect(find.text('Rejected by server'), findsNWidgets(2));
+      expect(find.text('Delete'), findsNothing);
+    });
+
+    testWidgets('$name keeps an ordinary backup copy out of the list', (tester) async {
+      await pump(tester, page(), [
+        _row(0, WalStatus.miss, {'conversation_id': 'conv'}),
+        _row(3, WalStatus.miss, {'record_wait_copy': true}),
+      ]);
+      expect(find.text('All recordings synced'), findsOneWidget);
+      expect(find.text('Rejected by server'), findsNothing);
+    });
+  }
+}

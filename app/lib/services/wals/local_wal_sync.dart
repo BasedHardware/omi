@@ -789,7 +789,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   bool _recordWaitHolds(Wal wal, int nowSeconds, [WalCoverageTurn? coverage]) =>
       wal.recordWaitHolds(nowSeconds) && !(coverage ?? syncWalCoverageTurn()).recoveryDue(_coverageName(wal));
 
-  /// Keeps each recording's record-wait streak in step with the answer its upload just got.
+  /// Keeps each recording's record-wait streak and refusal in step with the answer its upload just got.
   /// The gate's own pre-dispatch wait is not an answer and changes nothing.
   void _noteUploadAnswer(Iterable<Wal> wals, SyncUploadHttpException e) {
     if (e is SyncRecordingWaitException) return;
@@ -798,7 +798,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
     for (final wal in wals) {
       if (wal.status != WalStatus.miss) continue;
-      recordWait ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest) : wal.clearRecordWait();
+      recordWait
+          ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest)
+          : wal.clearRecordWait(refused: e.keepsAudioOnPhone);
     }
   }
 

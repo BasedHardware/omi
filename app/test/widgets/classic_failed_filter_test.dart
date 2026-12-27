@@ -250,9 +250,8 @@ void main() {
     expect(_chip('Failed  1'), findsNothing);
   });
 
-  testWidgets('refused, synced, uploaded and waiting recordings stay out of Failed', (tester) async {
+  testWidgets('synced, uploaded and waiting recordings stay out of Failed', (tester) async {
     final sync = await _pump(tester, [
-      _file(0, status: WalStatus.uploadRejected),
       _file(3600, status: WalStatus.synced),
       _file(7200, status: WalStatus.uploaded),
       _file(10800, retries: 1), // retrying on its own
@@ -263,5 +262,15 @@ void main() {
     await _show(tester, sync, WalStatusFilter.corrupted);
     expect(find.text('No failed recordings'), findsOneWidget);
     expect(find.textContaining('Needs attention'), findsNothing);
+  });
+
+  testWidgets('a refused recording is listed under Failed but not counted as needing attention', (tester) async {
+    final sync = await _pump(tester, [_exhausted(0), _file(3600, status: WalStatus.uploadRejected)]);
+    expect(find.text('Needs attention · 1 recording'), findsOneWidget);
+    expect(_chip('Failed  2'), findsOneWidget);
+
+    await _show(tester, sync, WalStatusFilter.corrupted);
+    expect(find.text('Rejected by server'), findsOneWidget);
+    expect(find.text('Try Again'), findsOneWidget, reason: 'no upload the user starts can change a refusal');
   });
 }

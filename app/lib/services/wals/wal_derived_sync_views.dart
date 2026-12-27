@@ -46,7 +46,7 @@ mixin WalDerivedSyncViews on ChangeNotifier implements SyncProvider {
   @override
   int get needsAttentionWalsCount => attentionWals.length;
   @override
-  int get terminallyFailedWalsCount => refusedWals.length;
+  int get terminallyFailedWalsCount => derivedWals.displayCounts[WalSyncDisplayState.uploadRejected] ?? 0;
   @override
   WalRefusalSummary get refusalSummary => derivedWals.refusalSummary();
 
