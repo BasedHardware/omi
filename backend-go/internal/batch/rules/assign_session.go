@@ -44,10 +44,11 @@ func sessionCover(spans []SessionSpan) []assignmentRange {
 // sessionLines is the transcript being rebuilt, in order. It indexes each line by scope and
 // time once, because a long recording has thousands of spans and of lines.
 type sessionLines struct {
-	rows   []AssignmentRow // nil once replaced
-	owned  map[string][]int
-	other  []sessionLineTime // lines no upload wrote
-	origin float64
+	rows     []AssignmentRow // nil once replaced
+	owned    map[string][]int
+	fallback map[string]string
+	other    []sessionLineTime // lines no upload wrote
+	origin   float64
 }
 
 type sessionLineTime struct {
@@ -58,6 +59,9 @@ type sessionLineTime struct {
 func (l *sessionLines) add(rows []AssignmentRow) {
 	for _, row := range rows {
 		at, source := len(l.rows), assignText(row, "speaker_id_scope")
+		if scope, ok := l.fallback[source]; ok {
+			source = scope
+		}
 		l.rows = append(l.rows, row)
 		l.owned[source] = append(l.owned[source], at)
 		if !strings.HasPrefix(source, "final:batch:") {
@@ -164,6 +168,14 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 	}
 	cover := sessionCover(spans)
 	lines := sessionLines{owned: make(map[string][]int), origin: newOrigin}
+	// Without diarization a vendor chunk emits sync:<key>. Index it
+	// under its own span, leaving unrelated legacy sync lines replaceable.
+	lines.fallback = make(map[string]string)
+	for _, span := range spans {
+		if key, ok := strings.CutPrefix(span.Scope, "final:batch:"); ok {
+			lines.fallback["sync:"+key] = span.Scope
+		}
+	}
 	lines.add(segments)
 	for _, span := range spans {
 		covered := lines.take(span, cover)
