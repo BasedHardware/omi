@@ -163,6 +163,21 @@ void main() {
     expect(WalFileManager.sqliteColdBefore, _t0 + 130 * 60);
   });
 
+  test('a mixed first page and its continuation share the same order when sequence numbers tie', () async {
+    await seed([for (var i = 0; i < 240; i++) _row(i, status: i.isEven ? WalStatus.miss : WalStatus.synced)]);
+    raw('UPDATE wals SET seq=1');
+    final previous = WalFileManager.warmTerminalRows;
+    addTearDown(() => WalFileManager.warmTerminalRows = previous);
+    WalFileManager.warmTerminalRows = 10;
+    WalFileManager.ledgerPartRows = 13;
+    final sync = await launch();
+    final loaded = starts(sync.testWals);
+    expect(loaded..sort(), [
+      for (var i = 0; i < 240; i++)
+        if (i.isEven || i >= 220) i
+    ]);
+  });
+
   test('a commit between two parts starts the load again', () async {
     await seed([for (var i = 0; i < 20; i++) _row(i)]);
     WalFileManager.ledgerPartRows = 7;

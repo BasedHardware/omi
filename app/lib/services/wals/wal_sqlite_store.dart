@@ -513,14 +513,34 @@ class WalSqliteStore {
       visit(row['row_key'] as String, _decode(row['payload_json']));
     }
 
-    // wals_seq includes the primary key on this WITHOUT ROWID table. Seek
-    // directly to the next page instead of sorting the pending rows again.
-    final warm = coldBefore == null ? '' : ' AND (resident=1 OR timer_start >= ?)';
-    _eachRow(
-        'SELECT row_key, seq, payload_json FROM wals WHERE (seq, row_key) > (?, ?)$warm '
-        'ORDER BY seq, row_key LIMIT ?',
-        [from.seq, from.rowKey, if (coldBefore != null) coldBefore, max],
-        decoded);
+    if (coldBefore != null && after == null) {
+      // Most ledgers fit in one page behind years of finished recordings.
+      // Seek both ranges in wals_terminal_recent and sort only keys. Looking
+      // up each payload by sequence instead would visit the entire history.
+      final keys = _db.select(
+          'SELECT row_key, seq FROM wals INDEXED BY wals_terminal_recent WHERE resident=1 '
+          'UNION ALL SELECT row_key, seq FROM wals INDEXED BY wals_terminal_recent '
+          'WHERE resident=0 AND timer_start >= ? '
+          'ORDER BY seq, row_key LIMIT ?',
+          [coldBefore, max]);
+      final byKey = _db.prepare('SELECT row_key, seq, payload_json FROM wals WHERE row_key=?');
+      try {
+        for (final key in keys) {
+          decoded(byKey.select([key['row_key']]).single);
+        }
+      } finally {
+        byKey.dispose();
+      }
+    } else {
+      // A large pending list seeks forward in wals_seq instead of sorting
+      // all remaining keys again on every page.
+      final warm = coldBefore == null ? '' : ' AND (resident=1 OR timer_start >= ?)';
+      _eachRow(
+          'SELECT row_key, seq, payload_json FROM wals WHERE (seq, row_key) > (?, ?)$warm '
+          'ORDER BY seq, row_key LIMIT ?',
+          [from.seq, from.rowKey, if (coldBefore != null) coldBefore, max],
+          decoded);
+    }
     return visited == limit ? last : null;
   }
 
