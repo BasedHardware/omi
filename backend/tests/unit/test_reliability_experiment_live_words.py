@@ -614,7 +614,8 @@ async def test_fallback_daily_limit_closes_active_session_and_refuses_reconnect(
 async def test_fallback_short_sessions_accumulate_daily_budget_on_shutdown(fallback, monkeypatch):
     redis = FakeAsyncRedis()
     monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
-    monkeypatch.setattr(module, 'FALLBACK_DAILY_MAX_SECONDS', 15)
+    monkeypatch.setattr(module, 'FALLBACK_DAILY_MAX_SECONDS', 20)
+    monkeypatch.setattr(module, 'FALLBACK_CONNECT_RESERVE_SECONDS', 10)
 
     for idx in range(2):
         phone = Phone(install=f'short-{idx}')
@@ -640,7 +641,7 @@ async def test_fallback_daily_budget_redis_read_error_fails_closed(fallback, mon
     real_eval = redis.eval
 
     async def broken_eval(script, numkeys, *args):
-        if script == module._DAILY_BUDGET_ADMIT:
+        if script == module._DAILY_BUDGET_RESERVE:
             raise RuntimeError('redis down')
         return await real_eval(script, numkeys, *args)
 
@@ -658,13 +659,17 @@ async def test_fallback_daily_budget_redis_read_error_fails_closed(fallback, mon
 async def test_fallback_daily_budget_charge_error_stops_session_fail_closed(fallback, monkeypatch):
     redis = FakeAsyncRedis()
     real_eval = redis.eval
+    reserve_calls = 0
 
-    async def fail_on_consume(script, numkeys, *args):
-        if script == module._DAILY_BUDGET_CONSUME:
-            raise RuntimeError('redis write failed')
+    async def fail_on_renew(script, numkeys, *args):
+        nonlocal reserve_calls
+        if script == module._DAILY_BUDGET_RESERVE:
+            reserve_calls += 1
+            if reserve_calls > 1:
+                raise RuntimeError('redis write failed')
         return await real_eval(script, numkeys, *args)
 
-    monkeypatch.setattr(redis, 'eval', fail_on_consume)
+    monkeypatch.setattr(redis, 'eval', fail_on_renew)
     monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
 
     phone = Phone()
@@ -675,6 +680,22 @@ async def test_fallback_daily_budget_charge_error_stops_session_fail_closed(fall
     session.provider_opened_at -= 12
     await asyncio.wait_for(task, timeout=2)
     assert phone.closed == (1013, 'budget_unavailable')
+
+
+async def test_fallback_admit_rejects_when_reserve_would_exceed_cap(fallback, monkeypatch):
+    redis = FakeAsyncRedis()
+    key = module._fallback_daily_key('owner')
+    await redis.set(key, '3595')
+    monkeypatch.setattr(module, 'get_async_redis_client', AsyncMock(return_value=redis))
+
+    phone = Phone()
+    with pytest.raises(WebSocketException) as error:
+        await start(phone)
+    assert error.value.code == 1008
+    assert error.value.reason == 'Daily limit reached'
+    assert not phone.accepted
+    assert float(await redis.get(key)) == 3595.0
+    fallback.dial.assert_not_awaited()
 
 
 async def test_fallback_short_provider_streams_charge_before_shutdown(fallback, monkeypatch):

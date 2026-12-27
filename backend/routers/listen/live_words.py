@@ -94,25 +94,24 @@ SLOT_HANDOFF_SECONDS = 8
 SLOT_TTL_SECONDS = SLOT_HANDOFF_SECONDS - 1
 SLOT_RENEW_SECONDS = 2
 SLOT_CLOSE_MARGIN_SECONDS = 3  # Allow the two-second provider abort to finish before expiry.
-# Per-account daily cap on display-only fallback Soniox seconds (1 hour/day; fleet visible total is ~1 h/day).
+# Per-account daily cap on /v4/live-words Soniox seconds (1 hour/day; fleet visible total is ~1 h/day).
+# Every connection and 10 s slice is pre-reserved atomically in Redis so total usage never exceeds the cap.
 FALLBACK_DAILY_MAX_SECONDS = 3600
 FALLBACK_CONNECT_RESERVE_SECONDS = 10
 FALLBACK_DAILY_TTL_SECONDS = 172800
-_DAILY_BUDGET_ADMIT = """
+_DAILY_BUDGET_RESERVE = """
 local used = tonumber(redis.call('GET', KEYS[1]) or '0')
-if used >= tonumber(ARGV[1]) then
+local cap = tonumber(ARGV[1])
+local reserve = tonumber(ARGV[2])
+if used + reserve > cap then
+    if ARGV[4] == '1' and used < cap then
+        redis.call('SET', KEYS[1], tostring(cap), 'EX', tonumber(ARGV[3]))
+    end
     return '-1'
 end
 local total = tonumber(redis.call('INCRBYFLOAT', KEYS[1], ARGV[2]))
 if redis.call('TTL', KEYS[1]) < 0 then
     redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
-end
-return tostring(total)
-"""
-_DAILY_BUDGET_CONSUME = """
-local total = tonumber(redis.call('INCRBYFLOAT', KEYS[1], ARGV[1]))
-if redis.call('TTL', KEYS[1]) < 0 then
-    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
 end
 return tostring(total)
 """
@@ -279,7 +278,7 @@ class LiveWordsSession:
         self.redis = redis
         self.decoder: Any = None
         self.fallback_mode = False
-        self._daily_budget_charged = initial_daily_charged
+        self._daily_budget_reserved = initial_daily_charged
         self.socket: Any = None
         self.opening: asyncio.Task[Any] | None = None
         self.sender: asyncio.Task[Any] | None = None
@@ -331,28 +330,25 @@ class LiveWordsSession:
             if self.fallback_mode and not display_only_live_words_fallback_enabled():
                 self.stop('disabled')
                 break
+            await self._ensure_daily_budget(now)
+            if self.stop_reason is not None:
+                break
             if self.provider_opened_at is not None and now - self.provider_opened_at >= 10:
                 self._meter(now)
-            if self.provider_seconds > self._daily_budget_charged:
-                await self._charge_daily_budget()
-                if self.stop_reason is not None:
-                    break
             if now - self.last_audio_at >= IDLE_SECONDS:
                 self.stop('idle')
                 break
             if self.socket is not None and live_stt_socket_is_dead(self.socket):
                 self._provider_lost()
-                if self.provider_seconds > self._daily_budget_charged:
-                    await self._charge_daily_budget()
-                    if self.stop_reason is not None:
-                        break
+                await self._ensure_daily_budget(now)
+                if self.stop_reason is not None:
+                    break
             elif self.socket is not None and now - self.last_audio_at >= PROVIDER_IDLE_SECONDS:
                 # Quiet: give the provider stream back and keep the phone's connection.
                 self._retire_provider('provider_idle')
-                if self.provider_seconds > self._daily_budget_charged:
-                    await self._charge_daily_budget()
-                    if self.stop_reason is not None:
-                        break
+                await self._ensure_daily_budget(now)
+                if self.stop_reason is not None:
+                    break
             await self._cut_retired(now)
             if self.pending:
                 self._dial()
@@ -390,7 +386,7 @@ class LiveWordsSession:
                 await asyncio.gather(task, return_exceptions=True)
         self.opening = self.sender = None
         self._retire_provider(None)
-        await self._charge_daily_budget()
+        await self._ensure_daily_budget(time.monotonic(), for_shutdown=True)
         self.pending.clear()
         self.pending_bytes = 0
         seconds = self.provider_seconds
@@ -484,27 +480,47 @@ class LiveWordsSession:
         if self.fallback_mode:
             DISPLAY_ONLY_CONNECTED.inc(seconds)
 
-    async def _charge_daily_budget(self) -> None:
-        if self.provider_seconds >= FALLBACK_DAILY_MAX_SECONDS:
-            self.stop('daily_limit')
-        delta = self.provider_seconds - self._daily_budget_charged
-        if delta <= 0 or self.redis is None:
+    def _live_provider_seconds(self, now: float) -> float:
+        if self.provider_opened_at is None:
+            return self.provider_seconds
+        return self.provider_seconds + max(0.0, now - self.provider_opened_at)
+
+    async def _ensure_daily_budget(self, now: float, *, for_shutdown: bool = False) -> None:
+        if for_shutdown and self.stop_reason in ('daily_limit', 'budget_unavailable'):
+            return
+        if self._live_provider_seconds(now) < self._daily_budget_reserved:
+            return
+        self._meter(now)
+        overage = self.provider_seconds - self._daily_budget_reserved
+        if for_shutdown:
+            if overage <= 0:
+                return
+            needed = overage
+        else:
+            needed = max(float(FALLBACK_CONNECT_RESERVE_SECONDS), overage)
+        if self.redis is None:
+            if self.provider_seconds >= FALLBACK_DAILY_MAX_SECONDS:
+                self.stop('daily_limit')
             return
         try:
             async with asyncio.timeout(3):
                 total_raw = await self.redis.eval(
-                    _DAILY_BUDGET_CONSUME,
+                    _DAILY_BUDGET_RESERVE,
                     1,
                     _fallback_daily_key(self.uid),
-                    f'{delta:.3f}',
+                    str(FALLBACK_DAILY_MAX_SECONDS),
+                    f'{needed:.3f}',
                     str(FALLBACK_DAILY_TTL_SECONDS),
+                    '1',
                 )
-            self._daily_budget_charged += delta
-            if float(total_raw) >= FALLBACK_DAILY_MAX_SECONDS:
-                self.stop('daily_limit')
         except Exception as error:
             logger.warning('live words daily budget update failed type=%s', type(error).__name__)
             self.stop('budget_unavailable')
+            return
+        if float(total_raw) < 0:
+            self.stop('daily_limit')
+            return
+        self._daily_budget_reserved += needed
 
     def _retire_provider(self, outcome: str | None) -> None:
         """Ask the open stream to finish and let go of it. The phone's connection is not touched."""
@@ -782,12 +798,13 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
             try:
                 async with asyncio.timeout(3):
                     reserved = await redis.eval(
-                        _DAILY_BUDGET_ADMIT,
+                        _DAILY_BUDGET_RESERVE,
                         1,
                         _fallback_daily_key(uid),
                         str(FALLBACK_DAILY_MAX_SECONDS),
                         str(FALLBACK_CONNECT_RESERVE_SECONDS),
                         str(FALLBACK_DAILY_TTL_SECONDS),
+                        '0',
                     )
             except Exception as error:
                 logger.warning('live words daily budget admission failed type=%s', type(error).__name__)

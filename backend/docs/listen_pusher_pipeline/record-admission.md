@@ -252,9 +252,11 @@ The phone journals while VAD loads or is unavailable, sealing at the file cap or
 Frames held before ready remain in the safety WAL under the same recording ID.
 
 Outside the foreground experiment, `/v4/live-words` checks the switch, a limit of
-20 opens per uid in 300 seconds, a per-account daily Soniox budget of 3600 seconds
-(`live_words:fallback_daily:{uid}:{YYYY-MM-DD}`, closing with 1008 `daily_limit` and
-refusing reconnects with 1008 `Daily limit reached`), batch eligibility, cloud sync,
+20 opens per uid in 300 seconds, a per-account atomic pre-paid daily Soniox budget of
+3600 seconds across all `/v4/live-words` sessions (`live_words:fallback_daily:{uid}:{YYYY-MM-DD}`,
+pre-reserving 10 s on connect only while `used + reserve <= 3600`, closing with 1008
+`daily_limit` or failing closed with 1013 on Redis errors, and refusing reconnects with
+1008 `Daily limit reached`), batch eligibility, cloud sync,
 managed STT credits and absence of custom STT or BYOK. The display stream opens for
 a visible transcript, closes after 15 seconds hidden in front or immediately in
 background, and stores nothing. Disabling `DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED`
