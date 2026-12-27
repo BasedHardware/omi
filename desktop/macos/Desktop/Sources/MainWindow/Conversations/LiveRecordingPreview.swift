@@ -1,3 +1,6 @@
+// Shows the recording that is still open, with its early title and one-line gist, in the conversation list.
+// It polls a read-only route once a minute. Any error leaves the ordinary list unchanged.
+
 import Combine
 import Foundation
 
