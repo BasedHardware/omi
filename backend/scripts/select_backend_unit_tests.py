@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Set, Tuple, cast
+from typing import Any, Callable, Dict, List, Set, Tuple, cast
 
 import argparse
 import fnmatch
@@ -28,7 +28,7 @@ from tests.support.sync_legacy_ratchet_scope import is_sync_legacy_ratchet_path 
 from scripts.backend_import_graph import ImportGraph, cached_import_graph  # noqa: E402
 from scripts.inventory_app_client_schemas import MODEL_REST_DTO_FILES, repo_relative_path  # noqa: E402
 from scripts.people_generation_inventory import INVENTORY, SCANNED  # noqa: E402
-from scripts.repo_files_read_by_tests import named_paths  # noqa: E402
+from scripts.repo_files_read_by_tests import TREE_SCAN, module_reference, repo_reads  # noqa: E402
 
 # Kill switch for import-graph selection: on unless set to 0/false/off. Off
 # restores the pre-graph behaviour exactly (every graph-eligible path forces
@@ -878,6 +878,9 @@ def is_selectable_backend_path(path: str) -> bool:
 def path_matches(path: str, pattern: str) -> bool:
     if pattern.endswith('/**'):
         return path.startswith(pattern[:-3].rstrip('/') + '/')
+    if not any(wildcard in pattern for wildcard in '*?['):
+        # PurePath.match compares from the right: package.json would also match web/admin/package.json.
+        return path == pattern
     return PurePosixPath(path).match(pattern)
 
 
@@ -1001,11 +1004,49 @@ def tests_for_changed_paths(
     return sorted(nearby | protected_tests(list(reachable - nearby))), reason
 
 
+# Modules a test loads to read repository files. Production modules never read outside backend/.
+READER_HELPER_ROOTS = ('tests', 'testing', 'scripts')
+# Names client paths as selection rules, not as files it reads.
+SELECTOR_MODULE = 'scripts/select_backend_unit_tests.py'
+
+
+def reader_helpers(all_tests: list[str]) -> list[str]:
+    excluded = {*all_tests, SELECTOR_MODULE}
+    modules = (
+        path.relative_to(BACKEND_DIR) for root in READER_HELPER_ROOTS for path in (BACKEND_DIR / root).rglob('*.py')
+    )
+    return sorted(
+        module.as_posix()
+        for module in modules
+        if module.as_posix() not in excluded and not any(part.startswith('.') for part in module.parts)
+    )
+
+
 def repo_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str]:
     # Backend sources and workflow contracts already have their own selection rules.
     paths = {path for path in changed_paths if '/' in path and not path.startswith(('backend/', '.github/'))}
     if not paths:
         return set()
+    reads_paths = _repo_path_matcher(paths)
+    sources = {name: (BACKEND_DIR / name).read_text(encoding='utf-8') for name in all_tests}
+    readers = {test for test in all_tests if reads_paths(sources[test], test)}
+    # The inventory helper owns these paths. Deleted files are still inputs to its test.
+    schema_test = 'tests/unit/test_app_client_schema_inventory.py'
+    if schema_test in sources and paths & {repo_relative_path(model) for model in MODEL_REST_DTO_FILES}:
+        readers.add(schema_test)
+    helpers = {name: (BACKEND_DIR / name).read_text(encoding='utf-8') for name in reader_helpers(all_tests)}
+    pending = [name for name, source in helpers.items() if reads_paths(source, name)]
+    seen = set(pending)
+    while pending:
+        loads = module_reference(pending.pop()).search
+        readers.update(test for test in all_tests if test not in readers and loads(sources[test]))
+        found = [name for name, source in helpers.items() if name not in seen and loads(source)]
+        seen.update(found)
+        pending.extend(found)
+    return readers
+
+
+def _repo_path_matcher(paths: set[str]) -> Callable[[str, str], bool]:
     roots = {path.split('/', 1)[0] for path in paths}
     markers = tuple(marker for root in roots for marker in (f"'{root}'", f'"{root}"', f'{root}/'))
     names = {PurePosixPath(path).name for path in paths}
@@ -1018,38 +1059,31 @@ def repo_reader_tests(changed_paths: list[str], all_tests: list[str]) -> set[str
     reference = re.compile(
         r"""(?:(?:/|\b(?:Path|open)\(|\bjoin\([^\n]*?,\s*|\bjoin\(|\b_?read_app_file\()\s*f?['"]([^'"\n]+)['"])"""
     )
-    readers: set[str] = set()
-    # The inventory helper owns these paths. Deleted files are still inputs to its test.
-    schema_test = 'tests/unit/test_app_client_schema_inventory.py'
-    if schema_test in all_tests and any(repo_relative_path(model) in app_paths for model in MODEL_REST_DTO_FILES):
-        readers.add(schema_test)
-    for test in all_tests:
-        source = (BACKEND_DIR / test).read_text(encoding='utf-8')
+
+    def reads_paths(source: str, module: str) -> bool:
         if not any(marker in source for marker in markers):
-            continue
+            return False
         # Parse only plausible readers. A variable filename can still match its literal parent folder.
         words = set(re.split(r'''['"/\s]''', source))
-        if not names.isdisjoint(words) or any(parts <= words for parts in folder_parts):
-            files, folders = named_paths(source)
-            if paths & files or parents & folders:
-                readers.add(test)
-                continue
+        if not names.isdisjoint(words) or any(parts <= words for parts in folder_parts) or TREE_SCAN.search(source):
+            if repo_reads(source, module).match(paths):
+                return True
         # App tests also use helpers, joins and dynamic directory references.
         if not app_paths or not any(marker in source for marker in ("'app'", '"app"', 'app/')):
-            continue
+            return False
         collapsed = join_sep.sub('/', source)
         raw_refs = reference.findall(collapsed)
         refs = {re.sub(r'^(?:\.\./)+', '', ref).split('{', 1)[0].rstrip('/') for ref in raw_refs}
-        has_app_lib = 'app/lib' in refs
         if app_paths & refs or (
-            has_app_lib and any(t == r or t.startswith(r + '/') for t in tails for r in refs if '/' in r)
+            'app/lib' in refs and any(t == r or t.startswith(r + '/') for t in tails for r in refs if '/' in r)
         ):
-            readers.add(test)
-            continue
+            return True
         # Directory refs like `app/scripts` or `app/test/fixtures/storefront_v2` (exclude broad `app/lib`).
-        if any(r.startswith('app/') and r != 'app/lib' and any(p.startswith(r + '/') for p in app_paths) for r in refs):
-            readers.add(test)
-    return readers
+        return any(
+            r.startswith('app/') and r != 'app/lib' and any(p.startswith(r + '/') for p in app_paths) for r in refs
+        )
+
+    return reads_paths
 
 
 def _select_paths(
@@ -1100,7 +1134,7 @@ def _select_paths(
         )
     if any(is_firestore_index_guard_path(path) for path in changed_paths):
         selected.update(test for test in FIRESTORE_INDEX_GUARD_TESTS if test in all_tests)
-    if any(is_background_task_ratchet_path(path) for path in changed_paths):
+    if any(path.startswith('backend/') and is_background_task_ratchet_path(path) for path in changed_paths):
         selected.update(test for test in BACKGROUND_TASK_RATCHET_TESTS if test in all_tests)
     if any(is_reason_label_scope_path(path) for path in changed_paths):
         selected.update(test for test in REASON_LABEL_ENUM_TESTS if test in all_tests)
@@ -1127,7 +1161,7 @@ def _select_paths(
         for test, patterns in SOURCE_GUARD_TESTS.items()
         if test in all_tests and any(fnmatch.fnmatch(path, pattern) for path in guarded_paths for pattern in patterns)
     )
-    if any(is_sync_legacy_ratchet_path(path) for path in changed_paths):
+    if any(path.startswith('backend/') and is_sync_legacy_ratchet_path(path) for path in changed_paths):
         selected.update(test for test in SYNC_LEGACY_RATCHET_TESTS if test in all_tests)
     if any(path.startswith(CENSUS_GUARD_PREFIXES) for path in changed_paths):
         selected.update(test for test in CENSUS_GUARD_TESTS if test in all_tests)

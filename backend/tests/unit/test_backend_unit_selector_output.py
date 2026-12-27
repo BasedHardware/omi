@@ -6,7 +6,7 @@ import runpy
 
 import pytest
 
-from scripts.repo_files_read_by_tests import named_paths
+from scripts.repo_files_read_by_tests import module_reference, repo_reads
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 SELECTOR = BACKEND_DIR / 'scripts' / 'select_backend_unit_tests.py'
@@ -82,7 +82,6 @@ def selector():
             [
                 'tests/unit/test_app_review_config_lifecycle.py',
                 'tests/unit/test_mobile_rollout_brake.py',
-                'tests/unit/test_sync_legacy_import_ratchet.py',
             ],
         ),
         (['app/lib/pages/home/widgets/quiet_payer_row.dart'], ['tests/unit/test_silent_device_push.py']),
@@ -101,11 +100,20 @@ def test_app_readers(selector, max_hops, paths, expected):
         (
             'app/lib/backend/http/api/x.dart',
             [
+                'tests/unit/test_app_client_generator_utf8_contract.py',
                 'tests/unit/test_app_client_schema_inventory.py',
                 'tests/unit/test_flutter_rest_inventory.py',
+                'tests/unit/test_inventory_whitelist_honesty.py',
             ],
         ),
-        ('app/lib/backend/schema/x.dart', ['tests/unit/test_app_client_schema_inventory.py']),
+        (
+            'app/lib/backend/schema/x.dart',
+            [
+                'tests/unit/test_app_client_generator_utf8_contract.py',
+                'tests/unit/test_app_client_schema_inventory.py',
+                'tests/unit/test_inventory_whitelist_honesty.py',
+            ],
+        ),
     ],
 )
 def test_flutter_backend_client_changes_select_inventory_tests(selector, path, expected):
@@ -152,7 +160,7 @@ def test_runtime_settings_select_the_retired_name_contract_without_the_graph(sel
 
 
 def test_a_path_counts_as_read_only_when_a_test_joins_it():
-    files, folders = named_paths(
+    reads = repo_reads(
         "app = ROOT / 'app' / 'lib'\n"
         "page = (app / 'pages' / 'home.dart').read_text()\n"
         "whole = ROOT / 'config/flags.yaml'\n"
@@ -161,13 +169,13 @@ def test_a_path_counts_as_read_only_when_a_test_joins_it():
         "example = 'app/lib/main.dart'\n"
     )
 
-    assert {'app/lib/pages/home.dart', 'config/flags.yaml'} <= files
-    assert 'app/lib/main.dart' not in files
-    assert folders == {'docs/api'}
+    assert {'app/lib/pages/home.dart', 'config/flags.yaml'} <= reads.files
+    assert 'app/lib/main.dart' not in reads.files
+    assert reads.folders == {'docs/api'}
 
 
 def test_path_bindings_are_local_and_joins_use_the_binding_at_the_read():
-    files, _ = named_paths(
+    files = repo_reads(
         "repo = BACKEND_DIR.parent\n"
         "scripts = repo / 'scripts'\n"
         "def temporary(tmp_path):\n"
@@ -181,7 +189,7 @@ def test_path_bindings_are_local_and_joins_use_the_binding_at_the_read():
         "    (folder / 'first.sh').read_text()\n"
         "    folder = BACKEND_DIR.parent\n"
         "    (folder / 'contracts/example.json').read_text()\n"
-    )
+    ).files
     assert {
         'repo/tools/sample.sh',
         'desktop/macos/scripts/swift-test-suites.sh',
@@ -190,6 +198,99 @@ def test_path_bindings_are_local_and_joins_use_the_binding_at_the_read():
         'contracts/example.json',
     } <= files
     assert 'tools/contracts/example.json' not in files
+
+
+@pytest.mark.parametrize(
+    'scan',
+    [
+        "for path in SOURCES.rglob('*.swift'): pass",
+        "for path in SOURCES.glob('**/*.swift'): pass",
+        "for folder in ('Onboarding', 'Services'): list((SOURCES / folder).rglob('*.swift'))",
+        "found = [p for folder in FOLDERS for p in (SOURCES / folder).rglob('*.swift')]",
+        "def scan(root): return list(root.rglob('*.swift'))\nscan(SOURCES)",
+        "for _ in glob.glob(os.path.join(SOURCES, '**/*.swift'), recursive=True): pass",
+    ],
+)
+def test_a_recursive_scan_reads_every_matching_descendant(scan):
+    reads = repo_reads(
+        "REPO = Path(__file__).resolve().parents[3]\n"
+        "SOURCES = REPO / 'desktop' / 'Sources'\n"
+        "FOLDERS = ['Onboarding', 'Services']\n" + scan,
+        'tests/unit/test_scan.py',
+    )
+
+    # The file is gone from disk, or was never there.
+    assert reads.match({'desktop/Sources/Onboarding/Deep/Gone.swift'})
+    assert not reads.match({'desktop/Sources/Onboarding/notes.md'})
+    assert not reads.match({'desktop/Tests/Onboarding/Gone.swift'})
+
+
+def test_a_scan_of_backend_folders_does_not_read_the_repository_folder_of_the_same_name():
+    source = "BACKEND = Path(__file__).resolve().parents[2]\nlist((BACKEND / 'scripts').rglob('*.py'))\n"
+    reads = repo_reads(source, 'tests/unit/test_scan.py')
+    assert not reads.match({'scripts/build.py'})
+    assert reads.match({'backend/scripts/build.py'})
+
+
+@pytest.mark.parametrize(
+    'load',
+    [
+        'import tests.support.reader',
+        'from tests.support import (\n    other,\n    reader,\n)',
+        'from tests.support.reader import text',
+        'from .reader import text',
+        "spec_from_file_location('reader', SUPPORT / 'reader.py')",
+    ],
+)
+def test_a_module_reference_covers_imports_and_loads_by_path(load):
+    assert module_reference('tests/support/reader.py').search(load)
+
+
+def test_a_module_reference_ignores_names_that_only_look_alike():
+    source = 'from tests.support import reader_two\nfrom tests.other import reader\nreader = 1\n'
+    assert not module_reference('tests/support/reader.py').search(source)
+
+
+def test_a_test_is_selected_for_a_path_its_helper_reads(selector, monkeypatch, tmp_path):
+    for name, text in {
+        'tests/support/reader.py': "text = (REPO / 'web' / 'config.json').read_text()\n",
+        'tests/support/wrapper.py': 'from tests.support import reader\n',
+        'tests/unit/test_direct.py': 'from tests.support.reader import text\n',
+        'tests/unit/test_wrapped.py': 'import tests.support.wrapper\n',
+        'tests/unit/test_other.py': 'import json\n',
+    }.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding='utf-8')
+    read = selector['repo_reader_tests']
+    monkeypatch.setitem(read.__globals__, 'BACKEND_DIR', tmp_path)
+    tests = [f'tests/unit/test_{name}.py' for name in ('direct', 'wrapped', 'other')]
+
+    assert read(['web/config.json'], tests) == set(tests[:2])
+    assert read(['web/other.json'], tests) == set()
+
+
+@pytest.mark.parametrize('graph', ['1', '0'])
+@pytest.mark.parametrize(
+    'path, reader',
+    [
+        ('desktop/macos/Desktop/Sources/Onboarding/Removed.swift', 'tests/unit/test_memory_import_static_guards.py'),
+        ('desktop/macos/Desktop/Sources/APIClient+New.swift', 'tests/unit/test_desktop_rest_inventory.py'),
+        ('desktop/windows/src/renderer/src/lib/apiClient.ts', 'tests/unit/test_windows_rest_inventory.py'),
+        ('backend-go/deploy/workerd/values-prod.yaml', 'tests/unit/test_go_runtime_contract.py'),
+    ],
+)
+def test_client_and_deploy_paths_select_their_readers(selector, monkeypatch, path, reader, graph):
+    monkeypatch.setenv('BACKEND_UNIT_GRAPH_SELECTION', graph)
+    selected, _ = selector['tests_for_changed_paths']([path], selector['all_tests'], max_hops=2)
+    assert reader in selected
+    assert len(selected) < 10
+
+
+@pytest.mark.parametrize(
+    'path', ['desktop/macos/CHANGELOG.json', 'desktop/macos/Desktop/Tests/A.swift', 'web/admin/package.json']
+)
+def test_paths_beside_a_scan_or_a_contract_select_nothing(selector, path):
+    assert selector['tests_for_changed_paths']([path], selector['all_tests'], allow_full_suite=False)[0] == []
 
 
 @pytest.mark.parametrize('max_hops', [2, None], ids=['pr', 'merge-group'])

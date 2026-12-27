@@ -246,11 +246,13 @@ def changed_files(repo, pr, runner=subprocess.run):
     return [line for line in done.stdout.splitlines() if line]
 
 
-def repo_reader(files):
-    if not any("/" in name and not name.startswith(("backend/", ".github/")) for name in files):
+def selected_test(files):
+    """A backend unit test the selector picks for these paths, by the same rules that later build the shards."""
+    if not any("/" in name and not name.startswith("backend/") for name in files):
         return None
     selector = runpy.run_path(str(Path(__file__).resolve().parents[3] / "backend/scripts/select_backend_unit_tests.py"))
-    return min(selector["repo_reader_tests"](files, selector["discover_all_tests"]()), default=None)
+    tests, _ = selector["tests_for_changed_paths"](files, selector["discover_all_tests"](), allow_full_suite=False)
+    return min(tests, default=None)
 
 
 def decide(
@@ -283,8 +285,8 @@ def decide(
             hit = covers(patterns, files) if files else None
             if hit:
                 return True, f"changes {hit!r}"
-            if path_patterns is None and merge_group_filter == "backend" and (reader := repo_reader(files)):
-                return True, f"repository path referenced by backend unit test: {reader}"
+            if path_patterns is None and merge_group_filter == "backend" and (test := selected_test(files)):
+                return True, f"selects backend unit test: {test}"
             if not files:
                 return False, "merge group has no changed paths"
             return False, f"none of {len(files)} merge-group changed paths is covered by the suite"
@@ -311,8 +313,8 @@ def decide(
         hit = covers(patterns, files)
         if hit:
             return True, f"changes {hit}"
-        if path_patterns is None and (reader := repo_reader(files)):
-            return True, f"repository path referenced by backend unit test: {reader}"
+        if path_patterns is None and (test := selected_test(files)):
+            return True, f"selects backend unit test: {test}"
         return False, f"none of {len(files)} changed paths is covered by the suite"
     except Exception as error:  # noqa: BLE001 - run the suite rather than skip it on any doubt
         return True, f"scope lookup failed: {error}"
