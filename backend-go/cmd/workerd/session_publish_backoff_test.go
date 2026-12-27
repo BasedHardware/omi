@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -69,6 +70,32 @@ func TestPublicationHoldEndsWithNewText(t *testing.T) {
 	page[0].Revision = 3
 	if len(p.selectPage(page, now)) != 0 {
 		t.Fatal("new text ended a rollover's park")
+	}
+}
+
+// Forty sessions that always fail together must not all return in the same minute.
+func TestLongestPublicationWaitsSpread(t *testing.T) {
+	now := time.Now()
+	p := recordPublisher{}
+	perMinute := map[int]int{}
+	for i := range 40 {
+		row := sessionprivacy.PublicationCandidate{UID: "a", ID: fmt.Sprint("s", i), Since: now}
+		for range 10 {
+			p.failed(row, context.DeadlineExceeded, now)
+		}
+		wait := p.parked[row.PublicationTarget].until.Sub(now)
+		if wait > 15*time.Minute || wait <= 10*time.Minute {
+			t.Fatalf("wait %v", wait)
+		}
+		perMinute[int(wait.Minutes())]++
+	}
+	for at, sessions := range perMinute {
+		if sessions > 16 {
+			t.Errorf("%d of 40 sessions retry in minute %d", sessions, at)
+		}
+	}
+	if len(perMinute) < 5 {
+		t.Errorf("retries fall in only %d minutes", len(perMinute))
 	}
 }
 

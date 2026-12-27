@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import database.chat as chat_db
+from models.chat import ChatSession
 
 
 def _doc(session_id, created_at=None, plugin_id=None):
@@ -114,3 +115,20 @@ def test_legacy_fallback_uses_a_deterministic_document_order(monkeypatch):
 
     assert result['id'] == 'a'
     query.order_by.assert_any_call('__name__', direction=chat_db.firestore.Query.ASCENDING)
+
+
+@pytest.mark.parametrize('created', [None, NOW])
+def test_send_can_open_sessions_missing_stored_fields(monkeypatch, created):
+    doc = _doc('existing', created, plugin_id='app')
+    fields = doc.to_dict.return_value
+    del fields['id']
+    fields['updated_at'] = NOW + timedelta(hours=1)
+    fields['message_ids'] = ['previous']
+
+    current, _ = _run(monkeypatch, [doc])
+
+    # The send path constructs this model before appending the next message.
+    session = ChatSession(**current)
+    assert session.id == 'existing'
+    assert session.created_at == (created or fields['updated_at'])
+    assert session.message_ids == ['previous']
