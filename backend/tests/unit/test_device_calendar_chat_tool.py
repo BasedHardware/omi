@@ -61,7 +61,9 @@ class _Store:
     def get_integration(self, _uid: str, key: str) -> Optional[dict]:
         return self.integrations.get(key)
 
-    def list_meetings(self, uid: str, start_date=None, end_date=None, limit: int = 50) -> list[dict]:
+    def list_meetings(
+        self, uid: str, start_date=None, end_date=None, limit: int = 50, *, newest_first=True
+    ) -> list[dict]:
         if self.fail_reads:
             raise RuntimeError('firestore unavailable')
         self.list_calls.append({'uid': uid, 'start_date': start_date, 'end_date': end_date, 'limit': limit})
@@ -71,7 +73,7 @@ class _Store:
             if (start_date is None or m['start_time'] >= start_date)
             and (end_date is None or m['start_time'] <= end_date)
         ]
-        return sorted(rows, key=lambda m: m['start_time'], reverse=True)[:limit]
+        return sorted(rows, key=lambda m: m['start_time'], reverse=newest_first)[:limit]
 
 
 class _FakeGoogleCalendar:
@@ -340,3 +342,54 @@ def test_device_calendar_requires_an_explicit_connected_flag(calendar_tools, sto
     assert events_module.device_calendar_connected('uid-1') is False
     store.integrations['device_calendar'] = {'connected': True}
     assert events_module.device_calendar_connected('uid-1') is True
+
+
+@pytest.mark.parametrize('google_connected', [False, True])
+def test_plain_calendar_list_finds_soonest_phone_event_beyond_newest_page(calendar_tools, store, google_connected):
+    if google_connected:
+        _google_connected(calendar_tools, [])
+    else:
+        _google_disconnected(calendar_tools)
+    store.integrations['device_calendar'] = {'connected': True}
+    store.meetings = [_meeting(f'Sync {i}', _hour(i + 2)) for i in range(200)]
+    store.meetings.append(_meeting('First appointment', _hour(1)))
+
+    result = _run(calendar_tools, end_date=_hour(240).isoformat(), start_date=_hour(0).isoformat(), max_results=1)
+
+    assert 'First appointment' in result
+    assert len(store.list_calls) == 1
+
+
+def test_plain_calendar_pages_past_removed_rows_until_answer_is_complete(calendar_tools, store):
+    _google_connected(calendar_tools, [])
+    store.integrations['device_calendar'] = {'connected': True}
+    store.meetings = [_meeting(f'Gone {i}', _hour(i), removed_at=_hour(0)) for i in range(200)]
+    store.meetings.extend(_meeting(f'Live {i}', _hour(i)) for i in range(200, 650))
+
+    result = _run(calendar_tools, start_date=_hour(0).isoformat(), end_date=_hour(700).isoformat(), max_results=1)
+
+    assert 'Live 200' in result
+    assert len(store.list_calls) == 2
+
+
+def test_plain_calendar_stops_when_google_and_phone_fill_the_list(calendar_tools, store):
+    _google_connected(calendar_tools, [_google_event('Google', _hour(1))])
+    store.integrations['device_calendar'] = {'connected': True}
+    store.meetings = [_meeting('Phone', _hour(2))]
+    store.meetings.extend(_meeting(f'Gone {i}', _hour(i), removed_at=_hour(0)) for i in range(3, 500))
+
+    result = _run(calendar_tools, start_date=_hour(0).isoformat(), end_date=_hour(500).isoformat(), max_results=2)
+
+    assert 'Google' in result and 'Phone' in result
+    assert len(store.list_calls) == 1
+
+
+def test_plain_calendar_stops_at_page_cap_with_partial_note(calendar_tools, store):
+    _google_disconnected(calendar_tools)
+    store.integrations['device_calendar'] = {'connected': True}
+    store.meetings = [_meeting(f'Gone {i}', _hour(i), removed_at=_hour(0)) for i in range(2100)]
+
+    result = _run(calendar_tools, start_date=_hour(0).isoformat(), end_date=_hour(2200).isoformat())
+
+    assert 'Device calendar search is partial' in result
+    assert len(store.list_calls) == 10

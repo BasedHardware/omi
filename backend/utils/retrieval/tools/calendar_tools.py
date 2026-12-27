@@ -703,7 +703,9 @@ async def _read_device_events(
     time_max: datetime,
     search_query: Optional[str],
     *,
-    device_only: bool,
+    google_events: Optional[List[Dict[str, Any]]],
+    newest_first: bool,
+    max_results: int,
 ) -> "Optional[device_calendar_events.DeviceCalendarResult]":
     """Synced phone-calendar events, or None when not connected or unreadable (never raises)."""
     try:
@@ -714,7 +716,9 @@ async def _read_device_events(
             time_min,
             time_max,
             search_query,
-            device_only=device_only,
+            google_events=google_events,
+            newest_first=newest_first,
+            max_results=max_results,
         )
     except Exception as e:
         _log_failure("Error reading device calendar events", e)
@@ -752,14 +756,16 @@ async def _device_calendar_events_response(
     if time_max is None:
         time_max = time_min + timedelta(days=7)
 
-    device_result = await _read_device_events(uid, time_min, time_max, search_query, device_only=False)
+    max_results = ensure_capped(max_results, 50, "⚠️ get_calendar_events_tool - max_results capped from {} to {}")
+    newest_first = bool(search_query)
+    device_result = await _read_device_events(
+        uid, time_min, time_max, search_query, google_events=None, newest_first=newest_first, max_results=max_results
+    )
     if device_result is None:
         return None
     events = device_result.events
     partial_note = f"\n{DEVICE_CALENDAR_PARTIAL_NOTE}" if device_result.truncated else ""
     clock = clock_for_config(config, uid)
-    max_results = ensure_capped(max_results, 50, "⚠️ get_calendar_events_tool - max_results capped from {} to {}")
-    newest_first = bool(search_query)
     events.sort(key=device_calendar_events.event_start, reverse=newest_first)
     shown = events[:max_results]
     if not shown:
@@ -1035,7 +1041,9 @@ async def get_calendar_events_tool(
             device_window_start,
             time_max or device_window_start + timedelta(days=7),
             search_query,
-            device_only=True,
+            google_events=events,
+            newest_first=newest_first,
+            max_results=max_results,
         )
         device_search_partial = device_result is not None and device_result.truncated
         partial_note = f"\n{DEVICE_CALENDAR_PARTIAL_NOTE}" if device_search_partial else ""
