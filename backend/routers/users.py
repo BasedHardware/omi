@@ -104,6 +104,7 @@ from database.users import *
 from models.conversation import Conversation
 from models.geolocation import Geolocation, GeolocationInput, validated_geolocation_or_none
 from utils.conversations.factory import deserialize_conversation, deserialize_conversations
+from utils.conversations.media_disclosure import without_named_lines
 from models.other import Person, CreatePerson
 from typing import Optional
 from datetime import datetime, time, timedelta
@@ -908,7 +909,7 @@ def delete_followup_question_endpoint(memory_id: str, uid: str = Depends(auth.ge
         raise HTTPException(status_code=404, detail='Conversation not found')
     if memory.get('is_locked', False):
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.')
-    memory = deserialize_conversation(memory)
+    memory = deserialize_conversation(without_named_lines(memory))
     return {'result': followup_question_prompt(uid, memory.transcript_segments)}
 
 
@@ -2077,7 +2078,7 @@ def test_daily_summary(
         uid, limit=recap_window.MAX_ROWS, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
     if conversations_data:
-        conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
+        conversations_data = [without_named_lines(c) for c in conversations_data if recap_window.may_read(c)]
 
     if not conversations_data or len(conversations_data) == 0:
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')
@@ -2478,7 +2479,7 @@ def regenerate_daily_summary(
     else:
         start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
     if conversations_data:
-        conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
+        conversations_data = [without_named_lines(c) for c in conversations_data if recap_window.may_read(c)]
     if not conversations_data:
         delete_generic_cache(cooldown_key)  # nothing was generated, so a retry need not wait
         raise HTTPException(status_code=400, detail=f'No conversations found for {date_str}')

@@ -124,8 +124,8 @@ func deletedBeside(tx besideReads, living map[string]docstore.Snapshot) (map[str
 }
 
 // uncheckedMarkers reads the deletions that still have to be compared with a conversation. Another device can have heard
-// the same words, and only the marker names its conversation. A field without its deadline is not found here, and the writer
-// never stores one.
+// the same words, and only the marker names its conversation. The query finds a field by its deadline, which the writer
+// always stores with it.
 func uncheckedMarkers(tx besideReads) (map[string]map[string]any, error) {
 	scan := docstore.GroupScan{Collection: deletionMarkers, Fields: markerFields(), Limit: markerPage,
 		Orders: []docstore.ScanOrder{{Field: uncheckedBeside + ".until"}}}
@@ -136,14 +136,15 @@ func uncheckedMarkers(tx besideReads) (map[string]map[string]any, error) {
 			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
 		}
 		for _, row := range rows {
-			found[row.Path[strings.LastIndex(row.Path, "/")+1:]] = row.Fields
+			found[row.Path[strings.LastIndex(row.Path, "/")+1:]] = datedMarker(row.Fields, row.UpdateTime)
 		}
 		if len(found) > maxBeside {
 			return nil, docstore.ErrDeletionsUnread
 		}
-		if len(rows) < markerPage {
+		if len(rows) < scan.Limit {
 			return found, nil
 		}
+		scan.Limit = min(markerPage, maxBeside+1-len(found))
 		if scan, err = scan.AfterRow(rows[len(rows)-1]); err != nil {
 			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
 		}
@@ -171,10 +172,23 @@ func markersOf(tx besideReads, found map[string][]deletion, read map[string]map[
 	markers := maps.Clone(read)
 	for i, id := range ids {
 		if rows[i].Exists {
-			markers[id] = rows[i].Fields
+			markers[id] = datedMarker(rows[i].Fields, rows[i].UpdateTime)
 		}
 	}
 	return markers, nil
+}
+
+// datedMarker is a marker with the time of its deletion. One that has none was deleted by the time it was last written.
+func datedMarker(marker map[string]any, written time.Time) map[string]any {
+	if _, dated := marker["deleted_at"].(time.Time); dated || written.IsZero() {
+		return marker
+	}
+	marker = maps.Clone(marker)
+	if marker == nil {
+		marker = map[string]any{}
+	}
+	marker["deleted_at"] = written
+	return marker
 }
 
 // readBeside is GetMasked, and says that a retry can help. Without every row nobody knows what was deleted.
@@ -201,9 +215,8 @@ func quotedUntil(id string, card map[string]any, deletions []deletion, markers m
 			}
 			dated = true
 		}
-		// One that lies elsewhere in the recording says nothing about the conversation, as on its page. Its marker must say
-		// when it was deleted, though.
-		q.every = q.every || !one.clean && (one.open || !dated && (one.near || exists) || waits(marker[uncheckedBeside], id, card, true))
+		// One that lies elsewhere in the recording says nothing about the conversation, as on its page.
+		q.every = q.every || !one.clean && (one.open || one.near && !dated || waits(marker[uncheckedBeside], id, card, true))
 		if end := at.Add(cleanupLead); dated && end.After(q.until) {
 			q.until = end
 		}
@@ -246,7 +259,7 @@ func besideInTime(card, check map[string]any) bool {
 			to = to.Add(lastLine)
 		}
 	}
-	return !okStart || !okEnd || !okFrom || !okTo || to.Before(from) || from.Before(end.Add(lastLine)) && to.After(start)
+	return !okStart || !okEnd || !okFrom || !okTo || end.Before(start) || to.Before(from) || from.Before(end.Add(lastLine)) && to.After(start)
 }
 
 // beside lists the deletions beside one conversation: those it names itself, those in its recordings, and those that are
@@ -270,13 +283,10 @@ func beside(id string, card map[string]any, recordings map[string]docstore.Snaps
 	}
 	for _, value := range ids {
 		row, sound := survivor(recordings, text(value))
-		if !row.Exists {
-			lost = true
-			continue
-		}
 		if !sound || withdrawn(row.Fields) {
 			out = append(out, deletion{open: true})
 		}
+		lost = lost || !row.Exists
 		out = append(out, deletedFrom(row.Fields, id, card)...)
 	}
 	own := lineage(recordings, ids)
@@ -312,8 +322,8 @@ func lineage(recordings map[string]docstore.Snapshot, ids []any) map[string]bool
 }
 
 // survivor is the recording that a recording was merged into, or itself. sound is false when nobody can tell what was
-// deleted from it, as on the page of the conversation (disclosure.resolve): a merge that only one of the two names, or a
-// merged one that still holds deleted time.
+// deleted from it, as on the page of the conversation (disclosure.resolve): a merge that only one of the two names, also
+// because the other one is stored no longer, or a merged one that still holds deleted time.
 func survivor(recordings map[string]docstore.Snapshot, name string) (row docstore.Snapshot, sound bool) {
 	row, sound = recordings[name], true
 	var absorbed []string
@@ -367,15 +377,18 @@ func deletedFrom(recording map[string]any, id string, card map[string]any) []del
 	return out
 }
 
-// meets reports whether a stretch of a recording reaches into the time of the conversation, and whether it at least
-// touches it. Both are true when this cannot be told, as of one that ends before it starts. A claim can be a point.
+// meets reports whether a stretch of a recording reaches into the time of the conversation, or into that of a line which
+// runs past its end, and whether it at least touches it. Both are true when this cannot be told, as when either one ends
+// before it starts. This store reads no line, so each stretch that begins soon after the end counts as reaching into it. A
+// claim can be a point.
 func meets(card, stretch map[string]any, point bool) (into, touches bool) {
 	start, okStart := card["started_at"].(time.Time)
 	end, okEnd := card["finished_at"].(time.Time)
 	from, okFrom := stretch["start"].(time.Time)
 	to, okTo := stretch["end"].(time.Time)
-	known := okStart && okEnd && okFrom && okTo && (from.Before(to) || point && from.Equal(to))
-	return !known || from.Before(end) && to.After(start), !known || !from.After(end) && !to.Before(start)
+	known := okStart && okEnd && okFrom && okTo && start.Before(end) && (from.Before(to) || point && from.Equal(to))
+	last := end.Add(lastLine)
+	return !known || from.Before(last) && to.After(start), !known || !from.After(last) && !to.Before(start)
 }
 
 // recordingsOf reads the recordings of these conversations, and the ones they were merged into.

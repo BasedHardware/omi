@@ -952,6 +952,10 @@ def process_in_progress_conversation(
         )
         return v3_end_title.answer(uid, cut_id, answered, live_tail, v3_manual_cuts.parse_ended_at(ended_at))
 
+    if media_disclosure.without_named_lines(conversation) is not conversation:
+        # Nothing may be made of a deleted line. The stale recording sweep takes it once it is written without it.
+        return _finish_answer(conversation)
+    before_persist = media_disclosure.refuse_deleted_text(uid, conversation['id'], conversation)
     conversation = deserialize_conversation(conversation)
 
     # Inject calendar context if provided
@@ -1033,16 +1037,20 @@ def process_in_progress_conversation(
     # the conversation is stranded on "processing" forever and the client shows
     # a stuck Processing card it can never resolve.
     # An End the owner asked for, like the finalizer's CLIENT_FINALIZE job: 45 s, and a labels run if it times out.
-    with lifecycle_service.processing_admission_guard(uid, conversation.id), speaker_budget.path('end'):
-        conversation = process_conversation(
-            uid,
-            conversation.language,
-            conversation,
-            persistence_observer=record_persistence,
-            derived_effects_disposition_observer=record_derived_effects_disposition,
-            client_projection=client_projection,
-            trigger=ProcessingTrigger.CLIENT_FINALIZE,
-        )
+    try:
+        with lifecycle_service.processing_admission_guard(uid, conversation.id), speaker_budget.path('end'):
+            conversation = process_conversation(
+                uid,
+                conversation.language,
+                conversation,
+                persistence_observer=record_persistence,
+                derived_effects_disposition_observer=record_derived_effects_disposition,
+                before_persist=before_persist,
+                client_projection=client_projection,
+                trigger=ProcessingTrigger.CLIENT_FINALIZE,
+            )
+    except ProcessingPersistenceFenced:
+        persisted = False  # A piece was deleted while the model read it. The recording is in progress again.
     if not persisted:
         latest = _get_valid_conversation_by_id(uid, conversation.id, allow_recording=True)
         return _finish_answer(latest)
@@ -3615,6 +3623,16 @@ def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
             raise HTTPException(status_code=404, detail='Conversation not found')
 
 
+def _get_conversation_to_email(uid: str, conversation_id: str) -> dict:
+    """The conversation as its shared page shows it. 404 when that leaves nothing for the mail to say."""
+    stored = _get_conversation_to_share(uid, conversation_id)
+    _require_shareable_conversation(uid, conversation_id)
+    shown = read_card(uid, conversation_id, stored, owner=False).view
+    if not shown or shown is not stored and not share_email.has_summary(shown):
+        raise HTTPException(status_code=404, detail='Conversation not found')
+    return shown
+
+
 @router.get(
     '/v1/conversations/{conversation_id}/share-recipients',
     tags=['conversations'],
@@ -3648,8 +3666,7 @@ def send_conversation_share_email(
     makes the conversation link-visible first (same contract as copying the
     share link) so the emailed link resolves.
     """
-    conversation = _get_conversation_to_share(uid, conversation_id)
-    _require_shareable_conversation(uid, conversation_id)
+    conversation = _get_conversation_to_email(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
         raise HTTPException(status_code=400, detail='A valid recipient email is required')
@@ -3722,8 +3739,8 @@ def send_conversation_share_email(
         # repeat a no-op. Recording it is the last step, so no failure after a
         # successful dispatch can trigger the visibility rollback (a delivered
         # email keeps a live link).
-        _require_shareable_conversation(uid, conversation_id)
-        share_email.send_summary_email(uid=uid, conversation=conversation, recipient_emails=to_dispatch)
+        shown = _get_conversation_to_email(uid, conversation_id)
+        share_email.send_summary_email(uid=uid, conversation=shown, recipient_emails=to_dispatch)
         # Viral-loop telemetry: summary shares feed the admin K-factor. Emitted
         # only after the provider accepted, so the count is delivered shares.
         emit_posthog_event(

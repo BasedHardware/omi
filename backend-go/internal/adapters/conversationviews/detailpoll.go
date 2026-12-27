@@ -231,6 +231,10 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	if err != nil || reduced {
 		return card, err
 	}
+	if t.Outcome == "empty" && disclosure.NamesLines(row) {
+		// Python could not decode the lines either. They can still hold a named one, and the notes can retell it.
+		return nil, conversations.ErrMissing
+	}
 	if detailread.OwesEnrichment(row, q) {
 		return nil, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}
 	}

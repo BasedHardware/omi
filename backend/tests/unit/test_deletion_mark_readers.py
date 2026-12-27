@@ -1,6 +1,7 @@
 """Every reader beside the conversation's own page leaves out a deleted line that the stored row still names."""
 
 import base64
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -8,9 +9,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from database import conversations_v3_context, conversations_v3_live, processing_attention, summary_ready_push
-from database.conversation_disclosure import UNMARKED
+from database.conversation_disclosure import CLEANED_AT, UNMARKED
 from routers import conversations as app_routes
-from routers import folders
+from routers import folders, users
 from tests.unit.test_history_gate_surfaces import (  # noqa: F401
     SURFACES,
     UID,
@@ -107,6 +108,37 @@ def _day_recap(world):
     return seen.value
 
 
+def _asked_recap(world, asked):
+    """A recap the owner asks for reads its day from the list of conversations."""
+    world.patch(
+        users,
+        require_generated_compute=lambda *_a: None,
+        enforce_chat_quota=lambda *_a, **_k: None,
+        deserialize_conversations=lambda rows: _seen_rows(UID, rows),
+        get_generic_cache=lambda _key: None,
+        set_generic_cache=lambda *_a, **_k: None,
+    )
+    world.patch(users.notification_db, get_user_time_zone=lambda _uid: None, get_all_tokens=lambda _uid: ['x'])
+    world.patch(users.daily_summaries_db, get_daily_summary=lambda *_a: {'date': '2026-12-20'})
+    with pytest.raises(_Seen) as seen:
+        asked()
+    return seen.value
+
+
+def _recap_now(world):
+    day = SimpleNamespace(date='2026-12-20')
+    return _asked_recap(world, lambda: users.test_daily_summary(day, uid=UID, x_app_platform=None))
+
+
+def _recap_of_a_day_again(world):
+    return _asked_recap(world, lambda: users.regenerate_daily_summary('s', uid=UID, x_app_platform=None))
+
+
+def _next_question(world):
+    world.patch(users, get_conversation=world.one, followup_question_prompt=lambda _uid, lines: str(lines))
+    return users.delete_followup_question_endpoint('new', uid=UID)
+
+
 def _speaker_picker(world):
     world.patch(recording_speakers, members=lambda *_a: (world.list(), 'complete'))
     return recording_speakers.transcript(UID, 'new')
@@ -185,7 +217,8 @@ def _summary_ready(world):
 
 
 READERS = [
-    _agent_preview, _agent_record, _summary_stream, _recap, _recap_again, _day_recap, _goal_advice,
+    _agent_preview, _agent_record, _summary_stream, _recap, _recap_again, _day_recap, _recap_now,
+    _recap_of_a_day_again, _next_question, _goal_advice,
     _goal_advice_from_recent, _speaker_picker, _profile, _open_loops,
     _prior_meeting, _outline_titles, _attention, _entity_page, _review_task, _summary_ready,
 ]  # fmt: skip
@@ -236,6 +269,47 @@ def _finalized(world):
     return _finalize(world, route='queued')
 
 
+def _ended_here(world, during=lambda: None, saved=True):
+    """Finish without the durable queue: the request itself writes the notes."""
+    row = world.rows['new']
+    row['status'] = 'in_progress'
+    world.patch(app_routes, _get_valid_conversation_by_id=world.one, resolve_geolocation=lambda *_a: None)
+    world.patch(app_routes, is_listen_finalization_dispatch_enabled=lambda: False)
+    world.patch(app_routes, retrieve_in_progress_conversation=lambda _uid: world.one(UID, 'new'))
+    world.patch(app_routes.lifecycle_service, admit_processing=lambda *_a, **_k: True)
+    world.patch(app_routes.redis_db, get_in_progress_conversation_id=lambda _uid: None)
+    world.patch(app_routes.redis_db, get_cached_user_geolocation=lambda _uid: None)
+    world.patch(app_routes.v3_manual_cuts, record_end=lambda *_a, **_k: None, wake=lambda *_a: None)
+    world.patch(app_routes.v3_end_requests, note=lambda *_a: None)
+    world.told, world.made = [], []
+
+    @contextmanager
+    def guard(*_a, **_k):
+        try:
+            yield
+        except BaseException:
+            row['status'] = 'in_progress'
+            raise
+
+    def process(_uid, _language, conversation, *, before_persist, persistence_observer, **_k):
+        world.made.append(conversation.id)
+        during()
+        before_persist(conversation)
+        persistence_observer(saved)
+        return conversation
+
+    async def tell(_uid, conversation):
+        world.told.append(str(conversation))
+        return []
+
+    stored = SimpleNamespace(exists=True, to_dict=lambda: row)
+    client = MagicMock(get_all=lambda *_a, **_k: [stored])
+    world.patch(app_routes.media_disclosure, get_firestore_client=lambda: client)
+    world.patch(app_routes.lifecycle_service, processing_admission_guard=guard)
+    world.patch(app_routes, process_conversation=process, trigger_external_integrations=tell)
+    return app_routes.process_in_progress_conversation(None, UID)
+
+
 def _window(world):
     row = world.one(UID, 'new')
     return {key: row[key] for key in conversations_v3_live.LIVE_FIELDS if key in row}
@@ -271,6 +345,7 @@ def _asked_again_too_early(world):
 
 
 ANSWERS = [
+    _ended_here,
     _moved,
     _assigned,
     _finalized_before,
@@ -293,6 +368,28 @@ def test_no_answer_to_a_change_shows_the_named_line(world, answer):
     world.rows['new'][UNMARKED] = NAMED
     after = str(answer(world))
     assert not [note for note in NOTES if note in after]
+
+
+def test_finish_makes_nothing_of_a_line_that_is_deleted_and_tells_no_app(world):
+    _ended_here(world)
+    assert world.made == ['new'] and 'Fresh words' in world.told[0]
+    world.rows['new'][UNMARKED] = NAMED
+    answer = _ended_here(world)
+    assert world.made == world.told == [] and answer.conversation.status == 'in_progress'
+
+
+@pytest.mark.parametrize('mark', [{UNMARKED: NAMED}, {CLEANED_AT: datetime.now(timezone.utc)}])
+def test_a_line_deleted_while_finish_writes_the_notes_is_neither_saved_nor_answered(world, mark):
+    """It is still stored and named, or it was taken out by now and the save would put it back."""
+
+    def delete():
+        world.rows['new'].update(mark)
+        if CLEANED_AT in mark:
+            world.rows['new'].update(transcript_segments=[], structured={}, apps_results=[])
+
+    answer = _ended_here(world, during=delete)
+    assert world.made == ['new'] and world.told == [] and answer.conversation.status == 'in_progress'
+    assert not [note for note in NOTES if note in str(answer)]
 
 
 @pytest.mark.parametrize('named', [False, True])

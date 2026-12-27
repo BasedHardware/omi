@@ -49,6 +49,7 @@ from utils.memory.retraction_scope import (
 )
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator, OMI_SPEAKER_ID_SENTINEL
 from utils.conversations.datetime_utils import coerce_utc_datetime
+from utils.conversations.media_disclosure import without_named_lines
 from utils.conversations.merge_skipped_audio import (
     SkippedAudioNotCovered,
     require_skipped_audio_covered,
@@ -149,6 +150,11 @@ def _normalize_conversation_timestamps(conversations: List[Dict]) -> List[Dict]:
     return normalized
 
 
+def _holds_named_lines(conversations: List[Dict]) -> bool:
+    """A source whose lines a deletion beside it names. The merged row would hold them without that note."""
+    return any(without_named_lines(conv) is not conv for conv in conversations)
+
+
 def validate_merge_compatibility(
     conversations: List[Dict],
 ) -> Tuple[bool, Optional[str], Optional[str]]:
@@ -193,6 +199,9 @@ def validate_merge_compatibility(
 
     if any(source_has_merge_receipt(conv) for conv in conversations):
         return False, "A conversation is already incorporated into a merged result.", None
+
+    if _holds_named_lines(conversations):
+        return False, "A conversation is still being updated. Try again in a few minutes.", None
 
     # Check none are locked
     for conv in conversations:
@@ -311,6 +320,11 @@ def perform_merge_async(
         # transcript/photos/audio into a new visible conversation. Abort rather than merge.
         if any(conv.get("deleted") for conv in conversations):
             logger.error(f"Merge aborted: a source was deleted after admission uid={uid}")
+            checkpoint() if merge_job_id else _handle_merge_failure(uid, conversation_ids)
+            return
+
+        if _holds_named_lines(conversations):
+            logger.error(f"Merge aborted: a source holds lines its owner deleted uid={uid}")
             checkpoint() if merge_job_id else _handle_merge_failure(uid, conversation_ids)
             return
 

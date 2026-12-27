@@ -8,7 +8,7 @@ import time
 import pytest
 
 from database import conversations as conversations_db
-from database.conversation_disclosure import CLEAN_OF, CLEANED_AT, UNMARKED
+from database.conversation_disclosure import CLEAN_OF, CLEANED_AT, UNMARKED, UndecodedLines
 from models.conversation import SearchRequest
 from routers import conversations as app_routes
 from tests.unit.test_history_gate_surfaces import (  # noqa: F401
@@ -341,3 +341,60 @@ def test_a_card_without_recordings_is_shown_as_stored_whatever_its_clock_says(st
     row = _stored(store, mark)
     row.update(v3_recording_ids=None, finished_at=_at(ends))
     assert media_disclosure.project_card(UID, 'card', row, owner=owner) == row
+
+
+@pytest.mark.parametrize('owner', [True, False])
+@pytest.mark.parametrize(
+    'clocks', [{}, dict(started_at=None, finished_at=None), dict(started_at=_at(10), finished_at=_at(0))]
+)
+def test_a_named_line_is_left_out_whatever_the_clocks_of_the_card_say(store, clocks, owner):
+    row = _stored(store, _mark(ids=['c']), external_data={}, sync_merged_from=[])
+    row.update(v3_recording_ids=None, client_processing={'overview': 'from every line'}, **clocks)
+    page = media_disclosure.project_card(UID, 'card', deepcopy(row), owner=owner)
+    assert _ids(page) == ['a'] and 'every line' not in str(page)
+    shown = media_disclosure.without_named_lines(row)
+    assert _ids(shown) == ['a'] and 'every line' not in str(shown)
+
+
+def test_a_deleted_time_counts_for_a_card_that_ends_before_it_starts(store):
+    row = _stored(store, _mark(start=_at(2), end=_at(3)))
+    row.update(started_at=_at(0), finished_at=_at(-5))
+    shown = media_disclosure.without_named_lines(row)
+    assert 'c' not in _ids(shown) and 'every line' not in str(shown)
+    assert media_disclosure.read_card(UID, 'card', row, owner=True).holds_deleted
+
+
+@pytest.mark.parametrize(
+    'mark, whole', [(_mark(ids=['c']), False), (_mark(start=_at(2), end=_at(3)), False), (None, True)]
+)
+def test_lines_that_could_not_be_decoded_can_hold_the_named_one(store, mark, whole):
+    """An empty transcript says that no line is left. One that could not be decoded says nothing."""
+    undecoded, empty = _stored(store, mark, lines=UndecodedLines()), _stored(store, mark, lines=[])
+    assert (media_disclosure.without_named_lines(undecoded) is undecoded) is whole
+    assert media_disclosure.read_card(UID, 'card', undecoded, owner=True).holds_deleted is not whole
+    if mark == _mark(ids=['c']):
+        assert media_disclosure.without_named_lines(empty) is empty
+
+
+@pytest.mark.parametrize('second, holds', [(1.9, False), (2, True), (2.5, True), (3, True), (3.1, False)])
+def test_nothing_is_made_from_a_word_on_the_edge_of_a_deleted_time(store, second, holds):
+    word = dict(SPEECH[0], id='word', start=second, end=second)
+    row = _stored(store, _mark(start=_at(2), end=_at(3)), lines=[LINES[0], word])
+    assert ('word' not in _ids(media_disclosure.without_named_lines(row))) is holds
+
+
+@pytest.mark.parametrize('broken', [dict(start=True, end=2), dict(start=2, end=False), dict(start='2', end=3), {}])
+def test_a_line_whose_times_say_nothing_goes_with_a_deleted_time_that_reaches_the_card(store, broken):
+    row = _stored(
+        store, _mark(start=_at(2), end=_at(3)), lines=[LINES[0], dict(id='odd', text='from every line', **broken)]
+    )
+    shown = media_disclosure.without_named_lines(row)
+    assert 'every line' not in str(shown)
+
+
+@pytest.mark.parametrize('notes', [False, 0, '', [], None])
+def test_notes_that_are_none_say_nothing(store, notes):
+    row = _stored(store, _mark(ids=['c']))
+    row['structured'] = notes
+    assert _ids(media_disclosure.without_named_lines(row)) == ['a']
+    assert _ids(media_disclosure.project_card(UID, 'card', row, owner=True)) == ['a']

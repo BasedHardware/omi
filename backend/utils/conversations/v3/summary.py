@@ -42,6 +42,8 @@ def fresh(row):
 def summary_eligible(row):
     if is_pre_pairing_quarantined(row) or policy.awaiting_end_transcript(row):
         return False
+    if without_named_lines(row) is not row:
+        return False  # The model would read a deleted line, and what is stored may retell it.
     if row.get('processing_tier') == 'historical':
         # Historical rows summarize only through POST .../summary/open (its caps and gates).
         return False

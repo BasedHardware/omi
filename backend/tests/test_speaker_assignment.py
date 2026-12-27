@@ -88,6 +88,7 @@ def test_bulk_not_a_person_is_resolved_persisted_reversible_and_never_teaches():
         deserialize_conversation=lambda raw: SimpleNamespace(
             transcript_segments=[TranscriptSegment(**s) for s in raw['transcript_segments']]
         ),
+        media_disclosure=SimpleNamespace(without_named_lines=lambda row: row),
         _drop_display_projection=Mock(),
         _emit_speaker_identity_confirmed=Mock(),
         _speaker_assignment=lambda segment: str(segment.person_id),
@@ -175,6 +176,7 @@ def test_not_me_assignment_retires_a_prior_media_exclusion_marker():
         deserialize_conversation=lambda raw: SimpleNamespace(
             transcript_segments=[TranscriptSegment(**s) for s in raw['transcript_segments']]
         ),
+        media_disclosure=SimpleNamespace(without_named_lines=lambda row: row),
         _drop_display_projection=Mock(),
         _emit_speaker_identity_confirmed=Mock(),
         _speaker_assignment=lambda segment: str(segment.person_id),
@@ -215,6 +217,7 @@ def test_not_me_assignment_retires_a_prior_media_exclusion_marker():
         deserialize_conversation=lambda raw: SimpleNamespace(
             transcript_segments=[TranscriptSegment(**s) for s in raw['transcript_segments']]
         ),
+        media_disclosure=SimpleNamespace(without_named_lines=lambda row: row),
         _drop_display_projection=Mock(),
         _emit_speaker_identity_confirmed=Mock(),
         _speaker_assignment=lambda segment: str(segment.person_id),
@@ -266,6 +269,7 @@ def test_range_reassignment_keeps_a_winning_whole_voice_rejection_restorable():
         deserialize_conversation=lambda raw: SimpleNamespace(
             transcript_segments=[TranscriptSegment(**s) for s in raw['transcript_segments']]
         ),
+        media_disclosure=SimpleNamespace(without_named_lines=lambda row: row),
         _drop_display_projection=Mock(),
         _emit_speaker_identity_confirmed=Mock(),
         _speaker_assignment=lambda segment: str(segment.person_id),
@@ -367,6 +371,7 @@ def test_marker_store_failure_after_commit_still_reports_the_exclusion_saved():
             deserialize_conversation=lambda raw: SimpleNamespace(
                 transcript_segments=[TranscriptSegment(**s) for s in raw['transcript_segments']]
             ),
+            media_disclosure=SimpleNamespace(without_named_lines=lambda row: row),
             _drop_display_projection=Mock(),
             _emit_speaker_identity_confirmed=Mock(),
             _speaker_assignment=lambda segment: str(segment.person_id),

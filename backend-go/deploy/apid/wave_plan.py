@@ -607,6 +607,11 @@ def guard(snapshot: dict, allowlist: list[str], manifest: str | None = None) -> 
 CARD_ROUTES = frozenset({
     'GET /v1/conversations', 'GET /v1/conversations/{conversation_id}', 'GET /v1/conversations/{conversation_id}/transcripts',
     'GET /v1/dev/user/conversations', 'GET /v1/review/changes', 'GET /v1/attention-items', 'POST /v1/mcp', 'POST /v1/mcp/sse',
+    # In no wave yet. Their readers are not ported either: a folder's list, the answer to a move, somebody else's link, and
+    # the titles that a chat message holds of the conversations it came from, on the phone and on the computer.
+    'GET /v1/folders/{folder_id}/conversations', 'PATCH /v1/conversations/{conversation_id}/folder',
+    'GET /v1/conversations/{conversation_id}/shared', 'GET /v2/messages', 'GET /v2/messages/shared/{token}', 'POST /v2/messages',
+    'GET /v2/desktop/messages', 'GET /v2/desktop/messages/reconcile',
 })
 
 

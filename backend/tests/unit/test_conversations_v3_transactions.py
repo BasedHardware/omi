@@ -111,6 +111,26 @@ def test_end_record_cannot_publish_notes_or_claim_completion_without_stored_spee
     assert strict.rows[path] == row
 
 
+@pytest.mark.parametrize('force', [False, True])
+@pytest.mark.parametrize(
+    'marks, begins',
+    [(None, True), ([], True), ([{'conversation_id': 'gone', 'ids': ['other']}], True)]
+    + [([{'conversation_id': 'gone', 'ids': ['said']}], False)],
+)
+def test_nothing_is_written_from_a_row_that_names_a_line_it_still_holds(strict, monkeypatch, marks, begins, force):
+    """The marks are read with the claim: a typed row does not carry them."""
+    uid, cid = 'synthetic', 'beside'
+    path = ('users', uid, 'conversations', cid)
+    row = {'id': cid, 'status': 'processing', 'v3_derived': True, 'v3_process_pending': True}
+    row['transcript_segments'] = [{'id': 'said', 'text': 'Stored speech', 'start': 0, 'end': 1}]
+    strict.rows[path] = {**row, 'v3_beside_unmarked': marks}
+    token = leases.acquire(uid, 'summary-' + cid, firestore_client=strict)
+    monkeypatch.setattr(store.conversations, 'db', strict)
+
+    assert (writers.begin_processing(uid, row, token, force=force, firestore_client=strict) is True) is begins
+    assert (strict.rows[path] == {**row, 'v3_beside_unmarked': marks}) is not begins
+
+
 @pytest.mark.parametrize('writer', ['on_open', 'completion'])
 def test_stored_speech_repairs_a_stale_end_record(strict, monkeypatch, writer):
     uid, cid = 'synthetic', 'end'

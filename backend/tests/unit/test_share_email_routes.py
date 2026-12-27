@@ -579,3 +579,43 @@ def test_share_email_rechecks_visibility_before_delivery(monkeypatch, _stub_data
     assert checks == (['private', 'shared'] if late else ['private'])
     assert state['visibility'] == 'private'
     assert not state['redis'] and not state['sent'] and not state['in_flight']
+
+
+MARK = {'v3_beside_unmarked': [{'conversation_id': 'gone', 'ids': ['said']}]}
+
+
+@pytest.mark.parametrize('when', ['before', 'just before the mail'])
+def test_the_mail_says_nothing_of_a_conversation_that_still_stores_a_deleted_line(monkeypatch, _stub_data_layer, when):
+    """Its title and summary can retell the line, and its shared page has neither."""
+    state, mailed = _stub_data_layer, []
+    lines = [{'id': one, 'text': one, 'start': 0, 'end': 1} for one in ('said', 'kept')]
+
+    def stored(uid, cid, **kw):
+        marked = when == 'before' or state['visibility'] == 'shared'
+        return {
+            **_conversation(),
+            'visibility': state['visibility'],
+            'transcript_segments': lines,
+            **(MARK if marked else {}),
+        }
+
+    monkeypatch.setattr(conversations_router, '_get_valid_conversation_by_id', stored)
+    monkeypatch.setattr(conversations_router.share_email, 'send_summary_email', lambda **kw: mailed.append(kw))
+    monkeypatch.setattr(conversations_router.share_email, 'refund_daily_send_quota', lambda *a: None)
+    response = _client().post(f'/v1/conversations/{CONV_ID}/share-email', json={'recipient_emails': ['sarah@acme.com']})
+    assert response.status_code == 404 and mailed == []
+    assert state['visibility'] == 'private' and state['sent'] == state['in_flight'] == [] and not state['redis']
+
+
+def test_the_mail_has_the_conversation_as_its_shared_page_shows_it(monkeypatch):
+    """A cut card whose notes were written again without the deleted piece keeps them, less the rest of the row."""
+    shown = {'id': CONV_ID, 'structured': {'title': 'Written again', 'overview': 'Clean'}, 'visibility': 'private'}
+    mailed = []
+    monkeypatch.setattr(
+        conversations_router.media_disclosure,
+        'read_card',
+        lambda uid, cid, row, owner: conversations_router.media_disclosure.CardRead(None if owner else shown, cut=True),
+    )
+    monkeypatch.setattr(conversations_router.share_email, 'send_summary_email', lambda **kw: mailed.append(kw))
+    response = _client().post(f'/v1/conversations/{CONV_ID}/share-email', json={'recipient_emails': ['sarah@acme.com']})
+    assert response.status_code == 200 and [mail['conversation'] for mail in mailed] == [shown]

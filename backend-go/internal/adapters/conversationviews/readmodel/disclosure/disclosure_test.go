@@ -22,7 +22,10 @@ type oracleCase struct {
 	Store   map[string]map[string]any `json:"store"`
 	Card    map[string]any            `json:"card"`
 	Allowed bool                      `json:"allowed"`
-	Then    *struct {
+	// Listed is the stored card less the lines it names, or nil where that is the card itself.
+	Listed    map[string]any `json:"listed"`
+	Undecoded bool           `json:"undecoded"`
+	Then      *struct {
 		Whole bool           `json:"whole"`
 		Card  map[string]any `json:"card"`
 	} `json:"then"`
@@ -45,6 +48,7 @@ func loadCases(t *testing.T) []oracleCase {
 		for path, fields := range cases[i].Store {
 			cases[i].Store[path] = stored(t, fields)
 		}
+		cases[i].Listed = stored(t, cases[i].Listed)
 		if then := cases[i].Then; then != nil {
 			then.Card = stored(t, then.Card)
 		}
@@ -150,6 +154,9 @@ func TestPythonAnswers(t *testing.T) {
 		if allowed, err := cards.Allowed(c.Card); err != nil || allowed != c.Allowed {
 			t.Errorf("case %d: allowed %v, %v; Python %v", i, allowed, err, c.Allowed)
 		}
+		if c.Undecoded {
+			continue // Whoever decoded it knows; see TestListedAsPython and the detail read.
+		}
 		card, reduced, err := New(&memory{docs: c.Store}, owner).Project(c.Card)
 		switch {
 		case c.Then == nil:
@@ -172,6 +179,33 @@ func TestPythonAnswers(t *testing.T) {
 	t.Logf("%v", kinds)
 	if kinds["hidden"] < 20 || kinds["whole"] < 20 || kinds["reduced"] < 20 {
 		t.Errorf("the cases do not cover every answer: %v", kinds)
+	}
+}
+
+// TestListedAsPython holds Listed to without_named_lines over the same cards: the row itself, or the same shorter one.
+func TestListedAsPython(t *testing.T) {
+	kinds := map[string]int{}
+	for i, c := range loadCases(t) {
+		before := maps.Clone(c.Card)
+		row := Listed(c.Card, c.Undecoded)
+		kind := "shorter"
+		want := c.Listed
+		if want == nil {
+			want, kind = c.Card, "same"
+		}
+		if c.Undecoded {
+			kind += ", undecoded"
+		}
+		kinds[kind]++
+		if !readmodeltest.Same(map[string]any(row), want) || !readmodeltest.Same(before, c.Card) {
+			t.Errorf("case %d:\n  Python %v\n  Go     %v", i, want, row)
+		}
+	}
+	t.Logf("%v", kinds)
+	for _, kind := range []string{"same", "shorter", "same, undecoded", "shorter, undecoded"} {
+		if kinds[kind] < 5 {
+			t.Errorf("only %d cases are %s", kinds[kind], kind)
+		}
 	}
 }
 

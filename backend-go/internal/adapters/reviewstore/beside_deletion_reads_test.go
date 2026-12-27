@@ -115,6 +115,18 @@ func (n manyUnchecked) ScanChildren(_ []string, scan docstore.GroupScan) ([]docs
 	return rows, nil
 }
 
+// countedScan counts the markers that a query was given.
+type countedScan struct {
+	manyUnchecked
+	read *int
+}
+
+func (c countedScan) ScanChildren(parent []string, scan docstore.GroupScan) ([]docstore.ScanRow, error) {
+	rows, err := c.manyUnchecked.ScanChildren(parent, scan)
+	*c.read += len(rows)
+	return rows, err
+}
+
 func TestDeletedBesideReadsEveryUncheckedDeletion(t *testing.T) {
 	for _, n := range []int{markerPage, maxBeside} {
 		living := onRecording("first")
@@ -123,6 +135,10 @@ func TestDeletedBesideReadsEveryUncheckedDeletion(t *testing.T) {
 		if err != nil || found["kept"].every || !found["of "+strconv.Itoa(n-1)].every {
 			t.Errorf("%d: %v, %v; want the last one to count", n, found, err)
 		}
+	}
+	read := 0
+	if found, err := deletedBeside(countedScan{manyUnchecked(maxBeside * 2), &read}, onRecording("first")); err == nil || found != nil || read != maxBeside+1 {
+		t.Errorf("many more: %v, %v after %d; want the refusal after the first one too many", found, err, read)
 	}
 	if found, err := deletedBeside(manyUnchecked(maxBeside+1), onRecording("first")); !errors.Is(err, docstore.ErrDeletionsUnread) || found != nil {
 		t.Errorf("too many: %v, %v; want the refusal", found, err)
@@ -149,6 +165,32 @@ func TestDeletedBesideReadsALimitedNumber(t *testing.T) {
 	}
 	if _, err := deletedBeside(longChain(1), onRecording(many...)); !errors.Is(err, docstore.ErrDeletionsUnread) {
 		t.Errorf("as many again that they were merged into: %v; want the refusal", err)
+	}
+}
+
+// undated is a deletion, elsewhere on the recording, whose marker does not say when it was. It was written at this time.
+type undated time.Time
+
+func (u undated) GetMasked(collection string, ids, _ []string) ([]docstore.Snapshot, error) {
+	fields := map[string]any{"deleted_at": "x"}
+	if at := time.Time(u); collection == conversationRows {
+		fields = map[string]any{"deleted_spans": []any{map[string]any{"conversation_id": "gone", "start": at.Add(-time.Hour), "end": at}}}
+	}
+	return []docstore.Snapshot{{Exists: true, Fields: fields, UpdateTime: time.Time(u)}}, nil
+}
+
+func (undated) ScanChildren([]string, docstore.GroupScan) ([]docstore.ScanRow, error) {
+	return nil, nil
+}
+
+// Such a deletion must not hide what was written long after it.
+func TestAMarkerWithoutATimeCountsFromWhenItWasWritten(t *testing.T) {
+	written := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	living := onRecording("first")
+	living["kept"].Fields["started_at"], living["kept"].Fields["finished_at"] = written.Add(-3*time.Hour), written.Add(-2*time.Hour)
+	found, err := deletedBeside(undated(written), living)
+	if err != nil || found["kept"] != (quoted{until: written.Add(cleanupLead)}) {
+		t.Errorf("%+v, %v; want the changes until a day after it hidden", found, err)
 	}
 }
 

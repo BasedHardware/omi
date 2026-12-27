@@ -374,6 +374,9 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 		if err != nil && !errors.Is(err, readmodel.ErrBudgetExhausted) && !errors.Is(err, readmodel.ErrUnprovable) {
 			err = raise(reasonRowprepRaises)
 		}
+		if ok && err == nil {
+			row = disclosure.Listed(row, t.Outcome == "empty")
+		}
 		return row, ok, err
 	}
 	mint := func(p readmodel.Position, branch string) string {

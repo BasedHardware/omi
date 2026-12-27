@@ -129,13 +129,20 @@ func (c *Cards) Project(row readmodel.Row) (card readmodel.Row, reduced bool, er
 }
 
 // unrecorded is project_card over a card without recordings. It is its own authority: only the lines it names itself are
-// taken from it.
+// taken from it. An id needs no clock for that.
 func unrecorded(row readmodel.Row) (readmodel.Row, bool, error) {
 	var own claims
 	own.leaveOut(row[unmarked])
-	_, named := own.without(row)
-	if !named && len(own.removed) == 0 {
+	rest, named := own.without(row)
+	switch {
+	case len(own.removed) == 0 && !named:
 		return row, false, nil
+	case len(own.removed) == 0:
+		card, err := shorter(row, as[[]any](rest["transcript_segments"]))
+		if at, dated := instant(row["updated_at"]); err == nil && dated {
+			card["updated_at"] = at
+		}
+		return card, true, err
 	}
 	card, err := interval(row["started_at"], row["finished_at"])
 	if err != nil {

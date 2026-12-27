@@ -11,8 +11,12 @@ from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import (
+    CLEANED_AT,
     CLEAN_OF,
+    LINE_FIELDS,
+    MARKS_BESIDE,
     UNMARKED,
+    UndecodedLines,
     disclose,
     project_intervals,
     recorded_no_speech,
@@ -27,6 +31,7 @@ from database.conversation_markers import (
 )
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
+from models.client_processing import PROJECTION_FAMILY_FIELDS
 from utils.conversations import pre_pairing_quarantine as pairing
 from utils.other.list_budget import ListReadBudget
 
@@ -155,6 +160,7 @@ PIECE_DELETED = 'conversation_piece_deleted'
 # Where the card is in the pipeline, never what was said: without it a client shows a recording
 # that is still going as finished, and stops asking for news.
 STATE_FIELDS = ('tile_state', 'home_step', 'v3_derived')
+_PLAIN = ('visibility', 'source', 'discarded', *STATE_FIELDS)
 # What the notes of a card say, without the tasks, events and claims that other readers act on.
 _NOTES = ('title', 'overview', 'sections', 'emoji', 'category')
 # Every other text a stored row has about the whole card. Each can retell a deleted line.
@@ -166,6 +172,7 @@ _RETELLS = (
     'user_corrections',
     'user_corrections_compressed',
     'live_summary',
+    *PROJECTION_FAMILY_FIELDS,
 )
 
 
@@ -213,6 +220,23 @@ def _line_id(line: object) -> str | None:
     return found if isinstance(found, str) else None
 
 
+def _lines(row: dict[str, Any]) -> list[Any] | None:
+    """The lines of a card. None when they were not read, or not decoded: they could still hold a deleted one."""
+    stored = row.get('transcript_segments')
+    return stored if isinstance(stored, list) and not isinstance(stored, UndecodedLines) else None
+
+
+def _without_ids(row: dict[str, Any], ids: set[str]) -> IntervalView | None:
+    """The card less these lines, and less all that is about the whole of it. No clock is needed for that."""
+    kept = [line for line in _lines(row) or [] if isinstance(line, dict) and _line_id(line) not in ids]
+    if not kept:
+        return None
+    fields = ('id', 'recording', 'started_at', 'created_at', 'finished_at', 'status', *_PLAIN)
+    view = IntervalView({key: row[key] for key in fields if key in row}, structured={'title': '', 'overview': ''})
+    view['transcript_segments'] = [{key: line[key] for key in LINE_FIELDS if key in line} for line in kept]
+    return view
+
+
 def _windows(
     source: dict[str, Any],
     cid: str,
@@ -253,6 +277,8 @@ def _touches(claim: dict[str, Any], left: datetime, right: datetime) -> bool:
 def _placed(line: Any, start: Any) -> _Window | None:
     """Where a line lies, or None when its times do not say."""
     try:
+        if any(isinstance(line[key], bool) for key in ('start', 'end')):
+            return None
         left, right = sorted(start + timedelta(seconds=line[key]) for key in ('start', 'end'))
     except (TypeError, KeyError, ValueError, OverflowError):
         return None
@@ -262,20 +288,21 @@ def _placed(line: Any, start: Any) -> _Window | None:
 def _reaching(row: dict[str, Any], windows: list[_Window]) -> tuple[list[_Window], bool]:
     """The windows that reach this card, and whether one reaches a line of it or it has no lines.
 
-    A line can run past the end of its card.
+    A line can run past the end of its card. A card that ends before it starts says nothing about its time.
     """
     if not windows:
         return [], False
     start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
-    stored = row.get('transcript_segments')
-    lines = [_placed(line, start) for line in stored] if isinstance(stored, list) else []
+    lines = [_placed(line, start) for line in _lines(row) or []]
     found, holds = [], False
     for a, b in windows:
-        inside = start is None or end is None or (a < end and b > start)
+        inside = start is None or end is None or start > end or (a < end and b > start)
         on_line = any(line[0] < b and line[1] > a if line else inside for line in lines)
+        # Nobody can tell on which side of an edge a word at a single instant was said.
+        on_edge = inside and any(line and line[0] == line[1] and line[0] in (a, b) for line in lines)
         if inside or on_line:
             found.append((a, b))
-            holds = holds or on_line or not lines
+            holds = holds or on_line or on_edge or not lines
     return found, holds
 
 
@@ -448,7 +475,7 @@ def _project(
     if not result.row:
         return None
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
-    view.update({k: row[k] for k in ('visibility', 'source', 'discarded', *STATE_FIELDS) if k in row})
+    view.update({k: row[k] for k in _PLAIN if k in row})
     # The title and summary were written again without the deleted words, and every stored line is shown.
     if (
         all(cuts.count(cut) == clean.count(cut) for cut in cuts)
@@ -642,12 +669,18 @@ def read_card(
     """
     ids = row.get('v3_recording_ids')
     ids_out, times_out = _unmarked(row)
-    stored = row.get('transcript_segments')
-    # Lines that were not read, or not decoded, could still hold a named one.
-    named = ids_out & set(map(_line_id, stored)) if isinstance(stored, list) else ids_out
+    stored = _lines(row)
+    named = ids_out & set(map(_line_id, stored)) if stored is not None else ids_out
     if ids is None or ids == []:
-        if not named and not times_out:
-            return CardRead(row)
+        if not times_out:
+            if not named:
+                return CardRead(row)
+            if listed and 'transcript_segments' not in row:
+                return CardRead(None, needs_lines=True)
+            shorter = _without_ids(row, named)
+            if shorter is not None and (owner or page is None):
+                _stamp(shorter, row, [])
+            return CardRead(shorter, cut=True, holds_deleted=True)
         ids = []
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
         return CardRead(None, holds_deleted=True)
@@ -757,8 +790,7 @@ def without_named_lines(row: dict[str, Any]) -> dict[str, Any]:
     ids, times = _unmarked(row)
     if not ids and not times:
         return row
-    lines = row.get('transcript_segments')
-    stored: list[Any] | None = lines if isinstance(lines, list) else None
+    stored = _lines(row)
     kept = None if stored is None else [line for line in stored if _line_id(line) not in ids]
     reached, said = _reaching({**row, 'transcript_segments': kept}, times)
     if said and kept:
@@ -775,14 +807,26 @@ def without_named_lines(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _marked_now(uid: str, cid: str, row: dict[str, Any]) -> dict[str, Any]:
+    """The row with what its stored copy says by now of the deletions beside it."""
+    client = get_firestore_client()
+    ref = client.collection('users').document(uid).collection('conversations').document(cid)
+    stored = next((doc.to_dict() or {} for doc in client.get_all([ref], field_paths=MARKS_BESIDE) if doc.exists), row)
+    return {**row, **{key: stored.get(key) for key in MARKS_BESIDE}}
+
+
 def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[Any], None]:
     """The check just before the save: a piece can be deleted while the model reads the text of ``row``."""
 
     def check(_conversation: Any) -> None:
         try:
-            card = read_card(uid, cid, row, owner=True)
-        except CardUnreadable as error:
+            now = _marked_now(uid, cid, row)
+            card = read_card(uid, cid, now, owner=True)
+        except (*READ_ERRORS, CardUnreadable) as error:
             raise ProcessingPersistenceFenced('deletion_state_unreadable') from error
+        # Lines were taken out of the stored copy since: the save would put them back.
+        if now[CLEANED_AT] != row.get(CLEANED_AT):
+            raise ProcessingPersistenceFenced(PIECE_DELETED)
         if card.holds_deleted:
             raise ProcessingPersistenceFenced('deletion_state_unreadable' if card.releasing else PIECE_DELETED)
 

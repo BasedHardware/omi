@@ -142,9 +142,9 @@ func TestDetailServesNotesWrittenWithoutTheDeletedPart(t *testing.T) {
 	}
 }
 
-// The capture poll answers with recordings that are not a conversation yet. A deletion marks finished conversations, so
-// the poll never has to know the marks: it returns none that can carry one.
-func TestCapturePollNeverReturnsAConversationWithMarks(t *testing.T) {
+// The capture poll answers from the stored row, as Python's list does: without the lines the row names, and without the
+// notes that can retell them. One that is a conversation already is not in this list.
+func TestCapturePollLeavesOutTheLinesARowNames(t *testing.T) {
 	t.Parallel()
 	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
 	f.capture("live", listNow.Add(-2*time.Hour), nil)
@@ -152,9 +152,50 @@ func TestCapturePollNeverReturnsAConversationWithMarks(t *testing.T) {
 		"v3_derived": true, "v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{"b"}}},
 		"transcript_segments": []any{map[string]any{"id": "b", "text": "deleted middle", "is_user": true, "start": 2., "end": 5.}},
 	})
+	marked := func(id string, ids []any, more map[string]any) {
+		row := map[string]any{
+			"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": ids}},
+			"structured":         map[string]any{"title": "Title of " + id, "overview": ""},
+			"transcript_segments": []any{
+				map[string]any{"id": "a", "text": "kept in " + id, "is_user": true, "start": 0., "end": 2.},
+				map[string]any{"id": "b", "text": "named in " + id, "is_user": true, "start": 2., "end": 5.},
+			},
+		}
+		maps.Copy(row, more)
+		f.capture(id, listNow.Add(-30*time.Minute), row)
+	}
+	marked("own", []any{"b"}, nil)
+	marked("clean", []any{"elsewhere"}, nil)
+	marked("broken", []any{"b"}, map[string]any{"transcript_segments": []byte("not zlib"), "transcript_segments_compressed": true})
 	res := f.poll("")
-	if body := res.Body.String(); res.Code != http.StatusOK || !strings.Contains(body, `"live"`) || strings.Contains(body, "deleted middle") {
-		t.Errorf("%d %s", res.Code, body)
+	body := res.Body.String()
+	for _, shown := range []string{`"live"`, `"own"`, "kept in own", `"broken"`, "kept in clean", "named in clean", "Title of clean"} {
+		if res.Code != http.StatusOK || !strings.Contains(body, shown) {
+			t.Errorf("no %s: %d %s", shown, res.Code, body)
+		}
+	}
+	for _, gone := range []string{"deleted middle", "named in own", "Title of own", "Title of broken"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("serves %q: %s", gone, body)
+		}
+	}
+}
+
+// Nobody knows which lines a row holds when they cannot be decoded, so one that names a deleted line shows nothing.
+func TestDetailOfUndecodableLinesThatCanHoldANamedOne(t *testing.T) {
+	t.Parallel()
+	for ids, code := range map[string]int{"": http.StatusOK, "b": http.StatusNotFound} {
+		f := newListFixture(t, clock.Fixed{T: listNow}, nil)
+		f.capture("card", listNow.Add(-time.Hour), map[string]any{
+			"status": "completed", "source": "omi", "has_photos": false, "structured": map[string]any{"title": "Synthetic title"},
+			"transcript_segments": []byte("not zlib"), "transcript_segments_compressed": true,
+			"v3_beside_unmarked": []any{map[string]any{"conversation_id": "gone", "ids": []any{ids}}},
+		})
+		for _, query := range []string{poll, ""} {
+			if res := f.detail("card", query); res.Code != code || strings.Contains(res.Body.String(), "Synthetic title") != (code == http.StatusOK) {
+				t.Errorf("names %q, %q: %d %s", ids, query, res.Code, res.Body.String())
+			}
+		}
 	}
 }
 

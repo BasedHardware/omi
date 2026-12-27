@@ -886,6 +886,74 @@ async def test_live_catchup_publishes_only_to_the_still_eligible_covered_input(c
         assert 'v3_live_summary' not in catchup
 
 
+_NAMED = [{'conversation_id': 'gone', 'ids': ['said']}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('when', ['before', 'after the lease', 'while the model reads', 'after'])
+async def test_no_live_summary_is_made_or_shown_from_a_line_the_row_says_is_deleted(catchup, monkeypatch, when):
+    catchup['transcript_segments'][0]['id'] = 'said'
+    calls = []
+
+    def mark():
+        catchup['v3_beside_unmarked'] = _NAMED
+        catchup['_test_revision'] += 1
+
+    def model(uid, row, emit):
+        calls.append(row['id'])
+        if when == 'while the model reads':
+            mark()
+            catchup['transcript_segments'].append({'text': 'New tail', 'start': 11.0, 'end': 20.0})
+            catchup['finished_at'] = AT + timedelta(seconds=20)
+        return {'overview': 'Retells it'}
+
+    monkeypatch.setattr(summary, 'write', model)
+    if when == 'before':
+        mark()
+    response = await routes.conversation_live_catchup_stream('live', 'synthetic')
+    if when == 'after the lease':
+        mark()
+    frames = [frame async for frame in response.body_iterator]
+    if when == 'after':
+        assert frames[-1] == summary.done(
+            {'structured': {'overview': 'Retells it'}, 'summary_covers_through': catchup['finished_at']}
+        )
+        mark()
+        frames = await catchup_frames()
+    assert calls == ([] if when in ('before', 'after the lease') else ['live'])
+    if when == 'while the model reads':
+        assert frames[-1].startswith('error:') and 'v3_live_summary' not in catchup
+    else:
+        assert frames == [summary.done({})]
+    assert summary.writers.read_live_summary('synthetic', catchup) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('when', ['before', 'after the lease'])
+async def test_opening_makes_no_summary_from_a_line_the_row_says_is_deleted(monkeypatch, strict, when):
+    async def blocking(pool, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    row = {
+        'id': 'c', 'v3_derived': True, 'finished_at': AT, 'structured': {'title': 'Retells it'},
+        'transcript_segments': [{'id': 'said', 'text': 'word ' * 400, 'start': 0, 'end': 9}],
+    }  # fmt: skip
+    marked = {**row, 'v3_beside_unmarked': _NAMED}
+    strict.rows[('users', 'u', 'conversations', 'c')] = marked
+    held, released = [], []
+    monkeypatch.setattr(summary, 'run_blocking', blocking)
+    monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
+    monkeypatch.setattr(leases, 'acquire', lambda *args: held.append(args) or 'token')
+    monkeypatch.setattr(leases, 'release', lambda *args: released.append(args))
+    monkeypatch.setattr(summary, 'write', lambda *args: pytest.fail('the model read a deleted line'))
+
+    first = marked if when == 'before' else row
+    assert [frame async for frame in summary.stream('u', first)] == [summary.done(marked)]
+    assert len(held) == len(released) == (0 if when == 'before' else 1)
+    assert 'Retells' not in base64.b64decode(summary.done(marked)[6:]).decode()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('stored, saved, kept', [(None, True, True), (True, True, True), (False, True, False)])
 async def test_saving_a_go_uploads_audio_does_not_pay_for_its_live_summary_again(

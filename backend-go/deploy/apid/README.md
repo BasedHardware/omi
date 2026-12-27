@@ -94,9 +94,10 @@ deletion marks lines on the conversation beside it (`v3_beside_unmarked`), and o
 knows the field leaves them out. `CARD_ROUTES` names the routes that answer with a conversation's
 words; the pod annotation `omi.ai/deletion-marks` names the ones whose reader is ported. Add a route
 there together with its reader; a test wants every route of every wave named as one or the other.
-The provider transcripts and the attention items are named although no wave has them yet.
+Some are named although no wave has them yet: the provider transcripts, the attention items, a
+folder's list, a move to a folder, a shared link, and the chat messages with the titles they came from.
 MCP and the Developer list are not ported, so they stay at 0. The app's list counts too, unless its
-route asks for `statuses=in_progress`, as P1 does: those are recordings, not conversations. A backend that writes the marks needs
+route asks for `statuses=in_progress`, as P1 does: that poll leaves the lines out itself. A backend that writes the marks needs
 this apid first; on the way back the writer goes first.
 
 Install and rollback hold `prod-train`; the image publish does not.

@@ -25,13 +25,12 @@ from database import conversations as conversations_db
 from database import processing_attention as attention_db
 from database import redis_db
 from database import users as users_db
-from database.conversation_disclosure import unmarked_lines
 from database.firestore_read_metrics import FirestoreReadSite
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations import history_gate, transcribing_hold
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.factory import deserialize_conversation
-from utils.conversations.media_disclosure import without_named_lines
+from utils.conversations.media_disclosure import refuse_deleted_text, without_named_lines
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.summary_delivery import present
@@ -228,6 +227,7 @@ def _generate(uid: str, row: dict[str, Any]) -> tuple[Any, bool]:
             trigger=ProcessingTrigger.HISTORICAL_OPEN,
             first_party_only=True,
             persistence_observer=persisted.append,
+            before_persist=refuse_deleted_text(uid, row['id'], row),
         )
     # A fenced write (a newer append won the revision) landed nothing: it is not a summary.
     return processed, all(persisted)
@@ -268,7 +268,8 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
     if present(row.get('structured')):
         _count(Outcome.EXISTING)
         return transcribing_hold.project(without_named_lines(row)), Outcome.EXISTING.value
-    if not python_owns_finalization(row):
+    if not python_owns_finalization(row) or without_named_lines(row) is not row:
+        # The model would read a deleted line. The row is ready once it is written without it.
         raise _retry(outcome=Outcome.FENCED)
     slots = admit(uid, conversation_id)
     operation = _claim(uid, conversation_id, row, slots)
@@ -279,7 +280,7 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
         return transcribing_hold.project(without_named_lines(current)), Outcome.EXISTING.value
     started = time.monotonic()
     try:
-        if not python_owns_finalization(current):
+        if not python_owns_finalization(current) or without_named_lines(current) is not current:
             raise FinalizationOwnedElsewhere()
         processed, persisted = _generate(uid, current)
     except FinalizationOwnedElsewhere as error:
@@ -310,7 +311,4 @@ def open_summary(uid: str, conversation_id: str) -> tuple[Any, str]:
     LATENCY.observe(time.monotonic() - started)
     _count(Outcome.GENERATED)
     logger.info('event=historical_summary_open outcome=generated')
-    if unmarked_lines(current):
-        written = {**current, 'structured': processed.structured.model_dump()}
-        return transcribing_hold.project(without_named_lines(written)), Outcome.GENERATED.value
     return processed, Outcome.GENERATED.value

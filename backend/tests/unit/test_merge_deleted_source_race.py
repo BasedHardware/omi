@@ -54,6 +54,26 @@ def test_merge_aborts_when_a_source_is_deleted_after_admission(monkeypatch):
     create.assert_not_called()
 
 
+@pytest.mark.parametrize('ids, holds', [(['said'], True), (['other'], False)])
+def test_a_source_that_names_a_line_it_still_holds_is_not_merged(monkeypatch, no_regional_merge_routes, ids, holds):
+    """The merged row would keep the deleted line and lose the note that hides it."""
+    lines = [{'id': 'said', 'text': 'deleted beside it', 'start': 0, 'end': 1}]
+    named = {'id': 'c1', 'status': 'completed', 'transcript_segments': lines, 'started_at': None}
+    named['v3_beside_unmarked'] = [{'conversation_id': 'gone', 'ids': ids}]
+    other = {'id': 'c2', 'status': 'completed', 'started_at': None}
+    fail, create = _install(monkeypatch, {'c1': named, 'c2': other})
+    create.side_effect = RuntimeError('stop at build')
+    monkeypatch.setattr(merge, '_copy_audio_chunks_for_merge', lambda uid, convs, new_id, **_kw: [])
+    monkeypatch.setattr(merge, '_collect_all_photos', lambda uid, convs: [])
+    monkeypatch.setattr(merge, 'Conversation', lambda **kw: MagicMock(**{'model_dump.return_value': {}}))
+
+    ok, message, _ = merge.validate_merge_compatibility([named, other])
+    assert ok is not holds and ('Try again' in (message or '')) is holds
+    merge.perform_merge_async('u1', ['c1', 'c2'])
+    fail.assert_called_once()
+    assert create.called is not holds
+
+
 def test_merge_does_not_abort_when_no_source_is_deleted(monkeypatch, no_regional_merge_routes):
     # The guard must not reject a legitimate merge: two live sources reach the build step
     # (create_processing_conversation) rather than _handle_merge_failure. Downstream build

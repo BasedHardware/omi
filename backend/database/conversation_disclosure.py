@@ -25,6 +25,10 @@ UNMARKED = 'v3_beside_unmarked'
 MARKS_BESIDE = (CLEAN_OF, CLEANED_AT, UNMARKED)  # what the reader needs of a conversation beside a deletion
 
 
+class UndecodedLines(list[Any]):
+    """The empty transcript of a row whose stored lines could not be decoded. Which lines it holds is not known."""
+
+
 def unmarked_lines(row: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The entries of ``UNMARKED`` that say which lines they mean: by id, by a time of a named deletion, or both.
 
@@ -32,7 +36,7 @@ def unmarked_lines(row: Mapping[str, Any]) -> list[dict[str, Any]]:
     timestamp, as the writer puts it there. Text is none, so that this reader and Go's cannot read it differently.
     """
     stored = row.get(UNMARKED)
-    if not stored:
+    if stored is None:
         return []
     marks = stored if isinstance(stored, list) else [None]
     found = []
@@ -155,6 +159,10 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
     return project_intervals(row, spans, claims=claims if pending else None)
 
 
+# What is left of a line once the card it lies on was reduced.
+LINE_FIELDS = ('id', 'start', 'end', 'text', 'speaker', 'is_user')
+
+
 def project_intervals(
     row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None, points: bool = False
 ) -> Disclosure:
@@ -195,7 +203,7 @@ def project_intervals(
         if pending and not any(held):
             incomplete = True
             continue
-        kept.append({k: segment[k] for k in ('id', 'start', 'end', 'text', 'speaker', 'is_user') if k in segment})
+        kept.append({k: segment[k] for k in LINE_FIELDS if k in segment})
     if not kept:
         return Disclosure(None, incomplete)
     safe = {k: row[k] for k in ('id', 'recording', 'started_at', 'created_at', 'finished_at', 'status') if k in row}

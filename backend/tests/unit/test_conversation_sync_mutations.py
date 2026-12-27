@@ -214,6 +214,31 @@ def test_no_answer_has_a_title_from_a_deleted_line(retry, stale):
     assert database.rows[database.conversation_path]['structured']['title'] == 'Generated title'
 
 
+@pytest.mark.parametrize('stale', [False, True])
+@pytest.mark.parametrize(
+    'cleaned, replaced',
+    [(COMMIT_REVISION + timedelta(minutes=1), True), (COMMIT_REVISION - timedelta(minutes=1), False), (None, True)],
+)
+def test_a_retry_from_before_the_conversation_was_cleaned_has_its_new_title(cleaned, replaced, stale):
+    """The answer that was kept can retell the line that is now gone. All else in it stays as it was sent."""
+    database = _Firestore(_conversation())
+    base = BASE_REVISION - timedelta(seconds=1) if stale else BASE_REVISION
+
+    def answer():
+        try:
+            return _apply(database, base_revision=base, operation={'type': 'set_starred', 'starred': True})
+        except mutations_db.ConversationMutationConflictError as conflict:
+            return conflict.response
+
+    first = answer()
+    row = database.rows[database.conversation_path]
+    row.update(v3_clean_of_deletions=['gone'], structured={'title': 'Written again'}, starred=False)
+    if cleaned:
+        row['v3_cleaned_at'] = cleaned
+    title = 'Written again' if replaced else 'Generated title'
+    assert answer() == {**first, 'conversation': {**first['conversation'], 'title': title}}
+
+
 def test_retry_replays_before_rechecking_a_new_lock():
     database = _Firestore(_conversation())
     first = _apply(database)

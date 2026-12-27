@@ -39,7 +39,7 @@ from datetime import datetime, timedelta, timezone
 from time import perf_counter_ns, time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
-from database.conversation_disclosure import MARKS_BESIDE, UNMARKED
+from database.conversation_disclosure import MARKS_BESIDE, UNMARKED, UndecodedLines
 from database import folders as folders_db
 from database import users as users_db
 from database.dream_dirty import after_write
@@ -210,7 +210,7 @@ def _decrypt_conversation_data(
         except TranscriptSegmentsDecodeError:
             if current_portability_read() is not None:
                 raise
-            data['transcript_segments'] = []
+            data['transcript_segments'] = UndecodedLines()
     _reveal_match_scores_for_read(data, uid)
 
     if 'transcript_segments' not in data:
@@ -242,7 +242,7 @@ def _decrypt_conversation_data(
                 data['transcript_segments'] = json.loads(decrypted_payload)
         except (json.JSONDecodeError, TypeError, zlib.error, ValueError) as e:
             logger.error(f"{e} {uid}")
-            data['transcript_segments'] = []
+            data['transcript_segments'] = UndecodedLines()
     # backward compatibility, will be removed soon
     elif isinstance(data['transcript_segments'], bytes):
         try:
@@ -252,7 +252,7 @@ def _decrypt_conversation_data(
                 data['transcript_segments'] = json.loads(decompressed_json)
         except (json.JSONDecodeError, TypeError, zlib.error, ValueError) as e:
             logger.error(f"{e} {uid}")
-            data['transcript_segments'] = []
+            data['transcript_segments'] = UndecodedLines()
 
     if isinstance(segments := data.get('transcript_segments'), list):
         from utils.conversations.speaker_grouping_storage import reveal_segments
@@ -889,7 +889,7 @@ def prepare_conversation_for_read(
         except TranscriptSegmentsDecodeError:
             if current_portability_read() is not None:
                 raise
-            data['transcript_segments'] = []
+            data['transcript_segments'] = UndecodedLines()
     data.pop('action_item_refresh', None)  # Internal task identities and deletion fingerprints.
     data.pop('live_transcript_replay_receipt', None)
     _reveal_user_corrections_for_read(data, uid)
