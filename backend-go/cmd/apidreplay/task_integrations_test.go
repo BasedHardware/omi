@@ -118,10 +118,18 @@ func taskConnectionID(t *testing.T, id, uid string, after map[string]any, want *
 		if _, exists := want.FirestoreAfter["users/"+uid+"/task_integrations/"+provider]; !exists {
 			return
 		}
-	} else if id != "task-settings-save-signin" && id != "task-settings-save-rotate" {
+	} else if !strings.HasPrefix(id, "task-settings-save-signin") && id != "task-settings-save-rotate" {
 		return
 	}
 	path := "users/" + uid + "/task_integrations/" + provider
+	if id == "task-callback-asana-one" || id == "task-settings-save-signin-access-only" {
+		fields := asObject(asObject(after[path])["fields"])
+		_, refresh := fields["refresh_token"]
+		_, expiry := fields["expires_at"]
+		if fields["access_token"] == nil || refresh || expiry {
+			t.Fatal("first sign-in must store the access token without refresh_token or expires_at")
+		}
+	}
 	field := func(docs map[string]any) map[string]any {
 		return asObject(asObject(asObject(docs[path])["fields"])["connection_id"])
 	}

@@ -42,12 +42,13 @@ const (
 type parityCase struct {
 	ID    string `json:"id"`
 	Given struct {
-		Variables  map[string]string          `json:"env"`
-		Clock      time.Time                  `json:"clock"`
-		Firestore  map[string]json.RawMessage `json:"firestore"`
-		Redis      map[string]string          `json:"redis"`
-		Disconnect string                     `json:"disconnect"`
-		RedisDown  bool                       `json:"redis_down"`
+		Variables             map[string]string          `json:"env"`
+		Clock                 time.Time                  `json:"clock"`
+		Firestore             map[string]json.RawMessage `json:"firestore"`
+		DeletionAtExpiryCheck map[string]json.RawMessage `json:"deletion_at_expiry_check"`
+		Redis                 map[string]string          `json:"redis"`
+		Disconnect            string                     `json:"disconnect"`
+		RedisDown             bool                       `json:"redis_down"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -186,6 +187,9 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	fixed := clock.Fixed{T: c.Given.Clock}
 	e := env{ProviderCall: onCall, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
+	if marker := c.Given.DeletionAtExpiryCheck; len(marker) != 0 {
+		e.Clock, e.ProviderCall = taskDeletionAtExpiry(t, fixed, func() { emulator.seed(t, marker) })
+	}
 	for _, option := range options {
 		option(&deps)
 	}

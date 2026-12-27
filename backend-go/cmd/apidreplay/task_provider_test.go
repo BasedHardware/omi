@@ -25,11 +25,38 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
 type taskTransport struct{ target *url.URL }
+
+// Only the provider uses this clock. It checks the token expiry after the
+// fenced connection read and before sending the create request.
+type taskExpiryClock struct {
+	clock.Fixed
+	markDeleted func()
+}
+
+func (c taskExpiryClock) Now() time.Time {
+	c.markDeleted()
+	return c.T
+}
+
+func taskDeletionAtExpiry(t *testing.T, fixed clock.Fixed, mark func()) (clock.Clock, func(int)) {
+	t.Helper()
+	var deleted atomic.Bool
+	beforePost := sync.OnceFunc(func() {
+		mark()
+		deleted.Store(true)
+	})
+	return taskExpiryClock{fixed, beforePost}, func(int) {
+		if !deleted.Load() {
+			t.Error("provider called before the deletion marker was committed")
+		}
+	}
+}
 
 func (l taskTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	req := r.Clone(r.Context())

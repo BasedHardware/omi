@@ -621,6 +621,17 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            if unit == 'task-provider' and given.get('deletion_at_expiry_check'):
+                from utils import task_integrations_ops
+
+                check_token = task_integrations_ops.ensure_valid_oauth_token
+
+                async def delete_then_check(*args, **kwargs):
+                    # The connection has been read, but no provider request has started.
+                    emulator.seed(given['deletion_at_expiry_check'])
+                    return await check_token(*args, **kwargs)
+
+                stack.enter_context(patch.object(task_integrations_ops, 'ensure_valid_oauth_token', delete_then_check))
             if unit == 'x-account':
                 random = stack.enter_context(patch('utils.x_connector.secrets'))
                 random.token_bytes.side_effect = bytes
