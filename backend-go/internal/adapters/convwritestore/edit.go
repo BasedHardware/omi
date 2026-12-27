@@ -1,0 +1,229 @@
+package convwritestore
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+// Edit commits the checked source revision and Home receipts together. The
+// starred response uses that revision and Firestore's commit time, so it needs
+// no second read of the row, markers, entitlement, or photo collection.
+func (s *Polls) Edit(ctx context.Context, c apix.Call, e convwrite.Edit) (json.RawMessage, error) {
+	uid := c.Tenant()
+	before, err := s.load(ctx, c, e, e.Visibility == "" && !e.Unlink)
+	if err != nil {
+		return nil, err
+	}
+	fields := row{"starred": e.Starred}
+	switch {
+	case e.Title != nil:
+		fields = row{"structured.title": *e.Title, "user_title": *e.Title, "summary_due_at": nil}
+	case e.Visibility != "":
+		fields = row{"visibility": e.Visibility, "owner_uid": uid}
+		if e.Visibility == "private" {
+			fields["owner_uid"] = docstore.DeleteField
+		}
+	case e.Unlink:
+		fields = row{"calendar_event": nil}
+		if v, ok := before.data["calendar_event"]; ok && v == nil {
+			s.invalidate(ctx, uid)
+			return nil, nil
+		}
+	}
+	committed, err := s.Docs.FencedCommitTime(ctx, c, uid, func(tx *docstore.Tx) error {
+		if e.Unlink {
+			return s.update(tx, uid, e.ID, fields, before)
+		}
+		return s.StageEdit(tx, uid, e.ID, fields, before.version)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if e.Visibility != "" {
+		return nil, (Redis{Client: s.Redis}).Visibility(ctx, c, e.ID, e.Visibility != "private")
+	}
+	if e.Unlink {
+		s.invalidate(ctx, uid)
+		return nil, nil
+	}
+	if e.Title != nil {
+		s.syncIndex(ctx, c, e.ID)
+	} else {
+		before.data["starred"] = e.Starred
+	}
+	before.data["updated_at"] = committed
+	if s.Repeats {
+		asServed(before.data)
+	}
+	return s.Render(before.data, s.Clock.Now(), e.Title == nil)
+}
+
+func (s *Polls) load(ctx context.Context, c apix.Call, e convwrite.Edit, render bool) (record, error) {
+	uid, now := c.Tenant(), s.Clock.Now()
+	var rec record
+	var raw string
+	var on bool
+	if e.Visibility != "private" && !s.Reviewers[uid] && s.History != nil {
+		raw, on = s.History(ctx, c)
+	}
+	err := s.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		version, data, err := s.ReadEdit(tx, uid, e, render)
+		if err != nil {
+			return err
+		}
+		if err = s.check(tx, uid, e.ID, data, now); err != nil {
+			return err
+		}
+		if on && s.Hidden(tx, e, raw, data, now) {
+			return convwrite.ErrHistory
+		}
+		rec = record{data: data, version: version}
+		return nil
+	})
+	if err == nil && truthy(rec.data["is_locked"]) {
+		rec.version, err = s.unlock(ctx, c, e.ID, rec)
+		rec.data["is_locked"] = false
+	}
+	return rec, err
+}
+
+// Recovery precedes the requested action. Its own commit includes both deletion
+// authorities and the Home invalidation. Redis signals are best effort.
+func (s *Polls) unlock(ctx context.Context, c apix.Call, id string, rec record) (time.Time, error) {
+	uid := c.Tenant()
+	if rec.data["id"] != id {
+		return time.Time{}, convwrite.ErrRecovery
+	}
+	patch := row{"is_locked": false}
+	version, err := s.Docs.FencedCommitTime(ctx, c, uid, func(tx *docstore.Tx) error {
+		gate, err := docstore.Doc("legal_hold_deletion_gates", uid)
+		if err != nil {
+			return err
+		}
+		var fields row
+		found, err := tx.Get(gate, &fields)
+		if err != nil || found && !clearGate(fields, s.Clock.Now()) {
+			return convwrite.ErrRecovery
+		}
+		return s.update(tx, uid, id, patch, rec)
+	})
+	if err != nil {
+		return time.Time{}, convwrite.ErrRecovery
+	}
+	rec.data["home_source_version"] = patch["home_source_version"]
+	s.invalidate(ctx, uid)
+	s.signal(ctx, "credits_invalidated:"+uid, "1", "120")
+	return version, nil
+}
+
+func clearGate(g row, now time.Time) bool {
+	started, ok := g["started_at"].(time.Time)
+	if !ok || g["schema_version"] != "legal_hold_deletion_gate.v1" {
+		return false
+	}
+	for _, key := range []string{"uid", "kind", "token"} {
+		if strings.TrimSpace(str(g[key])) == "" {
+			return false
+		}
+	}
+	expires, bounded := g["expires_at"].(time.Time)
+	if !bounded && g["expires_at"] != nil {
+		return false
+	}
+	switch g["state"] {
+	case "completed", "failed":
+		return true
+	case "running":
+		return g["kind"] == "external_data_write" || !truthy(g["remote_inflight"]) && (bounded && !now.Before(expires) || now.Sub(started) >= 6*time.Hour)
+	default:
+		return false
+	}
+}
+
+func (s *Polls) invalidate(ctx context.Context, uid string) {
+	s.signal(ctx, "people_stats:v1:"+uid+":generation", token(), "86400")
+}
+
+func (s *Polls) check(tx docstore.TenantReadTx, uid, id string, data row, now time.Time) error {
+	if truthy(data["deleted"]) || truthy(data["recording"]) {
+		return convwrite.ErrMissing
+	}
+	if err := checkMarker(tx, id); err != nil {
+		return err
+	}
+	ok, err := s.Allowed(tx, uid, data)
+	if err != nil {
+		return convwrite.ErrMarkers
+	}
+	if !ok {
+		return convwrite.ErrMissing
+	}
+	if truthy(data["is_locked"]) {
+		if truthy(data["processing_deferred"]) || uid == "omi-release-probe" || s.Reviewers[uid] {
+			return convwrite.ErrLocked
+		}
+		var user row
+		if _, err = tx.Get(nil, &user); err != nil {
+			return convwrite.ErrRecovery
+		}
+		if ok, err = s.Paid(user, now); err != nil {
+			return convwrite.ErrRecovery
+		}
+		if !ok {
+			return convwrite.ErrLocked
+		}
+	}
+	return nil
+}
+
+func (s *Polls) signal(ctx context.Context, key, value, ttl string) {
+	if _, err := s.Redis.Do(ctx, "SET", key, value, "EX", ttl); err != nil {
+		slog.WarnContext(ctx, "conversation cache invalidation deferred")
+	}
+}
+
+func token() string { return strings.ReplaceAll(uuid.NewString(), "-", "") }
+
+// update_conversation may skip a receipt which is already dirty. Direct
+// reference updates (starred and visibility) always write both receipts.
+func (s *Polls) update(tx *docstore.Tx, uid, id string, fields row, rec record) error {
+	version := str(rec.data["home_source_version"])
+	parsed, err := uuid.Parse(version)
+	if !s.SkipDirty || id == "home_feed_control" || err != nil || parsed.Version() != 4 || parsed.Variant() != uuid.RFC4122 || strings.ReplaceAll(parsed.String(), "-", "") != version || rec.data["home_prepared_source_version"] == version {
+		return s.StageEdit(tx, uid, id, fields, rec.version)
+	}
+	source, err := ref(uid, id)
+	if err != nil {
+		return err
+	}
+	control, err := docstore.Doc("users", uid, "episode_links", "home_feed_control")
+	if err != nil {
+		return err
+	}
+	fields["home_source_version"] = token()
+	if err = tx.UpdateAtVersion(source, fields, rec.version); err != nil {
+		return err
+	}
+	return tx.Merge(control, row{"ready": false, "generation": token()})
+}
+
+func checkMarker(tx docstore.TenantReadTx, id string) error {
+	var marker row
+	gone, err := tx.Get([]string{"deleted_conversations", id}, &marker)
+	if err != nil {
+		return convwrite.ErrMarkers
+	}
+	if gone {
+		return convwrite.ErrMissing
+	}
+	return nil
+}

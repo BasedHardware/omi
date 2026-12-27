@@ -42,11 +42,13 @@ const (
 type parityCase struct {
 	ID    string `json:"id"`
 	Given struct {
-		Variables map[string]string          `json:"env"`
-		Clock     time.Time                  `json:"clock"`
-		Firestore map[string]json.RawMessage `json:"firestore"`
-		Redis     map[string]string          `json:"redis"`
-		RedisDown bool                       `json:"redis_down"`
+		Variables   map[string]string          `json:"env"`
+		HistoryRule string                     `json:"history_rule"`
+		Clock       time.Time                  `json:"clock"`
+		Firestore   map[string]json.RawMessage `json:"firestore"`
+		Redis       map[string]string          `json:"redis"`
+		RedisSets   map[string][]string        `json:"redis_sets"`
+		RedisDown   bool                       `json:"redis_down"`
 	} `json:"given"`
 	When struct {
 		Method  string          `json:"method"`
@@ -71,11 +73,12 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
-	Variables map[string]string
-	Docs      *docstore.Store
-	Redis     *redisx.Client
-	Clock     clock.Clock
-	Log       *slog.Logger
+	HistoryRule string
+	Variables   map[string]string
+	Docs        *docstore.Store
+	Redis       *redisx.Client
+	Clock       clock.Clock
+	Log         *slog.Logger
 }
 
 type build func(t *testing.T, e env) apix.Unit
@@ -132,11 +135,16 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	t.Helper()
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
-	// Signed continuations are bound to the recorded owner.
-	if route == "/v3/memories" || route == "/v3/memories/ledger-history" {
+	// Signed continuations and the synthetic Firebase identity bind the recorded owner.
+	firebaseRead := strings.HasPrefix(route, "/v1/conversations/") && (strings.HasSuffix(route, "/analytics") || strings.HasSuffix(route, "/share-recipients"))
+	if firebaseRead || route == "/v3/memories" || route == "/v3/memories/ledger-history" {
 		uid = caseUID
 	}
 	raw = renameOwner(raw, uid)
+	if strings.HasPrefix(route, "/v1/conversations/") && strings.HasSuffix(route, "/title") {
+		job := func(id string) string { return hashHex("search-index\x00" + id + "\x00note-" + id)[:40] }
+		raw = bytes.ReplaceAll(raw, []byte(job(caseUID)), []byte(job(uid)))
+	}
 	var c parityCase
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
@@ -180,8 +188,19 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	e := env{HistoryRule: c.Given.HistoryRule, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		for _, key := range []string{"TYPESENSE_HOST", "FIREBASE_AUTH_EMULATOR_HOST"} {
+			if e.Variables[key] == "127.0.0.1" {
+				e.Variables[key] = providerOrigin(t, uid, raw)
+			}
+		}
+	}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
+	if firebaseRead {
+		deps.Auth = make(apix.Authenticators)
+		deps.Auth[apix.AuthFirebaseUser] = memoryIdentity{}
+	}
 	for _, option := range options {
 		option(&deps)
 	}
@@ -190,7 +209,22 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 		t.Fatal(err)
 	}
 	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid)
-
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		t.Cleanup(func() {
+			if _, e := rdb.Do(context.WithoutCancel(ctx), "SREM", "public-memories", "note-"+uid); e != nil {
+				t.Error(e)
+			}
+		})
+		for _, id := range c.Given.RedisSets["public-memories"] {
+			if id != "note-"+uid {
+				t.Fatal("expected a replay-scoped conversation")
+			}
+			if _, e := rdb.Do(ctx, "SADD", "public-memories", id); e != nil {
+				t.Fatal(e)
+			}
+		}
+		publicHint(t, ctx, rdb, uid, redisBefore)
+	}
 	started := clock.System{}.Now()
 	got := httptest.NewRecorder()
 	kit.Handler().ServeHTTP(got, request(t, c))
@@ -211,7 +245,10 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
-	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
+	diffKeyed(t, "document", opaqueTokens(actionTokens(t, c.ID, in.mask(changed(t, before, after)))), opaqueTokens(actionTokens(t, c.ID, normal(t, want.FirestoreAfter))), nil)
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		checkSignals(t, ctx, rdb, uid, redisAfter, want.RedisChanged)
+	}
 	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
 	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
 	if t.Failed() {

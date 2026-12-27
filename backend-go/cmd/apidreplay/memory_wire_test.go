@@ -13,7 +13,7 @@ import (
 )
 
 func memoryCase(id string) bool {
-	return strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
@@ -27,19 +27,28 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	var c struct {
 		Then struct {
 			Cost struct {
-				Reads int `json:"firestore_reads"`
+				Reads  int `json:"firestore_reads"`
+				Writes int `json:"firestore_writes"`
 			} `json:"cost"`
 		} `json:"then"`
 	}
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	var reads atomic.Int64
-	t.Cleanup(func() { t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads) })
+	var reads, writes atomic.Int64
+	t.Cleanup(func() {
+		if strings.HasPrefix(id, "convwrite-") && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("read budget exceeded: %d > %d", reads.Load(), c.Then.Cost.Reads)
+		}
+		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(c.Then.Cost.Writes) {
+			t.Errorf("commit count mismatch: %d writes, Python %d", writes.Load(), c.Then.Cost.Writes)
+		}
+		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
+	})
 	return []docstore.Accounting{{
 		Enabled: func(context.Context) bool { return true },
 		Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
-		Write:   func(_, _, _ string) {},
+		Write:   func(_, _, _ string) { writes.Add(1) },
 	}}
 }
 
@@ -50,7 +59,7 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if !memoryCase(id) {
 		return
 	}
-	for _, h := range []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
+	for _, h := range []string{"x-omi-lock-reason", "cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
 		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
 			t.Errorf("unexpected header %s", h)
 		}

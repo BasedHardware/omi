@@ -258,6 +258,14 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
         else:
             os.environ.pop(name, None)
 
+    local_index = unit == 'convwrite' and (env or {}).get('TYPESENSE_HOST') == '127.0.0.1'
+    if local_index:
+        os.environ.update(
+            TYPESENSE_HOST_PORT=stub.url.rsplit(':', 1)[-1],
+            TYPESENSE_PROTOCOL='http',
+            TYPESENSE_API_KEY='local-parity',
+        )
+
     import google.auth
     import google.auth.credentials
 
@@ -276,7 +284,24 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
 
     import database._client as db_client
 
+    if local_index:
+        from utils.conversations import typesense_index
+
+        configured = typesense_index.typesense_configured
     app = hermetic._create_backend_app(db_client.db, fake_redis, None)
+    if unit == 'convwrite' and (env or {}).get('FIREBASE_AUTH_EMULATOR_HOST') == '127.0.0.1':
+        from firebase_admin import _http_client, _user_mgt
+
+        from database import auth
+
+        manager = _user_mgt.UserManager(_http_client.JsonHttpClient(), 'demo-owner', url_override=stub.url + '/v1')
+        auth._firebase_get_user = lambda uid: _user_mgt.UserRecord(manager.get_user(uid=uid))
+    if local_index:
+        # Restore the product client after e2e setup, pointed only at the loopback stub.
+        from utils.conversations import search
+
+        typesense_index.typesense_configured = configured
+        search.client = search._get_typesense_client()
     # The harness relinks `redis_db.r` but not the bounded client that deadline-bound
     # requests use (`request_deadline_redis_client`), which would keep its own fake: a
     # write through it would be invisible to the case. Both name one store in production.
@@ -586,8 +611,15 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         install_firestore_meter()
         _count_query_shape(cost)
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
+        if unit == 'convwrite' and given.get('history_rule'):
+            from utils import omi_flags
 
-        if unit == 'memory-list' and ['Authorization', 'Bearer synthetic-owner'] in when['headers']:
+            key = 'free-history-30d'
+            flag = omi_flags.FlagRule(key, active=True, rollout_percentage=100, payload=given['history_rule'])
+            omi_flags.snapshot = lambda: omi_flags.Snapshot(1, {key: flag})
+            omi_flags.snapshot_age_seconds = lambda: 0.0
+
+        if unit in ('memory-list', 'convwrite') and ['Authorization', 'Bearer synthetic-owner'] in when['headers']:
             # Only the external token verifier is stubbed. Exercise the real owner check.
             from unittest.mock import Mock
 
