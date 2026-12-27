@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -38,7 +40,8 @@ type liveRun struct {
 func replayAdvisory(data []byte) bool {
 	var msg map[string]json.RawMessage
 	if json.Unmarshal(data, &msg) != nil {
-		return true
+		// Python also reads NaN and Infinity, so those may still be a checkpoint.
+		return !bytes.Contains(data, []byte("NaN")) && !bytes.Contains(data, []byte("Infinity"))
 	}
 	var kind string
 	if json.Unmarshal(msg["type"], &kind) != nil {
@@ -56,6 +59,9 @@ func replayAdvisory(data []byte) bool {
 		}
 		// Python's UUID accepts displaced hyphens after the length check.
 		hexID := strings.ReplaceAll(strings.Trim(strings.ReplaceAll(id, "urn:", ""), "{}"), "-", "")
+		if strings.ContainsFunc(hexID, func(r rune) bool { return r > unicode.MaxASCII || strings.ContainsRune("+_ \t\n\v\f\r", r) }) {
+			return false // Python's int() reads more than plain hex digits.
+		}
 		parsed, err := uuid.Parse(hexID)
 		return len(hexID) != 32 || err != nil || parsed.Version() != 4 || parsed.Variant() != uuid.RFC4122
 	}

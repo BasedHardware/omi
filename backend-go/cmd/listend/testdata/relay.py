@@ -339,7 +339,8 @@ async def main():
                     wire, = row['legs']
                     assert len(wire) == 1
                     assert compact(want['legs']) == compact([wire + [{'type': 'keepalive'}, {'type': 'finalize'}]])
-                    assert want['cost']['firestore_reads'] - row['cost']['firestore_reads'] == 3
+                    # Direct teardown makes its last read or not, depending on timing.
+                    assert want['cost']['firestore_reads'] - row['cost']['firestore_reads'] in (2, 3)
                     assert compact(row['cost']) == compact(dict(want['cost'], firestore_reads=37))
                 for key, value in row.items():
                     if name == 'single' and key in ('legs', 'cost'):

@@ -77,7 +77,7 @@ callbacks. TestDrainClosesBothSides covers local Go drain separately.
 | Browser disconnect (4000), then resume | 49 + 40 | 49 + 40 |
 | Slow browser | 49 | 49 |
 | Provider 1011 and replacement | 56 | 56 |
-| Single 16 MiB + 1 frame | 40 | 37 |
+| Single 16 MiB + 1 frame | 39 or 40 | 37 |
 | Same size across fragments | 37 | 37 |
 | Restart with sockets open | 49 | 49 |
 

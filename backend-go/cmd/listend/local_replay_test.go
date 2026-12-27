@@ -467,4 +467,12 @@ func TestLocalReplayStillStopsAtValidCheckpoint(t *testing.T) {
 			}
 		}
 	}
+	for _, control := range []string{
+		`{"type":"end_checkpoint","version":1,"end_id":"123e4567-e89b-42d3-a456-426614174000","through_s":NaN}`,
+		`{"type":"end_checkpoint","version":1,"end_id":"+23e4567-e89b-42d3-a456-426614174000"}`,
+	} {
+		if replayAdvisory([]byte(control)) {
+			t.Fatal("skipped a checkpoint that Python accepts", control)
+		}
+	}
 }
