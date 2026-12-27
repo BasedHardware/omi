@@ -8,7 +8,6 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/logger.dart';
 
 /// Connects an agent that runs on its own computer. The sheet previews the prompt; the key and its
 /// one-time link are made only on Copy Prompt, so opening and closing the sheet creates nothing. It
@@ -118,9 +117,7 @@ class _AgentKeySheetState extends State<AgentKeySheet> with ClosesWhenSetUp {
     try {
       await agents.service.revokeKey(keyId);
       await agents.load();
-    } catch (error) {
-      Logger.debug('Revoking an unused agent key failed: ${error.runtimeType}');
-    }
+    } catch (_) {} // omi-ux-allow: silent-catch -- the sheet is closed; the list still offers to disconnect it
   }
 
   Future<void> _makeAndCopy() async {

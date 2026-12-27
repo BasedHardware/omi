@@ -557,7 +557,7 @@ class IntegrationAppLogo extends StatelessWidget {
                 Text(
                   OmiDateFormat.of(context).weekdayShort(now).toUpperCase(),
                   style: const TextStyle(
-                    fontSize: 7,
+                    fontSize: 7, // omi-ux-allow: font-size-literal -- drawn inside the calendar icon
                     height: 1.1,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFFFF3B30), // omi-ux-allow: color-literal -- the calendar icon's own red
@@ -566,7 +566,7 @@ class IntegrationAppLogo extends StatelessWidget {
                 Text(
                   '${now.day}',
                   style: const TextStyle(
-                    fontSize: 17,
+                    fontSize: 17, // omi-ux-allow: font-size-literal -- drawn inside the calendar icon
                     height: 1.1,
                     color: Colors.black, // omi-ux-allow: color-literal -- the calendar icon is white in both themes
                   ),

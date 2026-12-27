@@ -14,7 +14,6 @@ import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -35,16 +34,8 @@ class _MoreAppsPageState extends State<MoreAppsPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(context.read<MessagingChannelsProvider>().load());
-      unawaited(_loadCatalog());
+      unawaited(context.read<AppProvider>().ensureCatalogLoaded());
     });
-  }
-
-  Future<void> _loadCatalog() async {
-    try {
-      await context.read<AppProvider>().ensureCatalogLoaded();
-    } catch (e, s) {
-      Logger.handle(e, s, message: 'Error loading the app catalog in More Apps');
-    }
   }
 
   @override
