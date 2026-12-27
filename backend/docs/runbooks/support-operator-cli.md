@@ -119,6 +119,60 @@ reminders and lessons, silent-device pushes, the new-owner price reminder and th
 nothing, blocks no access and changes no legal hold or subscription. Service messages still go out. The output
 names no account, no API returns the mark, and the account wipe erases it.
 
+## Deleted time
+
+**Do not set a time on a real account, and erase nothing because of one, before the Chief of Staff has said yes for that
+account.** Each account needs its own yes. Until then use `set` only on our own test account.
+
+For an owner who asked to erase a period, or everything so far, and keeps the account. Sound recorded in that time that
+arrives later stays on the phone, or waits before transcription, and is listed for a person. Set it only on such a
+request: never because somebody deleted conversations in the app, never for a request to delete the whole account, and
+not on an account whose data may not be erased. `set` refuses an account under a legal hold, also when the hold cannot be
+read; `let-through` and `lift` work, because they only let sound in.
+
+| Command | Effect |
+| --- | --- |
+| `deleted-time show <uid>` | The `switch`, the deleted times with their `index`, what was let through or taken back, the `revision` a change needs, `erase_nothing_before` and what else to know |
+| `deleted-time held <uid> [--after <next>]` | What waits: time, length, device and reason, nothing of what was said. `from` and `before`, or `item`, are ready for `let-through`. `too_old` is a file that only its age stops. `connection` is a device's first live connection since. 500 on a page: go on with `next` until `complete` is true |
+| `deleted-time set <uid> --everything --before <time> --revision R --apply` | Everything recorded before that time |
+| `deleted-time set <uid> --from <time> --before <time> --revision R --apply` | Only that period. Times need a zone and must end at least 24 hours ago. For named recordings set one period each |
+| `deleted-time let-through <uid> --from <time> --before <time> --revision R --apply` | Accepts what lies whole in this time, at any age and also without a sure date. `opens` lists everything that waits now and would go on. A time knows no device: what another one recorded then goes on too, also what it has not sent yet |
+| `deleted-time let-through <uid> --item <item> --revision R --apply` | The same for one thing that has no time |
+| `deleted-time lift <uid> --index N --revision R --apply` | Takes one back, and only that one: what another time covers as well goes on waiting. Its sound is accepted again: from the server within an hour, from the phone within a day if the app syncs |
+
+`set` for a time that already stands ends everything that was let through of it, and the hour starts again. Any `set` ends
+what was let through by `item`.
+
+Look twice: run the change without `--apply`, compare the times with the owner's own words, then run it again with
+`--apply` and the `revision` printed under `before`. Check the account id against the ticket: a wrong one holds a
+stranger's sound until somebody lifts it.
+
+The order for one account:
+
+0. Check that **every** server that takes or sends sound runs a version with this feature and has it on. This command
+   cannot see that. A time that one server does not know is not in force: do not set it, and erase nothing.
+1. `set` the time and wait until `erase_nothing_before`, an hour later.
+2. Look at the 24 hours after the time ends, and at the first live connection of every device since: its first 10
+   minutes, or all of it with an own transcription provider. A device that lost its connection sends older sound then,
+   and it is dated as it arrives. If you cannot tell, do not erase, and ask.
+3. Erase everything recorded before the time, by its recording time, and check that it is gone. The command erases
+   nothing, and hides nothing that is already stored.
+4. Run `held` each day for 90 days. Decide about each `piece` within three days: sound that the Go servers already had is
+   deleted by their storage 7 to 14 days after it arrived, whether it waits or not. A `file` waits on the phone. An
+   operator alarm (`backend/deploy/monitoring/deleted-time.alert.json`) comes with each device's first live connection.
+
+**A time that is not proven is neither published nor erased.** So sound up to 24 hours outside a deleted time waits too,
+and all sound without a proven date, for as long as the time stands: a recorder that lost its clock, files from the Mac
+app, uploads that were on the servers before the time was set or came within the hour after it, text that a phone made
+itself, and text from a sender that does not name itself as our Mac or Windows app. All of it can be new: read `held`,
+also an hour after `set`, and let through what is. If neither the owner nor the date can tell, it stays where it is.
+
+**Once a real time is set, `DELETED_TIME_ENABLED` stays `on` in every service, and no version from before this feature is
+deployed.** Either would let old sound back in. If one person's sound must flow again, `lift` that time instead. If a
+version had to be rolled back all the same, look for sound of the deleted time that arrived meanwhile.
+
+`switch` is the setting where the command runs, not of the servers. Without it `ops.py` knows only `show`.
+
 ## Retention check and DSAR export
 
 `retention check <uid> (--conversation <id> | --month YYYY-MM)` lists what

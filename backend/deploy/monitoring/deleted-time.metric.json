@@ -1,0 +1,10 @@
+{
+  "name": "deleted_time_alarm",
+  "description": "A person must look at the time an account's owner deleted. Counted from logs, because Cloud Run and batch hosts are not all scraped.",
+  "filter": "(resource.type=\"k8s_container\" OR resource.type=\"cloud_run_revision\") AND \"event=deleted_time_alarm\"",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1"
+  }
+}

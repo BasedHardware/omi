@@ -16,8 +16,10 @@ import utils.conversations.meeting_receipt as meeting_receipt
 from models.conversation import Conversation, CreateConversation
 from models.structured import Structured
 from models.conversation_enums import ConversationStatus
+from tests.unit.fixtures.deleted_time import before, nothing_can_be_listed, switch_on, switch_on_unreadable
 from utils.conversations.meeting_treatment import meeting_treatment_verdict
 from utils.llm.gateway_error_contract import conversation_processing_http_exception
+from utils.observability.deleted_time import VERDICTS
 from utils.other.raise_site import raise_site_of
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 from utils.llm import conversation_processing as notes
@@ -1584,3 +1586,111 @@ def test_continuation_chunk_for_a_deleted_conversation_still_acknowledges_deleti
     response = developer._create_conversation_from_segments('uid1', request)
     assert response.status == 'deleted'
     assert response.id == developer._from_segments_conversation_id('uid1', 'deleted-session')
+
+
+def _goes_on(monkeypatch):
+    """What is not refused ends here. The answer is the stored conversation, which a refusal must come before."""
+    stored = MagicMock(return_value={'id': 'stored', 'status': 'completed'})
+    monkeypatch.setattr(conversations_db, 'get_conversation', stored)
+    made = developer.ConversationResponse(id='c', status='completed', discarded=False)
+    monkeypatch.setattr(
+        developer.developer_segments, 'admit_segments', lambda _uid, request, _response: (request, made)
+    )
+    return stored
+
+
+MAC = {'X-App-Platform': 'macos'}
+
+
+@pytest.mark.parametrize(
+    'mode,border,status',
+    [('on', 60, 422), ('on', -86399, 422), ('on', -86400, 200), ('off', 60, 200)],
+)
+def test_text_from_a_deleted_time_makes_no_conversation(monkeypatch, segment_api_client, mode, border, status):
+    owner = 'uid1'
+    held = switch_on(monkeypatch, {owner: before((NOW + timedelta(seconds=border)).timestamp())}, mode=mode)
+    stored = _goes_on(monkeypatch)
+    body = {**_request(client_session_id='seen before').model_dump(mode='json'), 'source': 'desktop'}
+    for place in ('/v1/conversations/from-segments', '/v1/dev/user/conversations/from-segments'):
+        assert segment_api_client.post(place, json=body, headers=MAC).status_code == status
+    if status == 422:
+        stored.assert_not_called()  # also not as the replay of a stored one
+        assert {row['reason'] for row in held.of(owner)} == {'deleted_time'}
+
+
+@pytest.mark.parametrize(
+    'platform,source,status',
+    [
+        ('ios', 'phone', 422),
+        ('android', 'omi', 422),
+        ('ios', 'desktop', 422),
+        ('macos', 'desktop', 200),
+        ('macos', 'omi', 422),  # a recorder that is connected to the computer
+        ('windows', 'desktop', 200),
+        ('web', 'desktop', 422),
+        ('', 'desktop', 422),
+        (None, 'desktop', 422),
+    ],
+)
+def test_only_a_desktop_that_names_itself_proves_a_time(monkeypatch, segment_api_client, platform, source, status):
+    """A phone's text can come from a recorder that lost its clock. A desktop writes down what it hears itself."""
+    held = switch_on(monkeypatch, {'uid1': before((NOW - timedelta(days=90)).timestamp())})
+    _goes_on(monkeypatch)
+    body = {**_request().model_dump(mode='json'), 'source': source}
+    headers = {} if platform is None else {'X-App-Platform': platform}
+    for place in ('/v1/conversations/from-segments', '/v1/dev/user/conversations/from-segments'):
+        assert segment_api_client.post(place, json=body, headers=headers).status_code == status
+    assert {row['reason'] for row in held.of('uid1')} == ({'no_sure_date'} if status == 422 else set())
+
+
+@pytest.mark.parametrize(
+    'begun,first,last,status',
+    [
+        (0, 0.0, 2.0, 200),
+        (9 * 60, 0.0, 30.0, 200),
+        (9 * 60, 0.0, 90.0, 422),  # ends more than ten minutes ahead
+        (2 * 86400, 0.0, 2.0, 422),
+        (0, -5.0, 2.0, 422),
+        (-3 * 365 * 86400, 0.0, 2.0, 422),  # no recorder of ours is that old
+    ],
+)
+def test_a_clock_that_cannot_be_right_proves_nothing_on_a_desktop_either(monkeypatch, begun, first, last, status):
+    held = switch_on(monkeypatch, {'uid1': before(1.0)})
+    now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    monkeypatch.setattr(developer.developer_segments, 'time', SimpleNamespace(time=now.timestamp))
+    segment = SimpleNamespace(start=first, end=last)
+    request = SimpleNamespace(
+        transcript_segments=[segment],
+        started_at=now + timedelta(seconds=begun),
+        client_session_id='s',
+        source='desktop',
+    )
+    ask = lambda: developer.developer_segments.refuse_deleted_time('uid1', request, device='mac', platform='macos')
+    if status == 200:
+        ask()
+    else:
+        with pytest.raises(HTTPException) as refused:
+            ask()
+        assert refused.value.status_code == status
+    assert [row['reason'] for row in held.of('uid1')] == ([] if status == 200 else ['no_sure_date'])
+
+
+def test_text_that_no_person_would_find_comes_again_soon(monkeypatch, segment_api_client):
+    switch_on(monkeypatch, {'uid1': before((NOW + timedelta(days=1)).timestamp())})
+    nothing_can_be_listed(monkeypatch)
+    answer = segment_api_client.post('/v1/conversations/from-segments', json=_request().model_dump(mode='json'))
+    assert answer.status_code == 503 and answer.headers['Retry-After'] == '60'
+
+
+def test_text_without_a_date_waits_and_an_unread_time_asks_to_come_back(monkeypatch, segment_api_client):
+    held = switch_on(monkeypatch, {'uid1': before(1.0)})
+    counts = [VERDICTS.labels('text', verdict) for verdict in ('hold', 'unreadable')]
+    earlier = [count._value.get() for count in counts]
+    body = _request().model_dump(mode='json')
+    body['started_at'] = body['finished_at'] = None
+    assert segment_api_client.post('/v1/conversations/from-segments', json=body).status_code == 422
+    assert [row['reason'] for row in held.of('uid1')] == ['no_sure_date']
+    switch_on_unreadable(monkeypatch)
+    answer = segment_api_client.post('/v1/conversations/from-segments', json=body)
+    assert answer.status_code == 503 and answer.headers['Retry-After'] == '60'
+    assert [count._value.get() for count in counts] == [value + 1 for value in earlier]

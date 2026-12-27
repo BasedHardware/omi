@@ -423,6 +423,7 @@ def test_operator_cli_wires_every_group_and_audits_the_run(client, capsys, monke
     assert set(groups) == {
         "hold",
         "deletion-request",
+        "deleted-time",
         "retention",
         "dsar",
         "account",

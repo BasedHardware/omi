@@ -15,6 +15,12 @@ type DeletionBinding struct {
 	IDs        []string
 	Start, End float64
 	Untrusted  bool
+	// Unproven says that its sender does not mark the times it guesses. Only a deleted time looks at it.
+	Unproven bool
+	// Arrived is when an upload came in, zero for what the server recorded itself. Only a deleted time looks at it.
+	Arrived time.Time
+	// Key and Device name the chunk for the person who looks at what waits.
+	Key, Device string
 	// Send also refuses speech of a deleted card that is not cut yet.
 	Send                  bool
 	spans, blocks, claims []*pb.Value

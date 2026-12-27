@@ -37,6 +37,8 @@ type Store struct {
 	ReadDeletion    func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error)
 	// ReadServerTextOff reports an owner whose sound no recogniser may get. Nil asks nobody.
 	ReadServerTextOff func(context.Context, docstore.Live) (bool, error)
+	// DeletedTimes keeps chunks waiting whose time their owner deleted. Nil holds nothing.
+	DeletedTimes DeletedTimes
 	// ObserveServerText counts those checks by recogniser and outcome.
 	ObserveServerText func(recogniser, outcome string)
 	NativeDocs        *docstore.Store

@@ -518,7 +518,9 @@ class ProjectionSession:
                 raise
             self._privacy_refusal_transaction = transaction
         else:
-            if privacy_refusal is not None:
+            if privacy_refusal == BatchPrivacyReason.DELETED_TIME:
+                self._privacy_refusal_transaction = transaction  # The projector decided it, from the list in memory.
+            elif privacy_refusal is not None:
                 raise ProjectionBlocked('privacy refusal no longer applies')
         finally:
             self._privacy_fence_ids = None

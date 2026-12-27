@@ -1090,6 +1090,23 @@ def test_release_page_returns_only_successfully_settled_ids(monkeypatch, enabled
     assert release_page_settled(store, limit=3, after_id=None, now=GHOST_NOW)[2] == []
 
 
+@pytest.mark.parametrize(
+    'refusal, named', [({'reason': 'deleted_time'}, True), ({'reason': 'conversation_deleted'}, False)]
+)
+@pytest.mark.parametrize('leg', ['page', 'pass'])
+def test_the_scan_names_what_waits_for_a_person(monkeypatch, leg, refusal, named):
+    from database import batch_pipeline_projection_release as release
+
+    client, store = store_for(rows(projection_privacy_refusal=refusal))
+    monkeypatch.setattr(release, 'held_page_ids', lambda *a: ['missing', 'held'])
+    monkeypatch.setattr(release, 'assignment_held_page_ids', lambda *a: [])
+    read = {'page': release_page_settled, 'pass': release.release_scan_pass_settled}[leg]
+    was, waited = deepcopy(client.rows[RESULT_KEY]), []
+    counts, _, _ = read(store, limit=8, after_id=None, now=500.0, deleted_time=waited)
+    assert waited == (['held'] if named else [])
+    assert counts['released'] == 0 and client.rows[RESULT_KEY] == was
+
+
 def test_release_page_fetch_failure_returns_no_settled_ids(monkeypatch):
     from database import batch_pipeline_projection_release as release
 

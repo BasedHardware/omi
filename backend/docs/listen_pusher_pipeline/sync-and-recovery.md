@@ -821,6 +821,74 @@ even a decodable prefix because a 202 would release the tail. The mobile ledger 
 resends `audio_decode_failed`, size or part-count refusals; others retry daily for seven days (capture-time
 ones then weekly). It reports any refusal after seven days, asking nothing of the user.
 
+### Deleted time
+
+`users/{uid}/deletion_times/current` holds the periods, or everything so far, that an account's owner deleted. Only
+`scripts/support/ops.py deleted-time` writes it, for a few accounts. Deleting single conversations never sets it.
+
+Sound **recorded** in such a time is stopped on its way in and before it is transcribed. It is kept as it is and listed
+in `users/{uid}/deletion_held` for a person: time, length, device and reason, no content. No reader of conversations
+knows about it: what the servers already have must be erased
+([runbook](../runbooks/support-operator-cli.md#deleted-time)). The rule is `config/deleted_time.py`, and
+`backend-go/internal/platform/docstore/deleted_time.go` runs the same cases:
+
+- **A time that is not proven is neither published nor erased.** The phone keeps the sound, or the servers do if they
+  have it already, for as long as the account has a deleted time. A person can let it through.
+- A time is proven if nothing cast doubt on the recorder's clock and it is at least 24 hours away from every deleted
+  time, on both sides: a clock can be so far off without anybody noticing. A deleted time must end 24 hours before it is
+  set, so what is recorded from then on never waits because of its date.
+- For a file it takes an app that marks the clocks it guessed: iOS and Android since 1.0.571. The Mac app dates what it
+  loads from a recorder with the time of the load, so none of its files is proven.
+- Of a stored upload nobody knows the app's version. It is proven only if it is from a phone and came in an hour or more
+  after the time was set, so through a door that knew it. An earlier one waits, whatever its date. What a server recorded
+  live needs neither.
+- Text is proven only from our Mac or Windows app, about what the computer heard itself, and not if it starts before 2024
+  or ends more than ten minutes ahead. A phone does not say when it guessed, and a sender that does not name itself proves
+  nothing.
+- A piece waits whole. It is never cut, and never refused for good.
+- What a person let through goes on at any age and whatever its date is worth. A time that was taken back stops nothing,
+  and opens nothing that another one covers.
+- Text and pieces without any time of their own are let through one by one, by the `item` that the list names.
+- What waits counts as held only once it is listed. If that fails the sound comes again soon, with an alarm.
+
+| Way in | Answer |
+| --- | --- |
+| `POST /v2/sync-local-files`, before anything is stored or counts as delivered | `409 record_capture_conflict`: every released app keeps the file, and current ones ask again each day. If the files of one request need different answers, `413 deleted_time_mixed` makes the phone (1.0.573 and later) send them one by one; other clients get the `409` for all. The exceptions of the age limit come first, and a file that was ever listed keeps its right to come in at any age. While a deleted time stands, an old file without any of these gets the `409` too, listed as `too_old`, and never the final `422`: a phone gives up older files with it |
+| The same route served by Go | Handed to Python for an account on the list |
+| Text of a recording (`from-segments`) | `422` for the whole recording, before a stored result is replayed. The client keeps it |
+| A piece before a vendor call or the GPU, Python and Go | Waits like a partly deleted piece, with its attempts. The owner's newer sound passes it. A GPU result that comes back after the time was set is thrown away and its sound waits. Under a legal hold, or if that cannot be read, the result is kept too |
+| Sound that waits on the server for the monthly allowance, before it is sent | Goes on waiting there |
+| Finish on the phone | No fast pass. The queue decides piece by piece. Asked again in the write itself, for a time set during the vendor call |
+| Text of held sound from the phone (`held-audio/commit`) | `409 deleted_time` |
+| A finished transcript before it joins a conversation, Python | Stays with its unit, which steps aside (`projection_privacy_refusal`, reason `deleted_time`). The owner's later units go on. The scan of held units brings it back once it may go on |
+| The same in Go | The whole session waits, because a card is never written with a gap. What readers can see already stays. A session of which every part waits gets no card |
+
+A live connection is not stopped: its sound carries no recording time. A device's first one since the border raises an
+alarm and is listed, because after a lost connection it can carry older sound. Sockets that Go serves itself
+(`LISTEND_DIRECT`) do not raise it. Imports and connected apps are not held either: they are not the account's own sound.
+
+**No request reads anything because of this.** Every process keeps the whole list in memory and renews it each minute.
+A failed renewal keeps the last list and logs `event=deleted_time_alarm`. Only without a list from the last 150 seconds
+is a single account looked up, within a second, and that raises an alarm each time a process starts to do it. So a new
+time holds everywhere after 150 seconds, whatever fails. If the look-up fails too, the piece waits, an upload gets `429
+backfill_capacity` (every released app keeps its files and pauses for the time it names, where a plain `503` starts a
+wait that some give up after three days) and text gets `503`. A new process waits up to 3 seconds for its first list.
+
+`DELETED_TIME_ENABLED` is `off` (default) or `on`, in exactly these words; any other stops the process as it starts. Off
+reads nothing. Turn on workerd and the batch workers first, then the routes. Once a real time is set it stays on.
+
+Metrics: `omi_deleted_time_accounts` and `omi_go_deleted_time_accounts` (the length of the list, equal in all processes),
+`omi_deleted_time_verdicts_total{site,verdict}`, `omi_go_deleted_time_verdicts_total{verdict}` and
+`omi_deleted_time_alarms_total{kind}`. No workflow applies the log metric and alert, so an operator with write access to
+both runs this once, from the repository root:
+
+```bash
+gcloud logging metrics create deleted_time_alarm --project "$PROJECT" \
+  --config-from-file=backend/deploy/monitoring/deleted-time.metric.json
+gcloud monitoring policies create --project "$PROJECT" --notification-channels="$CHANNELS" \
+  --policy-from-file=backend/deploy/monitoring/deleted-time.alert.json
+```
+
 ### Sync full-processing settle window (occasion architecture step 1)
 
 `SYNC_PROCESSING_HOLD_ENABLED` is a default-on kill switch. WAL assignment stamps

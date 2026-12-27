@@ -66,6 +66,8 @@ class BatchPrivacyReason(str, Enum):
     RESULT_LEASE_LOST = 'result_lease_lost'
     # The owner deleted the uploaded recording before it was transcribed (utils/batch_pipeline/owner_cancel.py).
     OWNER_CANCELLED = 'owner_cancelled'
+    # Its owner deleted this time, or its time is not proven: it waits for a person (config/deleted_time.py).
+    DELETED_TIME = 'deleted_time'
     UNKNOWN = 'unknown'
 
 

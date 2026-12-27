@@ -15,13 +15,16 @@ import (
 const deletedBinding = `( s.deleted_at IS NOT NULL OR EXISTS(SELECT FROM session_privacy_purges p WHERE p.uid=s.uid
  AND p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))))`
 
-const vendorBinding = ` SELECT DISTINCT s.session_id,COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
- c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding + "," + finalTry
+// sender is what sentBy asks. Only a deleted time looks at it.
+const sender = `c.kind,c.received_at,COALESCE(c.metadata->>'client_platform',''),COALESCE(c.metadata->>'hold_accepted_at','')`
+
+const vendorBinding = ` SELECT DISTINCT c.chunk_key,COALESCE(c.metadata->>'client_device_id',''),s.session_id,COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
+ c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + sender + "," + deletedBinding + "," + finalTry
 
 const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
 
 // As in statusSQL, look the handle up before filtering by owner.
-const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_start_s,capture_end_s,metadata
+const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,chunk_key,session_id,capture_start_s,capture_end_s,metadata,kind,received_at
  FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])` + vendorBinding + ` FROM c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1`
 
 // CheckVendorDeletion resolves current bindings, including a card created after
@@ -49,13 +52,22 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 		var sid, cid, target string
 		var deleted bool
 		var binding docstore.DeletionBinding
-		if err = rows.Scan(&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, &extra); err != nil {
+		var sent session.Chunk
+		var platform, held string
+		if err = rows.Scan(&binding.Key, &binding.Device, &sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &sent.Kind, &sent.ReceivedAt, &platform, &held, &deleted, &extra); err != nil {
 			return err
 		}
 		if deleted {
 			fenced = true
 			continue
 		}
+		meta := session.Metadata{ClientPlatform: platform, ClientDeviceID: binding.Device}
+		if at, parseErr := time.Parse(time.RFC3339Nano, held); parseErr == nil {
+			meta.HoldAcceptedAt = &at
+		} else if held != "" {
+			sent.ReceivedAt = time.Time{} // Not known when it came in: this proves nothing.
+		}
+		binding.Unproven, binding.Arrived = sentBy(sent, meta)
 		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
 		ids = append(ids, binding)
 	}

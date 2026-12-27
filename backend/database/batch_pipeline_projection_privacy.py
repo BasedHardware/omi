@@ -27,8 +27,15 @@ HOLD_REASONS = frozenset(
         BatchPrivacyReason.CONVERSATION_REDIRECT_CYCLE,
         BatchPrivacyReason.CONVERSATION_REDIRECT_MISSING,
         BatchPrivacyReason.CONVERSATION_FENCE_BUDGET,
+        BatchPrivacyReason.DELETED_TIME,
     }
 )
+
+
+def held_for_deleted_time(entry: dict) -> bool:
+    """The result waits for a person, because the owner deleted its time."""
+    refusal = entry.get('projection_privacy_refusal')
+    return isinstance(refusal, dict) and refusal.get('reason') == BatchPrivacyReason.DELETED_TIME.value
 
 
 def checkpoint(entry):

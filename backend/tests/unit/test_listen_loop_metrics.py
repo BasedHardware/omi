@@ -10,7 +10,7 @@ import textwrap
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import numpy as np
 import pytest
@@ -291,6 +291,19 @@ async def test_listen_session_entry_starts_lag_probe_before_runtime(monkeypatch)
     with pytest.raises(_Boom):
         await runtime_module.run_listen_session(SimpleNamespace(source=None))
     assert calls == ['probe', 'runtime']
+
+
+async def test_an_accepted_connection_is_told_to_the_deleted_time(monkeypatch):
+    seen = AsyncMock()
+    client = SimpleNamespace(client_device_id='mac_1', platform='macos')
+    runtime = SimpleNamespace(client_device_context=client, use_custom_stt=True, run=AsyncMock())
+    runtime.state = SimpleNamespace(first_audio_byte_timestamp=1.0)
+    monkeypatch.setattr(runtime_module, 'ensure_loop_lag_probe', lambda: None)
+    monkeypatch.setattr(runtime_module, 'ListenSessionRuntime', lambda _request: runtime)
+    monkeypatch.setattr(runtime_module.deleted_time, 'watch_connection', seen)
+    await runtime_module.run_listen_session(SimpleNamespace(source='desktop', uid='owner'))
+    seen.assert_awaited_once_with('owner', device='mac_1', source='desktop', own_provider=True)
+    runtime.run.assert_awaited_once()
 
 
 def test_listen_metrics_endpoint_renders_lag_histogram():

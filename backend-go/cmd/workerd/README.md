@@ -28,6 +28,7 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `FIRESTORE_PROJECT` | required | Google Cloud project ID |
 | `FIRESTORE_DATABASE_ID` | `(default)` outside real production Firestore | Finalization docstore database. Real Firestore in `based-hardware` requires `omi-uc1`. The chart value `firestoreDatabaseId` sets it in prod (SCA-6184). |
 | `ENCRYPTION_SECRET` | required | At least 32 bytes, per `crypt.Check` |
+| `DELETED_TIME_ENABLED` | `off` | `off` or `on`, the same value as the Python services. `on` transcribes no sound from a time its owner deleted (`docs/listen_pusher_pipeline/sync-and-recovery.md`, "Deleted time") |
 | `WORKER_QUIET_RECOVERY_ENABLED` | false | Drive due quiet wakes once the archive and ordinary serving handler are configured |
 | `WORKER_FINALIZATION_GATEWAY_ENABLED` | false | Configure the keyed finalization notes gateway |
 | `OMI_LLM_GATEWAY_URL`, `OMI_LLM_GATEWAY_SERVICE_TOKEN` | unset | Required when the keyed gateway is enabled. `LLM_GATEWAY_SERVICE_TOKEN` is the token fallback |

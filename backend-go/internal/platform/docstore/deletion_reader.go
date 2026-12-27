@@ -15,6 +15,8 @@ import (
 type DeletionReader struct {
 	client   *firestoreapi.Client
 	database string
+	// times is nil unless WatchDeletedTime ran.
+	times *deletedTimes
 }
 
 // OpenDeletionReader connects to the same named database as the session writer.
@@ -31,16 +33,32 @@ func OpenDeletionReader(ctx context.Context, cfg Config, accounting ...Accountin
 	if db == "" {
 		db = "(default)"
 	}
-	return &DeletionReader{client, "projects/" + cfg.Project + "/databases/" + db}, nil
+	return &DeletionReader{client: client, database: "projects/" + cfg.Project + "/databases/" + db}, nil
 }
 
 // Close releases the Firestore connection.
-func (r *DeletionReader) Close() error { return r.client.Close() }
+func (r *DeletionReader) Close() error {
+	if r.times != nil {
+		r.times.stop()
+	}
+	return r.client.Close()
+}
 
 // Deleted reports whether every chunk has a deleted binding or is fully erased. Batch by hop
 // across sessions, keeping their decisions separate. Reuse documents within
 // this check so cycles exhaust the hop budget without repeated reads.
+//
+// A chunk that no card deletes can still lie in a time that its owner deleted. It waits as a partial
+// deletion does, and is never reported as deleted: a recorder's date is no proof. Only a send asks for it.
 func (r *DeletionReader) Deleted(ctx context.Context, live Live, groups []DeletionBinding) (bool, error) {
+	gone, err := r.deleted(ctx, live, groups)
+	if gone || err != nil {
+		return gone, err
+	}
+	return false, r.times.check(ctx, live.Tenant(), groups)
+}
+
+func (r *DeletionReader) deleted(ctx context.Context, live Live, groups []DeletionBinding) (bool, error) {
 	docs := map[string]*pb.Document{}
 	var pending error
 	for hop := 0; len(groups) > 0; hop++ {

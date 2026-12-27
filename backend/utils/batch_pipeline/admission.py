@@ -15,8 +15,10 @@ import time
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from config.sync_telemetry import bounded_exception_class
 from config.batch_pipeline import allowance_hold_retry_seconds, batched_recheck_enabled
+from utils.observability.deleted_time import Site
 from utils.stt import server_text
 from utils.stt_cap_dispatch import sync_admission
+from database import deleted_time
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_recovery_fence import RetainedCapture, check_record_retention
 from database.batch_pipeline_legacy_period import FIELD as LEGACY_PERIOD_FIELD, legacy_period, stamped_period
@@ -38,6 +40,8 @@ _ADMISSION_WIDTH = 4
 # instead of re-leasing every 300 s as an unevaluated decision.
 INTAKE_MISSING_HOLD_SECONDS = 86400
 INTAKE_MISSING = 'intake_missing'
+# Longer than the merge waits for a unit in front, so the owner's later sound passes one that waits here.
+DELETED_TIME_HOLD_SECONDS = 3600
 
 
 def _positive_seconds(value: object) -> float:
@@ -244,6 +248,12 @@ async def authorize(
                     allowance_hold_retry_seconds(gpu=True) if stopped is DispatchReason.SERVER_TEXT_OFF else 60
                 )
                 held_reason[segment] = stopped.value
+                return
+            if await asyncio.wait_for(
+                deleted_time.holds_async(job['owner_id'], {**job, 'segment_id': segment}, Site.GPU),
+                max(0.0, deadline - time.monotonic()),
+            ):
+                retries[segment], held_reason[segment] = DELETED_TIME_HOLD_SECONDS, 'privacy_blocked'
                 return
             # A capture_span upload shares one intake across units of several
             # conversations; a partial erasure or TTL can leave a unit without

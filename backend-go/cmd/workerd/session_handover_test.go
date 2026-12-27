@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -89,7 +90,7 @@ func newHandoverFixture(t *testing.T) *handoverFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.gpu = sessionGPU{store: store, queue: q, lease: time.Minute,
+	f.gpu = sessionGPU{store: store, queue: q, lease: time.Minute, logger: slog.New(slog.DiscardHandler), gate: eraseGate(f.db.Store),
 		objects: batchobjects.SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "test", Codec: codec}}
 	return f
 }
@@ -114,7 +115,7 @@ func (f *handoverFixture) admit() {
 		key := handoverKey()
 		_, _, err := f.gpu.store.Admit(f.t.Context(), a, session.Chunk{UID: "owner", Key: key,
 			CaptureStart: handoverKeyStart, CaptureEnd: handoverKeyStart + 10, State: session.Pending, Route: session.GPU,
-			Object: session.ObjectRef{URI: handoverURI("owner", key), Generation: 7}, Metadata: json.RawMessage(`{"engine_epoch":1}`)})
+			Object: session.ObjectRef{URI: handoverURI("owner", key), Generation: 7}, Metadata: json.RawMessage(`{"engine_epoch":1,"client_device_id":"ios_1"}`)})
 		return err
 	})
 }

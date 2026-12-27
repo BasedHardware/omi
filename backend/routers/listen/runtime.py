@@ -20,7 +20,7 @@ from starlette.websockets import WebSocketState
 
 from config.ladder_v1 import enabled as ladder_enabled
 from config.refactor_modes import default_on
-from database import conversation_tombstones
+from database import conversation_tombstones, deleted_time
 from database.privacy_check_metrics import with_session_census, flush_session_census, reset_session_census
 from database.firestore_read_metrics import FirestoreReadSite
 from database.live_language_profile import get_live_language_sessions
@@ -1745,6 +1745,11 @@ async def run_listen_session(request: ListenRequest) -> None:
         logger.warning('listen loop lag probe start failed: %s', type(error).__name__)
     try:
         runtime = ListenSessionRuntime(request)
+        client = runtime.client_device_context
+        device = client.client_device_id or client.platform
+        await deleted_time.watch_connection(
+            request.uid, device=device, source=request.source, own_provider=runtime.use_custom_stt
+        )
         await runtime.run()
     finally:
         if runtime is not None and runtime.state.first_audio_byte_timestamp is None:

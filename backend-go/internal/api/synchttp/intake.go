@@ -224,6 +224,9 @@ func (p Ports) ordinaryUpload(ctx context.Context, c apix.Call, in apix.Input, i
 }
 
 func (p Ports) processUpload(ctx context.Context, c apix.Call, in apix.Input, intake UploadIntake, processing chan struct{}) (output, error) {
+	if p.DeletedTime != nil && p.DeletedTime(ctx, c) {
+		return output{ForwardUpload: true}, nil
+	}
 	if p.OrdinaryOnly {
 		// Leave the request budget for Python if another upload owns the decode slot.
 		select {

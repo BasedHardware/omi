@@ -75,7 +75,7 @@ func (p *parkedOwner) admit(epoch int64, file string, capture float64) (inserted
 		var admitErr error
 		_, inserted, admitErr = p.store.AdmitUpload(p.t.Context(), a, key.UploadID(), []session.Chunk{{UID: "owner", Key: key,
 			CaptureStart: capture, CaptureEnd: capture + 1, State: session.Pending, Route: session.GPU,
-			Object: session.ObjectRef{URI: "gs://test/a", Generation: 7}, Metadata: json.RawMessage(`{"engine_epoch":4}`)}},
+			Object: session.ObjectRef{URI: "gs://test/a", Generation: 7}, Metadata: json.RawMessage(`{"engine_epoch":4,"client_platform":"ios"}`)}},
 			session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: epoch, ContentID: parkedContent(file), Keys: []session.IdempotencyKey{key}})
 		return admitErr
 	})

@@ -1,5 +1,6 @@
 """Held retries consult committed S1 proof without replacing cached-result custody."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 import wave
@@ -7,6 +8,7 @@ import wave
 import pytest
 from fastapi.responses import JSONResponse
 
+from tests.unit.fixtures.deleted_time import before, switch_on, switch_on_unreadable
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 from tests.unit.test_capture_coverage_ledger import ledger, identity, rec, mapping, wav  # noqa: F401
 from tests.unit.test_sync_cap_hold_recovery import state  # noqa: F401
@@ -72,6 +74,40 @@ async def test_stored_plan_rechecks_before_new_provider_intent(
     assert recovery.cap_recovery_pacing.reserve.call_count == int(not skipped)
     assert recovery.record_usage.call_count == int(not skipped)
     assert name in state.row['processed_paths']
+
+
+@pytest.mark.parametrize('cached', [False, True])
+@pytest.mark.parametrize(
+    'case,sent',
+    [('old', False), ('early', False), ('mac', False), ('unread', False), ('new', True), ('live', True), ('off', True)],
+)
+async def test_a_piece_the_server_kept_waits_if_its_owner_deleted_that_time(
+    ledger, identity, state, monkeypatch, tmp_path, case, sent, cached
+):
+    """Sound that waits for the allowance. It was stored before the time was set, and is sent later."""
+    uid, key = identity
+    prior = {'state': 'dispatched', 'provider_result': 'kept', 'attempt': 1, 'provider': 'modulate', 'model': 'velma-2'}
+    name = stored_piece(state, monkeypatch, tmp_path, key, prior if cached else None)
+    device = 'macos_1' if case in ('mac', 'live') else 'ios_1'
+    meta = {**meta_for(key), 'client_device_id': device, 'origin': 'live' if case == 'live' else 'sync'}
+    recovery.cap_hold.metadata.return_value = meta
+    at = 1760000000.0  # when the piece was recorded
+    state.row['created_at'] = at - 9 * 86400 if case in ('early', 'live') else at + 100
+    old = before(at + 60 if case == 'old' else at - 86400)
+    if case in ('early', 'live'):
+        old = replace(old, since=at)
+    held = switch_on(monkeypatch, {uid: old}, mode='off' if case == 'off' else 'on')
+    if case == 'unread':
+        switch_on_unreadable(monkeypatch)
+    settled = await recovery._recover_row(uid, state.snapshot, state.row)
+    assert bool(settled) is sent and recovery.process_segment.called is sent
+    assert (name in state.row.get('processed_paths', ())) is sent
+    reasons = {'old': ['deleted_time'], 'early': ['no_sure_date'], 'mac': ['no_sure_date']}
+    assert [one['reason'] for one in held.of(uid)] == reasons.get(case, [])
+    if not sent:
+        recovery.cap_recovery_pacing.reserve.assert_not_called()
+        assert (state.row.get('piece_receipts') or {}).get(name) == (prior if cached else None)
+        assert not state.row.get('finalized')
 
 
 async def test_partial_stored_piece_delegates_before_dispatch(ledger, identity, state, monkeypatch, tmp_path):

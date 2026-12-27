@@ -11,6 +11,7 @@ and counts every disposition in ``omi_sync_capture_time_total``.
 """
 
 from datetime import datetime, timedelta, timezone
+import time
 from io import BytesIO
 import hashlib
 from pathlib import Path
@@ -24,11 +25,14 @@ from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse
 
 from database import waiting_uploads
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from routers import sync as router
+from config.deleted_time import Account
+from tests.unit.fixtures.deleted_time import before, switch_on
 from utils.observability.reasons import SyncCaptureTimeReason
 from utils.request_validation import parse_sync_filename_timestamp
 from utils.transcription_allowance import TranscriptionAllowance
-from utils.sync import capture_clock, lanes, legacy_segment_core
+from utils.sync import capture_clock, lanes, legacy_segment_core, waiting_uploads as past_limits
 from utils.sync.capture_clock import CaptureTimeWindowError, SyncCaptureTimeRejected, capture_time_rejection
 from utils.sync.clock_run import clock_run_from_path
 from utils.sync.empty_upload import nonempty_manifest_claims
@@ -1307,3 +1311,113 @@ def test_v2_route_still_refuses_collision_suffixed_upload_with_broken_clock(clie
     assert response.status_code == 400, response.text
     assert response.json()['code'] == 'invalid_capture_time'
     assert _capture_time_counter('rejected_future') == before + 1
+
+
+# --- a time the owner deleted ---
+
+
+PHONE = {'X-App-Platform': 'ios', 'X-App-Version': '1.0.620+1900', 'X-Device-Id-Hash': 'a1b2c3d4'}
+
+
+def _opus(seconds_from_now: float, part: str = ''):
+    name = _filename(seconds_from_now).replace('fs160_', f'fs160_{part}')
+    return ('files', (name, b'\x02\x00\x00\x00ab' * 100, 'application/octet-stream'))
+
+
+@pytest.mark.parametrize('mode,age,status', [('on', 4 * 86400, 409), ('on', 600, 202), ('off', 4 * 86400, 202)])
+def test_v2_route_keeps_sound_from_a_deleted_time_on_the_phone(client, monkeypatch, mode, age, status):
+    """The owner deleted everything three days ago. Nothing of the older upload is staged."""
+    switch_on(monkeypatch, {'synthetic-uid': before(time.time() - 3 * 86400)}, mode=mode)
+    staged = Mock(wraps=router._retrieve_file_paths_v2)
+    monkeypatch.setattr(router, '_retrieve_file_paths_v2', staged)
+    response = client.post('/v2/sync-local-files', files=[_opus(-age)], headers=PHONE)
+    assert response.status_code == status, response.text
+    assert staged.called is (status == 202)
+
+
+@pytest.mark.parametrize(
+    'account,status',
+    [
+        (lambda at: before(at + 3600), 409),
+        (lambda at: before(at - 3600), 409),  # new to this account: it can still be let through
+        (lambda at: before(at + 3600, (at - 60, at + 60)), 202),
+        (lambda at: Account((), (), before(at + 3600).spans), 202),  # taken back
+        (lambda at: Account((), (), before(at - 3600).spans), 422),
+        (lambda at: Account(), 422),
+    ],
+    ids=['held', 'outside', 'let_through', 'taken_back', 'not_part_of_it', 'nobody'],
+)
+def test_v2_route_never_gives_a_held_file_the_final_answer_of_the_age_limit(client, monkeypatch, account, status):
+    switch_on(monkeypatch, {'synthetic-uid': account(time.time() - 91 * 86400)})
+    assert client.post('/v2/sync-local-files', files=[_opus(-91 * 86400)]).status_code == status
+
+
+@pytest.mark.parametrize('app,status', [('1.0.620+1900', 413), ('1.0.500+700', 409)])
+def test_v2_route_separates_files_that_were_held_from_others_that_are_too_old(client, monkeypatch, app, status):
+    switch_on(monkeypatch, {'synthetic-uid': Account((), (), before(time.time() - 95 * 86400).spans)})
+    headers = {'X-App-Platform': 'ios', 'X-App-Version': app}
+    files = [_opus(-96 * 86400), _opus(-91 * 86400)]
+    assert client.post('/v2/sync-local-files', files=files, headers=headers).status_code == status
+
+
+class _Retained(dict):
+    """The server knows this file from an earlier try, whatever its name says now."""
+
+    def __contains__(self, _path):
+        return True
+
+
+def _deleted_recording(monkeypatch, *, how: str) -> list:
+    """An upload that names a recording the owner deleted, with a time that is guessed or ahead of the server."""
+    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'true')
+    gone = Mock(side_effect=BatchPrivacyBlocked('conversation_deleted'))
+    monkeypatch.setattr(router, 'recovery_source_conversation', gone)
+    if how == 'guessed':
+        return [_opus(-5 * 86400, 'clke7_')]
+    monkeypatch.setattr(router, 'retained_source_offsets', lambda *a, **k: _Retained(known=1.0))
+    return [_opus(-600)]
+
+
+@pytest.mark.parametrize('how', ['guessed', 'known_from_before'])
+@pytest.mark.parametrize(
+    'account,mode,status',
+    [
+        (lambda now: before(now - 3 * 86400, (now - 9 * 86400, now)), 'on', 400),
+        (lambda now: Account((), (), before(now - 3 * 86400).spans), 'on', 400),
+        (lambda now: before(now - 3 * 86400), 'off', 400),
+        (lambda now: Account(), 'on', 400),
+    ],
+    ids=['let_through', 'taken_back', 'off', 'nobody'],
+)
+def test_v2_route_says_the_same_about_a_deleted_recording_to_everybody(client, monkeypatch, how, account, mode, status):
+    """Its owner deleted that very recording. A deleted time changes nothing about the answer."""
+    held = switch_on(monkeypatch, {'synthetic-uid': account(time.time())}, mode=mode)
+    files = _deleted_recording(monkeypatch, how=how)
+    response = client.post('/v2/sync-local-files?conversation_id=deleted', files=files, headers=PHONE)
+    assert response.status_code == status and response.json()['code'] == 'capture_source_deleted'
+    assert held.of('synthetic-uid') == []
+
+
+def test_v2_route_holds_a_guessed_time_before_it_looks_at_the_recording(client, monkeypatch):
+    held = switch_on(monkeypatch, {'synthetic-uid': before(time.time() - 3 * 86400)})
+    files = _deleted_recording(monkeypatch, how='guessed')
+    response = client.post('/v2/sync-local-files?conversation_id=deleted', files=files, headers=PHONE)
+    assert response.status_code == 409 and response.json()['code'] == 'record_capture_conflict'
+    assert [row['reason'] for row in held.of('synthetic-uid')] == ['no_sure_date']
+
+
+@pytest.mark.parametrize('exempt', ['waiting', 'cohort'])
+def test_v2_route_keeps_the_exceptions_of_the_age_limit_beside_a_deleted_time(client, monkeypatch, exempt):
+    """Reviewer's case: 61 days old, far outside the deleted time, and on record as waiting."""
+    held = switch_on(monkeypatch, {'synthetic-uid': before(time.time() - 100 * 86400)})
+    if exempt == 'cohort':
+        monkeypatch.setattr(past_limits, 'in_rollout_cohort', lambda *_: True)
+    else:
+        monkeypatch.setattr(past_limits.store, 'lookup', lambda *_: (True, False))
+    assert client.post('/v2/sync-local-files', files=[_opus(-61 * 86400)], headers=PHONE).status_code == 202
+    assert held.of('synthetic-uid') == []
+
+
+def test_the_first_upload_route_stays_closed(client):
+    """It would take sound past the deleted time."""
+    assert client.post('/v1/sync-local-files', files=[_opus(-60)]).status_code == 410

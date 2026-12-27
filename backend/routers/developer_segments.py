@@ -7,15 +7,22 @@ then refused with 409 by the router, as it was while the server mode was off.
 
 from __future__ import annotations
 
+from datetime import timezone
 import logging
+import time
 from typing import TYPE_CHECKING, Any, Callable, cast
 
 from fastapi import HTTPException
 from prometheus_client import Counter
 from pydantic import BaseModel, Field, model_validator
 
+from config.deleted_time import DeletedTimeUnreadable, Verdict, item_id, judge
+from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from config.refactor_modes import serving_for, shadow_or_serve
+from database import deleted_time
 from models.capture_coverage import AdmitResult, CaptureKey, FrameRange
+from utils.observability import deleted_time as deleted_time_metrics
+from utils.sync.capture_clock import is_early_capture_time
 
 if TYPE_CHECKING:
     from routers.developer_segments_models import CreateConversationFromTranscriptRequest
@@ -23,6 +30,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 SHADOW = Counter('omi_clients_refactor_shadow_total', 'L5 bounded shadow comparisons', ['check', 'outcome'])
 MIN_SEGMENT_SECONDS = 0.1
+# These write down what they hear themselves, by the computer's clock.
+PROVEN_PLATFORMS = frozenset({'macos', 'windows'})
 
 
 def observe(check: str, outcome: str) -> None:
@@ -111,6 +120,51 @@ def repair_segments(
         ' '.join(f'{reason}={count}' for reason, count in counts.items()),
     )
     return request.model_copy(update=updates)
+
+
+def refuse_deleted_time(
+    uid: str, request: CreateConversationFromTranscriptRequest, *, device: str | None, platform: str | None
+) -> None:
+    """Text from a time the account's owner deleted makes no conversation, also not as the replay of a stored one.
+
+    It is refused whole. The phone and the desktops keep the recording and ask again, and go on with their others.
+    A phone sends the text of files from a recorder and does not say when it guessed their time, so its text is never
+    proven (``config.deleted_time``), nor is text of another recorder on a desktop, or from a sender that does not name
+    itself.
+    """
+    try:
+        account = deleted_time.account(uid)
+        if not account.spans or not request.transcript_segments:
+            return
+    except Exception as error:
+        logger.warning('event=from_segments_deleted_time_unread exception_type=%s', type(error).__name__)
+        deleted_time_metrics.observe(deleted_time_metrics.Site.TEXT, None)
+        raise HTTPException(status_code=503, detail='Try again soon', headers={'Retry-After': '60'}) from error
+    lines, begun = request.transcript_segments, request.started_at
+    first, last = min(line.start for line in lines), max(line.end for line in lines)
+    origin = None if begun is None else (begun if begun.tzinfo else begun.replace(tzinfo=timezone.utc)).timestamp()
+    start = None if origin is None else origin + first
+    trusted = (
+        platform in PROVEN_PLATFORMS
+        and request.source == 'desktop'
+        and origin is not None
+        and first >= 0
+        and not is_early_capture_time(origin + first)
+        and origin + last <= time.time() + CLOCK_SKEW_SECONDS
+    )
+    # Text without a name of its own is told apart by the times of its lines, so that a person never opens two at once.
+    name = request.client_session_id or [(line.start, line.end) for line in lines]
+    key = f'text:{device}:{name}:{start}'
+    verdict = judge(account, start, last - first, trusted=trusted, item=item_id(key))
+    deleted_time_metrics.observe(deleted_time_metrics.Site.TEXT, verdict)
+    if verdict is Verdict.HOLD:
+        reason = 'deleted_time' if trusted else 'no_sure_date'
+        row = {'what': 'text', 'start': start, 'seconds': last - first, 'device': device, 'reason': reason}
+        try:
+            deleted_time.list_held(uid, {key: row})
+        except DeletedTimeUnreadable as error:
+            raise HTTPException(status_code=503, detail='Try again soon', headers={'Retry-After': '60'}) from error
+        raise HTTPException(status_code=422, detail='This recording waits for a person')
 
 
 def admit_segments(

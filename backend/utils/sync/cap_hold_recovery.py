@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable
 from config.cap_recovery_pacing import BURST_SECONDS as PACING_BURST_SECONDS, limits as pacing_limits
 from config.rate_card import recording_units_per_hour
 from config.stt_cap_dispatch import recovery_admission_enabled as enabled, any_recovery_admission_enabled, hold_lane
-from database import users as users_db
+from database import deleted_time, users as users_db
 from database import sync_cap_holds, sync_cap_recovery, cap_recovery_pacing
 from utils.stt.allowance_session import Operation, track
 from utils.analytics import record_usage
@@ -26,10 +26,13 @@ from utils import funded_processing
 from utils.batch_pipeline import cap_hold_admission, go_backfill
 from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
 from utils.sync.cap_hold_erasure import cleanup_due, erase as _erase
+from utils.observability.deleted_time import Site
 from utils.observability.held_content import record_recovery, record_pacing, record_deferred_erasure
 from utils.observability.reasons import HeldRecoverySkipOutcome
 from utils.observability.stt_cap_dispatch import record_reconciliation
 from utils.sync.cap_recovery_audio import prepare as prepare_audio
+from utils.sync.clock_run import capture_clock_run_from_path
+from utils.sync.files import get_timestamp_from_path
 from utils.sync.held_coverage import piece_state, covered_receipt
 from utils.sync.held_piece_split import delegate, attempt_floor
 from utils.sync.cap_recovery_receipts import settled_empty as _settled_empty
@@ -95,6 +98,22 @@ def _new_dispatch_allowed(uid: str, lane: str, backfill: bool = False) -> bool:
         return False
     restricted, _ = get_hard_restriction_status(uid)
     return not restricted and not is_daily_audio_ceiling_exceeded(uid)
+
+
+def _piece(hold: str, name: str, path: str, plan: dict, row: dict, meta: dict, context: dict) -> dict[str, Any]:
+    """What the check for a deleted time needs to know of a held piece."""
+    return {
+        'segment_id': f'{hold}:{name}',
+        'capture_at': get_timestamp_from_path(path),
+        'duration_seconds': plan['seconds'],
+        'capture_clock_reset': bool(context.get('early_capture_offset')) or capture_clock_run_from_path(path),
+        'enqueued_at': row.get('created_at'),
+        'projection_binding': {
+            'client_device_id': meta.get('client_device_id'),
+            'client_platform': meta.get('client_platform'),
+            'native_record': meta.get('origin') == 'live',
+        },
+    }
 
 
 async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
@@ -222,6 +241,11 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
                         segment_path, context = await cap_recovery_plan.stage_piece(
                             uid, name, plan[name], directory, local_paths, contexts
                         )
+                        if (await deleted_time.account_async(uid)).spans and await deleted_time.holds_async(
+                            uid, _piece(snapshot.id, name, segment_path, plan[name], row, meta, context), Site.SEND
+                        ):
+                            pending = True  # It stays held here until a person lets it through.
+                            continue
                         coverage_state = (
                             await run_blocking(db_executor, piece_state, uid, segment_path, meta, context)
                             if not cached_result

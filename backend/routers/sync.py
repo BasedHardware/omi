@@ -305,7 +305,7 @@ from utils.sync import legacy_dark, stage as sync_stage
 from utils.sync.capture_receipt_telemetry import MARKER_ATTR
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
-from utils.sync import batch_census, cap_hold_redrive, stuck_people, waiting_uploads
+from utils.sync import batch_census, cap_hold_redrive, deleted_time_door, stuck_people, waiting_uploads
 
 logger = logging.getLogger(__name__)
 
@@ -950,6 +950,24 @@ async def sync_local_files_v2(
     clamp_enabled = future_capture_clamp_enabled()
     if clamp_enabled:
         future_capture_request.classify_upload((file.filename or '' for file in files), capture_received_at)
+    # Browser/mobile clients carry capture provenance in these request headers.
+    # It must survive both the inline and Cloud Tasks pipeline branches.
+    client_device_context = resolve_client_device(
+        x_app_platform=x_app_platform if isinstance(x_app_platform, str) else None,
+        x_device_id_hash=x_device_id_hash if isinstance(x_device_id_hash, str) else None,
+        x_app_version=x_app_version if isinstance(x_app_version, str) else None,
+    )
+    # Before anything is stored or counted as delivered: sound from a time the owner deleted stays on the phone.
+    door = await deleted_time_door.check(
+        uid,
+        files,
+        device=client_device_context.client_device_id,
+        platform=client_device_context.platform,
+        app_version=client_device_context.app_version,
+    )
+    if door.answer is not None:
+        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        return door.answer
     try:
         recovery_hint = clamp_enabled and any(
             is_implausible_future_capture_time(get_timestamp_from_path(file.filename or ''), now=capture_received_at)
@@ -1025,13 +1043,6 @@ async def sync_local_files_v2(
             },
         )
 
-    # Browser/mobile clients carry capture provenance in these request headers.
-    # It must survive both the inline and Cloud Tasks pipeline branches.
-    client_device_context = resolve_client_device(
-        x_app_platform=x_app_platform if isinstance(x_app_platform, str) else None,
-        x_device_id_hash=x_device_id_hash if isinstance(x_device_id_hash, str) else None,
-        x_app_version=x_app_version if isinstance(x_app_version, str) else None,
-    )
     geolocation = geolocation_from_private_header(x_omi_conversation_geolocation)
 
     filenames = [f.filename or '' for f in files]
@@ -1151,6 +1162,8 @@ async def sync_local_files_v2(
 
     if not lane_decision.automatic_recovery_allowed and repair_identity is None:
         past_limit = await run_blocking(db_executor, waiting_uploads.past_limit, uid, filenames, lane_decision)
+        if past_limit is not None:
+            past_limit = await deleted_time_door.past_limit(uid, door, past_limit)
         if past_limit is not None:
             future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
             return past_limit

@@ -122,6 +122,12 @@ chart_default="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-ba
 if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>&1; then
   echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
 fi
+[[ "$intake_render" != *DELETED_TIME_ENABLED* ]] || { echo 'default intake pinned the deleted time switch' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.deletedTime=off)" == *'{name: DELETED_TIME_ENABLED, value: "off"}'* ]] ||
+  { echo 'the deleted time switch did not render' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.deletedTime=count >/dev/null 2>&1; then
+  echo 'intake accepted a deleted time value the binary would not read' >&2; exit 1
+fi
 [[ "$chart_default" != *GO_BATCH_SAVE_SESSION_AUDIO* ]] || { echo 'default intake pinned the audio save switch' >&2; exit 1; }
 [[ "$intake_render" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] || { echo 'prod must keep audio saving off' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
@@ -215,7 +221,7 @@ toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BAT
 claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
 claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
 claims_ok "$toggles" "${toggles/\"6\"/\"24+7\"}" || { echo 'claims preflight refused splitting the vendor slots' >&2; exit 1; }
-off_switch='[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"},{"name":"GO_BATCH_REPEAT_CHECK_ENABLED","value":"off"}]'
+off_switch='[{"name":"DELETED_TIME_ENABLED","value":"off"},{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"},{"name":"GO_BATCH_REPEAT_CHECK_ENABLED","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
 # SCA-10741: the audio saver's key may be bound on a running worker, but only from its own Secret.

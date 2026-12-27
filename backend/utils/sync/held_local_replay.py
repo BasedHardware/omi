@@ -28,7 +28,7 @@ from typing import Any, Callable, Literal
 import uuid
 
 from config.capture_retention import RETAINED_AT
-from database import conversation_tombstones, home_visibility_index, recurring_voice_privacy
+from database import conversation_tombstones, deleted_time, home_visibility_index, recurring_voice_privacy
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     require_active_account,
@@ -47,6 +47,7 @@ from utils.batch_pipeline.contracts import WorkItem
 from utils.conversations import lifecycle as conversation_lifecycle
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.recorded_time import write_span
+from utils.observability.deleted_time import Site
 from utils.observability.fallback import record_fallback
 from utils.other.owned_paths import is_sync_path_segment
 
@@ -607,6 +608,9 @@ def commit_held_local_transcript(
             rejoined_existing=any(_job_record_origin(job) for _, job in jobs) or bool(target_conversation_id),
             home_visible=True,
         )
+
+    if any(deleted_time.holds(uid, {**job, 'segment_id': unit}, Site.REPLAY) for unit, job in jobs):
+        raise HeldUnitConflict('deleted_time')
 
     # Reject units already transcribed on server or no longer held.
     for _, job in jobs:
