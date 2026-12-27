@@ -104,6 +104,46 @@
       ],
       "routes": []
     },
+    "device-diagnostics": {
+      "python_sources": [
+        "backend/routers/device_diagnostics.py",
+        "backend/utils/other/endpoints.py",
+        "backend/database/legal_holds.py",
+        "backend/utils/other/device_diagnostics_storage.py",
+        "backend/utils/other/storage.py"
+      ],
+      "routes": [
+        "POST /v1/mobile/device-diagnostics"
+      ]
+    },
+    "dream-cohort": {
+      "python_sources": [
+        "backend/routers/dream_cohort.py",
+        "backend/config/dream_agent.py",
+        "backend/config/dream_control.py",
+        "backend/database/conversation_effect_fence.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "PUT /v1/users/release-channel"
+      ]
+    },
+    "fair-use": {
+      "python_sources": [
+        "backend/routers/fair_use_admin.py",
+        "backend/database/fair_use.py",
+        "backend/database/serving_query_reads.py",
+        "backend/utils/fair_use.py",
+        "backend/utils/fair_use_disclosure.py",
+        "backend/utils/admin_key.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/admin/fair-use/case/{case_ref}",
+        "GET /v1/admin/fair-use/flagged",
+        "GET /v1/fair-use/status"
+      ]
+    },
     "memory-history": {
       "python_sources": [
         "backend/routers/memories.py",
