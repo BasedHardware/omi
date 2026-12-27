@@ -128,6 +128,7 @@ _install_module("database", _db_pkg)
 _install_module("database._client", MagicMock())
 _deletion_marker_stub = types.ModuleType("database.account_deletion_marker")
 _deletion_marker_stub.account_deletion_blocks_user_work = lambda _uid: False
+_deletion_marker_stub.account_deletion_firestore_client = lambda *_a, **_k: None
 _install_module("database.account_deletion_marker", _deletion_marker_stub)
 _card_marker_stub = types.ModuleType("database.conversation_markers")
 _card_marker_stub.deleted_ids = lambda uid, ids: set()
