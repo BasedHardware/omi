@@ -2,24 +2,36 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+import time
 from typing import Any
+
+from pydantic import ValidationError
 
 from database import conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from models.conversation import Conversation
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.media_disclosure import READ_ERRORS, visible_cards
-from utils.other.list_budget import ListReadBudgetExhausted
+from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget, ListReadBudgetExhausted
+
+# A day of a thousand conversations takes about three small documents each.
+MAX_DOCUMENTS = 10_000
 
 # A conversation that became one of these while its send waited is announced to nobody.
-_TAKEN_BACK = {
-    'discarded': True,
-    'home_hidden': True,
-    'v3_quiet_repair': True,
-    'status': 'failed',
-    'data_protection_level': 'private',
-    'processing_tier': 'historical',
-}
+_TAKEN_BACK = (
+    ('discarded', True),
+    ('home_hidden', True),
+    ('v3_quiet_repair', True),
+    ('status', 'failed'),
+    ('data_protection_level', 'private'),
+    ('processing_tier', 'historical'),
+)
+
+
+def read_budget() -> ListReadBudget:
+    """What one question about an account's conversations may read."""
+    deadline = time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS
+    return ListReadBudget(deadline_monotonic=deadline, max_documents=MAX_DOCUMENTS)
 
 
 @contextmanager
@@ -54,9 +66,14 @@ def as_sent(
     if still_owed is not None and not still_owed(row):
         return None
     if row.get('is_locked') or any(
-        row.get(field) == value and getattr(conversation, field, None) != value for field, value in _TAKEN_BACK.items()
+        row.get(field) == value and getattr(conversation, field, None) != value for field, value in _TAKEN_BACK
     ):
         return None
     row.setdefault('id', conversation.id)
-    cards = visible_cards(uid, [row])
-    return deserialize_conversation(cards[0]) if cards else None
+    with ask_again_if_unread():
+        cards = visible_cards(uid, [row], budget=read_budget())
+    try:
+        return deserialize_conversation(cards[0]) if cards else None
+    except ValidationError as error:
+        # The caller had it in one piece, so this row says nothing about whoever would receive it.
+        raise ConversationMarkersUnavailable('Conversation unreadable') from error

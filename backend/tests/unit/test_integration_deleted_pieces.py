@@ -959,6 +959,20 @@ def test_a_shared_page_asks_about_only_so_many_merged_conversations(store, monke
     assert shown or read == []
 
 
+@pytest.mark.parametrize('many,shown', [(249, True), (251, False)])
+def test_a_shared_page_counts_the_merges_before_a_merge_too(store, monkeypatch, many, shown):
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda *_, **__: set())
+    ids = [f'source-{n}' for n in range(many)]
+    for cid in ids:
+        store._rows[cid] = _row(cid, deleted=True, sync_merged_into=f'{cid}-next')
+        store._rows[f'{cid}-next'] = _row(f'{cid}-next', deleted=True, sync_merged_into='card')
+    row = dict(_row('card'), external_data=_merge(*ids), transcript_segments=SPEECH)
+    read, get_all = [], store.get_all
+    monkeypatch.setattr(store, 'get_all', lambda refs, *a, **k: read.extend(refs) or get_all(refs, *a, **k))
+    assert (project_card(UID, 'card', row) is not None) is shown
+    assert len(read) <= 2 * 500
+
+
 def test_a_shared_page_whose_merged_conversations_cannot_be_checked_is_not_decided(store, monkeypatch):
     row = dict(_row('card'), sync_merged_from=['donor'], transcript_segments=SPEECH)
     monkeypatch.setattr(media_disclosure, 'deleted_ids', Mock(side_effect=ConversationMarkersUnavailable()))

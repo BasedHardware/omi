@@ -283,7 +283,7 @@ async def _post_dev_webhook(
                     # auto-disable all fire off the final response unchanged.
                     break
         except Exception as e:
-            if _is_privacy_blocked(e):
+            if _is_privacy_blocked(e) or (build_json is None and isinstance(e, ConversationMarkersUnavailable)):
                 raise
             last_response = None
             last_exception = e

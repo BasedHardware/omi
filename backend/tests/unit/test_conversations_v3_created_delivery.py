@@ -377,7 +377,7 @@ async def test_delivery_is_exactly_once_across_redrains_and_re_notes(strict, del
     assert len(delivery.sent) == 1
     uid, cid, kwargs = delivery.sent[0]
     assert (uid, cid) == ('synthetic', 'c')
-    assert kwargs.pop('still_owed')
+    assert kwargs.pop('still_owed') and kwargs.pop('on_refused')
     assert kwargs == {'idempotency_key': 'v3-created:c', 'require_delivery': True, 'last_delivery_attempt': False}
     assert strict.rows[C]['v3_created_pending'] is False and strict.rows[C]['v3_created_delivered_at']
 

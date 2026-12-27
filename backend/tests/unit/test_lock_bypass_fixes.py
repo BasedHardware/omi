@@ -1560,7 +1560,7 @@ class TestPersonaGenerationLockFilter:
                 mock_track.__enter__ = MagicMock(return_value=None)
                 mock_track.__exit__ = MagicMock(return_value=False)
                 real_apps.track_usage = MagicMock(return_value=mock_track)
-                real_apps.visible_cards = lambda _uid, rows: rows
+                real_apps.visible_cards = lambda _uid, rows, budget: rows
                 real_apps.condense_conversations = MagicMock(return_value='condensed convos')
                 real_apps.condense_memories = MagicMock(return_value='condensed mems')
 

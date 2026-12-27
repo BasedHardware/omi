@@ -15,6 +15,8 @@ from models.finalization_owner import ENGINE_FIELD
 from tests.unit.test_recording_reader_visibility import UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import CUT, UNCUT, _said, cards, unreadable  # noqa: F401
 from utils import apps
+from utils.conversations import outgoing
+from utils.conversations.outgoing import as_sent
 from utils.conversations.v3 import created
 
 # The delivery of a new conversation to apps.
@@ -24,10 +26,12 @@ from utils.conversations.v3 import created
 def deliver(cards, store, monkeypatch):
     state = SimpleNamespace(sent=[], finished=[], wakes=[], meanwhile=lambda: None)
 
-    async def trigger(uid, conversation, *, still_owed, **_):
+    async def trigger(uid, conversation, *, still_owed, on_refused, **_):
         state.meanwhile()
-        if still_owed(store._rows[conversation.id]):
+        if as_sent(uid, conversation, still_owed=still_owed):
             state.sent.append(_said(conversation))
+        else:
+            on_refused()
 
     def run(cid, meanwhile=lambda: None):
         state.meanwhile = meanwhile
@@ -56,7 +60,15 @@ def test_a_deleted_conversation_is_not_sent_and_no_longer_owed(deliver):
     assert state.sent == [] and state.finished == [{'delivered': False, 'dropped': True}] and state.wakes == []
 
 
-@pytest.mark.parametrize('change', [{'home_hidden': True}, {'v3_process_failed': True}, {ENGINE_FIELD: 'go'}])
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'home_hidden': True},
+        {'v3_process_failed': True},
+        {ENGINE_FIELD: 'go'},
+        {'v3_recording_ids': ['whole-source', 'lost']},
+    ],
+)
 def test_a_conversation_that_changed_while_its_send_waited_is_not_marked_delivered(deliver, store, change):
     """It may qualify again later, and a delivered one never does."""
     state = deliver('whole', lambda: store._rows['whole'].update(change))
@@ -107,6 +119,13 @@ def test_a_locked_conversation_in_a_persona_is_checked_too(condensed, store, ref
 
 
 def test_a_persona_is_not_built_from_conversations_that_cannot_be_checked(condensed, unreadable):
+    with pytest.raises(ConversationMarkersUnavailable):
+        asyncio.run(apps._persona_sources(UID, {}))
+    assert condensed == []
+
+
+def test_a_persona_is_not_built_when_that_needs_too_many_reads(condensed, monkeypatch):
+    monkeypatch.setattr(outgoing, 'MAX_DOCUMENTS', 1)
     with pytest.raises(ConversationMarkersUnavailable):
         asyncio.run(apps._persona_sources(UID, {}))
     assert condensed == []

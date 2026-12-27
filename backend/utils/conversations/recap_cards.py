@@ -3,23 +3,15 @@
 A recap can be shared or sent on, and its text outlives the conversations it was made from.
 """
 
-import time
 from typing import Any, Callable, Dict, List, Optional, Set
 
 import database.conversations as conversations_db
 from utils.conversations.admission import is_fragment
 from utils.conversations.media_consumers import is_excluded
 from utils.conversations.media_disclosure import uncut, visible_cards
-from utils.conversations.outgoing import ask_again_if_unread
-from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget
-
-# A day of a thousand conversations takes about three small documents each.
-MAX_DOCUMENTS = 10_000
-
-
-def _read_budget() -> ListReadBudget:
-    deadline = time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS
-    return ListReadBudget(deadline_monotonic=deadline, max_documents=MAX_DOCUMENTS)
+from utils.conversations.outgoing import ask_again_if_unread, read_budget
+from utils.conversations.user_authority import protected_from_stored_media
+from utils.other.list_budget import ListReadBudget
 
 
 def app_cards(uid: str, rows: List[Dict[str, Any]], budget: Optional[ListReadBudget] = None) -> List[Dict[str, Any]]:
@@ -29,7 +21,7 @@ def app_cards(uid: str, rows: List[Dict[str, Any]], budget: Optional[ListReadBud
     """
     rows = [row for row in rows if row.get('id')]
     with ask_again_if_unread():
-        cards = {card['id']: card for card in visible_cards(uid, rows, budget=budget or _read_budget())}
+        cards = {card['id']: card for card in visible_cards(uid, rows, budget=budget or read_budget())}
 
     def usable(row: Dict[str, Any]) -> bool:
         card = cards.get(row['id'])
@@ -40,6 +32,8 @@ def app_cards(uid: str, rows: List[Dict[str, Any]], budget: Optional[ListReadBud
             return False
         if row.get('kind') is not None:
             card['kind'] = row['kind']
+        if protected_from_stored_media(row):
+            card['user_title'] = True  # Its owner had a say in it. The title itself may be about what was deleted.
         if is_fragment(row):
             card['home_hidden_reason'] = row['home_hidden_reason']
         return True
@@ -54,7 +48,7 @@ def whole_ids(uid: str, ids: List[str], may_read: Callable[[Dict[str, Any]], boo
     """
     if not ids:
         return set()
-    budget = _read_budget()
+    budget = read_budget()
     with ask_again_if_unread():
         rows = conversations_db.get_conversations_by_id_without_photos(
             uid, ids, include_discarded=True, read_budget=budget

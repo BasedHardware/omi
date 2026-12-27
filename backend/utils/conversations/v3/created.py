@@ -59,20 +59,14 @@ async def deliver(uid):
                 metrics.CREATED_DELIVERIES.labels('dropped').inc()
                 continue
             refused = []
-
-            def still_owed(row):
-                owed = python_owns_finalization(row) and policy.created_eligible(row)
-                if not owed:
-                    refused.append(row)
-                return owed
-
             await trigger_external_integrations(
                 uid,
                 deserialize_conversation(cards[0]),
                 idempotency_key=idempotency_key(cid),
                 require_delivery=True,
                 last_delivery_attempt=attempt >= writers.CREATED_MAX_ATTEMPTS,
-                still_owed=still_owed,
+                still_owed=lambda row: python_owns_finalization(row) and policy.created_eligible(row),
+                on_refused=lambda: refused.append(cid),
             )
             if refused:
                 # It changed while a send waited. Dropped, not delivered: it may qualify again later.

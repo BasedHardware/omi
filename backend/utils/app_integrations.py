@@ -251,6 +251,7 @@ async def trigger_external_integrations(
     require_delivery: bool = False,
     last_delivery_attempt: bool = False,
     still_owed: Callable[[dict[str, Any]], bool] | None = None,
+    on_refused: Callable[[], None] | None = None,
 ) -> list:
     """ON CONVERSATION CREATED — uses asyncio.gather + httpx (Lane 1).
 
@@ -265,6 +266,7 @@ async def trigger_external_integrations(
     instead of failing the conversation's fanout one final time.
 
     `still_owed` is asked about the stored row right before each send; False sends nothing.
+    `on_refused` hears that an app was sent nothing because nothing may be sent any more.
     """
     if not conversation or conversation.discarded or historical_tier.is_historical(conversation):
         # Historical-tier rows are never exported (config/historical_tier.py).
@@ -346,6 +348,8 @@ async def trigger_external_integrations(
                 sent = await run_blocking(db_executor, partial(as_sent, uid, conversation, still_owed=still_owed))
                 if sent is None:
                     cb.release_unused_probe()
+                    if on_refused is not None:
+                        on_refused()
                     return
                 payload = _delivery_payload(sent)
                 if transport:

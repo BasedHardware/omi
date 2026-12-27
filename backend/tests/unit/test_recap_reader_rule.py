@@ -2,14 +2,18 @@
 
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import ServiceUnavailable
 
+from database import conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable
+from database.transcript_pointer import MultipartPointerReadExpired
 from routers import users
 from tests.unit.test_recording_reader_visibility import AT, UID, store  # noqa: F401
 from tests.unit.test_share_email_reader_rule import CUT, UNCUT, _said, cards, unreadable  # noqa: F401
-from utils.conversations import recap_cards
+from utils.conversations import outgoing
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.media_disclosure import visible_cards
 from utils.conversations.v3 import daily_synthesis
@@ -94,6 +98,17 @@ def test_a_recap_that_could_not_be_made_again_can_be_asked_for_at_once(recap, un
     assert recap.waits == [] and recap.waited == [f'daily_summary_regen:{UID}:s']
 
 
+@pytest.mark.parametrize('error', [ServiceUnavailable('synthetic'), MultipartPointerReadExpired('synthetic')])
+@pytest.mark.parametrize(
+    'basis,read', [(None, 'get_conversations'), (recap_window.COVERAGE_BASIS, 'get_conversations_by_id')]
+)
+def test_a_recap_whose_conversations_cannot_be_read_can_be_asked_for_at_once(recap, monkeypatch, basis, read, error):
+    monkeypatch.setattr(conversations_db, read, Mock(side_effect=error))
+    with pytest.raises(ConversationMarkersUnavailable):
+        _regenerated(_refs(coverage_basis=basis), monkeypatch)
+    assert recap.waits == []
+
+
 def _shown(cards):
     return [_said(card) for card in recap_window.as_shown(UID, cards('card', 'whole', 'gone'))]
 
@@ -138,6 +153,9 @@ TASK = {'title': '', 'overview': '', 'action_items': [{'description': 'synthetic
         ({**SHORT, 'user_title': 'synthetic'}, (1, 0)),
         ({**SHORT, 'structured': TASK}, (1, 0)),
         ({'home_hidden_reason': 'synthetic'}, (1, 0)),
+        ({'kind': 'media'}, (0, 0)),
+        *(({'kind': kind, 'user_title': 'synthetic'}, (1, 0)) for kind in ('media', 'background')),
+        ({'kind': 'voice_work', 'user_title': 'synthetic'}, (0, 1)),
     ],
 )
 def test_a_recap_puts_a_reduced_conversation_where_the_stored_one_belongs(cards, fields, chosen):
@@ -160,7 +178,7 @@ def test_a_locked_conversation_costs_a_recap_nothing(cards, store, monkeypatch):
 
 
 def test_a_recap_that_needs_too_many_reads_is_not_made(cards, monkeypatch):
-    monkeypatch.setattr(recap_cards, 'MAX_DOCUMENTS', 3)
+    monkeypatch.setattr(outgoing, 'MAX_DOCUMENTS', 3)
     with pytest.raises(ConversationMarkersUnavailable) as refused:
         _shown(cards)
     assert refused.value.budget_or_timeout
