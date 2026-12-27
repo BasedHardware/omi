@@ -132,6 +132,16 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     )
 
 
+@pytest.mark.parametrize(
+    'profile', [SYNC_PROFILE, TRIAL_PROFILE, BACKEND / 'deploy' / 'cloud_run_gmp_backend_integration.yaml']
+)
+@pytest.mark.parametrize(
+    'name', ['omi_finalization_dead_letter_audio_handoffs_total', 'omi_conversation_partial_erasure_total']
+)
+def test_recovery_counters_are_scraped(profile, name):
+    assert _kept(name, _relabels(profile))
+
+
 @pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
 @pytest.mark.parametrize(
     'name',

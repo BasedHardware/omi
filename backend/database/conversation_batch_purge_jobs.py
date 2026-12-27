@@ -1007,6 +1007,19 @@ def _erasure_transaction_expired(error: BaseException) -> bool:
     return False
 
 
+def run_partial_erasure_job(job: str, generation: int, *, erase: Callable[..., None]) -> str:
+    """Observe only interrupted delete attempts, keeping the worker's retry contract."""
+    from utils.observability.recovery_metrics import record_partial_erasure
+
+    try:
+        outcome = run_erasure_job(job, generation, erase=erase, collection=PARTIAL_ERASURE_COLLECTION)
+    except Exception:
+        record_partial_erasure('retry')
+        raise
+    record_partial_erasure(outcome)
+    return outcome
+
+
 def run_erasure_job(
     job: str,
     generation: int,
@@ -1119,6 +1132,7 @@ __all__ = [
     'owner_rows',
     'post_window_job',
     'run_erasure_job',
+    'run_partial_erasure_job',
     'run_job',
     'segment_records',
     'unfinished',

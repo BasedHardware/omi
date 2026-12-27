@@ -481,11 +481,7 @@ async def run_conversation_batch_purge(
         # A delete whose request did not finish and that keeps the tasks.
         from routers.conversations import erase_interrupted_delete
 
-        run = functools.partial(
-            conversation_batch_purge_jobs.run_erasure_job,
-            erase=erase_interrupted_delete,
-            collection=conversation_batch_purge_jobs.PARTIAL_ERASURE_COLLECTION,
-        )
+        run = functools.partial(conversation_batch_purge_jobs.run_partial_erasure_job, erase=erase_interrupted_delete)
     elif kind == 'session_audio':
         from utils.batch_pipeline.go_session_audio import erase_saved_audio
 
