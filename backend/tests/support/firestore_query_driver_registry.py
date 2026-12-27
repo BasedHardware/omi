@@ -2508,7 +2508,7 @@ _add(
     )
 )
 _add(DriverEntry('database.folders.get_folder_by_category_mapping', base={'uid': UID, 'category_mapping': 'cat-1'}))
-_add(DriverEntry('database.folders.get_folders', base={'uid': UID}))
+_add(DriverEntry('database.folders.get_folders', base={'uid': UID}, neutrals={'budget': _BUDGET}))
 _add(DriverEntry('database.folders.initialize_system_folders', base={'uid': UID}))
 _add(
     DriverEntry(
@@ -2531,7 +2531,6 @@ _add(
         neutrals={
             'limit': _LIMIT_OPT,
             'cursor': (None, 'opaque keyset cursor; first-page query shape'),
-            'budget': _BUDGET,
         },
     )
 )

@@ -1626,7 +1626,7 @@ def get_conversations(
             logger.error(f"Invalid category in developer conversations: {type(e).__name__}")
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
-        budget = external_lists.developer_conversation_offset_budget(request, response, offset, auth)
+        budget = external_lists.developer_conversation_list_budget(request, response, auth)
         history = history_gate.HistoryGate(uid)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
