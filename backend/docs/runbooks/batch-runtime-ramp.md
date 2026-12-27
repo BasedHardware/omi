@@ -241,8 +241,9 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    - a read of any database but `omi-uc1`
    - another Kubernetes account using this one
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
-2. Apply migration 025 first for builds containing #31000. Install `workerd` before the Python services and the saver:
-   an older one refuses the field that names a merged conversation, and such a save fails and stays owed.
+2. Apply migrations 025 (#31000) and 026 (its two indexes first, see above). Install `workerd` before the Python
+   services and the saver: an older one refuses the field that names a merged conversation, and such a save fails and
+   stays owed.
    `values-prod.yaml` names both Secrets and leaves `intake.saveSessionAudio` at `off`, so nothing is claimed. The pods
    also start without the list. Wait for all pods to use the new image.
 3. Trial: let the saver claim work by changing the running Deployment, not by an install. Without a saver nothing is

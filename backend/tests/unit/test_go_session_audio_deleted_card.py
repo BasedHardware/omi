@@ -583,6 +583,27 @@ def test_who_is_left_out_or_has_sync_off_has_nothing_listed_or_erased(world, sto
         assert world.relisted == []
 
 
+@pytest.mark.parametrize('stops, outcome', [(_left_out, 'left_out'), (_sync_off, 'sync_off')])
+@pytest.mark.parametrize('stored', [True, False])
+def test_a_later_piece_asks_again_before_it_erases_or_writes_the_first_time(world, monkeypatch, stops, outcome, stored):
+    """The first piece asks and lists for all. Nothing of it is written, and only then the person is listed."""
+    _pieces(world, (0, 6, [(1, 5)]), (10, 22, [(11, 13), (15, 21)]))
+    _delete(world, (0, 6), (10, 14))
+    if stored:
+        name = f'chunks/{UID}/{CID}/{START + 11:.3f}.opus'
+        world.bucket.names.add(name)
+        world.bucket.metadata[name] = {
+            **{'rendition': 'sync-pcm-reencode', 'pcm_sha256': 'another device', 'v2_start': repr(START + 11)},
+            **{'v2_samples': '32000', 'v2_sample_rate': str(RATE)},
+        }
+        world.bucket.generations[name] = 7
+    earlier, uploads, listing = set(world.bucket.names), [], go_session_audio.Save.list_earlier
+    world.bucket.after = lambda *args: uploads.append(args)
+    monkeypatch.setattr(go_session_audio.Save, 'list_earlier', lambda save: (listing(save), stops(world, CID)))
+    assert save()[outcome] == 1
+    assert uploads == [] and world.bucket.names == earlier and world.relisted == [] and world.projected == []
+
+
 @pytest.mark.parametrize('found', ['present', 'staged_missing', 'no_words'])
 def test_a_card_deleted_during_a_save_that_writes_nothing_is_not_recorded_with_its_sound(world, monkeypatch, found):
     _pieces(world, (0, 24, FOUR), (30, 36, [(31, 32)]))
