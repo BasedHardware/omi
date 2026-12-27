@@ -39,7 +39,7 @@ Columns:
 | 21 | `omi-admin-wall-warm` (`:291`) | `*/10 * * * *` | `https://admin.omi.me/api/internal/wall-warm` | web admin | admin caches | no | n/a | n/a | telemetry | out of scope | none: not Python backend |
 
 Additional Python declaration after this snapshot: `conversations-v3-parts-sweep` (prod only,
-paused, every five minutes) calls `POST /v1/conversations-v3/sweep-transcript-parts` on backend-sync.
+paused, every five minutes outside the full sweep's window) calls `POST /v1/conversations-v3/sweep-transcript-parts` on backend-sync.
 It runs only the transcript retirement step of job 8. The shared discovery checkpoint and a transaction
 per marker protect overlapping runs. See the [runbook](../../../../backend/docs/runbooks/conversations-v3.md#recovery-sweep).
 
