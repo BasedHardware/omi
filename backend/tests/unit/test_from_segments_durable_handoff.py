@@ -936,6 +936,7 @@ def test_a_text_whose_job_never_started_loses_the_words_removed_since(store, cli
         {'user_events_revision': 'r'},
         {'calendar_event': {'event_id': 'x', 'title': 'Mine', 'start_time': AT, 'end_time': AT}},
         {'sync_merged_from': ['other']},
+        {'deleted_spans': OPENING},
         {'has_transcript_corrections': True, 'transcript_correction_overlay': 'damaged'},
         {'processing_admitted_at': AT},
         {'finalization_job_id': 'job'},
@@ -1058,11 +1059,48 @@ def test_words_removed_during_the_retry_are_taken_out_by_the_next(store, client)
     assert (_words(store.rows[before['id']]), store.jobs) == ([], [])
 
 
-def test_a_conversation_whose_notes_were_cut_short_is_its_owners(store, client, monkeypatch):
+def test_a_conversation_deleted_during_the_retry_asks_for_another(store, client):
+    before = _stored_without_a_job(store, client)
+    store.rows['session-1'] = copy.deepcopy(CUT)
+    reads = iter([lambda: None, lambda: store.rows.pop(before['id'])])
+    store.on_read = lambda: next(reads)()
+
+    answer = client.post(PATH, json=_both())
+
+    assert answer.status_code == 503 and answer.headers['Retry-After']
+    assert (list(store.rows), store.jobs) == (['session-1'], [])
+
+
+@pytest.mark.parametrize(('recording', 'left'), [(_recording(), ['opening', 'ending']), (CUT, ['ending'])])
+def test_notes_written_in_the_request_get_only_the_words_that_are_left(
+    store, client, request, monkeypatch, recording, left
+):
+    """Such a request writes the whole conversation back, so a removed word in it would return."""
+    before = _stored_without_a_job(store, client)
+    store.rows['session-1'] = copy.deepcopy(recording)
+    request.getfixturevalue('byok')
+    monkeypatch.setattr(developer.lifecycle_service, 'admit_processing', lambda *_args, **_kwargs: True)
+    written = []
+    monkeypatch.setattr(
+        conversations_db,
+        'persist_processing_result_with_lifecycle',
+        lambda _uid, data, **_kwargs: written.append(copy.deepcopy(data)) or True,
+    )
+    developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation
+
+    answer = client.post(PATH, json=_both())
+
+    [conversation] = written
+    assert (conversation['id'], _words(conversation)) == (before['id'], left)
+    assert _not_stored(answer) if recording == CUT else answer.status_code == 200
+
+
+@pytest.mark.parametrize('admitted', [True, False], ids=['started', 'only_claimed'])
+def test_a_conversation_whose_notes_were_cut_short_is_its_owners(store, client, monkeypatch, admitted):
     """It was in the list from the start, also when the request that wrote its notes died before any other write."""
     before = _stored_without_a_job(store, client)
     long_ago = datetime.now(timezone.utc) - timedelta(hours=1)
-    store.rows[before['id']].update(status='processing', processing_admitted_at=long_ago)
+    store.rows[before['id']].update(status='processing', **({'processing_admitted_at': long_ago} if admitted else {}))
     store.rows[before['id']]['external_data']['from_segments_claimed_at'] = long_ago
     store.rows['session-1'] = copy.deepcopy(CUT)
     monkeypatch.setattr(
