@@ -79,6 +79,9 @@ func registeredUnits() registry {
 		mixed((*batch).folders),
 		mixed((*batch).goals),
 		mixed((*batch).insights),
+		full((*batch).integrationCallback),
+		full((*batch).integrationURL),
+		full((*batch).integrationWrites),
 		full((*batch).integrations),
 		readUnit(mcpoauth.HostedReads(nil, nil, "", false), (*batch).mcpHosted, mcpoauth.WaitPath),
 		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
@@ -95,8 +98,14 @@ func registeredUnits() registry {
 		receiptsWait(),
 		statusPoll(),
 		full((*batch).syncUpload),
+		full((*batch).taskAsana),
+		full((*batch).taskCallback),
+		full((*batch).taskClickUp),
 		readUnit(taskintegrations.ReadsDeclaration(), (*batch).taskIntegrationReads),
+		full((*batch).taskOAuth),
 		taskPresence(),
+		full((*batch).taskProvider),
+		full((*batch).taskSettings),
 		mixed((*batch).telemetry),
 		readUnit(updates.Declaration(), (*batch).updates,
 			"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
@@ -109,6 +118,7 @@ func registeredUnits() registry {
 		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
 		full((*batch).userAudio),
 		full((*batch).workstreams),
+		full((*batch).xAccount),
 	}
 }
 
