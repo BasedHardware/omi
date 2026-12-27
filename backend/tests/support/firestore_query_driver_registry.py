@@ -4949,6 +4949,13 @@ _add(
 
 _add(
     DriverEntry(
+        'utils.sync.retained_sources.owner_rows',
+        base={'uid': UID},
+        domains={'conversation_id': [None, 'c1']},
+    )
+)
+_add(
+    DriverEntry(
         'utils.sync.cap_hold.pending_holds',
         base={'uid': UID},
         neutrals={'limit': (10, 'bounded recovery page; does not affect filters')},
@@ -5349,6 +5356,14 @@ _add(
     )
 )
 
+_add(
+    DriverEntry(
+        'database.cap_hold_redrive.retained_page',
+        base={'before': T0},
+        neutrals={'limit': (800, 'bounded daily retention page; does not affect filters')},
+        domains={'after': [None, {'at': T0, 'path': 'users/synthetic/stt_cap_holds/h1'}]},
+    )
+)
 _add(
     DriverEntry(
         'database.cap_hold_redrive.page',

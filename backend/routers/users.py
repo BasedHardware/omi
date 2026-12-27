@@ -18,7 +18,7 @@ import asyncio
 
 import pytz
 from google.api_core.exceptions import DeadlineExceeded, ServiceUnavailable
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from google.api_core.exceptions import NotFound
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -719,7 +719,9 @@ def update_onboarding_state(data: OnboardingStateUpdate, uid: str = Depends(auth
 
 
 @router.post('/v1/users/private-cloud-sync', tags=['v1'], response_model=UserStatusResponse)
-def set_private_cloud_sync(request: Request, value: bool, uid: str = Depends(auth.get_current_user_uid)):
+def set_private_cloud_sync(
+    request: Request, value: bool, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
+):
     started = getattr(request.state, 'omi_request_started_monotonic', rpc_deadline.now())
     outer_deadline = getattr(request.state, 'omi_request_deadline_monotonic', float('inf'))
     # Leave room for rollback and response serialization below the HTTP cutoff.
@@ -740,6 +742,10 @@ def set_private_cloud_sync(request: Request, value: bool, uid: str = Depends(aut
             detail={'code': 'privacy_write_unavailable', 'retryable': True},
             headers={'Retry-After': '1'},
         ) from None
+    if value is False:
+        from utils.sync.retained_sources import recheck_owner
+
+        background_tasks.add_task(recheck_owner, uid)
     return {'status': 'ok'}
 
 

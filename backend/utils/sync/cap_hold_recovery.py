@@ -30,7 +30,7 @@ from utils import funded_processing
 from utils.batch_pipeline import cap_hold_admission, go_backfill, go_session
 from utils.sync import cap_hold, cap_hold_reservations, cap_recovery_plan, cap_work_budget
 from utils.sync.cap_hold_erasure import cleanup_due, erase as _erase
-from utils.observability.held_content import record_recovery, record_pacing, record_deferred_erasure
+from utils.observability.held_content import UNDATED_RETENTION, record_recovery, record_pacing, record_deferred_erasure
 from utils.observability.reasons import HeldRecoverySkipOutcome
 from utils.observability.stt_cap_dispatch import record_reconciliation
 from utils.sync.cap_recovery_audio import prepare as prepare_audio
@@ -439,6 +439,10 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
         await run_blocking(storage_executor, directory.cleanup)
 
 
+def storage_disabled(uid: str) -> bool:
+    return _storage_disabled(uid)
+
+
 def _retention_enabled() -> bool:
     value = os.getenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'false')
     if value not in ('true', 'false'):
@@ -502,7 +506,33 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
             ):
                 return {}
             result = status['result']
+            # Go contributes at most one destination per chunk and deduplicates
+            # its lists. Only a distinct destination per segment proves full coverage.
+            segments = receipt['segments']
+            complete = (
+                row.get('whole_audio_job') == job == receipt.get('job_id')
+                and type(row.get('whole_audio_segments')) is int
+                and row['whole_audio_segments'] == segments
+                and receipt.get('projected') is True
+                and receipt.get('cancelled') is False
+                and not any(row.get(k) for k in ('text_coverage', 'source_slice', 'audio_parts'))
+                and type(status.get('total_segments')) is int
+                and all(
+                    type(obj.get(key)) is int and obj[key] == expected
+                    for obj, key, expected in (
+                        (status, 'successful_segments', segments),
+                        (status, 'processed_segments', segments),
+                        (status, 'failed_segments', 0),
+                        (result, 'failed_segments', 0),
+                        (result, 'total_segments', segments),
+                    )
+                )
+                and result.get('errors') == []
+                and isinstance(result.get('new_memories'), list)
+                and isinstance(result.get('updated_memories'), list)
+            )
         else:
+            complete = False
             result = receipt if job else row.get('recovery_response') or {}
         new, updated = result.get('new_memories', []), result.get('updated_memories', [])
         if not isinstance(new, list) or not isinstance(updated, list):
@@ -516,7 +546,11 @@ def _retained_links(uid: str, row: dict, receipt: dict) -> dict:
                 or (job.startswith('bp_go_') and total != receipt['segments'])
             ):
                 return {'retained_conversation_ids': ids}
-            return {'retained_conversation_ids': ids, 'retained_segments': total}
+            return {
+                'retained_conversation_ids': ids,
+                'retained_segments': total,
+                'retained_links_complete': complete and len(ids) == len(new + updated) == total,
+            }
     except Exception:
         logger.warning('event=cap_hold_retention outcome=link_unknown')
     return {}
@@ -545,6 +579,7 @@ def _park_source(snapshot: Any, row: dict, reason: str, links: dict) -> None:
             'cleanup_pending': False,
             'retention_reason': reason,
             'retained_at': firestore.SERVER_TIMESTAMP,
+            'retained_links_complete': False,
             # Firestore order_by excludes absent fields before applying LIST_LIMIT.
             'listed_at': firestore.DELETE_FIELD,
             **links,
@@ -606,7 +641,13 @@ def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
         update: dict[str, Any] = {'state': 'retained', 'next_attempt_at': cap_hold.RETAINED_NEXT_ATTEMPT_AT}
         if not failed:
             update.update(settled=True, cleanup_pending=False)
+        # Preserve any known legacy destinations as evidence only. A partial
+        # receipt can never authorize automatic erasure of the whole source.
+        if not row.get('batch_job_id'):
+            update.update(_retained_links(uid, row, {}))
+        update['retained_links_complete'] = False
         snapshot.reference.update(update, option=firestore.LastUpdateOption(fresh.update_time))
+        UNDATED_RETENTION.labels('failed_reconciliation' if failed else 'retain_audio').inc()
         return
     if not row.get('settled'):
         update = {'settled': True, 'cleanup_pending': True}

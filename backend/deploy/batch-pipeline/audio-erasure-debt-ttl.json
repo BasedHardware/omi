@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "field": "expires_at",
+  "collection_groups": ["audio_erasure_debt_windows"]
+}

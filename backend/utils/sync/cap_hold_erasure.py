@@ -1,7 +1,7 @@
 """Erase held content, retaining only allowlisted v4 publication/audit evidence."""
 
 import hashlib
-from typing import Any
+from typing import Any, Callable
 
 from google.api_core.exceptions import NotFound
 
@@ -97,7 +97,20 @@ def erase(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         raise
 
 
-def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
+def erase_retained(uid: str, snapshot: Any, authorized: Callable[[str, dict[str, Any]], bool]) -> bool:
+    """Recheck this exact version under the same hold gate as automatic cleanup."""
+    with legal_holds.background_erase_gate(uid):
+        fresh = snapshot.reference.get(timeout=5, retry=None)
+        if not fresh.exists or not snapshot.update_time or fresh.update_time != snapshot.update_time:
+            return False
+        row = fresh.to_dict() or {}
+        if not authorized(uid, row):
+            return False
+        _erase_objects(uid, fresh, row, checked=True)
+        return True
+
+
+def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any], *, checked: bool = False) -> None:
     if row.get('cleanup_pending') or row.get('state') in ('batch_admitted', 'completed'):
         # This also runs in the rollback version with retention disabled.
         current = snapshot.reference.get(timeout=5, retry=None).to_dict() or {}
@@ -109,7 +122,7 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         ):
             raise RuntimeError('cleanup manifest changed')
         row = current
-    elif row.get('live_custody_version') == 4:
+    elif not checked and row.get('live_custody_version') == 4:
         # Ingest proofs are written in a separate conversation transaction and
         # may be newer than the coordinator's in-memory completion checkpoint.
         row = {**row, **(snapshot.reference.get().to_dict() or {})}

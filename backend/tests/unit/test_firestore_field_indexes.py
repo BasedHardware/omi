@@ -71,8 +71,14 @@ def test_expected_field_requirements_parses_only_additive_overrides():
         (requirement.collection_group, requirement.field_path, requirement.collection_group_modes)
         for requirement in FIELD_INDEX_REQUIREMENTS
     ]
-    assert len(requirements) == 37
-    assert sum(len(requirement.collection_group_modes) for requirement in requirements) == 39
+    assert len(requirements) == 38
+    assert any(
+        req.collection_group == 'stt_cap_holds'
+        and req.field_path == 'retained_at'
+        and req.collection_group_modes == ('ASCENDING',)
+        for req in requirements
+    )
+    assert sum(len(requirement.collection_group_modes) for requirement in requirements) == 40
     assert all(
         requirement.collection_group_modes
         and all(mode in {'ASCENDING', 'DESCENDING', 'CONTAINS'} for mode in requirement.collection_group_modes)

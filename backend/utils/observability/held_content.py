@@ -33,6 +33,12 @@ from utils.observability.reasons import (
 
 logger = logging.getLogger(__name__)
 
+UNDATED_RETENTION = Counter(
+    'omi_held_content_undated_retention', 'Undated transitions observed after commit', ['reason']
+)
+for _reason in ('failed_reconciliation', 'retain_audio', 'unprojected'):
+    UNDATED_RETENTION.labels(_reason)
+
 CAPTURE_KINDS = ('lost', 'byte_mismatch', 'frame_mismatch', 'ack_without_authority')
 CHOICE_OUTCOMES = ('ok', 'stale_period_409', 'no_capability', 'intent_only')
 RECOVERY_RESULTS = ('attempt', 'completed')
