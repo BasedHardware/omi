@@ -560,8 +560,7 @@ def visible_summaries(uid: str, rows: list[dict], reader: str, *, client=None, b
         gone = check_sources(uid, suspects, client=client, budget=budget, page=page).gone
 
     def whole(row: dict) -> bool:
-        # Where nothing was deleted or marked, a source nobody can look up was not deleted either.
-        return gone.isdisjoint(summary_conversation_ids(row)) and (page.asked == set() or _sources_readable(row))
+        return gone.isdisjoint(summary_conversation_ids(row)) and _sources_readable(row)
 
     shown = [(row, row if whole(row) else _what_is_left(row, gone)) for row in rows]
     whole_days = {row.get('date') for row, left in shown if left is row and _is_finished(row)}

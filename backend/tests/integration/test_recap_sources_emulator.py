@@ -270,7 +270,7 @@ MALFORMED = [
     'markers', [{}, {'deleted_conversations/unrelated': {}}, MANY_DELETIONS], ids=['none', 'a marker', 'many markers']
 )
 @pytest.mark.parametrize('stored', MALFORMED, ids=str)
-def test_what_nobody_can_look_up_stays_with_its_owner_only_if_nothing_was_deleted(account, http, sent, stored, markers):
+def test_what_nobody_can_look_up_is_left_out_for_everybody(account, http, sent, stored, markers):
     account.put(markers)
     fields = {**LIVE, **stored}
     row = account.recap(**fields)
@@ -281,20 +281,15 @@ def test_what_nobody_can_look_up_stays_with_its_owner_only_if_nothing_was_delete
     assert for_others(told(account, http)) == {(False, False)}
     left = daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER)
     assert daily_summaries.get_daily_summaries(account.uid, reader=OWNER) == ([left] if left else [])
-    if not markers:
-        assert left == row
-    elif 'earlier_recap_refs' in stored:
+    if 'earlier_recap_refs' in stored:
         assert left is None
     else:
         readable = lambda name: LIVE[name] if LIVE[name][0] in list(fields[name]) else []
         assert {name: left.get(name, []) for name in LIVE} == {name: readable(name) for name in LIVE}
 
 
-def test_a_recap_that_names_nothing_anybody_can_look_up_is_hidden_after_a_deletion(account):
-    row = account.recap(**{**LIVE, **{name: [{'topic': GONE, 'conversation_id': 7}] for name in LIVE}})
-    assert daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER) == row
-
-    account.put({'deleted_conversations/unrelated': {}})
+def test_a_recap_that_names_nothing_anybody_can_look_up_is_hidden(account):
+    account.recap(**{**LIVE, **{name: [{'topic': GONE, 'conversation_id': 7}] for name in LIVE}})
 
     assert daily_summaries.get_daily_summary(account.uid, 'recap', reader=OWNER) is None
 

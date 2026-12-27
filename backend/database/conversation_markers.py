@@ -77,11 +77,13 @@ def names_a_document(key: str) -> bool:
 def as_deleted(marker: Mapping[str, Any]) -> dict[str, Any]:
     """The marker as readers have to take it: if its owner deleted the conversation, no merge kept its words.
 
+    That holds for a broken marker too, so nothing is left that ``merge_is_unclear`` could complain about.
+
     The caller reads ``MERGE_FIELDS``. The Go readers have the same rule (ownerDeleted, public_sources.go).
     """
     if marker.get('kept_by_merge') is not False and not any(marker.get(field) for field in _BY_THE_OWNER):
         return dict(marker)
-    return {field: value for field, value in marker.items() if field not in _BY_A_MERGE}
+    return {field: value for field, value in marker.items() if field not in ('conversation_id', *_BY_A_MERGE)}
 
 
 def merge_is_unclear(marker: Mapping[str, Any], conversation_id: str) -> bool:

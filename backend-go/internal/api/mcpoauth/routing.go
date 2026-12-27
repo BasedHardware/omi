@@ -53,6 +53,11 @@ func (r registry) routeMessage(m object, vector, searchForward bool) Routing {
 				return Routing{Forward: true, Tool: name, Reason: "vector"}
 			}
 		}
+		// Python leaves out what came from a deleted or hidden conversation (database/recap_sources.py). recapPage
+		// does not know that rule yet.
+		if name == "get_daily_summaries" {
+			return Routing{Forward: true, Tool: name, Reason: "recap_sources"}
+		}
 		// Go's index query sorts newest first. Python ranks by query coverage.
 		if searchForward && (name == "search_memories" || name == "search_conversations") {
 			return Routing{Forward: true, Tool: name, Reason: "search_forward"}
