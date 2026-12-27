@@ -981,6 +981,46 @@ describe('useChat — chat attachments (file_ids)', () => {
     ])
   })
 
+  it('streams into the attachment placeholder even after a task starts', async () => {
+    const subscribe = vi.fn<typeof window.omi.onAgentCardEvent>(() => () => {})
+    window.omi.onAgentCardEvent = subscribe
+    const { result } = renderHook(() => useChat())
+    await act(async () => result.current.switchThread('thread'))
+    addAttachments([pick('notes.txt')], { upload: immediateUpload })
+    await awaitUploadsSettled()
+    let send!: Promise<void>
+    await act(async () => {
+      send = result.current.send('read')
+      await waitForStream(0)
+    })
+    const id = result.current.history[1].id
+    const block = {
+      type: 'agentSpawn' as const,
+      id: 'card',
+      sessionId: 'agent',
+      runId: 'task',
+      title: 'Review',
+      objective: 'Review'
+    }
+    await act(async () => {
+      subscribe.mock.calls[0][0]({ chatId: 'thread', block, createdAtMs: 1 })
+      streams[0].push('data: first\n')
+      await flush()
+    })
+    const partial = result.current.history.slice(1)
+    await act(async () => {
+      streams[0].push('done: ' + b64(JSON.stringify({ id: 'saved', text: 'final' })) + '\n\n')
+      streams[0].close()
+      await send
+    })
+    const card = { id: 'card', blocks: [block] }
+    expect(partial).toMatchObject([{ id, content: 'first' }, card])
+    expect(result.current.history.slice(1)).toMatchObject([
+      { id, content: 'final', serverId: 'saved' },
+      card
+    ])
+  })
+
   it('allows an attachment-only send (empty text) — the guard keys on text OR files', async () => {
     addAttachments([pick('img.png')], { upload: immediateUpload })
     await awaitUploadsSettled()
