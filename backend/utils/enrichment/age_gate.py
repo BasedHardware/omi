@@ -10,6 +10,7 @@ import uuid
 from config import enrichment as enrichment_config
 from config.summary_guarantee import first_week_open
 from config import held_backlog
+from utils.enrichment import late_words
 
 logger = logging.getLogger(__name__)
 REASON = 'age_gate_72h'
@@ -80,6 +81,11 @@ def reopened_fields(now: float) -> dict:
     return {'age_gate_parked': None, 'deferred_reason': None, 'deferred_since': None, 'age_gate_reopened_at': now}
 
 
+def text_expired(row, written_at: float, *, now: float) -> bool:
+    """Whether text written at ``written_at`` is itself too old to reopen this parked row."""
+    return expired({**row, **reopened_fields(written_at), 'first_pending_at': written_at}, now=now)
+
+
 def needs_park_repair(row) -> bool:
     return row.get('dormant') is not True or row.get('due_at') is not None
 
@@ -147,8 +153,11 @@ def expiration_patch(
     return None
 
 
-def record_parked() -> None:
+def record_parked(row=None) -> None:
+    """``row`` is the obligation as it was before this park, when this call made it."""
     logger.info('event=enrichment_age_gate outcome=parked reason=%s', REASON)
+    if row and not parked(row):
+        late_words.record_expired(row)
 
 
 def park_if_expired(
@@ -165,7 +174,11 @@ def park_if_expired(
         return False
     from utils.enrichment import outbox
 
+    before = None
+
     def update(old):
+        nonlocal before
+        before = old
         if old is None:
             return old, False
         owns_wake = token is None or old.get('task_token') == token
@@ -181,5 +194,5 @@ def park_if_expired(
 
     result = outbox.mutate_row(row_id, update, client=client)
     if result:
-        record_parked()
+        record_parked(before)
     return result

@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-macos-typed-notes.png",
+      "platform": "desktop-macos",
+      "description": "Conversation page with notes typed while recording: before, after, and the new part in light and dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-macos-transcription-settings.png",
+      "platform": "desktop-macos",
+      "description": "Settings, Transcription: the Local VAD Gate card is gone. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-desktop-macos-transcript-not-loaded.png",
+      "platform": "desktop-macos",
+      "description": "Transcript that could not be loaded: before and after, in light and dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-desktop-macos-notices-light.png",
+      "platform": "desktop-macos",
+      "description": "New notices when a change is refused, light. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-desktop-macos-notices-dark.png",
+      "platform": "desktop-macos",
+      "description": "New notices when a change is refused, dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-desktop-macos-folder-refused.png",
+      "platform": "desktop-macos",
+      "description": "Conversations when the server refuses a new folder: before nothing was said, after a notice appears. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-desktop-macos-skill-and-server-errors.png",
+      "platform": "desktop-macos",
+      "description": "Skill editor with a name that is taken, and an MCP server whose settings file has a mistake, in light and dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-desktop-macos-offline-finish.png",
+      "platform": "desktop-macos",
+      "description": "Tasks after Order new cables is finished without a network: before it came back, after it stays finished. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-desktop-macos-network-returns.png",
+      "platform": "desktop-macos",
+      "description": "Omi opened without a network, minutes after the network is back: before it kept waiting, after it opens by itself. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-desktop-macos-task-not-kept.png",
+      "platform": "desktop-macos",
+      "description": "Tasks when the Mac could not store a finished task: the task stays open and a notice says so. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-desktop-macos-recording-states.png",
+      "platform": "desktop-macos",
+      "description": "A recording without a transcript in the Conversations list, in Activity and on its own page, in light and dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-desktop-macos-account-switches.png",
+      "platform": "desktop-macos",
+      "description": "Settings switches that belong to the account while they load and when they could not be loaded, in light and dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-desktop-macos-goal-errors-and-notices.png",
+      "platform": "desktop-macos",
+      "description": "Goals page when a goal could not be loaded or was deleted, and three new notices, in light and dark. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-desktop-macos-share-card.png",
+      "platform": "desktop-macos",
+      "description": "Meeting notes card: the next meeting starts with its own address. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-desktop-macos-unplaced-speaker.png",
+      "platform": "desktop-macos",
+      "description": "Transcript lines that no voice could be matched to, and the window to name them: before and after. The transcript in light and dark; the window has one look. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

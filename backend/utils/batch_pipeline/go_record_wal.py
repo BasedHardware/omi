@@ -87,7 +87,8 @@ def completed_native(tx, uid, cid, content, segment, row, generation, pin):
         or fence.get('engine') != 'go'
         or fence.get('kind') != 'native_record'
         or fence.get('status') != 'go_session_receipt'
-        or fence.get('engine_epoch') != pin.epoch
+        or type(fence.get('engine_epoch')) is not int
+        or not 0 < fence['engine_epoch'] <= pin.epoch  # a parked owner's recordings finish in their own epoch
         or fence.get('upload_revision') != revision
         or not isinstance(handle, str)
         or not go_session.is_handle(handle)
@@ -139,7 +140,10 @@ def still_owned(store, uid, cid, content_id, pin, generation, target):
 
     def read(tx):
         owner = tx.get('owners', privacy_owner_key(uid))
-        if owner.get(EXTERNAL_PIN) is not True or read_pin(owner) != pin or tx.get('content', f'{uid}/{content_id}'):
+        if owner.get(EXTERNAL_PIN) is not True or read_pin(owner) != pin:
+            return False
+        prior = tx.get('content', f'{uid}/{content_id}')
+        if prior and not pin.follows_receipt(prior):
             return False
         snapshots = {}
         read_batch_owner_snapshot(

@@ -80,7 +80,7 @@ Not ported in this draft and **not** dead (listed again under "Not done" in the 
 | Firestore | `users/{uid}/task_intelligence_control/state` (`account_generation`) | creates (routes 4, 16, 19) |
 | Firestore | `users/{uid}/goals/{id}`, `users/{uid}/workstreams/{id}` | creates and updates that carry a link |
 | Firestore | `users/{uid}/conversations/{id}` (`deleted`, `is_locked`, `recording`), `users/{uid}/conversations_v3_undo_removals/{id}` path as Python builds it | routes 13–14, and creates with a `conversation_id` |
-| Firestore | the sharer's `users/{sender}/action_items/{id}` | routes 18, 19: a cross-tenant read, see request `share-grant-read.md` |
+| Firestore | the sharer's `users/{sender}/action_items/{id}`, and `users/{sender}/deleted_conversations/{id}` for each source conversation they name | routes 18, 19: a cross-tenant read, see request `share-grant-read.md` |
 | Redis | `ail:ver:{uid}`, `ail:{uid}:{version}:{fp}` | route 5 |
 | Redis | `task_share:{token}`, `task_share:{token}:accepted` | routes 17–19 |
 | Redis | the rate-limit buckets `action_items:list` (shell) and `action_items:list_hot_client` (port) | route 5 |
@@ -123,8 +123,8 @@ Firestore document reads (R) and writes (W) for one request. `m` is the deletion
 | 14 conversation count | conversation 1 R + 2 counts + deleted subset | m + the same, in one snapshot (`Store.Count`: two `Tx.CountChildren` and a two-field scan of the soft-deleted subset) |
 | 16 batch create | control 1 R (+ links, sources), N W, N re-reads | m + control 1 R (+ links, sources), N W, no re-reads |
 | 17 share | N R | m + N R |
-| 18 shared preview | N R of the sharer | the same, through the share-grant read |
-| 19 accept | 2N R of the sharer, control 1 R, N W | N R of the sharer once, m + control 1 R, N W |
+| 18 shared preview | N R of the sharer + S R, the deletion markers of the S ≤ N distinct source conversations of the tasks that are not deleted or hidden (from 10 sources on, a query for any marker comes first and ends the check when there is none) | m + N R + S R, through the share-grant read, in one snapshot |
+| 19 accept | 2N R + ≤2S R of the sharer (rows and markers again after the claim), control 1 R, N W | m + N R + S R of the sharer once, m + control 1 R, N W |
 
 Paid calls: route 6 makes one embedding call per request (Python and Go). Vector upserts (routes 3, 4, 9, 16, 19) are one embedding call per changed description in Python, made in the request; in Go the job makes them, keyed by the job's operation, so a client retry with the same `Idempotency-Key` embeds once (D7). Queue cost: one Postgres row per mutating request.
 
@@ -227,6 +227,8 @@ late remote commits and an embedding source that honors operation IDs.
 | AI-2 | A batch update is N independent writes (`database/action_items.py:1674-1689`) | One transaction | No partial batch under deletion or crash | `d1-batch-update-deleting-owner` (`firestore_after` equals `given`) |
 | AI-3 | Update, toggle and create answer from a re-read (`routers/action_items.py:402,803,864`) | Answer from the committed values | Two fewer reads per mutation, and the response is the state this request wrote, not a later writer's | every success case of routes 4, 9, 10, 16 (the bodies must equal Python's) |
 | AI-4 | Batch-delete reports every requested id as deleted, existing or not, and its locked preflight is a separate read (`routers/action_items.py:936-949`) | Same response body (parity), but the locked check and the delete of a chunk share a transaction | A lock set between preflight and delete is honoured | `batch-delete-locked-refused`, `batch-delete-missing-ids-reported` |
+| AI-5 | A share preview with no task to show is always the sender's name and an empty list | 404 `Share link expired or not found`, as for an expired link, when at least one of its tasks no longer exists or has a deleted source conversation. When every task is still stored but soft-deleted, hidden or locked, the empty list stays | A link whose tasks are gone reads as gone, both while a conversation delete is removing them and after | No corpus case: `TestASharedTaskWithADeletedSourceIsAnsweredAsOneThatDoesNotExist`, `TestASharedLinkStaysGoneWhileADeleteRemovesItsTasks` |
+| AI-6 | A shared task with `conversation_id` `""` fails the preview and the accept with 503 (`database/conversation_markers.py`, `deleted_ids`) | The task has no source and is shown | One old row does not take down the whole link; `""` names no conversation that could be deleted | No corpus case: `TestASharedTaskWithADeletedSourceIsAnsweredAsOneThatDoesNotExist` |
 
 Considered and declined: **cursor pagination.** Python's `offset` slices a re-sorted prefix (`database/action_items.py:789-793`), so a concurrent insert ahead of the offset repeats or skips a row on the next page. A stable cursor needs a request field and a response field; released clients page with `offset += items.length` (comment at `database/action_items.py:682-684`) and ignore unknown fields, so an additive `cursor` would be dead until every client ships. The wire shape is unchanged in this draft. The sort key is a pure rule, so a cursor is a later addition that touches one function.
 

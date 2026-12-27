@@ -77,6 +77,11 @@ PAGES = _counter(
     'Default v3 Home list pages by served arm and the branches the page read.',
     ('arm', 'branch'),
 )
+CURSOR_REFUSED = _counter(
+    'omi_home_index_cursor_refused_total',
+    'Indexed Home continuations whose cursor neither branch issued, or that expired.',
+    (),
+)
 STORAGE_ROWS = _counter(
     'omi_home_index_storage_rows_total',
     'Conversation rows a default v3 Home page consumed, by served arm and branch.',
@@ -102,8 +107,8 @@ def visible(row):
 
 def stamp(patch, current=None):
     """Set the bit on a replacement or on a patch to a transactionally read row."""
-    values = (patch.get(flag, (current or {}).get(flag)) for flag in FLAGS)
-    patch[FIELD] = not any(value is not firestore.DELETE_FIELD and value for value in values)
+    after = {**(current or {}), **patch}
+    patch[FIELD] = visible({key: value for key, value in after.items() if value is not firestore.DELETE_FIELD})
     return patch
 
 

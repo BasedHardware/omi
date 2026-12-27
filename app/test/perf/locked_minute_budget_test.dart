@@ -35,6 +35,7 @@ void main() {
             'counters': run.counters,
             'timer_sites': run.timerSites,
             'listing_sites': run.listingSites,
+            'preference_keys': run.preferenceKeys,
             'scenario': run.scenario,
           },
       }));
@@ -61,6 +62,7 @@ void main() {
           'timer_sites': run.timerSites,
           'batch_sync_sites': run.batchSyncSites,
           'listing_sites': run.listingSites,
+          'preference_keys': run.preferenceKeys,
           'scenario': run.scenario,
         };
         if ((run.scenario['batch_frames_appended'] ?? 0) == 0) {

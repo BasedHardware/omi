@@ -11,27 +11,20 @@ import android.os.Bundle
 import android.util.Log
 import androidx.core.app.AppComponentFactory
 import com.google.firebase.crashlytics.FirebaseCrashlytics
-import dalvik.system.BaseDexClassLoader
 import java.io.IOException
 import java.util.zip.ZipFile
 
 // FlutterActivity attaches its engine inside onCreate. A missing ABI split must be
 // handled before that point, while Android can still create a plain Activity.
 class OmiComponentFactory : AppComponentFactory() {
-    private var app: Application? = null
+    private var app: MyApp? = null
 
     override fun instantiateApplicationCompat(cl: ClassLoader, className: String): Application =
-        super.instantiateApplicationCompat(cl, className).also { app = it }
+        super.instantiateApplicationCompat(cl, className).also { app = it as? MyApp }
 
     override fun instantiateActivityCompat(cl: ClassLoader, className: String, intent: Intent?): Activity {
-        if (className == MainActivity::class.java.name && cl is BaseDexClassLoader &&
-            cl.findLibrary("flutter") == null
-        ) {
-            // ReLinker can still extract a packaged library the system loader missed.
-            app?.applicationInfo?.let { info ->
-                val apks = listOf(info.sourceDir) + info.splitSourceDirs.orEmpty()
-                if (missingFlutterLibrary(apks, Build.SUPPORTED_ABIS)) return IncompleteInstallActivity()
-            }
+        if (className == MainActivity::class.java.name && app?.missingFlutterSplit == true) {
+            return IncompleteInstallActivity()
         }
         return super.instantiateActivityCompat(cl, className, intent)
     }

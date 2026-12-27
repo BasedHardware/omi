@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import database.conversations as conversations_db
 from database.transcript_search import InvalidTranscriptCursor, read_transcript_search_page
-from utils.conversations import transcribing_hold
+from utils.conversations import history_gate, transcribing_hold
 from utils.conversations.mcp_transcript_search import build_transcript_match_snippets
 from utils.conversations.search import conversation_matches_date_range
 from utils.mcp_dates import local_date_window, localize_timestamps
@@ -66,6 +66,7 @@ def search_transcripts(
         uid, arguments.get('start_date'), arguments.get('end_date'), arguments.get('timezone')
     )
 
+    history_cutoff = None if conversation_id else history_gate.HistoryGate(uid).cutoff()
     if conversation_id:
         row = fetch_conversation_for_detail(uid, conversation_id, extra_field_paths=['processing_deferred'])
         if row is None:
@@ -83,10 +84,18 @@ def search_transcripts(
             route='mcp_transcript_search',
             seconds=search_views.TRANSCRIPT_SCAN_SECONDS,
             max_documents=search_views.TRANSCRIPT_SCAN_DOCUMENTS,
+            strict_documents=True,
         )
         try:
             page = read_transcript_search_page(
-                uid, query, cursor=cursor, start_date=start_dt, end_date=end_dt, budget=budget
+                uid,
+                query,
+                cursor=cursor,
+                start_date=start_dt,
+                end_date=end_dt,
+                not_before=history_cutoff,
+                budget=budget,
+                owner_view=True,
             )
         except InvalidTranscriptCursor as exc:
             raise ToolExecutionError(
@@ -113,6 +122,7 @@ def search_transcripts(
                 code=-32009,
                 http_status=503,
             )
+        # A hidden conversation still counts as examined: its cursor moves the scan on.
         entries = [(entry.conversation, entry.cursor) for entry in page.rows]
         exhausted, unreadable = page.exhausted, page.unreadable
 
@@ -169,6 +179,8 @@ def search_transcripts(
                 'conversations were not searched: continue with next_cursor before concluding the words '
                 'were never said.'
             )
+    if note := history_gate.search_note(history_cutoff):
+        result['warning'] = f"{result['warning']} {note}" if 'warning' in result else note
     return localize_timestamps(result, zone)
 
 

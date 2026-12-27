@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Sequence
 
 from utils.speaker_learning_policy import winning_receipt_decision
+from utils.speakers.auto_enroll import MODEL as SPEAKER_EMBEDDING_MODEL
 from utils.stt.speaker_match import mean_embedding
 import numpy as np
 
@@ -57,6 +58,16 @@ def owner_base(data: Mapping[str, Any]) -> Any:
     return data.get('speaker_embedding_base')
 
 
+def pooled_model_version(
+    data: Mapping[str, Any], base: Any, confirmations: Sequence[Mapping[str, Any]]
+) -> Optional[str]:
+    """A pool names its model only when every vector in it is known to come from that model."""
+    known = {item.get('model_version') for item in confirmations}
+    if base:
+        known.add(data.get('speaker_embedding_model_version'))
+    return SPEAKER_EMBEDDING_MODEL if known == {SPEAKER_EMBEDDING_MODEL} else None
+
+
 def retract_owner_contributions(
     data: Mapping[str, Any], conversation_ids: Sequence[str], segment_ids: Sequence[str], now: datetime
 ) -> dict[str, Any]:
@@ -82,6 +93,7 @@ def retract_owner_contributions(
     vectors = ([base] if base else []) + [item['embedding'] for item in kept]
     return {
         'speaker_embedding': pool_owner_vectors(vectors) if vectors else None,
+        'speaker_embedding_model_version': pooled_model_version(data, base, kept),
         'speaker_embedding_base': base,
         'speaker_embedding_updated_at': now,
         'owner_voice_pooled_at': now,

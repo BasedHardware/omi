@@ -169,6 +169,12 @@ export class TaskAssistant implements ProactiveAssistant {
     await this.runPipeline(frame)
   }
 
+  forgetAccount(): void {
+    this.latestFrame = null
+    this.latestFrameApp = ''
+    this.analyzedWindows.clear()
+  }
+
   stop(): void {
     this.stopped = true
   }

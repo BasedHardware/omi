@@ -38,7 +38,6 @@ import openai
 from prometheus_client import Counter
 from pydantic import BaseModel, ValidationError
 from models.structured import Structured
-from utils.other.request_deadline import call_from_segments_enrichment
 from utils.conversations.processing_steps import blocking_step, run_inline
 from utils.summary_quality import clean_structured, capture_availability
 
@@ -244,12 +243,9 @@ def _stored(uid: str, conversation: Any, *, db_client: Any = None) -> dict[str, 
     return row
 
 
-def _notes_packet_identity(uid: str) -> dict[str, Any]:
-    from config.refactor_modes import serving_for
-    from utils.llm.notes_packet import PACKET_VERSION
-
-    serving = serving_for('NOTES_PACKET_V2_MODE', uid)
-    return {'mode': 'serve' if serving else 'legacy', 'version': PACKET_VERSION if serving else 1}
+# The retired notes-packet-v2 serve arm keyed reuse on this pair. Every account
+# now takes the legacy packet; the literal keeps existing fingerprints valid.
+_NOTES_PACKET_IDENTITY: dict[str, Any] = {'mode': 'legacy', 'version': 1}
 
 
 def _scaled_notes_identity(prefix: Any) -> dict[str, Any] | None:
@@ -273,7 +269,7 @@ def _notes_inputs(uid: str, prefix: Any, arguments: dict[str, Any]) -> dict[str,
     inputs = {
         'prefix': prefix,
         'arguments': arguments,
-        'notes_packet': _notes_packet_identity(uid),
+        'notes_packet': dict(_NOTES_PACKET_IDENTITY),
         # The retired action-items-v2 serve arm keyed reuse on this flag; no account ever served it.
         # The literal keeps existing fingerprints valid.
         'action_items_v2': False,
@@ -334,7 +330,7 @@ def _notes_steps(uid: str, conversation: Any, prefix: Any, generate, hashes: dic
             return (yield from generate(prefix, uid=uid, open_loop_out=open_loop_out, **kwargs))
     inputs = _notes_inputs(uid, prefix, kwargs)
     digest = fingerprint('notes', inputs)
-    row = call_from_segments_enrichment(_stored, uid, conversation) if getattr(conversation, 'id', None) else {}
+    row = _stored(uid, conversation) if getattr(conversation, 'id', None) else {}
     saved = None
     repair_inputs = deepcopy(inputs)
     scaled_repair = repair_inputs.get('scaled_detail')

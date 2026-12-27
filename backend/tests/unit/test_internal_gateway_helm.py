@@ -9,8 +9,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 CHARTS = ROOT / 'backend/charts'
-SERVICES = ('diarizer', 'parakeet', 'vad', 'nllb-translation')
-PREFIXES = {'diarizer': '/diarizer', 'parakeet': '/parakeet', 'vad': '/vad', 'nllb-translation': '/nllb'}
+SERVICES = ('diarizer', 'parakeet', 'vad')
+PREFIXES = {'diarizer': '/diarizer', 'parakeet': '/parakeet', 'vad': '/vad'}
 GATEWAY_KINDS = {'HTTPRoute', 'HealthCheckPolicy', 'GCPBackendPolicy'}
 
 

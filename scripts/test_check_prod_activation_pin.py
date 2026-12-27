@@ -157,3 +157,10 @@ def test_readers_search_whole_repo_but_not_docs_or_tests(tmp_path, monkeypatch):
     found = sorted(path.split(':', 1)[1] for path in readers_at('HEAD')('OLD_ENABLED'))
     assert found == ['app/lib/a.dart', 'backend/x.py', 'desktop/App.swift', 'svc/main.go']
     assert readers_at('HEAD')('NEVER_USED_ENABLED') == []
+
+
+def test_reader_search_error_fails_the_check(tmp_path, monkeypatch):
+    subprocess.run(['git', 'init', '-q'], cwd=tmp_path, check=True, capture_output=True)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(RuntimeError, match='git grep for readers of OLD_ENABLED failed'):
+        list(deletions(*RETIRED_REMOVAL, retired={'OLD_ENABLED'}, readers=readers_at('no-such-revision')))

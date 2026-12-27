@@ -2,7 +2,7 @@
 Tools for accessing user conversations.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple, cast
 import contextvars
 import threading
@@ -13,9 +13,11 @@ from langchain_core.tools import tool  # type: ignore[reportUnknownVariableType]
 import database.conversations as conversations_db
 import database.users as users_db
 import database.vector_db as vector_db
+from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
+from utils.conversations import history_gate
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.mcp_transcript_search import (
     ChatTranscriptSearch,
@@ -34,6 +36,7 @@ from utils.metrics import OMI_CHAT_SEARCH_TOOL_OUTCOMES_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
 from utils.retrieval.turn_refs import register_record_ref
+from utils.retrieval.lexical_recall import conversation_missing_words, keyword_result_header
 from utils.retrieval.tool_services.transcript_search import search_saved_transcripts_text
 from utils.retrieval.transcript_recall import begin_transcript_recall
 import logging
@@ -82,7 +85,7 @@ def _scoped_conversation_fetch(
     # Prefer get_conversations_by_id so missing stored `id` is backfilled from the doc key
     # (same as list/search hydration); get_conversation alone can silently drop those rows.
     convs = conversations_db.get_conversations_by_id(uid, [conversation_id], include_discarded=True)
-    conv = convs[0] if convs else None
+    conv = history_gate.HistoryGate(uid).row(convs[0]) if convs else None
     if not conv:
         return [], none_found('conversations', f"for scoped conversation {conversation_id}")
     if conv.get('is_locked', False):
@@ -429,6 +432,7 @@ def get_conversations_tool(
 
         # Count withholding metadata, then discard rows before deserialization or rendering.
         if conversations_data:
+            conversations_data = history_gate.apply(uid, conversations_data)
             locked_count = sum(1 for conversation in conversations_data if conversation.get('is_locked', False))
             conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
     except Exception as e:
@@ -555,10 +559,11 @@ def search_conversations_tool(
     transcript_cursor and unchanged query/dates until you find evidence or reach the end. A page with no match
     is not a complete search. Never guess a detail after pushback; cite the returned verbatim source.
 
-    This tool combines exact keyword matching on conversation titles/summaries (best for proper names
-    like people or places) with AI embeddings that find semantically similar conversations even if
-    they don't contain the exact keywords. Perfect for finding when specific events happened or
-    conversations with a specific person (e.g. "When did I talk to Steph?").
+    This tool matches words in conversation titles and summaries, with common synonyms, and ranks by how
+    much of the query matches. It may not match meaning. Put the distinctive words in query (names,
+    places, products, the thing itself), in the language the user speaks in recordings, and leave out
+    words like "what did I say about". Good for finding when specific events happened or conversations
+    with a specific person (e.g. "Steph").
 
     **CRITICAL: Use this tool for EVENT/INCIDENT questions:**
     - "When did a dog bite me?" → USE THIS TOOL
@@ -570,8 +575,7 @@ def search_conversations_tool(
 
     **When to use this tool:**
     - Questions about SPECIFIC EVENTS or INCIDENTS that happened to the user
-    - Searching for concepts, themes, or topics (e.g., "discussions about personal growth", "health-related talks")
-    - Finding similar conversations even without exact keyword matches
+    - Searching for topics (e.g., "knee injury", "salary raise")
     - Broad subject searches (e.g., "what have I talked about regarding relationships?")
     - Understanding overall themes or patterns in conversations
 
@@ -579,7 +583,8 @@ def search_conversations_tool(
     - Not for recency/latest questions; use get_conversations_tool for those.
     - For user preferences/facts (use get_memories_tool for "what's my favorite X?", "do I like Y?")
 
-    **Tip:** For best results, use descriptive phrases about the event or concept you're looking for.
+    **Tip:** On an empty or off-topic result, call again with other words for the same thing before
+    telling the user nothing was found.
     A no-match result may reflect an unavailable or incomplete transcript index. Never infer
     that a precise detail was absent from all recordings, and never guess an answer without
     transcript or other cited evidence, even if the user asks you to check again.
@@ -723,8 +728,12 @@ def search_conversations_tool(
     keyword_degraded = False
     vector_skipped = False
     active_path = 'firestore'
+    history = history_gate.HistoryGate(str(uid))
+    history_note = ''
 
     def with_keyword_note(result: str) -> str:
+        if history_note:
+            result += '\n\n' + history_note
         if keyword_degraded:
             result += '\n\n[Keyword index temporarily unavailable; results are semantic-only]'
         if vector_skipped:
@@ -755,6 +764,7 @@ def search_conversations_tool(
         elif exact_conversation_id:
             conversation_ids = [exact_conversation_id]
             conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+            conversations_data = history.rows(conversations_data)
             conversations_data = [
                 c for c in conversations_data if conversation_matches_date_range(c, starts_at, ends_at)
             ]
@@ -776,6 +786,10 @@ def search_conversations_tool(
             # Search title/overview, summary vectors, and indexed transcript chunks. Share
             # one embedding across both vector namespaces when the index is available.
             active_path = 'keyword'
+            history_note = history_gate.search_note(history.cutoff())
+            if history_note:
+                starts_at = history.floor_timestamp(starts_at)
+                ends_at = ends_at or int(datetime.now(timezone.utc).timestamp()) + 86400
             try:
                 keyword_ids = keyword_search_conversation_ids(
                     uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at, raise_on_error=True
@@ -834,6 +848,9 @@ def search_conversations_tool(
             'exact-reference' if exact_conversation_id else 'semantic',
         )
 
+        if not conversation_ids and keyword_degraded:
+            # Part of the search failed, so this is not an empty result.
+            return with_keyword_note(lookup_failed('conversations'))
         if not conversation_ids:
             date_range = f" {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             msg = (
@@ -859,9 +876,9 @@ def search_conversations_tool(
             # hard chat window before counting rows as withheld or rendering evidence.
             start_bound = start_dt.timestamp() if start_dt is not None else None
             end_bound = end_dt.timestamp() if end_dt is not None else None
-            conversations_data = [
+            conversations_data = history.rows(
                 c for c in conversations_data if conversation_matches_date_range(c, start_bound, end_bound)
-            ]
+            )
             withheld_locked += sum(
                 1 for row in conversations_data if row.get('is_locked', False) and not row.get('discarded', False)
             )
@@ -941,6 +958,10 @@ def search_conversations_tool(
             result_header = f"Found {len(conversations)} conversations in the active chat scope '{query}':"
         elif exact_conversation_id:
             result_header = f"Found {len(conversations)} conversations matching exactly '{query}':"
+        elif vector_skipped and lexical_recall_enabled():
+            result_header = keyword_result_header(
+                query, len(conversations), conversation_missing_words(query, conversations_data)
+            )
         else:
             result_header = (
                 f"{len(conversations)} nearest conversations for '{query}' "

@@ -207,6 +207,25 @@ if [ "$contender_failed" -ne 0 ]; then
 fi
 [ ! -d "$LOCK" ] || fail "contenders left the lock directory behind"
 
+# Ubuntu 26.04's uutils mkdir can return success to concurrent callers without
+# arbitrating creation. Lock acquisition must not treat a mkdir exit status as
+# ownership: an unreliable mkdir that reports success without creating the
+# directory must still produce a real directory before the lock is held.
+unreliable_bin="$TMP_ROOT/unreliable-mkdir"
+mkdir -p "$unreliable_bin"
+cat >"$unreliable_bin/mkdir" <<'SH'
+#!/bin/sh
+exit 0
+SH
+chmod +x "$unreliable_bin/mkdir"
+unreliable_lock="$TMP_ROOT/unreliable.lock.d"
+unreliable_rc=0
+PATH="$unreliable_bin:$PATH" bash -c 'source "$1"; arc_acquire_lock "$2" 1 || exit 1; [ -d "$2" ] || exit 2; arc_release_lock "$2"' \
+  _ "$SCRIPT_DIR/../agent-runtime-cache.sh" "$unreliable_lock" 2>/dev/null || unreliable_rc=$?
+[ "$unreliable_rc" -ne 2 ] || fail "lock acquisition trusted mkdir success without creating the lock directory"
+[ "$unreliable_rc" -eq 0 ] || fail "an unreliable mkdir prevented lock acquisition"
+[ ! -d "$unreliable_lock" ] || fail "released unreliable-mkdir lock left the directory behind"
+
 # A held lock must survive a record that cannot confirm the holder. The pid
 # protocol read exactly that as staleness and deleted the live lock; the owner
 # record must make the contender wait instead. The bare `pid` record stays in
@@ -273,6 +292,23 @@ if bash -c 'source "$1"; arc_process_start_stamp() { return 1; }; arc_acquire_lo
   fail "lock acquisition published an unverifiable owner"
 fi
 [ ! -d "$held_lock" ] || fail "failed owner identification left a lock directory"
+
+# On Linux the start identity is the immutable kernel start ticks, so a
+# drifting ps lstart (wall-clock boot time) cannot evict a live owner.
+if [ "$(uname -s)" = "Linux" ]; then
+  ps_drift="$TMP_ROOT/ps-drift"
+  mkdir -p "$ps_drift"
+  cat >"$ps_drift/ps" <<'SH'
+#!/bin/sh
+printf 'Thu Jan  1 00:00:%s 1970\n' "$$"
+SH
+  chmod +x "$ps_drift/ps"
+  arc_acquire_lock "$held_lock" 5
+  if PATH="$ps_drift:$PATH" bash -c 'source "$1"; arc_lock_is_stale "$2"' _ "$SCRIPT_DIR/../agent-runtime-cache.sh" "$held_lock" 2>/dev/null; then
+    fail "drifting ps start stamp evicted a live owner"
+  fi
+  arc_release_lock "$held_lock"
+fi
 
 # Release must match the complete identity, while a genuinely different start
 # stamp on a live (reused) pid is recoverable.

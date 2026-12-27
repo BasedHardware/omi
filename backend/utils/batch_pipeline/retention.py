@@ -160,9 +160,6 @@ def _register_batch_artifact(
 
     @firestore.transactional
     def register(transaction):
-        from database.pendant_journal_intake import artifact_owner
-
-        journal = artifact_owner(store, transaction, item)
         table = 'shadow_jobs' if getattr(item, 'shadow', False) else 'jobs'
         job = (
             client.collection(f'{namespace}_{table}').document(segment_id).get(transaction=transaction).to_dict() or {}
@@ -337,11 +334,6 @@ def _register_batch_artifact(
         ):
             raise ValueError('result requires an existing owner job')
         existing = reference.get(transaction=transaction)
-        if journal is not None and kind == 'audio':
-            transaction.set(
-                journal.collection('batch_inputs').document(artifact_id),
-                {'uri': uri, 'generation': item.journal_generation},
-            )
         if not existing.exists:
             transaction.create(
                 reference,
@@ -1307,7 +1299,9 @@ def _keep_receipt(artifact: Any, now: datetime, gone: str | None) -> _Prepared:
     return _Prepared('kept', object=gone, touched=True)
 
 
-def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = None, read_budget=None):
+def batch_artifact_authorize(
+    store: Any, item: Any, *, snapshots: dict | None = None, read_budget=None, allow_token_mint=True
+):
     """Authorize artifact IO with partial exports on owner-memo hits.
 
     The walk fills ``loaded`` whenever it walks live (identical reads and order
@@ -1321,9 +1315,6 @@ def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = 
     from utils.batch_pipeline.artifacts import ProtectionContext
 
     def authorize(transaction):
-        from database.pendant_journal_intake import artifact_owner
-
-        artifact_owner(store, transaction, item)
         loaded: dict[str, Any] = {}
         # The ordinary artifact callback returns only ProtectionContext, whose
         # protection level is read live below. Every other caller passes
@@ -1352,6 +1343,7 @@ def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = 
             ),
             expected_generation=item.privacy_generation,
             snapshots=None if decision_only else loaded,
+            allow_token_mint=allow_token_mint,
             read_budget=read_budget,
         )
         if 'user' not in loaded:
@@ -1428,18 +1420,35 @@ def batch_artifact_register(
         return ProtectionContext(protection['user'].get('data_protection_level', 'enhanced'), item.privacy_generation)
 
 
-def purge_batch_storage_owner(uid: str, namespace: str, *, wal_originals: bool = False) -> None:
-    """Sweep deterministic owner prefixes; privacy callers include WAL orphans."""
+def purge_batch_storage_owner(
+    uid: str, namespace: str, *, wal_originals: bool = False, go_staging: bool = False
+) -> None:
+    """Sweep deterministic owner prefixes; privacy callers include WAL orphans.
+
+    ``go_staging`` adds workerd's audio staging. Only an account wipe passes it: erasing the owner's Go
+    queue drops the rows that name those objects.
+    """
     if wal_originals:
         purge_record_wal_owner(uid)
+    _sweep_owner_prefix(uid, namespace, 'owners')
+    if go_staging:
+        purge_go_staging_owner(uid, namespace)
+
+
+def purge_go_staging_owner(uid: str, namespace: str, *, storage_client: Any = None) -> None:
+    """Sweep only workerd's audio staging; artifacts under ``owners/`` stay with their receipts."""
+    _sweep_owner_prefix(uid, namespace, 'session-staging/owners', storage_client)
+
+
+def _sweep_owner_prefix(uid: str, namespace: str, root: str, storage_client: Any = None) -> None:
     bucket_name = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     if not bucket_name:
         return  # No artifact store can be constructed without an explicit bucket.
     from utils.other.local_storage import create_storage_client
 
-    client: Any = create_storage_client()
+    client: Any = storage_client if storage_client is not None else create_storage_client()
     bucket = client.bucket(bucket_name)
-    prefix = f'batch-pipeline/{namespace}/owners/{privacy_owner_key(uid)}/'
+    prefix = f'batch-pipeline/{namespace}/{root}/{privacy_owner_key(uid)}/'
     for blob in bucket.list_blobs(prefix=prefix, versions=True):
         try:
             blob.delete(if_generation_match=int(blob.generation))

@@ -143,6 +143,18 @@ class _Capture extends CaptureProvider {
           localSegmentStore: LocalSegmentStore.disabled(),
         );
 
+  void enableFallback() {
+    preview!.enableVendorFallback();
+    // LocalPreviewAdmission also publishes the change through CaptureProvider.
+    notifyListeners();
+  }
+
+  int refreshes = 0;
+  @override
+  Future<void> refreshInProgressConversations() async {
+    refreshes++;
+  }
+
   final LivePreviewController? preview;
   final bool admitted;
   final String source;
@@ -396,6 +408,57 @@ void main() {
       expect(find.text(en.livePreviewNoEngineBody), after ? findsNothing : findsOneWidget);
       expect(find.textContaining('Let’s meet on Thursday'), after ? findsOneWidget : findsNothing);
       expect(find.text('Live on this phone'), findsNothing);
+    });
+  }
+
+  for (final activeAtOpen in [true, false]) {
+    testWidgets('vendor fallback refreshes visible finals and omits phone label (active at open: $activeAtOpen)',
+        (tester) async {
+      final (preview, _) = await tester.runAsync(() => previewIn(_State.noEngine)) ?? (null, null);
+      final capture = captureFor(_State.hybrid, preview);
+      addTearDown(capture.dispose);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      if (activeAtOpen) capture.enableFallback();
+      await shoot(tester, null,
+          light: true, home: const LiveEpisodePage(initialTab: LiveEpisodeTab.transcript), capture: capture);
+      if (!activeAtOpen) {
+        expect(capture.refreshes, 0);
+        capture.enableFallback();
+      }
+      preview!.onVendorLines([
+        LivePreviewLine(
+            id: 'vendor',
+            text: 'A new line',
+            isFinal: true,
+            startedAt: DateTime.utc(2026, 10, 27, 0, 0, 10),
+            endedAt: DateTime.utc(2026, 10, 27, 0, 0, 12)),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(capture.refreshes, 1);
+      expect(find.byKey(const Key('live_preview_tail_vendor')), findsOneWidget);
+      expect(find.byKey(const Key('live_preview_divider')), findsNothing);
+      await tester.pump(const Duration(seconds: 15));
+      expect(capture.refreshes, 2);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 15));
+      expect(capture.refreshes, 2);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(capture.refreshes, 3);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator).first);
+      unawaited(navigator.push<void>(MaterialPageRoute(builder: (_) => const SizedBox.shrink())));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 15));
+      expect(capture.refreshes, 3);
+      navigator.pop();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 15));
+      expect(capture.refreshes, 4);
+      await tester.pumpWidget(const SizedBox.shrink());
+      preview.endCapture();
+      await tester.pump(const Duration(seconds: 15));
+      expect(capture.refreshes, 4);
     });
   }
 

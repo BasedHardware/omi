@@ -23,7 +23,6 @@ import 'package:omi/models/chat_evidence_reference.dart';
 import 'package:omi/pages/chat/widgets/content_blocks/chat_content_block_list.dart';
 import 'package:omi/pages/chat/widgets/files_handler_widget.dart';
 import 'package:omi/pages/chat/widgets/typing_indicator.dart';
-import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -885,7 +884,6 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
 
     PlatformManager.instance.analytics.chatMessageConversationClicked(conversation);
     if (!context.mounted) return;
-    context.read<ConversationDetailProvider>().updateConversation(conversation.id, date);
     await routeToPage(context, ConversationDetailPage(conversation: conversation));
 
     if (SharedPreferencesUtil().modifiedConversationDetails?.id == conversation.id) {
@@ -1076,7 +1074,7 @@ class ChatActivityTimeline extends StatelessWidget {
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.lg),
-      child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+      child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: rows)),
     );
   }
 }
@@ -1197,19 +1195,15 @@ class ChatReplyError extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(OmiSpacing.sm),
         decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
-        child: Row(
-          children: [
-            ExcludeSemantics(child: Icon(Icons.error_outline_rounded, size: 20, color: OmiColors.danger)),
-            const SizedBox(width: OmiSpacing.sm),
-            Expanded(
-              child: Text(reason, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-            ),
-            if (onRetry != null)
-              Padding(
-                padding: const EdgeInsets.only(left: OmiSpacing.xs),
-                child: OmiButton.secondary(label: l10n.tryAgain, size: OmiButtonSize.compact, onPressed: onRetry),
-              ),
-          ],
+        child: OmiActionRow(
+          leading: Padding(
+            padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
+            child: ExcludeSemantics(child: Icon(Icons.error_outline_rounded, size: 20, color: OmiColors.danger)),
+          ),
+          action: onRetry == null
+              ? null
+              : OmiButton.secondary(label: l10n.tryAgain, size: OmiButtonSize.compact, onPressed: onRetry),
+          child: Text(reason, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
         ),
       ),
     );

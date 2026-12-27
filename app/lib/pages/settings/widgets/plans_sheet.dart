@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/home/widgets/payment_issue_row.dart' show PaymentIssueRow;
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
@@ -42,6 +43,15 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/pages/settings/payment_webview_page.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+
+/// What a successful plan change did, from the server's answer: a schedule waits for the end of the
+/// period, a free trial keeps its end date, and anything else is charged and active now.
+String planChangeMessage(AppLocalizations l10n, Map<String, dynamic> result, String? newInterval) {
+  if (result['schedule_id'] != null) {
+    return newInterval == 'month' ? l10n.planChangeScheduledMonthlyMessage : l10n.planUpgradeScheduledMessage;
+  }
+  return (result['days_remaining'] as num? ?? 0) > 0 ? l10n.planChangedAfterTrialMessage : l10n.planChangedNowMessage;
+}
 
 /// The old sheet keeps "Plans & Billing". "Plans" is only the storefront title, and only while its flag is on.
 Future<String> plansSheetTitle(BuildContext context, {Future<bool> Function()? sheetEnabled}) async {
@@ -615,7 +625,7 @@ class _PlansSheetState extends State<PlansSheet> {
         } else if (result != null) {
           setState(() => _promoCodeError = null);
           _promoCodeController.clear();
-          if (mounted) OmiFeedback.confirm(context, l10n.planUpgradeScheduledMessage);
+          if (mounted) OmiFeedback.confirm(context, planChangeMessage(l10n, result, billingInterval));
           PlatformManager.instance.analytics.upgradeSucceeded(
             previousPlan: currentSub.plan.wireName,
             newPlan: targetPlan,
@@ -626,21 +636,26 @@ class _PlansSheetState extends State<PlansSheet> {
         }
       } else {
         // New subscription (for basic users or canceled subscriptions)
+        final account = provider.accountSession;
+        if (currentSub.plan == PlanType.basic && provider.subscription?.paymentIssue != null) return;
         final sessionData = await provider.createUserCheckoutSession(
           priceId: priceId,
           promotionCode: promoCode.isNotEmpty ? promoCode : null,
           currency: selectedOffer?['currency'] as String?,
         );
-        if (!mounted) return;
+        if (!mounted || provider.accountSession != account) return;
         if (sessionData != null && sessionData['error'] == true) {
+          if (currentSub.plan == PlanType.basic && PaywallCheckout.shouldRecheckPlan(sessionData)) {
+            final paid = await PaywallCheckout.refreshPaidPlan(provider);
+            if (!mounted || provider.accountSession != account) return;
+            if (paid) {
+              _closeOffer(plansRoute);
+              return;
+            }
+            if (provider.subscription?.paymentIssue != null && !provider.subscriptionStale) return;
+          }
           checkoutEnded = true;
-          // Checkout's 409 is an existing subscription, not a pending cancellation.
-          _surfacePurchaseError(
-            paymentRefusalMessage(sessionData) ??
-                (sessionData['status_code'] == 409
-                    ? l10n.checkoutExistingSubscription
-                    : sessionData['detail'] as String? ?? l10n.couldNotProcessSubscription),
-          );
+          _surfacePurchaseError(PaywallCheckout.refusalText(sessionData, l10n));
           // The server now sells this client through Google Play: read the plan again so the sheet shows Play.
           if (sessionData['code'] == useGooglePlayCode) await provider.fetchSubscription(fresh: true);
         } else if (sessionData != null) {
@@ -675,7 +690,8 @@ class _PlansSheetState extends State<PlansSheet> {
                     source: widget.analyticsSource,
                     provider: CheckoutOpenedProvider.stripe,
                   ),
-                ));
+                ),
+                fullWindow: true);
 
             if (checkoutResult == true) {
               // Checkout completion is not local entitlement proof; refresh the backend-owned state.
@@ -906,6 +922,7 @@ class _PlansSheetState extends State<PlansSheet> {
     if (portalData != null && portalData['url'] != null && mounted) {
       await navigator.push(
         omiPageRoute(
+          fullWindow: true,
           builder: (context) => PaymentWebViewPage(checkoutUrl: portalData['url']!, title: l10n.managePaymentMethod),
         ),
       );
@@ -1035,6 +1052,15 @@ class _PlansSheetState extends State<PlansSheet> {
         }
         final current = provider.subscription?.subscription;
         final acceptedPrepaidCode = _acceptedPrepaidCode(provider);
+        // A declined renewal projects as Basic. Resolve its invoice instead of selling another plan.
+        if (!provider.buysThroughPlay &&
+            current?.plan == PlanType.basic &&
+            provider.subscription?.paymentIssue != null) {
+          return const Padding(
+            padding: EdgeInsets.all(OmiSpacing.md),
+            child: PaymentIssueRow(invoiceOnly: true),
+          );
+        }
         if (provider.buysThroughPlay && current != null && current.plan.isPaid && current.prepaid != true) {
           return _stripePlanOnPlayBuild(provider, current);
         }

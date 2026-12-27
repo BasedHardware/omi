@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -80,13 +81,24 @@ func (f *recordFixture) loseInitialize(wire sessionAdmissionWire) string {
 	return f.sid
 }
 
+func noHold(context.Context, string) (bool, func(context.Context) error, error) {
+	return false, func(context.Context) error { return nil }, nil
+}
+
+// waiting reports whether every unfinished purge waits for an open account deletion.
+func (f *recordFixture) waitsForOwner() bool {
+	return f.count("SELECT count(*) FROM session_privacy_purges WHERE finished_at IS NULL") > 0 &&
+		f.count("SELECT count(*) FROM session_privacy_purges WHERE finished_at IS NULL AND wait_reason IS DISTINCT FROM 'owner_deleting'") == 0
+}
+
 func (f *recordFixture) purgePass() error {
 	ctx := f.t.Context()
 	if _, err := f.pool.Exec(ctx, "UPDATE session_privacy_purges SET retry_at=clock_timestamp()"); err != nil {
 		return err
 	}
 	p := sessionPurger{queue: f.queue, docs: f.db.Store}
-	_, err := f.privacy.Purge(ctx, func(context.Context, string, string) error { return nil }, p.verifyDeleted)
+	_, err := f.privacy.Purge(ctx, sessionprivacy.Eraser{Begin: noHold, Verify: p.verify,
+		Remove: func(context.Context, string, string) error { return nil }})
 	return err
 }
 
@@ -156,7 +168,7 @@ func TestNamedPurgeAfterLostInitialize(t *testing.T) {
 	}
 	// A refused transaction is not evidence that the placeholder disappeared.
 	f.db.Mark(t, f.uid, map[string]any{"wipe_status": "pending"})
-	if err = f.purgePass(); !errors.Is(err, session.ErrDeleted) || f.count("SELECT count(*) FROM sessions") != 4 {
+	if err = f.purgePass(); err != nil || !f.waitsForOwner() || f.count("SELECT count(*) FROM sessions") != 4 {
 		t.Fatalf("owner fence lost cleanup obligation: %v", err)
 	}
 	f.db.Mark(t, f.uid, map[string]any{"wipe_status": "cancelled"})
@@ -284,26 +296,6 @@ func (f *recordFixture) checkUnresolved(chunks int) {
 		f.count("SELECT count(*) FROM session_privacy_purges") != 0 ||
 		f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) || f.recording()["sync_batch_session_id"] != nil {
 		t.Fatal("missing binding erased speech or rebound the session")
-	}
-}
-
-func TestExternalInitializeUnavailable(t *testing.T) {
-	for name, named := range map[string]bool{"named": true, "device": false} {
-		t.Run(name, func(t *testing.T) {
-			f, wire := closedUpload(t, named)
-			if code := f.post(f.uid, wire); code != http.StatusOK {
-				t.Fatalf("admit: %d", code)
-			}
-			f.settle()
-			if err := f.publishExternal(unavailableInitialize{f.runtime.writer}); status.Code(err) != codes.Unavailable {
-				t.Fatalf("initialization: %v", err)
-			}
-			f.checkUnresolved(1)
-			if code := f.post(f.uid, wire); code != http.StatusOK {
-				t.Fatalf("replay: %d", code)
-			}
-			f.checkUnresolved(1)
-		})
 	}
 }
 

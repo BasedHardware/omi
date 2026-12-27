@@ -176,5 +176,6 @@ func newServer(cfg config, drain <-chan struct{}) (*server, *prometheus.Registry
 	}
 	s.active.WithLabelValues("edge_refused").Set(0)
 	s.registerCensus(registry)
+	s.reconnect = newReconnectMetrics(registry)
 	return s, registry, nil
 }

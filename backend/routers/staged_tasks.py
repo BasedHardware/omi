@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 
 import database.action_items as action_items_db
 import database.candidates as candidates_db
+from database.read_boundary import parse_snapshot_or_none
 from database.s5_candidates_cache import load_compatibility_candidates
 import database.staged_tasks as staged_tasks_db
 from database.staged_promote_cache import load_projection
@@ -93,14 +94,6 @@ def _candidate_legacy_row_ids(candidate: CandidateRecord) -> set[str]:
     return row_ids
 
 
-def _is_staged_compatibility_candidate(candidate: CandidateRecord) -> bool:
-    return (
-        candidate.subject_kind.value == 'task'
-        and candidate.proposed_action.value == 'create'
-        and (candidate.source_surface == 'legacy_staged' or bool(_candidate_legacy_row_ids(candidate)))
-    )
-
-
 def _all_staged_compatibility_candidates(uid: str, *, account_generation: int) -> list[CandidateRecord]:
     records: list[CandidateRecord] = []
     cursor = None
@@ -111,7 +104,7 @@ def _all_staged_compatibility_candidates(uid: str, *, account_generation: int) -
             limit=_CANDIDATE_PAGE_SIZE,
             cursor=cursor,
         )
-        records.extend(candidate for candidate in page if _is_staged_compatibility_candidate(candidate))
+        records.extend(candidate for candidate in page if candidates_db.is_staged_compatibility_candidate(candidate))
         if raw_page_size < _CANDIDATE_PAGE_SIZE:
             return records
 
@@ -199,7 +192,7 @@ def _candidate_for_public_id(uid: str, task_id: str, *, account_generation: int)
     if (
         candidate is None
         or candidate.account_generation != account_generation
-        or not _is_staged_compatibility_candidate(candidate)
+        or not candidates_db.is_staged_compatibility_candidate(candidate)
     ):
         return None
     return candidate
@@ -337,49 +330,77 @@ def get_staged_tasks(
     return {'items': items[offset : offset + limit], 'has_more': len(items) > offset + limit}
 
 
+_CLEAR_PAGE_SIZE = 25
+
+
+def _clear_candidate_page(uid: str, generation: int, after: str, evidence: str, counted: set[str]):
+    # Retire represented rows before scanning unrepresented history. This
+    # avoids keeping an account-sized evidence map between calls.
+    page = staged_tasks_db.clear_page(uid, candidates_db.CANDIDATES_COLLECTION, after, _CLEAR_PAGE_SIZE)
+    remaining = _CLEAR_PAGE_SIZE
+    for snapshot in page:
+        if not remaining:
+            return ('candidates', after, ''), 0
+        candidate = parse_snapshot_or_none(CandidateRecord, snapshot)
+        if (
+            candidate
+            and candidate.account_generation == generation
+            and candidates_db.is_staged_compatibility_candidate(candidate)
+        ):
+            if candidate.status == CandidateStatus.pending:
+                _reject_pending_candidate(uid, candidate, account_generation=generation, reason='legacy_clear')
+                counted.add(candidate.candidate_id)
+            ids = sorted(
+                key for key in _candidate_legacy_row_ids(candidate) if key and '/' not in key and key > evidence
+            )
+            chunk = ids[:remaining]
+            if chunk:
+                for key in staged_tasks_db.active_rows_by_id(uid, chunk):
+                    _retire_historical_row(uid, key)
+                    if not evidence:
+                        counted.add(candidate.candidate_id)
+                remaining -= len(chunk)
+            if len(chunk) < len(ids):
+                return ('candidates', after, chunk[-1]), 0
+        after = snapshot.id
+        evidence = ''
+    if len(page) == _CLEAR_PAGE_SIZE:
+        return ('candidates', after, ''), 0
+    return None, _CLEAR_PAGE_SIZE - len(page)
+
+
+def _clear_historical_page(uid: str, generation: int, after: str, counted: set[str], limit: int):
+    page = staged_tasks_db.clear_page(uid, 'staged_tasks', after, limit + 1)
+    for snapshot in page[:limit]:
+        row = snapshot.to_dict() or {}
+        if row.get('completed'):
+            continue
+        row['id'] = snapshot.id
+        candidate = _materialize_historical_candidate(uid, row, account_generation=generation)
+        _reject_pending_candidate(uid, candidate, account_generation=generation, reason='legacy_clear')
+        _retire_historical_row(uid, snapshot.id)
+        counted.add(candidate.candidate_id)
+    if len(page) > limit:
+        return ('staged_tasks', page[limit - 1].id, '')
+    return None
+
+
 @router.delete('/v1/staged-tasks', tags=['staged-tasks'])
 def clear_staged_tasks(uid: str = Depends(auth.get_current_user_uid)):
-    control = _control(uid)
-    candidates = _all_staged_compatibility_candidates(uid, account_generation=control.account_generation)
-    candidate_by_legacy_id: dict[str, CandidateRecord] = {}
-    for candidate in candidates:
-        for row_id in _candidate_legacy_row_ids(candidate):
-            candidate_by_legacy_id[row_id] = candidate
-
-    deleted_count = 0
-    counted_candidate_ids: set[str] = set()
-    for candidate in candidates:
-        if candidate.status != CandidateStatus.pending:
-            continue
-        _reject_pending_candidate(
-            uid,
-            candidate,
-            account_generation=control.account_generation,
-            reason='legacy_clear',
-        )
-        counted_candidate_ids.add(candidate.candidate_id)
-        deleted_count += 1
-
-    for row in _active_historical_rows(uid):
-        row_id = str(row['id'])
-        candidate = candidate_by_legacy_id.get(row_id)
-        if candidate is None:
-            candidate = _materialize_historical_candidate(
-                uid,
-                row,
-                account_generation=control.account_generation,
-            )
-            _reject_pending_candidate(
-                uid,
-                candidate,
-                account_generation=control.account_generation,
-                reason='legacy_clear',
-            )
-        _retire_historical_row(uid, row_id)
-        if candidate.candidate_id not in counted_candidate_ids:
-            counted_candidate_ids.add(candidate.candidate_id)
-            deleted_count += 1
-    return {'status': 'ok', 'deleted_count': deleted_count}
+    generation = _control(uid).account_generation
+    phase, after, evidence = staged_tasks_db.load_clear_cursor(uid, generation)
+    counted: set[str] = set()
+    if phase == 'candidates':
+        cursor, available = _clear_candidate_page(uid, generation, after, evidence, counted)
+        if cursor is None:
+            cursor = _clear_historical_page(uid, generation, '', counted, available)
+    else:
+        cursor = _clear_historical_page(uid, generation, after, counted, _CLEAR_PAGE_SIZE)
+    try:
+        staged_tasks_db.save_clear_cursor(uid, generation, cursor)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail='Retry staged task clear') from exc
+    return {'status': 'ok', 'deleted_count': len(counted), 'has_more': cursor is not None}
 
 
 @router.delete('/v1/staged-tasks/{task_id}', tags=['staged-tasks'], response_model=StatusResponse)
@@ -415,31 +436,32 @@ def batch_update_staged_scores(
     request: BatchUpdateScoresRequest,
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    control = _control(uid)
-    for score in request.scores:
-        candidate = _candidate_for_public_id(uid, score.id, account_generation=control.account_generation)
-        if candidate is None:
-            row = _staged_row(uid, score.id)
-            if row is None:
-                continue
-            candidate = _materialize_historical_candidate(uid, row, account_generation=control.account_generation)
-        try:
-            candidates_db.update_candidate_compatibility_score(
-                uid,
-                candidate.candidate_id,
-                relevance_score=score.relevance_score,
-                account_generation=control.account_generation,
-            )
-        except candidates_db.CandidateNotFoundError:
-            # A concurrent resolution may close and clean up the Candidate;
-            # the endpoint remains idempotent for the released client.
-            continue
-        except candidates_db.CandidateConflictError:
-            # Accepted, rejected, expired, or non-staged Candidates are
-            # immutable through the released staged-score compatibility API.
-            continue
-        except candidates_db.CandidateGenerationMismatchError as exc:
-            raise HTTPException(status_code=409, detail='Task account generation changed') from exc
+    generation = _control(uid).account_generation
+    scores = {entry.id: entry.relevance_score for entry in request.scores}
+    if not scores:
+        return {'status': 'ok'}
+    try:
+        matched = candidates_db.update_staged_scores(uid, scores, account_generation=generation)
+        missing = [key for key in scores if key not in matched]
+        if missing:
+            rows = staged_tasks_db.active_rows_by_id(uid, missing)
+            aliases = {}
+            for key in missing:
+                if key in rows:
+                    candidate = _materialize_historical_candidate(uid, rows[key], account_generation=generation)
+                    aliases[key] = candidate.candidate_id
+            # Replay request order after alias resolution. A public ID and
+            # several historical IDs may all refer to the same Candidate.
+            targets = set(aliases.values())
+            resolved = {}
+            for entry in request.scores:
+                target = aliases.get(entry.id, entry.id)
+                if target in targets:
+                    resolved[target] = entry.relevance_score
+            if resolved:
+                candidates_db.update_staged_scores(uid, resolved, account_generation=generation)
+    except candidates_db.CandidateGenerationMismatchError as exc:
+        raise HTTPException(status_code=409, detail='Task account generation changed') from exc
     return {'status': 'ok'}
 
 

@@ -15,6 +15,7 @@ import 'package:omi/pages/action_items/widgets/accept_shared_tasks_sheet.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
 import 'package:omi/pages/settings/asana_settings_page.dart';
 import 'package:omi/pages/settings/clickup_settings_page.dart';
+import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/pages/settings/usage_page.dart';
 import 'package:omi/pages/home/home_deep_links.dart';
 import 'package:omi/pages/home/home_navigation.dart';
@@ -42,6 +43,7 @@ import 'package:omi/services/integrations/google_tasks_service.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/integrations/todoist_service.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -60,6 +62,12 @@ class _AppShellState extends State<AppShell> {
   StreamSubscription<Uri>? _linkSubscription;
   Future<void>? _subscriptionReady;
   final Completer<void> _disposed = Completer<void>();
+  bool _deepLinksStarted = false;
+
+  /// The account this shell already loaded. Someone can sign in after the shell opened, so the account
+  /// gate asks for the setup again when it lets them in.
+  String? _setUpOwner;
+
   Future<void> initDeepLinks() async {
     _appLinks = AppLinks();
 
@@ -280,7 +288,14 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _handleSharedTasksDeepLink(String token) async {
-    final data = await action_items_api.getSharedActionItems(token);
+    final Map<String, dynamic>? data;
+    try {
+      data = await action_items_api.getSharedActionItems(token);
+    } catch (e) {
+      Logger.debug('Shared tasks did not load: $e');
+      if (mounted) AppSnackbar.showSnackbarError(context.l10n.checkConnectionTryAgain);
+      return;
+    }
     if (!mounted) return;
 
     if (data == null) {
@@ -288,13 +303,13 @@ class _AppShellState extends State<AppShell> {
       return;
     }
 
-    showModalBottomSheet(
+    showOmiSurfaceSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      surface: () => Colors.transparent,
+      showDragHandle: false,
       builder: (ctx) => AcceptSharedTasksSheet(
         token: token,
-        senderName: data['sender_name'] ?? context.l10n.sharedTasksUnknownSender,
+        senderName: data!['sender_name'] ?? context.l10n.sharedTasksUnknownSender,
         tasks: (data['tasks'] as List<dynamic>? ?? [])
             .map((t) => {'description': t['description'] ?? '', 'due_at': t['due_at']})
             .toList(),
@@ -339,14 +354,14 @@ class _AppShellState extends State<AppShell> {
       PlatformManager.instance.analytics.taskIntegrationEnabled(appName: 'asana', success: true);
       Logger.debug('✓ Asana authentication completed successfully');
       Logger.debug('✓ Task integration enabled: Asana - authentication complete');
-      AppSnackbar.showSnackbar(context.l10n.successfullyConnectedAsana);
-
-      // Notify task integration provider to refresh UI from Firebase
-      context.read<TaskIntegrationProvider>().refresh();
-
-      // Auto-open settings page for configuration
-      if (requiresSetup && mounted) {
+      // Signed in, but not connected until there is a place to send tasks.
+      final provider = context.read<TaskIntegrationProvider>();
+      await provider.refresh();
+      if (!mounted) return;
+      if (requiresSetup && !provider.namesDestination(TaskIntegrationApp.asana)) {
         routeToPage(context, const AsanaSettingsPage());
+      } else if (provider.isAppConnected(TaskIntegrationApp.asana)) {
+        AppSnackbar.showSnackbar(context.l10n.successfullyConnectedAsana);
       }
     } else {
       PlatformManager.instance.analytics.taskIntegrationAuthFailed(appName: 'asana');
@@ -386,14 +401,14 @@ class _AppShellState extends State<AppShell> {
       PlatformManager.instance.analytics.taskIntegrationEnabled(appName: 'clickup', success: true);
       Logger.debug('✓ ClickUp authentication completed successfully');
       Logger.debug('✓ Task integration enabled: ClickUp - authentication complete');
-      AppSnackbar.showSnackbar(context.l10n.successfullyConnectedClickUp);
-
-      // Notify task integration provider to refresh UI from Firebase
-      context.read<TaskIntegrationProvider>().refresh();
-
-      // Auto-open settings page for configuration
-      if (requiresSetup && mounted) {
+      // Signed in, but not connected until there is a place to send tasks.
+      final provider = context.read<TaskIntegrationProvider>();
+      await provider.refresh();
+      if (!mounted) return;
+      if (requiresSetup && !provider.namesDestination(TaskIntegrationApp.clickup)) {
         routeToPage(context, const ClickUpSettingsPage());
+      } else if (provider.isAppConnected(TaskIntegrationApp.clickup)) {
+        AppSnackbar.showSnackbar(context.l10n.successfullyConnectedClickUp);
       }
     } else {
       PlatformManager.instance.analytics.taskIntegrationAuthFailed(appName: 'clickup');
@@ -411,7 +426,7 @@ class _AppShellState extends State<AppShell> {
 
       // IntegrationProvider.loadFromBackend() fetches all connection statuses
       // and syncs SharedPreferences for backward compatibility
-      await integrationProvider.loadFromBackend();
+      await integrationProvider.loadFromBackend(forceRefresh: true);
 
       if (!mounted) return;
       Logger.debug('✓ Google authentication completed successfully');
@@ -429,14 +444,17 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     // Not a frame callback: a background relaunch draws no frame to run one on.
     unawaited(_connectSavedPendantAtLaunch());
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final ready = await _initializeProviders();
-      // Start deep link handling AFTER providers are ready,
-      // so getInitialLink() doesn't race against cache loading (#4763)
-      if (mounted && ready) {
-        initDeepLinks();
-      }
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+  }
+
+  Future<void> _start({bool admitted = false}) async {
+    final ready = await _initializeProviders(admitted: admitted);
+    // Start deep link handling AFTER providers are ready,
+    // so getInitialLink() doesn't race against cache loading (#4763)
+    if (mounted && ready && !_deepLinksStarted) {
+      _deepLinksStarted = true;
+      initDeepLinks();
+    }
   }
 
   Future<void> _connectSavedPendantAtLaunch() async {
@@ -459,15 +477,18 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  Future<bool> _initializeProviders() async {
+  Future<bool> _initializeProviders({required bool admitted}) async {
     if (!mounted) return false;
     final isSignedIn = context.read<AuthenticationProvider>().isSignedIn();
     if (isSignedIn) {
-      final auth = context.read<AuthenticationProvider>();
       final owner = SharedPreferencesUtil().uid;
-      final deletion = await auth.checkAccountDeletion();
-      if (!mounted || SharedPreferencesUtil().uid != owner) return false;
-      if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return false;
+      if (!admitted) {
+        final deletion = await context.read<AuthenticationProvider>().checkAccountDeletion();
+        if (!mounted || SharedPreferencesUtil().uid != owner) return false;
+        if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return false;
+      }
+      if (_setUpOwner == owner) return false;
+      _setUpOwner = owner;
       final homeProvider = context.read<HomeProvider>();
       homeProvider.setupHasSpeakerProfile();
       // Not awaited: the picker must not open on the bundled list while the
@@ -475,13 +496,11 @@ class _AppShellState extends State<AppShell> {
       homeProvider.loadLanguagesThenSetupPrimary();
       context.read<UserProvider>().initialize();
       context.read<PeopleProvider>().initialize();
-      try {
-        await PlatformManager.instance.intercom.syncCurrentUser();
-      } catch (e) {
-        Logger.debug('Failed to identify the Intercom user: $e');
-      }
+      // Not awaited: it fetches a token, and startup must not wait for that. Chat waits for it.
+      unawaited(PlatformManager.instance.intercom.syncCurrentUser().catchError((Object e) {
+        Logger.debug('Failed to identify the Intercom user: ${e.runtimeType}');
+      }));
 
-      if (!mounted) return false;
       context.read<MessageProvider>().setMessagesFromCache();
       context.read<AppProvider>().setAppsFromCache();
       context.read<MessageProvider>().refreshMessages();
@@ -512,6 +531,6 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    return const MobileApp();
+    return MobileApp(onAdmitted: () => _start(admitted: true));
   }
 }

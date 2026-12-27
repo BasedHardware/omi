@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type data = map[string]any
@@ -49,12 +50,16 @@ func (s Store) App(ctx context.Context, c apix.Call, id string) (map[string]any,
 	return d, err
 }
 
-// TenantDoc reads the user or conversation in the deletion-marker snapshot.
+// TenantDoc reads the user or conversation in the deletion-marker snapshot. A conversation hidden
+// as an early recording reads as absent.
 func (s Store) TenantDoc(ctx context.Context, c apix.Call, path ...string) (map[string]any, error) {
 	var d data
 	err := s.Docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		d = nil
 		_, e := tx.Get(path, &d)
+		if playback.Quarantined(d) {
+			d = nil
+		}
 		return e
 	})
 	return d, err

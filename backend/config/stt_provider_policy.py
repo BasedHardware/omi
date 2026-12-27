@@ -361,6 +361,12 @@ def modulate_language_hint(language: str | None) -> str | None:
     return mapped
 
 
+def reported_language(language: object) -> str:
+    """A language code as a vendor reported it, in the codes ``modulate_language_hint`` uses; '' when it named none."""
+    code = normalized_stt_language(language.strip()) if isinstance(language, str) else ''
+    return '' if code in {'multi', 'auto', 'und', 'unknown'} else MODULATE_LANGUAGE_HINT_ALIASES.get(code, code)
+
+
 def modulate_supports_language(language: str | None) -> bool:
     """Return whether Velma-2 accepts a language code on a serving surface."""
     return normalized_stt_language(language) in MODULATE_SUPPORTED_LANGUAGES

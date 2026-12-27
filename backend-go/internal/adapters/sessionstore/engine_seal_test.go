@@ -220,3 +220,69 @@ func TestSealEpochSettlesOrphanedDeletedSessionChunks(t *testing.T) {
 		}
 	})
 }
+
+func TestPL1198DeletedSessionDoesNotBlockLiveSibling(t *testing.T) {
+	s, q := testStore(t)
+	ctx := t.Context()
+	const uid = "mixed-handback"
+	var dead, live session.Chunk
+	if err := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		dead = addComputeChunk(t, s, sc.Admitting(), 100, session.GPU)
+		live = addComputeChunk(t, s, sc.Admitting(), 4000, session.GPU)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if dead.SessionID == live.SessionID {
+		t.Fatal("expected two independent sessions for the same owner")
+	}
+
+	// Recreate an older tombstone that left an unclaimable chunk pending.
+	if _, err := s.pool.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2`, uid, dead.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if drained, err := s.SealEpoch(ctx, uid, 1); err != nil || drained {
+		t.Fatalf("seal with live work: drained=%t err=%v", drained, err)
+	}
+
+	claims, err := s.Claim(ctx, session.GPU, 2, 100, time.Minute)
+	if err != nil || len(claims) != 1 || claims[0].Chunk.Key != live.Key {
+		t.Fatalf("expected only the live sibling to claim: %+v err=%v", claims, err)
+	}
+	if drained, err := s.SealEpoch(ctx, uid, 1); err != nil || drained {
+		t.Fatalf("replayed seal with live reservation: drained=%t err=%v", drained, err)
+	}
+
+	if err := q.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		token := claims[0].Reservation()
+		if granted, err := s.Authorize(ctx, a, live.Key, token); err != nil || !granted {
+			t.Fatalf("authorize live sibling: granted=%t err=%v", granted, err)
+		}
+		if changed, err := s.Settle(ctx, a, live.Key, token, session.Result{}); err != nil || !changed {
+			t.Fatalf("settle live sibling: changed=%t err=%v", changed, err)
+		}
+		// A silent result with no conversation has no external publication work.
+		return s.Publish(ctx, a, live.SessionID, time.Now(), nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		if drained, err := s.SealEpoch(ctx, uid, 1); err != nil || !drained {
+			t.Fatalf("seal after live sibling finishes: drained=%t err=%v", drained, err)
+		}
+	}
+	if claims, err := s.Claim(ctx, session.GPU, 2, 100, time.Minute); err != nil || len(claims) != 0 {
+		t.Fatalf("settled work became claimable: %+v err=%v", claims, err)
+	}
+
+	var terminal bool
+	if err := s.pool.QueryRow(ctx, `SELECT c.state='failed' AND c.settled_at IS NOT NULL
+		AND c.lease_until IS NULL AND s.deleted_at IS NOT NULL
+		FROM session_chunks c JOIN sessions s USING(uid,session_id)
+		WHERE c.uid=$1 AND c.chunk_key=$2`, uid, dead.Key).Scan(&terminal); err != nil || !terminal {
+		t.Fatalf("deleted work lost terminal settlement: terminal=%t err=%v", terminal, err)
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/messagingmaint"
 	"github.com/BasedHardware/omi/backend-go/internal/messagingmaint/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -281,20 +282,4 @@ func textOf(value any) string {
 	return ""
 }
 
-// truthy mirrors Python's truthiness for the stored flag and owner fields. A value of a
-// type this does not know counts as set, so an unexpected shape keeps the row.
-func truthy(value any) bool {
-	switch typed := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return typed
-	case string:
-		return typed != ""
-	case int64:
-		return typed != 0
-	case float64:
-		return typed != 0
-	}
-	return true
-}
+func truthy(value any) bool { return pyvalue.Scalar(value) }

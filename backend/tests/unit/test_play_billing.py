@@ -195,12 +195,6 @@ def env(monkeypatch):
             play_billing, name, SimpleNamespace(**{label: lambda uid, label=label: effects.append(label)})
         )
     monkeypatch.setattr(play_billing, 'clear_fair_use_on_upgrade', lambda uid: effects.append('fair_use'))
-    releases = []
-    monkeypatch.setattr(
-        play_billing,
-        'go_paid_release',
-        SimpleNamespace(stored_plan=users.get_user_subscription, after_paid_save=lambda *args: releases.append(args)),
-    )
     stripe_subs = []
 
     def stripe_list(limit=10, status=None, **_):
@@ -214,9 +208,7 @@ def env(monkeypatch):
         if name.startswith('PLAY_') or name in (config.ANDROID_BILLING_ENV, config.MIN_BUILD_ENV):
             monkeypatch.delenv(name)
     monkeypatch.setenv(config.ACCOUNT_ID_KEY_ENV, TEST_ACCOUNT_KEY)
-    return SimpleNamespace(
-        store=store, users=users, publisher=publisher, effects=effects, stripe_subs=stripe_subs, releases=releases
-    )
+    return SimpleNamespace(store=store, users=users, publisher=publisher, effects=effects, stripe_subs=stripe_subs)
 
 
 def _row(env, uid=UID):
@@ -250,10 +242,6 @@ def test_active_purchase_acknowledges_binds_and_grants_omi_pro(env):
         'unlock_all_action_items',
         'fair_use',
     ]
-    # A free owner's parked Go chunks are released after the write, as on Stripe (F6).
-    [(uid, source, previous, granted)] = env.releases
-    assert (uid, source) == (UID, f'play:{play_db.token_key(TOKEN)}:{NOW + 30 * DAY}')
-    assert previous.plan == PlanType.basic and granted.plan == PlanType.unlimited_v2
     doc = env.store.docs[play_db.token_key(TOKEN)]
     assert doc['uid'] == UID and doc['base_plan_id'] == 'monthly' and doc['auto_renewing'] is True
     assert doc['obfuscated_account_id'] == play_billing.obfuscated_account_id(UID)

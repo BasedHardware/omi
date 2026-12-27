@@ -83,6 +83,7 @@ def _calendar_module():
         _load_module_from_file("utils.google_calendar_identity", BACKEND_DIR / "utils/google_calendar_identity.py")
         model_text = _load_module_from_file("utils.model_text", BACKEND_DIR / "utils" / "model_text.py")
         _load_module_from_file("utils.user_clock", BACKEND_DIR / "utils" / "user_clock.py")
+        _load_module_from_file("utils.tool_outcome", BACKEND_DIR / "utils" / "tool_outcome.py")
         _load_module_from_file(
             "utils.conversations.datetime_utils",
             BACKEND_DIR / "utils" / "conversations" / "datetime_utils.py",
@@ -95,6 +96,8 @@ def _calendar_module():
         _load_module_from_file(
             "utils.retrieval.google_calendar_selection", BACKEND_DIR / "utils/retrieval/google_calendar_selection.py"
         )
+
+        _load_module_from_file("utils.retrieval.turn_refs", BACKEND_DIR / "utils/retrieval/turn_refs.py")
 
         calendar_tools = _load_module_from_file(
             "utils.retrieval.tools.calendar_tools",

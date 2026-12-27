@@ -38,7 +38,8 @@ func admitRecording(t *testing.T, s *Store, uid string, start, duration float64)
 	err := s.queue.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
 		key := session.Key(uid, start, sha256.Sum256([]byte("clip")))
 		_, _, err := s.Admit(t.Context(), sc.Admitting(), session.Chunk{UID: uid, Key: key, CaptureStart: start, CaptureEnd: start + duration,
-			State: session.Pending, Route: session.GPU, Object: session.ObjectRef{URI: "gs://test/clip", Generation: 1}})
+			State: session.Pending, Route: session.GPU, Object: session.ObjectRef{URI: "gs://test/clip", Generation: 1},
+			Metadata: json.RawMessage(`{"client_device_id":"` + iPhone + `"}`)})
 		return err
 	})
 	if err != nil {
@@ -76,6 +77,22 @@ func audioRequest(t *testing.T, h http.Handler, uid, key string, code int) users
 	return v
 }
 
+// storeDecision records the edge's latest signed decision for the owner, as an
+// admission under a claim does.
+func storeDecision(t *testing.T, s *Store, uid string, seconds float64, at time.Time) {
+	t.Helper()
+	period := at.UTC().Format("2006-01")
+	for _, q := range []string{`INSERT INTO owner_usage(uid) VALUES ($1) ON CONFLICT DO NOTHING`} {
+		if _, err := s.pool.Exec(t.Context(), q, uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.pool.Exec(t.Context(), `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ VALUES ($1,$2,$4,'none',$5),($1,$3,$4,'none',$6)`, uid, claimKey+period, claimAtKey+period, period, seconds, float64(at.Unix())); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLifecycleOnDemandAudio(t *testing.T) {
 	now := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
 	s, h := audioStore(t, now)
@@ -83,6 +100,13 @@ func TestLifecycleOnDemandAudio(t *testing.T) {
 		admitRecording(t, s, "existing", float64(i*1000), 2)
 	}
 	admitRecording(t, s, "existing", 22004, 3)
+	// No decision yet: the monthly limit is known and what is left of it is not. A zero
+	// limit would tell a free owner there is no monthly cap.
+	if v := audioRequest(t, h, "existing", "", 200); v.SecondsLimit != 18000 || v.Allowance.Remaining != nil || v.Allowance.Mode != "managed" {
+		t.Fatalf("no decision: limit = %d allowance = %+v", v.SecondsLimit, v.Allowance)
+	}
+	// Python's allowance decision for the month: the whole 18000 seconds are left.
+	storeDecision(t, s, "existing", 18000, now)
 	v := audioRequest(t, h, "existing", "", 200)
 	held := v.Held
 	if held == nil || held.Count != 22 || held.Seconds != 47 || len(held.Recordings) != 20 || held.Recordings[0].StartedAt != 22000 || held.Recordings[0].Seconds != 5 || held.Recordings[19].StartedAt != 3000 || held.ResetAt != now.Unix()+1 || v.SecondsLimit != 18000 {
@@ -92,6 +116,7 @@ func TestLifecycleOnDemandAudio(t *testing.T) {
 		t.Fatal("tenant leak")
 	}
 	s.Plans.Clock = clock.Fixed{T: now.Add(time.Minute)}
+	storeDecision(t, s, "existing", 18000, now.Add(time.Minute)) // the edge speaks again in the new month
 	audioRequest(t, h, "existing", "short", 422)
 	if got, err := s.Claim(t.Context(), session.GPU, 1, 5, time.Minute); err != nil || len(got) != 0 {
 		t.Fatalf("implicit release: %v %v", got, err)
@@ -137,31 +162,5 @@ func TestLifecycleIntroductoryAllowance(t *testing.T) {
 	audioRequest(t, h, "new", "manual-choice", 200)
 	if got := audioRequest(t, h, "new", "", 200); got.Held != nil || got.SecondsUsed != 12000 {
 		t.Fatalf("manual release: %+v", got)
-	}
-}
-
-func TestLifecycleCustodyOwners(t *testing.T) {
-	now := time.Unix(1800000000, 0)
-	s, _ := audioStore(t, now)
-	for _, uid := range []string{"existing", "paid", "new"} {
-		admitRecording(t, s, uid, 100, 1)
-		admitRecording(t, s, uid, 103, 1)
-	}
-	if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET received_at=$1::timestamptz-
- CASE WHEN uid='new' THEN interval '2 hours' ELSE interval '25 hours' END`, now); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.CustodyCounts(t.Context(), now); err != nil || got != (Custody{PaidOverDay: 1, WithoutConversation: 2}) {
-		t.Fatalf("custody = %+v %v", got, err)
-	}
-	// Failed chunks still have retained audio. A pending-only scan loses these owners.
-	if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET state='failed' WHERE uid='existing'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(t.Context(), `UPDATE sessions SET conversation_id='linked' WHERE uid='paid'`); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.CustodyCounts(t.Context(), now); err != nil || got != (Custody{PaidOverDay: 1, WithoutConversation: 1}) {
-		t.Fatalf("linked = %+v %v", got, err)
 	}
 }

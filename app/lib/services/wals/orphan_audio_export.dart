@@ -1,6 +1,7 @@
-// Audio files on this phone whose owning account cannot be proven (`owner_unknown`), listed for the
-// phone's one audio export (Save All, SCA-8066). David's 2026-12-08 decision for REQ-004: the
-// existing export saves all local audio, attributed and owner_unknown, in one export.
+// Audio files on this phone whose owning account cannot be proven (`owner_unknown`), or that no
+// recording row lists and recovery no longer takes (`expired`), listed for the phone's one audio
+// export (Save All, SCA-8066). David's 2026-12-08 decision for REQ-004: the existing export saves
+// all local audio, attributed and owner_unknown, in one export.
 //
 // Read-only. This takes its own census and never adopts a file, spends the recovery budget, writes
 // the dry-run report or reclaim journal, or touches LocalWalSyncImpl's frame cache. Files stay where
@@ -28,12 +29,13 @@ class OrphanAudioExportFile {
   final bool matchesAccount;
 }
 
-/// The owner_unknown files on this phone, finished native batch recordings nothing adopted, and
-/// audio only a quarantined (damaged) WAL index lists, unless that index names another account for
-/// it, oldest first. Only the last can match the signed-in account: no record names an owner for
-/// the others, and audio file names carry none. Empty when no one is signed in, when the
-/// census is incomplete (an incomplete census cannot tell owner_unknown from audio still being
-/// written), or when it fails: the export then saves the attributed recordings alone.
+/// The owner_unknown files on this phone, files no row lists that are too old for recovery
+/// (`expired`), finished native batch recordings nothing adopted, and audio only a quarantined
+/// (damaged) WAL index lists, unless that index names another account for it, oldest first. Only the
+/// last can match the signed-in account: no record names an owner for the others, and audio file
+/// names carry none. Empty when no one is signed in, when the census is incomplete (an incomplete
+/// census cannot tell owner_unknown from audio still being written), or when it fails: the export
+/// then saves the attributed recordings alone.
 Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
   LocalWalSyncImpl phone, {
   Future<RecordingOrphanCensus> Function()? censusOverride,
@@ -65,7 +67,7 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     if (!census.complete || census.summary['memory_snapshot_available'] != true) return const [];
     final files = <OrphanAudioExportFile>[];
     for (final file in census.orphans) {
-      if (file.classification == 'owner_unknown' && file.info != null) {
+      if ((file.classification == 'owner_unknown' || file.classification == 'expired') && file.info != null) {
         files.add(OrphanAudioExportFile(path: file.filePath, info: file.info!, bytes: file.bytes));
         continue;
       }

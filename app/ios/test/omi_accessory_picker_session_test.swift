@@ -82,8 +82,7 @@ final class OmiBleManager {
 }
 
 // AccessorySetupKit, which the host does not have.
-let ASErrorDomain = "ASErrorDomain"
-
+// Leave the SDK domain symbol undefined to catch any new strong imports in the pick paths.
 enum ASError {
     enum Code: Int { case userCancelled = 700 }
 }
@@ -194,7 +193,7 @@ final class SessionHarness {
 }
 
 func refused(_ message: String) -> NSError {
-    NSError(domain: ASErrorDomain, code: 550, userInfo: [
+    NSError(domain: "ASErrorDomain", code: 550, userInfo: [
         NSDebugDescriptionErrorKey: message, NSLocalizedFailureReasonErrorKey: message,
     ])
 }
@@ -348,6 +347,18 @@ func testRefusedTwiceRestoresTheCentral() {
     precondition(results[0]["discovery"] == nil, "a sheet iOS refused found nothing to report")
 }
 
+func testCancellationAfterRetryRestoresTheCentral() {
+    let (core, manager) = freshState()
+    var results: [[String: Any]] = []
+    core.pick(preferKnownExcluding: []) { results.append($0) }
+    core.session.asks[0](refused("Application is not in foreground."))
+    SessionHarness.waiting.removeFirst()()
+    core.session.asks[1](NSError(domain: "ASErrorDomain", code: 700))
+    manager.centralReportedState()
+    precondition(results.count == 1 && results[0]["outcome"] as? String == "cancelled")
+    precondition(manager.centralManager != nil && SessionHarness.waiting.isEmpty)
+}
+
 /// A central a device uses is not released, and a hand-back then answers at once.
 func testBusyCentralIsLeftAlone() {
     let (core, manager) = freshState()
@@ -398,6 +409,7 @@ struct OmiAccessoryPickerSessionTest {
         testSystemPickerOffersTheFullCatalog()
         testDiscoveryCountsGoWithTheResult()
         testRefusedTwiceRestoresTheCentral()
+        testCancellationAfterRetryRestoresTheCentral()
         testBusyCentralIsLeftAlone()
         testSavedPendantWaitingToReconnectReleasesTheCentral()
     }

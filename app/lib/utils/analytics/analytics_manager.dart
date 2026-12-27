@@ -25,6 +25,7 @@ import 'package:omi/env/env.dart';
 import 'package:omi/env/physical_qualification.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
@@ -55,6 +56,9 @@ class _AnalyticsForegroundObserver with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (AnalyticsManager._foregroundOverride != null) return;
     if (state == AppLifecycleState.resumed) AnalyticsManager._onAnalyticsForeground();
+    // One delivery as the app leaves, while the radio is still up. The microtask runs after every
+    // observer of this change, so it includes the events they track.
+    if (state == AppLifecycleState.paused) scheduleMicrotask(AnalyticsManager._flushQueuedEvents);
   }
 }
 
@@ -76,16 +80,15 @@ class AnalyticsManager {
   static bool _flushScheduled = false;
   static bool _flushInProgress = false;
   static Timer? _retryTimer;
-  static Timer? _backgroundFlushTimer;
   static bool? _foregroundOverride;
   static bool _analyticsLifecycleObserved = false;
   static final WidgetsBindingObserver _analyticsLifecycleObserver = _AnalyticsForegroundObserver();
 
-  /// One safety delivery while the app stays backgrounded in profile/release. Debug and tests
-  /// hold the queue with no timer: a real [Timer] fails widget tests that pause the binding.
-  /// The phone's radio tail is about 12s, so a per-event flush during capture keeps it awake.
+  /// While the app is in the background events wait for the return to the foreground: the phone's radio
+  /// tail is about 12s, so deliveries during capture keep it awake. A queue this long is delivered in
+  /// full instead, before [_maxQueuedEvents] would drop any.
   @visibleForTesting
-  static const Duration backgroundFlushDelay = Duration(minutes: 2);
+  static const int backgroundFlushThreshold = 100;
 
   static int _droppedEvents = 0;
   static Map<String, Object> _globalEventProperties = {'app_platform': _mobilePlatformName};
@@ -299,11 +302,16 @@ class AnalyticsManager {
     final operation = () async {
       try {
         final consentRevision = _consentRevision;
-        final consent = await SharedPreferences.getInstance();
+        final on = await AnalyticsChoice.load(await SharedPreferences.getInstance());
         if (consentRevision == _consentRevision) {
-          _trackingEnabled = consent.getBool('product_analytics_enabled') ?? _trackingEnabled;
-          _trackingConsent.value = _trackingEnabled;
-          if (!_trackingEnabled) await DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true);
+          _trackingEnabled = on;
+          _trackingConsent.value = on;
+          if (!on) await DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true);
+        }
+        // Off never starts the SDK: a started one also sends what it saved before the choice.
+        if (!_trackingEnabled) {
+          _queuedEvents.clear();
+          return;
         }
         await PlatformService.executeIfSupportedAsync(PlatformService.isAnalyticsSupported, adapter.init);
         if (!identical(_adapter, adapter)) return;
@@ -371,9 +379,6 @@ class AnalyticsManager {
   }
 
   @visibleForTesting
-  static bool get debugBackgroundFlushArmed => _backgroundFlushTimer?.isActive ?? false;
-
-  @visibleForTesting
   static void resetForTesting() {
     _adapter = null;
     currentScreen.value = null;
@@ -386,8 +391,6 @@ class AnalyticsManager {
     _flushInProgress = false;
     _retryTimer?.cancel();
     _retryTimer = null;
-    _backgroundFlushTimer?.cancel();
-    _backgroundFlushTimer = null;
     _foregroundOverride = null;
     if (_analyticsLifecycleObserved) {
       WidgetsBinding.instance.removeObserver(_analyticsLifecycleObserver);
@@ -550,7 +553,7 @@ class AnalyticsManager {
   static Future<void> _persistTrackingPreference(bool enabled) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('product_analytics_enabled', enabled);
+      await prefs.setBool(AnalyticsChoice.key, enabled);
       if (!enabled) await PreferencesBackgroundCheckpointStore().clear();
     } catch (_) {}
   }
@@ -562,16 +565,24 @@ class AnalyticsManager {
     _trackingEnabled = true;
     unawaited(DeviceHealthTelemetry.syncPolicy(enabled: !_identityKnown || _boundIdentity != null, retire: false));
     _trackingConsent.value = true;
-    unawaited(_persistTrackingPreference(true));
+    final saved = _persistTrackingPreference(true);
     _notifyIdentity(null, false);
     PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
       final adapter = _adapter;
       if (adapter == null) return;
-      try {
-        adapter.enable();
-      } catch (_) {}
-      identify();
-      unawaited(_settleIdentity());
+      void enable() {
+        try {
+          adapter.enable();
+        } catch (_) {}
+        identify();
+        unawaited(_settleIdentity());
+      }
+
+      if (adapter.isInitialized) return enable();
+      // Off kept the SDK from starting.
+      unawaited(saved.then((_) => init()).then((_) {
+        if (_trackingEnabled && adapter.isInitialized) enable();
+      }));
     });
   }
 
@@ -803,30 +814,12 @@ class AnalyticsManager {
   }
 
   static void _onAnalyticsForeground() {
-    _backgroundFlushTimer?.cancel();
-    _backgroundFlushTimer = null;
     if (_queuedEvents.isNotEmpty) _scheduleFlush();
-  }
-
-  static void _armBackgroundSafetyFlush() {
-    // flutter test runs in debug. A two-minute timer there is a pending-timer failure.
-    if (kDebugMode) return;
-    if (_backgroundFlushTimer?.isActive ?? false) return;
-    if (_queuedEvents.isEmpty) return;
-    _backgroundFlushTimer = Timer(backgroundFlushDelay, () {
-      _backgroundFlushTimer = null;
-      unawaited(_flushQueuedEvents());
-    });
   }
 
   static void _scheduleFlush() {
     _ensureAnalyticsLifecycle();
-    if (!_analyticsInForeground) {
-      _armBackgroundSafetyFlush();
-      return;
-    }
-    _backgroundFlushTimer?.cancel();
-    _backgroundFlushTimer = null;
+    if (!_analyticsInForeground && _queuedEvents.length < backgroundFlushThreshold) return;
     if (_flushScheduled || _flushInProgress || (_retryTimer?.isActive ?? false)) return;
     _flushScheduled = true;
     unawaited(
@@ -842,8 +835,6 @@ class AnalyticsManager {
     if (force) {
       _retryTimer?.cancel();
       _retryTimer = null;
-      _backgroundFlushTimer?.cancel();
-      _backgroundFlushTimer = null;
     } else if (_retryTimer?.isActive ?? false) {
       return;
     }
@@ -867,7 +858,8 @@ class AnalyticsManager {
         return;
       }
       var delivered = 0;
-      while (_queuedEvents.isNotEmpty && delivered < _flushBatchSize) {
+      final batchSize = _analyticsInForeground ? _flushBatchSize : backgroundFlushThreshold;
+      while (_queuedEvents.isNotEmpty && delivered < batchSize) {
         final event = _queuedEvents.removeAt(0);
         try {
           if (!_trackingEnabled || event.identityEpoch != _identityEpoch) continue;
@@ -973,6 +965,10 @@ class AnalyticsManager {
 
   void signInFailed(String provider, {Object? error, bool cancelled = false}) =>
       signInFailureEvents(provider, error: error, cancelled: cancelled).forEach(const TypedEvents().emit);
+
+  /// Whether the web fallback after Apple's error 1000 was used and how it ended.
+  void appleWebFallback(SignInFailureDetailErrorCode step) =>
+      const TypedEvents().emit(SignInFailureDetail(provider: SignInFailureDetailProvider.apple, errorCode: step));
 
   void onboardingPermissionResult({
     required OnboardingPermissionResultPermission permission,
@@ -1773,6 +1769,43 @@ class AnalyticsManager {
           ),
         ),
       );
+
+  /// `Paywall Opened` for a Pro moment, with whether the reader has an Omi and whether it was
+  /// recording. Sent by name: an over-the-air patch runs on builds whose generated event has neither
+  /// these properties nor the Pro moments' sources.
+  void proMomentPaywallOpened(
+    String source, {
+    required String currentPlan,
+    required bool hasOmi,
+    required bool omiRecording,
+  }) =>
+      track('Paywall Opened', properties: {
+        'source': source,
+        'current_plan': _planWire(currentPlan),
+        'has_omi': hasOmi,
+        'omi_recording': omiRecording,
+      });
+
+  /// The account reached a Pro moment while in [arm] of [experiment]: PostHog's own exposure event, kept
+  /// at 100%, with the moment as `source` (the copies PostHog makes of `$feature_flag_called` have none).
+  /// Queued until the identity settles. False with analytics off: then nothing is sent.
+  bool proMomentReached(
+    String experiment,
+    String arm, {
+    required String source,
+    required bool hasOmi,
+    required bool omiRecording,
+  }) {
+    if (!_trackingEnabled) return false;
+    track(r'$experiment_exposure', properties: {
+      r'$feature_flag': experiment,
+      r'$feature_flag_response': arm,
+      'source': source,
+      'has_omi': hasOmi,
+      'omi_recording': omiRecording,
+    });
+    return true;
+  }
 
   /// [plan] is the tier id. [billingInterval] is `month` or `year`, not the
   /// sheet's yearly/monthly toggle. [source] is the surface that opened the sheet.

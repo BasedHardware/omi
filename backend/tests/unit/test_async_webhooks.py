@@ -27,6 +27,7 @@ def _stub_webhook_db_helpers(monkeypatch):
     etc. Individual tests override specific names via ``with patch(...)`` as needed.
     """
     monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 0))])
+    monkeypatch.setattr(webhooks_module, "deleted_ids", lambda uid, ids: set())
     monkeypatch.setattr(webhooks_module, "enqueue_dev_webhook_dlq", MagicMock())
     monkeypatch.setattr(webhooks_module, "user_webhook_status_db", MagicMock(return_value=True))
     monkeypatch.setattr(webhooks_module, "get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))

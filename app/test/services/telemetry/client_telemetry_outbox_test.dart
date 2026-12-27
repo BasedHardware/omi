@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
@@ -601,6 +602,63 @@ void main() {
     await telemetry.settled;
     expect(sent, [100]);
     expect(telemetry.outbox.pending('owner-a'), isEmpty);
+  });
+
+  test('in the background nothing is sent on a timer; the return to the foreground sends the outbox', () {
+    fakeAsync((async) {
+      var background = false;
+      final sent = <int>[];
+      final outbox = ClientTelemetryOutbox(
+        store: store,
+        clock: () => now,
+        newId: () => _id(++ids),
+        tokenFor: (_, {required bool forceRefresh}) async => 'token',
+        post: ({required ownerId, required token, required body, required timeout}) async {
+          final count = RegExp(r'"event_id"').allMatches(body).length;
+          sent.add(count);
+          final batchId = RegExp(r'"batch_id":"([^"]+)"').firstMatch(body)!.group(1);
+          return TelemetryHttpResult.http(
+            statusCode: 200,
+            body: '{"schema_version":1,"batch_id":"$batchId","accepted_count":$count,"duplicate_count":0}',
+          );
+        },
+      );
+      final telemetry = ClientTelemetry(
+        outbox: outbox,
+        clock: () => now,
+        newId: () => _id(++ids),
+        inBackground: () => background,
+      )
+        ..ownerId = (() => currentOwner)
+        ..platform = (() => 'ios')
+        ..channel = (() => 'production');
+      void observe(int id) => telemetry.observeWedge(
+          operationId: _id(4000 + id), phase: 'detected', trigger: 'zero_bytes', outcome: 'pending');
+
+      observe(1);
+      async.elapse(ClientTelemetrySchema.flushInterval);
+      expect(sent, [1], reason: 'the foreground timer');
+
+      observe(2);
+      async.flushMicrotasks();
+      background = true;
+      telemetry.onBackground();
+      async.flushMicrotasks();
+      expect(sent, [1, 1], reason: 'sent on the way out');
+      expect(async.pendingTimers, isEmpty);
+
+      observe(3);
+      observe(4);
+      async.elapse(const Duration(hours: 1));
+      expect(sent, [1, 1]);
+      expect(outbox.pending('owner-a'), hasLength(2), reason: 'kept, not dropped');
+
+      background = false;
+      telemetry.onForeground();
+      async.elapse(Duration.zero);
+      expect(sent, [1, 1, 2]);
+      expect(async.pendingTimers, isEmpty);
+    });
   });
 
   test('missing channel is a recorded drop and does not latch the ingress tuple', () async {

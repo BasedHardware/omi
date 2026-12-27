@@ -31,6 +31,10 @@
     {
       "path": "backend/utils/external_oauth/vault.py",
       "reason": "External OAuth control-plane scaffold is intentionally unwired: activation requires an explicit owner admission decision against config/external_oauth_admission.json (fail-closed by design). Contract behavior is exercised by backend/tests/unit/external_oauth/*; see docs/integrations/oauth-control-plane.md"
+    },
+    {
+      "path": "backend/utils/second_audio_comparison.py",
+      "reason": "Independent second audio comparison (SCA-9435) ships ahead of its caller: the upload path calls offer_second_comparison in a separate reviewed PR, which must remove this entry. It cannot confirm an upload. Behavior is pinned by backend/tests/unit/test_second_audio_comparison.py."
     }
   ]
 }

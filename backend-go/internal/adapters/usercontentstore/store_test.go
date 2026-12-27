@@ -2,6 +2,7 @@ package usercontentstore_test
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"testing"
 	"time"
@@ -114,6 +115,39 @@ func TestSharedProjection(t *testing.T) {
 	docs.Mark(t, "owner", map[string]any{"status": "deleting"})
 	if _, err := store.Shared(ctx, public, id); !errors.Is(err, usercontent.ErrMissing) {
 		t.Fatalf("deletion fence returned %v", err)
+	}
+}
+
+// backend/database/daily_summaries.py:49-50 and :155-158.
+func TestSharedAppliesTheRecapVisibilityRule(t *testing.T) {
+	t.Parallel()
+	docs := docstoretest.Open(t)
+	cache := redistest.Open(t, os.Getenv)
+	ctx := t.Context()
+	public := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	store := usercontentstore.New(docs.Store, cache, clock.Fixed{}, nil)
+	for name, tc := range map[string]struct {
+		extra map[string]any
+		want  error
+	}{
+		"visible":     {nil, nil},
+		"suppressed":  {map[string]any{"suppressed": true}, nil}, // Python's recap rule does not read this field.
+		"quarantined": {map[string]any{"pre_pairing_quarantined": true}, usercontent.ErrMissing},
+		"reason":      {map[string]any{"home_hidden_reason": "pre_account_untrusted_capture"}, usercontent.ErrMissing},
+		"hidden":      {map[string]any{"hidden": true}, usercontent.ErrMissing},
+	} {
+		row := map[string]any{"headline": "synthetic", "date": "2026-01-02", "visibility": "shared"}
+		maps.Copy(row, tc.extra)
+		id := name + "-" + public.Operation("test")
+		if _, err := docs.Raw.Collection("users").Doc("owner").Collection("daily_summaries").Doc(id).Set(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cache.Do(ctx, "SET", "daily-summary:"+id, "owner"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Shared(ctx, public, id); !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
+		}
 	}
 }
 
@@ -247,5 +281,22 @@ func TestRecapLearningSchemaAndOffset(t *testing.T) {
 	refs, ok := row["memories_learned"].([]usercontent.Record)
 	if err != nil || !ok || len(refs) != 1 || refs[0]["category"] != "" {
 		t.Fatalf("missing default category: %v", err)
+	}
+}
+
+func TestRecapPagesKeepWholeFloatCountsAndDurations(t *testing.T) {
+	t.Parallel()
+	b := openSliceBBench(t)
+	ctx := t.Context()
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: b.owner}})
+	path := "users/" + b.owner + "/daily_summaries/"
+	b.setDoc(t, path+"old", map[string]any{"date": "2026-01-01", "headline": "Older"})
+	b.setDoc(t, path+"new", map[string]any{"date": "2026-01-02", "headline": "Train", "stats": map[string]any{"total_conversations": 1.0}, "conversation_refs": []any{map[string]any{"duration_seconds": 90.0}}})
+	b.setDoc(t, path+"bad", map[string]any{"date": "2026-01-03", "stats": map[string]any{"total_conversations": 1.5}})
+	for offset, want := range []string{"Train", "Older"} {
+		rows, err := b.base.Recaps(ctx, call, usercontent.Page{Limit: 1, Offset: offset})
+		if err != nil || len(rows) != 1 || rows[0]["headline"] != want {
+			t.Fatalf("offset %d: %v, %v", offset, rows, err)
+		}
 	}
 }

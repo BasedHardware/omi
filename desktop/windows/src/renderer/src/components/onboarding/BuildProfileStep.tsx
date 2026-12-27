@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { StepScaffold } from './StepScaffold'
 import { OrbitScanner } from './OrbitScanner'
-import { runAppIndexing } from '../../lib/appMemories'
 import { rankApps } from '../../lib/appSelection'
 import { addAppNodes } from '../../lib/onboardingGraph'
 import type { FileIndexStatus } from '../../../../shared/types'
@@ -72,8 +71,8 @@ export function BuildProfileStep({
 
 // Kick off the local file index and report how many files were indexed. Mirrors
 // the old disk-access step's side effects: reveal the user's app nodes on the
-// brain map and fire the "Uses <App>" memory + KG rebuild. The backend may ship
-// on a separate branch; if absent we simulate a delay so onboarding still flows.
+// brain map. The backend may ship on a separate branch; if absent we simulate a
+// delay so onboarding still flows.
 async function runScan(): Promise<number> {
   const api = window.omi as { indexFilesScan?: typeof window.omi.indexFilesScan }
   if (api.indexFilesScan) {
@@ -85,7 +84,6 @@ async function runScan(): Promise<number> {
       } catch {
         /* ignore — graph just won't gain app nodes */
       }
-      void runAppIndexing().catch(() => {})
       return status.filesIndexed
     } catch {
       /* fall through to the simulated delay below */

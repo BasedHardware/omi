@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 import '../test_helpers/loopback_http_overrides_scope.dart';
@@ -115,5 +116,22 @@ void main() {
 
   test('no rollback on the stable release itself', () async {
     expect(await offersRollback('3.0.26'), isFalse);
+  });
+
+  test('a pendant that refused an update gets no rollback; others keep it', () async {
+    final holds = await FirmwareUpdateHold.load();
+    addTearDown(() => holds.clear('cv1'));
+    expect(await offersRollback('3.0.21', minVersion: '3.0.21'), isTrue, reason: 'nothing refused yet');
+
+    await holds.hold(deviceId: 'another', version: '3.0.26');
+    addTearDown(() => holds.clear('another'));
+    expect(await offersRollback('3.0.21', minVersion: '3.0.21'), isTrue, reason: 'another pendant refused');
+
+    await holds.hold(deviceId: 'cv1', version: '3.0.26');
+    expect(await offersRollback('3.0.21', minVersion: '3.0.21'), isFalse);
+    expect(await offersRollback('3.0.21', version: '3.0.27', minVersion: '3.0.21'), isFalse,
+        reason: 'a stock 3.0.21 pendant refuses every release');
+    expect(await offersRollback('3.0.24', version: '3.0.27', minVersion: '3.0.21'), isTrue,
+        reason: 'only the refused release is withheld on other firmware');
   });
 }

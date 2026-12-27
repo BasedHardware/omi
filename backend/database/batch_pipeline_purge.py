@@ -385,10 +385,6 @@ def purge_batch_owner(
         delete_uri = delete_batch_object
     # Sweep before deleting reservations: crash orphans have no receipt URI.
     # Failure leaves metadata and quota reachable and the purge incomplete.
-    if default_storage_cleanup and conversation_id is None:
-        from database.pendant_journal_erasure import erase_owner
-
-        erase_owner(uid, client=client)
     if default_storage_cleanup:
         purge_record_wal_owner(uid, conversation_id)
     deleted = 0
@@ -481,7 +477,7 @@ def purge_batch_owner(
             if default_storage_cleanup:
                 from utils.batch_pipeline.retention import purge_batch_storage_owner
 
-                purge_batch_storage_owner(uid, namespace)
+                purge_batch_storage_owner(uid, namespace, go_staging=reason == 'deleted')
         # A5: the Postgres copy (A2 shadow) is erased in the same retryable flow, before the purge is
         # recorded as finished; a failure raises and the caller retries, even outside shadow mode.
         purge_jobstore_owner(namespace, uid)

@@ -16,6 +16,7 @@ connector discard a perfectly good token over a transient backend problem.
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 import os
 import time
 from typing import Any, Iterator
@@ -25,28 +26,89 @@ from database import rpc_deadline
 MCP_AUTH_DB_TIMEOUT_SECONDS = float(os.getenv("MCP_AUTH_DB_TIMEOUT_SECONDS", "5"))
 
 _retry_policy: Any = None
-_deadline: ContextVar[float | None] = ContextVar("mcp_auth_deadline", default=None)
+
+
+@dataclass
+class _AuthBudget:
+    deadline: float
+    # run_blocking copies the context. Share this object so preflight can
+    # retire the channel even when the worker hasn't returned from gRPC.
+    client: Any = None
+
+
+_budget: ContextVar[_AuthBudget | None] = ContextVar("mcp_auth_budget", default=None)
+
+
+def mcp_auth_client(*, data_plane: bool = True) -> Any:
+    """Return a dedicated client only inside the hosted auth budget."""
+    budget = _budget.get()
+    if budget is None:
+        return None
+    from database._client import get_mcp_auth_firestore_client
+
+    _remaining()
+    budget.client = get_mcp_auth_firestore_client(data_plane=data_plane)
+    return budget.client
+
+
+def finish_mcp_auth_reads() -> None:
+    """A later failure on the shared cutover client must not retire the auth channel."""
+    budget = _budget.get()
+    if budget is not None:
+        budget.client = None
+
+
+def _transport_failure(error: BaseException | None) -> bool:
+    # RetryError wraps the last RPC. The deletion fence, HTTP auth and
+    # preflight preserve their underlying errors via explicit exception chains.
+    import grpc
+    from google.api_core import exceptions
+
+    while error is not None:
+        if isinstance(error, exceptions.GoogleAPICallError):
+            # Even quota and permission errors can have a raw RpcError cause.
+            return isinstance(
+                error,
+                (
+                    exceptions.DeadlineExceeded,
+                    exceptions.ServiceUnavailable,
+                    exceptions.InternalServerError,
+                    exceptions.Unknown,
+                ),
+            )
+        if isinstance(error, (TimeoutError, ConnectionError, grpc.RpcError)):
+            return True
+        error = error.cause if isinstance(error, exceptions.RetryError) else error.__cause__
+    return False
 
 
 @contextmanager
 def mcp_auth_budget() -> Iterator[None]:
     """Reuse the transport deadline when run_blocking propagates it to the worker."""
-    if _deadline.get() is not None:
+    if _budget.get() is not None:
         _remaining()  # A queued worker may start just as the caller times out.
         yield
         return
-    token = _deadline.set(time.monotonic() + MCP_AUTH_DB_TIMEOUT_SECONDS)
+    budget = _AuthBudget(time.monotonic() + MCP_AUTH_DB_TIMEOUT_SECONDS)
+    token = _budget.set(budget)
     try:
         yield
+    except Exception as error:
+        failed = budget.client
+        if failed is not None and _transport_failure(error):
+            from database._client import recycle_mcp_auth_firestore_client
+
+            recycle_mcp_auth_firestore_client(failed)
+        raise
     finally:
-        _deadline.reset(token)
+        _budget.reset(token)
 
 
 def _remaining() -> float:
-    deadline = _deadline.get()
-    if deadline is None:
+    budget = _budget.get()
+    if budget is None:
         return MCP_AUTH_DB_TIMEOUT_SECONDS
-    left = deadline - time.monotonic()
+    left = budget.deadline - time.monotonic()
     if left <= 0:
         raise TimeoutError("MCP authentication deadline exhausted")
     return left
@@ -54,18 +116,18 @@ def _remaining() -> float:
 
 def mcp_auth_rpc_options() -> dict[str, Any]:
     """One attempt for repairs and fences. Leave callers outside hosted auth unchanged."""
-    return {} if _deadline.get() is None else {"timeout": _remaining(), "retry": None}
+    return {} if _budget.get() is None else {"timeout": _remaining(), "retry": None}
 
 
 @contextmanager
 def mcp_auth_transaction(client: Any) -> Iterator[None]:
     """The SDK exposes no timeout on transaction begin, commit or rollback."""
-    deadline = _deadline.get()
-    if deadline is None:
+    budget = _budget.get()
+    if budget is None:
         yield
         return
     rpc_deadline.bind_firestore_client(client)
-    with rpc_deadline.rpc_deadline(deadline, allow_rollback_grace=False):
+    with rpc_deadline.rpc_deadline(budget.deadline, allow_rollback_grace=False):
         yield
 
 
@@ -104,7 +166,7 @@ def mcp_auth_read(reference: Any) -> Any:
     """Read a document on the auth path with the bounded deadline."""
     left = _remaining()
     retry = mcp_auth_db_retry()
-    if _deadline.get() is not None:
+    if _budget.get() is not None:
         retry = retry.with_timeout(left)
     return reference.get(retry=retry, timeout=left)
 
@@ -112,7 +174,7 @@ def mcp_auth_read(reference: Any) -> Any:
 def mcp_auth_stream(query: Any) -> Any:
     """Retry the limit-one lookup as a unit. SDK stream resumes restart the timeout."""
     retry = mcp_auth_db_retry()
-    if _deadline.get() is None:
+    if _budget.get() is None:
         return query.stream(retry=retry, timeout=MCP_AUTH_DB_TIMEOUT_SECONDS)
 
     def no_resume(_error: Exception) -> bool:

@@ -16,6 +16,14 @@ podMonitoring:
 intake:
   nativeRecord: "on"
   routeMetrics: "true"
-  # SCA-10220: vendor calls per pod, shared by Modulate and Soniox. The default 2 (4 fleet-wide) left Modulate chunks
-  # waiting up to 85 minutes at 100% Go. 6 is 12 fleet-wide and 18 during a roll, under Python's Soniox bound of 20.
-  vendorConcurrency: "6"
+  # SCA-10220: vendor calls per pod, Modulate+Soniox, so neither can starve the other. Two pods run 48 Modulate (Python
+  # ran 64) and 14 Soniox. A roll can overlap four pods: 28 Soniox plus Python's bound of 20 stays under the documented
+  # limit of 50. A shared 6 fell behind at 100% Go. Each call pins one Postgres connection. "6" returns to six shared slots.
+  vendorConcurrency: "24+7"
+  # SCA-10393: matches the running Deployment. "count" logs totals and sends nothing. A value that differs from the one set
+  # on the Deployment by another field manager makes Helm's server-side apply refuse the whole release.
+  chunkRecovery: "count"
+  # SCA-10741: also matches the running Deployment. Playback saving stays paused.
+  saveSessionAudio: "off"
+  # The key alone opens four routes to the saver. Saving stays off.
+  audioSaverSecret: "go-playback-saver"

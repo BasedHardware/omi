@@ -364,7 +364,7 @@ void main() {
           ChangeNotifierProvider<ConnectivityProvider>.value(value: _Connectivity()),
         ]);
         expect(find.text('2h 10m on your phone'), findsOneWidget);
-        expect(find.text('Process on Phone Now'), findsOneWidget);
+        expect(find.text('Transcribe on This Phone'), findsOneWidget);
         expect(find.text('3h 5m waiting'), findsOneWidget);
         await _reveal(tester, find.byKey(const Key('cloud_held_audio_card')));
         analytics.expectSingle(_allowanceEvent, {'source': 'held_audio', ..._heldAudioEventProperties});
@@ -541,7 +541,7 @@ void main() {
       await withClock(Clock.fixed(_now), () async {
         await pumpOnTheWay(tester, wals: [_kept(DateTime.utc(2026, 12, 2, 7, 40), 50 * 60)]);
         expect(find.text('50m on your phone'), findsOneWidget);
-        expect(find.text('Process on Phone Now'), findsOneWidget);
+        expect(find.text('Transcribe on This Phone'), findsOneWidget);
         expect(find.text('All recordings are synced'), findsNothing);
         expect(tester.takeException(), isNull);
       });

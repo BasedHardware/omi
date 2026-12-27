@@ -31,6 +31,7 @@ from typing import Any, Callable, Mapping, Optional
 from google.cloud import firestore
 
 from ._client import get_firestore_client
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,7 @@ def _record(group_id: str, members: list[dict], revision: int) -> dict:
 
 
 def _live(row: Optional[Mapping[str, Any]]) -> bool:
-    return bool(row) and not row.get('deleted') and not row.get(CLOSED_FIELD)
+    return bool(row) and not (row.get('deleted') or row.get(CLOSED_FIELD) or is_pre_pairing_quarantined(row))
 
 
 def _joinable(row: Optional[Mapping[str, Any]]) -> bool:
@@ -291,7 +292,9 @@ def leave_capture_group(
         remaining = {
             cid: r
             for cid, r in other_rows.items()
-            if r and not r.get('deleted') and (r.get(CAPTURE_GROUP_FIELD) or {}).get('id') == group['id']
+            if r
+            and not (r.get('deleted') or is_pre_pairing_quarantined(r))
+            and (r.get(CAPTURE_GROUP_FIELD) or {}).get('id') == group['id']
         }
         own_update: dict[str, Any] = {CAPTURE_GROUP_FIELD: None}
         if close:

@@ -53,7 +53,13 @@ func externalFixtureWithDB(t *testing.T, db docstoretest.Bench) externalFixture 
 	}
 	f.put(t, user, externalRow{"private_cloud_sync_enabled": true})
 	f.ramp(t, 100)
+	f.intake(t, true)
 	return f
+}
+
+func (f externalFixture) intake(t *testing.T, open bool) {
+	t.Helper()
+	f.put(t, "rollout_cohorts/"+IntakeDocument, externalRow{"schema_version": 1, "environment": "prod", "open": open})
 }
 
 func (f externalFixture) put(t *testing.T, path string, row externalRow) {
@@ -191,5 +197,61 @@ func TestPinCohort(t *testing.T) {
 			(CheckExternalRamp(ramp, "owner", true) == nil) != (pct == 0.0) {
 			t.Fatalf("percent %v", pct)
 		}
+	}
+}
+
+func TestExternalIntakeOpenIsClosedUnlessExplicit(t *testing.T) {
+	good := externalRow{"schema_version": int64(1), "environment": "prod", "open": true}
+	if !ExternalIntakeOpen(good) {
+		t.Fatal("an explicit open document must open intake")
+	}
+	for name, doc := range map[string]externalRow{
+		"absent":      nil,
+		"empty":       {},
+		"paused":      {"schema_version": int64(1), "environment": "prod", "open": false},
+		"string":      {"schema_version": int64(1), "environment": "prod", "open": "true"},
+		"other env":   {"schema_version": int64(1), "environment": "dev", "open": true},
+		"no env":      {"schema_version": int64(1), "open": true},
+		"no schema":   {"environment": "prod", "open": true},
+		"new version": {"schema_version": int64(2), "environment": "prod", "open": true},
+	} {
+		if ExternalIntakeOpen(doc) {
+			t.Errorf("%s must stay closed", name)
+		}
+	}
+}
+
+// The percentage decides only a first move; the pause alone stops an owner already in Go custody.
+func TestExternalEnrollmentPercentIsFirstMoveOnly(t *testing.T) {
+	f := newExternalFixture(t)
+	f.put(t, f.owner, externalRow{"batch_engine": "python", "batch_engine_epoch": 1})
+	f.put(t, f.privacy, externalRow{"generation": 1})
+	f.ramp(t, 0)
+	if _, err := f.Enroll(t.Context(), externalUID, f.upload); !errors.Is(err, queue.ErrState) {
+		t.Fatalf("zero percent enrolled a new owner: %v", err)
+	}
+	f.ramp(t, 100)
+	epoch, err := f.Enroll(t.Context(), externalUID, f.upload)
+	if err != nil || epoch != 2 {
+		t.Fatalf("first move = %d, %v", epoch, err)
+	}
+	f.ramp(t, 0)
+	if again, err := f.Enroll(t.Context(), externalUID, f.upload); err != nil || again != epoch {
+		t.Fatalf("a lowered percent must not stop an enrolled owner: %d, %v", again, err)
+	}
+	for _, doc := range []externalRow{nil, {"schema_version": 1, "environment": "prod", "open": false}} {
+		if doc == nil {
+			if _, err := f.db.Raw.Doc("rollout_cohorts/" + IntakeDocument).Delete(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			f.put(t, "rollout_cohorts/"+IntakeDocument, doc)
+		}
+		if _, err := f.Enroll(t.Context(), externalUID, f.upload); !errors.Is(err, queue.ErrState) {
+			t.Fatalf("paused intake admitted an enrolled owner: %v", err)
+		}
+	}
+	if owner := f.get(t, f.owner); owner["batch_engine"] != "to_go" || owner["batch_engine_epoch"] != int64(2) {
+		t.Fatalf("pause or percent moved the owner: %v", owner)
 	}
 }

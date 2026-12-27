@@ -26,10 +26,13 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, TypeAdapter, Valida
 
 from config.plan_catalog import allocation_limit
 from database import conversations, fair_use, legal_holds, support_actions, user_usage, users
+from database.conversation_disclosure import disclose
+from utils.conversations import media_disclosure
 from database.support_actions import ActionContext, ActionRecord
 from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline.owner_cancel import CancelDisabled
-from utils.support import account, dsar_export, held_uploads, holds, retention, staging_sweep, transcription_credit
+from utils.support import account, dsar_export, early_recordings, held_uploads, holds, retention, transcription_credit
+from utils.support import staging_sweep, uploads
 from utils.support_api_auth import OperatorContext, SupportCaller, get_operator_context, get_support_caller
 from utils.support_trace import project_support_trace
 
@@ -70,6 +73,7 @@ _SEGMENT_FIELDS = ('id', 'text', 'speaker', 'speaker_id', 'is_user', 'person_id'
 _COMMAND_ERRORS = (
     holds.HoldCommandError,
     transcription_credit.CreditCommandError,
+    early_recordings.EarlyRecordingsCommandError,
     dsar_export.DsarExportError,
     retention.RetentionCheckError,
     held_uploads.HeldUploadError,
@@ -122,6 +126,15 @@ class CreditGrantBody(_Body):
 
 class CreditRevokeBody(_Body):
     grant_id: str = Field(min_length=1, max_length=200)
+
+
+class EarlyRecordingsOpenBody(_Body):
+    recordings: list[str] = Field(min_length=1, max_length=early_recordings.MAX_RECORDINGS)
+    sha256: str | None = Field(default=None, max_length=64)
+
+
+class EarlyRecordingsUndoBody(_Body):
+    pass
 
 
 class HeldUploadCancelBody(_Body):
@@ -475,6 +488,11 @@ def show_conversation(
         conversation = conversations.get_conversation(
             args.uid, args.conversation_id, include_transcript_decode_status=True
         )
+        if conversation and not media_disclosure.is_visible(args.uid, args.conversation_id, conversation):
+            conversation = None
+        if conversation:
+            conversation = media_disclosure.project_card(args.uid, args.conversation_id, conversation)
+        conversation = disclose(args.uid, conversation).row
         if not conversation:
             record.summary = {'found': False}
             raise HTTPException(status_code=404, detail='Conversation not found')
@@ -653,6 +671,54 @@ def credit_revoke(
     )
 
 
+@router.get('/early-recordings/{uid}')
+def early_recordings_status(
+    uid: str,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    return run_action(caller, operator, 'early-recordings status', {'uid': _uid(uid)}, early_recordings.status)
+
+
+@router.post('/early-recordings/{uid}/open')
+def early_recordings_open(
+    uid: str,
+    body: EarlyRecordingsOpenBody,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    approval_id = _approval(body, required=True)
+    return run_action(
+        caller,
+        operator,
+        'early-recordings open',
+        {'uid': _uid(uid), 'recordings': body.recordings, 'sha256': body.sha256},
+        early_recordings.open_listed,
+        apply=body.apply,
+        attributes={'approval_id': approval_id},
+    )
+
+
+@router.post('/early-recordings/{uid}/undo')
+def early_recordings_undo(
+    uid: str,
+    body: EarlyRecordingsUndoBody,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    # Undoing only closes recordings again, so it needs no approval; one given is recorded.
+    approval_id = _approval(body, required=False)
+    return run_action(
+        caller,
+        operator,
+        'early-recordings undo',
+        {'uid': _uid(uid)},
+        early_recordings.undo,
+        apply=body.apply,
+        attributes={'approval_id': approval_id},
+    )
+
+
 @router.post('/dsar/{uid}/export')
 def dsar_export_account(
     uid: str,
@@ -688,6 +754,15 @@ def dsar_export_account(
         apply=body.apply,
         attributes={'approval_id': approval_id, 'approval_note_id': approval_note_id},
     )
+
+
+@router.get('/uploads/{uid}')
+def upload_status(
+    uid: str,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    return run_action(caller, operator, 'uploads status', {'uid': _uid(uid)}, uploads.status)
 
 
 @router.get('/held-uploads/{uid}')

@@ -9,7 +9,9 @@ from typing import Any, List, Optional
 from database._client import db as firestore_db
 from utils.model_text import format_date, format_instant, truncation_note
 from utils.user_clock import clock_for_uid
+from utils.memory.compatibility_reads import memory_sort_key
 from utils.memory.memory_service import MemoryService
+from utils.memory_search_coverage import INCOMPLETE_RESULTS_NOTE, incomplete_empty_message, track_search_coverage
 from utils.retrieval.tool_services.conversations import parse_iso_date
 from utils.retrieval.safety import safe_isoformat
 from utils.retrieval.memory_evidence import MAX_MEMORY_EVIDENCE_CHARS, format_memory_evidence, render_memory_evidence
@@ -17,6 +19,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 _MEMORY_TRUNCATION_RESERVE = 256
+# Old rows can carry an updated_at slightly before their created_at.
+_MEMORY_CLOCK_SLACK_SECONDS = 24 * 60 * 60
 
 
 def _memory_truncation_suffix(shown: int) -> str:
@@ -80,9 +84,8 @@ def get_memories_text(
         while scan_offset < max_scan and len(visible) < target_end:
             batch_limit = min(500, max_scan - scan_offset)
             fetch_limit = target_end if scan_offset == 0 else batch_limit
-            batch = service.read(uid, limit=fetch_limit, offset=scan_offset, now=now)
-            if not batch:
-                break
+            with track_search_coverage() as coverage:
+                batch = service.read(uid, limit=fetch_limit, offset=scan_offset, now=now)
             scan_offset += len(batch)
             for memory in batch:
                 if memory.is_locked or getattr(memory, 'user_review', None) is False:
@@ -94,7 +97,16 @@ def get_memories_text(
                     continue
                 visible.append(memory)
             if len(batch) < fetch_limit:
+                scan_truncated = not coverage.complete
                 break
+            # Rows come newest-updated first and are not created after their last update, so once the walk is
+            # older than start_date no later row can match. Each further page would re-read the whole prefix.
+            if start_dt and -memory_sort_key(batch[-1])[0] < start_dt.timestamp() - _MEMORY_CLOCK_SLACK_SECONDS:
+                break
+        else:
+            # A short read or an exhausted date range breaks above. Hitting the
+            # window before filling the requested page proves neither.
+            scan_truncated = scan_offset >= max_scan and len(visible) < offset + limit
         memories = visible[offset:target_end]
     except Exception as e:
         logger.error("get_memories_text failed uid=%s (error_type=%s)", uid, type(e).__name__)
@@ -168,7 +180,7 @@ def search_memories_text(
     """Semantic vector search for memories, formatted as LLM-ready text."""
     # Preserve request compatibility while all searches use the current view.
     _ = view, as_of
-    logger.info(f"search_memories_text - uid: {uid}, query: {query}, limit: {limit}")
+    logger.info("search_memories_text - uid: %s, limit: %s", uid, limit)
 
     limit = max(1, min(limit, 20))
 
@@ -177,9 +189,12 @@ def search_memories_text(
     clock = clock_for_uid(uid)
 
     try:
-        matches = MemoryService(db_client=firestore_db).search(uid, query, limit=limit)
+        with track_search_coverage() as coverage:
+            matches = MemoryService(db_client=firestore_db).search(uid, query, limit=limit)
         matches = [match for match in matches if not match.memory.is_locked]
         if not matches:
+            if not coverage.complete:
+                return incomplete_empty_message(query)
             return f"No memories found matching '{query}'."
         records = []
         for match in matches:
@@ -217,6 +232,8 @@ def search_memories_text(
                     }
                 )
 
+        if not coverage.complete:
+            result += INCOMPLETE_RESULTS_NOTE
         if len(included_indices) < len(records):
             result += _memory_truncation_suffix(len(included_indices))
         return result

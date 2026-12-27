@@ -145,7 +145,7 @@ async def test_record_wait_reason_retains_custody_without_alias(monkeypatch, cap
     record = '-' if case == 'mismatch' else content[:16]
     branch, memo = {
         'reservation': ('conversation', 'miss'),
-        'missing_jobs': ('conversation', 'miss'),
+        'missing_jobs': ('conversation', 'off'),
         'uncovered': ('coverage', 'miss'),
     }.get(case, ('-', '-'))
     # The bounded branch and memo state are appended; no identifier joins them.
@@ -155,9 +155,9 @@ async def test_record_wait_reason_retains_custody_without_alias(monkeypatch, cap
     assert uid not in messages[0] and conversation not in messages[0]
 
 
-async def test_conversation_level_wait_is_memoized_and_repeated_without_upload_work(record_wait_memo):
+async def test_reservation_wait_is_memoized_and_repeated_without_upload_work(record_wait_memo):
     response = await live_upload.conversation_pending(
-        live_upload.RecordUploadWait.RECORD_JOBS_MISSING, 'synthetic-owner', 'synthetic-conversation'
+        live_upload.RecordUploadWait.RESERVATION_PENDING, 'synthetic-owner', 'synthetic-conversation'
     )
     assert response.status_code == 503
     repeated = await live_upload.memoized_record_wait('synthetic-owner', 'synthetic-conversation')
@@ -176,8 +176,10 @@ async def test_content_level_wait_is_not_memoized(record_wait_memo):
     assert await live_upload.memoized_record_wait('synthetic-owner', 'synthetic-conversation') is None
 
 
-async def test_unknown_or_missing_memo_falls_through(record_wait_memo):
-    record_wait_memo[('synthetic-owner', 'synthetic-conversation')] = 'not-a-reason'
+@pytest.mark.parametrize('reason', ['not-a-reason', 'record_jobs_missing'])
+async def test_unknown_or_stale_memo_falls_through(record_wait_memo, reason):
+    record_wait_memo[('synthetic-owner', 'synthetic-conversation')] = reason
+    assert not await live_upload.has_conversation_wait_hint('synthetic-owner', 'synthetic-conversation')
     assert await live_upload.memoized_record_wait('synthetic-owner', 'synthetic-conversation') is None
     assert await live_upload.memoized_record_wait('synthetic-owner', None) is None
 

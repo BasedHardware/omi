@@ -37,8 +37,9 @@ type RouteKey struct{ Method, Pattern string }
 
 // Binding is the only part of a route supplied by a constructor.
 type Binding struct {
-	Handle apix.HandlerFunc
-	Verify apix.SignedVerifier
+	Handle  apix.HandlerFunc
+	Verify  apix.SignedVerifier
+	Refused func(apix.Refusal) (header map[string]string, body any)
 }
 
 // UnitDescriptor declares routes without constructing dependencies. Mode covers
@@ -78,12 +79,17 @@ func registeredUnits() registry {
 		mixed((*batch).folders),
 		mixed((*batch).goals),
 		mixed((*batch).insights),
+		full((*batch).integrationCallback),
+		full((*batch).integrationURL),
+		full((*batch).integrationWrites),
 		full((*batch).integrations),
 		readUnit(mcpoauth.HostedReads(nil, nil, "", false), (*batch).mcpHosted, mcpoauth.WaitPath),
 		readUnit(mcpoauth.MetadataDeclaration(), (*batch).mcpMetadata),
 		reads((*batch).memories),
+		full((*batch).memoryHistory),
+		full((*batch).memoryList),
+		full((*batch).memorySearch),
 		full((*batch).phone),
-		full((*batch).pilot),
 		reads((*batch).review),
 		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
 		readUnit(transcribehttp.AvailabilityDeclaration(), (*batch).sttAvailability),
@@ -92,8 +98,14 @@ func registeredUnits() registry {
 		receiptsWait(),
 		statusPoll(),
 		full((*batch).syncUpload),
+		full((*batch).taskAsana),
+		full((*batch).taskCallback),
+		full((*batch).taskClickUp),
 		readUnit(taskintegrations.ReadsDeclaration(), (*batch).taskIntegrationReads),
+		full((*batch).taskOAuth),
 		taskPresence(),
+		full((*batch).taskProvider),
+		full((*batch).taskSettings),
 		mixed((*batch).telemetry),
 		readUnit(updates.Declaration(), (*batch).updates,
 			"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
@@ -106,6 +118,7 @@ func registeredUnits() registry {
 		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
 		full((*batch).userAudio),
 		full((*batch).workstreams),
+		full((*batch).xAccount),
 	}
 }
 
@@ -242,15 +255,14 @@ func (d UnitDescriptor) selectFor(mode SelectionMode, writes map[RouteKey]bool) 
 
 // narrow selects a unit for ModeRoutes. A unit owning no listed route is the read-only
 // selection. A unit owning one is built with full wiring and binds only its listed
-// routes and its read-only-eligible routes. pilot (a parity fixture that persists
-// nothing) and DELETE routes are never listed.
+// routes and its read-only-eligible routes. DELETE routes are never listed.
 func (d UnitDescriptor) narrow(writes map[RouteKey]bool) (UnitDescriptor, int, error) {
 	var keep []apix.Route
 	listed := 0
 	for _, r := range d.Declaration.Routes {
 		switch {
 		case writes[RouteKey{r.Method, r.Pattern}]:
-			if d.Declaration.Name == "pilot" || r.Method == http.MethodDelete {
+			if r.Method == http.MethodDelete {
 				return UnitDescriptor{}, 0, fmt.Errorf("%s: %s %s cannot be served writable", d.Declaration.Name, r.Method, r.Pattern)
 			}
 			listed++
@@ -326,6 +338,7 @@ func (d UnitDescriptor) bind(deps *batch) (apix.Unit, error) {
 		}
 		u.Routes[i].Handle = b.Handle
 		u.Routes[i].Verify = b.Verify
+		u.Routes[i].Refused = b.Refused
 	}
 	return u, nil
 }

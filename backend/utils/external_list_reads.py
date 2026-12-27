@@ -16,15 +16,17 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import Request, Response
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException
 
 from database import redis_db, action_item_versions
+from database.conversation_markers import ConversationMarkersUnavailable, MarkerReadUnavailable, has_markers
 from utils import external_polling_cache as polling_cache
 from utils.encryption import derive_key
 from utils.executors import db_executor, submit_with_context
 from utils.mcp_server.cursors import decode_cursor
 from utils.mcp_server.errors import ToolExecutionError
 from utils.observability.external_lists import EXTERNAL_LIST_CACHE_TOTAL, observe_action_items_rows
-from utils.other.list_budget import ListReadBudget, list_read_budget_for_request
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, list_read_budget_for_request
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -303,6 +305,20 @@ def _queue_population(entry: _Entry, response: Response) -> None:
     future.add_done_callback(completed)
 
 
+def _list_failure_reason(error: BaseException | None) -> str:
+    # Tool and HTTP wrappers preserve the original cause. A marker lookup may have failed on a budget charge.
+    reason = 'other'
+    for _ in range(8):
+        if error is None:
+            break
+        if isinstance(error, ListReadBudgetExhausted):
+            return 'budget'
+        if isinstance(error, MarkerReadUnavailable):
+            reason = 'marker_read'
+        error = error.__cause__
+    return reason
+
+
 class ExternalListCacheRoute(APIRoute):
     """Capture bytes only after FastAPI has applied response-model validation."""
 
@@ -314,6 +330,10 @@ class ExternalListCacheRoute(APIRoute):
             try:
                 response = await original(request)
                 return response
+            except HTTPException as exc:
+                if exc.status_code == 503:
+                    request.state.list_failure_reason = _list_failure_reason(exc)
+                raise
             finally:
                 entry = getattr(request.state, 'external_list_cache_entry', None)
                 if entry is not None:
@@ -399,7 +419,7 @@ def cached_external_list(
             # read_page. Never reuse a response past those independent gates.
             return None
     budget = parameters.get('budget')
-    return cached_list_response(
+    cached = cached_list_response(
         request,
         response,
         uid=context.uid,
@@ -407,6 +427,15 @@ def cached_external_list(
         query=query,
         max_documents=budget.max_documents if budget is not None else None,
     )
+    if cached is not None and request.url.path in {'/v1/dev/user/memories', '/v1/mcp/memories'}:
+        # The released wire models omit evidence. Re-read the source if this owner
+        # has any markers or if absence cannot be confirmed.
+        try:
+            if bytes(cached.body) != b'[]' and has_markers(context.uid, budget=budget):
+                return None
+        except ConversationMarkersUnavailable:
+            return None
+    return cached
 
 
 def developer_conversation_offset_budget(

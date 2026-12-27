@@ -217,6 +217,7 @@ def health_server(
         registry.register(collector)
     for collector in RESULT_RESERVATION_COLLECTORS:
         registry.register(collector)
+    TRANSITIONS.labels('empty_asr_attempt', 'gpu_worker')  # Distinguish zero events from an incomplete canary scrape.
     registry.register(TRANSITIONS)
     registry.register(DURATION)
     registry.register(LABELS)

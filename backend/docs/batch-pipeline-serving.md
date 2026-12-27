@@ -254,7 +254,9 @@ Inside the cohort, selection reads `BATCH_VENDOR_ROUTE_TABLE` (schema in
 (`config/stt_provider_policy.py`), skips unhealthy vendors, sends the GPU floor share
 (`gpu_floor_percent`, a stable owner bucket independent of the ramp) to GPU wherever GPU is
 capable, then takes the cheapest (or, for an ordered table, the first) remaining route that is not
-failover-only. `failover_only` is a per-table choice. Since 2026-12-18 (`ja-modulate-1218`, SCA-3656) the
+failover-only. `failover_only` is a per-table choice. Since 2026-12-25 (`he-soniox-1225`) Hebrew (`he`) starts on
+Soniox too, for uploads and for native recordings (`record_provider.TABLE_ROUTED_LANGUAGES`; other native
+recordings Parakeet cannot serve still start on Modulate, whatever their row says). Since 2026-12-18 (SCA-3656) the
 prod table starts CJK and code-switched audio (`und`, which is how `multi`/unknown units reach vendor selection,
 plus `zh`, `ko`, `yue`, `vi`, `th`) on Soniox, while Japanese (`ja`) joins every other language Parakeet cannot
 serve on Modulate (the provider stage's strict-VAD speech floor applies to both vendors). Until then
@@ -1352,9 +1354,11 @@ the kill switch; negative, NaN or above 3600 keeps 900):
   once the cursor is strictly past the mark. Desync requires keyset pagination:
   with `BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED=false` every page is the
   head, so offset, backoff and pass bounds stay off.
-- **Offset.** A process's first discovery page starts at a hashed point between
-  the oldest persisted/ready commit and now. The hash covers host, pid and
-  start time, and the seed costs one 1-row read. The page still
+- **Offset.** A process's first discovery page starts at the commit time of a
+  random persisted/ready row (one 1-row read in key order), so every open row is
+  equally likely to be read however many rows its day committed
+  ([why](listen_pusher_pipeline/changes/2026-12-22-followup-random-row-start.md)). A store without
+  that read uses a hashed point between the oldest commit and now. The page still
   wraps to the head at its end, and every pass also wraps as soon as its cursor
   reaches rows committed after that pass began (a high-water mark, re-armed
   on each wrap). Arrivals that keep every page full can therefore neither

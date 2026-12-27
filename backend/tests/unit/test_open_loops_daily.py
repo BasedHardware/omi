@@ -137,9 +137,9 @@ def _seed_loops(pass_env, loops):
         upsert_loop(UID, loop, firestore_client=pass_env.fake)
 
 
-def _run(pass_env, llm, **kwargs):
+def _run(pass_env, llm, *, tz='UTC', **kwargs):
     return daily.run_daily_pass(
-        UID, date_str=DATE_STR, tz='UTC', now=NOW, firestore_client=pass_env.fake, llm=llm, **kwargs
+        UID, date_str=DATE_STR, tz=tz, now=NOW, firestore_client=pass_env.fake, llm=llm, **kwargs
     )
 
 
@@ -730,6 +730,7 @@ def test_merge_donor_locked_and_discarded_rows_never_contribute():
         {'id': 'donor', 'sync_merged_into': 'target', 'structured': {'title': 'Donor'}},
         {'id': 'locked', 'is_locked': True, 'structured': {'title': 'Locked'}},
         {'id': 'discarded', 'discarded': True, 'structured': {'title': 'Discarded'}},
+        {'id': 'quiet', 'v3_quiet_repair': True, 'structured': {'title': 'Quiet'}},
         {'id': 'kept', 'structured': {'title': 'Kept'}},
     ]
     assert [row['id'] for row in daily.eligible_day_rows(UID, rows)] == ['kept']
@@ -747,3 +748,29 @@ def test_parse_model_output_tolerates_fences_and_rejects_prose():
     assert daily.parse_model_output('```json\n{"loops": []}\n```') == {'loops': []}
     assert daily.parse_model_output('sounds good!') is None
     assert daily.parse_model_output(SimpleNamespace(content='{"surface": []}')) == {'surface': []}
+
+
+@pytest.mark.parametrize('status_fields', [{}, {'status': None}])
+def test_inactive_tasks_do_not_take_daily_prompt_slots(pass_env, monkeypatch, status_fields):
+    pass_env.tasks[0].update(status_fields)
+    pass_env.tasks[:0] = [
+        {'id': 'old', 'status': 'cancelled', 'completed': False},
+        {'id': 'replaced', 'status': 'superseded', 'completed': False},
+    ]
+    monkeypatch.setattr(store, 'OPEN_TASKS_PROMPT_CAP', 1)
+    llm = FakeLLM()
+    assert _run(pass_env, llm) == daily.RAN
+    payload = json.loads(llm.messages[1]['content'].split('INPUT (JSON):\n', 1)[1])
+    assert [task['task_id'] for task in payload['open_tasks']] == ['t1']
+
+
+@pytest.mark.parametrize(
+    'tz,created_hour,age',
+    [('Asia/Tokyo', 16, 1), ('America/Los_Angeles', 2, 3)],
+)
+def test_task_age_uses_the_same_local_calendar_as_the_review(pass_env, tz, created_hour, age):
+    pass_env.tasks[0]['created_at'] = NOW.replace(day=24, hour=created_hour)
+    llm = FakeLLM()
+    assert _run(pass_env, llm, tz=tz) == daily.RAN
+    payload = json.loads(llm.messages[1]['content'].split('INPUT (JSON):\n', 1)[1])
+    assert payload['open_tasks'][0]['age_days'] == age

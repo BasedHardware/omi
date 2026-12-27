@@ -150,6 +150,7 @@ def conv():
         "utils.memory.canonical_activation": canonical_activation_stub,
         "utils.memory.retraction_scope": retraction_scope_stub,
         "utils.memory.canonical_memory_adapter": canonical_adapter_stub,
+        "utils.memory.short_term_lifecycle": AutoMockModule("utils.memory.short_term_lifecycle"),
         # utils.request_validation
         "utils.request_validation": request_validation_stub,
     }

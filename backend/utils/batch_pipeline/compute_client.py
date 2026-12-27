@@ -17,7 +17,9 @@ from urllib.request import Request
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
+from config.batch_pipeline_providers import phrase_canary_expired
 from utils.batch_pipeline.contracts import LeasedWork
+from utils.batch_pipeline.worker_metrics import VOCABULARY_REQUESTS
 
 logger = logging.getLogger(__name__)
 
@@ -267,7 +269,7 @@ class ComputeClient:
 
     def __call__(self, leases: list[LeasedWork]) -> dict:
         token = self._admission_bearer()
-        sink = _vocabulary_sink
+        sink = None if phrase_canary_expired() else _vocabulary_sink
         limit = VOCABULARY_RECEIPT_MAX_BYTES if sink is not None else RECEIPT_MAX_BYTES
         body = {
             'stage': self.stage,
@@ -280,6 +282,7 @@ class ComputeClient:
         }
         if sink is not None:
             headers[VOCABULARY_HEADER] = '1'
+            VOCABULARY_REQUESTS.inc()
         request = Request(self.url, data=json.dumps(body).encode(), method='POST', headers=headers)
         try:
             with self._post(request, timeout=AUTHORIZE_TIMEOUT_SECONDS, retry_stale_socket=True) as response:

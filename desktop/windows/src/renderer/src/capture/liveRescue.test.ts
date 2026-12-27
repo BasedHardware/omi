@@ -11,7 +11,11 @@ import {
   segmentsToTranscript,
   createSegmentRetainer
 } from './liveRescue'
-import type { BackendSegment } from '../../../shared/types'
+import {
+  LISTEN_HANDSHAKE_TIMEOUT_MS,
+  LISTEN_RECONNECT_MAX_BYTES,
+  type BackendSegment
+} from '../../../shared/types'
 
 describe('connectionWasStable', () => {
   it('is false for a socket that never opened', () => {
@@ -58,6 +62,19 @@ describe('reconnectDelayJitteredMs', () => {
 
   it('stays capped at 32s(+jitter) even for a rate-limited drop', () => {
     expect(reconnectDelayJitteredMs(9, { rateLimited: true, rand: () => 0 })).toBe(32000)
+  })
+})
+
+describe('reconnect audio buffer', () => {
+  it('holds 11.52 MB, enough for the slowest possible reconnect schedule', () => {
+    let worstMs = 0
+    for (let n = 1; n <= MAX_RECONNECT_ATTEMPTS; n++) {
+      worstMs += reconnectDelayJitteredMs(n, { rateLimited: true, rand: () => 1 })
+      worstMs += LISTEN_HANDSHAKE_TIMEOUT_MS
+    }
+    expect(worstMs).toBe(336_000)
+    expect(LISTEN_RECONNECT_MAX_BYTES).toBe(11_520_000)
+    expect(LISTEN_RECONNECT_MAX_BYTES / 32_000).toBeGreaterThan(worstMs / 1000)
   })
 })
 

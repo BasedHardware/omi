@@ -95,7 +95,7 @@ var (
 	ErrLease = errors.New("queue: lease lost")
 	// ErrState means the job is not in a state that allows the operation.
 	ErrState = errors.New("queue: job state conflict")
-	// ErrDeferred means the claim was put off by a busy lock.
+	// ErrDeferred means the claim or TrySubject was put off by a busy lock.
 	ErrDeferred = errors.New("queue: claim deferred")
 	// ErrCapacity means too many resumes are already scheduled on this replica.
 	ErrCapacity = errors.New("queue: live resume capacity exhausted")

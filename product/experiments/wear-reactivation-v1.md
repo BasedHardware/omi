@@ -1,5 +1,7 @@
 # Wear reactivation sequence (`wear-reactivation-v1`)
 
+**Closed 2026-12-25 by Nik: unsuccessful, rule off.** The outcome is in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 Nik asked for this on 2026-12-17: everyone who stops wearing the pendant gets a separate sequence
 of pushes and emails about what is new, Omi for Mac and integrations, always on, until most of
 them wear it again. This file covers the push half. Omi Support owns the emails and uses the same
@@ -11,8 +13,7 @@ after the other wear passes.
 ## Who
 
 Every account with proven pendant history, on any plan, whose newest pendant recording ended 72
-hours ago or more: the owners who had already stopped at launch (about 21,000 by a 1,500-account
-sample on 2026-12-17) and everyone who stops later.
+hours ago or more: the owners who had already stopped at launch and everyone who stops later.
 
 Proven means a conversation of a pendant source (`omi`, `friend`) that the phone app relayed and
 named its platform on, or one cut from a recording it relayed. A client that names no source is
@@ -21,9 +22,8 @@ since 2026-06-25: an owner whose last recording is older than that cannot be tol
 phone-microphone user and is left out.
 
 Owners from before that date come from the owner list Omi Support keeps (every account that ever
-sent a pendant device event to PostHog, about 30,000 on 2026-12-17): at launch a one-off run put
-them into the index, about 12,100 with an older pendant conversation and about 2,300 with none,
-whose silence is counted from their last device event. An indexed owner stays one, with or without
+sent a pendant device event to PostHog): at launch a one-off run put them into the index, with or
+without an older pendant conversation. For those with none, silence is counted from their last device event. An indexed owner stays one, with or without
 a pendant conversation.
 
 The server keeps no pairing record, so a sweep walks `users` in key order, a slice per pass, reads
@@ -120,8 +120,8 @@ Launch: dry run for a day of passes, then on at 3,000 a day, then towards 10,000
 errors and lost push tokens stay flat.
 
 The first steps went out from the Studio on 2026-12-17 and 18, before the server took over, so
-about 18,000 owners fall due for step 2 on the same UTC day (2026-12-22), about 3,600 of them in
-one time zone's morning. That is why the ceiling is above 10,000 and a step has four hours to go
+many owners fall due for step 2 on the same UTC day (2026-12-22), a large share of them in one time
+zone's morning. That is why the ceiling is above 10,000 and a step has four hours to go
 out in.
 
 ## Events

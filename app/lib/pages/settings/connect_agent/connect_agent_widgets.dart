@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/backend/schema/mcp_api_key.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
@@ -66,13 +67,33 @@ class AgentLogo extends StatelessWidget {
 }
 
 /// What an agent's row says under its name. A key the agent has not used yet means the prompt was
-/// not run, not that it is connected.
-String? agentRowSubtitle(BuildContext context, KeyAgent agent, AgentConnections connections) {
+/// not run, not that it is connected. [leadAgentEnabled] shows how the agent takes pendant voice
+/// instead of when it was last used, for an agent that can take it.
+String? agentRowSubtitle(
+  BuildContext context,
+  KeyAgent agent,
+  AgentConnections connections, {
+  bool leadAgentEnabled = false,
+}) {
   final l10n = context.l10n;
-  final key = connections.keyFor(agent);
+  final isLead = connections.leadAgent == agent;
+  final key = isLead ? connections.leadAgentKey : connections.keyFor(agent);
   if (key == null) return null;
   final lastUsed = key.lastUsedAt;
   if (lastUsed == null) return l10n.connectAgentWaitingToConnect;
+  if (leadAgentEnabled && agent.supportsLeadAgent) {
+    final inbox = key.voiceInbox;
+    final ready = inbox?.ready ?? false;
+    final webhook = ready && inbox?.mode == McpVoiceInbox.webhook;
+    if (!isLead) {
+      if (!ready) return l10n.connected;
+      // Every locale keeps the word Webhook and the middle dot, as in leadAgentStatusWebhook.
+      return webhook ? '${l10n.leadAgentStatusVoiceReady} · Webhook' : l10n.leadAgentStatusVoiceReady;
+    }
+    if (!ready) return l10n.pendantButtonNeedsSetup;
+    if (webhook) return l10n.leadAgentStatusWebhook;
+    return inbox?.listening == true ? l10n.leadAgentStatusListening : l10n.leadAgentStatusQueuing;
+  }
   return l10n.connectAgentLastUsed(OmiDateFormat.of(context).timestamp(lastUsed.toLocal()));
 }
 

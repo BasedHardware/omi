@@ -10,7 +10,8 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// types Omi's client ID when Muse asks for it, and approves Omi's consent page; that approval is
 /// the grant. Nothing is made on Omi's side by this sheet.
 ///
-/// When Muse already holds a grant, the sheet also offers Disconnect. Resolves `true` after one.
+/// When Muse already holds a grant, the sheet says so and offers Disconnect, with the setup one tap
+/// away. Resolves `true` after a disconnect.
 Future<bool?> showMuseConnectSheet(
   BuildContext context, {
   required AgentConnectService service,
@@ -34,6 +35,9 @@ class MuseConnectSheet extends StatefulWidget {
 
 class _MuseConnectSheetState extends State<MuseConnectSheet> {
   bool _disconnecting = false;
+
+  /// The person asked to see the setup again while Muse is connected.
+  bool _setupRequested = false;
 
   Future<void> _disconnect() async {
     final connections = widget.connections;
@@ -62,6 +66,7 @@ class _MuseConnectSheetState extends State<MuseConnectSheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final connected = widget.connections?.museConnected ?? false;
+    final showSetup = !connected || _setupRequested;
     final prompt = buildOauthAgentPrompt(widget.service.mcpServerUrl, clientId: museClientId);
     return SingleChildScrollView(
       child: Column(
@@ -82,29 +87,37 @@ class _MuseConnectSheetState extends State<MuseConnectSheet> {
             ],
           ),
           const SizedBox(height: OmiSpacing.lg),
-          AgentSetupStep(number: 1, title: l10n.connectMuseStepPrompt),
-          const SizedBox(height: OmiSpacing.md),
-          AgentSetupStep(number: 2, title: l10n.connectMuseStepClientId, detail: museClientId),
-          const SizedBox(height: OmiSpacing.md),
-          AgentSetupStep(number: 3, title: l10n.connectMuseStepApprove),
-          const SizedBox(height: OmiSpacing.lg),
-          OmiSectionHeader(l10n.prompt),
-          AgentPromptPreview(prompt: prompt, maxHeight: 160),
-          const SizedBox(height: OmiSpacing.lg),
-          OmiButton(
-            key: const ValueKey('connect_muse_copy_prompt'),
-            label: l10n.copyPrompt,
-            icon: Icons.copy,
-            expand: true,
-            onPressed: () => OmiClipboard.copy(context, prompt, what: l10n.prompt),
-          ),
-          const SizedBox(height: OmiSpacing.xs),
-          OmiButton.secondary(
-            key: const ValueKey('connect_muse_copy_client_id'),
-            label: l10n.connectMuseCopyClientId,
-            expand: true,
-            onPressed: () => OmiClipboard.copy(context, museClientId, what: l10n.connectMuseClientIdWhat),
-          ),
+          if (showSetup) ...[
+            AgentSetupStep(number: 1, title: l10n.connectMuseStepPrompt),
+            const SizedBox(height: OmiSpacing.md),
+            AgentSetupStep(number: 2, title: l10n.connectMuseStepClientId, detail: museClientId),
+            const SizedBox(height: OmiSpacing.md),
+            AgentSetupStep(number: 3, title: l10n.connectMuseStepApprove),
+            const SizedBox(height: OmiSpacing.lg),
+            OmiSectionHeader(l10n.prompt),
+            AgentPromptPreview(prompt: prompt, maxHeight: 160),
+            const SizedBox(height: OmiSpacing.lg),
+            OmiButton(
+              key: const ValueKey('connect_muse_copy_prompt'),
+              label: l10n.copyPrompt,
+              icon: Icons.copy,
+              expand: true,
+              onPressed: () => OmiClipboard.copy(context, prompt, what: l10n.prompt),
+            ),
+            const SizedBox(height: OmiSpacing.xs),
+            OmiButton.secondary(
+              key: const ValueKey('connect_muse_copy_client_id'),
+              label: l10n.connectMuseCopyClientId,
+              expand: true,
+              onPressed: () => OmiClipboard.copy(context, museClientId, what: l10n.connectMuseClientIdWhat),
+            ),
+          ] else
+            OmiButton.secondary(
+              key: const ValueKey('connect_muse_show_setup'),
+              label: l10n.setupInstructions,
+              expand: true,
+              onPressed: _disconnecting ? null : () => setState(() => _setupRequested = true),
+            ),
           if (connected) ...[
             const SizedBox(height: OmiSpacing.xs),
             OmiButton.destructive(

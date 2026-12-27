@@ -1,3 +1,4 @@
+import '../support/wal_audio_proof.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -26,7 +27,10 @@ class _Listener implements IWalSyncListener {
 
 const _day = 86400;
 const _mb = 1024 * 1024;
-final _now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+/// A fixed day: near [LocalAudioRetention.keepsUploadWindow]'s dates the sweeps keep more.
+final _now = DateTime.utc(2027, 3).millisecondsSinceEpoch ~/ 1000;
+DateTime _clock() => DateTime.fromMillisecondsSinceEpoch(_now * 1000);
 
 /// A recording that ended [daysAgo] days ago, confirmed [confirmedDaysAgo] days ago.
 Wal _wal(
@@ -47,6 +51,8 @@ Wal _wal(
     status: status,
     storage: storage,
     holdForUser: hold,
+    custodyDigest: confirmedDigest([1]),
+    audioEvidence: status == WalStatus.synced && !onDevice ? WalAudioEvidence.serverAudio : null,
     filePath: 'retention_${end}_$offset.bin',
     syncedAt: syncedAt >= 0 ? syncedAt : _now - ((confirmedDaysAgo ?? daysAgo) * _day).round(),
   );
@@ -75,7 +81,7 @@ void main() {
     }
     expect(eligible(_wal(80, confirmedDaysAgo: 7)), isTrue);
     expect(eligible(_wal(80, confirmedDaysAgo: 60)..markSpeechDetectedNoText()), isTrue);
-    expect(eligible(_wal(80, confirmedDaysAgo: 60)..audioEvidence = WalAudioEvidence.transcriptOnly), isTrue);
+    expect(eligible(_wal(80, confirmedDaysAgo: 60)..audioEvidence = WalAudioEvidence.transcriptOnly), isFalse);
   });
 
   group('selection', () {
@@ -210,6 +216,7 @@ void main() {
       stats = 0;
       sync = LocalWalSyncImpl(
         _Listener(),
+        now: _clock,
         freeDiskBytes: () async => 50 * 1024 * _mb,
         walFileLength: (_) async {
           stats++;
@@ -360,6 +367,7 @@ void main() {
 
     LocalWalSyncImpl ledgerWithPathHook(void Function(String name) onPath) => LocalWalSyncImpl(
           _Listener(),
+          now: _clock,
           freeDiskBytes: () async => 50 * 1024 * _mb,
           retentionPayload: () async => null,
           retentionV2Off: () => false,
@@ -431,6 +439,7 @@ void main() {
       var sweeps = 0;
       final ledger = LocalWalSyncImpl(
         _Listener(),
+        now: _clock,
         freeDiskBytes: () async {
           sweeps++;
           await gate.future;
@@ -518,11 +527,12 @@ void main() {
       row
         ..filePath = name
         ..liveFileWriteId = id;
+      row.custodyDigest = confirmedDigest([7]);
       final file = await File('${documents.path}/$name').writeAsBytes([7]);
       final receipts = await LiveWalReceipt.directory(documents).create();
       final pending = await File('${receipts.path}/$name.json').writeAsString('{}');
       final ledger = LocalWalSyncImpl(_Listener(),
-          loadWals: () async => [row], persistWals: (_) async {}, existingRetentionOff: () async => false);
+          now: _clock, loadWals: () async => [row], persistWals: (_) async {}, existingRetentionOff: () async => false);
       addTearDown(ledger.stop);
       // F1: before startup admission completes (walReady), existing-install retention must not run.
       expect(await ledger.applySyncedCopyRetention(), 0);
@@ -539,7 +549,7 @@ void main() {
     for (final flag in ['true', 'absent', 'unreadable', 'false']) {
       test('existing install retention off=$flag, real file and export/playback leases', () async {
         SharedPreferencesUtil().autoRemoveSyncedCopies = false;
-        final row = _wal(8);
+        final row = _wal(8)..custodyDigest = confirmedDigest();
         final file = await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
         final ledger = LocalWalSyncImpl(_Listener(),
             now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),
@@ -570,7 +580,9 @@ void main() {
 
     test('reclaimed confirmed onDeviceOnly row clears local-only flags in inventory (F2)', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = false;
-      final row = _wal(8)..onDeviceOnly = true;
+      final row = _wal(8)
+        ..onDeviceOnly = true
+        ..custodyDigest = confirmedDigest();
       await File('${documents.path}/${row.filePath}').writeAsBytes([1, 2, 3]);
       final ledger = LocalWalSyncImpl(_Listener(),
           now: () => DateTime.fromMillisecondsSinceEpoch(_now * 1000),

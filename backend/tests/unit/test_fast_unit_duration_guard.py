@@ -5,6 +5,9 @@ from pathlib import Path
 import re
 import sys
 
+import pytest
+import yaml
+
 TESTS_DIR = Path(__file__).resolve().parents[1]
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
@@ -228,3 +231,65 @@ def test_duration_allowlist_has_no_stale_entries():
         'These fast_unit_duration_allowlist.txt entries no longer match a test; delete them so the list only '
         'shrinks:\n  ' + '\n  '.join(stale)
     )
+
+
+# tests/unit/conftest.py parses YAML with libyaml so large manifests stay inside the CPU budget above.
+YAML_DOCUMENT = """
+defaults: &defaults {enabled: yes, ratio: 0.5, octal: 0o17, empty: }
+service:
+  <<: *defaults
+  day: 2026-12-23
+  text: |
+    línea
+"""
+
+
+@pytest.fixture(params=[True, False], ids=['libyaml', 'python'])
+def expected_yaml_loader(request, monkeypatch):
+    if request.param and not yaml.__with_libyaml__:
+        pytest.skip('PyYAML was built without libyaml')
+    monkeypatch.setattr(yaml, '__with_libyaml__', request.param)
+    return yaml.CSafeLoader if request.param else yaml.SafeLoader
+
+
+def test_unit_yaml_safe_loads_pick_the_available_loader(expected_yaml_loader, monkeypatch):
+    used = []
+
+    def construct(loader, node):
+        used.append(type(loader))
+        return loader.construct_scalar(node)
+
+    # monkeypatch the copied dict so the probe tag never leaks into other tests.
+    monkeypatch.setattr(
+        expected_yaml_loader, 'yaml_constructors', {**expected_yaml_loader.yaml_constructors, '!probe': construct}
+    )
+
+    assert yaml.safe_load('!probe a') == 'a'
+    assert list(yaml.safe_load_all('--- !probe a\n--- !probe b\n')) == ['a', 'b']
+    assert used == [expected_yaml_loader] * 3
+
+
+def test_unit_yaml_safe_loads_keep_safeloader_values(expected_yaml_loader):
+    expected = yaml.load(YAML_DOCUMENT, Loader=yaml.SafeLoader)
+
+    assert yaml.safe_load(YAML_DOCUMENT) == expected
+    assert yaml.safe_load(YAML_DOCUMENT.encode()) == expected
+    assert list(yaml.safe_load_all(f'{YAML_DOCUMENT}\n---\n2\n')) == [expected, 2]
+    assert yaml.safe_load('') is None
+
+
+@pytest.mark.parametrize(
+    'source, error',
+    [
+        ('a: b: c', yaml.scanner.ScannerError),
+        ('a: [1, 2', yaml.parser.ParserError),
+        ('a: *missing', yaml.composer.ComposerError),
+        ("!!python/object/apply:builtins.str ['unsafe']", yaml.constructor.ConstructorError),
+    ],
+)
+def test_unit_yaml_safe_loads_keep_error_types(expected_yaml_loader, source, error):
+    with pytest.raises(error) as raised:
+        yaml.safe_load(source)
+
+    assert isinstance(raised.value, yaml.YAMLError)
+    assert raised.value.problem_mark is not None

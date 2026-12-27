@@ -198,7 +198,9 @@ extension SettingsContentView {
     gmailMemoriesSaved = 0
   }
 
-  func readGmail() async {
+  func readGmail() async { await RecordingOwnerScope.forCurrentSession { await importGmail() } }
+
+  private func importGmail() async {
     let readGeneration = gmailReadGeneration
     isReadingGmail = true
     gmailReadError = nil
@@ -302,9 +304,9 @@ extension SettingsContentView {
                 Text(event.summary).scaledFont(size: OmiType.body, weight: .medium).foregroundColor(
                   Ink.primary
                 ).lineLimit(1).help(event.summary)
-                Text(event.startTime).scaledFont(size: OmiType.caption).foregroundColor(Ink.secondary)
+                Text(event.startLabel()).scaledFont(size: OmiType.caption).foregroundColor(Ink.secondary)
                   .lineLimit(1)
-                  .help(event.startTime)
+                  .help(event.startLabel())
                 if !event.attendees.isEmpty {
                   Text("With: \(event.attendees.prefix(3).joined(separator: ", "))").scaledFont(
                     size: 12
@@ -320,7 +322,9 @@ extension SettingsContentView {
     }
   }
 
-  func syncCalendar() async {
+  func syncCalendar() async { await RecordingOwnerScope.forCurrentSession { await importCalendar() } }
+
+  private func importCalendar() async {
     isReadingCalendar = true
     calendarSyncError = nil
     calendarMemoriesCreated = 0

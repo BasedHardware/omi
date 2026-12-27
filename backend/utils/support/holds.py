@@ -16,7 +16,9 @@ can stop. ``place`` therefore also sets a GCS temporary hold and
 on the account's live staging and ``syncing-local`` objects; ``release`` clears
 only objects carrying this hold's marker and restores an operational hold that
 was there first. Re-running ``place`` on an active hold is the idempotent
-backfill. The support service also sweeps session staging daily when scheduled.
+backfill. Chat voice messages and import archives uploaded after a ``place``
+protect themselves (``utils/other/temporary_files.py``). When scheduled, the
+support service also sweeps session staging daily.
 """
 
 from __future__ import annotations
@@ -32,6 +34,14 @@ from google.cloud import storage
 
 from database import legal_holds
 from database.account_deletion_marker import account_deletion_firestore_client
+from database.account_deletion_operational_holds import (
+    LEGAL_HOLD_KEYS,
+    LEGAL_HOLD_OWNER,
+    LEGAL_HOLD_OWNER_KEY,
+    LEGAL_HOLD_PRIOR_KEY,
+    carries_legal_hold as owns_hold,
+    legal_hold_markers,
+)
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.support_actions import ActionContext, ActionRecord, digest
 
@@ -56,18 +66,11 @@ STAGING_PAGE_SIZE = 1000
 STAGING_PATCH_WORKERS = 32
 # Unlimited by default (paginated); setting a positive int enforces a scan cap that refuses silent success.
 STAGING_SCAN_LIMIT: int | None = None
-STAGING_MARKER_KEY = "legal_hold_owner"
-STAGING_MARKER = "support_legal_hold"
-STAGING_PRIOR_HOLD_KEY = "legal_hold_prior_temporary_hold"
+STAGING_MARKER_KEY = LEGAL_HOLD_OWNER_KEY
+STAGING_MARKER = LEGAL_HOLD_OWNER
+STAGING_PRIOR_HOLD_KEY = LEGAL_HOLD_PRIOR_KEY
 STAGING_SWEEP_KEY = "legal_hold_sweep"
-STAGING_METADATA_KEYS = (
-    STAGING_SWEEP_KEY,
-    STAGING_MARKER_KEY,
-    "legal_hold_uid",
-    "legal_hold_ticket",
-    "legal_hold_placed_at",
-    STAGING_PRIOR_HOLD_KEY,
-)
+STAGING_METADATA_KEYS = (STAGING_SWEEP_KEY, *LEGAL_HOLD_KEYS)
 
 
 class HoldCommandError(RuntimeError):
@@ -200,13 +203,14 @@ def _syncing_local_prefixes(uid: str) -> tuple[str, ...]:
     return (
         f"syncing/{uid}/",
         f"_incident-hold-1022/syncing/{uid}/",
+        f"imports/{uid}/",
         f"/tmp/{uid}_",
     )
 
 
 def _syncing_local_blob_owned(name: str, uid: str) -> bool:
     """Exact owner boundary check for ``syncing-local`` (prevents ``/tmp/{uid}_`` prefix collisions)."""
-    if name.startswith(f"syncing/{uid}/") or name.startswith(f"_incident-hold-1022/syncing/{uid}/"):
+    if name.startswith((f"syncing/{uid}/", f"_incident-hold-1022/syncing/{uid}/", f"imports/{uid}/")):
         return True
     parts = str(name).replace("\\", "/").split("/")
     if len(parts) >= 3 and parts[:2] == ["", "tmp"]:
@@ -216,23 +220,30 @@ def _syncing_local_blob_owned(name: str, uid: str) -> bool:
     return False
 
 
-def owns_hold(blob: Any, uid: str) -> bool:
-    metadata = getattr(blob, "metadata", None) or {}
-    return metadata.get(STAGING_MARKER_KEY) == STAGING_MARKER and metadata.get("legal_hold_uid") == uid
+def _stored(blob: Any) -> bool:
+    """A live file, or a hidden version that the ``custom_time`` rule will erase."""
+    return getattr(blob, "time_deleted", None) is None or getattr(blob, "custom_time", None) is not None
 
 
 def _iter_blob_pages(client: Any, bucket: str, prefix: str, *, page_size: int) -> Iterator[list[Any]]:
-    """Yield live GCS blobs one page at a time without loading an entire account into memory."""
-    iterator = client.list_blobs(bucket, prefix=prefix, page_size=page_size)
+    """Yield GCS blobs one page at a time without loading an entire account into memory.
+
+    ``syncing-local`` keeps versions: a delete without a generation only hides a file, and the ``custom_time`` rule
+    erases the hidden version later. Those versions count too.
+    """
+    versions = {"versions": True} if bucket == _syncing_local_bucket() else {}
+    iterator = client.list_blobs(bucket, prefix=prefix, page_size=page_size, **versions)
     pages = getattr(iterator, "pages", None)
     if pages is not None:
         for page in pages:
-            batch = list(page)
+            batch = [blob for blob in page if not versions or _stored(blob)]
             if batch:
                 yield batch
         return
     batch: list[Any] = []
     for blob in iterator:
+        if versions and not _stored(blob):
+            continue
         batch.append(blob)
         if len(batch) >= page_size:
             yield batch
@@ -346,11 +357,7 @@ def _patch_hold_blob(blob: Any, uid: str, ctx: ActionContext, now: datetime, *, 
     metadata = getattr(blob, "metadata", None) or {}
     prior = metadata.get(STAGING_PRIOR_HOLD_KEY) if ours else str(bool(getattr(blob, "temporary_hold", False)))
     blob.metadata = {
-        STAGING_MARKER_KEY: STAGING_MARKER,
-        "legal_hold_uid": uid,
-        "legal_hold_ticket": ctx.ticket,
-        "legal_hold_placed_at": now.isoformat(),
-        STAGING_PRIOR_HOLD_KEY: prior or "False",
+        **legal_hold_markers(uid, ctx.ticket, now, prior or "False"),
         STAGING_SWEEP_KEY: f"{sweep_id}:{blob.generation}" if sweep_id else None,
     }
     blob.temporary_hold = True

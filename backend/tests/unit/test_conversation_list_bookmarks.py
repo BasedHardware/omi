@@ -232,6 +232,7 @@ class _Snap:
 
 
 def test_levers_off_keeps_the_offset_query_untouched(monkeypatch, redis):
+    monkeypatch.setattr(conversations_db.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     _levers(monkeypatch)
     page = {}
     rows = conversations_db._collect_visible_conversation_page(

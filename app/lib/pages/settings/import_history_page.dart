@@ -603,30 +603,34 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
               if (job.status != ImportJobStatus.completed) const SizedBox(width: 6),
               // Status text and date
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      statusText,
-                      style: OmiType.subhead.copyWith(color: statusColor, fontWeight: FontWeight.w600),
-                    ),
-                    if (dateTimeStr.isNotEmpty && job.status == ImportJobStatus.completed)
-                      Text(dateTimeStr, style: OmiType.caption.copyWith(color: OmiColors.textTertiary)),
-                  ],
+                child: OmiActionRow(
+                  gap: 0,
+                  action: job.isCancelling
+                      ? TextButton(
+                          key: ValueKey('refresh_import_${job.jobId}'),
+                          onPressed: _retrySettlement,
+                          child: Text(context.l10n.refresh),
+                        )
+                      : job.isProcessing
+                          ? TextButton(
+                              key: ValueKey('cancel_import_${job.jobId}'),
+                              onPressed: _cancellingJobs.contains(job.jobId) ? null : () => _cancelJob(job),
+                              child: Text(context.l10n.cancel),
+                            )
+                          : null,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        statusText,
+                        style: OmiType.subhead.copyWith(color: statusColor, fontWeight: FontWeight.w600),
+                      ),
+                      if (dateTimeStr.isNotEmpty && job.status == ImportJobStatus.completed)
+                        Text(dateTimeStr, style: OmiType.caption.copyWith(color: OmiColors.textTertiary)),
+                    ],
+                  ),
                 ),
               ),
-              if (job.isCancelling)
-                TextButton(
-                  key: ValueKey('refresh_import_${job.jobId}'),
-                  onPressed: _retrySettlement,
-                  child: Text(context.l10n.refresh),
-                ),
-              if (job.isProcessing)
-                TextButton(
-                  key: ValueKey('cancel_import_${job.jobId}'),
-                  onPressed: _cancellingJobs.contains(job.jobId) ? null : () => _cancelJob(job),
-                  child: Text(context.l10n.cancel),
-                ),
             ],
           ),
           Wrap(
@@ -648,11 +652,13 @@ class _ImportHistoryPageState extends State<ImportHistoryPage> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          context.l10n.nConversations(chip.count),
-                          style: OmiType.footnote.copyWith(
-                            color: chip.skipped ? OmiColors.textSecondary : OmiColors.success,
-                            fontWeight: FontWeight.w500,
+                        Flexible(
+                          child: Text(
+                            context.l10n.nConversations(chip.count),
+                            style: OmiType.footnote.copyWith(
+                              color: chip.skipped ? OmiColors.textSecondary : OmiColors.success,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                         const SizedBox(width: OmiSpacing.xxs),

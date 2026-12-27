@@ -31,6 +31,19 @@ class RecoveryIngestFenced(RuntimeError):
     """An expired/replaced recovery attempt cannot append conversation content."""
 
 
+def _playback_owed(survivors: list, incoming: dict, prior: dict) -> bool | list[dict]:
+    """Which of the piece's audio its conversation still needs: True for all of it, else the spans it kept.
+
+    The words commit before the audio is uploaded. If the upload then fails, the replay finds every word
+    already stored and keeps none of them, so the first pass has to record what the upload owes.
+    """
+    if not survivors:
+        return prior.get('playback') or []
+    if len(survivors) == len(incoming.get('transcript_segments') or []):
+        return True
+    return [{key: segment[key] for key in ('start', 'end', 'timestamp') if key in segment} for segment in survivors]
+
+
 def ingest_hooks(uid: str, context: dict, incoming: dict):
     ref = (
         get_firestore_client()
@@ -56,7 +69,7 @@ def ingest_hooks(uid: str, context: dict, incoming: dict):
         current.update(row.get('piece_ingests') or {})
 
     def after(transaction, assigned):
-        conversation, created, _ = assigned
+        conversation, created, survivors = assigned
         cid = conversation['id']
         response: dict[str, Any] = {'new_memories': [], 'updated_memories': []}
         repeat = conversation.get('_sync_lineage_repeat_only')
@@ -66,6 +79,8 @@ def ingest_hooks(uid: str, context: dict, incoming: dict):
             not repeat or conversation.get('_sync_lineage_completion_pending')
         ):
             response['_merged'] = {cid: incoming.get('language')}
+        playback = _playback_owed(survivors, incoming, current.get(piece) or {})
+        context['playback'] = playback
         current[piece] = {
             **{k: v for k, v in context['receipt'].items() if k != 'provider_result'},
             'state': 'transcribed',
@@ -73,6 +88,7 @@ def ingest_hooks(uid: str, context: dict, incoming: dict):
             'response': response,
             'lineage_anchor': incoming['id'],
             'conversation_id': cid,
+            'playback': playback,
         }
         # No reads here: assignment has already staged its conversation writes.
         transaction.update(ref, {'piece_ingests': dict(current)})

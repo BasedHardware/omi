@@ -17,10 +17,13 @@ from routers import conversations as conversation_routes
 from routers import conversations_v3_tasks as task_routes
 from utils.conversations.v3 import service, triggers
 from utils.conversations import process_conversation as process_pipeline
+from utils.conversations import media_disclosure
 from utils.conversations import merge_conversations as merger
 from utils import entity_pages
 from database import conversations as conversations_db, mcp_conversation_pages
 from utils.mcp_server.handlers import conversations as mcp_handlers
+
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 AT = datetime(2026, 11, 16, tzinfo=timezone.utc)
 
@@ -41,6 +44,8 @@ def source(cid='r', **updates):
 @pytest.fixture
 def builder(monkeypatch):
     committed, messages = [], []
+    # Keep the real outline language selection, with no stored owner preference or Firestore read.
+    monkeypatch.setattr(service.owner_language, 'cached_language_preference', lambda uid: '')
     monkeypatch.setattr(service.context, 'outline_sources', lambda *a: ({}, [], []))
 
     async def blocking(pool, fn, *args, **kwargs):
@@ -156,6 +161,12 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
     monkeypatch.setattr(conversation_routes, 'live_recap_enabled', lambda uid: False)
     monkeypatch.setattr(conversation_routes.transcribing_hold, 'read_admissions', lambda *a: {})
     monkeypatch.setattr(conversations_db, 'get_mcp_conversations_by_id', lambda *a, **kw: [deepcopy(fallback)])
+    claimed = {
+        **recording,
+        'claims': [{'conversation_id': cid, 'start': fallback['started_at'], 'end': fallback['finished_at']}],
+        'updated_at': end,
+    }
+    monkeypatch.setattr(media_disclosure, '_load_page', lambda client, user, ids, budget: {'r': (claimed, False)})
     prepare = AsyncMock(return_value=None)
     monkeypatch.setattr(conversation_routes.v3_summary, 'prepare', prepare)
     create_task = Mock(return_value=True)
@@ -628,6 +639,8 @@ async def test_sweeper_filters_age_in_query_and_cursors_past_1000(monkeypatch):
 
 @pytest.mark.parametrize('surface', ['mcp_list', 'developer_list', 'mcp_by_id', 'entity_page'])
 def test_projected_product_surfaces_exclude_recordings(monkeypatch, surface):
+    monkeypatch.setattr(conversations_db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     rows = {
         '/users/u/conversations/'
         + cid: dict(
@@ -651,8 +664,9 @@ def test_projected_product_surfaces_exclude_recordings(monkeypatch, surface):
             'u', ['recording', 'hidden-talk'], include_transcript=False, firestore_client=client
         )
     elif surface == 'entity_page':
+        monkeypatch.setattr(entity_pages.store, 'client', lambda: client)
         monkeypatch.setattr(entity_pages.store, 'user', lambda uid: client.collection('users').document(uid))
-        result = list(entity_pages._entity_page_conversation_page('u').values())
+        result = list(entity_pages._entity_page_conversation_page('u')[0].values())
     else:
         result, _ = mcp_handlers.conversation_cards_page_core('u', limit=10, cursor_kind=surface)
     assert [r['id'] for r in result] == ['hidden-talk']
@@ -894,6 +908,7 @@ def test_merge_stub_preserves_manual_intent_even_without_requested_reprocess(mon
     }
     monkeypatch.setattr(merger.conversations_db, 'get_conversation', lambda uid, cid: rows[cid])
     monkeypatch.setattr(merger, '_collect_all_photos', lambda *a: [])
+    monkeypatch.setattr(merger, '_copy_audio_chunks_for_merge', lambda *a, **kw: [])
     captured = []
 
     def stub(uid, payload):
@@ -1055,6 +1070,7 @@ async def test_missing_transcript_blob_is_unreadable_and_settles_without_a_windo
 
 @pytest.mark.asyncio
 async def test_processing_and_purge_sweeps_cursor_past_errors_and_1000_rows(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', 'false')
     rows = {}
     for i in range(1001):
         rows[f'/users/u{i:04}/conversations/process'] = {'v3_process_pending': True}
@@ -1113,6 +1129,7 @@ def _rotation_rows(successor, rotated=True):
     ('successor', 'now_after', 'continues'),
     [
         ({'status': 'in_progress'}, 200, True),  # still capturing, before the rotation cap
+        ({'status': 'in_progress', 'v3_owner_deleted': True}, 200, False),  # its owner deleted it meanwhile
         ({'status': 'in_progress'}, 150 + 255 + 1, False),  # live past the cap: it has heard no speech
         ({'status': 'processing', 'finished_at': AT + timedelta(seconds=300)}, 600, True),  # sealed, untranscribed
         ({'status': 'processing', 'finished_at': AT + timedelta(seconds=300)}, 300 + 901, False),  # bounded wait

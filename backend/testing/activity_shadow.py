@@ -1,13 +1,24 @@
-"""Isolated SCA-4080 synthetic pilot. Never mounted by the production API."""
+"""Isolated SCA-4080 synthetic pilot. Never mounted by the production API.
+
+Nest the app lifespan inside pilot_redis(). On shutdown disable intake, discard
+queued markers with faults, await the in-flight write and stop the writer. Read
+shutdown_report before leaving the harness, which closes the client, reaps Redis
+and removes its private directory. Never reconstruct a receipt after restart.
+Hosting remains off. R-20261128-01 requires explicit mode, a named metric and a
+dated readout before any future hosted shadow.
+"""
 
 import asyncio
+import os
 import secrets
+import tempfile
 import time
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Literal, TypedDict, cast
 from uuid import UUID, uuid4
 
@@ -63,6 +74,61 @@ class ShadowReport(TypedDict):
     sources: list[SourceReport]
 
 
+# Membership is scoped to the child lifetime. A path or URL is never evidence.
+_active_clients: dict[Redis, int] = {}
+
+
+@asynccontextmanager
+async def pilot_redis() -> AsyncIterator[Redis]:
+    """Create the only accepted client. No external endpoint or app configuration."""
+    with tempfile.TemporaryDirectory(prefix="activity-shadow-", dir="/tmp") as directory:
+        socket = Path(directory) / "redis.sock"
+        process = await asyncio.create_subprocess_exec(
+            "redis-server",
+            "--port",
+            "0",
+            "--unixsocket",
+            str(socket),
+            "--unixsocketperm",
+            "700",
+            "--save",
+            "",
+            "--appendonly",
+            "no",
+            cwd=directory,
+            stdout=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            async with asyncio.timeout(3):
+                while not socket.is_socket() or socket.is_symlink():
+                    if process.returncode is not None:
+                        raise RuntimeError("disposable Redis exited during startup")
+                    await asyncio.sleep(0.01)
+            if process.returncode is not None:
+                raise RuntimeError("disposable Redis exited during startup")
+            async with Redis(
+                unix_socket_path=str(socket),
+                decode_responses=True,
+                socket_connect_timeout=REDIS_TIMEOUT,
+                socket_timeout=REDIS_TIMEOUT,
+                retry=Retry(NoBackoff(), 0),
+                max_connections=1,
+            ) as client:
+                _active_clients[client] = os.getpid()
+                try:
+                    yield client
+                finally:
+                    del _active_clients[client]
+        finally:
+            if process.returncode is None:
+                process.terminate()
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=3)
+                except TimeoutError:
+                    process.kill()
+                    await process.wait()
+
+
 class SyntheticShadow:
     def __init__(
         self,
@@ -91,7 +157,11 @@ class SyntheticShadow:
             raise ValueError("pilot requires a bounded, independent source roster")
         self.expected_sources = expected_sources
         self.empty_sources = empty_sources
+        if _active_clients.get(redis) != os.getpid():
+            raise ValueError("pilot requires an active test-owned Redis client")
         self.redis = redis
+        self.shutdown_report: ShadowReport | None = None
+        self._stopped = False
         self.enabled = enabled
         self.queue: asyncio.Queue[tuple[str, UUID]] = asyncio.Queue(maxsize=QUEUE_DEPTH)
         self.applied: set[UUID] = set()
@@ -99,6 +169,22 @@ class SyntheticShadow:
         self.max_lag: dict[tuple[str, str], float] = defaultdict(float)
         self.attempts = 0
         self.next_attempt = 0.0
+
+    @asynccontextmanager
+    async def session(self, clock: Callable[[], datetime]) -> AsyncIterator[None]:
+        if self._stopped:
+            raise RuntimeError("a stopped pilot cannot be restarted")
+        async with asyncio.TaskGroup() as tasks:
+            writer = tasks.create_task(self.run())
+            try:
+                yield
+            finally:
+                self.disable()
+                await self.queue.join()
+                writer.cancel()
+                await asyncio.gather(writer, return_exceptions=True)
+                self._stopped = True
+                self.shutdown_report = await self.report(now=clock())
 
     def authenticate(self, header: str) -> str:
         scheme, _, token = header.partition(" ")
@@ -149,6 +235,10 @@ class SyntheticShadow:
                 self.queue.task_done()
 
     async def _write(self, uid: str, observation_id: UUID) -> None:
+        if _active_clients.get(self.redis) != os.getpid():
+            self._skip(observation_id, "target_unverified")
+            self.disable()
+            return
         if observation_id in self.applied:
             return
         if time.monotonic() < self.next_attempt:
@@ -185,13 +275,17 @@ class SyntheticShadow:
 
         # One isolated hash holds at most two fields per admitted fixture.
         audit_faults: set[str] = set()
-        try:
-            # redis-py shares the hgetall signature between sync and async clients.
-            read = cast(Awaitable[dict[str, str]], self.redis.hgetall(self.key))
-            rows = await asyncio.wait_for(read, timeout=REDIS_TIMEOUT)
-        except (TimeoutError, RedisError, UnicodeDecodeError):
-            rows = {}
-            audit_faults.add("audit_unavailable")
+        if not self._stopped or self.enabled or _active_clients.get(self.redis) != os.getpid():
+            rows: dict[str, str] = {}
+            audit_faults.add("shutdown_unverified")
+        else:
+            try:
+                # redis-py shares the hgetall signature between sync and async clients.
+                read = cast(Awaitable[dict[str, str]], self.redis.hgetall(self.key))
+                rows = await asyncio.wait_for(read, timeout=REDIS_TIMEOUT)
+            except (TimeoutError, RedisError, UnicodeDecodeError):
+                rows = {}
+                audit_faults.add("audit_unavailable")
         persisted = {field: uid for field, uid in rows.items() if field.startswith("obs:")}
         if persisted.keys() - {f"obs:{key}" for key in self.manifest}:
             # An unknown observation cannot be attributed to any one source.
@@ -236,28 +330,11 @@ class SyntheticShadow:
         return {"complete": all(row["complete"] for row in sources), "uid_days": len(users), "sources": sources}
 
 
-def pilot_redis(url: str) -> Redis:
-    return Redis.from_url(
-        url,
-        decode_responses=True,
-        socket_connect_timeout=REDIS_TIMEOUT,
-        socket_timeout=REDIS_TIMEOUT,
-        retry=Retry(NoBackoff(), 0),
-        max_connections=1,
-    )
-
-
 def create_app(shadow: SyntheticShadow, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        async with asyncio.TaskGroup() as tasks:
-            writer = tasks.create_task(shadow.run())
-            try:
-                yield
-            finally:
-                shadow.disable()
-                await shadow.queue.join()
-                writer.cancel()
+        async with shadow.session(clock):
+            yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 

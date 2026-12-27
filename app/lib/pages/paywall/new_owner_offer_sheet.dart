@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/pages/paywall/offer_sheet_code_entry.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/billing_price.dart';
@@ -72,9 +73,12 @@ abstract final class NewOwnerCloseOffer {
     );
     // A Pro code redeemed from the sheet: the reader is Pro now, as after a purchase, with no checkout.
     if (redeemed) return true;
-    if (claimed != true || !context.mounted) return false;
-    final outcome = await (checkout?.call(context, offer) ?? startCheckout(context, offer, source: source));
-    return outcome == PaywallCheckoutOutcome.purchased;
+    if (claimed == true && context.mounted) {
+      final outcome = await (checkout?.call(context, offer) ?? startCheckout(context, offer, source: source));
+      if (outcome == PaywallCheckoutOutcome.purchased) return true;
+    }
+    PaywallPacing.markOfferDeclined();
+    return false;
   }
 
   /// The yearly checkout at this offer's price (the server applies the coupon only while the window is open).

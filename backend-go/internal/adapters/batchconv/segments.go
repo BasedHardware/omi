@@ -11,7 +11,9 @@ import (
 
 const groupingField = "speaker_grouping_internal"
 
-func prepareSegments(codec crypt.Codec, owner string, raw []any, now time.Time, preserve bool) error {
+// prepareSegments canonicalizes and protects segments for storage. wholeCap applies
+// protect_segments' sidecar limit across the whole list, as an inline transcript holds it.
+func prepareSegments(codec crypt.Codec, owner string, raw []any, now time.Time, preserve, wholeCap bool) error {
 	var count, plaintext, encoded int
 	for _, item := range raw {
 		row, ok := item.(map[string]any)
@@ -27,7 +29,7 @@ func prepareSegments(codec crypt.Codec, owner string, raw []any, now time.Time, 
 		}
 	}
 	// Python's protect_segments caps sidecars, not transcript length.
-	if count > 256 || plaintext > 64<<10 || encoded > 96<<10 {
+	if wholeCap && (count > 256 || plaintext > 64<<10 || encoded > 96<<10) {
 		for _, item := range raw {
 			delete(asMap(item), groupingField)
 		}

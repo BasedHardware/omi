@@ -1,9 +1,8 @@
 """Short Redis memos of registered-record custody waits.
 
 Owns one bounded Redis key per (uid, conversation) whose record is still
-waiting on conversation-level state (no record jobs yet, owner reservation
-pending). A repeat upload for that conversation inside the window is answered
-with the same retryable wait before any file save, archive or decode, so a hot
+waiting on an owner reservation. A repeat upload for that conversation
+inside the window repeats the wait before any file save, archive or decode, so a hot
 client loop costs almost nothing. It never pauses the account and never
 releases audio: a hit only repeats a 503 that keeps local audio. Redis errors
 fail open to the full check (a pure cache miss, no mode change).
@@ -19,10 +18,13 @@ stays the existing retryable 503, so no client-visible behaviour changes.
 
 import hashlib
 import json
+import secrets
+import time
 
 from typing import Optional
 
 from config.batch_pipeline_coverage_wait import coverage_wait_ttl_seconds
+from config.batch_pipeline_refused_speech import GO_ENDS_AT, GO_MIN_ACCOUNTS, MAX_DAILY_SAMPLES
 from database.redis_connection import create_bounded_redis_client
 from utils.observability.fallback import record_fallback
 from database.redis_db import delete_generic_cache, get_generic_cache, set_generic_cache
@@ -85,6 +87,103 @@ def claim_gap_fill_marker(record_key: str, wal_key: str, ttl: int) -> bool:
             outcome='degraded',
         )
         return True
+
+
+def claim_late_rollover_files(file_ids: list[str], seconds: int = 180) -> bool:
+    """Whether this request alone works on these exact files now. False when another one took any of them.
+
+    A phone that gave up waiting may group the same files differently while the first request still runs. Afterwards
+    Go's own log shows what was taken, so the claims only have to outlive one request and are never released.
+    """
+    client = _marker_client()
+    with client.pipeline(transaction=False) as pipe:
+        for file_id in file_ids:
+            key = hashlib.sha256(file_id.encode()).hexdigest()
+            pipe.set(f'sync:late_rollover:v1:{key}', '1', ex=seconds, nx=True)
+        return all(pipe.execute())
+
+
+def _late_rollover_account(uid: str) -> str:
+    return 'sync:late_rollover:account:v1:' + hashlib.sha256(uid.encode()).hexdigest()
+
+
+def claim_late_rollover_account(uid: str, seconds: int = 120) -> str | None:
+    """A token when no other late upload of this account is being worked on, else None. Release it with the token."""
+    token = secrets.token_hex(8)
+    return token if _marker_client().set(_late_rollover_account(uid), token, ex=seconds, nx=True) else None
+
+
+def release_late_rollover_account(uid: str, token: str) -> None:
+    """Never raises: the answer is already decided, and a claim that stays ends by itself."""
+    try:
+        client, key = _marker_client(), _late_rollover_account(uid)
+        if client.get(key) in (token, token.encode()):
+            client.delete(key)
+    except Exception:
+        pass
+
+
+def claim_refused_speech_marker(content_id: str) -> bool | None:
+    """First measurement of one refused upload (SCA-9435). Without Redis it cannot count once, so it does not count.
+
+    None: the day is full. The marker is dropped, so a retry on another day may be measured.
+    """
+    key = hashlib.sha256(content_id.encode()).hexdigest()
+    try:
+        client = _marker_client()
+        if not client.set(f'sync:refused_speech:v1:{key}', '1', ex=14 * 86400, nx=True):
+            return False
+        # Reserve a full sample before any Firestore read. Retries do not consume another slot.
+        day = f'sync:refused_speech:count:{int(time.time()) // 86400}'
+        with client.pipeline() as pipe:
+            count, _ = pipe.incr(day).expire(day, 2 * 86400).execute()
+        if count > MAX_DAILY_SAMPLES:
+            client.delete(f'sync:refused_speech:v1:{key}')
+            return None
+        return True
+    except Exception:
+        return False
+
+
+def claim_device_shadow_file(kind: str, file: str) -> str:
+    """``first`` or ``repeat`` for one hashed file in 35 days, or ``-`` when Redis cannot say (SCA-9435)."""
+    try:
+        first = _marker_client().set(f'sync:device_shadow_file:v1:{kind}:{file}', '1', ex=35 * 86400, nx=True)
+        return 'first' if first else 'repeat'
+    except Exception:
+        return '-'
+
+
+def refused_speech_accounts(uid: str, phone_id: str, audio: float, speech: float) -> dict:
+    """Add one file to its account. At most every ten minutes, return totals over the sampled accounts.
+
+    Only Redis can tell accounts apart. Its sums end at one fixed time, which no update moves. ``error`` is the standard error of speech / audio with whole accounts as the unit, so a few heavy ones widen it.
+    """
+    key, account = f'sync:refused_speech:accounts:v1:{phone_id}', hashlib.sha256(uid.encode()).hexdigest()
+    try:
+        with _marker_client().pipeline() as pipe:
+            for kind, value in (('audio', audio), ('speech', speech)):
+                pipe.hincrbyfloat(f'{key}:{kind}', account, value).expireat(f'{key}:{kind}', GO_ENDS_AT)
+            due = pipe.set(f'{key}:reported', '1', ex=600, nx=True).execute()[-1]
+        if not due:
+            return {}
+        with _marker_client().pipeline() as pipe:
+            held, spoken = pipe.hgetall(f'{key}:audio').hgetall(f'{key}:speech').execute()
+        if len(held) < GO_MIN_ACCOUNTS:
+            return {}
+        rows = [(float(value), float(spoken.get(name, 0))) for name, value in held.items()]
+        total, count = sum(a for a, _ in rows), len(rows)
+        share = sum(s for _, s in rows) / total
+        spread = sum((s - share * a) ** 2 for a, s in rows)
+        return dict(
+            accounts=count,
+            audio_seconds=total,
+            largest_share=max(a for a, _ in rows) / total,
+            speech_share=share,
+            error=(spread * count / (count - 1)) ** 0.5 / total,
+        )
+    except Exception:
+        return {}
 
 
 def cached_coverage_wait(key: str) -> bool:

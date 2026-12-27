@@ -13,6 +13,9 @@ It executes the real `Fetch hermetic scope base history` and `backend` scope
 steps from `.github/actions/detect-changes/action.yml` against a depth-one
 clone of a PR merge ref, without network, and requires the base-to-merge diff
 and both `applies` outcomes.
+
+`Get changed files` is run the same way for a pull request detector, which
+checks out only the merge commit and its parents.
 """
 
 import os
@@ -116,6 +119,89 @@ class DetectChangesScopeFetchTests(unittest.TestCase):
         )
         self.assertEqual(result.stdout.strip(), expected)
         self.assertIn(f"applies={applies}", output.read_text().splitlines())
+
+
+class DetectChangesMergeBaseTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Unix shell scope-fetch integration fixture")
+    def test_a_two_commit_checkout_lists_what_a_full_clone_lists(self) -> None:
+        """#27774: the branch merged a newer main than the base GitHub built its merge commit on.
+
+        A diff from the merge commit's first parent misses `kept.txt`, which
+        the branch changed back relative to that newer main (SCA-9202).
+        """
+        # A checkout recovery fetches every branch into the still-shallow clone.
+        for lookup, recovered in (("ok", False), ("failed", False), ("ok", True), ("failed", True)):
+            with self.subTest(lookup=lookup, recovered=recovered), tempfile.TemporaryDirectory() as raw_tmp:
+                tmp = Path(raw_tmp)
+                source, checkout, tools = tmp / "source", tmp / "checkout", tmp / "tools"
+                source.mkdir()
+                tools.mkdir()
+                git(source, "init", "-b", "main")
+                git(source, "config", "user.name", "Scope Test")
+                git(source, "config", "user.email", "scope@example.invalid")
+
+                def commit(name: str, text: str) -> str:
+                    path = source / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text)
+                    path.chmod(0o755)
+                    git(source, "add", ".")
+                    git(source, "commit", "-m", name)
+                    return git(source, "rev-parse", "HEAD")
+
+                commit("scripts/changed-files", (ROOT / "scripts/changed-files").read_text())
+                commit("scripts/pre_push_ci_prediction.py", "import sys\nprint('ARGS', *sys.argv[1:])\n")
+                old_main = commit("kept.txt", "old\n")
+                newer_main = commit("kept.txt", "new\n")
+                git(source, "checkout", "-b", "pr")
+                commit("kept.txt", "old\n")
+                commit("backend/probe.py", "probe\n")
+                git(source, "checkout", "-b", "merge", old_main)
+                git(source, "merge", "--no-ff", "-X", "theirs", "pr", "-m", "merge")
+                expected = ["backend/probe.py", "kept.txt"]
+                self.assertEqual(git(source, "diff", "--name-only", "main...merge").split(), expected)
+                self.assertEqual(git(source, "diff", "--name-only", "merge^1", "merge").split(), expected[:1])
+
+                subprocess.run(
+                    ["git", "clone", "--no-local", "--depth=2", "--branch=merge", str(source), str(checkout)],
+                    check=True,
+                    capture_output=True,
+                )
+                if recovered:
+                    git(checkout, "fetch", "origin", "+refs/heads/*:refs/remotes/origin/*")
+                    self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "true")
+                (tools / "gh").write_text(
+                    f'#!/bin/sh\necho "$*" > {tmp}/gh-args\n' + (f"echo {newer_main}\n" if lookup == "ok" else "exit 1\n")
+                )
+                (tools / "gh").chmod(0o755)
+                action = yaml.safe_load(ACTION.read_text())
+                step = next(step["run"] for step in action["runs"]["steps"] if step.get("id") == "changed")
+                output = tmp / "output"
+                result = subprocess.run(
+                    ["bash", "-eo", "pipefail", "-c", step.replace("${{ github.event_name }}", "pull_request")],
+                    cwd=checkout,
+                    env=os.environ
+                    | {
+                        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+                        "EVENT_NAME": "pull_request",
+                        "BASE_REF": "main",
+                        "GITHUB_REPOSITORY": "owner/repo",
+                        "GITHUB_OUTPUT": str(output),
+                    },
+                    text=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([line for line in result.stdout.splitlines() if line in expected], expected)
+                head = git(checkout, "rev-parse", "HEAD")
+                self.assertIn(f"repos/owner/repo/compare/main...{head}?", (tmp / "gh-args").read_text())
+                base = newer_main if lookup == "ok" else "origin/main"
+                self.assertIn(f"--base {base} --event pull_request", result.stdout)
+                # Later jobs have a full clone and keep diffing against the live base branch.
+                self.assertIn("diff_base=origin/main", output.read_text().splitlines())
+                shallow = git(checkout, "rev-parse", "--is-shallow-repository")
+                self.assertEqual(shallow, "true" if lookup == "ok" else "false")
 
 
 if __name__ == "__main__":

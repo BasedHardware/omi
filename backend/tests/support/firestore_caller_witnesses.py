@@ -16,7 +16,7 @@ import enum
 import importlib
 import inspect
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import product
 from types import SimpleNamespace
 from typing import Any, Callable, Iterable
@@ -327,7 +327,12 @@ def _run_developer_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture)
 
 def _run_integration_list(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub(monkeypatch, integration_router, 'verify_api_key', lambda app_id, key: True)
-    _stub(monkeypatch, integration_router.apps_db, 'get_app_by_id_db', lambda app_id: {'id': app_id})
+    _stub(
+        monkeypatch,
+        integration_router.apps_utils,
+        'get_available_app_by_id',
+        lambda app_id, uid, **kwargs: {'id': app_id},
+    )
     _stub(monkeypatch, integration_router.redis_db, 'get_enabled_apps', lambda uid: {'app-1'})
     _stub(monkeypatch, integration_router.apps_utils, 'app_can_read_conversations', lambda app: True)
     for statuses in ([], ['completed'], ['processing', 'completed']):
@@ -416,32 +421,33 @@ def _stub_persona(monkeypatch: pytest.MonkeyPatch) -> None:
     _stub(monkeypatch, apps_utils, 'get_user_name', lambda uid: 'User')
 
 
-def _run_persona_create(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+def _run_persona_sources(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub_persona(monkeypatch)
-    with contextlib.suppress(CapturedCall):
-        asyncio.run(apps_utils.generate_persona_prompt('u1', {'connected_accounts': {}}))
-    assert len(capture.calls) == 1
-
-
-def _run_persona_update(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    _stub_persona(monkeypatch)
-    with contextlib.suppress(CapturedCall):
-        asyncio.run(apps_utils.update_persona_prompt({'uid': 'u1', 'connected_accounts': {}}))
-    assert len(capture.calls) == 1
+    for build, args in (
+        (apps_utils.generate_persona_prompt, ('u1', {'connected_accounts': {}})),
+        (apps_utils.update_persona_prompt, ({'uid': 'u1', 'connected_accounts': {}},)),
+    ):
+        with contextlib.suppress(CapturedCall):
+            asyncio.run(build(*args))
+    assert len(capture.calls) == 2
 
 
 def _run_prior_meetings(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    _stub(monkeypatch, meeting_context_pack.calendar_db, 'list_meetings', lambda *a, **k: [])
+    meeting = {
+        'participants': [{'name': 'Alice'}],
+        'start_time': FROZEN_NOW - timedelta(days=7),
+        'end_time': FROZEN_NOW - timedelta(days=7, hours=-1),
+    }
+    _stub(monkeypatch, meeting_context_pack.calendar_db, 'list_meetings', lambda *a, **k: [meeting])
+
+    def full_page(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        capture.function(*args, **kwargs)
+        return [{'id': f'c-{index}'} for index in range(meeting_context_pack.PRIOR_CONVERSATION_PAGE)]
+
+    _stub(monkeypatch, meeting_context_pack.conversations_db, 'get_conversations_without_photos', full_page)
     roster = SimpleNamespace(entries=[SimpleNamespace(kind='human', display_name='Alice', email=None, person_id=None)])
-    trial(
-        capture,
-        meeting_context_pack._gather_prior_meetings,
-        'u1',
-        SimpleNamespace(),
-        roster,
-        FROZEN_NOW,
-        None,
-    )
+    meeting_context_pack._gather_prior_meetings('u1', SimpleNamespace(), roster, FROZEN_NOW, None)
+    assert len(capture.calls) == 2  # the newest page, then the matched meeting's own time
 
 
 def _run_ai_profile_conversations(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
@@ -462,6 +468,7 @@ def _run_goal_context(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -
 
 
 def _run_daily_summary_generation(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    _stub(monkeypatch, notifications_utils, 'account_deletion_blocks_user_work', lambda _uid: False)
     _stub(monkeypatch, notifications_utils, 'try_acquire_daily_summary_lock', lambda uid, date_str: True)
     _stub(
         monkeypatch,
@@ -471,7 +478,7 @@ def _run_daily_summary_generation(monkeypatch: pytest.MonkeyPatch, capture: Help
     )
     trial(
         capture,
-        notifications_utils._legacy_generate_and_store_daily_summary,
+        notifications_utils._generate_and_store_daily_summary,
         'u1',
         '2026-01-15',
         FROZEN_NOW,
@@ -482,20 +489,7 @@ def _run_daily_summary_generation(monkeypatch: pytest.MonkeyPatch, capture: Help
 def _run_recap_window_read(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     from utils.other import recap_window
 
-    trial(capture, recap_window._read_all, 'u1', FROZEN_NOW, FROZEN_LATER)
-
-
-def _run_completed_day_generation(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
-    from utils.other import daily_recap
-
-    monkeypatch.setenv('CALLS_RECAP_MODE', 'serve')
-    _stub(monkeypatch, daily_recap, 'account_deletion_blocks_user_work', lambda _uid: False)
-    _stub(monkeypatch, notifications_utils, 'generated_compute_allowed', lambda *_: True)
-    _stub(monkeypatch, notifications_utils, 'try_acquire_daily_summary_lock', lambda *_: True)
-    _stub(monkeypatch, notifications_utils, 'release_daily_summary_lock', lambda *_: None)
-    _stub(monkeypatch, notifications_utils.daily_summaries_db, 'get_daily_summary_by_date', lambda *_: None)
-    _stub(monkeypatch, notifications_utils.daily_summaries_db, 'create_daily_summary', lambda _uid, row: row['id'])
-    trial(capture, daily_recap.generate, 'u1', '2026-01-15', FROZEN_NOW, FROZEN_LATER, legacy=lambda *_: None)
+    trial(capture, recap_window.read_started_between, 'u1', FROZEN_NOW, FROZEN_LATER)
 
 
 def _run_open_loops_daily_pass(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
@@ -675,7 +669,7 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_main_count,
         ),
         CallerWitness(
-            'routers/conversations.py:_browse_speaker_conversations:database.conversation_scan.speaker_browse_scan',
+            'routers/conversations.py:_browse_speaker_conversations.verified_rows:database.conversation_scan.speaker_browse_scan',
             'database.conversation_scan.speaker_browse_scan',
             'database.conversation_scan.speaker_browse_scan',
             ('speaker-search-fallback-recipe',),
@@ -756,20 +750,12 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_daily_summary_test_route,
         ),
         CallerWitness(
-            'utils/apps.py:generate_persona_prompt:database.conversations.get_conversations',
+            'utils/apps.py:_persona_sources:database.conversations.get_conversations',
             'database.conversations.get_conversations',
             'utils.apps.get_conversations',
-            ('persona-create',),
+            ('persona-build',),
             1,
-            _run_persona_create,
-        ),
-        CallerWitness(
-            'utils/apps.py:update_persona_prompt:database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            'utils.apps.get_conversations',
-            ('persona-update',),
-            1,
-            _run_persona_update,
+            _run_persona_sources,
         ),
         CallerWitness(
             'utils/ai_profile_refresh.py:_conversations:database.conversations.get_conversations_without_photos',
@@ -784,8 +770,9 @@ WITNESSES: dict[str, CallerWitness] = {
             'database.conversations.get_conversations_without_photos',
             'database.conversations.get_conversations_without_photos',
             ('prior-meeting-context',),
-            1,
+            2,
             _run_prior_meetings,
+            abort=False,
         ),
         CallerWitness(
             'utils/imports/limitless.py:find_legacy_limitless_conversation_id:database.conversations.get_conversations',
@@ -812,15 +799,7 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_goal_context,
         ),
         CallerWitness(
-            'utils/other/daily_recap.py:generate:database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            'database.conversations.get_conversations',
-            ('daily-summary-generation',),
-            1,
-            _run_completed_day_generation,
-        ),
-        CallerWitness(
-            'utils/other/notifications.py:_legacy_generate_and_store_daily_summary:database.conversations.get_conversations',
+            'utils/other/notifications.py:_generate_and_store_daily_summary:database.conversations.get_conversations',
             'database.conversations.get_conversations',
             'database.conversations.get_conversations',
             ('daily-summary-generation',),
@@ -828,10 +807,10 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_daily_summary_generation,
         ),
         CallerWitness(
-            'utils/other/recap_window.py:_read_all:database.conversations.get_conversations',
+            'utils/other/recap_window.py:read_started_between:database.conversations.get_conversations',
             'database.conversations.get_conversations',
             'database.conversations.get_conversations',
-            ('daily-summary-generation',),
+            ('daily-recap-inputs',),
             1,
             _run_recap_window_read,
         ),

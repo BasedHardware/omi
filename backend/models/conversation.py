@@ -34,8 +34,6 @@ from models.conversation_enums import (
     ConversationStatus,
     ConversationVisibility,
     ExternalIntegrationConversationSource,
-    PostProcessingModel,
-    PostProcessingStatus,
 )
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
@@ -62,10 +60,8 @@ __all__ = [
     'ConversationSyncMutationRequest',
     'ConversationSyncMutationResponse',
     'ConversationSyncState',
-    'ConversationPostProcessing',
     'CreateConversation',
     'CreateConversationResponse',
-    'CreateMemoryResponse',
     'DeleteActionItemRequest',
     'ExternalIntegrationCreateConversation',
     'MergeConversationsRequest',
@@ -94,15 +90,9 @@ __all__ = [
     'SetConversationEventsStateRequest',
     'TestPromptRequest',
     'UpdateActionItemDescriptionRequest',
-    'UpdateConversation',
     'UpdateSegmentTextRequest',
     'UpdateSummaryRequest',
 ]
-
-
-class UpdateConversation(BaseModel):
-    title: Optional[str] = None
-    overview: Optional[str] = None
 
 
 class SharedConversationChatHistoryMessage(BaseModel):
@@ -344,12 +334,6 @@ class CalendarEventLink(BaseModel):
     html_link: Optional[str] = Field(default=None, description="Direct link to open event in Google Calendar")
 
 
-class ConversationPostProcessing(BaseModel):
-    status: PostProcessingStatus
-    model: PostProcessingModel
-    fail_reason: Optional[str] = None
-
-
 class ConversationAudioSpan(BaseModel):
     """Maps one captured audio_file part into the dense conversation MP3.
 
@@ -553,6 +537,7 @@ class Conversation(BaseModel):
     summary_covers_through: Optional[datetime] = None
     live_summary: Optional[LiveSummaryPreview] = None
     v3_pending: SkipJsonSchema[Optional[bool]] = Field(default=None, exclude=True)
+    v3_quiet_repair: SkipJsonSchema[bool] = Field(default=False, exclude=True)
     v3_derived: SkipJsonSchema[Optional[bool]] = None
     v3_recording_ids: SkipJsonSchema[Optional[List[str]]] = None
     v3_process_pending: SkipJsonSchema[Optional[bool]] = None
@@ -709,7 +694,7 @@ class Conversation(BaseModel):
             data.pop('processing_deferred', None)
         if self.live_summary is None:
             data.pop('live_summary', None)
-        for name in ('home_step', 'transcription_wait', 'transcription_admission'):
+        for name in ('home_step', 'transcription_wait', 'transcription_admission', 'lock_reason'):
             if getattr(self, name) is None:
                 data.pop(name, None)
         for name in ('processing_tier', 'summary_on_open'):
@@ -757,8 +742,8 @@ class Conversation(BaseModel):
     external_data: Optional[Dict] = None
     app_id: Optional[str] = None
     capture_group: Optional[CaptureGroup] = None
-    # Ephemeral server-side context; persistence writes its separate raw field
-    # explicitly and it never becomes a Conversation API/model field.
+    # Server-only context. These values are never serialized into API responses or notes writes.
+    _pending_task_capture: Optional[str] = PrivateAttr(default=None)
     _capture_group_member_context: Optional[Dict[str, Any]] = PrivateAttr(default=None)
 
     content_kind: Optional[ContentKind] = None
@@ -776,6 +761,9 @@ class Conversation(BaseModel):
 
     status: Optional[ConversationStatus] = ConversationStatus.completed
     is_locked: bool = False
+    # Read answer, never stored: why `is_locked` is true when it is not the transcription allowance.
+    # 'history' = older than the free plan shows (utils/conversations/history_gate.py).
+    lock_reason: SkipJsonSchema[Optional[Literal['history']]] = None
     # Lazy processing (freemium cost cut): True when this desktop conversation was stored as a
     # raw transcript with no LLM enrichment yet — enrichment runs on first open
     # (get_conversation_by_id → process_conversation). Cleared once enriched.
@@ -825,6 +813,10 @@ class Conversation(BaseModel):
             data['transcript_segments'] = normalized_segments
 
         super().__init__(**data)
+        # Never merge a stale capture marker back into a processed conversation.
+        pending = data.get('task_capture_pending_job_id')
+        if isinstance(pending, str) and pending and pending == data.get('finalization_job_id'):
+            self._pending_task_capture = pending
         # Update plugins_results based on apps_results
         self.plugins_results = [PluginResult(plugin_id=app.app_id, content=app.content) for app in self.apps_results]
         self.processing_memory_id = self.processing_conversation_id
@@ -1146,12 +1138,6 @@ class ConversationFinalizationStatusResponse(BaseModel):
     meeting_treatment_eligible: bool = False
     terminal_outcome: Literal['success', 'failure', 'stale', 'unknown'] = 'unknown'
     fanout_status: Literal['pending', 'leased', 'completed', 'fenced', 'unknown'] = 'unknown'
-
-
-# MIGRATE: For backward compatibility with the old memories routes and app
-class CreateMemoryResponse(BaseModel):
-    memory: Conversation
-    messages: List[Message] = []
 
 
 class SetConversationEventsStateRequest(BaseModel):

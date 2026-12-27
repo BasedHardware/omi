@@ -10,7 +10,7 @@ part of 'local_wal_sync.dart';
 /// keep waiting on the job while the cancel is unanswered (their job is not polled), and return
 /// to local custody to re-upload on their own only once the server confirms nothing will be
 /// transcribed. If the job was already processed they are acknowledged by the normal poll.
-const walServerCancelTombstonesKey = 'walServerCancelTombstones';
+const walServerCancelTombstonesKey = SharedPreferencesUtil.walServerCancelTombstonesKey;
 const _serverCancelsPerPass = 5;
 const _serverCancelRetryDelays = [Duration(minutes: 5), Duration(minutes: 30), Duration(hours: 6)];
 
@@ -254,9 +254,7 @@ extension _WalServerCancel on LocalWalSyncImpl {
     if (!_isCurrent(generation)) return;
     final candidateJobIds = <String>{
       for (final member in confirmedMembers)
-        if (member.onDeviceConversation != null &&
-            member.reclaimedServerJobId != null &&
-            member.reclaimedServerJobId!.isNotEmpty)
+        if (member.onDeviceSettled && member.reclaimedServerJobId != null && member.reclaimedServerJobId!.isNotEmpty)
           member.reclaimedServerJobId!,
     };
     if (candidateJobIds.isEmpty) return;
@@ -265,7 +263,7 @@ extension _WalServerCancel on LocalWalSyncImpl {
     for (final jobId in candidateJobIds) {
       final hasPendingSibling = _wals.any(
         (w) =>
-            (w.reclaimedServerJobId == jobId && w.onDeviceConversation == null) ||
+            (w.reclaimedServerJobId == jobId && !w.onDeviceSettled) ||
             (w.status == WalStatus.uploaded && w.jobId == jobId),
       );
       if (!hasPendingSibling) readyJobIds.add(jobId);
@@ -299,9 +297,7 @@ extension _WalServerCancel on LocalWalSyncImpl {
       if (!await _serverCancelStore.save(updated)) return <String>[];
       var cleared = false;
       for (final wal in _wals) {
-        if (wal.reclaimedServerJobId != null &&
-            added.contains(wal.reclaimedServerJobId) &&
-            wal.onDeviceConversation != null) {
+        if (wal.reclaimedServerJobId != null && added.contains(wal.reclaimedServerJobId) && wal.onDeviceSettled) {
           wal.reclaimedServerJobId = null;
           cleared = true;
         }

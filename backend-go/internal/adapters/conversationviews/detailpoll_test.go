@@ -25,9 +25,12 @@ import (
 )
 
 // detail sends GET /v1/conversations/{id} with the query, as the owner.
-func (f listFixture) detail(id, query string) *httptest.ResponseRecorder {
+func (f listFixture) detail(id, query string, headers ...http.Header) *httptest.ResponseRecorder {
 	f.t.Helper()
 	req := httptest.NewRequestWithContext(f.t.Context(), http.MethodGet, "/v1/conversations/"+id+"?"+query, nil)
+	for _, h := range headers {
+		maps.Copy(req.Header, h)
+	}
 	req.Header.Set("Authorization", apitest.Bearer(ownerID))
 	res := httptest.NewRecorder()
 	f.kit.Handler().ServeHTTP(res, req)
@@ -460,6 +463,16 @@ func TestQuarantineReads(t *testing.T) {
 			f.capture("donor", listNow.Add(-time.Hour), map[string]any{"deleted": true, "sync_merged_into": "private"})
 			if res := f.detail("donor", poll); res.Code != http.StatusNotFound {
 				t.Errorf("bridge: %d", res.Code)
+			}
+			// Python looks at the row the app asked for and at the survivor, not at a donor between them.
+			f.capture("target", listNow.Add(-time.Hour), map[string]any{"source": "omi", "recording": false})
+			f.capture("between", listNow.Add(-time.Hour), map[string]any{key: value, "deleted": true, "sync_merged_into": "target"})
+			f.capture("first", listNow.Add(-time.Hour), map[string]any{"deleted": true, "sync_merged_into": "between"})
+			if res := f.detail("first", poll); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"id":"target"`) {
+				t.Errorf("bridge past a quarantined donor: %d %.200s", res.Code, res.Body)
+			}
+			if res := f.detail("between", poll); res.Code != http.StatusNotFound {
+				t.Errorf("quarantined donor asked for: %d", res.Code)
 			}
 		})
 	}

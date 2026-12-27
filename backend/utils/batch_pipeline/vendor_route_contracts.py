@@ -507,6 +507,8 @@ def check_new_attempt(attempts: list[VendorAttempt], service: str) -> int:
 #   surfaces as a wedge instead of hiding behind the exclusion.
 VENDOR_HELD: Final = 'vendor_held'
 HOLD_FIELD: Final = 'vendor_hold'
+# A pending unit that waits because its owner deleted part of its time (dispatch_hold). The merge passes it.
+CUT_FIELD: Final = 'dispatch_cut'
 
 
 @dataclass(frozen=True)
@@ -653,5 +655,7 @@ METRIC_SHORT_SPEECH_SKIPPED_AUDIO: Final = (
 METRIC_OVERFLOW_DIVERTED: Final = 'omi_batch_pipeline_vendor_overflow_diverted_total'  # {provider, priority}
 # Provider-stage deliveries that found every candidate vendor at its in-flight bound and waited.
 METRIC_SLOT_WAITS: Final = 'omi_batch_pipeline_vendor_slot_waits_total'  # {provider}
+# Units refused before a vendor request: their audio is deleted, partly deleted or cannot be checked.
+METRIC_DISPATCH_BLOCKED: Final = 'omi_batch_pipeline_vendor_dispatch_blocked_total'  # {outcome}
 BREAKER_STATES: Final[frozenset[str]] = frozenset({'closed', 'degraded', 'open', 'half_open'})
 LATE_RESULT_OUTCOMES: Final[frozenset[str]] = frozenset({'ignored', 'reconciled'})

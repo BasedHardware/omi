@@ -255,7 +255,7 @@ class _AddMcpServerPageState extends State<AddMcpServerPage> with WidgetsBinding
   void _showConnectedApp(App app, {bool announce = true}) {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     if (announce) OmiFeedback.confirm(context, context.l10n.mcpServerConnected(app.chatTools?.length ?? 0));
-    Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => AppDetailPage(app: app)));
+    omiReplace(context, omiPageRoute<void>(builder: (_) => AppDetailPage(app: app)));
   }
 
   void _showError(String message) {

@@ -40,6 +40,8 @@ from routers import mcp as rest
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items as action_items_handler
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 UID = "uid-sync"
 NOW = datetime(2026, 6, 11, tzinfo=timezone.utc)
 SINCE = datetime(2026, 6, 1, tzinfo=timezone.utc)
@@ -277,7 +279,7 @@ class TestActionItemsUpdatedSinceTool:
     def test_updated_since_routes_to_sync_page_and_emits_watermark(self, monkeypatch):
         seen = {}
 
-        def fake_page(uid, *, updated_since, after, limit):
+        def fake_page(uid, *, updated_since, after, limit, budget):
             seen.update(updated_since=updated_since, after=after, limit=limit)
             return ([{"id": "a1", "description": "task", "completed": False, "updated_at": NOW}], (NOW, "a1"))
 
@@ -291,7 +293,7 @@ class TestActionItemsUpdatedSinceTool:
         assert "deleted" not in item
         assert result["next_cursor"]
 
-        def empty_page(uid, *, updated_since, after, limit):
+        def empty_page(uid, *, updated_since, after, limit, budget):
             seen.update(after=after)
             return ([], None)
 
@@ -474,7 +476,8 @@ class TestRestListIncludeTranscript:
             calls.append({"after": after, "limit": limit})
             return (rows if after is None else [], resume if after is None else None)
 
-        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None):
+        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None, extra_field_paths=None):
+            assert 'apps_results' in extra_field_paths
             assert include_transcript is True and include_discarded is False
             return [docs[i] for i in ids if i in docs]
 
@@ -500,6 +503,39 @@ class TestRestListIncludeTranscript:
         self._wire(monkeypatch, [_conversation("c1", created_at=NOW)], {})
         body = client.get("/v1/mcp/conversations").json()
         assert "transcript_segments" not in body[0] and "transcript_error" not in body[0]
+
+    def test_failed_child_read_does_not_return_stale_card(self, monkeypatch, client):
+        rows = [_conversation("c1", created_at=NOW)]
+        docs = {"c1": _conversation("c1", created_at=NOW, _mcp_transcript_unavailable=True)}
+        self._wire(monkeypatch, rows, docs)
+        resp = client.get("/v1/mcp/conversations", params={"include_transcript": "true"})
+        assert resp.status_code == 503
+        assert resp.headers["Retry-After"]
+        assert "c1" not in resp.text
+
+    def test_vanished_card_is_omitted_and_cursor_advances(self, monkeypatch, client):
+        rows = [_conversation("c2", created_at=NOW), _conversation("c1", created_at=NOW)]
+        calls = self._wire(monkeypatch, rows, {"c1": self._doc("c1", "first")}, resume=(NOW, "c1"))
+        resp = client.get("/v1/mcp/conversations", params={"include_transcript": "true", "limit": 2})
+        assert [card["id"] for card in resp.json()] == ["c1"]
+        cursor = resp.headers["X-Next-Cursor"]
+        client.get("/v1/mcp/conversations", params={"include_transcript": "true", "cursor": cursor})
+        assert calls[-1]["after"] == (NOW, "c1")
+
+    def test_unavailable_marker_is_retryable_for_rest_and_tool(self, monkeypatch, client):
+        from database.conversation_markers import ConversationMarkersUnavailable
+
+        def unavailable(*args, **kwargs):
+            raise ConversationMarkersUnavailable()
+
+        handler = rest.mcp_conversation_handlers
+        monkeypatch.setattr(handler.conversations_db, "get_mcp_conversations_by_id", unavailable)
+        resp = client.get("/v1/mcp/conversations/c1")
+        assert resp.status_code == 503
+        assert resp.headers["Retry-After"]
+        with pytest.raises(handler.ToolExecutionError) as exc:
+            handler.fetch_conversation_for_detail(UID, "c1")
+        assert exc.value.http_status == 503
 
     def test_cards_carry_verbatim_transcripts(self, monkeypatch, client):
         rows = [_conversation("c2", created_at=NOW), _conversation("c1", created_at=NOW)]
@@ -623,7 +659,7 @@ class TestRestListCursorContract:
         assert [m["id"] for m in resp2.json()] == ["m2", "m3"]
 
     def test_action_items_sync_feed(self, monkeypatch, client):
-        def fake_page(uid, *, updated_since, after, limit):
+        def fake_page(uid, *, updated_since, after, limit, budget):
             rows = [
                 {"id": "a1", "description": "live", "completed": False, "updated_at": NOW},
                 {

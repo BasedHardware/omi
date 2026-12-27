@@ -61,47 +61,47 @@ class AppListItem extends StatelessWidget {
 
             const SizedBox(width: 16),
 
-            // App details
+            // App details, then the action button
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    app.name.decodeString + (app.private && showPrivateIcon ? " 🔒".decodeString : ''),
-                    style: OmiType.callout.copyWith(fontWeight: FontWeight.w500),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    app.description,
-                    style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (app.ratingAvg != null) ...[
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        const Icon(Icons.star_rounded, color: Colors.white, size: 14),
-                        const SizedBox(width: 4),
-                        Text(
-                          app.getRatingAvg()!,
-                          style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500, color: OmiColors.textSecondary),
-                        ),
-                        const SizedBox(width: 4),
-                        Text('(${app.ratingCount})', style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
-                      ],
+              child: OmiActionRow(
+                gap: OmiSpacing.sm,
+                action: AppListActionButton(app: app, loadingIndex: index, onOpen: () => _openDetail(context)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      app.name.decodeString + (app.private && showPrivateIcon ? " 🔒".decodeString : ''),
+                      style: OmiType.callout.copyWith(fontWeight: FontWeight.w500),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
+                    const SizedBox(height: 2),
+                    Text(
+                      app.description,
+                      style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (app.ratingAvg != null) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(Icons.star_rounded, color: OmiColors.textPrimary, size: 14),
+                          const SizedBox(width: 4),
+                          Text(
+                            app.getRatingAvg()!,
+                            style:
+                                OmiType.footnote.copyWith(fontWeight: FontWeight.w500, color: OmiColors.textSecondary),
+                          ),
+                          const SizedBox(width: 4),
+                          Text('(${app.ratingCount})', style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+                        ],
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-
-            const SizedBox(width: 12),
-
-            // Action button
-            AppListActionButton(app: app, loadingIndex: index, onOpen: () => _openDetail(context)),
           ],
         ),
       ),

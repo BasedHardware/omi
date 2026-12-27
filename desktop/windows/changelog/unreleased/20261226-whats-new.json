@@ -1,0 +1,7 @@
+{
+  "changes": [
+    "Signing out uploads your recordings first. If some can't upload, Omi asks before deleting them.",
+    "Long recordings now upload, and a short network drop no longer ends a meeting recording.",
+    "You can sign in with Apple."
+  ]
+}

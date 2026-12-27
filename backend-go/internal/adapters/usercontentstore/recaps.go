@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"strings"
 	"time"
 
@@ -147,7 +148,7 @@ type publicOwner struct {
 func (p publicOwner) Tenant() string { return p.owner }
 func (p publicOwner) Err() error     { return p.canceled() }
 
-// Shared rechecks visibility and the deletion marker against the share index candidate.
+// Shared rechecks visibility and the deletion markers against the share index candidate.
 func (s *Store) Shared(ctx context.Context, c apix.Call, id string) (usercontent.Record, error) {
 	if err := c.Err(); err != nil {
 		return nil, err
@@ -165,15 +166,12 @@ func (s *Store) Shared(ctx context.Context, c apix.Call, id string) (usercontent
 	if !found {
 		return nil, usercontent.ErrMissing
 	}
-	row, err := s.readChild(ctx, publicOwner{owner: owner, canceled: ctx.Err}, recaps, id)
+	row, err := s.sharedRecap(ctx, publicOwner{owner: owner, canceled: ctx.Err}, id)
 	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, usercontent.ErrMissing) {
 		return nil, usercontent.ErrMissing
 	}
 	if err != nil {
 		return nil, usercontent.ErrUnavailable
-	}
-	if row["visibility"] != "shared" {
-		return nil, usercontent.ErrMissing
 	}
 	result, ok := recapProjection(row, true)
 	if !ok {
@@ -272,7 +270,7 @@ func recapStats(value any, public bool) (record, bool) {
 		if !recapFieldValid(key, value) {
 			return nil, false
 		}
-		stats[key] = value
+		stats[key] = recapNumber(key, value)
 	}
 	if unit, ok := raw["watching_minutes_unit"]; ok {
 		if !recapFieldValid("watching_minutes_unit", unit) {
@@ -306,11 +304,19 @@ func projectList(raw any, fields []string) ([]record, bool) {
 			if !recapFieldValid(field, value) {
 				return nil, false
 			}
-			item[field] = value
+			item[field] = recapNumber(field, value)
 		}
 		items = append(items, item)
 	}
 	return items, true
+}
+
+// recapNumber turns a checked whole double into an integer, as Python does. Coordinates stay as stored.
+func recapNumber(key string, value any) any {
+	if n, ok := value.(float64); ok && key != "latitude" && key != "longitude" {
+		return int64(n)
+	}
+	return value
 }
 
 func recapFieldValid(key string, value any) bool {
@@ -343,6 +349,9 @@ func recapFieldValid(key string, value any) bool {
 			return true
 		}
 	case "duration_seconds", "total_conversations", "total_duration_minutes", "action_items_count", "memories_created", "action_items_created", "watching_minutes", "proactive_moments", "memories_learned_count", "summarized_conversations", "reported_device_watching_minutes", "minutes":
+		if n, ok := value.(float64); ok {
+			return n >= math.MinInt64 && n < -float64(math.MinInt64) && n == math.Trunc(n)
+		}
 		_, ok := value.(int64)
 		return ok
 	default:

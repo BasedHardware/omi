@@ -449,6 +449,8 @@ _QUEUES_OUTSIDE_OPS = {
     "audio-merge": (16, 10.0, 5, 5.0, 60.0),
     "account-deletion": (4, 4.0, 5, 5.0, 300.0),
     "conversation-erasure": (20, 5.0, 5, 5.0, 300.0),
+    "superwall-first-report": (16, 10.0, 5, 5.0, 60.0),
+    "import-jobs": (10, 5.0, 10, 5.0, 60.0),
 }
 
 

@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Dict, Iterator, Optional, Sequence
+from itertools import islice
+from typing import Any, Callable, Dict, Iterator, Optional, Sequence
 
 from google.api_core import exceptions as api_exceptions
 from google.api_core import retry as api_retry
@@ -24,6 +25,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from ._client import get_firestore_client
+from .conversation_markers import deleted_ids
 from .conversations import (
     document_data_with_revision,
     is_visible_conversation,
@@ -33,6 +35,7 @@ from . import transcript_multipart
 from utils.observability.fallback import record_fallback
 from utils.people_stats import PEOPLE_STATS_SCAN_CAP
 from utils.other.list_budget import (
+    LIST_READ_MIN_PAGE_SECONDS,
     ListReadBudget,
     ListReadBudgetExhausted,
     budgeted_stream_iter,
@@ -186,6 +189,8 @@ def iter_conversations(
                         raw = document_data_with_revision(snapshot)
                         if raw is None or not is_visible_conversation(raw, include_discarded=include_discarded):
                             continue
+                        if field_paths is None:
+                            raw['id'] = snapshot.id
                         budget.check()
                         with transcript_multipart.use_read_deadline(deadline):
                             prepared = prepare_conversation_for_read(raw, uid, read_budget=budget)
@@ -236,9 +241,10 @@ def speaker_browse_scan(
     end_date: Optional[datetime] = None,
     budget: ListReadBudget,
     firestore_client: Any = None,
+    matches: Optional[Callable[[Dict[str, Any]], bool]] = None,
 ) -> Iterator[Dict[str, Any]]:
     """The speaker-browse recipe over the shared reader at its fixed cap/page shape."""
-    return iter_conversations(
+    rows = iter_conversations(
         uid,
         limit=SPEAKER_BROWSE_SCAN_CAP,
         batch=SPEAKER_BROWSE_BATCH,
@@ -248,3 +254,37 @@ def speaker_browse_scan(
         budget=budget,
         firestore_client=firestore_client,
     )
+    return _visible_speaker_rows(uid, rows, budget, firestore_client, matches)
+
+
+def _visible_speaker_rows(uid, rows, budget, firestore_client, matches=None):
+    while True:
+        # Keep room for one BatchGet of the matching sources, even on a slow stream.
+        count = min(100, budget.remaining_documents // 2)
+        if count <= 0:
+            budget.mark_exhausted('documents')
+            return
+        page = []
+        scanned = 0
+        for row in islice(rows, count):
+            scanned += 1
+            if matches is None or matches(row):
+                page.append(row)
+            if budget.remaining_seconds <= LIST_READ_MIN_PAGE_SECONDS:
+                break
+        if budget.exhaustion_reason:
+            return
+        if budget.remaining_documents < len(page):
+            budget.mark_exhausted('documents')
+            return
+        if page:
+            removed = deleted_ids(
+                uid, [row['id'] for row in page], client=firestore_client, budget=budget, batch_get=True
+            )
+            budget.check()
+            yield from (row for row in page if row['id'] not in removed)
+        if budget.remaining_seconds <= LIST_READ_MIN_PAGE_SECONDS:
+            budget.mark_exhausted('deadline')
+            return
+        if scanned < count:
+            return
