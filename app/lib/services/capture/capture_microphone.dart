@@ -44,6 +44,9 @@ extension _MicrophoneCapture on CaptureController {
       if (uid != null) await _preferences.saveString(_microphoneRestoreKey(uid), '');
     }
     updateRecordingState(RecordingState.stop);
+    if (uid == _preferences.uid && _micStopReason == 'phone_storage') {
+      _micSpace.report(MicStorageNotice.stopped, background: _appSuspended);
+    }
   }
 
   Future<void> _startMicrophoneSession() async {
@@ -78,6 +81,12 @@ extension _MicrophoneCapture on CaptureController {
   Future<void> _openMicrophone() async {
     final uid = _preferences.uid;
     final intent = _requestedMicIntent ?? _micIntent;
+    // Permission prompts can outlive the first space check.
+    final room = await _recordingHeadroom();
+    if (_captureControllerDisposed || intent != _micIntent || uid != _preferences.uid) {
+      throw StateError('Capture superseded');
+    }
+    _micSpace.checkStart(room);
     final input = _makeMicrophone();
     final session = activeRecordingId;
     bool owned() =>
@@ -116,13 +125,17 @@ extension _MicrophoneCapture on CaptureController {
     }, admits: () => owned() && !_omiCallActive && intent == _micIntent && _admitsCapture(policyRevision));
     if (!owned() || intent != _micIntent || _omiCallActive || !_phoneEnabled) throw StateError('Capture superseded');
     _micHealth?.cancel();
+    _micSpace.opened(room!, background: _appSuspended);
     _micHealth = lifetime.periodic(const Duration(seconds: 2), (timer) {
       if (!owned() || !_phoneEnabled || _now().difference(_micLastBytes!) > const Duration(seconds: 5)) {
         timer.cancel();
         if (identical(_microphone, input)) {
           _queueMicrophoneStop('capture_interrupted');
         }
+        return;
       }
+      // Use the existing input heartbeat. An unrelated transfer refusal never stops the mic.
+      unawaited(_checkRunningMicrophone(owned, timer));
     });
     updateRecordingState(RecordingState.record);
     _markCaptureStarted();
@@ -130,6 +143,7 @@ extension _MicrophoneCapture on CaptureController {
 
   Future<void> _drainMicrophone() async {
     _micHealth?.cancel();
+    _micSpace.draining();
     final input = _microphone;
     if (input == null) return;
     try {
@@ -159,6 +173,9 @@ extension _MicrophoneCapture on CaptureController {
       _recordingTelemetry.captureGap(reason: 'final_audio_custody_unconfirmed', phase: 'stop');
       _recordingTelemetry.complete(reason: 'custody_unconfirmed');
       updateRecordingState(RecordingState.error);
+      if (retiringOwner == _preferences.uid && !_captureControllerDisposed && reason != 'account_changed') {
+        _micSpace.report(MicStorageNotice.unconfirmed, background: _appSuspended);
+      }
       Error.throwWithStackTrace(MicrophoneCustodyUnconfirmed(error), stack);
     }
   }

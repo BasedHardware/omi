@@ -40,7 +40,7 @@ class ColdHistorySummary {
 }
 
 /// Runs in a background isolate over every cold row of the session.
-ColdHistorySummary summarizeColdHistory(List<Wal> rows) {
+ColdHistorySummary summarizeColdHistory(List<Wal> rows, {String? ownerUid}) {
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
   final newest = List.of(rows)..sort((a, b) => b.timerStart.compareTo(a.timerStart));
   final synced = newest.where(walListedSynced).toList();
@@ -49,15 +49,20 @@ ColdHistorySummary summarizeColdHistory(List<Wal> rows) {
     syncedRows: synced.length,
     syncedGroups: groupOfflineRecordings(synced, nowSeconds: now).length,
     failedGroups: groupOfflineRecordings(newest.where(walListedFailed).toList(), nowSeconds: now).length,
-    amounts: StorageAmounts.of(rows, nowSeconds: now),
+    amounts: StorageAmounts.of(rows, ownerUid: ownerUid, nowSeconds: now),
   );
 }
+
+// Only the owner string crosses the worker boundary.
+ColdHistorySummary Function(List<Wal>) _summaryFor(String? ownerUid) =>
+    (rows) => summarizeColdHistory(rows, ownerUid: ownerUid);
 
 class SyncedHistoryPager {
   SyncedHistoryPager(this._onChanged);
 
   final VoidCallback _onChanged;
   WalColdHistory? _source;
+  String? _ownerUid;
   int _sourceRevision = -1;
   int _generation = 0;
   final List<Wal> _older = [];
@@ -106,9 +111,10 @@ class SyncedHistoryPager {
 
   /// Called on every provider refresh. A new source or a changed cold set
   /// (rows read in, evicted, deleted, another account) drops what was loaded.
-  void observe(WalColdHistory? source) {
+  void observe(WalColdHistory? source, {String? ownerUid}) {
     final sourceRevision = source?.coldHistoryRevision ?? -1;
-    if (identical(source, _source) && sourceRevision == _sourceRevision) return;
+    if (identical(source, _source) && sourceRevision == _sourceRevision && ownerUid == _ownerUid) return;
+    _ownerUid = ownerUid;
     _source = source;
     _sourceRevision = sourceRevision;
     _generation++;
@@ -129,7 +135,7 @@ class SyncedHistoryPager {
     if (source == null) return;
     _summaryGeneration = generation;
     try {
-      final summary = await source.coldHistorySummary(summarizeColdHistory);
+      final summary = await source.coldHistorySummary(_summaryFor(_ownerUid));
       if (generation != _generation) return;
       _summary = summary;
       revision++;
@@ -137,6 +143,7 @@ class SyncedHistoryPager {
     } catch (e) {
       // Totals only: counts fall back to the loaded rows, and the next cold-set change asks again.
       summaryFailed = true;
+      _onChanged();
       Logger.debug('SyncedHistoryPager: summary failed: $e');
     }
   }

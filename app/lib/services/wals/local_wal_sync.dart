@@ -3390,10 +3390,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     Wal wal, {
     required int generation,
     bool accountPurge = false,
+    bool cacheOnly = false,
     LiveWalPurgeSnapshot? liveWalPurgeSnapshot,
   }) async {
     if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
     final recordedFilePath = wal.filePath;
+    bool stillCache() =>
+        wal.filePath == recordedFilePath &&
+        !wal.isSyncing &&
+        !identical(wal, _playbackCopyWal) &&
+        !_playbackLeases.containsKey(wal.id) &&
+        walSafeForFreeUpSpace(wal, ownerUid: _currentWalOwnerUid());
+    if (cacheOnly && !stillCache()) return false;
     // This name is retained only after the completed receiptless bytes were verified on disk.
     final pendingReceiptlessName = accountPurge ? _receiptlessDirectorySyncPending[wal.id] : null;
     final filePath =
@@ -3403,7 +3411,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         final fullPath = await Wal.getFilePath(filePath);
         if (fullPath == null) return false;
         if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
+        if (cacheOnly &&
+            await FileSystemEntity.type(File(fullPath).parent.path, followLinks: false) !=
+                FileSystemEntityType.directory) {
+          return false;
+        }
         final type = await FileSystemEntity.type(fullPath, followLinks: false);
+        if (cacheOnly && type != FileSystemEntityType.file) return false;
         if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
         if (type == FileSystemEntityType.file || type == FileSystemEntityType.link) {
           // Unindexed batch recovery has its own journal/foreign-index proof. If it
@@ -3438,6 +3452,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             shared = cold == null ? null : cold || _fileReferencedByOtherWal(wal, fileName);
           }
           if (!_isCurrent(generation) || !_isTrackedWal(wal) || shared == null) return false;
+          // A stale or shared cache entry cannot count as freed. Recheck after all I/O.
+          if (cacheOnly && (shared || !stillCache())) return false;
           if (shared) {
             if (wal.liveFileWriteId != null && !await LiveWalReceipt.retireForSharedDeletion(file, wal)) return false;
           } else {
@@ -3994,13 +4010,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<void> _deleteEach(
     List<Wal> wals,
     int generation,
-    WalDeleteProgress? onProgress,
-  ) async {
+    WalDeleteProgress? onProgress, {
+    bool cacheOnly = false,
+  }) async {
     onProgress?.call(0, wals.length);
     if (_coldBefore != null) await _prefetchColdReferences(wals.map(_WalWorkingSet._fileNameOf));
     for (var i = 0; i < wals.length; i++) {
       if (!_isCurrent(generation)) break;
-      if (!_uploadInFlight(wals[i])) await _deleteWal(wals[i], generation: generation);
+      if (!_uploadInFlight(wals[i]) && _walAdmittedAtLoad(wals[i])) {
+        await _deleteWal(wals[i], generation: generation, cacheOnly: cacheOnly);
+      }
       onProgress?.call(i + 1, wals.length);
     }
   }
@@ -4012,16 +4031,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     int? nowSeconds,
   }) async {
     final generation = _sessionGeneration;
-    final now = nowSeconds ?? currentEpochSeconds;
+    final owner = _currentWalOwnerUid();
     if (_coldBefore != null) {
       await _hydrateCold(WalColdQuery(owners: _sessionOwners, statuses: const ['synced']));
       if (!_isCurrent(generation)) return;
     }
     final syncedWals = _wals
-        .where((w) => w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w, nowSeconds: now)))
+        .where((w) => w.status == WalStatus.synced && (includeUnconfirmed || walSafeForFreeUpSpace(w, ownerUid: owner)))
         .toList();
     await _refreshWatchCoverageFor(syncedWals);
-    await _deleteEach(syncedWals, generation, onProgress);
+    await _deleteEach(syncedWals, generation, onProgress, cacheOnly: !includeUnconfirmed);
     await _saveWalsToFile(generation);
     _notifyUpdated(generation);
   }

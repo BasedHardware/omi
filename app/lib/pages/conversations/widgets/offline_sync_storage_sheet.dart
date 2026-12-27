@@ -34,10 +34,6 @@ class OfflineSyncStorageSheet extends StatelessWidget {
   final VoidCallback onDeleteSavedBackups;
   final VoidCallback onDeleteAll;
 
-  /// An extra row for the uploaded-audio group (Auto-Remove), drawn under its
-  /// action. It must paint no background of its own, like an [OmiSettingsRow].
-  final Widget? footer;
-
   const OfflineSyncStorageSheet({
     super.key,
     required this.amounts,
@@ -46,7 +42,6 @@ class OfflineSyncStorageSheet extends StatelessWidget {
     required this.onDeletePendingOnOmi,
     required this.onDeleteSavedBackups,
     required this.onDeleteAll,
-    this.footer,
   });
 
   @override
@@ -60,19 +55,18 @@ class OfflineSyncStorageSheet extends StatelessWidget {
         children: [
           OmiSettingsGroup(children: [
             OmiSettingsRow(
-              leading: FaIcon(FontAwesomeIcons.circleCheck, color: OmiColors.success),
-              title: l.storageUploadedTitle,
-              subtitle: l.storageUploadedSubtitle,
-              trailing: _Hours(OmiDuration.compact(amounts.uploadedSeconds, l)),
+              leading: const Icon(Icons.graphic_eq),
+              title: l.recordings,
+              trailing: _Hours(OmiDuration.compact(amounts.allSeconds, l)),
             ),
             if (amounts.uploadedCount > 0)
               OmiSettingsRow(
                 leading: const Icon(Icons.cleaning_services_outlined),
                 title: l.storageFreeUpSpace,
+                trailing: _Hours(OmiDuration.compact(amounts.uploadedSeconds, l)),
                 onTap: onFreeUpSpace,
                 showChevron: false,
               ),
-            if (footer != null) footer!,
           ]),
           const SizedBox(height: OmiSpacing.md),
           OmiSettingsGroup(children: [

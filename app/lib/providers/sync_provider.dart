@@ -10,6 +10,8 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'dart:async';
 import 'dart:collection';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
 import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/providers/synced_history_pager.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
@@ -76,6 +78,42 @@ extension SyncedHistoryAccess on SyncProvider {
   /// Lets a stand-in provider show cold history in widget and render tests.
   @visibleForTesting
   set syncedHistory(SyncedHistoryPager? pager) => _syncedHistory[this] = pager;
+}
+
+// A dropped index row is not proof that a file was removed. Check the actual
+// paths only on a user-initiated clear, off the UI isolate, including files
+// shared with another account that cannot appear in this account's read-back.
+Future<Set<Wal>> _unverifiedStorageFiles(List<Wal> targets, {required bool after}) async {
+  String? documents, playback;
+  final files = <String, Wal>{};
+  final unverified = <Wal>{};
+  for (final wal in targets) {
+    final path = wal.filePath;
+    if (wal.storage != WalStorage.disk || path == null || path.isEmpty) continue;
+    final cache = path.startsWith('$walPlaybackCopyDirectory/');
+    final dir = cache
+        ? playback ??= '${(await getApplicationCacheDirectory()).path}/$walPlaybackCopyDirectory'
+        : documents ??= (await getApplicationDocumentsDirectory()).path;
+    final key = '$dir/${wal.fileBasename}';
+    if (files.containsKey(key)) {
+      // Count each physical file once at most.
+      unverified.add(wal);
+    } else {
+      files[key] = wal;
+    }
+  }
+  if (files.isEmpty) return unverified;
+  final unknown = await compute(_unverifiedStoragePaths, (files.keys.toList(), after));
+  return unverified..addAll(unknown.map((path) => files[path]!));
+}
+
+List<String> _unverifiedStoragePaths((List<String>, bool) query) {
+  final (paths, after) = query;
+  final expected = after ? FileSystemEntityType.notFound : FileSystemEntityType.file;
+  return [
+    for (final path in paths)
+      if (FileSystemEntity.typeSync(path, followLinks: false) != expected) path
+  ];
 }
 
 class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSyncProgressListener {
@@ -1035,7 +1073,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// Hours of audio per Manage Storage row, from the rows [clearStorage] targets,
   /// cold history included (it is cleared too).
   StorageAmounts get storageAmounts {
-    final warm = StorageAmounts.of(_allWals, freshDeviceSeconds: readyRingSeconds, nowSeconds: _storageNowSeconds);
+    final warm = StorageAmounts.of(_allWals,
+        freshDeviceSeconds: readyRingSeconds, ownerUid: SharedPreferencesUtil().uid, nowSeconds: _storageNowSeconds);
     final cold = syncedHistory?.summary?.amounts;
     return cold == null ? warm : warm.plus(cold);
   }
@@ -1055,7 +1094,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     final pager = _syncedHistory[this] ??= SyncedHistoryPager(() {
       if (!_disposedForHistory) notifyListeners();
     });
-    pager.observe(ledger is WalColdHistory ? ledger : null);
+    pager.observe(ledger is WalColdHistory ? ledger : null, ownerUid: SharedPreferencesUtil().uid);
   }
 
   bool _clearRunning = false;
@@ -1066,8 +1105,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// keeps new ones from starting until it is done: a pendant read refuses a
   /// ring clear, and an upload may hold a phone file open. The user has no
   /// reliable way to stop a background drain themselves, so the clear owns it.
-  /// [StorageClearScope.uploaded] only removes phone copies of audio already
-  /// turned into conversations and never stops a transfer.
+  /// [StorageClearScope.uploaded] only removes playback cache and never stops a transfer.
   ///
   /// The result is read back from the stores after the clear (and from the
   /// pendant when it was a target), never assumed.
@@ -1085,10 +1123,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _clearRunning = true;
     final syncs = _deviceSyncs;
     final nowSeconds = _storageNowSeconds;
+    final ownerUid = SharedPreferencesUtil().uid;
     final holdTransfers = scope != StorageClearScope.uploaded;
     void Function()? releaseHold;
     var failed = false;
     var targets = <Wal>[];
+    bool active() => _isCurrent(generation) && SharedPreferencesUtil().uid == ownerUid;
     final coldLedger = _coldLedger;
     try {
       // Cold history the clear targets joins the ledger for its targets, deletes and read-back.
@@ -1117,9 +1157,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
             // Deleting around a read that is still flushing could remove audio
             // whose only copy is in flight. Report it; the user can retry.
             DebugLogManager.logWarning('Storage clear: a transfer did not stop in time', {'scope': scope.name});
-            if (!_isCurrent(generation)) return _abandonedClear(started);
+            if (!active()) return _abandonedClear(started);
             await _refreshWals(generation);
-            final pending = storageClearTargets(_allWals, scope, nowSeconds: nowSeconds);
+            final pending = storageClearTargets(_allWals, scope, ownerUid: ownerUid, nowSeconds: nowSeconds);
             return verifyStorageClear(
               targets: pending,
               current: _allWals,
@@ -1129,15 +1169,17 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
             );
           }
         }
-        if (!_isCurrent(generation)) return _abandonedClear(started);
+        if (!active()) return _abandonedClear(started);
         // A cancelled read leaves its partial audio on the phone; list the
         // pendant again so the clear sees what is really there now.
         await discoverDeviceWals(firmwareVersion: firmwareVersion);
       } else {
         await _refreshWals(generation);
       }
-      if (!_isCurrent(generation)) return _abandonedClear(started);
-      targets = storageClearTargets(_allWals, scope, nowSeconds: nowSeconds);
+      if (!active()) return _abandonedClear(started);
+      targets = storageClearTargets(_allWals, scope, ownerUid: ownerUid, nowSeconds: nowSeconds);
+      final unverified = await _unverifiedStorageFiles(targets, after: false);
+      if (!active()) return _abandonedClear(started);
       final total = targets.length;
       onProgress?.call(StorageClearProgress(StorageClearPhase.deleting, total: total));
       var base = 0;
@@ -1147,7 +1189,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
                 done: reported > total ? total : reported, total: total));
           };
       Future<void> step(Future<void> Function(WalDeleteProgress? progress) delete, int count) async {
-        if (!_isCurrent(generation)) return;
+        if (!active()) return;
         try {
           await delete(progressFrom(base));
         } catch (error) {
@@ -1158,10 +1200,10 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
 
       final dynamic stores = _walService.getSyncs();
-      final uploadedCount =
-          targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds) == StorageClearScope.uploaded).length;
-      final pendingCount =
-          targets.where((w) => storageClearScopeOf(w, nowSeconds: nowSeconds)?.isPending ?? false).length;
+      final uploadedCount = targets.where((w) => w.status == WalStatus.synced).length;
+      final pendingCount = targets
+          .where((w) => storageClearScopeOf(w, ownerUid: ownerUid, nowSeconds: nowSeconds)?.isPending ?? false)
+          .length;
       Future<void> run(String kind, WalDeleteProgress? progress) {
         if (syncs != null) {
           return switch (kind) {
@@ -1181,7 +1223,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
           };
         }
         return switch (kind) {
-          'synced' => stores.deleteAllSyncedWals() as Future<void>,
+          'synced' => scope == StorageClearScope.uploaded
+              ? Future<void>.error(UnsupportedError('cache-only delete needs WalSyncs'))
+              : stores.deleteAllSyncedWals() as Future<void>,
           'pending' => scope == StorageClearScope.savedBackups
               ? Future<void>.error(UnsupportedError('scoped pending delete needs WalSyncs'))
               : stores.deleteAllPendingWals() as Future<void>,
@@ -1189,20 +1233,25 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         };
       }
 
-      if (scope.deletesUploaded) await step((p) => run('synced', p), uploadedCount);
+      if (scope.deletesUploaded && (scope == StorageClearScope.all || uploadedCount != 0)) {
+        await step((p) => run('synced', p), uploadedCount);
+      }
       if (scope.deletesPending) await step((p) => run('pending', p), pendingCount);
       if (scope == StorageClearScope.all) await step((p) => run('corrupted', p), total - base);
 
       onProgress?.call(StorageClearProgress(StorageClearPhase.verifying, done: total, total: total));
-      if (!_isCurrent(generation)) return _abandonedClear(started);
+      if (!active()) return _abandonedClear(started);
       if (targets.any(isDeviceStoredWal)) {
         await discoverDeviceWals(firmwareVersion: firmwareVersion);
       } else {
         await _refreshWals(generation);
       }
-      if (!_isCurrent(generation)) return _abandonedClear(started);
+      if (!active()) return _abandonedClear(started);
+      unverified.addAll(await _unverifiedStorageFiles(targets, after: true));
+      if (!active()) return _abandonedClear(started);
       return verifyStorageClear(
         targets: targets,
+        retainedFiles: unverified,
         current: _allWals,
         elapsed: DateTime.now().difference(started),
         failed: failed,
@@ -1210,10 +1259,10 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       );
     } catch (error) {
       Logger.debug('Storage clear (${scope.name}) failed: ${error.runtimeType}');
-      if (_isCurrent(generation)) await _refreshWals(generation);
+      if (active()) await _refreshWals(generation);
       return verifyStorageClear(
         targets: targets,
-        current: _isCurrent(generation) ? _allWals : targets,
+        current: targets,
         elapsed: DateTime.now().difference(started),
         failed: true,
         nowSeconds: nowSeconds,

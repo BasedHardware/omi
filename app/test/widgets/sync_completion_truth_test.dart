@@ -1151,7 +1151,7 @@ void main() {
       if (legacy) return;
       expect(layout, isNull);
 
-      await tester.scrollUntilVisible(find.text(l.syncDetailsTitle), -200);
+      await tester.scrollUntilVisible(find.text(l.syncDetailsTitle).hitTestable(), -200);
       await tester.tap(find.text(l.syncDetailsTitle));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));

@@ -214,6 +214,8 @@ class RingStorageSyncImpl implements RingStorageSync {
   BtDevice? _device;
   bool independentDiscovery = false;
   void Function()? onDurableChunk;
+  void Function()? onTransferSaveFailed;
+  bool _transferSaveFailed = false;
   int _durableChunkCount = 0;
   int get durableChunkCount => _durableChunkCount;
   DateTime? _lastUploadWake;
@@ -513,6 +515,7 @@ class RingStorageSyncImpl implements RingStorageSync {
   }
 
   void _resetSyncState() {
+    _transferSaveFailed = false;
     _isCancelled = false;
     _isSyncing = false;
     _activeSyncDeviceId = null;
@@ -793,13 +796,9 @@ class RingStorageSyncImpl implements RingStorageSync {
         final complete = await _syncRing(wal, progress: progress, manual: manual);
         _syncPhase = 'finalize';
         if (!complete) {
-          // Leave wal.status as miss so the next sync session retries it. This preserves the "resume
-          // from same read_seq" guarantee, pairing with the no-advance-on-failure invariant in _syncRing.
-          Logger.debug(
-            'RingStorageSync: Ring transfer incomplete; unadvanced records preserved, will resume next sync',
-          );
+          Logger.debug('RingStorageSync: transfer incomplete');
           listener.onWalUpdated();
-          break;
+          return _transferSaveFailed ? null : resp;
         }
         wal.status = WalStatus.synced;
         wal.deviceDownloadFraction = null;
@@ -841,9 +840,8 @@ class RingStorageSyncImpl implements RingStorageSync {
       progress?.onWalSyncedProgress(0.0);
       final complete = await _syncRing(walToSync, progress: progress, manual: true);
       if (!complete) {
-        // Like an incomplete syncAll: unadvanced records stay on the device and
-        // the wal stays miss, but the caller must not report a finished transfer.
-        throw Exception('Device transfer incomplete; recording kept on device');
+        if (_transferSaveFailed) throw const RingAudioNotSaved();
+        throw Exception('Device transfer incomplete');
       }
       walToSync.status = WalStatus.synced;
       progress?.onWalSyncedProgress(1.0, speedKBps: _currentSpeedKBps);
@@ -1232,6 +1230,46 @@ class RingStorageSyncImpl implements RingStorageSync {
   /// Returns the next unread sequence, or null when the range did not complete
   /// (the records already stored stay stored; the pendant keeps the rest).
   Future<int?> _readRingRange(_RingPass pass, int readStart, int? packetCount) async {
+    if (!pass.usesLegacyFraming || pass.legacyAppReclaim) {
+      return _readAdmittedRange(pass, readStart, packetCount);
+    }
+    final phone = _localSync;
+    final records = packetCount ?? (pass.endSeq - readStart);
+    if (phone == null || records <= 0) return null;
+    // Keep scratch room reserved through every exit (including cancellation).
+    // Packed records expand at most 5/2 into length-prefixed frames. The writer
+    // admits its actual payload separately from this index and retry margin.
+    Future<void Function()?> reserve(int count) async {
+      final window = count * 1100;
+      final generation = pass.admittedGeneration;
+      final release = await phone.reserveStorageSpool((1 << 20) + 2 * window, admittedGeneration: generation);
+      if (release == null) return null;
+      var admitted = false;
+      try {
+        // Leave this window available for the writer's own admission.
+        admitted = await phone.ensureStorageAdmission(bytes: window, admittedGeneration: generation);
+        if (!admitted) return null;
+        phone.releaseStorageAdmission(window);
+        return release;
+      } finally {
+        if (!admitted) release();
+      }
+    }
+
+    var release = await reserve(records);
+    if (release == null && packetCount != null && records > LegacyRingWindow.rungs.first) {
+      packetCount = LegacyRingWindow.rungs.first;
+      release = await reserve(packetCount);
+    }
+    if (release == null) return null;
+    try {
+      return await _readAdmittedRange(pass, readStart, packetCount);
+    } finally {
+      release();
+    }
+  }
+
+  Future<int?> _readAdmittedRange(_RingPass pass, int readStart, int? packetCount) async {
     final wal = pass.wal;
     final progress = pass.progress;
     final connection = pass.connection;
@@ -1853,7 +1891,8 @@ class RingStorageSyncImpl implements RingStorageSync {
         lastProgressUpdate = now;
         if (wal.storageTotalBytes > 0) {
           final consumedBytes = (pass.recordsCredited + recordsConsumed) * RingProtocol.recordSize;
-          final pct = (consumedBytes / wal.storageTotalBytes).clamp(0.0, 1.0);
+          // Receiving the final packet does not confirm the write.
+          final pct = (consumedBytes / wal.storageTotalBytes).clamp(0.0, 0.99);
           wal.deviceDownloadFraction = pct;
           wal.syncSpeedKBps = _currentSpeedKBps;
           final remainingBytes = wal.storageTotalBytes - consumedBytes;
@@ -2161,6 +2200,14 @@ class RingStorageSyncImpl implements RingStorageSync {
       );
       if (pass.legacyAppReclaim && legacyGuard?.clean == false) pass.legacy?.logUnclean(readStart, recordsConsumed);
       if (!stopSent) await _stopRingTransfer(connection, epoch);
+      if (pass.usesLegacyFraming &&
+          !pass.legacyAppReclaim &&
+          flushError &&
+          bytesData.isNotEmpty &&
+          _localSync?.sessionGeneration == admittedGeneration) {
+        _transferSaveFailed = true;
+        onTransferSaveFailed?.call();
+      }
       return null;
     }
   }
@@ -2286,4 +2333,8 @@ class RingStorageSyncImpl implements RingStorageSync {
   static int? ringIdOf(DeviceConnection connection) => connection.lastRingInfo?.ringId;
 
   int _storageFileSeq = 0;
+}
+
+class RingAudioNotSaved implements Exception {
+  const RingAudioNotSaved();
 }

@@ -36,6 +36,9 @@ class _FakeLocalSync implements LocalWalSync {
   Future<void> addExternalWal(Wal wal, {required int admittedGeneration}) async => added.add(wal);
 
   @override
+  Future<void Function()?> reserveStorageSpool(int bytes, {required int admittedGeneration}) async => () {};
+
+  @override
   Future<bool> ensureStorageAdmission({required int bytes, required int admittedGeneration}) async => true;
 
   @override

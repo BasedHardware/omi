@@ -587,7 +587,7 @@ void main() {
       expect((await savedRows()).single.filePath, sibling.filePath);
     });
 
-    test('Free up space keeps unconfirmed transcript_only and unproven live copies (<60d)', () async {
+    test('Free up space keeps all originals, including server_audio, legacy uploads and old transcripts', () async {
       final ledger = await openLedger();
       final now = nowSeconds();
       final transcriptOnlyRecent = _releasedRow(1, now, evidence: 'transcript_only');
@@ -672,20 +672,24 @@ void main() {
         unprovenNoConvRecent,
         unknownClockTranscriptOnly,
         negativeClockWal,
+        serverConfirmed,
+        legacyUploaded,
+        transcriptOnlyPast60d,
       ];
-      final freed = [serverConfirmed, legacyUploaded, playback, transcriptOnlyPast60d];
+      final freed = [playback];
       for (final wal in [...kept, ...freed]) {
         fileOf(wal).parent.createSync(recursive: true);
         fileOf(wal).writeAsBytesSync([1]);
       }
       ledger.testWals = [...kept, ...freed];
 
-      final amounts = StorageAmounts.of(ledger.testWals, nowSeconds: now);
+      final amounts = StorageAmounts.of(ledger.testWals, ownerUid: 'owner', nowSeconds: now);
       expect(amounts.uploadedCount, freed.length);
       expect(amounts.uploadedSeconds, freed.fold<int>(0, (sum, w) => sum + w.seconds));
       expect(amounts.allCount, kept.length + freed.length);
       expect(amounts.unuploadedCount, 0);
-      expect(storageClearTargets(ledger.testWals, StorageClearScope.uploaded, nowSeconds: now), freed);
+      expect(
+          storageClearTargets(ledger.testWals, StorageClearScope.uploaded, ownerUid: 'owner', nowSeconds: now), freed);
 
       await ledger.deleteAllSyncedWals();
       for (final wal in kept) {
