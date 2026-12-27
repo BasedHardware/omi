@@ -37,8 +37,7 @@ def _settled(row: dict[str, Any]) -> bool:
 
 
 def _links(row: dict[str, Any]) -> set[str]:
-    # Recheck even a positive marker. Before the marker existed, only a
-    # single untrimmed segment with a single destination was conclusive.
+    # Every destination must be bound to the original untrimmed upload.
     ids = row.get('retained_conversation_ids')
     job = row.get('batch_job_id')
     if (
@@ -54,7 +53,9 @@ def _links(row: dict[str, Any]) -> set[str]:
         or type(row.get('retained_segments')) is not int
         or len(ids) != len(set(ids))
         or row['retained_segments'] != len(ids)
-        or row.get('retained_links_complete', len(ids) == 1) is not True
+        or type(row.get('whole_audio_segments')) is not int
+        or row['whole_audio_segments'] != len(ids)
+        or row.get('retained_links_complete') is not True
     ):
         return set()
     return set(ids)

@@ -172,6 +172,7 @@ def retained_page(
             'retained_links_complete',
             'batch_job_id',
             'whole_audio_job',
+            'whole_audio_segments',
             'text_coverage',
             'source_slice',
             'audio_parts',

@@ -210,6 +210,17 @@ def summary_after(current: dict | None, delta_seconds: float, delta_count: int) 
     return {'version': 2, 'seconds': seconds, 'count': count}
 
 
+def retained_after_processing(row: dict) -> bool:
+    """Settlement is terminal even if the writer is disabled on rollback."""
+    return (
+        row.get('state') == 'retained'
+        and row.get('retain_audio') is True
+        and row.get('retention_reason') in ('retained_no_copy', 'retained_unknown')
+        and not row.get('failed_reconciliation')
+        and row.get('cleanup_pending') is False
+    )
+
+
 def remaining_seconds(row: dict) -> float:
     """Pending source seconds, then pending frozen pieces once VAD is planned.
 
@@ -312,7 +323,7 @@ def _ensure_held_audio_summary(uid: str) -> dict:
             pending = remaining_seconds(row)
             seconds += pending
             count += int(pending > 0)
-            if 'listed_at' not in row:
+            if 'listed_at' not in row and not retained_after_processing(row):
                 tx.update(snap.reference, {'listed_at': row.get('started_at') or row.get('created_at') or 0})
         if len(page) < 400:
             result = {'version': 2, 'seconds': seconds, 'count': count}

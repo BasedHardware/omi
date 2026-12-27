@@ -52,6 +52,7 @@ class HeldAdmission:
     batch_job_id: str | None = None
     retry_owner: bool = False
     whole_audio: bool = False
+    whole_segments: int = 0
 
 
 def held_content_id(uid: str, hold_id: str) -> str:
@@ -165,9 +166,10 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         # Only a fully exhausted, untrimmed decode can establish the whole source.
         # A cached admission or gap-only decoder must not certify an earlier upload.
         whole_handle = ''
+        whole_segments = 0
 
         def whole_units(path, capture_at, maximum):
-            nonlocal whole_handle
+            nonlocal whole_handle, whole_segments
             keys = []
             offset = meta.get('early_capture_offset') or 0.0
             for unit in wav_units(path, capture_at, maximum):
@@ -175,6 +177,7 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
                 yield unit
             if keys and len(keys) == len(set(keys)):
                 whole_handle = go_session.upload_handle(sorted(keys))
+                whole_segments = len(keys)
 
         decoder = HeldDecoder(uid, path, capture_at, meta, legacy=whole_units)
         period = funded_processing.period_id()
@@ -214,7 +217,12 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     if response is not None and response.status_code == 202:
         actual = _body(response).get('job_id', job_id)
         if isinstance(actual, str) and go_session.is_handle(actual):
-            return HeldAdmission('admitted', actual, whole_audio=actual == whole_handle)
+            return HeldAdmission(
+                'admitted',
+                actual,
+                whole_audio=actual == whole_handle,
+                whole_segments=whole_segments if actual == whole_handle else 0,
+            )
         if actual != job_id:
             return HeldAdmission('retry')
         return HeldAdmission('admitted', job_id)
