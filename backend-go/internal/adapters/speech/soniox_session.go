@@ -400,6 +400,7 @@ func sonioxTranscript(raw sonioxReply, language string) (Transcript, error) {
 		if last := len(out.Utterances) - 1; last >= 0 && !boundary && !leading && out.Utterances[last].Speaker == line.Speaker {
 			next := &out.Utterances[last]
 			next.Text += line.Text
+			next.SpeakerFallback = next.SpeakerFallback || line.SpeakerFallback
 			next.End = max(next.End, line.End)
 		} else {
 			out.Utterances = append(out.Utterances, line)
