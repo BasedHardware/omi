@@ -121,9 +121,11 @@ allowlist before any client opens.
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |
+| device-diagnostics | 1 | 0 | 0 | 0 | 0 |
 | dream-cohort | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
+| fair-use | 3 | 2 | 2 | 2 | 2 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |

@@ -316,6 +316,10 @@ def _seed_side_stores(given: dict, fake_redis) -> None:
             raise ValueError(f'given.redis_sets[{key!r}] must be a list of strings')
         if members:
             fake_redis.sadd(key, *members)
+    for key, entries in (given.get('redis_zsets') or {}).items():
+        fake_redis.zadd(key, entries)
+    for key, entries in (given.get('redis_hashes') or {}).items():
+        fake_redis.hset(key, mapping=entries)
     if given.get('objects'):
         from fakes.storage import FakeStorageClient
 
@@ -383,6 +387,32 @@ def redis_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, An
         if key not in after:
             out[key] = None
     return out
+
+
+@emitter('diagnostic_objects')
+def _diagnostic_objects(run: Run):
+    if run.case['unit'] != 'device-diagnostics':
+        return lambda: None
+    import base64
+
+    from fakes.storage import get_storage_dir
+    from utils.other import device_diagnostics_storage, storage
+
+    # The emulator bucket is local. Exercise the same two Firestore checks
+    # as a concrete bucket before writing to the fake.
+    os.environ.update(OMI_ENV_STAGE='test', PROVIDER_MODE='test')
+    storage.uses_real_gcs_bucket = lambda bucket: True
+    device_diagnostics_storage.secrets = SimpleNamespace(token_hex=lambda n: run.case['given']['ticket'])
+    bucket = Path(get_storage_dir()) / storage.get_private_cloud_sync_bucket().name
+
+    def finish():
+        return {
+            str(p.relative_to(bucket)): base64.b64encode(p.read_bytes()).decode()
+            for p in bucket.rglob('*')
+            if p.is_file()
+        }
+
+    return finish
 
 
 @emitter('redis_changed')
@@ -590,7 +620,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         if (
             unit == 'memory-list' and ['Authorization', 'Bearer synthetic-owner'] in when['headers']
         ) or (
-            unit == 'dream-cohort' and ['Authorization', 'Bearer synthetic-uid-test-w1'] in when['headers']
+            unit in ('dream-cohort', 'fair-use', 'device-diagnostics')
+            and ['Authorization', 'Bearer synthetic-uid-test-w1'] in when['headers']
         ):
             # Only the external token verifier is stubbed. Exercise the real owner check.
             from unittest.mock import Mock

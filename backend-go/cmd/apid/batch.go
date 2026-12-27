@@ -20,6 +20,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/adminopstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
@@ -46,6 +47,7 @@ const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	diagnostics   adminopstailstore.DeviceStorage
 	memoryReader  *memorystore.Product
 	jobs          *queue.Store
 	audioPool     *pgxpool.Pool
@@ -379,17 +381,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
-	return b.configureRegistryAuth(auth, names, project)
-}
-
-func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, project string) error {
-	if slices.Contains(names, "developer-cards") {
-		if err := b.configureDeveloperAuth(auth); err != nil {
-			return err
-		}
-	}
-	b.configureMCPAuth(auth, names)
-	return b.configureAuth(auth, project)
+	return b.configureRegistryAuth(ctx, auth, names, project)
 }
 
 // privacyCommits invalidates Python's batch privacy decision cache after every commit that
