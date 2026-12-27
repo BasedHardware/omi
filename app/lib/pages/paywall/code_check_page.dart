@@ -1,3 +1,5 @@
+// Owns the "Checking…" page shown in place of an offer while a sent Omi Pro code has no answer.
+// It never shows a price or starts a purchase, and it can always be left.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
