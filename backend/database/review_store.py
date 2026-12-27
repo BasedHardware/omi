@@ -15,7 +15,6 @@ from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud import firestore
-from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database._client import get_firestore_client
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
@@ -219,7 +218,7 @@ def proposal_is_dream_origin(uid: str, item_id: str) -> bool:
 
 def list_proposals(uid: str) -> list[dict]:
     query = review_queries.PROPOSALS.build(
-        user(uid).collection('review_proposals'), {'status': 'pending'}, field_filter_factory=FieldFilter
+        user(uid).collection('review_proposals'), {'status': 'pending'}, field_filter_factory=firestore.FieldFilter
     )
     return [
         require_doc(uid, s.to_dict()) for s in query.order_by('created_at', direction='DESCENDING').limit(100).stream()

@@ -366,6 +366,7 @@ def test_memory_lock_releases_through_real_reader_and_upgrade_allows_same_answer
         visibility='private',
         user_review=True,
     )
+    store.user(UID).collection('memories').document(memory.id).set(memory.model_dump(mode='python'))
     locked = False
     monkeypatch.setattr(reads, 'read_canonical_memory_item', lambda *a, **kw: None)
 
@@ -556,6 +557,7 @@ def test_legacy_memory_row_gate_releases_unless_user_rejected(harness, monkeypat
         visibility='private',
         user_review=True,
     )
+    store.user(UID).collection('memories').document(memory.id).set(memory.model_dump(mode='python'))
     current = memory
     monkeypatch.setattr(reads, 'read_canonical_memory_item', lambda *a, **kw: None)
     monkeypatch.setattr(reads.MemoryService, 'fetch', lambda *a, **kw: current)
@@ -610,12 +612,16 @@ def test_auxiliary_snapshot_change_releases_instead_of_retiring(harness):
     assert response.json()['applied'] is True
 
 
-def test_missing_entity_is_not_on_the_terminal_allowlist(harness):
+def test_missing_entity_is_hidden_but_can_be_offered_again_if_restored(harness):
     client, _ = harness
     item_id = offer(client)
-    store.user(UID).collection('people').document('b').delete()
+    person = store.user(UID).collection('people').document('b')
+    saved = person.get().to_dict()
+    person.delete()
     response = answer(client, item_id)
     assert response.status_code == 409, response.text
+    assert client.get('/v2/review/items').json()['items'] == []
+    person.set(saved)
     assert_released(client, item_id)
 
 
