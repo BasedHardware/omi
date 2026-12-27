@@ -95,7 +95,9 @@ def test_a_persona_is_not_built_from_conversations_that_cannot_be_checked(conden
     assert condensed == []
 
 
-@pytest.mark.parametrize('answer,marks', [(ConversationMarkersUnavailable(), ['set', 'clear']), (None, ['set'])])
+@pytest.mark.parametrize(
+    'answer,marks', [(ConversationMarkersUnavailable(), ['set', 'clear']), (RuntimeError(), ['set']), (None, ['set'])]
+)
 def test_a_refresh_that_could_not_read_the_conversations_does_not_use_up_the_day(monkeypatch, answer, marks):
     seen = []
     names = {

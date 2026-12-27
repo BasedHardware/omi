@@ -109,6 +109,11 @@ def test_a_reduced_conversation_stays_the_kind_it_was(cards, store, kind):
     assert _shown(cards) == [CUT, UNCUT]
 
 
+def test_the_kind_of_a_whole_conversation_is_left_to_the_recap(cards, store):
+    store._rows['whole']['kind'] = 'media'
+    assert _shown(cards) == [CUT, UNCUT]
+
+
 def test_a_locked_conversation_costs_a_recap_nothing(cards, store, monkeypatch):
     store._rows['card'].update(is_locked=True, v3_recording_ids=[f'lost-{n}' for n in range(1001)])
     read, get_all = [], store.get_all
@@ -135,8 +140,11 @@ def test_a_recap_lists_the_tasks_of_what_it_shows_whole(cards, store, monkeypatc
     monkeypatch.setattr(
         recap_window.conversations_db,
         'get_conversations_by_id_without_photos',
-        lambda uid, ids, **_: cards(*(cid for cid in ids if cid in store._rows)),
+        lambda uid, ids, include_discarded: cards(
+            *(cid for cid in ids if cid in store._rows and (include_discarded or not store._rows[cid]['discarded']))
+        ),
     )
+    store._rows['whole']['discarded'] = True
     tasks = [_task(cid) for cid in ('card', 'whole', 'gone', 'never stored', None)]
     assert [task['id'] for task in recap_window.tasks_as_shown(UID, tasks)] == ['of whole', 'of None']
     store._rows['whole']['is_locked'] = True
