@@ -334,6 +334,16 @@ def test_entries_stay_when_the_merged_conversation_is_missing_and_nobody_deleted
     assert _entries(owner) == before
 
 
+def test_a_line_edit_without_a_stored_id_is_not_given_to_a_merged_conversation_that_is_missing(owner):
+    _edit(owner, 'gone')
+    _without_ids(owner)
+    before = _entries(owner)
+    erasure = conversations.review_journal_erasure
+    with pytest.raises(erasure.MergedCardGone):
+        erasure.release_conversation(owner.uid, 'gone', merged_into='merged', client=owner.client)
+    assert _entries(owner) == before
+
+
 def test_a_legal_hold_stops_a_resumed_clean_up_until_its_release(owner, monkeypatch):
     resume = _interrupted(monkeypatch, _clean_up(owner, monkeypatch))
     entries, rows = _entries(owner), _user(owner).collection('conversations')
@@ -488,8 +498,17 @@ def test_more_entries_than_one_commit_takes_go_with_an_import(owner, monkeypatch
     assert {row.id for row in rows.stream()} == {'gone', 'kept'} - set(counts)
 
 
-@pytest.mark.parametrize('too_big', [False, True])
-def test_a_failed_import_delete_never_leaves_a_shown_conversation_without_its_entries(owner, monkeypatch, too_big):
+@pytest.mark.parametrize(
+    'too_big, error',
+    [
+        (False, ServiceUnavailable('store unavailable')),
+        (False, InvalidArgument('synthetic refusal')),  # Not about the size.
+        (True, ServiceUnavailable('store unavailable')),
+    ],
+)
+def test_a_failed_import_delete_never_leaves_a_shown_conversation_without_its_entries(
+    owner, monkeypatch, too_big, error
+):
     kept = _user(owner).collection('conversations').document('kept')
     kept.update({'imported': True, 'source': 'limitless'})
     _retitle(owner, 'kept')
@@ -499,7 +518,7 @@ def test_a_failed_import_delete_never_leaves_a_shown_conversation_without_its_en
         def delete(self, *args, **kwargs):
             paths = [write.delete for write in self._write_pbs] if hasattr(self, '_write_pbs') else [self.path]
             if any(path.endswith('/conversations/kept') for path in paths):
-                raise ServiceUnavailable('store unavailable')
+                raise error
             return original(self, *args, **kwargs)
 
         return delete
@@ -516,7 +535,7 @@ def test_a_failed_import_delete_never_leaves_a_shown_conversation_without_its_en
             lost.setattr(kind, name, fails(getattr(kind, name)))
         if too_big:
             _refuse_a_large_commit(lost, writes=300)
-        with pytest.raises(ServiceUnavailable):
+        with pytest.raises(type(error)):
             delete()
     if too_big:
         assert kept.get().to_dict()['deleted'] is True
