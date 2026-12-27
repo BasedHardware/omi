@@ -198,14 +198,16 @@ def erase_review(
     """Call once the conversations are deleted: no change or question of them can be written from then on.
 
     ``jobs`` are the rows that owe it, by default the one of ``owe``. An account on hold keeps them, and what they owe.
+    So does any failure: ``reconcile`` finishes it, and what the caller still has to erase isn't stopped by it.
     """
     try:
         _erase(uid, spoken, firestore_client)
+        for ref in [job(uid, spoken, firestore_client)[0]] if jobs is None else jobs:
+            ref.delete()
     except LegalHoldActive:
         logger.warning('event=review_erasure outcome=held')
-        return
-    for ref in [job(uid, spoken, firestore_client)[0]] if jobs is None else jobs:
-        ref.delete()
+    except Exception as error:
+        logger.error('event=review_erasure outcome=owed error_type=%s', type(error).__name__)
 
 
 def _deleted(uid: str, row: Mapping[str, Any], client: Any) -> dict[str, Any]:
