@@ -47,6 +47,11 @@ def safe_metric(fn: Callable[[], None]) -> None:
 
 
 RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and processing outcomes', ['outcome'])
+FINAL_REFUSALS = Counter(
+    'omi_conversations_v3_reconcile_final_refusals_total',
+    'Reconcile refusals observed on the configured last delivery, not confirmed Cloud Tasks deletions',
+    ['task_type', 'reason'],
+)
 PARK_DECISIONS = Counter(
     'omi_conversations_v3_park_decisions_total',
     'Background park events by set-aside decision and rejected document kind',

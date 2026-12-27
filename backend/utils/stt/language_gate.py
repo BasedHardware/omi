@@ -96,6 +96,7 @@ def self_detect(probe: bytes, *, surface: str) -> SelfVerdict | None:
             outcome = 'no_url'
             return None
         with httpx.Client(timeout=probe_timeout(GATE_TIMEOUT)) as client:
+            server_text_send.check_source()
             response = client.post(base + '/v2/language', files={'file': ('language.wav', probe, 'audio/wav')})
         if response.status_code != 200:
             outcome = 'unavailable' if response.status_code == 503 else f'http_{response.status_code // 100}xx'
@@ -122,6 +123,8 @@ def self_detect(probe: bytes, *, surface: str) -> SelfVerdict | None:
             return None
         outcome = 'accepted'
         return SelfVerdict(language.lower(), top_p, p_supported, float(seconds))
+    except server_text_send.SourceUnavailable:
+        raise
     except (httpx.TimeoutException, TimeoutError):
         outcome = 'timeout'
         return None
