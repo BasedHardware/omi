@@ -212,6 +212,9 @@ def test_undo_leaves_a_conversation_that_took_the_id_of_the_edited_one(harness):
     change = ReviewChange(change_id='change', kind='title_conversation', title='An edit', created_at=NOW)
     edit = journal.AgentEdit(collection='conversations', document_id='imported', patch={'user_title': 'After'})
     journal.record_agent_change(uid, change, [edit], edit_key='title')
+    for step, title in (('undo', 'Before'), ('redo', 'After')):
+        assert client.post(f'/v1/review/changes/change/{step}').status_code == 200
+        assert target.get().get('user_title') == title
     # Deleting an import writes no marker, and the next import of the same recording has the same ID.
     target.delete()
     target.set({'user_title': 'After'})
