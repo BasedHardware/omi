@@ -22,13 +22,18 @@ func (s *Store) Control(ctx context.Context, c apix.Call) (map[string]any, error
 	return s.child(ctx, c, "account_cutover", "state")
 }
 
-// Deletion reads account_deletions/{uid} and the held-audio and processing-backlog
-// summaries: three reads, as account_deletion_status makes.
+// Deletion reads account_deletions/{uid}, the legal hold of an account that waits for its
+// deletion, and the held-audio and processing-backlog summaries, as account_deletion_status does.
 func (s *Store) Deletion(ctx context.Context, c apix.Call) (userstail.Deletion, error) {
 	var d userstail.Deletion
 	var err error
 	if d.Marker, err = s.docs.ReadDeletionMarker(ctx, c.Tenant()); err != nil {
 		return d, err
+	}
+	if userstail.AwaitsDeletion(d.Marker["wipe_status"]) {
+		hold, _, unread := s.docs.ReadSupportRecord(ctx, "legal_holds", c.Tenant())
+		// A hold that can't be read counts as one.
+		d.OnHold = unread != nil || !docstore.DeletionState{Hold: hold}.HoldClear()
 	}
 	if d.Held, err = s.child(ctx, c, "stt_cap_hold_summary", "current"); err != nil {
 		return d, err

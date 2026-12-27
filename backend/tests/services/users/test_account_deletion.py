@@ -1307,6 +1307,7 @@ def test_start_account_deletion_uses_opted_in_grace_without_dispatch(monkeypatch
         account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', MagicMock(return_value=True)
     )
     marker = {
+        'wipe_job_id': 'grace-job',
         'wipe_status': 'pending_deletion',
         'wipe_due_at': datetime.now(timezone.utc) + timedelta(days=14),
         'grace_actions_complete': True,
@@ -1324,6 +1325,53 @@ def test_start_account_deletion_uses_opted_in_grace_without_dispatch(monkeypatch
     actions.assert_called_once_with('uid1')
     enqueue.assert_not_called()
     submit.assert_not_called()
+
+
+@pytest.mark.parametrize('completed', [True, False])
+@pytest.mark.parametrize(
+    ('status', 'job_id', 'answer'),
+    [
+        ('pending_deletion', 'grace-job', 'own date'),
+        ('pending', 'grace-job', 'no date'),
+        ('cancelled', 'grace-job', 'refused'),
+        ('pending_deletion', 'later-job', 'refused'),
+        ('pending', 'later-job', 'refused'),
+        ('cancelled', 'later-job', 'refused'),
+        ('pending_deletion', None, 'refused'),
+    ],
+)
+def test_deletion_request_answers_only_while_it_stands(monkeypatch, completed, status, job_id, answer):
+    from datetime import datetime, timedelta, timezone
+
+    own_date = datetime.now(timezone.utc) + timedelta(days=14)
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'true')
+    monkeypatch.setenv('ACCOUNT_DELETION_GRACE_WINDOW_DAYS', '14')
+    monkeypatch.setattr(
+        account_deletion.deletion_grace_db,
+        'mark_user_deletion_grace_intent',
+        lambda *_: {
+            'wipe_job_id': 'grace-job',
+            'mode': 'created',
+            'wipe_status': 'pending_deletion',
+            'wipe_due_at': own_date,
+        },
+    )
+    monkeypatch.setattr(account_deletion, '_run_immediate_deletion_steps', MagicMock())
+    monkeypatch.setattr(
+        account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', lambda *_: completed
+    )
+    due = own_date if job_id == 'grace-job' else own_date + timedelta(minutes=3)
+    read = MagicMock(return_value={'wipe_status': status, 'wipe_job_id': job_id, 'wipe_due_at': due})
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', read)
+
+    if answer == 'refused' or not completed:
+        with pytest.raises(RuntimeError):
+            account_deletion.start_account_deletion('uid1', grace=True)
+    else:
+        result = account_deletion.start_account_deletion('uid1', grace=True)
+        assert result['wipe_at'] == (own_date if answer == 'own date' else None)
+        assert result['pending_deletion'] is (answer == 'own date')
+    read.assert_called_once_with('uid1')
 
 
 def test_start_account_deletion_erase_now_overrides_enabled_grace(monkeypatch):
@@ -1518,6 +1566,49 @@ def test_account_deletion_status_includes_pending_deadline_and_loss_counts(monke
             'backlog_seconds': 50,
         },
     }
+
+
+@pytest.mark.parametrize('error', ['LegalHoldActive', 'LegalHoldAuthorityUnavailable'])
+@pytest.mark.parametrize(
+    ('status', 'shown'),
+    [
+        ('pending_deletion', 'failed'),
+        ('pending', 'failed'),
+        ('failed', 'failed'),
+        ('blocked_operational_hold', 'failed'),
+        ('completed', 'completed'),
+        ('cancelled', 'cancelled'),
+        ('billing_failed', 'billing_failed'),
+        (None, None),
+    ],
+)
+def test_account_deletion_status_during_a_hold_names_none_and_keeps_what_released_apps_read(
+    monkeypatch, error, status, shown
+):
+    from datetime import datetime, timedelta, timezone
+    from database import account_deletion_policy, legal_holds
+
+    # The service was loaded against stubs; these two are what this is about.
+    monkeypatch.setattr(account_deletion, 'account_deletion_policy', account_deletion_policy)
+    for name in ('LegalHoldActive', 'LegalHoldAuthorityUnavailable'):
+        monkeypatch.setattr(account_deletion, name, getattr(legal_holds, name))
+    wipe_at = datetime.now(timezone.utc) + timedelta(days=4)
+    marker = {'wipe_status': status, 'wipe_due_at': wipe_at} if status else None
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _uid: marker)
+    monkeypatch.setattr(account_deletion, 'read_held_audio_summary', lambda _uid: {})
+    monkeypatch.setattr(account_deletion.processing_backlog_db, 'read_processing_backlog_summary', lambda _uid: {})
+    before = account_deletion.account_deletion_status('uid1')
+    refusal = getattr(legal_holds, error)('held')
+    monkeypatch.setattr(account_deletion, 'assert_account_deletion_permitted', MagicMock(side_effect=refusal))
+
+    during = account_deletion.account_deletion_status('uid1')
+
+    # A stored hold is never named, also without a legal hold.
+    assert before == {**during, 'status': 'failed' if status == 'blocked_operational_hold' else status}
+    assert 'hold' not in str(during['status'])
+    assert during['status'] == shown
+    assert during['pending_deletion'] is (status == 'pending_deletion')
+    assert during['wipe_at'] == (wipe_at if status == 'pending_deletion' else None)
 
 
 @pytest.mark.parametrize(('enabled', 'expected_days'), [(True, 14), (False, 0)])
@@ -2969,7 +3060,8 @@ def test_protected_admission_retains_credentials_during_workerd_outage(monkeypat
     monkeypatch.setattr(
         account_deletion.deletion_grace_db, 'mark_user_deletion_grace_actions_complete', MagicMock(return_value=True)
     )
-    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _: None)
+    marker = {'wipe_job_id': 'job-1', 'wipe_status': 'pending_deletion'} if grace else None
+    monkeypatch.setattr(account_deletion.deletion_marker_db, 'read_account_deletion_marker', lambda _: marker)
     monkeypatch.setattr(account_deletion.deletion_marker_db, 'account_deletion_firestore_client', lambda: object())
     monkeypatch.setattr(account_deletion, 'enqueue_deletion_wipe', MagicMock())
     monkeypatch.setattr(account_deletion, 'renew_job_run_lock', MagicMock(return_value=True))

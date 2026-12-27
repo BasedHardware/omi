@@ -54,15 +54,18 @@ def stored(doc):
     return doc
 
 
-def deletion(marker, held, backlog):
+def deletion(marker, held, backlog, hold=None):
     from fastapi import HTTPException
     from pydantic import ValidationError
     import routers.account_deletion as router
+    from database import legal_holds
     from services.users import account_deletion as service
 
     service.deletion_marker_db.read_account_deletion_marker = lambda uid: stored(marker)
     service.read_held_audio_summary = lambda uid: stored(held) or {}
     service.processing_backlog_db.read_processing_backlog_summary = lambda uid: stored(backlog) or {}
+    document = SimpleNamespace(exists=hold is not None, to_dict=lambda: hold)
+    service.assert_account_deletion_permitted = lambda uid: legal_holds._assert_hold_inactive(document)
     try:
         result = router.get_account_deletion_status_endpoint(uid=OWNER)
         return 200, jsonable_encoder(router.AccountDeletionStatusResponse.model_validate(result))
@@ -73,6 +76,7 @@ def deletion(marker, held, backlog):
 
 
 PENDING = {'wipe_status': 'pending_deletion', 'wipe_due_at': {'$time': '2026-12-29T04:00:00Z'}, 'wipe_job_id': 'j'}
+HOLD = {'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': True}
 DELETION = [
     ('none', None, None, None),
     ('pending', PENDING, {'count': 3, 'seconds': 120.5, 'version': 2}, {'count': '2', 'seconds': -5}),
@@ -84,6 +88,14 @@ DELETION = [
     ('odd counts', {'wipe_status': 'failed'}, {'count': True, 'seconds': 'abc'}, {'count': 1e3, 'seconds': ' 1e3 '}),
     ('marker without status', {'wipe_job_id': 'j'}, None, None),
     ('numeric status', {'wipe_status': 3}, None, None),
+    ('pending on hold', PENDING, None, None, HOLD),
+    ('pending, hold released', PENDING, None, None, {**HOLD, 'active': False}),
+    ('pending, unreadable hold', PENDING, None, None, {**HOLD, 'issuer': 'someone'}),
+    ('immediate on hold', {'wipe_status': 'pending'}, None, None, HOLD),
+    ('stored hold', {'wipe_status': 'blocked_operational_hold'}, None, None),
+    ('completed on hold', {'wipe_status': 'completed'}, None, None, HOLD),
+    ('restored on hold', {'wipe_status': 'cancelled'}, None, None, HOLD),
+    ('no deletion, on hold', None, None, None, HOLD),
 ]
 
 CONTROL = [
@@ -117,9 +129,10 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'control.json').write_text(json.dumps(rows, indent=1, sort_keys=True) + '\n')
     rows = []
-    for name, marker, held, backlog in DELETION:
-        status, body = deletion(marker, held, backlog)
-        rows.append(dict(name=name, marker=marker, held=held, backlog=backlog, status=status, body=body))
+    for name, marker, held, backlog, *hold in DELETION:
+        status, body = deletion(marker, held, backlog, *hold)
+        row = dict(name=name, marker=marker, held=held, backlog=backlog, status=status, body=body)
+        rows.append(row | {'hold': hold[0]} if hold else row)
     (OUT / 'deletion.json').write_text(json.dumps(rows, indent=1, sort_keys=True) + '\n')
 
 

@@ -25,6 +25,7 @@ type recorded struct {
 	Name    string            `json:"name"`
 	Doc     map[string]any    `json:"doc"`
 	Marker  map[string]any    `json:"marker"`
+	Hold    map[string]any    `json:"hold"`
 	Held    map[string]any    `json:"held"`
 	Backlog map[string]any    `json:"backlog"`
 	Headers map[string]string `json:"headers"`
@@ -84,7 +85,7 @@ func load(t *testing.T, name string) []recorded {
 	}
 	for i := range rows {
 		r := &rows[i]
-		for _, doc := range []*map[string]any{&r.Doc, &r.Marker, &r.Held, &r.Backlog} {
+		for _, doc := range []*map[string]any{&r.Doc, &r.Marker, &r.Hold, &r.Held, &r.Backlog} {
 			d := json.NewDecoder(bytes.NewReader(mustJSON(t, *doc)))
 			d.UseNumber()
 			if err = d.Decode(doc); err != nil {
@@ -195,6 +196,7 @@ func TestDeletionParity(t *testing.T) {
 	f := setup(t)
 	for _, c := range load(t, "deletion.json") {
 		f.put(t, "account_deletions/"+owner, c.Marker)
+		f.put(t, "legal_holds/"+owner, c.Hold)
 		f.put(t, "users/"+owner+"/stt_cap_hold_summary/current", c.Held)
 		f.put(t, "users/"+owner+"/processing_backlog/current", c.Backlog)
 		status, body := f.get(t, "/v1/users/deletion-status", nil)
