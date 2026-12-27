@@ -118,7 +118,7 @@ async def test_transaction_fences(strict, card, change, during, answer):
         answer(change_card)
     else:
         strict.rows[path(CID)].update(change)
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
     assert len(calls) == int(during)
     row = strict.rows[path(CID)]
     assert row['structured'].get('title') == change.get('user_title')
@@ -141,8 +141,8 @@ def test_account_deletion(strict, card, wipe, during):
 async def test_retry_is_one_call_and_only_patches_card(strict, card, caplog):
     task, calls = card
     before = deepcopy(strict.rows[path(CID)])
-    await tasks.early_name(task)
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
+    await tasks.early_name(task, 0)
     row = strict.rows[path(CID)]
     assert len(calls) == 1
     assert set(strict.rows) == {path(CID)}
@@ -180,7 +180,7 @@ async def test_new_words_during_call_and_overlapping_delivery(strict, card, answ
         return NAME
 
     answer(move)
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
     assert len(calls) == 1
     row = strict.rows[path(CID)]
     assert not row['structured'].get('title') and request(row).revision == 2
@@ -195,7 +195,7 @@ async def test_go_or_python_pending_source_blocks_publication(strict, card, answ
     policy.plan_name(strict.rows[path(CID)], {'source': source})
     calls = []
     source['sync_content_revision'] = 2
-    assert await tasks.early_name(task) == {} == await tasks.early_name(task)
+    assert await tasks.early_name(task, 0) == {} == await tasks.early_name(task, 0)
     assert not card[1]
     source['sync_content_revision'] = 1
     row = strict.rows[path(CID)]
@@ -210,7 +210,7 @@ async def test_go_or_python_pending_source_blocks_publication(strict, card, answ
         return NAME
 
     answer(landed)
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
     assert len(calls) == 1
     assert not strict.rows[path(CID)]['structured'].get('title')
 
@@ -229,7 +229,7 @@ async def test_a_card_finished_during_the_call_is_untouched(strict, card, answer
 
     answer(finish)
     revision = strict.rows[path(CID)]['sync_content_revision']
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
     assert strict.rows[path(CID)] == finished and finished['sync_content_revision'] == revision
 
 
@@ -305,21 +305,21 @@ async def test_projection_during_call_preserves_both(strict, card, answer):
         return NAME
 
     answer(project)
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
     assert strict.rows[path(CID)]['structured'] == {'title': NAME[0], 'emoji': '🎉', 'overview': ''}
 
 
 @pytest.mark.asyncio
 async def test_gist_hidden_then_recovered_and_twenty_cumulative_new_words(strict, card):
     task, calls = card
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
     for added in (19, 1):
         row = strict.rows[path(CID)]
         row['sync_content_revision'] += 1
         row['transcript_segments'][0]['text'] += 'new ' * added
         policy.plan_name(row)
         assert row['structured']['title'] == NAME[0] and not live.early_overview(UID, row)
-        await tasks.early_name(request(row))
+        await tasks.early_name(request(row), 0)
         assert live.early_overview(UID, strict.rows[path(CID)]) == NAME[1]
         assert len(calls) == (1 if added == 19 else 2)
 
@@ -337,8 +337,8 @@ async def test_move_quiet_deadline_and_deduplicate(strict, card, monkeypatch):
     row['finished_at'] = datetime.now(timezone.utc)
     policy.plan_name(row)
     assert request(row) == task
-    await tasks.early_name(task)
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
+    await tasks.early_name(task, 0)
     assert not calls and len(sent) == 1
     ((payload, options),) = sent.values()
     assert payload['revision'] == 2 and 60 <= options['schedule_at'] - row['finished_at'].timestamp() < 61
@@ -349,7 +349,7 @@ async def test_move_quiet_deadline_and_deduplicate(strict, card, monkeypatch):
 async def test_switch_and_missing_lane(strict, card, monkeypatch, answer):
     task, calls = card
     monkeypatch.setenv('CONVERSATIONS_V3_LIVE_TITLE', 'off')
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
     assert not calls and request(strict.rows[path(CID)]) == task
     monkeypatch.setenv('CONVERSATIONS_V3_LIVE_TITLE', 'on')
 
@@ -362,10 +362,10 @@ async def test_switch_and_missing_lane(strict, card, monkeypatch, answer):
 
     working = models.early_name
     answer(fail)
-    assert (await tasks.early_name(task)).status_code == 409
+    assert (await tasks.early_name(task, 0)).status_code == 409
     assert request(strict.rows[path(CID)]) == task
     answer(working)
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
     assert len(calls) == 1
 
 
@@ -382,8 +382,8 @@ async def test_disable_or_fail_during_call(strict, card, monkeypatch, caplog, fa
         return NAME
 
     answer(model)
-    await tasks.early_name(task)
-    await tasks.early_name(task)
+    await tasks.early_name(task, 0)
+    await tasks.early_name(task, 0)
     assert CID not in caplog.text and len(calls) == 1
     assert not strict.rows[path(CID)]['structured'].get('title')
 

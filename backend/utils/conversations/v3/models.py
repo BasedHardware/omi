@@ -12,7 +12,11 @@ from zoneinfo import ZoneInfo
 
 import tiktoken
 from google.cloud import firestore
-from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
+from database.account_deletion_marker import (
+    account_deletion_blocks_user_work,
+    account_deletion_document,
+    account_deletion_firestore_client,
+)
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from langchain_core.callbacks import BaseCallbackHandler
 from openai import APIStatusError, APITimeoutError, DefaultAsyncHttpxClient
@@ -489,6 +493,10 @@ def early_name(uid, transcript):
             options={'request_timeout': 15, 'max_retries': 0},
             feature=EARLY_NAME_FEATURE,
         )
+        # The claim checked this too, but the task may have waited for a thread since.
+        if account_deletion_blocks_user_work(uid, fresh=True):
+            early_name_budget.give_back(day, ceiling)
+            return None
         metrics.safe_metric(metrics.EARLY_NAME_CALLS.inc)
         cost = ceiling
         try:

@@ -1053,7 +1053,7 @@ async def _reconcile_outlines(
     retry_failed_outlines,
     flex_owner_deadline,
     ownership: planner.Ownership | None = None,
-    early_ownership=None,
+    owner_cuts=(),
     keep_stored=False,
     preserve_open_cache=False,
     clock=None,
@@ -1064,6 +1064,7 @@ async def _reconcile_outlines(
     quarantine_anchor=None,
 ):
     by_lines = outline_policy()
+    early_ownership = _early_ownership(ownership, derive, existing or {}, recordings, owner_cuts, silence_gap)
     ordinary = [row for row in cached if not row.get('replay_only')]
     evidence = outline_calls.Evidence(ordinary, retry_failed_outlines, existing)
     if by_lines == 'off':
@@ -1929,6 +1930,13 @@ async def _plan_projection(
     return rows
 
 
+def _early_ownership(ownership, derive, existing, recordings, owner_cuts, silence_gap):
+    # The title preference must not enable a different outline reuse policy.
+    if derive or not any(row.get(policy.LIVE_TITLE_STATE) == 'published' for row in existing.values()):
+        return None
+    return ownership or planner.Ownership(existing, recordings, cuts=owner_cuts, silence_gap=silence_gap)
+
+
 def _groups_for_open(groups, target, *, promote_outline, outline_retry):
     # An earlier open may have recovered the row before this pass acquired the lease.
     if target is None or (outline_retry and not policy.outline_recovery_target(target)):
@@ -2261,12 +2269,6 @@ async def reconcile(
                 cuts=owner_cuts,
                 silence_gap=silence_gap,
             )
-        # The title preference must not enable a different outline reuse policy.
-        early_ownership = None
-        if not derive and any(row.get(policy.LIVE_TITLE_STATE) == 'published' for row in existing.values()):
-            early_ownership = ownership or planner.Ownership(
-                existing, recordings, cuts=owner_cuts, silence_gap=silence_gap
-            )
         # Both outline policies must skip paid work before building prompts or consulting a paid cache.
         for group in groups:
             if any(historical_tier.is_historical(recordings.get(line['conversation_id'])) for line in group['lines']):
@@ -2287,7 +2289,7 @@ async def reconcile(
             retry_failed_outlines=retry_failed_outlines,
             flex_owner_deadline=flex_owner_deadline,
             ownership=ownership,
-            early_ownership=early_ownership,
+            owner_cuts=owner_cuts,
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
             preserve_open_cache=promote_outline,
             end_watch=end_watch,

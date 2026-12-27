@@ -594,7 +594,7 @@ def test_the_notes_write_leaves_other_rows_without_a_title_stamp(notes_writer):
     assert metrics.FIRST_TITLE_FIELD not in notes_writer.commits[1]
 
 
-def test_only_the_finished_title_is_timed_after_an_early_name():
+def test_an_early_name_is_never_timed_as_the_first_title():
     prior = {
         'v3_derived': True,
         'status': 'in_progress',
@@ -605,6 +605,8 @@ def test_only_the_finished_title_is_timed_after_an_early_name():
     now = datetime.now(timezone.utc)
     assert not metrics.first_title_stamp(prior, prior, now)
     assert metrics.first_title_stamp(prior, {**prior, 'status': 'completed'}, now) == {metrics.FIRST_TITLE_FIELD: now}
+    outlined = {**prior, 'structured': {'title': 'Launch review'}, policy.LIVE_TITLE_STATE: 'attempted'}
+    assert metrics.first_title_stamp(prior, outlined, now) == {metrics.FIRST_TITLE_FIELD: now}
 
 
 def test_the_builder_commit_stamps_a_first_title_and_keeps_it_on_later_commits(monkeypatch, strict):

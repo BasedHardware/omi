@@ -23,6 +23,13 @@ def redis(monkeypatch):
     return client
 
 
+@pytest.fixture(autouse=True)
+def deleting(monkeypatch):
+    accounts = set()
+    monkeypatch.setattr(models, 'account_deletion_blocks_user_work', lambda uid, *, fresh: fresh and uid in accounts)
+    return accounts
+
+
 @pytest.fixture
 def gateway(monkeypatch):
     return partial(monkeypatch.setattr, models, 'get_or_create_omi_gateway_llm')
@@ -80,6 +87,14 @@ def test_the_reservation_settles_to_what_was_spent(redis, gateway, case):
             models.early_name(UID, 'words')
     cost = {'paid': 0.000045, 'unknown': models.early_cost({}), 'absent': 0}[case]
     assert spent(redis) == pytest.approx(cost + early_name_budget.NAME_USD)
+
+
+def test_no_transcript_leaves_after_deletion_began(redis, gateway, deleting):
+    client = SimpleNamespace(bind=lambda **options: pytest.fail('sent a transcript'))
+    gateway(lambda *args, **options: client)
+    deleting.add(UID)
+    assert models.early_name(UID, 'words') is None
+    assert spent(redis) == pytest.approx(early_name_budget.NAME_USD)
 
 
 def test_no_name_when_the_budget_cannot_be_read(monkeypatch, caplog):

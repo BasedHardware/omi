@@ -623,8 +623,8 @@ def _stored_title(row):
 def first_title_stamp(prior, write, now):
     """``{FIRST_TITLE_FIELD: now}`` for the write that gives a derived row its first valid title, else ``{}``.
 
-    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. A
-    provisional title counts only when the finished card is written. Never replace a stamp or backdate
+    ``prior`` is the stored row (empty for a new one) and ``write`` what is about to be stored over it. An
+    early name counts only when the finished card or an outline title replaces it. Never replace a stamp or backdate
     an existing finished title. Backfilled rows are left alone.
     """
     if (
@@ -636,7 +636,8 @@ def first_title_stamp(prior, write, now):
     if write.get(FIRST_TITLE_FIELD) or prior.get(FIRST_TITLE_FIELD):
         return {}
     early = prior.get(policy.LIVE_TITLE_STATE) == 'published'
-    if early and write.get('status', prior.get('status')) == 'in_progress':
+    still_early = write.get(policy.LIVE_TITLE_STATE, 'published') == 'published'
+    if early and still_early and write.get('status', prior.get('status')) == 'in_progress':
         return {}
     if (not early and valid_title(_stored_title(prior))) or not valid_title(_stored_title(write)):
         return {}

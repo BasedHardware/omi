@@ -146,7 +146,7 @@ async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_
     if not live_title_enabled():
         return {}
     metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('delivered').inc())
-    retried = isinstance(_retry, int) and _retry > 0
+    retried = _retry > 0
     if retried and not await run_blocking(db_executor, early_name_budget.reserve, early_name_budget.TASK_USD):
         metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('budget').inc())
         return {}
