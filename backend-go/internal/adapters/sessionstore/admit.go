@@ -255,18 +255,13 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 
 func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
-	var pending, repeated []string
-	out.chunks = make([]session.Chunk, 0, len(chunks))
-	for _, c := range chunks {
-		row, fresh, err := s.admitChunk(ctx, tx, handle, c, details)
-		if err == nil && !fresh {
-			repeated = append(repeated, string(row.Key))
-			row, fresh, err = s.reopenExpired(ctx, tx, row, c)
-		}
-		if err != nil {
-			return out, err
-		}
-		out.chunks = append(out.chunks, row)
+	freshRows, repeated, err := s.bindUpload(ctx, tx, uid, handle, chunks, details, &out)
+	if err != nil {
+		return out, err
+	}
+	var pending []string
+	for i, row := range out.chunks {
+		fresh := freshRows[i]
 		out.inserted = out.add(row, fresh) || out.inserted
 		if fresh && row.State == session.Pending {
 			pending = append(pending, string(row.Key))
@@ -282,7 +277,6 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
-	// Every session is locked by here. Chunks and then accounting follow (README, "Lock order").
 	if err := s.applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
 		return out, err
 	}

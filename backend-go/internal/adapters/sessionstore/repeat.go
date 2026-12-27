@@ -190,3 +190,43 @@ func attachUpload(ctx context.Context, tx pgx.Tx, uid, handle string, keys []str
  FROM mine WHERE c.uid=$1 AND c.chunk_key=mine.chunk_key`, uid, keys, handle, details.Files, details.Lane)
 	return err
 }
+
+// bindUpload finishes binding new chunks before reopening any old ones. Returning an
+// expired reservation can lock completed chunks in other sessions of the same month.
+// Lock every session we may reopen first, including those reopened by reopenFailed.
+func (s *Store) bindUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, out *admittedUpload) ([]bool, []string, error) {
+	out.chunks = make([]session.Chunk, len(chunks))
+	fresh := make([]bool, len(chunks))
+	var repeated []string
+	var failures []session.IdempotencyKey
+	for i, c := range chunks {
+		row, inserted, err := s.admitChunk(ctx, tx, handle, c, details)
+		if err != nil {
+			return nil, nil, err
+		}
+		out.chunks[i], fresh[i] = row, inserted
+		if !inserted {
+			repeated = append(repeated, string(row.Key))
+			if s.SecondTranscriber && details.Kind == session.ExternalUpload && row.State == session.Failed && c.State == session.Pending {
+				failures = append(failures, row.Key)
+			}
+		}
+	}
+	if len(failures) == 0 {
+		return fresh, repeated, nil
+	}
+	if err := lockSessionsOf(ctx, tx, uid, failures); err != nil {
+		return nil, nil, err
+	}
+	for i, row := range out.chunks {
+		if row.State != session.Failed || chunks[i].State != session.Pending {
+			continue
+		}
+		var err error
+		out.chunks[i], fresh[i], err = s.reopenExpired(ctx, tx, row, chunks[i])
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return fresh, repeated, nil
+}

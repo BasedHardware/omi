@@ -1,0 +1,89 @@
+package sessionstore
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
+)
+
+func TestReopeningTwoSessionsLocksBothBeforeRefunding(t *testing.T) {
+	withLockBench(t, func(b lockBench) {
+		b.SecondTranscriber = true
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		if err := b.uploadUnder(ctx, session.ExternalUpload, session.AllowanceClaim{Seconds: 1000, Period: claimMonth}, 100, 50000, 50002); err != nil {
+			t.Fatal(err)
+		}
+		// The second session has both an expired chunk and a completed one.
+		// The first refund also corrects the completed chunk in this month.
+		x := b.chunk(50002).Key
+		var sid string
+		if err := b.pool.QueryRow(ctx, "SELECT session_id FROM session_chunks WHERE chunk_key=$1", x).Scan(&sid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.pool.Exec(ctx, "UPDATE session_chunks SET state='failed',allowance_deadline=now(),settled_at=now() WHERE chunk_key<>$1", x); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.pool.Exec(ctx, "UPDATE session_chunks SET state='complete',settled_at=now(),result='{}',result_revision=1,speech_seconds=0.5 WHERE chunk_key=$1", x); err != nil {
+			t.Fatal(err)
+		}
+		var sessions int
+		if err := b.pool.QueryRow(ctx, "SELECT count(DISTINCT session_id) FROM session_chunks").Scan(&sessions); err != nil || sessions != 2 {
+			t.Fatal(sessions, err)
+		}
+		up := make(chan error, 1)
+		pub := pg.InTx(ctx, b.pool, func(tx pgx.Tx) error {
+			if err := pg.LockSessions(ctx, tx, "owner", []string{sid}); err != nil {
+				return err
+			}
+			go func() {
+				up <- b.uploadUnder(ctx, session.ExternalUpload, session.AllowanceClaim{Seconds: 1000, Period: claimMonth}, 100, 50000)
+			}()
+			b.waiting(ctx, 1)
+			return lockChunks(ctx, tx, "owner", []session.IdempotencyKey{x}) // closeSession and SettleAudio do this
+		})
+		if pub != nil {
+			t.Fatal(pub)
+		}
+		if u := <-up; u != nil {
+			t.Fatal(u)
+		}
+	})
+}
+
+// The first vendor was already sent the audio. Losing the last lease before the
+// second grant lets the phone replace the copy, but cannot buy a third send.
+func TestReuploadKeepsTheVendorResendLimit(t *testing.T) {
+	withLockBench(t, func(b lockBench) {
+		b.SecondTranscriber = true
+		ctx := t.Context()
+		if err := b.upload(ctx, session.ExternalUpload, 100); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.pool.Exec(ctx, `UPDATE session_chunks SET state='reserved',route='soniox',attempts=3,
+ lease_until=now()-interval '1 second',authorized_at=NULL,
+ metadata=COALESCE(metadata,'{}'::jsonb)||'{"vendor_resend":"unresolved"}'::jsonb`); err != nil {
+			t.Fatal(err)
+		}
+		if held, err := b.Claim(ctx, session.Soniox, 1, 7200, time.Minute); err != nil || len(held) != 0 {
+			t.Fatal(held, err)
+		}
+		if err := b.upload(ctx, session.ExternalUpload, 100, 102); err != nil {
+			t.Fatal(err)
+		}
+		var state, reason string
+		var canSendAgain bool
+		if err := b.pool.QueryRow(ctx, `SELECT state,COALESCE(metadata->>'vendor_resend',''),`+mayResend+`
+ FROM (SELECT state,metadata,'modulate' AS route FROM session_chunks WHERE capture_start_s=100) c`).Scan(&state, &reason, &canSendAgain); err != nil {
+			t.Fatal(err)
+		}
+		if state != "pending" || reason != "unresolved" || canSendAgain {
+			t.Fatalf("state=%s resend=%q canSendAgain=%t", state, reason, canSendAgain)
+		}
+	})
+}

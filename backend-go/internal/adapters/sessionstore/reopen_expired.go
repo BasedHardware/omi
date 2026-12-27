@@ -96,6 +96,10 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 	return false, errors.Join(err, back)
 }
 
+// An upload may replace the copy, but cannot reset a vendor send already made.
+// Only the stored row can supply that evidence.
+const reopenKeys = "(" + bindingKeys + " || ARRAY['vendor_resend'])"
+
 // reopenExpiredSQL starts an expired chunk again as its new upload describes it:
 // that upload's audio, route and metadata, and no trace of the earlier hold.
 // received_at stays, because deletions are compared with when the audio first came.
@@ -104,8 +108,8 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 const reopenExpiredSQL = `WITH reopened AS (
 	UPDATE session_chunks c SET state='pending',route=$3,object_uri=$4,object_generation=$5,attempts=0,
 		settled_at=NULL,allowance_deadline=NULL,ready_at=statement_timestamp(),
-		metadata=(COALESCE($6::jsonb,'{}'::jsonb)-` + bindingKeys + `)||COALESCE((SELECT jsonb_object_agg(key,value)
-			FROM jsonb_each(c.metadata) WHERE key=ANY(` + bindingKeys + `)),'{}'::jsonb)
+		metadata=(COALESCE($6::jsonb,'{}'::jsonb)-` + reopenKeys + `)||COALESCE((SELECT jsonb_object_agg(key,value)
+			FROM jsonb_each(c.metadata) WHERE key=ANY(` + reopenKeys + `)),'{}'::jsonb)
 			||CASE WHEN $7::boolean THEN '{"held_copy":true}'::jsonb ELSE '{}'::jsonb END
 	FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND ` + expiredHold + ` AND ` + reopenScope + `
 		AND NOT COALESCE($6::jsonb ?| ` + serverHeldKeys + `,false)
@@ -117,13 +121,6 @@ const reopenExpiredSQL = `WITH reopened AS (
 // reopenExpired admits the new upload of an expired chunk. The caller then decides
 // its allowance with the upload's new chunks, so both are judged and charged once.
 func (s *Store) reopenExpired(ctx context.Context, tx pgx.Tx, row, c session.Chunk) (session.Chunk, bool, error) {
-	if !s.SecondTranscriber || row.State != session.Failed || c.State != session.Pending {
-		return row, false, nil
-	}
-	// Here and in reopenFailed, the session before its chunk (README, "Lock order").
-	if err := lockSessionsOf(ctx, tx, c.UID, []session.IdempotencyKey{c.Key}); err != nil {
-		return row, false, err
-	}
 	// The new upload replaces the note of what an earlier try reserved, so that goes back first.
 	var period string
 	err := tx.QueryRow(ctx, `SELECT COALESCE(metadata->>'free_period','') FROM session_chunks WHERE uid=$1 AND chunk_key=$2`, c.UID, c.Key).Scan(&period)

@@ -52,8 +52,9 @@ takes several rows takes them by id. A release of held audio goes by capture tim
 of the owner by key (`lockHeld`), as a deletion does, and a refusal locks all chunks that its steps may change. Of two
 sessions where one follows the other, the closed one comes first (`session.LockOrder`), because a closing recording goes
 from its session to the successor, whose id is a hash and can sort before its own. A poll that takes a chunk and its session together uses `SKIP LOCKED` on both, and
-the expiry that runs with a claim (`expireClaims`) leaves a busy chunk to the next claim. The tests are in
-`lock_order_test.go`, `lock_rows_test.go`, `lock_chunks_test.go`, `cleanup_lock_test.go` and `cover_lock_test.go`.
+the expiry that runs with a claim (`expireClaims`) leaves a busy chunk to the next claim. A repeated upload locks all sessions it may reopen before the first refund can lock
+completed chunks from another session in the same month. Replacing the copy keeps the vendor resend marker.
+The tests are in `reopen_order_test.go`, `lock_order_test.go`, `lock_rows_test.go`, `lock_chunks_test.go`, `cleanup_lock_test.go` and `cover_lock_test.go`.
 
 Four places go back, each for a stated reason:
 
