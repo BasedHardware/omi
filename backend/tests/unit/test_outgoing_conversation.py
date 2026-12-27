@@ -220,6 +220,13 @@ def test_a_conversation_no_app_can_read_any_more_is_not_sent(receiver, made, sto
     receiver.breaker.release_unused_probe.assert_called_once_with()
 
 
+def test_the_rule_of_whoever_owes_the_delivery_is_asked_right_before_the_send(receiver, made):
+    asked = []
+    refuse = lambda row: asked.append(row['id'])
+    asyncio.run(app_integrations.trigger_external_integrations(UID, made(), require_delivery=True, still_owed=refuse))
+    assert asked == ['whole'] and receiver.bodies == []
+
+
 def test_the_webhook_is_asked_about_again_before_a_retry_and_before_the_queue(receiver, made, store):
     receiver.answers = [503]
     conversation = made()
