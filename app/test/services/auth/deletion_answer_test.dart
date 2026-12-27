@@ -208,7 +208,8 @@ void main() {
   bool? pendingSaid; // Instead of what goes with the status.
   late void Function() onErase; // "Erase my account now" is accepted.
   var onlyFirstQuestions = false; // The question right before erasing gets no answer.
-  Completer<void>? holdStatus;
+  Completer<void>? holdStatus, holdRestore;
+  var restoreFails = false;
   void Function()? afterStatus; // Once, when an answer is on its way.
 
   String name(int second) => 'audio_pendant_opus_fs320_16000_1_fs320_${_start + second}.bin';
@@ -312,7 +313,8 @@ void main() {
         if (standing[_asked] == _held) response.statusCode = 403;
         response.write(jsonEncode({'status': 'ok', 'message': '', 'pending_deletion': false, 'wipe_at': null}));
       } else if (request.uri.path == '/v1/users/restore-account') {
-        if (standing[_asked] == _held) {
+        await holdRestore?.future;
+        if (standing[_asked] == _held || restoreFails) {
           response.statusCode = 409;
         } else {
           standing[_asked] = 'cancelled';
@@ -344,7 +346,9 @@ void main() {
       requests = [];
       expiredSent = 0;
       onlyFirstQuestions = false;
-      holdStatus = afterStatus = null;
+      holdStatus = holdRestore = null;
+      restoreFails = false;
+      afterStatus = null;
       deletionAnswerClock = DateTime.now;
       local.apiBaseUrl = 'http://${server.address.host}:${server.port}/';
       AuthService.installLocalHarnessTokenGateway(session = _Session());
@@ -776,6 +780,122 @@ void main() {
         await expectErased(tester);
       });
     }
+
+    /// The restore page for an unclear answer, with a clear one asked for and held back.
+    Future<Completer<void>> openWithAnswerOnItsWay(WidgetTester tester, String said) async {
+      await drive(tester, () => putOffDeletion(_asked, SharedPreferencesUtil().authToken, _first));
+      standing[_asked] = 'failed';
+      await openApp(tester);
+      await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      final held = holdStatus = Completer<void>();
+      standing[_asked] = said;
+      statusAsked.clear();
+      await tester.pump(putOffDeletionRepeat);
+      await until(tester, () => statusAsked.isNotEmpty);
+      holdStatus = null;
+      return held;
+    }
+
+    for (final redrawn in [false, true]) {
+      check('an answer that comes while a question is open changes nothing${redrawn ? ', also redrawn' : ''}',
+          (tester) async {
+        final held = await openWithAnswerOnItsWay(tester, 'pending');
+        await tester.tap(find.byKey(const Key('finish_deleting')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('finish_deleting_confirm')));
+        await tester.pumpAndSettle();
+        if (redrawn) await openApp(tester, again: true);
+        held.complete();
+        await until(tester, () => false, tries: 100);
+        expect(find.byType(RestoreAccount), findsOneWidget);
+        expect(finished, 0);
+        await expectKept(tester);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(finished, 0);
+        await (redrawn ? openApp(tester, again: true) : tester.pump(putOffDeletionRepeat)); // It isn't lost.
+        await until(tester, () => finished > 0, tries: 200);
+        expect(finished, 1);
+        await expectErased(tester);
+      });
+
+      check(
+          'an answer that comes while the account is being restored finishes nothing${redrawn ? ', also redrawn' : ''}',
+          (tester) async {
+        final held = await openWithAnswerOnItsWay(tester, 'pending_deletion');
+        final restoring = holdRestore = Completer<void>();
+        await tester.tap(find.byKey(const Key('restore_my_account')));
+        await until(tester, () => requests.last.endsWith('restore-account'));
+        if (redrawn) await openApp(tester, again: true);
+        held.complete();
+        await until(tester, () => false, tries: 100);
+        await expectKept(tester);
+        restoring.complete();
+        await until(tester, () => let.isNotEmpty);
+        for (var minutes = 0; minutes < 2; minutes++) {
+          await tester.pump(putOffDeletionRepeat);
+          await until(tester, () => false, tries: 40);
+        }
+        expect([finished, ...let], [0, 'restored']);
+        await expectKept(tester);
+      });
+    }
+
+    check('"Restore my account" tapped before the answer that is here is drawn: finishes nothing', (tester) async {
+      final held = await openWithAnswerOnItsWay(tester, 'pending_deletion');
+      final restoring = holdRestore = Completer<void>();
+      await tester.pumpAndSettle();
+      held.complete();
+      for (var i = 0; i < 400 && !tester.binding.hasScheduledFrame; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+        await tester.idle();
+      }
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      await tester.tap(find.byKey(const Key('restore_my_account')));
+      await until(tester, () => requests.last.endsWith('restore-account'));
+      await until(tester, () => false, tries: 100);
+      await expectKept(tester);
+      restoring.complete();
+      await until(tester, () => let.isNotEmpty);
+      await until(tester, () => false, tries: 40);
+      expect([finished, ...let], [0, 'restored']);
+      await expectKept(tester);
+    });
+
+    check('restoring failed: the deletion never finishes by itself, only when it is asked for again', (tester) async {
+      final held = await openWithAnswerOnItsWay(tester, 'pending_deletion');
+      restoreFails = true;
+      await tester.tap(find.byKey(const Key('restore_my_account')));
+      held.complete();
+      await until(tester, () => requests.last.endsWith('restore-account'));
+      await until(tester, () => false, tries: 40);
+      await noticeGone(tester);
+      for (var start = 0; start < 3; start++) {
+        if (start == 1) await openApp(tester, again: true);
+        if (start == 2) {
+          await drive(tester, coldStart);
+          await openApp(tester);
+          await until(tester, () => find.byType(RestoreAccount).evaluate().isNotEmpty);
+        }
+        statusAsked.clear();
+        await tester.pump(putOffDeletionRepeat);
+        await until(tester, () => statusAsked.isNotEmpty);
+        await until(tester, () => false, tries: 40);
+        expect(statusAsked, isNotEmpty);
+        expect(find.byType(RestoreAccount), findsOneWidget);
+        expect(finished, 0);
+        await expectKept(tester);
+      }
+      await tester.tap(find.byKey(const Key('finish_deleting')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('finish_deleting_confirm')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Erase my account now').last);
+      await until(tester, () => finished > 0);
+      expect(finished, 1);
+      await expectErased(tester);
+    });
 
     check('behind a locked screen the restore page asks nothing', (tester) async {
       await ask(tester);
