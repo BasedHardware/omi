@@ -98,13 +98,12 @@ func (p Promoter) AcceptCandidate(ctx context.Context, c apix.Call, gen int64, i
 	if stream && selection != nil {
 		return nil, stagedtasks.ResolutionConflictError("Summary promotion requires a task-create Candidate")
 	}
-	var receipt, reminder document
+	var receipt document
 	finish := p.beginCandidateWrite(ctx, c.Tenant())
 	release := p.Items.Begin(ctx, c.Tenant())
 	err = p.write(ctx, c, gen, func(w *promotionWrite) error {
 		var e error
 		receipt, e = w.decide(id, selection, prior)
-		reminder = w.reminder
 		return e
 	})
 	release(ctx, err == nil && (!stream || receipt["newly_resolved"] == true))
@@ -112,12 +111,16 @@ func (p Promoter) AcceptCandidate(ctx context.Context, c apix.Call, gen int64, i
 	if err != nil {
 		return nil, err
 	}
+	fresh := receipt["newly_resolved"] == true
+	if stream && fresh && p.RefreshIndex != nil {
+		p.RefreshIndex(ctx, c, stringField(receipt, "workstream_id"), gen)
+	}
 	if d["proposed_action"] == "create" {
 		if err = p.finishLocal(ctx, c, gen, id); err != nil {
 			return nil, err
 		}
 	}
-	if err = p.sendReminder(ctx, c, stringField(receipt, "task_id"), reminder); err != nil {
+	if err = p.sendReminder(ctx, c, stringField(receipt, "task_id"), fresh); err != nil {
 		return nil, err
 	}
 	return receipt, nil
@@ -232,7 +235,6 @@ func (w *promotionWrite) modifyTask(raw, d document, prior taskLinks) error {
 		}
 	}
 	task["account_generation"], task["updated_at"] = w.gen, w.now
-	w.reminder = task
 	if err = w.set("action_items", id, task); err != nil {
 		return err
 	}
@@ -281,7 +283,6 @@ func (w *promotionWrite) acceptStream(raw, d document) error {
 	task = maps.Clone(object(proposal["anchor_task"]))
 	delete(task, "due")
 	maps.Copy(task, document{"id": taskID, "task_id": taskID, "goal_id": d["goal_id"], "workstream_id": streamID, "status": "active", "completed": false, "source": d["source_surface"], "provenance": d["evidence_refs"], "sort_order": 0, "indent_level": 0, "created_at": w.now, "updated_at": w.now, "account_generation": w.gen})
-	w.reminder = task
 	if err = w.set("action_items", taskID, task); err != nil {
 		return err
 	}

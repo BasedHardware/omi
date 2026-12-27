@@ -29,14 +29,20 @@ import (
 )
 
 func TestTaskRemindersPython(t *testing.T) {
-	for _, name := range []string{"candidate-accept-push", "staged-promote-push", "candidate-retry-push"} {
+	for _, name := range []string{"candidate-accept-push", "staged-promote-push", "candidate-retry-push", "candidate-accept-edits", "staged-promote-edits"} {
 		t.Run(name, func(t *testing.T) {
 			dir := unpackCases(t, name)
 			replay(t, dir, func(t *testing.T, e env) apix.Unit {
 				t.Helper()
 				p := promoter(t, e)
-				p.Sender = reminderSender(t, dir, e)
-				if name == "staged-promote-push" {
+				server := taskServer(t, dir)
+				p.Sender = reminderSender(t, server, e)
+				p.Items = editAfterCommit(t, e, p.Items)
+				if e.Variables["OMI_PINECONE_ENABLED"] == "true" {
+					s := workstreamstore.Intents{Store: workstreamstore.New(e.Docs, e.Clock, nil), Index: &workstreamstore.AssociationIndex{Gateway: server.Client(), Pinecone: server.Client(), GatewayURL: server.URL, IndexURL: server.URL, IndexName: "demo-index"}}
+					p.RefreshIndex = s.RefreshIndex
+				}
+				if strings.HasPrefix(name, "staged-promote-") {
 					return stagedtasks.PromotionUnit(p)
 				}
 				unit := stagedtasks.CreateUnit(p)
@@ -58,9 +64,8 @@ type taskCall struct {
 	Digest string `json:"body_sha256"`
 }
 
-func reminderSender(t *testing.T, dir string, e env) *pushdfcm.Sender {
+func reminderSender(t *testing.T, server *httptest.Server, e env) *pushdfcm.Sender {
 	t.Helper()
-	server := taskServer(t, dir)
 	sender, err := pushdfcm.New(server.Client(), pushdfcm.FirestoreTokens{Docs: e.Docs}, e.Clock, reminderObserver{}, pushdfcm.Config{Project: "demo-tasks", Endpoint: server.URL})
 	if err != nil {
 		t.Fatal(err)
@@ -69,24 +74,34 @@ func reminderSender(t *testing.T, dir string, e env) *pushdfcm.Sender {
 }
 
 func TestWorkIntentIndexPython(t *testing.T) {
-	dir := unpackCases(t, "work-intents-index")
-	replay(t, dir, func(t *testing.T, e env) apix.Unit {
-		t.Helper()
-		server := taskServer(t, dir)
-		// The partition operation uses the sixth seeded uuid4 in these requests.
-		nextID := func() (string, error) {
-			sum := sha256.Sum256([]byte("parity-id:7:6"))
-			sum[6] = sum[6]&15 | 64
-			sum[8] = sum[8]&63 | 128
-			return hex.EncodeToString(sum[:16]), nil
-		}
-		items := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})
-		s := workstreamstore.Intents{Store: workstreamstore.New(e.Docs, e.Clock, nextID), Items: items.Invalidator()}
-		if e.Variables["OMI_PINECONE_ENABLED"] == "true" {
-			s.Index = &workstreamstore.AssociationIndex{Gateway: server.Client(), Pinecone: server.Client(), GatewayURL: server.URL, IndexURL: server.URL, IndexName: "demo-index"}
-		}
-		return workstreams.IntentUnit(s)
-	})
+	for _, name := range []string{"work-intents-index", "work-intents-more", "work-intents-extra", "work-intents-edits"} {
+		dir := unpackCases(t, name)
+		replay(t, dir, func(t *testing.T, e env) apix.Unit {
+			t.Helper()
+			server := taskServer(t, dir)
+			// The partition operation uses the sixth seeded uuid4 in these requests.
+			nextID := func() (string, error) {
+				sum := sha256.Sum256([]byte("parity-id:7:6"))
+				sum[6] = sum[6]&15 | 64
+				sum[8] = sum[8]&63 | 128
+				return hex.EncodeToString(sum[:16]), nil
+			}
+			items := actionitemstore.New(e.Docs, e.Redis, nil, e.Clock, actionitemstore.Config{})
+			s := workstreamstore.Intents{Store: workstreamstore.New(e.Docs, e.Clock, nextID), Items: editAfterCommit(t, e, items.Invalidator())}
+			if e.Variables["OMI_PINECONE_ENABLED"] == "true" {
+				s.Index = &workstreamstore.AssociationIndex{
+					Gateway: server.Client(), Direct: server.Client(), Pinecone: server.Client(),
+					GatewayURL: server.URL, DirectURL: server.URL, IndexURL: server.URL, IndexName: "demo-index",
+					NewOwnerFamilies: e.Variables["PINECONE_NEW_OWNER_PARTITION_FAMILIES"],
+					NewOwnerCutoff:   e.Variables["PINECONE_NEW_OWNER_CUTOFF_ISO"],
+				}
+				if e.Variables["OMI_LLM_GATEWAY_FEATURE_MODE"] == "direct" {
+					s.Index.Gateway = nil
+				}
+			}
+			return workstreams.IntentUnit(s)
+		})
+	}
 }
 
 func taskServer(t *testing.T, dir string) *httptest.Server {
@@ -100,7 +115,9 @@ func taskServer(t *testing.T, dir string) *httptest.Server {
 		Given struct {
 			Providers []struct {
 				Match struct {
-					Path string `json:"path"`
+					Path     string            `json:"path"`
+					Query    map[string]string `json:"query"`
+					Contains []string          `json:"body_contains"`
 				} `json:"match"`
 				Respond struct {
 					Status int             `json:"status"`
@@ -119,26 +136,46 @@ func taskServer(t *testing.T, dir string) *httptest.Server {
 	var mu sync.Mutex
 	got := []string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		call := taskCall{Method: r.Method, Path: r.URL.RequestURI()}
-		var payload any
-		decoder := json.NewDecoder(r.Body)
-		decoder.UseNumber()
-		if decodeErr := decoder.Decode(&payload); decodeErr != nil {
-			t.Error(decodeErr)
-		}
 		var canonical bytes.Buffer
-		encoder := json.NewEncoder(&canonical)
-		encoder.SetEscapeHTML(false)
-		if encodeErr := encoder.Encode(payload); encodeErr != nil {
-			t.Error(encodeErr)
+		call := taskCall{Method: r.Method, Path: r.URL.Path}
+		if r.Method == http.MethodGet {
+			call.Digest = hashHex("")
+		} else {
+			var payload any
+			decoder := json.NewDecoder(r.Body)
+			decoder.UseNumber()
+			if decodeErr := decoder.Decode(&payload); decodeErr != nil {
+				t.Error(decodeErr)
+			}
+			encoder := json.NewEncoder(&canonical)
+			encoder.SetEscapeHTML(false)
+			if encodeErr := encoder.Encode(payload); encodeErr != nil {
+				t.Error(encodeErr)
+			}
+			call.Digest = hashHex(strings.TrimSuffix(canonical.String(), "\n"))
 		}
-		call.Digest = hashHex(strings.TrimSuffix(canonical.String(), "\n"))
 		mu.Lock()
+		defer mu.Unlock()
 		got = append(got, compact(t, call))
-		mu.Unlock()
 		reply := c.Given.Providers[0].Respond
+		if r.Method == http.MethodGet {
+			i := len(got) - 1
+			if i >= len(c.Given.Providers) {
+				t.Error("unexpected fetch")
+				return
+			}
+			expected := c.Given.Providers[i].Match.Query
+			if len(r.URL.Query()) != len(expected) {
+				t.Error("unexpected fetch query")
+			}
+			for k, v := range expected {
+				if !slices.Equal(r.URL.Query()[k], []string{v}) {
+					t.Error("fetch query differs", k)
+				}
+			}
+		}
 		for _, p := range c.Given.Providers {
-			if p.Match.Path == r.URL.Path {
+			if p.Match.Path == r.URL.Path && !slices.ContainsFunc(p.Match.Contains, func(part string) bool { return !strings.Contains(canonical.String(), part) }) {
 				reply = p.Respond
 			}
 		}

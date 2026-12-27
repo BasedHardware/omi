@@ -301,6 +301,8 @@ func audioDatabase(t *testing.T) string {
 }
 
 func TestCombinedHTTP(t *testing.T) {
+	t.Setenv("FCM_EMULATOR_HOST", "127.0.0.1:1")
+	t.Setenv("OMI_PINECONE_ENABLED", "false")
 	bench := docstoretest.Open(t)
 	redis := redistest.Config(t, os.Getenv)
 	host, port, err := net.SplitHostPort(redis.Addr)

@@ -34,24 +34,18 @@ func (s Intents) ResolveIntent(ctx context.Context, call apix.Call, in workstrea
 	if err != nil {
 		return workstreams.IntentReceipt{}, err
 	}
-	fields := map[string]any{"title": in.Title, "objective": in.Objective}
-	if in.TaskID != "" {
-		fields["origin"], fields["task_id"] = "task", in.TaskID
-	} else {
-		fields["origin"], fields["goal_id"], fields["anchor_task_description"] = "goal", in.GoalID, in.Anchor
-	}
-	hash, err := mutationHash(fields)
+	hash, err := intentHash(in)
 	if err != nil {
 		return workstreams.IntentReceipt{}, err
 	}
 	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	var result workstreams.IntentReceipt
 	changed := false
-	var stream workstreams.Workstream
+	var fresh bool
 	release := s.Items.Begin(ctx, owner)
 	err = s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		changed = false
-		stream = workstreams.Workstream{}
+		fresh = false
 		if e := checkGeneration(tx, owner, in.Generation); e != nil {
 			return e
 		}
@@ -77,19 +71,18 @@ func (s Intents) ResolveIntent(ctx context.Context, call apix.Call, in workstrea
 		if e != nil {
 			return e
 		}
-		stream = w.stream
+		fresh = true
 		return tx.Create(ref, intentReceipt{result, hash})
 	})
 	release(ctx, err == nil && changed)
-	if err == nil {
+	if err == nil && fresh {
 		// A derived index failure never changes the committed receipt.
-		s.refreshIndex(ctx, call, result.StreamID, in.Generation, stream)
+		s.RefreshIndex(ctx, call, result.StreamID, in.Generation)
 	}
 	return result, err
 }
 
 type intentWrite struct {
-	stream     workstreams.Workstream
 	legacyGoal *docstore.Ref
 	tx         *docstore.Tx
 	owner      string
@@ -251,7 +244,7 @@ func (w *intentWrite) createStream(ref docstore.Ref, desc, key, summary string) 
 	if r.GoalID != nil {
 		fields["goal_id"] = *r.GoalID
 	}
-	if w.stream, err = decodeWorkstream(fields); err != nil {
+	if _, err = decodeWorkstream(fields); err != nil {
 		return err
 	}
 	if err = w.tx.Create(ref, fields); err != nil {
@@ -267,16 +260,23 @@ func (w *intentWrite) validateLink(task, row map[string]any, linked bool) error 
 		return workstreams.ErrWorkflowConflict
 	}
 	if row != nil {
-		stream, err := decodeWorkstream(row)
+		_, err := decodeWorkstream(row)
 		if err != nil {
 			return err
-		}
-		if gen == w.in.Generation || linked && gen == 0 {
-			w.stream = stream
 		}
 		if row["goal_id"] != task["goal_id"] {
 			return workstreams.ErrWorkflowConflict
 		}
 	}
 	return nil
+}
+
+func intentHash(in workstreams.Intent) (string, error) {
+	fields := map[string]any{"title": in.Title, "objective": in.Objective}
+	if in.TaskID != "" {
+		fields["origin"], fields["task_id"] = "task", in.TaskID
+	} else {
+		fields["origin"], fields["goal_id"], fields["anchor_task_description"] = "goal", in.GoalID, in.Anchor
+	}
+	return mutationHash(fields)
 }

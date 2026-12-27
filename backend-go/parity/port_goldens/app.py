@@ -590,6 +590,11 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         _count_query_shape(cost)
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
 
+        if edit := (given.get('env') or {}).get('PARITY_TASK_EDIT'):
+            from .task_edits import install
+
+            install(edit, unit == 'work-intents')
+
         if any(row['lane'] == 'workstream.index' for row in stub.rows):
             from tests.port_task_index import install_task_index
 

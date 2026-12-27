@@ -22,8 +22,9 @@ type itemInvalidator interface {
 // Promoter coordinates Candidate and action-item commits with their cache fences.
 type Promoter struct {
 	*ResolutionStore
-	Items  itemInvalidator
-	Sender interface {
+	Items        itemInvalidator
+	RefreshIndex func(context.Context, apix.Call, string, int64)
+	Sender       interface {
 		Reminder(ctx context.Context, uid, taskID, description, due string) error
 	}
 	EmptyTTL          time.Duration
@@ -240,11 +241,16 @@ func (p Promoter) retire(ctx context.Context, c apix.Call, ids ...string) error 
 	})
 }
 
-// Use the winning transaction's task after dispatch. A receipt replay
-// leaves reminder nil, even after a transaction retry.
-func (p Promoter) sendReminder(ctx context.Context, c apix.Call, id string, task document) error {
-	if p.Sender == nil || id == "" || task == nil || rules.Fields(task).Hidden() || rules.Fields(task).Deleted() {
+// Read the current deadline after dispatch. The sender independently
+// fences the token lookup before authorizing delivery.
+func (p Promoter) sendReminder(ctx context.Context, c apix.Call, id string, fresh bool) error {
+	if !fresh || p.Sender == nil || id == "" {
 		return nil
+	}
+	var task document
+	found, err := p.docs.ReadGuarded(ctx, c, c.Tenant(), "action_items", id, &task)
+	if err != nil || !found || rules.Fields(task).Hidden() || rules.Fields(task).Deleted() {
+		return err
 	}
 	if pyvalue.Truthy(task["reminder_origin"]) && (p.RemindersDisabled || oneOf(object(task["due"])["kind"], "date", "none", "unresolved")) {
 		return nil

@@ -42,23 +42,9 @@ func routeDigest(index, uid string) (string, error) {
 	return asciiDigest(buf.Bytes())
 }
 
-func (s Intents) admitIndex(ctx context.Context, c apix.Call, key string) (indexTicket, error) {
-	var t indexTicket
+func (s Intents) admitIndex(ctx context.Context, c apix.Call, key string, remove bool) (indexTicket, error) {
 	uid := c.Tenant()
-	digest, err := routeDigest(s.Index.IndexName, uid)
-	if err != nil {
-		return t, err
-	}
-	token, err := s.newID()
-	if err != nil {
-		return t, err
-	}
-	t.token = strings.ReplaceAll(token, "-", "")
-	t.route, err = docstore.Doc("pinecone_partition_routes", digest)
-	if err != nil {
-		return t, err
-	}
-	t.operation, err = docstore.Doc("pinecone_partition_routes", digest, "operations", t.token)
+	t, err := s.newTicket(uid)
 	if err != nil {
 		return t, err
 	}
@@ -67,17 +53,15 @@ func (s Intents) admitIndex(ctx context.Context, c apix.Call, key string) (index
 	if err != nil {
 		return t, err
 	}
-	err = s.docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
-		row, pending, e := s.indexRow(tx, t.route, uid, true)
-		if e != nil {
+	create, partitioned := !s.Index.probeEnabled(), false
+	admit := func(tx *docstore.Tx) error {
+		t.namespace = ""
+		row, pending, e := s.indexRow(tx, t.route, uid, create, partitioned)
+		if e != nil || row == nil {
 			return e
 		}
-		var existing map[string]any
-		found, e := tx.Get(t.operation, &existing)
-		if e != nil {
-			return e
-		}
-		if found || pending[t.token] != nil || len(pending) >= 128 {
+		// Create below enforces nonexistence atomically.
+		if pending[t.token] != nil || len(pending) >= 128 {
 			return errors.New("association operation busy")
 		}
 		ns, ok := row["primary_namespace"].(string)
@@ -94,21 +78,40 @@ func (s Intents) admitIndex(ctx context.Context, c apix.Call, key string) (index
 		}
 		op := maps.Clone(t.entry)
 		maps.Copy(op, scope)
-		maps.Copy(op, map[string]any{"status": "pending", "operation_kind": "upsert", "attempted_namespaces": []string{t.namespace}, "scope_digest": hash})
+		kind, namespaces := "upsert", []string{t.namespace}
+		if remove {
+			kind, namespaces = "delete", []string{associationFamily, partitionNamespace(uid)}
+		}
+		maps.Copy(op, map[string]any{"status": "pending", "operation_kind": kind, "attempted_namespaces": namespaces, "scope_digest": hash})
 		return tx.Create(t.operation, op)
-	})
+	}
+	err = s.docs.Fenced(ctx, c, uid, admit)
+	if err == nil && t.namespace == "" {
+		create = true
+		if partitioned, err = s.probeOwner(ctx, c); err == nil {
+			err = s.docs.Fenced(ctx, c, uid, admit)
+		}
+	}
 	return t, err
 }
 
-func (s Intents) indexRow(tx *docstore.Tx, ref docstore.Ref, uid string, create bool) (map[string]any, map[string]any, error) {
+func (s Intents) indexRow(tx *docstore.Tx, ref docstore.Ref, uid string, create, partitioned bool) (map[string]any, map[string]any, error) {
 	var row map[string]any
 	found, err := tx.Get(ref, &row)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !found && create {
+	if !found && !create {
+		return nil, nil, nil
+	}
+	if !found {
 		row = map[string]any{"uid": uid, "index_name": s.Index.IndexName, "family": associationFamily, "schema_version": int64(1),
 			"mode": "legacy", "primary_namespace": associationFamily, "pending": map[string]any{}, "revision": int64(0), "latest_write_lsn": int64(0), "uncertain_count": int64(0), "unknown_freshness": true}
+		if partitioned {
+			row["mode"] = "partitioned"
+			row["primary_namespace"] = partitionNamespace(uid)
+			row["registration_source"] = "new_owner_probe"
+		}
 	}
 	pending, ok := row["pending"].(map[string]any)
 	if !ok || len(pending) > 128 || !validIndexRoute(row, uid, s.Index.IndexName) {
@@ -146,7 +149,7 @@ func validIndexRoute(row map[string]any, uid, index string) bool {
 		return false
 	}
 	primary := row["primary_namespace"]
-	partition := fmt.Sprintf("%s-p1-%02x", associationFamily, sha256.Sum256([]byte(uid))[3])
+	partition := partitionNamespace(uid)
 	switch row["mode"] {
 	case "legacy":
 		return primary == associationFamily
@@ -211,7 +214,7 @@ func gateClear(gate map[string]any, uid string, now time.Time) bool {
 func (s Intents) finishIndex(ctx context.Context, c apix.Call, t indexTicket, uncertain bool, lsn int64, known bool) {
 	uid := c.Tenant()
 	if err := s.docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
-		row, pending, err := s.indexRow(tx, t.route, uid, false)
+		row, pending, err := s.indexRow(tx, t.route, uid, false, false)
 		if err != nil {
 			return err
 		}
@@ -253,4 +256,30 @@ func indexNumber(row map[string]any, key string) int64 {
 		return -1
 	}
 	return n
+}
+
+func partitionNamespace(uid string) string {
+	return fmt.Sprintf("%s-p1-%02x", associationFamily, sha256.Sum256([]byte(uid))[3])
+}
+
+func (s Intents) newTicket(uid string) (indexTicket, error) {
+	var t indexTicket
+	digest, err := routeDigest(s.Index.IndexName, uid)
+	if err != nil {
+		return t, err
+	}
+	token, err := s.newID()
+	if err != nil {
+		return t, err
+	}
+	t.token = strings.ReplaceAll(token, "-", "")
+	t.route, err = docstore.Doc("pinecone_partition_routes", digest)
+	if err != nil {
+		return t, err
+	}
+	t.operation, err = docstore.Doc("pinecone_partition_routes", digest, "operations", t.token)
+	if err != nil {
+		return t, err
+	}
+	return t, nil
 }

@@ -2,8 +2,10 @@ package stagedtasks
 
 import (
 	"encoding/json"
+	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,17 +55,22 @@ func proposalTime(d Document, loc []any, key string) validation {
 		return validation{issue}
 	}
 	switch {
-	case problem != "":
-		issue.Type = "datetime_from_date_parsing"
-		issue.Msg = "Input should be a valid datetime or date, " + problem
-		issue.Context = Document{"error": problem}
-	case at.Year() == 0:
-		issue.Type = "datetime_parsing"
-		issue.Msg = "Input should be a valid datetime, year 0 is out of range"
-		issue.Context = Document{"error": "year 0 is out of range"}
 	case naive:
 		issue.Type = "timezone_aware"
 		issue.Msg = "Input should have timezone info"
+	case problem != "" || at.Year() == 0:
+		_, numeric := raw.(json.Number)
+		if numeric || problem == "" {
+			if problem == "" {
+				problem = "year 0 is out of range"
+			}
+			issue.Type = "datetime_parsing"
+			issue.Msg = "Input should be a valid datetime, " + problem
+		} else {
+			issue.Type = "datetime_from_date_parsing"
+			issue.Msg = "Input should be a valid datetime or date, " + problem
+		}
+		issue.Context = Document{"error": problem}
 	default:
 		d[key] = at.Format(time.RFC3339Nano)
 		return nil
@@ -165,27 +172,121 @@ func reconcileDue(change Document, loc []any) validation {
 }
 
 func candidateTime(raw any) (time.Time, bool, string) {
+	if number, ok := raw.(json.Number); ok {
+		n, err := number.Float64()
+		if err != nil && !math.IsInf(n, 0) {
+			return time.Time{}, false, stageDateError(number.String())
+		}
+		// pydantic-core floors JSON numbers but uses the magnitude of
+		// their original fractional part, including for negative values.
+		return candidateEpoch(math.Floor(n), math.Abs(n-math.Trunc(n)))
+	}
 	v := text(raw)
+	if n, fraction, ok := epochString(v); ok {
+		return candidateEpoch(n, fraction)
+	}
+	if problem := candidateDateProblem(v); problem != "" {
+		return time.Time{}, false, problem
+	}
+	if _, err := time.Parse(time.DateOnly, v[:10]); err != nil {
+		return time.Time{}, false, stageDateError(v)
+	}
+	return candidateISO(v)
+}
+
+func candidateISO(v string) (time.Time, bool, string) {
+	if len(v) > 10 {
+		// speedate permits a space, underscore or either case of T and Z.
+		v = v[:10] + strings.NewReplacer("t", "T", "_", "T", "z", "Z", "−", "-").Replace(v[10:])
+	}
 	n := len(v)
 	if n > 15 && (v[n-5] == '+' || v[n-5] == '-') && v[n-3] != ':' {
 		v = v[:n-2] + ":" + v[n-2:]
-		raw = v
+		n++
 	}
-	at, naive, problem := stageDue(raw)
-	if problem != "" && len(v) >= 10 && problem != "invalid character in year" {
-		switch {
-		case v[4] != '-':
-			problem = "invalid date separator, expected `-`"
-		case strings.Trim(v[5:7], "0123456789") != "":
-			problem = "invalid character in month"
-		case v[7] != '-':
-			problem = "invalid date separator, expected `-`"
-		case strings.Trim(v[8:10], "0123456789") != "":
-			problem = "invalid character in day"
-		}
+	const extra = "unexpected extra characters at the end of the input"
+	if n > 10 && (n < 16 || v[13] != ':') {
+		return time.Time{}, false, extra
 	}
+	if n > 16 && (v[n-6] == '+' || v[n-6] == '-') && v[n-2:] == "60" {
+		return time.Time{}, false, extra
+	}
+	at, naive, problem := stageDue(v)
 	if _, offset := at.Zone(); offset >= 86400 || offset <= -86400 {
-		problem = "unexpected extra characters at the end of the input"
+		problem = extra
 	}
 	return at, naive, problem
+}
+
+// speedate 0.15 parses a decimal string one digit at a time. Parsing
+// the entire string as a float rounds some microseconds differently.
+func epochString(value string) (float64, float64, bool) {
+	unsigned := strings.TrimPrefix(value, "-")
+	if unsigned == value {
+		unsigned = strings.TrimPrefix(value, "+")
+	}
+	whole, part, decimal := strings.Cut(unsigned, ".")
+	integer, err := strconv.ParseUint(whole, 10, 63)
+	if err != nil {
+		return 0, 0, false
+	}
+	n := float64(integer)
+	place := 10.0
+	for _, r := range part {
+		if r < '0' || r > '9' {
+			return 0, 0, false
+		}
+		n += float64(r-'0') / place
+		place *= 10
+	}
+	if strings.HasPrefix(value, "-") {
+		n = -n
+	}
+	// Decimal strings normalize before datetime construction. Integer
+	// strings go directly to the usual seconds/milliseconds test.
+	if decimal && math.Abs(n) > 2e10 {
+		n /= 1000
+	}
+	return math.Floor(n), n - math.Floor(n), true
+}
+
+func candidateEpoch(seconds, fraction float64) (time.Time, bool, string) {
+	micros := int64(math.Round(fraction * 1e6))
+	if math.Abs(seconds) > 2e10 {
+		micros += int64(math.Mod(seconds, 1000)) * 1000
+		seconds = math.Trunc(seconds / 1000)
+	}
+	if seconds < -62167219200 {
+		return time.Time{}, false, "dates before 0000 are not supported as unix timestamps"
+	}
+	if seconds >= 253402300800 {
+		return time.Time{}, false, "dates after 9999 are not supported as unix timestamps"
+	}
+	at := time.Unix(int64(seconds), micros*1000).UTC()
+	if at.Year() < 0 {
+		return time.Time{}, false, "dates before 0000 are not supported as unix timestamps"
+	}
+	if at.Year() > 9999 {
+		return time.Time{}, false, "dates after 9999 are not supported as unix timestamps"
+	}
+	return at, false, ""
+}
+
+func candidateDateProblem(v string) string {
+	const digits = "0123456789"
+	switch {
+	case len(v) < 10:
+		return "input is too short"
+	case strings.Trim(v[:4], digits) != "":
+		return "invalid character in year"
+	case v[4] != '-':
+		return "invalid date separator, expected `-`"
+	case strings.Trim(v[5:7], digits) != "":
+		return "invalid character in month"
+	case v[7] != '-':
+		return "invalid date separator, expected `-`"
+	case strings.Trim(v[8:10], digits) != "":
+		return "invalid character in day"
+	}
+	return ""
 }

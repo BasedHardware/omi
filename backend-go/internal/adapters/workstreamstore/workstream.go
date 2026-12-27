@@ -99,6 +99,11 @@ func readWorkstream(tx docstore.TenantReadTx, id string) (workstreams.Workstream
 	if !found {
 		return result, workstreams.ErrWorkflowMissing
 	}
+	return storedWorkstream(row)
+}
+
+func storedWorkstream(row map[string]any) (workstreams.Workstream, error) {
+	var result workstreams.Workstream
 	delete(row, "account_generation")
 	for k := range row {
 		switch k {
@@ -107,7 +112,7 @@ func readWorkstream(tx docstore.TenantReadTx, id string) (workstreams.Workstream
 			return result, workstreams.ErrWorkflowMissing
 		}
 	}
-	result, err = decodeWorkstream(row)
+	result, err := decodeWorkstream(row)
 	if err != nil {
 		return result, workstreams.ErrWorkflowMissing
 	}

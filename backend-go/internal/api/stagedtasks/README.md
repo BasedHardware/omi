@@ -6,29 +6,34 @@
 
 ## Task route replay
 
-Keep the task units out of deployed allowlists. Two POST routes are replay-only
-and absent from the apid registry, even in full mode.
+Keep these units out of deployed allowlists. The full-mode registry selects
+`candidate-accept` and `staged-promote` separately from the read and creation
+units. `TestTaskProviderAdmission` checks the production exclusions and missing
+configuration. `TestTaskProviderBindings` exercises both POST handlers and work
+intents against loopback, including direct, gateway and index-disabled modes.
 
-- `/v1/candidates/{candidate_id}/accept`
-- `/v1/staged-tasks/promote`
+Both handlers use the current task after local dispatch. Local dispatch
+settles the outbox atomically when no provider is configured. The sender
+independently fences its token read. The mobile client schedules the alarm
+from the data message. Python resends on explicit receipt replay. Go sends
+once per decision, including when the first delivery failed.
+`TestConcurrentAcceptCreatesOneTask` and `TestConcurrentPromoteCreatesOneTask`
+race two callers and check the stored task and send count.
 
-Both routes can accept a Candidate. Python reconciles the phone reminder
-after commit. `TestTaskRemindersPython` wires the pushdfcm sender to a
-loopback Firebase endpoint. The winning transaction supplies the task to
-avoid a second fenced lookup. Python rereads it, so a simultaneous edit
-can change the reminder it sends. The explicit acceptance retry sends
-another message in Python. Go sends once per decision. Keep both routes
-out until the retry contract and apid sender wiring are settled. `TestTaskRoutesAwaitReminderSender`
-checks the registry. `TestConcurrentAcceptCreatesOneTask` and
-`TestConcurrentPromoteCreatesOneTask` race two callers at the write boundary
-and check the stored task against both results.
+`TestTaskRemindersPython` compares method, path and canonical JSON digest per
+device, ignoring arrival order. The edits fixtures commit a second writer
+before dispatch or index refresh. Firestore reads (Go / Python) are 18 / 23
+for a due task, 19 / 24 for three devices, 20 / 24 for stale token cleanup,
+14 / 14 for completion, 28 / 34 for promotion with a deadline, 27 / 31 for
+accepting a workstream with indexing and 10 / 14 for explicit retry.
+Concurrent deletion costs 15 / 16 for acceptance and 25 / 27 for promotion.
 
-The mobile client schedules the alarm. A data message changes or cancels
-it by task ID. Replay compares method, path and canonical JSON digest per
-device, ignoring arrival order. Firestore reads (Go / Python) are 20 / 23
-for a due task, 21 / 24 for three devices, 22 / 24 for stale token cleanup,
-30 / 34 for staged promotion with a deadline and 10 / 14 for the explicit
-retry. Validation failures use 1 / 3 reads and failed authentication 0 / 0.
+Full mode currently requires a loopback Firestore emulator. Set
+`FCM_EMULATOR_HOST` to a loopback IP and port. Before any live selection,
+verify application default credentials for FCM messages.send in
+`FIRESTORE_PROJECT`, Firestore token list/read/delete and task transaction
+grants, Redis invalidation, and the workstream index settings described in
+the workstreamstore README. No new composite index is needed.
 
 Both summary preparation and acceptance refuse a quarantined conversation
 with 404 before writing. Repeated explicit reminders preserve accepted and
@@ -63,6 +68,16 @@ candidate-validation recorder. Invalid bearer cases disable local development
 authentication. The recorded revision is the last change to the unit's Python
 sources at the lane base.
 
+For a fresh candidate-due archive, run
+`python3 parity/port_goldens/candidate_due.py "$dir"` from `backend-go`
+with an empty directory in place of the extraction step below. Record
+using candidate-validation. The 553 requests alternate between due_at
+and due.instant across 551 distinct JSON values. The 108 successes cost
+8 / 8 Firestore reads and the 445 validation errors cost 1 / 3 (Go / Python).
+Preserve the pinned parser's negative fraction behavior. As epoch seconds,
+JSON number `-1.25` yields 23:59:58.250000 UTC on 1969-12-31 while the
+string `"-1.25"` yields 23:59:58.750000 UTC.
+
 To regenerate from the repository root with a loopback Firestore emulator
 running, unpack each archive, record with the Python backend, then repack.
 
@@ -70,7 +85,7 @@ running, unpack each archive, record with the Python backend, then repack.
 set -eu
 cd backend
 export PYTHONPATH=../backend-go
-for unit in work-intents-index candidate-accept-push candidate-retry-push staged-promote-push candidate-fields candidate-wire candidate-create candidate-summary candidate-accept candidate-retry candidate-validation \
+for unit in work-intents-more work-intents-extra work-intents-edits candidate-accept-edits staged-promote-edits candidate-due work-intents-index candidate-accept-push candidate-retry-push staged-promote-push candidate-fields candidate-wire candidate-create candidate-summary candidate-accept candidate-retry candidate-validation \
             pending-work staged-promote staged-writes task-attribution task-context work-intents workstream-detail
 do
     dir=$(mktemp -d)
@@ -78,7 +93,10 @@ do
     tar -xzf "$archive" -C "$dir"
     recorder=${unit%-push}
     recorder=${recorder%-index}
-    if [ "$unit" = candidate-fields ] || [ "$unit" = candidate-wire ]; then recorder=candidate-validation; fi
+    recorder=${recorder%-edits}
+    recorder=${recorder%-more}
+    recorder=${recorder%-extra}
+    if [ "$unit" = candidate-due ] || [ "$unit" = candidate-fields ] || [ "$unit" = candidate-wire ]; then recorder=candidate-validation; fi
     .venv/bin/python -m parity.port_goldens record --unit "$recorder" --dir "$dir" --jobs 3
     (cd "$dir" && tar --owner=0 --group=0 --mtime=@0 -cf - *.json) | gzip -n > "$archive"
 done
@@ -87,9 +105,8 @@ cd ../backend-go
     -run 'Test(WorkIntentIndex|TaskReminders|StagedWrites|StagedPromote|CandidateCreate|TaskAttribution|TaskContext|WorkIntents|WorkstreamDetail|PendingWork)Python'
 ```
 
-The base recordings exercise local task storage with Pinecone disabled. Before
-admission, verify workstream association refresh, connected provider
-dispatch and device reminder delivery separately. Connected integrations
+The original recordings exercise task storage with Pinecone disabled.
+Verify connected provider dispatch before rollout. Connected integrations
 currently leave the dispatch pending for the Python sweeper, which skips
 pending rows younger than ten minutes. Promotion returns declared
 action-item fields and preserves absent optional keys.

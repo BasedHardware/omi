@@ -73,6 +73,7 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
+	emulator  restEmulator
 	Variables map[string]string
 	Docs      *docstore.Store
 	Redis     *redisx.Client
@@ -193,7 +194,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	e := env{emulator: emulator, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
 	for _, option := range options {
 		option(&deps)
