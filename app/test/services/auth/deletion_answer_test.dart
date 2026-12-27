@@ -842,6 +842,25 @@ void main() {
       });
     }
 
+    check('the account works again while a question is open: it opens only once the question is closed',
+        (tester) async {
+      final held = await openWithAnswerOnItsWay(tester, 'cancelled');
+      await tester.tap(find.byKey(const Key('finish_deleting')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('finish_deleting_confirm')));
+      await tester.pumpAndSettle();
+      held.complete();
+      await until(tester, () => false, tries: 100);
+      expect(find.text('Cancel'), findsOneWidget);
+      expect([finished, ...let], [0]);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.pump(putOffDeletionRepeat); // It isn't lost.
+      await until(tester, () => let.isNotEmpty);
+      expect([finished, ...let], [0, 'restored']);
+      await expectKept(tester);
+    });
+
     check('"Restore my account" tapped before the answer that is here is drawn: finishes nothing', (tester) async {
       final held = await openWithAnswerOnItsWay(tester, 'pending_deletion');
       final restoring = holdRestore = Completer<void>();

@@ -112,11 +112,14 @@ class AskAboutPutOffDeletion extends StatefulWidget {
 
 class _AskAboutPutOffDeletionState extends State<AskAboutPutOffDeletion> {
   Timer? _next;
+  // Stays set: an answer that came while the page was in use changed nothing here, but can have ended the wait.
+  bool _waits = false;
   late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    _waits = deletionPutOff;
     _lifecycle = AppLifecycleListener(
       onHide: () {
         _next?.cancel();
@@ -129,7 +132,8 @@ class _AskAboutPutOffDeletionState extends State<AskAboutPutOffDeletion> {
 
   void _start() {
     _next ??= Timer.periodic(putOffDeletionRepeat, (_) {
-      if (deletionPutOff) unawaited(widget.ask());
+      _waits = _waits || deletionPutOff;
+      if (_waits) unawaited(widget.ask());
     });
   }
 
