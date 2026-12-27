@@ -1256,6 +1256,9 @@ class ChatToolExecutor {
     }
 
     do {
+      if try await databaseQueue.read({ try SignedOutRecordings.isReached(by: trimmed, in: $0) }) {
+        return "Error: recordings can't be read right now. One still has to be put aside. Try again in a minute."
+      }
       if isSelect {
         return try await executeSelectQuery(
           trimmed,
@@ -1626,6 +1629,7 @@ class ChatToolExecutor {
           sql: DesktopChatTimestampFormat.appUsageSQL(from: lowerBound, to: upperBound))
 
         // Q2: Conversations
+        let waiting = SignedOutRecordings.waiting()
         let convos = try Row.fetchAll(
           db,
           sql: """
@@ -1634,9 +1638,9 @@ class ChatToolExecutor {
             FROM transcription_sessions
             WHERE startedAt >= \(lowerBound)
                 AND startedAt < \(upperBound)
-                AND deleted = 0 AND discarded = 0
+                AND deleted = 0 AND discarded = 0 AND NOT (\(waiting.sql))
             ORDER BY startedAt DESC
-            """)
+            """, arguments: waiting.arguments)
 
         // Q3: Action items
         let tasks = try Row.fetchAll(

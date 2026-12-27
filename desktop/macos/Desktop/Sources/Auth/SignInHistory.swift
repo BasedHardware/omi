@@ -3,8 +3,8 @@ import Foundation
 /// Decides whose a recording is that was made while nobody was signed in.
 ///
 /// Such a time is called a stretch. It belongs to the account that signs in at its end only when
-/// that is the account that was signed in at its start. Everything lives in one value, written at
-/// once. What it does not know belongs to nobody.
+/// that is the account that was signed in at its start, and nobody chose to sign out in between.
+/// Everything lives in one value, written at once. What it does not know belongs to nobody.
 struct SignInHistory {
   struct Stretch: Codable, Equatable {
     let id: String
@@ -12,9 +12,12 @@ struct SignInHistory {
     var to: Date?
   }
 
-  private struct State: Codable, Equatable {
+  /// A field added later must be optional: a value that can't be read makes recordings wait.
+  struct State: Codable, Equatable {
     /// The account that is or was signed in last.
     var owner: String?
+    /// That account's sign-out was chosen, or the account is gone from the defaults.
+    var signedOut = false
     /// Since nobody is signed in.
     var open: Stretch?
     /// The microphone was on during it.
@@ -28,17 +31,18 @@ struct SignInHistory {
 
     mutating func signIn(_ ownerID: String, at date: Date) {
       if var stretch = open {
-        if owner == ownerID {
+        if owner == ownerID, !signedOut {
           // An older one than these would only be asked about.
           settled = Array((settled + [stretch.id]).suffix(50))
         } else {
           stretch.to = date
           foreign.append(stretch)
-          if owner != nil, openHasRecording { noteOwner = ownerID }
+          if let owner, owner != ownerID, openHasRecording { noteOwner = ownerID }
         }
       }
       open = nil
       openHasRecording = false
+      signedOut = false
       owner = ownerID
     }
   }
@@ -46,37 +50,49 @@ struct SignInHistory {
   private static let lock = NSLock()
   var defaults: UserDefaults = .standard
 
-  private var stored: State? {
-    defaults.data(forKey: .signInHistory).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
-  }
+  var state: State { Self.lock.withLock { load() ?? unwritten } }
 
   /// A login that ended in an app version without this history left its account in the defaults. Any
   /// later sign-in would have replaced it there, and a sign-out would have removed it.
-  private var state: State { stored ?? State(owner: defaults.string(forKey: .authUserId)) }
+  private var unwritten: State { State(owner: defaults.string(forKey: .authUserId)) }
+
+  /// Nil when there never was one. One that can't be read is replaced at once by one that knows
+  /// nothing: no account, and every recording begun so far waits for an answer.
+  private func load() -> State? {
+    guard let value = defaults.object(forKey: .signInHistory) else { return nil }
+    if let data = value as? Data, let state = try? JSONDecoder().decode(State.self, from: data) { return state }
+    let begun = Stretch(id: UUID().uuidString, from: Date(timeIntervalSince1970: 0), to: Date())
+    let lost = State(foreign: [begun])
+    store(lost)
+    log("SignInHistory: could not be read; recordings that are not saved yet wait for an answer")
+    return lost
+  }
+
+  private func store(_ state: State) { defaults.set(try? JSONEncoder().encode(state), forKey: .signInHistory) }
 
   private func change(_ edit: (inout State) -> Void) {
     Self.lock.withLock {
-      let old = stored
-      var new = state
+      let old = load()
+      var new = old ?? unwritten
       edit(&new)
-      guard new != old else { return }
-      defaults.set(try? JSONEncoder().encode(new), forKey: .signInHistory)
+      if new != old { store(new) }
     }
   }
 
-  /// Runs before the new session itself is stored, so nothing is uploaded before it is known, and
-  /// once more after it, for a recording that started in between.
   func noteSignedIn(_ ownerID: String, at date: Date = Date()) {
     change { $0.signIn(ownerID, at: date) }
   }
 
   /// A session restored from an app version without this history was never noted as a sign-in.
-  func noteLoginEnded(ownerID: String?, at date: Date = Date()) {
+  func noteLoginEnded(ownerID: String, at date: Date = Date()) {
     change {
-      if let ownerID, $0.owner != ownerID { $0.signIn(ownerID, at: date) }
+      if $0.owner != ownerID { $0.signIn(ownerID, at: date) }
       if $0.open == nil { $0.open = Stretch(id: UUID().uuidString, from: date) }
     }
   }
+
+  /// After a sign-out the person chose, even the same account is asked.
+  func noteSignedOut() { change { $0.signedOut = true } }
 
   /// The mark for a recording that is open now; nil while an account is signed in. An open one may
   /// still be waiting for a meeting with the microphone off.
@@ -93,16 +109,27 @@ struct SignInHistory {
     return mark
   }
 
-  /// Marks that need no answer. Nobody else has signed in during the open stretch so far.
-  var settled: [String] {
-    let state = state
-    return state.settled + [state.open?.id].compactMap { $0 }
-  }
-
-  var foreign: [Stretch] { state.foreign }
-
   /// Whether to tell this account that Omi was already recording before it signed in.
   func recordedBeforeSignIn(of ownerID: String?) -> Bool { ownerID != nil && state.noteOwner == ownerID }
 
-  func dismissRecordedBeforeSignIn() { change { $0.noteOwner = nil } }
+  func dismissRecordedBeforeSignIn(of ownerID: String?) {
+    change { if $0.noteOwner == ownerID { $0.noteOwner = nil } }
+  }
+}
+
+extension UserDefaults {
+  /// The one place that changes whose session is stored, so `SignInHistory` hears of every change:
+  /// before it, so nothing is uploaded until it is known whose it is, and once more after a sign-in,
+  /// for a recording that started in between. An account without a session is a login that ended.
+  func storeAccount(_ ownerID: String?, signedIn: Bool) {
+    let history = SignInHistory(defaults: self)
+    if let ownerID {
+      if signedIn { history.noteSignedIn(ownerID) } else { history.noteLoginEnded(ownerID: ownerID) }
+    } else {
+      history.noteSignedOut()
+    }
+    set(signedIn, forKey: .authIsSignedIn)
+    set(ownerID, forKey: .authUserId)
+    if signedIn, let ownerID { history.noteSignedIn(ownerID) }
+  }
 }

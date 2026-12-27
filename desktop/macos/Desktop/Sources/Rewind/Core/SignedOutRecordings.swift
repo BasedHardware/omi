@@ -10,6 +10,8 @@ import OmiSupport
 struct SignedOutRecordings: Sendable {
   struct Item: Identifiable, Equatable, Sendable {
     let id: String
+    /// The account that is asked. Its answer counts for no other one.
+    let owner: String
     let startedAt: Date
     let duration: TimeInterval
   }
@@ -24,11 +26,17 @@ struct SignedOutRecordings: Sendable {
   /// A recording the account wants back, until it is in the database again.
   private static let keptSuffix = ".keep"
 
+  let owner: String
   let ownerDirectory: URL
 
   private var directory: URL { ownerDirectory.appendingPathComponent("signed-out-recordings", isDirectory: true) }
 
-  private func file(_ id: String) -> URL { directory.appendingPathComponent(id).appendingPathExtension("json") }
+  private func file(_ id: String) throws -> URL {
+    guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ".") }),
+      !id.hasPrefix(".")
+    else { throw CocoaError(.fileReadInvalidFileName) }
+    return directory.appendingPathComponent(id).appendingPathExtension("json")
+  }
 
   private var ids: [String] {
     let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
@@ -41,7 +49,8 @@ struct SignedOutRecordings: Sendable {
       let parts = id.split(separator: "-")
       guard parts.count == 3, let start = Int64(parts[1]), let seconds = Int64(parts[2]) else { return nil }
       return Item(
-        id: id, startedAt: Date(timeIntervalSince1970: TimeInterval(start) / 1000), duration: TimeInterval(seconds))
+        id: id, owner: owner, startedAt: Date(timeIntervalSince1970: TimeInterval(start) / 1000),
+        duration: TimeInterval(seconds))
     }.sorted { $0.startedAt < $1.startedAt }
   }
 
@@ -56,11 +65,23 @@ struct SignedOutRecordings: Sendable {
   /// The rows that wait for an answer: made in a stretch another account ended, or still going on
   /// after such a stretch began, in whatever state the app left them.
   static func waiting(_ history: SignInHistory = SignInHistory()) -> (sql: String, arguments: StatementArguments) {
-    let settled = history.settled + [answered]
-    let marks = databaseQuestionMarks(count: settled.count)
+    let state = history.state
+    return rows(settled: state.settled + [state.open?.id].compactMap { $0 }, foreign: state.foreign)
+  }
+
+  /// The rows no upload may take: those, and those of a stretch nobody has ended yet.
+  static func barred(_ history: SignInHistory = SignInHistory()) -> (sql: String, arguments: StatementArguments) {
+    let state = history.state
+    return rows(settled: state.settled, foreign: state.foreign + [state.open].compactMap { $0 })
+  }
+
+  private static func rows(
+    settled: [String], foreign: [SignInHistory.Stretch]
+  ) -> (sql: String, arguments: StatementArguments) {
+    let marks = databaseQuestionMarks(count: settled.count + 1)
     var sql = "(signedOutStretch IS NOT NULL AND signedOutStretch NOT IN (\(marks)))"
-    var arguments = StatementArguments(settled)
-    for stretch in history.foreign {
+    var arguments = StatementArguments(settled + [answered])
+    for stretch in foreign {
       sql += """
          OR (signedOutStretch IS NOT ? AND startedAt < ?
            AND (finishedAt IS NULL OR finishedAt > ? OR finalizationReason IS ?)
@@ -74,6 +95,20 @@ struct SignedOutRecordings: Sendable {
       ]
     }
     return ("backendSynced = 0 AND (\(sql))", arguments)
+  }
+
+  /// Whether a statement of the chat would read one that is still in the database, because its last
+  /// words are to come or its file could not be written.
+  static func isReached(by statement: String, in db: Database) throws -> Bool {
+    let statement = statement.lowercased()
+    guard statement.contains("transcription_") || statement.contains("live_notes"),
+      try db.tableExists(sessionTable),
+      try db.columns(in: sessionTable).contains(where: { $0.name == "signedOutStretch" })
+    else { return false }
+    let waiting = Self.waiting()
+    return try Bool.fetchOne(
+      db, sql: "SELECT EXISTS (SELECT 1 FROM transcription_sessions WHERE \(waiting.sql))",
+      arguments: waiting.arguments) ?? true
   }
 
   /// Runs on every open of the database, before anything else can read it, and again later in case
@@ -116,9 +151,12 @@ struct SignedOutRecordings: Sendable {
     guard let record = try TranscriptionSessionRecord.fetchOne(db, key: id),
       let row = try Row.fetchOne(db, sql: "SELECT * FROM transcription_sessions WHERE id = ?", arguments: [id])
     else { return }
-    let lastWord = try Double.fetchOne(
-      db, sql: "SELECT MAX(endTime) FROM transcription_segments WHERE sessionId = ?", arguments: [id])
-    if let lastWord {
+    let words = try Row.fetchOne(
+      db, sql: "SELECT COUNT(*) AS count, MAX(endTime) AS last FROM transcription_segments WHERE sessionId = ?",
+      arguments: [id])
+    let count: Int = words?["count"] ?? 0
+    let lastWord: Double? = words?["last"]
+    if count > 0 {
       var contents = Contents(session: try Value.columns(of: row), rows: [:])
       // The row gets a new number when it comes back; the server must still see one recording.
       contents.session["clientConversationId"] = .text(
@@ -129,20 +167,38 @@ struct SignedOutRecordings: Sendable {
         ).map(Value.columns)
       }
       let start = Int64((record.startedAt.timeIntervalSince1970 * 1000).rounded())
-      let seconds = record.finishedAt?.timeIntervalSince(record.startedAt) ?? lastWord
+      let seconds = record.finishedAt?.timeIntervalSince(record.startedAt) ?? lastWord ?? 0
       try write(contents, to: file("\(id)-\(start)-\(Int64(max(seconds, 1).rounded()))"))
     }
     try TranscriptionSessionRecord.deleteOne(db, key: id)
   }
 
   private func write(_ contents: Contents, to file: URL) throws {
+    let data = try JSONEncoder().encode(contents)
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    try JSONEncoder().encode(contents).write(to: file, options: .atomic)
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-    let handle = try FileHandle(forUpdating: file)
-    defer { try? handle.close() }
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+    // Only one pass at a time gets here, inside the database's one writer. What is there is from a crash.
+    let draft = file.appendingPathExtension("draft")
+    if unlink(draft.path) != 0, errno != ENOENT { throw POSIXError.current }
+    do {
+      try Self.synchronize(open(draft.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)) {
+        try $0.write(contentsOf: data)
+      }
+      guard rename(draft.path, file.path) == 0 else { throw POSIXError.current }
+    } catch {
+      unlink(draft.path)
+      throw error
+    }
+    try Self.synchronize(open(directory.path, O_RDONLY))
+  }
+
+  private static func synchronize(_ descriptor: Int32, after work: (FileHandle) throws -> Void = { _ in }) throws {
+    guard descriptor >= 0 else { throw POSIXError.current }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    try work(handle)
     try handle.synchronize()
+    try handle.close()
   }
 
   private func read(_ file: URL) throws -> Contents {
@@ -164,7 +220,7 @@ struct SignedOutRecordings: Sendable {
   /// The recording's new row. The answer is on disk first, so a crash cannot ask again.
   func keep(_ id: String, in database: DatabasePool) async throws -> TranscriptionSessionRecord? {
     let contents = try read(file(id))
-    let kept = file(id + Self.keptSuffix)
+    let kept = try file(id + Self.keptSuffix)
     try FileManager.default.moveItem(at: file(id), to: kept)
     let record: TranscriptionSessionRecord?
     do {
@@ -292,40 +348,51 @@ extension SignedOutRecordings {
 
 extension TranscriptionStorage {
   static func waitsForAnswer(_ id: Int64, in db: Database) throws -> Bool {
-    let waiting = SignedOutRecordings.waiting()
+    let barred = SignedOutRecordings.barred()
     return try !TranscriptionSessionRecord.filter(key: id)
-      .filter(sql: waiting.sql, arguments: waiting.arguments).isEmpty(db)
+      .filter(sql: barred.sql, arguments: barred.arguments).isEmpty(db)
   }
 
   func waitsForAnswer(id: Int64) async throws -> Bool {
     try await ensureInitialized().read { try Self.waitsForAnswer(id, in: $0) }
   }
 
+  /// The folder and the database of one and the same account, the one this work was started for.
+  private func openSignedOutRecordings() async throws -> (recordings: SignedOutRecordings, database: DatabasePool) {
+    let database = try await ensureInitialized()
+    guard let recordings = await RewindDatabase.shared.signedOutRecordings(in: database),
+      recordings.owner == RecordingOwnerScope.binding
+    else { throw CancellationError() }
+    return (recordings, database)
+  }
+
   /// An account can come back without its database being opened again.
   func setAsideSignedOutRecordings() async throws {
-    let database = try await ensureInitialized()
-    await RewindDatabase.shared.signedOutRecordings()?.setAside(
-      from: database, includingRunning: false, except: AppState.pendingCaptureStops)
+    let (recordings, database) = try await openSignedOutRecordings()
+    await recordings.setAside(from: database, includingRunning: false, except: AppState.pendingCaptureStops)
   }
 
   func signedOutRecordings() async throws -> [SignedOutRecordings.Item] {
     try await setAsideSignedOutRecordings()
-    return await RewindDatabase.shared.signedOutRecordings()?.items ?? []
+    return try await openSignedOutRecordings().recordings.items
   }
 
   func deleteSignedOutRecording(_ id: String) async throws {
-    let database = try await ensureInitialized()
-    try await RewindDatabase.shared.signedOutRecordings()?.delete(id, in: database)
+    let (recordings, database) = try await openSignedOutRecordings()
+    try await recordings.delete(id, in: database)
   }
 
   /// Put the recording back; from here on it is saved like any other. Returns its row.
   func keepSignedOutRecording(_ id: String) async throws -> Int64 {
-    let database = try await ensureInitialized()
-    guard let record = try await RewindDatabase.shared.signedOutRecordings()?.keep(id, in: database),
-      let sessionId = record.id
+    let (recordings, database) = try await openSignedOutRecordings()
+    guard let record = try await recordings.keep(id, in: database), let sessionId = record.id
     else { throw TranscriptionStorageError.sessionNotFound }
     // It was still running when the app ended.
     if record.status == .recording { try await finishSession(id: sessionId, reason: .crashRecovery) }
     return sessionId
   }
+}
+
+extension POSIXError {
+  fileprivate static var current: POSIXError { POSIXError(Code(rawValue: errno) ?? .EIO) }
 }

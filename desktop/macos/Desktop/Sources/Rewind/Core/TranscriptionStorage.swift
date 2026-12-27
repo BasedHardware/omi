@@ -849,12 +849,12 @@ actor TranscriptionStorage {
   {
     let db = try await ensureInitialized()
     let uploadingCutoff = Date().addingTimeInterval(-seconds)
-    let waiting = SignedOutRecordings.waiting()
+    let barred = SignedOutRecordings.barred()
 
     return try await db.read { database in
       try TranscriptionSessionRecord
         .filter(Column("backendSynced") == false)
-        .filter(sql: "NOT (\(waiting.sql))", arguments: waiting.arguments)
+        .filter(sql: "NOT (\(barred.sql))", arguments: barred.arguments)
         .filter(
           sql: """
             status = ?
@@ -892,12 +892,12 @@ actor TranscriptionStorage {
   /// include rows an older build gave up on.
   func getExhaustedCloudSessionsWithLocalSegments(maxRetries: Int = 5) async throws -> [TranscriptionSessionRecord] {
     let db = try await ensureInitialized()
-    let waiting = SignedOutRecordings.waiting()
+    let barred = SignedOutRecordings.barred()
 
     return try await db.read { database in
       try TranscriptionSessionRecord
         .filter(Column("backendSynced") == false)
-        .filter(sql: "NOT (\(waiting.sql))", arguments: waiting.arguments)
+        .filter(sql: "NOT (\(barred.sql))", arguments: barred.arguments)
         .filter(Column("status") == TranscriptionSessionStatus.failed.rawValue)
         .filter(Column("retryCount") >= maxRetries)
         .filter(

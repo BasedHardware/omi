@@ -263,10 +263,10 @@ actor RewindDatabase {
       .appendingPathComponent(userId, isDirectory: true)
   }
 
-  /// The open account's recordings that wait for an answer.
-  func signedOutRecordings() -> SignedOutRecordings? {
-    guard dbQueue != nil, let openedForUserId else { return nil }
-    return SignedOutRecordings(ownerDirectory: userBaseDirectory(for: openedForUserId))
+  /// The recordings that wait for an answer, of the account this database is of.
+  func signedOutRecordings(in database: DatabasePool) -> SignedOutRecordings? {
+    guard dbQueue === database, let openedForUserId else { return nil }
+    return SignedOutRecordings(owner: openedForUserId, ownerDirectory: userBaseDirectory(for: openedForUserId))
   }
 
   /// Static version of userBaseDirectory for nonisolated markCleanShutdown
@@ -534,7 +534,8 @@ actor RewindDatabase {
     }
 
     // Before anything else can read them.
-    SignedOutRecordings(ownerDirectory: omiDir).setAside(from: activeQueue, includingRunning: true, except: unfinished)
+    SignedOutRecordings(owner: expectedUserId, ownerDirectory: omiDir)
+      .setAside(from: activeQueue, includingRunning: true, except: unfinished)
 
     dbQueue = activeQueue
     // Bump the pool epoch on every (re)open so storage actors that cached the

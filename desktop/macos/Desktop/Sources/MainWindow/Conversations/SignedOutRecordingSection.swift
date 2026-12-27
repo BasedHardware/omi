@@ -83,35 +83,40 @@ final class SignedOutRecordingStore: ObservableObject {
   }
 
   func dismiss() {
-    SignInHistory().dismissRecordedBeforeSignIn()
+    SignInHistory().dismissRecordedBeforeSignIn(of: found.owner)
     latest.recordedBeforeSignIn = false
   }
 
   func keep(_ item: SignedOutRecordings.Item, onSaved: @escaping () async -> Void) async {
     guard
-      let session = await answer({ try await TranscriptionStorage.shared.keepSignedOutRecording(item.id) })
+      let session = await answer(
+        for: item.owner, { try await TranscriptionStorage.shared.keepSignedOutRecording(item.id) })
     else { return }
-    await RecordingOwnerScope.task {
+    await RecordingOwnerScope.task(for: item.owner) {
       await ConversationFinalizationService.shared.finalizeSession(id: session, reason: .retry)
       if RecordingOwnerScope.isCurrent { await onSaved() }
     }.value
   }
 
   func delete(_ item: SignedOutRecordings.Item) async {
-    _ = await answer { try await TranscriptionStorage.shared.deleteSignedOutRecording(item.id) }
+    _ = await answer(for: item.owner) { try await TranscriptionStorage.shared.deleteSignedOutRecording(item.id) }
   }
 
-  private func answer<Value: Sendable>(_ operation: @escaping () async throws -> Value) async -> Value? {
-    guard !busy else { return nil }
+  /// An answer belongs to the account it was asked for. Once another one is signed in, a tap that
+  /// was still on its way does nothing.
+  private func answer<Value: Sendable>(
+    for owner: String, _ operation: @escaping () async throws -> Value
+  ) async -> Value? {
+    guard !busy, owner == AuthState.shared.userId else { return nil }
     busy = true
     defer { busy = false }
-    let result = await RecordingOwnerScope.task { () -> Value? in
+    let result = await RecordingOwnerScope.task(for: owner) { () -> Value? in
       do { return try await operation() } catch {
         logError("SignedOutRecordings: The answer could not be stored", error: error)
         return nil
       }
     }.value
-    if result == nil {
+    if result == nil, owner == AuthState.shared.userId {
       OmiToastCenter.shared.notice("Couldn't save your choice. Try again.", systemImage: "exclamationmark.triangle")
     }
     await load()
