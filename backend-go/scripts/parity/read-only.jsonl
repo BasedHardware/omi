@@ -133,3 +133,8 @@
 {"method":"GET","path":"/v1/oauth/authorize"}
 {"method":"GET","path":"/v1/summary-app-ids"}
 {"method":"GET","path":"/v2/integrations/fixture/tasks"}
+{"method":"GET","path":"/v4/speech-profile"}
+{"method":"GET","path":"/v1/admin/fair-use/case/fixture"}
+{"method":"GET","path":"/v1/admin/fair-use/flagged"}
+{"method":"GET","path":"/download"}
+{"method":"GET","path":"/updates/latest"}

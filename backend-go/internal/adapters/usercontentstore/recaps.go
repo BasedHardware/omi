@@ -164,6 +164,9 @@ func (s *Store) Visibility(ctx context.Context, c apix.Call, id, value string) e
 		return usercontent.ErrUnavailable
 	}
 	err = s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
+		if readErr := editableRecap(tx, owner, ref); readErr != nil {
+			return readErr
+		}
 		return tx.Update(ref, record{"visibility": value})
 	})
 	if errors.Is(err, docstore.ErrMissing) {
@@ -178,7 +181,7 @@ func (s *Store) Visibility(ctx context.Context, c apix.Call, id, value string) e
 	if value == "shared" {
 		_, err = s.cache.Do(ctx, "SET", "daily-summary:"+id, owner)
 	} else {
-		_, err = s.cache.Del(ctx, "daily-summary:"+id)
+		err = (RedisRecapShareIndex{Cache: s.cache}).RemoveIfOwner(ctx, owner, id)
 	}
 	if err != nil {
 		return usercontent.ErrUnavailable

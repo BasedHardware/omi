@@ -2330,6 +2330,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'monthlyPayouts',
     'monthlyPayoutsDescription',
     'monthlyPlanContinues',
+    'monthlyProCodeOnly',
     'monthlySwitchDeclined',
     'monthlySwitchDoneTitle',
     'monthlySwitchTitle',
@@ -15013,6 +15014,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get monthlyPlanContinues =>
       RemoteCopy.active?.text('monthlyPlanContinues', localeName) ?? super.monthlyPlanContinues;
+
+  @override
+  String get monthlyProCodeOnly =>
+      RemoteCopy.active?.text('monthlyProCodeOnly', localeName) ?? super.monthlyProCodeOnly;
 
   @override
   String get monthlySwitchDeclined =>

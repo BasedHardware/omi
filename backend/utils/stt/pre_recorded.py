@@ -1643,7 +1643,7 @@ def _merge_segments(
                 and seconds_from_prev < _MAX_PRE_RECORDED_SEGMENT_DURATION_SECONDS
                 and within_max_duration
             ):
-                segments[-1]['end'] = entry['end']
+                segments[-1]['end'] = max(segments[-1]['end'], entry['end'])
                 segments[-1]['text'] += ' ' + entry['text']
             else:
                 segments.append(entry)

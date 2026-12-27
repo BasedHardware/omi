@@ -9196,6 +9196,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Použiť na aktuálny program';
 
   @override
+  String get monthlyProCodeOnly => 'Tento kód je určený pre mesačný plán Omi Pro.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Tu audio está guardado en este teléfono.",
     "unableToDetermineFirmwareVersion": "No se puede determinar la versión actual del firmware",
     "applyCodeToCurrentPlan": "Aplicar al plan actual",
+    "monthlyProCodeOnly": "Este código es para el plan mensual de Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Código aplicado a tu plan actual.} refused{No se puede aplicar este código. Comprueba el código y el plan requerido.} conflict{El código ya se ha usado o tu plan ya tiene un descuento.} rateLimited{Demasiados intentos. Espera y vuelve a intentarlo más tarde.} other{No se pudo aplicar el código. Inténtalo de nuevo.}}",
     "promoCode": "Código promocional",
     "enterPromoCode": "Ingresa el código promocional",

@@ -3,6 +3,7 @@ package apidreplay
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -17,8 +18,10 @@ func replayOwner(t *testing.T, route, id string, raw []byte) (string, []byte, bo
 	uid := redistest.Unique(t, caseUID+"-")
 	// Chat IDs, signed continuations, sealed transcripts and the synthetic Firebase identity bind the recorded owner.
 	firebaseRead := strings.HasPrefix(route, "/v1/conversations/") && (strings.HasSuffix(route, "/analytics") || strings.HasSuffix(route, "/share-recipients"))
-	if strings.HasPrefix(id, "app-notification-") || strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
-		id == "owner-people-people-encrypted-assignment" {
+	if strings.HasPrefix(id, "app-notification-") || strings.HasPrefix(id, "chat-data-") || firebaseRead || route == "/v2/chat/completions" || route == "/v2/realtime/usage" ||
+		route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" ||
+		id == "owner-people-people-encrypted-assignment" || strings.HasPrefix(id, "speakers-settings-") ||
+		strings.HasPrefix(id, "speakers-matches-") || strings.HasPrefix(id, "speakers-picker-") || strings.Contains(id, "-job-sealed-") {
 		uid = caseUID
 	}
 	// Task receipt IDs are derived from the exact synthetic owner.
@@ -52,7 +55,7 @@ func replayRedis(t *testing.T, rdb *redisx.Client, c parityCase) *redisx.Client 
 	return served
 }
 
-func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid string, c parityCase) {
+func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid, project string, c parityCase) {
 	t.Helper()
 	ctx := t.Context()
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
@@ -60,11 +63,27 @@ func seedReplayRedis(t *testing.T, rdb *redisx.Client, uid string, c parityCase)
 		reserveChatMarker(t, rdb, c)
 	}
 	for key, value := range c.Given.Redis {
-		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
+		if _, setErr := rdb.Do(ctx, "SET", strings.ReplaceAll(key, projectMark, project), value); setErr != nil {
 			t.Fatal(setErr)
 		}
 	}
-	for key, set := range c.Given.RedisZSets {
+	if strings.HasPrefix(c.ID, "convwrite-") {
+		writers := `fsr:s4:v2:["usage_month_cache","` + uid + `"]:writers`
+		for _, token := range c.Given.RedisSets[writers] {
+			if _, setErr := rdb.Do(ctx, "SADD", writers, token); setErr != nil {
+				t.Fatal(setErr)
+			}
+		}
+	}
+	// Fair-use scores are strings. seedSpeech seeds and checks those counters.
+	if len(c.Given.RedisZSets) == 0 || strings.HasPrefix(c.ID, "fair-use-") {
+		return
+	}
+	var sets map[string]map[string]int
+	if err := json.Unmarshal(c.Given.RedisZSets, &sets); err != nil {
+		t.Fatal(err)
+	}
+	for key, set := range sets {
 		for member, score := range set {
 			if _, setErr := rdb.Do(ctx, "ZADD", key, strconv.Itoa(score), member); setErr != nil {
 				t.Fatal(setErr)
@@ -118,4 +137,28 @@ func checkReplayResponse(t *testing.T, got *httptest.ResponseRecorder, want *out
 	if body := normal(t, in.mask(responseBody(got))); !same(t, body, normal(t, want.Body)) {
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
+}
+
+func seedAppKeys(t *testing.T, rdb *redisx.Client, uid string, c parityCase) []string {
+	t.Helper()
+	ctx := t.Context()
+	var globalKeys []string
+	switch {
+	case strings.HasPrefix(c.ID, "app-summary-"):
+		globalKeys = []string{seedAppSummary(t, rdb, c)}
+	case strings.HasPrefix(c.ID, "app-removal-"):
+		globalKeys = reserveCatalogKeys(t, rdb)
+	case strings.HasPrefix(c.ID, "app-notification-") || strings.HasPrefix(c.ID, "app-tasks-"):
+		globalKeys = reserveAppKeys(t, rdb, []string{"apps:projection:v2:consumer"})
+	case strings.HasPrefix(c.ID, "app-reauthorize-"):
+		globalKeys = reserveAppKeys(t, rdb, []string{"mcp_oauth_state:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"})
+	}
+	for key, members := range c.Given.RedisSets {
+		if namesOwner(key, uid) && len(members) > 0 {
+			if _, setErr := rdb.Do(ctx, append([]string{"SADD", key}, members...)...); setErr != nil {
+				t.Fatal(setErr)
+			}
+		}
+	}
+	return globalKeys
 }

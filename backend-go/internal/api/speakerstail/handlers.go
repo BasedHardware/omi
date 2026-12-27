@@ -25,6 +25,11 @@ func (p Ports) reject(ctx context.Context, c apix.Call, r Rejection) (Conversati
 
 func (p Ports) matches(ctx context.Context, c apix.Call, id string) (Matches, error) {
 	v, err := p.Speakers.Matches(ctx, c, id)
+	if errors.Is(err, ErrMarkers) {
+		e := refusal(503, "Conversation temporarily unavailable")
+		e.Header = map[string]string{"Retry-After": "2"}
+		return Matches{}, e
+	}
 	if err != nil && !errors.Is(err, ErrMissing) && !errors.Is(err, ErrBusy) {
 		return Matches{}, refusal(500, "Failed to load voice matches")
 	}
@@ -62,12 +67,27 @@ func (p Ports) answer(ctx context.Context, c apix.Call, r Answer) (AnswerResult,
 }
 
 func (p Ports) restore(ctx context.Context, c apix.Call, r Speaker) (struct{}, error) {
-	return struct{}{}, mapped(p.Speakers.Restore(ctx, c, r), "Voice not found")
+	err := p.Speakers.Restore(ctx, c, r)
+	if errors.Is(err, ErrReceipt) {
+		return struct{}{}, &apix.Error{Status: 500, Reason: "speaker_refused", Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+	}
+	return struct{}{}, mapped(err, "Voice not found")
 }
 
 func (p Ports) settings(ctx context.Context, c apix.Call, r Patch) (Settings, error) {
 	v, err := p.Speakers.Settings(ctx, c, r)
-	return v, mapped(err, "Account not found")
+	if errors.Is(err, ErrWriteGate) {
+		e := refusal(503, "account_gate_busy")
+		e.Header = map[string]string{"Retry-After": "2"}
+		return Settings{}, e
+	}
+	if errors.Is(err, ErrBusy) {
+		return Settings{}, mapped(err, "Account not found")
+	}
+	if err != nil {
+		return Settings{}, &apix.Error{Status: 500, Reason: "speaker_refused", Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+	}
+	return v, nil
 }
 
 func (p Ports) clip(ctx context.Context, c apix.Call, w Window) (Audio, error) {
@@ -91,10 +111,18 @@ func (p Ports) clip(ctx context.Context, c apix.Call, w Window) (Audio, error) {
 	return Audio{append(wav, pcm...), "audio/wav", math.RoundToEven(float64(n)/32) / 1000}, nil
 }
 
-func (p Ports) transcript(ctx context.Context, c apix.Call, id string) (Transcript, error) {
+func (p Ports) transcript(ctx context.Context, c apix.Call, id PickerQuery) (Transcript, error) {
 	v, err := p.Speakers.Transcript(ctx, c, id)
-	v.Enabled = !p.RenameDisabled
-	return v, mapped(err, "Conversation not found")
+	if errors.Is(err, ErrMarkers) {
+		return v, refusal(503, "Conversation temporarily unavailable")
+	}
+	if err != nil {
+		if e, ok := errors.AsType[*apix.Error](mapped(err, "Conversation not found")); ok {
+			return v, e
+		}
+		return v, &apix.Error{Status: 500, Reason: "speaker_refused", Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+	}
+	return v, nil
 }
 
 func (p Ports) rename(ctx context.Context, c apix.Call, r Edit) (Changes, error) {
