@@ -379,9 +379,10 @@ environments:
         owner: backend/docs/runbooks/batch-stuck-census.md
       # conversations v3: prod only. Dev's data plane is production Firestore, so a dev sweeper would
       # rebuild real users' conversations with dev code; these jobs are not declared for based-hardware-dev.
+      # Every run rereads the whole list of waiting recordings, so 30 minutes keeps reads near 5M a day.
       - name: conversations-v3-sweep
         region: us-central1
-        schedule: "*/5 * * * *"
+        schedule: "*/30 * * * *"
         time_zone: UTC
         state: ENABLED
         target:
