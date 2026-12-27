@@ -76,6 +76,27 @@ class _Query:
         return results
 
 
+class _ReviewNames:
+    """The `reviews` collection group, held to the document-name bounds the caller asks for."""
+
+    def __init__(self, store):
+        self._store = store
+        self._bounds = {}
+
+    def where(self, *, filter):
+        assert filter.field_path == '__name__' and filter.op_string in ('>', '<')
+        self._bounds[filter.op_string] = filter.value.path
+        return self
+
+    def select(self, _fields):
+        return self
+
+    def stream(self):
+        lower, upper = self._bounds['>'], self._bounds['<']
+        paths = sorted(p for p in self._store.docs if len(p) % 2 == 0 and p[-2] == 'reviews' and lower < p < upper)
+        return [_DocRef(self._store, path).get() for path in paths]
+
+
 class _CollectionRef:
     def __init__(self, store, path):
         self._store = store
@@ -178,6 +199,14 @@ class _FakeFirestore:
 
     def collection(self, name):
         return _CollectionRef(self, (name,))
+
+    def collection_group(self, name):
+        if name != 'reviews':
+            raise NotImplementedError(name)
+        return _ReviewNames(self)
+
+    def document(self, path):
+        return _DocRef(self, tuple(path.split('/')))
 
     def get_all(self, refs, field_paths=None):
         return [ref.get() for ref in refs]

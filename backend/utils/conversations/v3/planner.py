@@ -1464,9 +1464,13 @@ def _fragment(window, lines):
     if len(lines) == len(window['lines']) or TOPICS_FIELD not in window or not outline_tail_bleed_guard_enabled():
         return {**window, 'lines': lines}
     topics = section_clip.own(window[TOPICS_FIELD], lines)
-    if any(topic.get('title') == window['title'] for topic in topics):
-        return {**window, 'lines': lines}
-    named = topics[0] if topics else {}
+    # Titles can repeat across the cut. Keep only the overview and people from this side.
+    named = next((topic for topic in topics if topic.get('title') == window['title']), None)
+    if named:
+        people = list(dict.fromkeys(name for topic in topics for name in topic.get('people') or []))
+        named = {**named, 'people': people}
+    else:
+        named = topics[0] if topics else {}
     blank = {'title': '', 'line': '', 'people': [], 'emoji': '💬'}
     return {**window, 'lines': lines, **{key: named.get(key) or value for key, value in blank.items()}}
 

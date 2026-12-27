@@ -31,7 +31,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	// revision, an abandoned transaction or a tombstone contributes nothing.
 	added := s.newScopes(row)
 	if handled, updateErr := s.flushPlaceholder(ctx, a, row, spans, added); handled {
-		return s.observeFlush(chunks, added, updateErr)
+		return s.observeFlush(row, chunks, added, updateErr)
 	}
 	v3 := false
 	err = s.tx(ctx, a, "flush", func(tx *docstore.Tx) error {
@@ -45,7 +45,7 @@ func (s SessionWriter) Flush(ctx context.Context, a queue.Admitting, row session
 	if err == nil && v3 && s.WakeV3 != nil {
 		s.WakeV3(ctx, a, row)
 	}
-	return s.observeFlush(chunks, added, err)
+	return s.observeFlush(row, chunks, added, err)
 }
 
 // flushIn is one attempt of the fenced flush transaction. It reports whether the written

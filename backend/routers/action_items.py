@@ -353,16 +353,15 @@ def sync_batch_update(request: SyncBatchRequest, uid: str = Depends(auth.get_cur
                 reason='other',
                 outcome='degraded',
             )
-            if data.get('completed') is True:
+            if data.get('completed') is True or ('due_at' in data and data['due_at'] is None):
                 # The committed write alone proves the reminder must not fire:
-                # cancel it without the follow-up read (best-effort). A completed
-                # row reconciles to the cancel message, so reuse the shared path.
+                # completion and an explicit date clear both cancel the alert.
                 try:
                     sync_action_item_reminder(
                         user_id=uid,
                         action_item_id=update['id'],
                         description='',
-                        completed=True,
+                        completed=data.get('completed') is True,
                         due_at=None,
                     )
                 except Exception:

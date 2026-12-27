@@ -26,7 +26,7 @@ Python file references below are relative to
 | STT | runtime.py 655–711, utils/stt/streaming.py 983 onward and receiver.py 1324–1502 select by language, profile, preference, configured models, circuits and capacity. Paths include Soniox, Modulate, Parakeet/window, deferred, held, custom and batch. | Relay delegates. Replay runs one Soniox epoch with PCM alignment, idle keepalive, final words and drain against a stub. No paid dial. |
 | Switch | receiver.py 1548–2088 and demand_switch.py serialize failover, exclude failed targets, budget replay, realign speaker and capture epochs and switch on demand. | Python retains this state. Replay ends on provider loss. |
 | Resume | conversations.py 173–246, 430–548, 1247–1344 restores or creates the recording, checks ownership, renews producer (300 s lease, 120 s renewal), emits session events and processes previous work. Clean batch grace is bounded by quiet, rotation and configured grace (≤120 s). | Batch supports fresh and resumed claims. Relay leaves #30558 in Python. Eligible Dart builds ≥1789 wait 10 s, up to 15 s for closing, with ordered EarlyPackets and release proof. Busy or changed ownership can close 1013. Direct batch does not wait. |
-| Controls | receiver.py 2447–2565 dispatches listen_idle_v1, end_checkpoint, image_chunk, onboarding start/skip, suggested_transcript, preview unavailable, speaker_assigned, background_socket_health, client_state, capture_evidence_frame and finalization_reason. | Edge pairs a claim once. Barriers flush first. Python handles checkpoint drain, Redis receipt and ack, images, assignments, demand and stop reason. Replay only tolerates state and finalization advisories. |
+| Controls | receiver.py 2447–2565 dispatches listen_idle_v1, end_checkpoint, image_chunk, onboarding start/skip, suggested_transcript, preview unavailable, speaker_assigned, background_socket_health, client_state, capture_evidence_frame and finalization_reason. | Edge pairs a claim once. Barriers flush first. Python handles checkpoint drain, Redis receipt and ack, images, assignments, demand and stop reason. Replay skips malformed text and invalid checkpoints alongside state and finalization advisories. Valid checkpoints still stop replay. |
 | Events and storage | runtime.py 1230–1306 starts status, last conversation, preparation, STT, pusher, loops and ready. transcripts.py 900–1655 projects and persists segments, removals, translations, photos and speaker changes. Archive and pusher own original audio and receipts. | Relay copies events. Batch seals originals and forwards verified receipts. Replay exercises fenced encrypted merges, Home invalidation and client projection on the emulator. No complete live custody or finalization. |
 | Limits and usage | contracts.py 182–196 bounds segments (1000), photos (100), audio (10 MiB), pending requests (100), speaker requests (50), image chunks (50, 60 s TTL). runtime.py 794–1076 pings every 10 s, closes idle >90 s with 1001, flushes usage every 60 s and at teardown, checks fair use and refreshes credit (900 s cache). Receive timeout 300 s. | Relayed. Usage stays in Python. |
 | End | runtime.py 1440–1618 rechecks owner, drains, flushes, closes, handles quiet/resume or processing, seals rotations and closes pusher. utils/ws_drain.py 249–291 sends 1012 on restart. | Copies peer close or drop. Edge skips tail on policy/deletion, uses 1009 over 65535 bytes, 1011 on edge error, 1013 for unreachable upstream. Local drain sends 1012 to client and 1001 upstream. |
@@ -50,3 +50,44 @@ STT buffer. TestLiveAudioMatchesPython compares provider writes after normal
 and held Python input. TestSonioxReceiveBoundariesMatchPython checks each
 callback and checkpoint. TestSonioxPythonDurableReplay compares stored and
 client results separately. None proves a complete paid session.
+
+## Default relay replay
+
+Record from the backend at the patch base on fresh loopback stores. The
+`--record` run dials FastAPI directly. The test repeats those inputs through
+`server.routes` with zero edge and direct percentages and no local replay.
+
+```sh
+scripts/with-redis.sh scripts/with-firestore.sh ../backend/.venv/bin/python cmd/listend/testdata/relay.py demo-listen --record
+LISTEND_TEST_PYTHON="$PWD/../backend/.venv/bin/python" scripts/with-postgres.sh scripts/with-redis.sh scripts/with-firestore.sh go test -race -count=1 ./cmd/listend ./internal/stream/listen/...
+```
+
+TestDefaultRelayThroughPython uses a local Soniox WebSocket. It checks
+upgrade negotiation, ordered text events, PCM and provider controls, close
+codes and reasons, Firestore changes and Redis values containing the test
+UID. The session has no Postgres port. Generated IDs, wall times and
+encrypted values are compared by relationship, relative time or plaintext.
+The slow reader delays consumption with a one-message queue. This does not
+test a sustained network stall. Shutdown calls Python's registered restart
+callbacks. TestDrainClosesBothSides covers local Go drain separately.
+
+| Sequence | Direct Python reads | Relayed reads including Python |
+| --- | ---: | ---: |
+| Mobile speech, ignored controls and duplicate End | 50 | 50 |
+| Browser disconnect (4000), then resume | 49 + 40 | 49 + 40 |
+| Slow browser | 49 | 49 |
+| Provider 1011 and replacement | 56 | 56 |
+| Single 16 MiB + 1 frame | 39 or 40 | 37 |
+| Same size across fragments | 37 | 37 |
+| Restart with sockets open | 49 | 49 |
+
+These are SDK document counts on the fixture, excluding snapshots. Go
+itself adds zero reads. A single oversized write returned 1009 on both
+paths. Direct Python sent an extra provider keepalive and finalize during
+teardown. The test pins this pre-existing difference separately.
+
+TestLocalReplayContinuesAfterIgnoredPythonControls reuses the recorded
+controls on the injected mobile socket. TestLocalReplayStillStopsAtValidCheckpoint
+keeps valid End barriers out until there is a receipt writer. No production
+configuration installs this dependency. Browser admission, producer resume,
+provider replacement, checkpoint writes and rollover remain with Python.

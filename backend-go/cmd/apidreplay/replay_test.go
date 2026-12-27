@@ -42,6 +42,7 @@ const (
 type parityCase struct {
 	ID    string `json:"id"`
 	Given struct {
+		Variables map[string]string          `json:"env"`
 		Clock     time.Time                  `json:"clock"`
 		Firestore map[string]json.RawMessage `json:"firestore"`
 		Redis     map[string]string          `json:"redis"`
@@ -70,10 +71,11 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
-	Docs  *docstore.Store
-	Redis *redisx.Client
-	Clock clock.Clock
-	Log   *slog.Logger
+	Variables map[string]string
+	Docs      *docstore.Store
+	Redis     *redisx.Client
+	Clock     clock.Clock
+	Log       *slog.Logger
 }
 
 type build func(t *testing.T, e env) apix.Unit
@@ -108,7 +110,7 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 			t.Fatalf("%s: not a recorded case: %v", file, decodeErr)
 		}
 		route := probe.When.Method + " " + probe.When.Path
-		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, host, rdb, raw, mount, options) })
+		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, host, rdb, raw, probe.When.Path, mount, options) })
 		s := score[route]
 		s[1]++
 		if passed {
@@ -126,12 +128,17 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 	}
 }
 
-func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount build, options []mountOption) {
+func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route string, mount build, options []mountOption) {
 	t.Helper()
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
+	// Signed continuations and sealed transcripts are bound to the recorded owner.
+	if route == "/v1/folders/fixture/conversations" || route == "/v3/memories" || route == "/v3/memories/ledger-history" {
+		uid = caseUID
+	}
+	raw = renameOwner(raw, uid)
 	var c parityCase
-	if err := json.Unmarshal(renameOwner(raw, uid), &c); err != nil {
+	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
 	want := c.Then
@@ -139,7 +146,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 		want = c.ExpectGo
 	}
 	project := "demo-w1-" + strings.ToLower(rand.Text()[:10])
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host})
+	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, memoryCosts(t, c.ID, raw)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +180,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	e := env{Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
 	for _, option := range options {
 		option(&deps)
@@ -192,6 +199,8 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	after := emulator.dump(t)
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
+	checkMemoryWire(t, c.ID, raw, got, want, in)
+	checkProductContent(t, c.ID, got.Body.String())
 	if got.Code != want.Status {
 		t.Errorf("status %d, Python %d", got.Code, want.Status)
 	}
