@@ -218,6 +218,23 @@ claims_ok "$toggles" "${toggles/\"6\"/\"24+7\"}" || { echo 'claims preflight ref
 off_switch='[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"},{"name":"GO_BATCH_REPEAT_CHECK_ENABLED","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
+# A release must not switch pull on or silently replace a live pull with the chart default.
+pull_switch='[{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"pull"}]'
+# Install and explicit rollback share this check, before any Helm mutation.
+audio_guard="$(awk '/jq -e --argjson target "\$target_values"/{on=1; next} on && /dev\/null/{exit} on' "$workflow")"
+[[ "$audio_guard" == *GO_BATCH_SAVE_SESSION_AUDIO* && "$audio_guard" == *saveSessionAudio* ]]
+audio_release_ok() {
+  jq -e --argjson target "$2" "$audio_guard" <(pod "$1") >/dev/null
+}
+audio_release_ok "$off_switch" '{}'
+if audio_release_ok "$pull_switch" '{}' || audio_release_ok "$off_switch" '{"intake":{"saveSessionAudio":"pull"}}'; then
+  echo 'workerd release allowed live or stored pull' >&2
+  exit 1
+fi
+if claims_ok "$pull_switch" "$off_switch" || claims_ok "$off_switch" "$pull_switch"; then
+  echo 'claims preflight allowed a playback saver transition' >&2
+  exit 1
+fi
 # SCA-10741: the audio saver's key may be bound on a running worker, but only from its own Secret.
 saver_env='[{"name":"GO_BATCH_AUDIO_SAVER_KEY","valueFrom":{"secretKeyRef":{"name":"go-playback-saver","key":"GO_BATCH_AUDIO_SAVER_KEY"}}}]'
 claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||

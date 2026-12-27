@@ -16,7 +16,6 @@ RUNTIME_DOCKERFILES = (
     ROOT / "plugins" / "Dockerfile",
     ROOT / "plugins" / "Dockerfile.datadog",
     ROOT / "plugins" / "hume-ai" / "Dockerfile",
-    ROOT / "plugins" / "omi-github-app" / "Dockerfile",
 )
 
 
