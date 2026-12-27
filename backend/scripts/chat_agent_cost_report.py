@@ -468,7 +468,8 @@ def main(argv: Sequence[str] | None = None, *, get_client: Callable[[], Any] | N
         expired = expired_dates(days, today)
         if expired:
             raise ValueError(
-                f'ledger rows for {", ".join(expired)} may have expired (30-day TTL); read llm_gateway_user_days'
+                f'ledger rows for {", ".join(expired)} may have expired (30-day TTL). '
+                'Daily rollups in llm_gateway_user_days may be missing for deleted accounts.'
             )
         # ``--model`` prices the whole range from one card; without it each pricing basis found
         # in the range is priced on its own.

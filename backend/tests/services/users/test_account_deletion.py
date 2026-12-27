@@ -138,6 +138,7 @@ def _default_to_no_legal_hold(monkeypatch):
         MagicMock(side_effect=AssertionError('must not create a subscription')),
     )
     monkeypatch.setattr(account_deletion.users_db, 'heartbeat_user_deletion_wipe', MagicMock())
+    monkeypatch.setattr(account_deletion.account_deletion_ledger, 'purge_gateway_ledger', MagicMock())
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_auth_deleted', MagicMock())
     monkeypatch.setattr(account_deletion.firebase_auth, 'get_user', MagicMock(return_value=SimpleNamespace(uid='uid1')))
     monkeypatch.setattr(account_deletion.firebase_auth, 'revoke_refresh_tokens', MagicMock())
@@ -1643,6 +1644,23 @@ def _stub_wipe_steps_after_billing(monkeypatch):
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_wipe_failed', MagicMock())
     monkeypatch.setattr(account_deletion.users_db, 'mark_user_deletion_billing_failed', MagicMock(return_value=True))
     monkeypatch.setattr(account_deletion.time, 'sleep', lambda *_: None)
+
+
+def test_incomplete_gateway_ledger_page_blocks_completion(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    gate = MagicMock(side_effect=RuntimeError('gate lost'))
+    monkeypatch.setattr(account_deletion, 'assert_destructive_gate_still_ours', gate)
+    monkeypatch.setattr(account_deletion, '_emit_deletion_telemetry', MagicMock())
+    account_deletion.account_deletion_ledger.purge_gateway_ledger.side_effect = (
+        lambda uid, *, before_page, **kwargs: before_page()
+    )
+
+    assert account_deletion.background_wipe_user_data('uid1') is False
+    account_deletion.users_db.delete_user_data.assert_called_once()
+    gate.assert_called_once_with('uid1', 'account_deletion', token='account-deletion:uid1')
+    account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
+    account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
+    assert account_deletion._emit_deletion_telemetry.call_args.args[2]['failed_operations'] == ['gateway_ledger']
 
 
 def test_background_wipe_finishes_the_rest_and_reports_chat_files_left_at_the_provider(monkeypatch):

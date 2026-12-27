@@ -47,6 +47,8 @@ RECHECK_SKIP_DELAY = timedelta(minutes=15)
 RECHECK_MAX_PROBE_ATTEMPTS = 5
 RECHECK_STATUS_PENDING = 'pending'
 RECHECK_STATUS_CLEAN = 'clean'
+RECHECK_STATUS_EXPIRING = 'retained_expiring'
+RECHECK_STATUS_TTL_OFF = 'retained_ttl_off'
 RECHECK_STATUS_RESIDUAL = 'residual_found'
 RECHECK_STATUS_ERROR = 'probe_error'
 
@@ -196,8 +198,25 @@ def list_due_t7_rechecks(
     return [(doc.to_dict() or {}) | {'uid': doc.id} for doc in query.stream()]
 
 
+def matches_ledger_wipe(data: dict[str, Any], expected: tuple[str, datetime] | None) -> bool:
+    """A T+7 probe cannot finish or reopen a different job or a later completion of the same job."""
+    if expected is None:
+        return 'gateway_ledger_wipe_job_id' not in data
+    job_id, completed_at = expected
+    return (
+        data.get('gateway_ledger_wipe_job_id') == data.get('wipe_job_id') == job_id
+        and data.get('wipe_completed_at') == completed_at
+        and data.get('post_delete_t7_status') == RECHECK_STATUS_PENDING
+    )
+
+
 def record_t7_recheck(
-    uid: str, check_result: dict[str, Any], *, firestore_client: Any = None, now: datetime | None = None
+    uid: str,
+    check_result: dict[str, Any],
+    *,
+    firestore_client: Any = None,
+    now: datetime | None = None,
+    expected_ledger_wipe: tuple[str, datetime] | None = None,
 ) -> str:
     """Persist the T+7 result. An unreadable store is retried later; leftovers re-run the wipe (the service)."""
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
@@ -216,11 +235,13 @@ def record_t7_recheck(
             # The deletion was reopened: its next completion arms a fresh recheck.
             transaction.update(doc_ref, {'post_delete_t7_due_at': firestore.DELETE_FIELD})
             return 'skipped'
+        if not matches_ledger_wipe(data, expected_ledger_wipe):
+            return 'skipped'
         attempts = int(data.get('post_delete_t7_attempts') or 0) + 1
         if residual:
             status = RECHECK_STATUS_RESIDUAL
         elif not probe_failed:
-            status = RECHECK_STATUS_CLEAN
+            status = check_result.get('gateway_ledger_retention', RECHECK_STATUS_CLEAN)
         elif attempts >= RECHECK_MAX_PROBE_ATTEMPTS:
             status = RECHECK_STATUS_ERROR
         else:

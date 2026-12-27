@@ -472,6 +472,7 @@ def test_grace_intent_persists_due_time_and_starts_fenced():
     assert sets[0][1]['wipe_status'] == 'pending_deletion'
     assert sets[0][1]['wipe_due_at'] == due_at
     assert sets[0][1]['grace_actions_complete'] is False
+    assert sets[0][1]['gateway_ledger_wipe_job_id'] == result['wipe_job_id']
     assert updates == []
 
 

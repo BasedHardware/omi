@@ -2,6 +2,7 @@
 
 import importlib.util
 import pathlib
+import sys
 
 import pytest
 
@@ -82,3 +83,15 @@ def test_pull_ledger_refuses_dates_the_ledger_ttl_may_have_expired(monkeypatch):
     dates = ['2026-12-01', '2026-12-15', '2026-12-16', '2027-01-02', '2027-01-03', '2027-01-30']
     # Back-stamped history can also be incomplete.
     assert pull_ledger.expired_dates(dates, today) == dates[:4]
+
+
+def test_expired_ledger_notice_does_not_promise_a_rollup_after_deletion(monkeypatch, tmp_path, capsys):
+    ledger = _load('pull_ledger', monkeypatch)
+    monkeypatch.setattr(ledger, 'Api', lambda *a: pytest.fail('no Firestore access for expired dates'))
+    monkeypatch.setattr(sys, 'argv', ['pull_ledger', '--out', str(tmp_path), '--dates', '2000-01-01'])
+    with pytest.raises(SystemExit) as error:
+        ledger.main()
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert '30-day TTL' in message
+    assert 'may be missing for deleted accounts' in message

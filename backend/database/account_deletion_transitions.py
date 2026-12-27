@@ -15,6 +15,7 @@ from database.account_deletion_recheck import (
     POST_DELETE_RECHECK_DELAY,
     RECHECK_STATUS_PENDING,
     RECHECK_STATUS_RESIDUAL,
+    matches_ledger_wipe,
 )
 from database.batch_account_authority import write_account_authority
 from database.batch_go_privacy import push_owner_privacy
@@ -156,9 +157,18 @@ def adopt_legacy_late_agent_vm_cleanup(
 
 
 @transactional
-def _reopen_wipe_txn(transaction, doc_ref, check_result: dict[str, Any], *, operation_id: str) -> bool:
+def _reopen_wipe_txn(
+    transaction,
+    doc_ref,
+    check_result: dict[str, Any],
+    *,
+    operation_id: str,
+    expected_ledger_wipe: tuple[str, datetime] | None = None,
+) -> bool:
     snapshot = doc_ref.get(transaction=transaction)
     data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if not matches_ledger_wipe(data, expected_ledger_wipe):
+        return False
     # One re-wipe only: a leftover the wipe cannot remove stays `residual_found` instead of looping.
     if data.get('wipe_status') != 'completed' or data.get('post_delete_rewiped'):
         return False
@@ -181,7 +191,9 @@ def _reopen_wipe_txn(transaction, doc_ref, check_result: dict[str, Any], *, oper
 
 
 @cache_writer('deletion_marker_cache')
-def reopen_user_deletion_wipe(uid: str, check_result: dict[str, Any]) -> bool:
+def reopen_user_deletion_wipe(
+    uid: str, check_result: dict[str, Any], *, expected_ledger_wipe: tuple[str, datetime] | None = None
+) -> bool:
     """A completed wipe left data behind: hand it back to the reconciler once, after its retry delay."""
     client = account_deletion_firestore_client()
     reopened = _reopen_wipe_txn(
@@ -189,6 +201,7 @@ def reopen_user_deletion_wipe(uid: str, check_result: dict[str, Any]) -> bool:
         account_deletion_document(uid, firestore_client=client),
         check_result,
         operation_id=uuid4().hex,
+        expected_ledger_wipe=expected_ledger_wipe,
     )
     if reopened:
         push_owner_privacy(client, uid)

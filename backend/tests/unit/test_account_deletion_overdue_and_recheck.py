@@ -520,6 +520,82 @@ def test_a_finished_t7_check_is_recorded_and_leaves_the_due_query(monkeypatch, r
     assert row['post_delete_t7_due_at'] is firestore.DELETE_FIELD
 
 
+@pytest.mark.parametrize(
+    'scenario,expected',
+    [
+        ('legacy', 'clean'),
+        ('empty', 'clean'),
+        ('on', 'retained_expiring'),
+        ('off', 'retained_ttl_off'),
+        ('over_budget', 'pending'),
+        ('leftover', 'residual_found'),
+    ],
+)
+def test_t7_ledger_outcomes(monkeypatch, scenario, expected):
+    row = _due_row(uid=UID, wipe_job_id='job', wipe_completed_at=NOW - timedelta(days=7))
+    if scenario != 'legacy':
+        row['gateway_ledger_wipe_job_id'] = 'job'
+    db = StrictFirestore({('account_deletions', UID): row})
+    monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: [row])
+    monkeypatch.setattr(
+        recheck,
+        'verify_account_deletion',
+        lambda *_a, **_kw: {
+            **CLEAN,
+            'probe_errors': [],
+            'firestore_subcollections': [],
+        },
+    )
+    monkeypatch.setenv('LLM_GATEWAY_ATTEMPTS_TTL', 'off' if scenario == 'off' else 'on')
+    monkeypatch.setattr(recheck, 'sign_in_exists', lambda uid: True)
+
+    def probe(uid, *, firestore_client, remaining_seconds):
+        assert uid == UID and firestore_client is db and 0 < remaining_seconds() <= 60
+        if scenario == 'legacy':
+            pytest.fail('old deletion queried the ledger')
+        if scenario == 'over_budget':
+            raise recheck.account_deletion_ledger.LedgerScanIncomplete()
+        if scenario == 'leftover':
+            return ['/llm_gateway_user_days'], False
+        return [], scenario != 'empty'
+
+    monkeypatch.setattr(recheck.account_deletion_ledger, 'probe_gateway_ledger', probe)
+    assert recheck.run_due_t7_checks(firestore_client=db, now=NOW)[expected] == 1
+    marker = db.rows['account_deletions', UID]
+    assert marker['post_delete_t7_status'] == expected
+    result = marker['post_delete_t7_check']
+    assert result['clean'] == (expected == 'clean')
+    assert result['residual'] == (scenario == 'leftover')
+    if scenario == 'over_budget':
+        assert result['probe_errors'] == ['gateway_ledger:LedgerScanIncomplete']
+        assert marker['post_delete_t7_due_at'] == NOW + recheck_db.RECHECK_RETRY_DELAY
+
+
+@pytest.mark.parametrize('stale', ['job', 'completion'])
+def test_stale_ledger_probe_cannot_close_or_reopen_a_newer_wipe(stale):
+    row = _due_row(wipe_job_id='job', gateway_ledger_wipe_job_id='job', wipe_completed_at=NOW)
+    expected = ('other', NOW) if stale == 'job' else ('job', NOW - timedelta(days=8))
+    db = StrictFirestore({('account_deletions', UID): row})
+    assert not transitions._reopen_wipe_txn(
+        db.transaction(),
+        db.document(f'account_deletions/{UID}'),
+        {'residual': True},
+        operation_id='stale',
+        expected_ledger_wipe=expected,
+    )
+    assert (
+        recheck_db.record_t7_recheck(
+            UID,
+            CLEAN,
+            firestore_client=db,
+            now=NOW,
+            expected_ledger_wipe=expected,
+        )
+        == 'skipped'
+    )
+    assert db.rows['account_deletions', UID] == row
+
+
 def test_an_unreadable_store_is_retried_later_and_ends_as_an_error():
     db = StrictFirestore({('account_deletions', UID): _due_row()})
     failed = CLEAN | {'clean': False, 'probe_errors': ['gcs:x:TimeoutError']}

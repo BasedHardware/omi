@@ -8,10 +8,9 @@ Usage:
   python3 pull_ledger.py --out DIR --dates 2026-09-06 [2026-09-05 ...]
 Optional: --page-size 5000 --project based-hardware --collection llm_gateway_attempts
 
-Ledger rows including back-stamped history expire 30 days after they are written
+Stamped ledger rows have an expiry 30 days after they are written
 (``ledger_expires_at``, backend/docs/llm-gateway-attempts-ttl.md). A date that
-old would read back partial or empty, so it is refused instead; read
-``llm_gateway_user_days`` for it.
+old could return partial results. Daily rollups may be missing for deleted accounts.
 """
 
 import argparse, collections, csv, datetime as dt, json, os, subprocess, sys, time, urllib.error, urllib.request
@@ -443,7 +442,10 @@ def main():
     a = p.parse_args()
     expired = expired_dates(a.dates, dt.datetime.now(dt.timezone.utc).date())
     if expired:
-        p.error("ledger rows for %s may have expired (30-day TTL); read llm_gateway_user_days" % ",".join(expired))
+        p.error(
+            "ledger rows for %s may have expired (30-day TTL). "
+            "Daily rollups in llm_gateway_user_days may be missing for deleted accounts." % ",".join(expired)
+        )
     os.makedirs(a.out, exist_ok=True)
     try:
         api = Api(a.project, a.collection, database=a.database)

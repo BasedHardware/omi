@@ -34,6 +34,7 @@ from database.mcp_api_key import delete_mcp_key, get_mcp_keys_for_user
 from database.mcp_oauth import delete_user_oauth_credentials
 from database import account_deletion_grace as deletion_grace_db
 from database import account_deletion_marker as deletion_marker_db
+from database import account_deletion_ledger
 from database import account_deletion_policy
 from database.account_deletion_operational_holds import OperationalStorageHoldBlocked
 from database.account_deletion_plugin_holdback import (
@@ -645,6 +646,14 @@ def background_wipe_user_data(
         )
         if wipe_result.get('status') != 'ok':
             raise RuntimeError('authoritative Firestore user-data wipe did not complete')
+        current_operation = 'gateway_ledger'
+        heartbeat()
+        account_deletion_ledger.purge_gateway_ledger(
+            uid,
+            before_page=before_storage_page,
+            expected_job_id=erase_claim[0] if erase_claim else None,
+            claim=go_erase_db.claim_fingerprint(erase_claim[1]) if erase_claim else None,
+        )
         # Typesense is a serving surface, so its owner purge is part of
         # completion. The filter remains executable after Firestore deletion,
         # and propagating failures leaves the durable wipe retryable.

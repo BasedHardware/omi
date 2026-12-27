@@ -369,7 +369,7 @@ def user_day_update(data: Mapping[str, Any], shadow: Mapping[str, Any]) -> tuple
     if '/' in date or '\\' in date or '..' in date:
         logger.warning('user-day rollup skipped: invalid date format %r', raw_date)
         return None
-    uid_hash = _hashed_uid(data.get('user_uid'))
+    uid_hash = user_day_uid_hash(data.get('user_uid'))
     if uid_hash == _ANONYMOUS_UID_HASH and anonymous_rollup_skipped():
         USER_DAY_ROLLUPS_TOTAL.labels(outcome='skipped_anonymous').inc()
         return None
@@ -393,7 +393,7 @@ def user_day_update(data: Mapping[str, Any], shadow: Mapping[str, Any]) -> tuple
     return f'{date}_{uid_hash}', update
 
 
-def _hashed_uid(uid: object) -> str:
+def user_day_uid_hash(uid: object) -> str:
     """The finops ledger uid convention: sha256 prefix, or anonymous when absent."""
     if isinstance(uid, str) and uid.strip():
         return hashlib.sha256(uid.strip().encode()).hexdigest()[:16]

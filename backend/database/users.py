@@ -621,6 +621,7 @@ def _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id: str) 
             'wipe_intent_at': datetime.now(timezone.utc),
             'wipe_queued_at': datetime.now(timezone.utc),
             'wipe_job_id': wipe_job_id,
+            'gateway_ledger_wipe_job_id': wipe_job_id,
         },
         merge=True,
         preimage=snapshot,

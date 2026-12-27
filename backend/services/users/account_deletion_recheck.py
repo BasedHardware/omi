@@ -16,6 +16,7 @@ from typing import Any, Callable
 from firebase_admin import auth as firebase_auth
 
 from config.llm_spend import pinecone_enabled
+from database import account_deletion_ledger
 from database import account_deletion_recheck as recheck_db
 from database import account_redis_keys
 from database.account_deletion_plugin_holdback import (
@@ -27,6 +28,7 @@ from database.account_deletion_transitions import reopen_user_deletion_wipe
 from database import vector_db
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_privacy import privacy_owner_key
+from database.llm_gateway_accounting import attempts_ttl_enabled
 from database.owner_data_registry import remaining_owner_records
 from database.pinecone_partition_state import PartitionKey
 from utils import stripe as stripe_utils
@@ -256,6 +258,28 @@ def _t7_first_due_at(row: dict[str, Any]) -> datetime | None:
     return None
 
 
+def _check_gateway_ledger(
+    uid: str, result: dict[str, Any], client: Any, remaining_seconds: Callable[[], float]
+) -> None:
+    try:
+        leftovers, retained = account_deletion_ledger.probe_gateway_ledger(
+            uid, firestore_client=client, remaining_seconds=remaining_seconds
+        )
+    except Exception as exc:
+        result['probe_errors'].append(f'gateway_ledger:{type(exc).__name__}')
+        result['clean'] = False
+        return
+    if leftovers:
+        result['firestore_subcollections'].extend(leftovers)
+        result['residual'] = True
+        result['clean'] = False
+    elif retained:
+        result['clean'] = False
+        result['gateway_ledger_retention'] = (
+            recheck_db.RECHECK_STATUS_EXPIRING if attempts_ttl_enabled() else recheck_db.RECHECK_STATUS_TTL_OFF
+        )
+
+
 def run_due_t7_checks(
     limit: int = 25,
     *,
@@ -298,6 +322,17 @@ def run_due_t7_checks(
             continue
         try:
             result = verify_account_deletion(uid, include_expiring=True, firestore_client=firestore_client, now=ts)
+            guard: dict[str, Any] = {}
+            if 'gateway_ledger_wipe_job_id' in row and row.get('wipe_status') == 'completed':
+                job_id = row.get('wipe_job_id')
+                completed_at = row.get('wipe_completed_at')
+                if not isinstance(job_id, str) or not job_id or not recheck_db.is_aware_datetime(completed_at):
+                    raise RuntimeError('invalid gateway ledger generation')
+                ledger_wipe = (job_id, completed_at)
+                if not recheck_db.matches_ledger_wipe(row, ledger_wipe):
+                    raise RuntimeError('gateway ledger generation changed')
+                guard['expected_ledger_wipe'] = ledger_wipe
+                _check_gateway_ledger(uid, result, firestore_client, lambda: deadline - monotonic())
             if missing_buckets:
                 result = dict(result)
                 result['probe_errors'] = sorted(
@@ -306,10 +341,10 @@ def run_due_t7_checks(
                 result['clean'] = False
             # Leftovers run the same idempotent wipe again, which ends in a new recheck. Never for an account
             # that can sign in again: the wipe would delete it.
-            if result['residual'] and not sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result):
+            if result['residual'] and not sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result, **guard):
                 outcome = recheck_db.RECHECK_STATUS_RESIDUAL
             else:
-                outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts)
+                outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts, **guard)
         except Exception as exc:
             logger.error('event=account_deletion_recheck_failed stage=t7 error_type=%s', type(exc).__name__)
             try:
@@ -319,7 +354,7 @@ def run_due_t7_checks(
             except Exception:
                 pass
             continue
-        summary[outcome] += 1
+        summary[outcome] = summary.get(outcome, 0) + 1
         if outcome in (recheck_db.RECHECK_STATUS_RESIDUAL, recheck_db.RECHECK_STATUS_ERROR):
             _log_failure('t7', uid, result)
     return summary

@@ -551,7 +551,7 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
     from utils.conversations import demand_processing
     from utils.conversations.finalizer import ConversationFinalizationDisposition
     from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
-    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, _hashed_uid
+    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, user_day_uid_hash
     from utils.llm.idempotency_request import NOTES_V2_ROUTE
     from utils.llm.finalization_notes_operation import (
         notes_input_revision,
@@ -639,7 +639,9 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
         assert job.get().get('status') == 'queued'
     assert 'notes_llm_output_hash' not in row.get().to_dict()
     assert len(provider.calls) == 1
-    rollup = db.collection(USER_DAYS_COLLECTION).document(f'{datetime.now(timezone.utc).date()}_{_hashed_uid(uid)}')
+    rollup = db.collection(USER_DAYS_COLLECTION).document(
+        f'{datetime.now(timezone.utc).date()}_{user_day_uid_hash(uid)}'
+    )
     assert rollup.get().get('attempts') == 1
     keyed = db.collection(ATTEMPTS_COLLECTION).where(filter=firestore.FieldFilter('keyed_notes_owner', '==', uid))
     assert [doc.get('state') for doc in keyed.stream()] == ['committed']
@@ -684,7 +686,7 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
 
 @pytest.mark.parametrize('sweep_first', [False, True])
 def test_v2_deletion_marker_prevents_result_and_rollup(db, headers, monkeypatch, sweep_first):
-    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, _hashed_uid
+    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, user_day_uid_hash
     from database.user_data_deletion import purge_keyed_notes_attempts
     from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
@@ -718,7 +720,9 @@ def test_v2_deletion_marker_prevents_result_and_rollup(db, headers, monkeypatch,
         assert 'keyed_notes_result' not in rows[0].to_dict()
         purge_keyed_notes_attempts(uid, db)
         assert not rows[0].reference.get().exists
-    rollup = db.collection(USER_DAYS_COLLECTION).document(f'{datetime.now(timezone.utc).date()}_{_hashed_uid(uid)}')
+    rollup = db.collection(USER_DAYS_COLLECTION).document(
+        f'{datetime.now(timezone.utc).date()}_{user_day_uid_hash(uid)}'
+    )
     assert not rollup.get().exists
     assert not list(docs(db, headers, 'llm_usage').stream())
 
@@ -785,7 +789,7 @@ def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, mo
 
 
 async def test_v2_provider_cancellation_settles_an_indeterminate_attempt(db, headers, monkeypatch):
-    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, _hashed_uid
+    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, user_day_uid_hash
     from llm_gateway.gateway.notes_operation_store import NotesOperationStore
     from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
@@ -824,7 +828,9 @@ async def test_v2_provider_cancellation_settles_an_indeterminate_attempt(db, hea
     )
     assert attempt.get('state') == 'indeterminate'
     assert 'keyed_notes_result' not in attempt.to_dict()
-    rollup = db.collection(USER_DAYS_COLLECTION).document(f'{datetime.now(timezone.utc).date()}_{_hashed_uid(uid)}')
+    rollup = db.collection(USER_DAYS_COLLECTION).document(
+        f'{datetime.now(timezone.utc).date()}_{user_day_uid_hash(uid)}'
+    )
     assert len(calls) == rollup.get().get('attempts') == 1
 
 

@@ -914,6 +914,40 @@ _add(
     )
 )
 
+
+def _ledger_wipe_marker(client, combo, trial):
+    client.documents[f'account_deletions/{UID}'] = {
+        'wipe_job_id': 'job',
+        'gateway_ledger_wipe_job_id': 'job',
+        'wipe_status': 'running',
+        'wipe_auth_deleted_at': T0,
+    }
+
+
+_add(
+    DriverEntry(
+        'database.account_deletion_ledger.purge_gateway_ledger',
+        base={'uid': UID, 'before_page': noop, 'expected_job_id': None, 'claim': None},
+        setup=_ledger_wipe_marker,
+    )
+)
+_add(
+    DriverEntry(
+        'database.account_deletion_ledger.probe_gateway_ledger',
+        base={'uid': UID, 'remaining_seconds': lambda: 30.0},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.account_deletion_ledger._pages',
+        covered_by=(
+            'database.account_deletion_ledger.purge_gateway_ledger',
+            'database.account_deletion_ledger.probe_gateway_ledger',
+        ),
+        reason='the wipe and recheck drive all three owner equalities and the limit-one probes',
+    )
+)
+
 _add(
     DriverEntry(
         'database.user_data_deletion.purge_keyed_notes_attempts',

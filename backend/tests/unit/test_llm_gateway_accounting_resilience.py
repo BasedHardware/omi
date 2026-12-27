@@ -12,7 +12,7 @@ from database.llm_gateway_accounting import (
     ATTEMPTS_COLLECTION,
     USER_DAYS_COLLECTION,
     _feature_class,
-    _hashed_uid,
+    user_day_uid_hash,
     _micro_usd,
     _platform,
     _provider_cost_field,
@@ -205,11 +205,11 @@ def test_subscription_tier_uid_sanitization() -> None:
 
 
 def test_hashed_uid_sanitization() -> None:
-    assert _hashed_uid('user-123') == hashlib.sha256(b'user-123').hexdigest()[:16]
-    assert _hashed_uid('  user-123  ') == hashlib.sha256(b'user-123').hexdigest()[:16]
-    assert _hashed_uid('') == 'anonymous'
-    assert _hashed_uid('   ') == 'anonymous'
-    assert _hashed_uid(None) == 'anonymous'
+    assert user_day_uid_hash('user-123') == hashlib.sha256(b'user-123').hexdigest()[:16]
+    assert user_day_uid_hash('  user-123  ') == hashlib.sha256(b'user-123').hexdigest()[:16]
+    assert user_day_uid_hash('') == 'anonymous'
+    assert user_day_uid_hash('   ') == 'anonymous'
+    assert user_day_uid_hash(None) == 'anonymous'
 
 
 # ==============================================================================
