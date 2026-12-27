@@ -122,3 +122,5 @@
 {"method":"GET","path":"/v1/mcp/chat/wait"}
 {"method":"HEAD","path":"/v1/mcp"}
 {"method":"HEAD","path":"/v1/mcp/sse"}
+{"method":"GET","path":"/v1/admin/fair-use/case/fixture"}
+{"method":"GET","path":"/v1/admin/fair-use/flagged"}
