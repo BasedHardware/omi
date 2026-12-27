@@ -62,6 +62,9 @@ RETRYABLE = frozenset({'skipped_busy', 'timed_out', 'check_failed'})
 # max=123), so caps cover production tails while bounding listing, manifest bytes,
 # derived job manifests, total GCS objects, and wall time.
 DEADLINE_SECONDS = 5.0
+# A long record can have more manifest bytes than fit in that time. Its files would run out of it at every try, so such
+# a check starts once more with this time. It has a slot of its own, so that the short checks of others don't wait.
+LONG_DEADLINE_SECONDS = 20.0
 MAX_LISTED_OBJECTS = 512
 MAX_PACKS = 128
 MAX_DERIVED_JOBS = 128
@@ -72,6 +75,7 @@ MAX_OBJECTS = 600
 # file are read first. If every packet is there, within this distance of its own time, the others are not read.
 NEAR_TICKS = 10 * CLOCK_RATE
 _slot = threading.BoundedSemaphore(1)
+_long_slot = threading.BoundedSemaphore(1)
 _SHADOW_TASKS: set[asyncio.Task[Any]] = set()
 
 # Static allowlisted reasons for check_failed logs; never log raw exception strings or user data.
@@ -141,6 +145,8 @@ class PacketDiff:
     capture_start: float | None = field(default=None, compare=False)
     # Every packet was found close to its own time, so the other packs of the record were not read.
     near: bool = field(default=False, compare=False)
+    # The first check ran out of time, and this is the answer of the one with more time.
+    long: bool = field(default=False, compare=False)
 
     def receipt(self) -> dict[str, dict[str, float | None]]:
         """Ledger fields for a copy released by this match, so an audit can check its span. Empty for any other state."""
@@ -640,6 +646,8 @@ def verdict(
     except Exception as error:
         # Only strict uploads have PCM and bounded exact-file recovery after a failed proof.
         state = 'frame_overlap' if recover_frame_overlap and isinstance(error, CaptureFrameOverlap) else 'check_failed'
+        if state == 'check_failed' and time.monotonic() >= budget.deadline:
+            state = 'timed_out'  # A read that the limit cut off raises the error of its own library.
         logger.info(
             'event=record_wal_packet_diff outcome=%s exception_type=%s reason=%s',
             state,
@@ -829,21 +837,25 @@ async def evaluate(
         return result, None
 
     result, _ = await bounded_check(mode, check)
+    if mode == 'enforce' and result.state == 'timed_out':
+        result, _ = await bounded_check(mode, check, long=True)
+        result = replace(result, long=True)
     return result
 
 
-async def bounded_check(mode, check):
+async def bounded_check(mode, check, *, long=False):
     """Share one slot and deadline across packet proof and any enclosing replay checks."""
-    if not _slot.acquire(blocking=False):
+    slot, seconds = (_long_slot, LONG_DEADLINE_SECONDS) if long else (_slot, DEADLINE_SECONDS)
+    if not slot.acquire(blocking=False):
         metrics.packet_diff.labels(mode, 'skipped_busy').inc()
         return PacketDiff('skipped_busy'), None
     started = time.monotonic()
-    budget = ArtifactReadBudget(started + DEADLINE_SECONDS, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
+    budget = ArtifactReadBudget(started + seconds, MAX_MANIFEST_TOTAL, MAX_OBJECTS)
 
     def finished(_task):
         # Only when the blocking read has really ended, so a cancelled request cannot
         # free the slot while its thread still runs.
-        _slot.release()
+        slot.release()
         elapsed = time.monotonic() - started
         metrics.packet_diff_seconds.inc(elapsed)
         metrics.packet_diff_fetch_bytes.inc(budget.received_bytes)
@@ -860,7 +872,7 @@ async def bounded_check(mode, check):
     metrics.packet_diff_audio_seconds.labels(mode, 'matched').inc(result.matched_seconds)
     metrics.packet_diff_audio_seconds.labels(mode, 'unmatched').inc(result.unmatched_seconds)
     logger.info(
-        'event=record_wal_packet_diff mode=%s state=%s matched_seconds=%.1f unmatched_seconds=%.1f elapsed_ms=%d fetch_bytes=%d objects=%d near=%s',
+        'event=record_wal_packet_diff mode=%s state=%s matched_seconds=%.1f unmatched_seconds=%.1f elapsed_ms=%d fetch_bytes=%d objects=%d near=%s limit_s=%d',
         mode,
         result.state,
         result.matched_seconds,
@@ -869,5 +881,6 @@ async def bounded_check(mode, check):
         budget.received_bytes,
         budget.objects,
         result.near,
+        seconds,
     )
     return result, reply

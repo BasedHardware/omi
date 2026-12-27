@@ -163,6 +163,7 @@ class _WaitResponse(JSONResponse):
     handoff_held: bool = False
     awaiting_recovery: bool = False
     waiting_for_jobs: bool = False
+    checked_long: bool = False
     archive_record_open: bool = False
 
 
@@ -730,6 +731,7 @@ async def registered_record_response(
         and response.wait_reason in _BOUNDED_WAITS
         and not response.awaiting_recovery
         and not response.waiting_for_jobs
+        and not response.checked_long
     ):
         # An unresolved Go replay, immutable prior receipt, or wrong device
         # must never fall through to an unrelated Python/Go dispatcher.
@@ -1380,20 +1382,20 @@ async def _registered_record_response(
         if coverage_recovery and isinstance(response, _WaitResponse) and response.coverage_wait and not handoff_held:
             # A valid grant still works after the unsigned retry window. Only
             # extension-eligible records get the capture cutoff and paced retries.
-            if can_defer:
-                if oldest_capture is None or time() >= coverage_recovery_park_at(None, oldest_capture):
-                    return _custody_conflict(_ConflictBranch.RECOVERY_NOT_READY)
-                response.awaiting_recovery = True
-            if expired and (
+            unready = expired and (
                 not sibling_allowed
                 or not envelope_allowed
                 or not row.get('record_audio_closed')
                 or not jobs
                 or any(job.get('state') != 'committed' for job in jobs)
-            ):
+            )
+            if can_defer:
+                unready |= oldest_capture is None or time() >= coverage_recovery_park_at(None, oldest_capture)
+                response.awaiting_recovery = not unready
+            if unready and not response.checked_long:
                 # Exact replay already ran. A grant cannot turn an unready record into a receipt.
                 return _custody_conflict(_ConflictBranch.RECOVERY_NOT_READY)
-            if recovery_settle_ready:
+            if recovery_settle_ready and not unready:
                 try:
                     held = await record_wal_handoff.handoff(
                         store=store,
@@ -1781,11 +1783,16 @@ async def _answer_registered_upload(
                 # A PCM miss cannot resolve an interrupted packet proof. Keep
                 # retries possible after expiry, without a memo or coverage ticket.
                 return _pending(RecordUploadWait.COVERAGE_CHECK_FAILED, content, path='coverage', memo='off')
-            if coverage_key is not None:
+            # For days the phone heard 'later' only because our check never ended. Now that it has, a miss is still no
+            # final refusal of the one copy left, and no memo may turn it into one.
+            remember = coverage_key is not None and not packets.long
+            if remember:
                 await run_blocking(db_executor, remember_coverage_wait, coverage_key)
-            return _coverage_pending(
-                uid, conversation_id, content, coverage_key, identity, memo='miss' if coverage_key else 'off'
+            response = _coverage_pending(
+                uid, conversation_id, content, coverage_key, identity, memo='miss' if remember else 'off'
             )
+            response.checked_long = packets.long
+            return response
 
         def alias(tx) -> bool | None:
             """True publishes the alias, False conflicts, None preserves a concurrent receipt."""

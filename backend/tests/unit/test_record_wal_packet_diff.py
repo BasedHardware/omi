@@ -176,6 +176,9 @@ def test_no_live_packets_and_unsupported_files():
         (ArtifactReadLimit('artifact object limit'), float('inf'), 'over_limit'),
         (HandoffConflict('native owner context changed'), float('inf'), 'authority_refused'),
         (OSError('staged file missing'), float('inf'), 'check_failed'),
+        # A read that the limit cut off raises the error of its own library.
+        (OSError('read timed out'), 0.0, 'timed_out'),
+        (HandoffConflict('native owner context changed'), 0.0, 'authority_refused'),
     ],
 )
 def test_read_failures_degrade_to_a_named_state_without_raising(monkeypatch, error, deadline, state):
