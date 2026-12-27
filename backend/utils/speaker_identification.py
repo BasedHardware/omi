@@ -10,6 +10,8 @@ import numpy as np
 
 from database import conversations as conversations_db
 from database.conversation_disclosure import audio_window_present
+from database.speaker_profile_authority import publication_fields
+from utils.async_tasks import create_named_task
 from database import speaker_learning as speaker_learning_db
 from database import users as users_db
 from database import voice_profiles as voice_profiles_db
@@ -846,6 +848,8 @@ async def _person_sample_embedding(
 ) -> Tuple[Optional[List[float]], str]:
     try:
         embedding = await run_blocking(sync_executor, extract_embedding_from_bytes, wav_bytes, "sample.wav")
+    except server_text_send.SourceUnavailable:
+        raise
     except Exception:
         return None, 'embedding_failed'
     embedding_list = embedding.flatten().tolist()
@@ -1132,8 +1136,8 @@ async def extract_speaker_samples(
 
             wav_bytes = _pcm_to_wav_bytes(sample_audio, sample_rate)
 
-            await check_source()
-            with server_text_send.sound_of(uid):
+            await run_blocking(db_executor, check_source)
+            with server_text_send.sound_of(uid, check=check_source):
                 transcript, is_valid, reason = await verify_and_transcribe_sample(
                     wav_bytes, sample_rate, expected_text, language=sample_language
                 )
@@ -1181,32 +1185,57 @@ async def extract_speaker_samples(
 
         # Complete embedding work before replacing anything. A failed provider
         # call leaves the prior profile intact and allows a later retry.
-        await check_source()
-        embedding_list, embedding_outcome = await _person_sample_embedding(wav_bytes, enrollment_guard)
+        await run_blocking(db_executor, check_source)
+        with server_text_send.sound_of(uid, check=check_source):
+            embedding_list, embedding_outcome = await _person_sample_embedding(wav_bytes, enrollment_guard)
         if embedding_list is None:
             outcome = embedding_outcome
             return outcome
-        await check_source()
-        path = await run_blocking(
-            storage_executor, upload_person_speech_sample_from_bytes, sample_audio, uid, person_id, sample_rate
-        )
-        old_samples = await run_blocking(
-            db_executor,
-            users_db.replace_person_speech_profile,
-            uid,
-            person_id,
-            person.get('updated_at'),
-            path,
-            transcript,
-            embedding_list,
-            conversation_id,
-            contributing_ids,
-            speech_seconds=clean_seconds,
-            expected_receipt_generation=receipt.get('generation', 0),
-            **_audio_enrollment_kwargs(enrollment_guard),
-        )
+        expected_updated_at = person.get('updated_at')
+
+        def upload():
+            check_source()
+            return upload_person_speech_sample_from_bytes(sample_audio, uid, person_id, sample_rate)
+
+        cancelled = False
+
+        async def publish():
+            path = await run_blocking(storage_executor, upload)
+            old_samples = None
+            try:
+                if not cancelled:
+                    old_samples = await run_blocking(
+                        db_executor,
+                        users_db.replace_person_speech_profile,
+                        uid,
+                        person_id,
+                        expected_updated_at,
+                        path,
+                        transcript,
+                        embedding_list,
+                        conversation_id,
+                        contributing_ids,
+                        speech_seconds=clean_seconds,
+                        expected_receipt_generation=receipt.get('generation', 0),
+                        **publication_fields(conversation),
+                        **_audio_enrollment_kwargs(enrollment_guard),
+                    )
+                return path, old_samples
+            finally:
+                if old_samples is None and not await run_blocking(
+                    db_executor, users_db.person_references_sample, uid, person_id, path
+                ):
+                    await run_blocking(storage_executor, delete_sample_from_storage, path)
+
+        # Let the worker settle before reconciling a unique upload against the committed profile.
+        publication = create_named_task(publish(), name='publish-person-speech')
+        try:
+            path, old_samples = await asyncio.shield(publication)
+        except asyncio.CancelledError:
+            cancelled = True
+            await publication
+            raise
         if old_samples is None:
-            await run_blocking(storage_executor, delete_sample_from_storage, path)
             outcome = 'stale_assignment'
             return outcome
         outcome = 'stored'

@@ -2,9 +2,32 @@
 
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
-from database import recording_cuts, transcript_pointer
+from database import conversation_tombstones, recording_cuts, transcript_pointer
 from utils.owner_voice_evidence import authorized_owner_segments
 from utils.speaker_learning_policy import authorized_teaching_segments
+
+RECORDING_FIELDS = ('claims', 'deleted_spans', recording_cuts.SEND_BLOCKED)
+
+
+def recording_snapshot(row):
+    return {key: row.get(key) for key in RECORDING_FIELDS}
+
+
+def publication_fields(row) -> dict[str, Any]:
+    # Versioned sources also bind the absence of any recording fields.
+    if row.get('updated_at') is None and not any(key in row for key in RECORDING_FIELDS):
+        return {}
+    return {'checked_recording': recording_snapshot(row)}
+
+
+def source_deleted(client, uid, conversation_id, row, *, transaction=None):
+    spans = [*(row.get('deleted_spans') or []), *(row.get(recording_cuts.SEND_BLOCKED) or [])]
+    covered = {span.get('conversation_id') for span in spans}
+    claims = {claim['conversation_id'] for claim in row.get('claims') or []}
+    return any(
+        conversation_tombstones.deletion_of(client, uid, cid, transaction=transaction) is not None
+        for cid in sorted({conversation_id} | (claims - covered))
+    )
 
 
 def _unavailable(raw):
@@ -36,6 +59,8 @@ def current_source(
     *,
     require_whole=False,
     cut_ids=None,
+    publication_client=None,
+    checked_recording=None,
 ) -> Optional[Tuple[List[Mapping[str, Any]], Mapping[str, Any]]]:
     """The conversation's (segments, receipt) as of this transaction, or None when it may no longer teach."""
     # Deferred codec import breaks users -> this module -> conversations -> storage -> users.
@@ -45,6 +70,12 @@ def current_source(
     # A conversation locked or discarded after extraction left the retry coordinator's
     # scope; its speech must not publish either.
     if not raw or _unavailable(raw) or raw.get('discarded') or raw.get('is_locked'):
+        return None
+    if checked_recording is not None and recording_snapshot(raw) != checked_recording:
+        raise RuntimeError('Voice teaching source changed')
+    if publication_client is not None and source_deleted(
+        publication_client, uid, conversation_id, raw, transaction=transaction
+    ):
         return None
     if require_whole and recording_cuts.shows_deletion(raw):
         return None
@@ -95,9 +126,20 @@ def person_teaching_authorized(
     generation: Optional[int],
     *,
     allow_cut: bool = False,
+    publication_client=None,
+    checked_recording=None,
 ) -> bool:
     cut: set = set()
-    source = current_source(transaction, user_ref, uid, conversation_id, generation, cut_ids=cut)
+    source = current_source(
+        transaction,
+        user_ref,
+        uid,
+        conversation_id,
+        generation,
+        cut_ids=cut,
+        publication_client=publication_client,
+        checked_recording=checked_recording,
+    )
     if allow_cut:
         segment_ids = [sid for sid in segment_ids if sid not in cut]
     if source is None or not segment_ids:
@@ -122,10 +164,20 @@ def owner_teaching_authorized(
     card_generation: Optional[int] = None,
     *,
     allow_cut: bool = False,
+    publication_client=None,
+    checked_recording=None,
 ) -> bool:
     cut: set = set()
     source = current_source(
-        transaction, user_ref, uid, conversation_id, generation, require_whole=not segment_ids, cut_ids=cut
+        transaction,
+        user_ref,
+        uid,
+        conversation_id,
+        generation,
+        require_whole=not segment_ids,
+        cut_ids=cut,
+        publication_client=publication_client,
+        checked_recording=checked_recording,
     )
     if source is None:
         return False

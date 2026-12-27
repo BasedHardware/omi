@@ -22,7 +22,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple, Uni
 import numpy as np
 
 from config.speaker_prior import pinned_speaker_prior_enabled
-from database import conversation_tombstones
+from database.speaker_profile_authority import publication_fields, source_deleted
+from database.conversation_markers import ConversationMarkersUnavailable
 from database import owner_confirmation as owner_confirmation_db
 from database import conversations as conversations_db
 from database import redis_db
@@ -68,6 +69,7 @@ from utils.conversations.teaching_placement import (
     OMI_SPEAKER_CAPTURE_RETRY_TOTAL,
     recover_teaching_clip,
     teaching_source,
+    require_same_source,
 )
 from utils.manual_speaker_assignments import teaching_segment_ids
 from utils.speaker_learning_jobs import run_authorized_owner_learning, run_authorized_person_learning
@@ -171,9 +173,24 @@ def clip_expected_text(conversation: Mapping[str, Any], start: float, end: float
 
 
 def _deleted(uid: str, conversation: Mapping[str, Any]) -> bool:
-    return conversation.get('updated_at') is not None and bool(
-        conversation_tombstones.deletion_of(get_firestore_client(), uid, conversation['id'])
-    )
+    if conversation.get('updated_at') is None:
+        return False
+    try:
+        if conversation.get('recording') or conversation.get('claims'):
+            require_same_source(uid, conversation['id'], conversation)
+            return False
+        return source_deleted(get_firestore_client(), uid, conversation['id'], conversation)
+    except Exception as error:
+        raise ConversationMarkersUnavailable() from error
+
+
+class _PromptDeleted(server_text_send.SourceUnavailable):
+    pass
+
+
+def _check_prompt(uid, conversation):
+    if _deleted(uid, conversation):
+        raise _PromptDeleted()
 
 
 def verified_clip_pcm(
@@ -208,6 +225,8 @@ def verified_clip_pcm(
     pcm_digest = hashlib.sha256(pcm).hexdigest()
     if verification_deadline is not None and time.monotonic() >= verification_deadline:
         raise FutureTimeoutError()
+    if _deleted(uid, conversation):
+        return None
     if isinstance(cached, dict) and cached.get('pcm_sha256') == pcm_digest:
         if cached.get('valid') is False:
             SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason=cached.get('reason', 'verify_failed')).inc()
@@ -215,10 +234,7 @@ def verified_clip_pcm(
         if cached.get('valid') is True:
             return pcm
     try:
-        if _deleted(uid, conversation):
-            SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason='verify_failed').inc()
-            return None
-        with server_text_send.sound_of(uid):
+        with server_text_send.sound_of(uid, check=lambda: _check_prompt(uid, conversation)):
             if verification_deadline is None:
                 _transcript, valid, reason = asyncio.run(
                     verify_and_transcribe_sample(
@@ -233,11 +249,15 @@ def verified_clip_pcm(
                     conversation.get('language'),
                     verification_deadline,
                 )
+    except _PromptDeleted:
+        return None
+    except server_text_send.SourceUnavailable as error:
+        raise ConversationMarkersUnavailable() from error
+    except ConversationMarkersUnavailable:
+        raise
     except Exception:
-        SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason='verify_error').inc()
-        redis_db.set_generic_cache(
-            key, {'pcm_sha256': pcm_digest, 'valid': False, 'reason': 'verify_error'}, ttl=VERIFY_ERROR_CACHE_SECONDS
-        )
+        _transcript, valid, reason = None, False, 'transcription_failed'
+    if _deleted(uid, conversation):
         return None
     if verification_deadline is not None and time.monotonic() >= verification_deadline:
         raise FutureTimeoutError()
@@ -328,10 +348,13 @@ def _owner_group_evidence(
         if vector is None:
             if _deleted(uid, conversation):
                 return None
-            vector = np.asarray(
-                extract_embedding_from_bytes(pcm_to_wav(pcm), timeout=max(0.01, deadline - time.monotonic())),
-                dtype=np.float32,
-            ).reshape(-1)
+            with server_text_send.sound_of(uid, check=lambda: _check_prompt(uid, conversation)):
+                vector = np.asarray(
+                    extract_embedding_from_bytes(pcm_to_wav(pcm), timeout=max(0.01, deadline - time.monotonic())),
+                    dtype=np.float32,
+                ).reshape(-1)
+            if _deleted(uid, conversation):
+                return None
             if vector.shape == owner_vector.shape and np.isfinite(vector).all() and np.linalg.norm(vector) > 0:
                 cached_entries[pcm_digest] = {
                     'vector': vector.tolist(),
@@ -362,7 +385,7 @@ def _owner_group_evidence(
         distance = float(1 - np.dot(centroid, owner_vector / owner_norm))
         representative = min(members, key=lambda item: (float(1 - np.dot(item[1], centroid)), item[0].start))
         choices.append((abs(distance - 0.50), representative[0].start, representative[0], distance, representative[2]))
-    if not choices or time.monotonic() >= deadline:
+    if not choices or time.monotonic() >= deadline or _deleted(uid, conversation):
         return None
     _, _, run, distance, pcm_digest = min(choices, key=lambda item: item[:2])
     return run, distance, pcm_digest
@@ -1168,8 +1191,8 @@ async def store_owner_voice_sample(
             if len(pcm) < int(MIN_CLIP_SECONDS * CLIP_SAMPLE_RATE) * 2:
                 return 'clip_not_clean', b'', ''
             clip_wav = pcm_to_wav(pcm)
-            await check_source()
-            with server_text_send.sound_of(uid):
+            await run_blocking(db_executor, check_source)
+            with server_text_send.sound_of(uid, check=check_source):
                 _, clip_valid, clip_reason = await verify_and_transcribe_sample(
                     clip_wav, CLIP_SAMPLE_RATE, text, language=language
                 )
@@ -1218,12 +1241,13 @@ async def store_owner_voice_sample(
         if failure:
             outcome = failure
             return outcome
-        await check_source()
-        embedding = await run_blocking(sync_executor, extract_embedding_from_bytes, wav, 'owner_confirmation.wav')
+        await run_blocking(db_executor, check_source)
+        with server_text_send.sound_of(uid, check=check_source):
+            embedding = await run_blocking(sync_executor, extract_embedding_from_bytes, wav, 'owner_confirmation.wav')
         if not np.isfinite(embedding).all() or not np.any(embedding):
             outcome = 'rejected_embedding'
             return outcome
-        await check_source()
+        await run_blocking(db_executor, check_source)
         stored = await run_blocking(
             db_executor,
             voice_profiles_db.add_owner_voice_confirmation,
@@ -1231,6 +1255,7 @@ async def store_owner_voice_sample(
             embedding.flatten().tolist(),
             _pool,
             conversation_id=conversation_id,
+            **publication_fields(conversation),
             expected_receipt_generation=(conversation.get('manual_speaker_assignments') or {}).get('generation', 0),
             card_generation=card_generation,
             # Record every consented segment inside the selected run's window: the

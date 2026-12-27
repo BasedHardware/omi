@@ -183,6 +183,7 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
             except vendor_admission.AdmissionRefused:
                 outcome = 'skipped'
                 return decision, outcome
+            server_text_send.check_source()
             sent = True
             record_vendor_payload('modulate', 'lid', len(body))
             response = client.post(
@@ -211,6 +212,8 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
             return decision, outcome
         decision = LanguageDecision(code.lower(), float(confidence), 'audio_lid', seconds)
         return decision, outcome
+    except server_text_send.SourceUnavailable:
+        raise
     except Exception as e:
         if sent and guard.refused(e):
             # The caller's audio may not leave at all, so no other recognizer gets it either.
@@ -299,6 +302,8 @@ def _outage_fallback(audio, surface, audio_options, verdict, *, before_probe=Non
         try:
             probe, probe_seconds = probe_wav(audio, **audio_options)
             verdict = _self_verdict(probe, probe_seconds, surface, before_probe=before_probe)
+        except server_text_send.SourceUnavailable:
+            raise
         except Exception:
             verdict = None
     decision = _self_decision(verdict) if verdict is not None else None

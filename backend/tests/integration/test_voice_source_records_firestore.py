@@ -104,7 +104,7 @@ def test_ordinary_conversation_with_a_delete_record(recording, monkeypatch, targ
     w.documents.document('plain').update({'audio_files': files})
 
     def delete():
-        # The real first commit of DELETE /v1/conversations/{id}, before its later steps remove the row.
+        # Record the source decision.
         tomb.record_deletion(w.uid, 'plain', expected_exists=True, voice_samples_too=True)
         assert w.documents.document('plain').get().exists
 
@@ -122,7 +122,7 @@ def test_ordinary_conversation_with_a_delete_record(recording, monkeypatch, targ
 
 @pytest.mark.parametrize('target', ['owner', 'person'])
 def test_card_of_a_full_recording(recording, monkeypatch, target):
-    """The recording is at its size limit, so the delete record alone decides."""
+    """Use the recording fixture at its size limit."""
     w = recording
     files = w.rows['rec'].pop('audio_files')
     save(w, 'rec', [0], audio_files=[], status='in_progress')
@@ -132,7 +132,7 @@ def test_card_of_a_full_recording(recording, monkeypatch, target):
     job, state = claim(w, 'rec')
     assert state == 'claimed'
     plan = tomb._plan_recordings
-    monkeypatch.setattr(tomb, '_plan_recordings', lambda *a, **kw: [])  # what a refused commit falls back to
+    monkeypatch.setattr(tomb, '_plan_recordings', lambda *a, **kw: [])
     tomb.accept_deletion(w.uid, 'card', expected_exists=True, voice_samples_too=True)
     monkeypatch.setattr(tomb, '_plan_recordings', plan)
     w.documents.document('rec').update({'audio_files': files})
@@ -216,7 +216,7 @@ def test_a_merge_marker_is_not_a_delete(recording, monkeypatch, target):
 
 
 @pytest.mark.parametrize('target', ['owner', 'person'])
-def test_delete_record_after_the_last_check(recording, monkeypatch, target):
+def test_publication_uses_current_source(recording, monkeypatch, target):
     from database import users, voice_profiles
 
     w = recording
@@ -241,3 +241,46 @@ def test_delete_record_after_the_last_check(recording, monkeypatch, target):
     monkeypatch.setattr(module, name, late)
     asyncio.run(learning._execute_job(w.uid, 'plain', job))
     assert models.heard == ['first', 'embedding'] and not taught(w, target)
+
+
+@pytest.mark.parametrize('target', ['owner', 'person'])
+@pytest.mark.parametrize('change', ['marker', 'claims', 'cut'])
+def test_publication_uses_current_recording(recording, monkeypatch, target, change):
+    w = recording
+    files = w.rows['rec'].pop('audio_files')
+    save(w, 'rec', [0], audio_files=[], status='in_progress')
+    save(w, 'card', [0])
+    models = Models(monkeypatch, target)
+    label(w, 'rec', target, ['0'])
+    job, state = claim(w, 'rec')
+    assert state == 'claimed'
+    ref = w.documents.document('rec')
+    ref.update({'audio_files': files})
+    module, name = (
+        (owner.voice_profiles_db, 'add_owner_voice_confirmation')
+        if target == 'owner'
+        else (people.users_db, 'replace_person_speech_profile')
+    )
+    store = getattr(module, name)
+    retired = []
+    monkeypatch.setattr(people, 'delete_sample_from_storage', retired.append)
+
+    def publish(*args, **kwargs):
+        if change == 'marker':
+            monkeypatch.setattr(tomb, '_plan_recordings', lambda *a, **kw: [])
+            tomb.accept_deletion(w.uid, 'card', expected_exists=True, voice_samples_too=False)
+        elif change == 'claims':
+            ref.update({'claims': []})
+        else:
+            span = dict(
+                conversation_id='other', start=audio.AT + timedelta(seconds=22), end=audio.AT + timedelta(seconds=23)
+            )
+            ref.update({'deleted_spans': [span]})
+        return store(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, publish)
+    outcome = asyncio.run(learning._execute_job(w.uid, 'rec', job))
+    assert models.heard == ['first', 'embedding'] and not taught(w, target)
+    if change != 'marker':
+        assert outcome == 'error'
+    assert retired == (['sample.wav'] if target == 'person' else [])

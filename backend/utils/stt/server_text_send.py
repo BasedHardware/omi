@@ -4,7 +4,7 @@
 the check where sound is admitted, are in ``utils.stt.server_text``.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -27,13 +27,37 @@ class ServerTextOff(RuntimeError):
 _owner: ContextVar[str | None] = ContextVar('server_text_owner', default=None)
 
 
+class SourceUnavailable(Exception):
+    """Retry the source read separately from provider and quality failures."""
+
+
+_source: ContextVar[Callable[[], None] | None] = ContextVar('voice_source_check', default=None)
+
+
+def guarded_source() -> bool:
+    return _source.get() is not None
+
+
+def check_source() -> None:
+    check = _source.get()
+    if check is not None:
+        try:
+            check()
+        except SourceUnavailable:
+            raise
+        except Exception as error:
+            raise SourceUnavailable() from error
+
+
 @contextmanager
-def sound_of(uid: str | None) -> Iterator[None]:
+def sound_of(uid: str | None, *, check: Callable[[], None] | None = None) -> Iterator[None]:
     """Names the owner of the sound that callees send, where no other scope does."""
     token = _owner.set(uid)
+    source_token = _source.set(check or _source.get())
     try:
         yield
     finally:
+        _source.reset(source_token)
         _owner.reset(token)
 
 
