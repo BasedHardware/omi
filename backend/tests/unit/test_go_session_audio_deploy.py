@@ -1,5 +1,9 @@
 """Offline prod manifests, including every primary and borrowed worker selector."""
 
+import os
+import subprocess
+import sys
+
 import yaml
 
 from config import go_audio_saver, go_batch
@@ -43,8 +47,69 @@ def test_a_trial_is_one_pod_that_nothing_starts_again():
     pod = spec['template']['spec']
     assert pod.pop('restartPolicy') == 'Never'
     pod['containers'][0]['env'].remove({'name': 'GO_BATCH_AUDIO_SAVER_STOP_USD', 'value': '2'})
-    assert pod == documents(*ENABLE)['Deployment', NAME]['spec']['template']['spec']
+    assert pod['containers'][0].pop('command') == ['python', 'scripts/go_session_audio_worker.py']
+    deployment = documents(*ENABLE)['Deployment', NAME]['spec']['template']['spec']
+    deployment['containers'][0].pop('command')
+    assert pod == deployment
     assert render(*trial, '--set', 'audioSaver.replicas=2').returncode != 0
+
+
+RUN = ('-f', str(CHART / 'prod_audio_saver_values.yaml'))
+ONLY = ('-s', 'templates/audio-saver.yaml')
+
+
+def test_standalone_saver_leaves_worker_release_unchanged():
+    baseline = documents()
+    saver = documents(*RUN, *ONLY)
+    assert set(saver) == {
+        ('PriorityClass', 'prod-omi-batch-pipeline-worker-audio-saver'),
+        ('Deployment', NAME),
+        ('PodMonitoring', NAME),
+    }
+    assert baseline.keys().isdisjoint(saver)
+    assert documents(*RUN) == baseline | saver
+    assert saver == documents(*ENABLE, '--set', 'audioSaver.replicas=6,audioSaver.parallel=4', *ONLY)
+    for count, args in [(1, ('--set', 'audioSaver.replicas=1')), (6, ())]:
+        spec = documents(*RUN, *args, *ONLY)['Deployment', NAME]['spec']
+        assert spec['replicas'] == count and spec['strategy'] == {'type': 'Recreate'}
+        pod = spec['template']['spec']
+        assert pod['terminationGracePeriodSeconds'] == 60
+        (container,) = pod['containers']
+        assert container['image'] == 'gcr.io/based-hardware/batch-pipeline-worker@sha256:' + 'a' * 64
+        assert container['readinessProbe'] == {'httpGet': {'path': '/metrics', 'port': 'metrics'}}
+        env = {entry['name']: entry.get('value') for entry in container['env']}
+        assert env['GO_BATCH_AUDIO_SAVER_REPLICAS'] == str(count)
+        assert env['GO_BATCH_AUDIO_SAVER_PARALLEL'] == '4'
+        assert 'GO_BATCH_AUDIO_SAVER_STOP_USD' not in env
+    assert render(*RUN, *ONLY, '--set-string', 'image.digest=latest').returncode != 0
+
+
+def test_deployment_refuses_worker_without_fleet_credit(tmp_path):
+    spec = documents(*RUN, *ONLY)['Deployment', NAME]['spec']
+    command = spec['template']['spec']['containers'][0]['command']
+    assert command[:2] == ['python', '-c']
+    scripts = tmp_path / 'scripts'
+    scripts.mkdir()
+    (scripts / 'go_session_audio_worker.py').write_text("print('started')")
+    budget = tmp_path / 'utils/batch_pipeline/audio_saver_budget.py'
+    budget.parent.mkdir(parents=True)
+    budget.write_text('class Budget: pass')
+
+    def start():
+        return subprocess.run(
+            [sys.executable, *command[1:]],
+            cwd=tmp_path,
+            env={**os.environ, 'PYTHONPATH': ''},
+            capture_output=True,
+            text=True,
+        )
+
+    old = start()
+    assert old.returncode != 0 and 'DailyStop' in old.stderr and not old.stdout
+    (tmp_path / 'utils').rename(tmp_path / 'old_utils')
+    (tmp_path / 'utils').symlink_to(BACKEND / 'utils', target_is_directory=True)
+    current = start()
+    assert current.returncode == 0 and current.stdout.strip() == 'started', current.stderr
 
 
 def test_saver_uses_only_spare_cpu(monkeypatch):
@@ -70,7 +135,6 @@ def test_saver_uses_only_spare_cpu(monkeypatch):
         'requests': {'cpu': '500m', 'memory': '1536Mi'},
         'limits': {'cpu': '2', 'memory': '2Gi'},
     }
-    assert container['command'] == ['python', 'scripts/go_session_audio_worker.py']
     assert (
         'COPY backend/scripts/go_session_audio_worker.py '
         in (BACKEND / 'diarizer/Dockerfile.batch-pipeline').read_text()

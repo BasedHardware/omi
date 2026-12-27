@@ -1716,6 +1716,15 @@ jobs:
           elif [[ -n "$RELEASE_VALUES" ]]; then
             target_values="$(cat "$RELEASE_VALUES")"
           fi
+          # The standalone saver sets pull outside Helm. Neither replace its server nor revive a stored pull.
+          kubectl -n "$NAMESPACE" get "deployment/$RELEASE" -o json |
+            jq -e --argjson target "$target_values" '
+              ($target.intake.saveSessionAudio != "pull") and
+              all(.spec.template.spec.containers[0].env[]; .name != "GO_BATCH_SAVE_SESSION_AUDIO" or .value != "pull")
+            ' >/dev/null || {
+              echo '::error::Stop the playback saver and verify workerd off before install or rollback. Choose a revision without pull.' >&2
+              exit 1
+            }
           bash backend-go/deploy/workerd/check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"
           if [[ "$(jq -r '.erase.enabled // false' <<< "$live_values")" == true ]]; then
             if ! jq -e --argjson live "$live_values" '
@@ -1884,6 +1893,8 @@ jobs:
             (($enable_intake | not) or ($admission == ("enable-intake:" + $identity.rendered_sha256))) and
             ((has_env("REDIS_DB_HOST") | not) or ($target[0] | has_env("REDIS_DB_HOST"))) and
             ($target[0].spec.template.spec.containers[0].image == $image) and
+            all((., $target[0]); all(.spec.template.spec.containers[0].env[];
+              .name != "GO_BATCH_SAVE_SESSION_AUDIO" or .value != "pull")) and
             (claims == ($target[0] | claims))
           ' "$RUNNER_TEMP/live.json" >/dev/null || { echo "::error::Queue claim configuration changed." >&2; exit 1; }
           history="$(helm -n "$NAMESPACE" history "$RELEASE" --max 20 -o json)"
