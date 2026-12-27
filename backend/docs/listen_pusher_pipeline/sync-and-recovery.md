@@ -434,6 +434,10 @@ An old progress timestamp alone cannot fail an active worker, override standby, 
 completed result. Inline coordinators retain terminal-write authority. See the
 [two-lane sync runbook](../runbooks/sync-two-lane.md) for recovery and retained-audio limits.
 
+`DELETE /v2/sync-local-files/{job_id}` covers uploads in the Python queue and in cap holds. For a handle of
+workerd (`bp_go_`) it answers 409 `sync_job_processing` with `Retry-After: 300`, and the phone repeats the request.
+`omi_sync_owner_cancel_total{queue="go"}` counts these answers.
+
 On the Python route, authentication and Python batch status reads share
 `SYNC_STATUS_READ_DEADLINE_SECONDS` from request arrival (default 8 seconds, 0 disables both limits).
 An auth timeout returns 503 with `auth_deadline_exceeded` and `Retry-After: 1`.
@@ -1112,13 +1116,13 @@ server admission timestamp and wait the existing orphan age bound.
 
 ### Historical batch projection
 
-`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats a metered
-release (`backlog_release` on the result) as historical regardless of its clock or age. Projection also applies the historical age rule to trusted
-batch capture starts. Surviving speech sets the tier on the canonical row in the assignment transaction.
-A v3 recording still reaches the builder. A stretch with historical speech skips the model outline,
-and cards containing that speech retain the tier. Existing notes remain readable. The owner can
-request missing notes through the capped historical summary endpoint. Disable the switch only after
-closing release. It stops new stamping and leaves stored tiers intact.
+`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Metered results
+(`backlog_release`) qualify at any age or clock trust. Trusted older captures also qualify.
+[Duplicate retries](changes/2026-12-26-release-retry.md) stay silent without changing the target.
+Surviving speech stamps the canonical row historical in the assignment transaction.
+The v3 builder skips model outlines for historical stretches. Cards retain the tier and existing
+notes stay readable. Owners can request missing notes through the capped historical summary endpoint.
+Close release before disabling the switch. Stored tiers remain intact.
 
 A builder can load an ordinary recording just before a historical append. Each paid v3 outline attempt checks the current tier inside its existing lease transaction, before debiting an attempt. This costs one masked read per distinct source in that group per attempted route. A missing or historical source invalidates the pass. A pass already authorized before the append can finish only on its earlier speech. The projection commit rejects a changed tier. A known historical group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
 

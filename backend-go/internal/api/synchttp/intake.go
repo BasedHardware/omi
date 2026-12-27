@@ -105,7 +105,7 @@ func (p Ports) uploadProbe(ctx context.Context, c apix.Call, in apix.Input, inta
 			return detail(422, "Invalid receipt lookup"), nil
 		}
 	}
-	status, err := intake.LookupUpload(ctx, c, p.identity(c.Tenant(), q.Files))
+	status, err := intake.LookupUpload(ctx, c, p.receiptIdentity(c.Tenant(), q.Files))
 	if err != nil {
 		return workerError(err), nil
 	}

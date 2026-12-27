@@ -427,6 +427,8 @@ def test_conversation_retry_uses_raw_inventory_after_blob_already_purged(world, 
     monkeypatch.setattr(merge.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', lambda *args, **kwargs: None)
     monkeypatch.setattr(merge, 'record_survivor_deleted', lambda *args: None)
+    for module in (evidence, merge):
+        monkeypatch.setattr(module.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
 
     def delete(uid, cid, **kwargs):
         # Both lake entities must already be absent before any metadata deletion.

@@ -112,9 +112,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry), gate: eraseGate(docs)}
-	ambientText := newAmbientText(registry)
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
-		ObserveAmbientText: ambientText.Observe,
+		ObserveAmbientText: newAmbientText(registry).Observe,
+		ObserveCaptureText: newCaptureText(registry),
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 		PartsEnabled:       s.parts.admits,
 	}

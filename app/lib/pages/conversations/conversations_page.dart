@@ -962,7 +962,8 @@ class _ConversationsPageState extends State<ConversationsPage>
     final heldPresentation = _heldAllowancePresentation;
     // Flatten the model into list items: a header per day, then its rows.
     // List rows are built when the sliver lays them out, not all of history on every rebuild.
-    final todayLead = <Widget>[];
+    Widget? todayHeader;
+    final todayCapture = <Widget>[];
     final items = <Widget Function()>[];
     var lockedToday = false;
     for (final (dayIndex, day) in model.days.indexed) {
@@ -978,14 +979,14 @@ class _ConversationsPageState extends State<ConversationsPage>
             )
           : DateListItem(key: ValueKey('date_${day.date.toIso8601String()}'), date: day.date, isFirst: isFirst);
       if (todaySection) {
-        todayLead.add(header);
+        todayHeader = header;
       } else {
         items.add(() => header);
       }
       for (final row in day.rows) {
         if (todaySection && row is HomeLockedRow) lockedToday = true;
         if (todaySection && (row is HomeLiveRow || row is HomeFinishingRow)) {
-          todayLead.add(_rowWidget(row, day.date));
+          todayCapture.add(_rowWidget(row, day.date));
           continue;
         }
         items.add(() {
@@ -1058,7 +1059,7 @@ class _ConversationsPageState extends State<ConversationsPage>
         !(v3?.suppressListeningAfterFinish(captureId) ?? false);
 
     final Widget body;
-    // The listening hint goes in Today's box, right under the row it explains (before any prompt).
+    // The listening hint goes in Today's box, right under the row it explains.
     var listeningHint = false;
     if (showSample) {
       listeningHint = omiCaptureOnly;
@@ -1163,19 +1164,20 @@ class _ConversationsPageState extends State<ConversationsPage>
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            // Keep the one prompt under Today, after live/finishing and before saved conversations.
+            // The prompt comes first under Today, followed by capture status and saved conversations.
             if (defaultView)
               SliverToBoxAdapter(
                 child: Column(children: [
-                  ...todayLead,
+                  if (todayHeader != null) todayHeader,
+                  HomePromptHeading(
+                    key: const ValueKey('today_prompt'),
+                    heading: todayHeader == null ? DateListItem(date: homeDay(now), isFirst: true) : null,
+                    child: lockedToday ? const HomePromptSlot(lockedToday: true) : const HomePromptSlot(),
+                  ),
+                  ...todayCapture,
                   // Not const: rebuilt with Home, so Home's one-minute rebuild can ask for its rule again.
                   // ignore: prefer_const_constructors
                   if (listeningHint) HomeListeningHint(),
-                  HomePromptHeading(
-                    key: const ValueKey('today_prompt'),
-                    heading: todayLead.isEmpty ? DateListItem(date: homeDay(now), isFirst: true) : null,
-                    child: lockedToday ? const HomePromptSlot(lockedToday: true) : const HomePromptSlot(),
-                  ),
                 ]),
               ),
             // The phone mic's explicit Start, only while nothing captures: the live row replaces it.
