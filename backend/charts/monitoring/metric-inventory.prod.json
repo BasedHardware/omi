@@ -1463,6 +1463,7 @@
     "omi_held_content_recovery_total",
     "omi_held_content_retained_rotation_age_seconds",
     "omi_held_content_retained_rotation_observed_at_seconds",
+    "omi_held_content_retained_undated_opt_out_total",
     "omi_held_content_retained_visits_total",
     "omi_held_content_source_cleanup_total",
     "omi_held_content_staging_retry_total",

@@ -18,6 +18,7 @@ from database import (
 )
 from database import rpc_deadline
 from database.audio_erasure_debt import add_cap_window
+from database.batch_account_authority_schema import SPEAKER_PRIVACY_VERSION
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.batch_pipeline import go_session
 from utils.sync import cap_hold, cap_hold_erasure, cap_hold_recovery
@@ -33,6 +34,11 @@ LINK_OBSERVED = Gauge('omi_held_content_link_observed_at_seconds', 'Last retaine
 ROTATION_AGE = Gauge('omi_held_content_retained_rotation_age_seconds', 'Age of the open retained rotation')
 ROTATION_OBSERVED = Gauge('omi_held_content_retained_rotation_observed_at_seconds', 'Last retained cursor read')
 VISITS = MetricCounter('omi_held_content_retained_visits', 'Retained checks by result, including retries', ['outcome'])
+
+
+UNKNOWN_CHOICE_TIME = MetricCounter(
+    'omi_held_content_retained_undated_opt_out', 'Disabled preferences without a verifiable start time'
+)
 
 
 def _settled(row: dict[str, Any]) -> bool:
@@ -105,11 +111,45 @@ def _deleted(uid: str, ids: set[str]) -> set[str]:
     return {cid for cid, end in ends.items() if end in removed}
 
 
-def _authorized(uid: str, row: dict[str, Any]) -> bool:
+def _off_for_day(uid: str) -> bool:
+    owner = cap_hold.get_firestore_client().collection('users').document(uid)
+    snap = owner.get(
+        field_paths=[
+            'private_cloud_sync_enabled',
+            'private_cloud_sync_disabled_at',
+            'private_cloud_sync_disabled_version',
+            SPEAKER_PRIVACY_VERSION,
+        ],
+        timeout=2,
+        retry=None,
+    )
+    data = snap.to_dict() or {}
+    if data.get('private_cloud_sync_enabled') is not False:
+        return False
+    since = data.get('private_cloud_sync_disabled_at')
+    version = data.get('private_cloud_sync_disabled_version')
+    # Compare the server commit and read clocks. Profile update_time can refer to an unrelated edit.
+    if (
+        not isinstance(since, datetime)
+        or since.tzinfo is None
+        or not isinstance(snap.read_time, datetime)
+        or snap.read_time.tzinfo is None
+        or since > snap.read_time
+        or type(version) is not int
+        or version < 1
+        or type(data.get(SPEAKER_PRIVACY_VERSION)) is not int
+        or version != data[SPEAKER_PRIVACY_VERSION]
+    ):
+        UNKNOWN_CHOICE_TIME.inc()
+        return False
+    return snap.read_time - since >= timedelta(days=1)
+
+
+def _authorized(uid: str, row: dict[str, Any], *, by_choice: bool) -> bool:
     if not _settled(row) or account_deletion_blocks_user_work(uid, fresh=True):
         return False
-    if cap_hold_recovery.storage_disabled(uid):
-        return True
+    if by_choice:
+        return _off_for_day(uid)
     ids = _links(row)
     # The app sends DELETE after Undo. Acceptance can atomically write both
     # the tombstone and deleted=True before the cleanup runner finishes.
@@ -176,7 +216,7 @@ def _visit(snap: Any, choices: dict[str, bool], deleted: dict[str, dict[str, boo
     if not _settled(row):
         return 'other'
     if uid not in choices:
-        choices[uid] = cap_hold_recovery.storage_disabled(uid)
+        choices[uid] = owner is None and _off_for_day(uid)
     if not choices[uid]:
         if owner is None and row.get('retained_link_pending') is True:
             snap = _retry_link(uid, snap, row, datetime.now(timezone.utc))
@@ -193,7 +233,11 @@ def _visit(snap: Any, choices: dict[str, bool], deleted: dict[str, dict[str, boo
             seen.update({key: key in confirmed for key in missing})
         if not all(seen[key] for key in ids):
             return 'partial' if any(seen[key] for key in ids) else 'kept'
-    return 'erased' if cap_hold_erasure.erase_retained(uid, snap, _authorized) else 'changed'
+
+    def authorize(key: str, current: dict[str, Any]) -> bool:
+        return _authorized(key, current, by_choice=choices[uid])
+
+    return 'erased' if cap_hold_erasure.erase_retained(uid, snap, authorize) else 'changed'
 
 
 def _check(rows: list[Any], owner: str | None = None) -> Any:

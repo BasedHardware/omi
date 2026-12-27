@@ -416,3 +416,11 @@ until the next rotation. When the final response has fewer distinct
 destinations than successful segments, count it as `non_unique`, keep
 the candidate IDs and stop retrying. It remains part of unknown linkage
 in the window. A candidate ID alone never authorizes erasure.
+
+Only the daily visitor acts on a late storage preference. It checks a
+continuous 24 hours from the last disable commit against the server read
+clock and rechecks the current revision under the hold gate. A missing
+or stale clock increments `omi_held_content_retained_undated_opt_out_total`
+per check. These observations are not unique owners. Explicit deletions
+keep their own authorization path. Keep retention writes disabled until
+both the visitor and the daily lookup and preference safeguards are deployed.

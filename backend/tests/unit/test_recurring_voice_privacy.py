@@ -458,3 +458,38 @@ def test_privacy_write_deadline_returns_typed_503(expiry, monkeypatch, clock, ca
         assert calls['rollback'].call_args.kwargs['timeout'] == rpc_deadline.ROLLBACK_GRACE_SECONDS
     assert 'phase=start' in caplog.text and f'trace_id={TRACE_ID}' in caplog.text
     assert 'phase=committed' not in caplog.text and 'phase=scrub_done' not in caplog.text
+
+
+def test_cloud_opt_out_clock_restarts_on_last_disable(store, monkeypatch):
+    from datetime import timedelta
+    from utils.sync import retained_sources as retained
+
+    http = privacy_http_client(monkeypatch, store)
+    recheck = Mock()
+    monkeypatch.setattr(retained, 'recheck_owner', recheck)
+    client = Mock()
+    snap = client.collection.return_value.document.return_value.get.return_value
+    monkeypatch.setattr(retained.cap_hold, 'get_firestore_client', lambda: client)
+    first = datetime(2026, 12, 25, tzinfo=timezone.utc)
+    for value, moment in ((False, first), (True, first + timedelta(hours=22)), (False, first + timedelta(hours=23))):
+        response = http.post('/v1/users/private-cloud-sync', params={'value': str(value).lower()})
+        assert response.status_code == 200
+        recheck.assert_not_called()
+        owner = store.rows[OWNER]
+        if value:
+            assert owner['private_cloud_sync_disabled_at'] is None
+            assert owner['private_cloud_sync_disabled_version'] is None
+        else:
+            assert owner['private_cloud_sync_disabled_at'] == firestore.SERVER_TIMESTAMP
+            assert owner['private_cloud_sync_disabled_version'] == owner[retained.SPEAKER_PRIVACY_VERSION]
+            # Resolve the commit transform at the synthetic server time.
+            owner['private_cloud_sync_disabled_at'] = moment
+        snap.to_dict.return_value = dict(owner)
+        snap.read_time = moment
+        assert not retained._off_for_day(UID)
+    snap.read_time = first + timedelta(hours=47) - timedelta(microseconds=1)
+    assert not retained._off_for_day(UID)
+    snap.read_time += timedelta(microseconds=1)
+    assert retained._off_for_day(UID)
+    snap.to_dict.return_value[retained.SPEAKER_PRIVACY_VERSION] += 1
+    assert not retained._off_for_day(UID)

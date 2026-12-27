@@ -735,7 +735,7 @@ def retained_case(artifacts, monkeypatch):
     snap.to_dict = lambda: dict(row)
     disabled = Mock(return_value=False)
     deleted = Mock(return_value=set())
-    monkeypatch.setattr(recovery, 'storage_disabled', disabled)
+    monkeypatch.setattr(retained, '_off_for_day', disabled)
     monkeypatch.setattr(retained, '_deleted', deleted)
     monkeypatch.setattr(retained, 'account_deletion_blocks_user_work', lambda uid, **kw: False)
     return SimpleNamespace(
@@ -789,7 +789,7 @@ def test_retained_late_opt_out_is_fresh_and_survives_legal_hold(retained_case, a
     c.disabled.side_effect = None
     c.disabled.return_value = True
     authority.rows[('legal_holds', 'synthetic')] = dict(ACTIVE_HOLD)
-    c.module._check([c.snap], 'synthetic')
+    c.module._check([c.snap])
     assert c.objects
     del authority.rows[('legal_holds', 'synthetic')]
     c.module._check([c.snap])
@@ -811,7 +811,7 @@ def test_daily_recheck_resumes_after_interrupted_owner_pass(retained_case, monke
     c = retained_case
     c.disabled.return_value = True
     c.fault.path = c.row['audio_path']
-    c.module._check([c.snap], 'synthetic')
+    c.module._check([c.snap])
     assert c.fault.path in c.objects
     c.fault.path = None
     # A lost GCS response keeps the gate until the original request can no longer land.
@@ -839,9 +839,10 @@ def test_owner_recheck_uses_only_own_sources_and_retries_unknown_choices(retaine
     query = Mock()
     query.where.return_value.limit.return_value.stream.return_value = [c.snap]
     monkeypatch.setattr(c.module.cap_hold, 'holds', lambda uid: query)
-    c.disabled.side_effect = RuntimeError('unreadable')
+    c.disabled.side_effect = RuntimeError('owner-triggered checks never erase by preference')
     c.module.recheck_owner('synthetic')
     assert c.objects
+    c.disabled.assert_not_called()
     assert query.where.call_args.kwargs['filter'].field_path == 'retained_at'
     c.disabled.side_effect = None
     c.deleted.return_value = {'a', 'b'}

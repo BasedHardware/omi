@@ -440,10 +440,6 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
         await run_blocking(storage_executor, directory.cleanup)
 
 
-def storage_disabled(uid: str) -> bool:
-    return _storage_disabled(uid)
-
-
 def _retention_enabled() -> bool:
     value = os.getenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'false')
     if value not in ('true', 'false'):
