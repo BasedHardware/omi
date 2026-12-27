@@ -9,10 +9,11 @@ import (
 )
 
 type sampleDeleter interface {
-	DeleteDirectory(context.Context, apix.Call, string) error
-	DeleteAdditional(context.Context, apix.Call, string) error
-	DeletePaths(context.Context, apix.Call, string, []string) error
-	DeleteSample(context.Context, apix.Call, string, string) error
+	// allowed runs before each object delete. An error from it stops the work.
+	DeleteDirectory(ctx context.Context, c apix.Call, id string, allowed func(context.Context, apix.Call) error) error
+	DeleteAdditional(ctx context.Context, c apix.Call, file string, allowed func(context.Context, apix.Call) error) error
+	DeletePaths(ctx context.Context, c apix.Call, id string, paths []string, allowed func(context.Context, apix.Call) error) error
+	DeleteSample(ctx context.Context, c apix.Call, id, name string, allowed func(context.Context, apix.Call) error) error
 }
 
 // Profiles accesses speech samples without downloading audio.
@@ -28,6 +29,7 @@ type Profiles interface {
 // MountedMetadata adds the lookup used by the expanded profile.
 type MountedMetadata interface {
 	Metadata
+	MayDelete(context.Context, apix.Call) error
 	DeletePerson(context.Context, apix.Call, string, func(apix.Call) error) error
 	RetractProfile(context.Context, apix.Call, string, string, func(apix.Call, []string) error) error
 	SampleAt(context.Context, apix.Call, string, int) (string, error)

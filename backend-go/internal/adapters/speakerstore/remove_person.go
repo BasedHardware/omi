@@ -32,6 +32,9 @@ func (s *Store) DeletePerson(ctx context.Context, c apix.Call, id string, purge 
 		return err
 	}
 	return s.docs.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+		if gateErr := s.checkAccount(tx, uid); gateErr != nil {
+			return gateErr
+		}
 		// A later edit may name objects added while the list was in flight.
 		if !version.IsZero() {
 			if deleteErr := tx.DeleteAtVersion(ref, version); deleteErr != nil {
@@ -78,6 +81,13 @@ func (s *Store) revokePerson(ctx context.Context, c apix.Call, id string, ref, g
 		return commit, err
 	}
 	return version, err
+}
+
+// MayDelete reports ErrAccountBusy while an account-wide deletion or hold has the account.
+// Callers ask again before each stored object they remove.
+func (s *Store) MayDelete(ctx context.Context, c apix.Call) error {
+	uid := c.Tenant()
+	return s.docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error { return s.checkAccount(tx, uid) })
 }
 
 func (s *Store) checkAccount(tx *docstore.Tx, uid string) error {
@@ -131,7 +141,7 @@ func (s *Store) revokeVoice(tx *docstore.Tx, uid, id string) error {
 }
 
 // DeleteDirectory enumerates and deletes the person's samples even on retry.
-func (p *Profile) DeleteDirectory(ctx context.Context, c apix.Call, id string) error {
+func (p *Profile) DeleteDirectory(ctx context.Context, c apix.Call, id string, allowed func(context.Context, apix.Call) error) error {
 	if p.objects == nil || !docstore.StorableID(id) {
 		return speakers.ErrInvalidState
 	}
@@ -144,5 +154,5 @@ func (p *Profile) DeleteDirectory(ctx context.Context, c apix.Call, id string) e
 		return err
 	}
 	// Listed GCS keys are opaque. Do not clean or reinterpret their suffixes.
-	return p.deleteMatching(ctx, c, paths, func(name string) bool { return strings.HasPrefix(name, prefix) })
+	return p.deleteMatching(ctx, c, paths, allowed, func(name string) bool { return strings.HasPrefix(name, prefix) })
 }

@@ -50,11 +50,11 @@ func deleteSample(s MountedMetadata, p Profiles) apix.HandlerFunc {
 		if len(r.names) > 0 && r.names[len(r.names)-1] != name {
 			return nil, &apix.Error{Status: 409, Reason: "sample_changed", Detail: "Sample list changed"}
 		}
-		if err = p.DeleteSample(ctx, c, r.person, path); err != nil {
-			return nil, internalError("profile_unavailable")
+		if err = p.DeleteSample(ctx, c, r.person, path, s.MayDelete); err != nil {
+			return nil, deleteError(err, "profile_unavailable")
 		}
 		if err = s.RemoveSample(ctx, c, r.person, path); err != nil {
-			return nil, internalError("invalid_state")
+			return nil, deleteError(err, "invalid_state")
 		}
 		return map[string]any{"status": "ok", "message": nil}, nil
 	}, jsonOutput[map[string]any])
@@ -96,22 +96,22 @@ func decodeExtra(in apix.Input) (extraRequest, *apix.Error) {
 func deleteExtra(s MountedMetadata, p Profiles) apix.HandlerFunc {
 	return apix.Typed(decodeExtra, func(ctx context.Context, c apix.Call, r extraRequest) (map[string]string, error) {
 		if r.person == "" {
-			if err := p.DeleteAdditional(ctx, c, r.file); err != nil {
-				return nil, internalError("profile_unavailable")
+			if err := p.DeleteAdditional(ctx, c, r.file, s.MayDelete); err != nil {
+				return nil, deleteError(err, "profile_unavailable")
 			}
 		} else {
 			// A failed direct delete must not skip the remaining samples or
 			// let the metadata commit. Missing objects are safe to retry.
-			storageErr := p.DeleteSample(ctx, c, r.person, r.file)
+			storageErr := p.DeleteSample(ctx, c, r.person, r.file, s.MayDelete)
 			err := s.RetractProfile(ctx, c, r.person, r.memory, func(call apix.Call, paths []string) error {
-				storageErr = errors.Join(storageErr, p.DeletePaths(ctx, call, r.person, paths))
+				storageErr = errors.Join(storageErr, p.DeletePaths(ctx, call, r.person, paths, s.MayDelete))
 				return storageErr
 			})
 			if storageErr != nil {
-				return nil, internalError("profile_unavailable")
+				return nil, deleteError(storageErr, "profile_unavailable")
 			}
 			if err != nil {
-				return nil, internalError("invalid_state")
+				return nil, deleteError(err, "invalid_state")
 			}
 		}
 		return map[string]string{"status": "ok"}, nil
@@ -121,16 +121,20 @@ func deleteExtra(s MountedMetadata, p Profiles) apix.HandlerFunc {
 // ErrAccountBusy marks an active or unavailable destructive gate.
 var ErrAccountBusy = errors.New("account gate busy")
 
+func deleteError(err error, reason apix.Reason) error {
+	if errors.Is(err, ErrAccountBusy) {
+		return &apix.Error{Status: 409, Reason: "account_gate_busy", Detail: "account_gate_busy", Header: map[string]string{"Retry-After": "2"}}
+	}
+	return internalError(reason)
+}
+
 func deletePerson(s MountedMetadata, p Profiles) apix.HandlerFunc {
 	return apix.Typed(func(in apix.Input) (string, *apix.Error) { return in.Path("person_id"), nil }, func(ctx context.Context, c apix.Call, id string) (struct{}, error) {
 		err := s.DeletePerson(ctx, c, id, func(call apix.Call) error {
-			return p.DeleteDirectory(ctx, call, id)
+			return p.DeleteDirectory(ctx, call, id, s.MayDelete)
 		})
 		if err != nil {
-			if errors.Is(err, ErrAccountBusy) {
-				return struct{}{}, &apix.Error{Status: 409, Reason: "account_gate_busy", Detail: "account_gate_busy", Header: map[string]string{"Retry-After": "2"}}
-			}
-			return struct{}{}, internalError("invalid_state")
+			return struct{}{}, deleteError(err, "invalid_state")
 		}
 		return struct{}{}, nil
 	}, func(struct{}) apix.Output {

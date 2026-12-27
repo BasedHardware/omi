@@ -54,7 +54,7 @@ func sampleList(row fields, key string) ([]any, error) {
 }
 
 // DeleteSample constructs the object name inside the requested person's directory.
-func (p *Profile) DeleteSample(ctx context.Context, c apix.Call, id, name string) error {
+func (p *Profile) DeleteSample(ctx context.Context, c apix.Call, id, name string, allowed func(context.Context, apix.Call) error) error {
 	if p.objects == nil {
 		return speakers.ErrInvalidState
 	}
@@ -66,6 +66,9 @@ func (p *Profile) DeleteSample(ctx context.Context, c apix.Call, id, name string
 	}
 	if !docstore.StorableID(id) || !ownSample(c.Tenant(), id, name) {
 		return speakers.ErrInvalidState
+	}
+	if err := allowed(ctx, c); err != nil {
+		return err
 	}
 	return p.objects.Delete(ctx, name)
 }
@@ -83,6 +86,9 @@ func (s *Store) RemoveSample(ctx context.Context, c apix.Call, id, path string) 
 		return err
 	}
 	return s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
+		if gateErr := s.checkAccount(tx, owner); gateErr != nil {
+			return gateErr
+		}
 		var row fields
 		found, readErr := tx.Get(ref, &row)
 		if readErr != nil || !found {
