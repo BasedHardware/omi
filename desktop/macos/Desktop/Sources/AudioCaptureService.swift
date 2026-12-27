@@ -307,6 +307,7 @@ class AudioCaptureService: @unchecked Sendable {
 
   /// Check if microphone permission is granted
   static func checkPermission() -> Bool {
+    if TestSpeechFile.isOn { return true }
     switch AVCaptureDevice.authorizationStatus(for: .audio) {
     case .authorized:
       return true
@@ -319,16 +320,19 @@ class AudioCaptureService: @unchecked Sendable {
 
   /// Check if microphone permission was explicitly denied by the user
   static func isPermissionDenied() -> Bool {
+    if TestSpeechFile.isOn { return false }
     return AVCaptureDevice.authorizationStatus(for: .audio) == .denied
   }
 
   /// Get the current authorization status
   static func authorizationStatus() -> AVAuthorizationStatus {
+    if TestSpeechFile.isOn { return .authorized }
     return AVCaptureDevice.authorizationStatus(for: .audio)
   }
 
   /// Request microphone permission
   static func requestPermission() async -> Bool {
+    if TestSpeechFile.isOn { return true }
     return await withCheckedContinuation { continuation in
       AVCaptureDevice.requestAccess(for: .audio) { granted in
         continuation.resume(returning: granted)
@@ -376,6 +380,7 @@ class AudioCaptureService: @unchecked Sendable {
   /// Performs all blocking CoreAudio HAL setup. Must be called on audioQueue, not the main thread.
   private func startCaptureOnQueue() throws {
     resetSilentMicWatchdog()
+    if TestSpeechFile.isOn { return try startSpeechFileOnQueue() }
 
     // 1. Resolve input device: explicit override wins while available, otherwise
     // fall back to the system default instead of pinning capture to a stale device.
@@ -462,6 +467,54 @@ class AudioCaptureService: @unchecked Sendable {
     installPropertyListeners()
   }
 
+  // Both only on audioQueue.
+  private var speechFileTimer: DispatchSourceTimer?
+  private var speechFileFramesSent = 0
+
+  /// Hands over the file's sound as a device would: 48 kHz, one channel, 512 frames at a time, in real time.
+  private func startSpeechFileOnQueue() throws {
+    let rate = TestSpeechFile.sampleRate
+    let frames = 512
+    guard
+      let inputFmt = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
+      let targetFmt = AVAudioFormat(standardFormatWithSampleRate: targetSampleRate, channels: 1),
+      let converter = AVAudioConverter(from: inputFmt, to: targetFmt)
+    else { throw AudioCaptureError.converterCreationFailed }
+    bindCaptureRoute(deviceID: kAudioObjectUnknown, isBuiltIn: true, isBluetooth: false)
+    registerActiveCapture(deviceID: kAudioObjectUnknown)
+    detectedSampleRate = rate
+    inputFormat = inputFmt
+    targetFormat = targetFmt
+    audioConverter = converter
+    isCapturing = true
+
+    speechFileTimer?.cancel()
+    speechFileFramesSent = 0
+    let began = DispatchTime.now()
+    let beganAt = Date().timeIntervalSince1970
+    let timer = DispatchSource.makeTimerSource(queue: audioQueue)
+    timer.schedule(deadline: .now() + .milliseconds(10), repeating: .milliseconds(10), leeway: .milliseconds(1))
+    timer.setEventHandler { [weak self] in
+      guard let self, self.isCapturing else { return }
+      let passed = Double(DispatchTime.now().uptimeNanoseconds - began.uptimeNanoseconds) / 1_000_000_000
+      while Double(self.speechFileFramesSent + frames) <= passed * rate, self.isCapturing {
+        let at = beganAt + Double(self.speechFileFramesSent) / rate
+        var samples = TestSpeechFile.shared.samples(at: at, count: frames)
+        self.speechFileFramesSent += frames
+        samples.withUnsafeMutableBytes { raw in
+          var list = AudioBufferList(
+            mNumberBuffers: 1,
+            mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress))
+          self.handleAudioInput(&list, timestamp: nil)
+        }
+      }
+    }
+    speechFileTimer = timer
+    timer.resume()
+    log("AudioCapture: Started capturing (test speech file, no device)")
+  }
+
   /// Stop capturing audio
   func stopCapture() {
     resetSilentMicWatchdog()
@@ -501,6 +554,8 @@ class AudioCaptureService: @unchecked Sendable {
       // service's registration (no reliance on weak self or address identity).
       AudioCaptureService.unregisterActiveCapture(token: teardownToken)
       guard let self else { return }
+      self.speechFileTimer?.cancel()
+      self.speechFileTimer = nil
       self.onAudioChunk = nil
       self.onAudioLevel = nil
       self.audioConverter = nil
@@ -1396,5 +1451,49 @@ class AudioCaptureService: @unchecked Sendable {
       // in that case would mark the device free while its IOProc is alive.
       unregisterActiveCapture()
     }
+  }
+}
+
+/// Speech for a test build without any microphone: `defaults write <bundle> testSpeechFile <path>`.
+/// The file (48 kHz, one channel) is spoken from its modification date on, so `touch` says it again.
+/// Every capture that is open then hears the same, and a faint noise the rest of the time.
+final class TestSpeechFile: @unchecked Sendable {
+  static let shared = TestSpeechFile()
+  static let sampleRate = 48_000.0
+  static var isOn: Bool { AppBuild.isNonProduction && !path.isEmpty }
+  private static var path: String { UserDefaults.standard.string(forKey: "testSpeechFile") ?? "" }
+
+  private let lock = NSLock()
+  private var spoken: [Float] = []
+  private var spokenFrom = 0.0
+  private var lookedAt = 0.0
+
+  func samples(at time: Double, count: Int) -> [Float] {
+    lock.lock()
+    defer { lock.unlock() }
+    look(at: time)
+    let first = Int(((time - spokenFrom) * Self.sampleRate).rounded())
+    return (0..<count).map { offset in
+      let index = first + offset
+      let noise: Float = ((index / 24) & 1) == 0 ? 0.0006 : -0.0006
+      return spoken.indices.contains(index) ? spoken[index] + noise : noise
+    }
+  }
+
+  private func look(at time: Double) {
+    guard abs(time - lookedAt) >= 0.1 else { return }
+    lookedAt = time
+    let url = URL(fileURLWithPath: Self.path)
+    guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+      let from = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970, from != spokenFrom
+    else { return }
+    spokenFrom = from
+    spoken = []
+    guard let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate == Self.sampleRate,
+      let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+      (try? file.read(into: buffer)) != nil, let channel = buffer.floatChannelData?[0]
+    else { return }
+    spoken = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+    log("AudioCapture: Test speech file, \(spoken.count) frames")
   }
 }
