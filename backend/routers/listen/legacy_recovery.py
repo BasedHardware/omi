@@ -39,6 +39,7 @@ async def failover_stt_socket(self: Any) -> bool:
             return False
         if self.stt_socket is not None and not owner.live_stt_socket_is_dead(self.stt_socket):
             return True
+        owner.telemetry_call(self.host, 'recording_stt', 'failed')
         recovered = await self._rebuild_stt_socket_locked()
         self._stt_recovery_exhausted = not recovered
         return recovered
