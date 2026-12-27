@@ -111,10 +111,10 @@ func heardAt(conversation record) time.Time {
 func segmentDuration(segment record) float64 {
 	start, startOK := seconds(segment["start"])
 	end, endOK := seconds(segment["end"])
-	if !startOK || !endOK {
-		return 0
+	if startOK && endOK && end > start {
+		return end - start
 	}
-	return max(0, end-start)
+	return 0
 }
 
 func seconds(value any) (float64, bool) {
