@@ -1704,7 +1704,10 @@ def _within_list_page_deadline(fn, deadline, *, executor):
         "home_list_transcript_evidence and no transcript_segments. "
         "Omitted transcript_segments means the transcript is unknown or unloaded. "
         "Pages up to 50 rows can return a partial newest-first array with X-Omi-List-Truncated: true. "
-        "For larger pages, exhausting the read budget returns 429 with Retry-After. Retry the same offset or cursor."
+        "For larger pages, send X-Omi-List-Resume: 1 to accept a verified prefix with "
+        "X-Omi-List-Truncated: true and X-Omi-Has-More: true. Advance by X-Omi-Conversation-Page-Size "
+        "even for an empty prefix and use X-Omi-Next-Cursor when present. "
+        "On 429, wait for Retry-After and retry the same offset or cursor."
     ),
 )
 def get_conversations(
