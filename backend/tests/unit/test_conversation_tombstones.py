@@ -6,7 +6,7 @@ collaborators rather than importing network clients or asserting source strings.
 
 import ast
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from contextlib import ExitStack, nullcontext
 from itertools import islice
 import os
@@ -262,6 +262,53 @@ def test_recorded_delete_hides_the_row_before_any_later_step(store, monkeypatch,
     row = store.rows['users/u/conversations/c']
     assert row['deleted'] is True
     assert row['transcript_segments'] == [{'text': 'private'}]
+
+
+@pytest.mark.parametrize(
+    'seconds, bucket',
+    [(0, 'R'), (60, 'R'), (60.000001, 'O'), (-0.000001, 'U'), (None, 'U')],
+)
+def test_owner_delete_uses_server_revision_age(seconds, bucket):
+    read = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    written = read - timedelta(seconds=seconds) if seconds is not None else None
+    counter = tombstones.metrics.OWNER_DELETE_AGE
+    before = {key: counter.labels(key)._value.get() for key in 'ROU'}
+    tombstones.metrics.observe_owner_delete_age(SimpleNamespace(read_time=read, update_time=written))
+    assert {key: counter.labels(key)._value.get() - before[key] for key in before} == {
+        key: int(key == bucket) for key in before
+    }
+
+
+@pytest.mark.parametrize(
+    'row, kwargs',
+    [
+        ({}, {}),  # a cascade removing a donor
+        ({}, {'kept_by_merge': True}),
+        ({'deleted': True}, {'owner_tap': True}),
+        ({'transcript_corrections_moved_to': 'target'}, {'owner_tap': True}),
+        ({'sync_merged_into': 'target'}, {'owner_tap': True}),
+        (None, {'owner_tap': True}),
+    ],
+)
+def test_cleanup_merge_and_already_hidden_rows_are_not_owner_deletes(store, row, kwargs, monkeypatch):
+    if row is None:
+        del store.rows['users/u/conversations/c']
+    else:
+        store.rows['users/u/conversations/c'].update(row)
+    observe = MagicMock()
+    monkeypatch.setattr(tombstones.metrics, 'observe_owner_delete_age', observe)
+    tombstones.record_deletion('u', 'c', **kwargs)
+    assert tombstones.is_deleted('u', 'c')
+    observe.assert_not_called()
+
+
+def test_a_failed_counter_never_interrupts_cleanup(store, monkeypatch, caplog):
+    failed = MagicMock(side_effect=RuntimeError('private'))
+    monkeypatch.setattr(tombstones.metrics.OWNER_DELETE_AGE, 'labels', failed)
+    tombstones.record_deletion('u', 'c', owner_tap=True)
+    failed.assert_called_once_with('U')
+    assert 'private' not in caplog.text
+    assert tombstones.is_deleted('u', 'c') and store.rows['users/u/conversations/c']['deleted']
 
 
 def test_recorded_delete_of_a_missing_row_adds_no_row(store):

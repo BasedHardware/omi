@@ -134,6 +134,46 @@ def _assert_untouched(plane):
     assert not jobs.erasure_job_ref(plane.client, plane.uid, 'gone').get().exists
 
 
+@pytest.mark.parametrize('path', ['direct', 'non_cascade', 'queued', 'held', 'automatic'])
+def test_only_the_first_committed_owner_delete_counts(monkeypatch, cards, route, path):
+    if path == 'queued':
+        _busy(monkeypatch, route)
+    elif path == 'held':
+        _hold(cards)
+    headers = {'X-App-Platform': 'windows' if path == 'automatic' else 'ios'}
+    url = '/v1/conversations/gone' + ('' if path == 'non_cascade' else '?cascade=true')
+    counts = [metrics.OWNER_DELETE_AGE.labels(key)._value for key in 'ROU']
+    before = [c.get() for c in counts]
+    with TestClient(route.app) as client:
+        assert client.delete(url, headers=headers).status_code == 204
+        assert client.delete(url, headers=headers).status_code == 204
+    if path == 'queued':
+        _drain_erasures(monkeypatch, route)
+    assert _mark(cards).exists
+    assert [c.get() - start for c, start in zip(counts, before)] == [int(path != 'automatic'), 0, 0]
+
+
+@pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
+def test_an_aborted_attempt_never_counts_and_the_commit_counts_once(monkeypatch, cards, path):
+    counts = [metrics.OWNER_DELETE_AGE.labels(key)._value for key in 'ROU']
+    before = sum(c.get() for c in counts)
+    commit = firestore.Transaction._commit
+    attempts = []
+
+    def lose_first(self):
+        if any('deleted_conversations' in write.update.name for write in self._write_pbs):
+            assert sum(c.get() for c in counts) == before
+            attempts.append(True)
+            if len(attempts) == 1:
+                self._rollback()
+                raise Aborted('synthetic contention')
+        return commit(self)
+
+    _replace_commit(monkeypatch, lose_first)
+    path(cards.uid, 'gone', owner_tap=True)
+    assert len(attempts) == 2 and sum(c.get() for c in counts) == before + 1
+
+
 def test_a_delete_cuts_the_recording_in_the_commit_of_its_mark(cards):
     tombstones.record_deletion(cards.uid, 'gone')
     _assert_cut(cards)
@@ -148,10 +188,13 @@ def test_an_accepted_delete_blocks_the_interval_in_the_commit_of_its_mark(cards)
 
 @pytest.mark.parametrize('path', [tombstones.record_deletion, tombstones.accept_deletion])
 def test_a_process_lost_at_the_commit_leaves_no_half_of_a_delete(monkeypatch, cards, path):
+    counts = [metrics.OWNER_DELETE_AGE.labels(key)._value for key in 'ROU']
+    before = sum(c.get() for c in counts)
     with monkeypatch.context() as lost:
         lost.setattr(firestore.Transaction, '_commit', lambda self: (_ for _ in ()).throw(SystemError('lost')))
         with pytest.raises(SystemError):
-            path(cards.uid, 'gone')
+            path(cards.uid, 'gone', owner_tap=True)
+    assert sum(c.get() for c in counts) == before
     _assert_untouched(cards)
     path(cards.uid, 'gone')
     assert _mark(cards).update_time == _recording(cards).update_time

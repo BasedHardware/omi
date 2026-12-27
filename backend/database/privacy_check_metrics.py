@@ -9,7 +9,7 @@ import inspect
 import logging
 import hashlib
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 import threading
 import time
 
@@ -58,6 +58,30 @@ DELETE_CONFLICTS = Counter(
     'Repeated conversation delete transactions after contention',
     ['path'],
 )
+OWNER_DELETE_AGE = Counter(
+    'omi_conversation_owner_delete_revision_age_total',
+    'First owner deletions by time since the last write at the transaction read (R <= 60s, O > 60s, U unknown)',
+    ['bucket'],
+)
+for bucket in ('R', 'O', 'U'):
+    OWNER_DELETE_AGE.labels(bucket)
+
+
+def observe_owner_delete_age(snapshot) -> None:
+    """Only called after commit, using Firestore clocks from the attempt that won."""
+    bucket = 'U'
+    try:
+        read = getattr(snapshot, 'read_time', None)
+        written = getattr(snapshot, 'update_time', None)
+        if isinstance(read, datetime) and isinstance(written, datetime) and read.tzinfo and written.tzinfo:
+            age = read - written
+            if age >= timedelta(0):
+                bucket = 'R' if age <= timedelta(seconds=60) else 'O'
+        OWNER_DELETE_AGE.labels(bucket).inc()
+    except Exception:
+        logger.warning('event=conversation_owner_delete_age outcome=metric_error')
+
+
 PURGE_COMPLETED = Counter(
     'omi_batch_pipeline_privacy_purge_completed_total',
     'Existing batch privacy sweeps that reached durable completion',

@@ -2905,6 +2905,7 @@ def _accept_held_conversation_delete(
     conversation_tombstones.accept_deletion(
         uid,
         conversation_id,
+        owner_tap=delete_was_tapped(http_request),
         legal_hold_deferred=True,
         arm_erasure=cascade,
         expected_exists=expected_exists,
@@ -2941,6 +2942,7 @@ def _accept_conversation_delete(
         conversation_tombstones.accept_deletion(
             uid,
             conversation_id,
+            owner_tap=delete_was_tapped(http_request),
             expected_exists=expected_exists,
             voice_samples_too=voice_samples_too,
             condition=condition,
@@ -3082,6 +3084,7 @@ def _delete_conversation_under_gate(
         cascade_sources = conversation_tombstones.record_deletion(
             uid,
             conversation_id,
+            owner_tap=delete_was_tapped(http_request),
             expected_exists=expected_exists,
             voice_samples_too=voice_samples_too,
             condition=condition,
@@ -3182,6 +3185,7 @@ def _delete_conversation_under_gate(
             cascade_sources = conversation_tombstones.record_deletion(
                 uid,
                 conversation_id,
+                owner_tap=delete_was_tapped(http_request),
                 expected_exists=expected_exists,
                 voice_samples_too=voice_samples_too,
                 condition=condition,
