@@ -4318,6 +4318,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'updatePayPal',
     'updatePayPalAccountDetails',
     'updatePayPalDetails',
+    'updatePaymentMethod',
     'updateRequiredMessage',
     'updateRequiredTitle',
     'updateReview',
@@ -23283,6 +23284,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get updatePayPalDetails =>
       RemoteCopy.active?.text('updatePayPalDetails', localeName) ?? super.updatePayPalDetails;
+
+  @override
+  String get updatePaymentMethod =>
+      RemoteCopy.active?.text('updatePaymentMethod', localeName) ?? super.updatePaymentMethod;
 
   @override
   String updateReadyToast(String version) =>

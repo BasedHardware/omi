@@ -152,6 +152,7 @@ from .speakers import SpeakerMatcher
 from .transcripts import TranscriptProcessor
 from utils.listen_audio import build_channel_config
 from utils.observability.transcription import record_listen_no_audio_teardown, record_listen_session_accepted
+from utils.observability.recording_stt import RecordingSTT
 from utils.product_metrics import sanitize_app_build
 
 logger = logging.getLogger(__name__)
@@ -226,6 +227,7 @@ class ListenSessionRuntime:
         self.limits = ListenLimits()
         self.persistence = ListenPersistence()
         self.state = ListenSessionState()
+        self.recording_stt = RecordingSTT(self)
         self.session_id = str(uuid.uuid4())
         self.allowance_operation = Operation(request.uid, 'live_open', operation=f'live:{self.session_id}', live=True)
         self.allowance_operation.clock = self._allowance_billable_clock
@@ -1327,6 +1329,7 @@ class ListenSessionRuntime:
         try:
             await self._run()
         finally:
+            telemetry_call(self, 'recording_stt', 'finish')
             if (early := getattr(self, 'early_packets', None)) is not None:
                 await early.close()
             # Also a session that ended before _teardown (prepare's 1013 refusal): the registry is process-wide.

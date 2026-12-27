@@ -12957,5 +12957,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL ತಿರಸ್ಕರಿಸಲಾಗಿದೆ",
     "pendantButtonTestStatus": "Webhook {code} ಹಿಂತಿರುಗಿಸಿದೆ",
     "pendantButtonTestRateLimited": "ತುಂಬಾ ಪರೀಕ್ಷೆಗಳು. ಒಂದು ನಿಮಿಷ ಕಾಯಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
-    "pendantButtonTestFailed": "ಪರೀಕ್ಷೆ ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ."
+    "pendantButtonTestFailed": "ಪರೀಕ್ಷೆ ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "updatePaymentMethod": "ಪಾವತಿ ವಿಧಾನವನ್ನು ನವೀಕರಿಸಿ"
 }

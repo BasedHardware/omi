@@ -5576,5 +5576,6 @@
     "pendantButtonTestUrlRejected": "A webhook URL elutasítva",
     "pendantButtonTestStatus": "A webhook ezt adta vissza: {code}",
     "pendantButtonTestRateLimited": "Túl sok teszt. Várj egy percet, és próbáld újra.",
-    "pendantButtonTestFailed": "A tesztet nem sikerült elküldeni. Próbáld újra."
+    "pendantButtonTestFailed": "A tesztet nem sikerült elküldeni. Próbáld újra.",
+    "updatePaymentMethod": "Fizetési mód frissítése"
 }
