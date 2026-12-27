@@ -36,7 +36,9 @@ from utils.observability.pusher_http import PusherHTTPMetricsMiddleware
 from utils.stt.streaming import validate_streaming_stt_env
 
 firebase_admin_sdk: Any = firebase_admin
-if not firebase_admin_sdk._apps:  # noqa: SLF001 - the SDK's own registry of initialized apps
+try:
+    firebase_admin_sdk.get_app()
+except ValueError:
     if os.environ.get('SERVICE_ACCOUNT_JSON'):
         service_account_info = json.loads(os.environ["SERVICE_ACCOUNT_JSON"])
         firebase_credentials = credentials.Certificate(service_account_info)

@@ -108,7 +108,9 @@ from utils.other.local_storage import local_storage_root_from_env
 # Log LangSmith tracing status at startup
 log_langsmith_status()
 
-if not firebase_admin._apps:  # noqa: SLF001 - the SDK's own registry of initialized apps
+try:
+    firebase_admin.get_app()
+except ValueError:
     _auth_emulator_host = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST", "").strip()
     _firebase_admin_options = firebase_admin_options()
     _verify_only_credential = firebase_verify_only_credential()
