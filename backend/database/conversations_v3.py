@@ -4251,7 +4251,11 @@ def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False
             planned = sources[i] if i < len(sources) else None
             moved = sync_landing_changed(planned, source) if planned else source.get('v3_pending')
             if moved:
-                return {'pending': True} if attempt is None else {}
+                if attempt is None:
+                    # These words are owed a builder pass. It plans the next wake, always under a new task name.
+                    state['after'] = state.pop('wake')[1]
+                    tx.update(ref, {policy.EARLY_NAME: state})
+                return {}
 
         if attempt is None:
             decoded = decode_row(uid, snapshot)
@@ -4276,6 +4280,7 @@ def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False
             return {}
         title, gist = result
         state.update(covered=revision, words=attempt[1], ciphertext=encrypt(gist, uid))
+        first = 'first_at' not in state
         state.setdefault('first_at', now)
         row['structured'] = {**(row.get('structured') or {}), 'title': title}
         tx.update(
@@ -4287,6 +4292,6 @@ def update_early_name(uid, cid, wake, *, attempt=None, result=None, refund=False
                 **stamp_home_display(uid, row, 'conversation'),
             },
         )
-        return {'delay': now.timestamp() - due}
+        return {'delay': now.timestamp() - due, 'first': first}
 
     return run_preloaded_transaction_with_contention_retry(client, write)

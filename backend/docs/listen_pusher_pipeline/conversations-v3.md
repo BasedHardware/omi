@@ -244,12 +244,16 @@ and last 3,000. Allow 200 tokens for framing and 80 for the reply. The prompt as
 revision and word count, first publication time, paid word count, covered revision and encrypted
 gist. It also carries the source speech revisions and landing times in recording order.
 One attempt per input, refunded only for a missing gateway lane. A crash after the claim
-waits for new words. Another 20 words trigger a rewrite. Shorter additions renew coverage
+waits for new words. A crash before the task exists is repaired by the builder's own redelivery:
+it plans the same open row and submits the same task name. If words landed that the card does not
+show yet, the task drops its wake, and the builder pass those words are owed plans the next one. Another 20 words trigger a rewrite. Shorter additions renew coverage
 after quiet without moving the paid word count.
 
 `GET /v1/conversations/live` and `GET /v1/conversations/live/preview` expose the open title
 and project the current gist into `structured.overview` only for matching revisions.
 Preview reads existing admission without renewing it. The gist stays separate from stored notes.
+`database/early_name_budget.py` stops tasks and model calls at $9 per UTC day, across all processes. A
+call reserves its largest cost first. Without an answer from Redis no early name is made.
 An owner edit wins. The final outline can correct a draft on a cache miss.
 
 See the [rollout note](changes/2026-12-27-early-recording-names.md).

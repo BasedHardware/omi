@@ -8,7 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
 
-from database import conversations_v3 as store
+from database import conversations_v3 as store, early_name_budget
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.firestore_write_probe import count_delivery_writes
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -146,13 +146,14 @@ async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_
     if not live_title_enabled():
         return {}
     metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('delivered').inc())
+    if not await run_blocking(db_executor, early_name_budget.reserve, early_name_budget.TASK_USD):
+        metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('budget').inc())
+        return {}
     args = body.uid, body.cid, [body.revision, body.due]
     try:
         claim = await run_blocking(
             db_executor, store.update_early_name, *args, retry=isinstance(_retry, int) and _retry > 0
         )
-        if claim.get('pending'):
-            return retry_response(RetryReason.CALLBACK_PENDING)
         if 'wake' in claim:
             await run_blocking(db_executor, triggers.enqueue_early_name, body.uid, body.cid, claim['wake'])
         elif 'attempt' in claim and live_title_enabled():
@@ -173,6 +174,8 @@ async def early_name(body: EarlyNameRequest, _retry: int = Depends(verify_cloud_
                 )
                 if 'delay' in saved:
                     metrics.safe_metric(lambda: metrics.EARLY_NAME_DELAY.observe(saved['delay']))
+                    outcome = 'first' if saved['first'] else 'rewrite'
+                    metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels(outcome).inc())
     except Exception:
         metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('retry').inc())
         raise HTTPException(status_code=500, detail='early_name_unavailable') from None

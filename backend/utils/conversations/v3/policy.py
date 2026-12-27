@@ -188,7 +188,7 @@ def plan_name(row, recordings=None):
         return
     state = state.copy()
     if not covered:
-        state.setdefault('wake', [revision, quiet_deadline(row)])
+        state.setdefault('wake', [revision, max(quiet_deadline(row), state.get('after', 0) + 1)])
     if recordings is not None:
         # A pending source can be waiting for its close deadline. Compare the actual speech instead.
         state['sources'] = [
@@ -200,6 +200,17 @@ def plan_name(row, recordings=None):
             for rid in row['v3_recording_ids']
         ]
     row[EARLY_NAME] = state
+
+
+def early_name_missed(before, row):
+    """An open conversation had its quiet minute and ended without ever getting an early name."""
+    state = (before or {}).get(EARLY_NAME) or {}
+    if row.get('status') == 'in_progress' or 'first_at' in state or not live_title_candidate(before or {}):
+        return False
+    wake = state.get('wake')
+    return bool(
+        state.get('attempt') or state.get('after') or (wake and wake[1] < datetime.now(timezone.utc).timestamp())
+    )
 
 
 def live_summary_target(row):

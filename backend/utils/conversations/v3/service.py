@@ -1280,12 +1280,23 @@ async def _after_projection(
         for row in rows:
             wake = (row.get(policy.EARLY_NAME) or {}).get('wake')
             if wake and policy.live_title_candidate(row):
-                try:
-                    await run_blocking(db_executor, triggers.enqueue_early_name, uid, row['id'], wake)
-                except Exception:
-                    # The next normal projection can resubmit the same name without a builder retry.
-                    metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('enqueue_failed').inc())
+                await _wake_early_name(uid, row['id'], wake)
+            elif policy.early_name_missed(existing.get(row['id']), row):
+                metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('missed').inc())
     return unscheduled
+
+
+async def _wake_early_name(uid, cid, wake):
+    # The stored wake names the task. If this pass dies first, its own redelivery plans the same open row and
+    # submits the same name. If the queue refuses twice, the next pass does. The builder never waits for it.
+    for last in (False, True):
+        try:
+            return await run_blocking(db_executor, triggers.enqueue_early_name, uid, cid, wake)
+        except Exception:
+            if last:
+                metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('enqueue_failed').inc())
+            else:
+                await asyncio.sleep(0.2)
 
 
 SETTLEMENT_WAKE_ATTEMPTS = 3

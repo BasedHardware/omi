@@ -22,10 +22,10 @@ from config.llm_spend import (
     background_outline_flex_enabled,
     v3_outline_compact_reuse_enabled,
 )
-from database import conversations_v3_leases as leases
+from database import conversations_v3_leases as leases, early_name_budget
 from utils.executors import db_executor, run_blocking
 from utils.llm import background_flex
-from utils.llm.gateway_client import feature_auto_lane_id
+from utils.llm.gateway_client import feature_auto_lane_id, is_gateway_model_not_found
 from utils.llm.usage_tracker import track_usage
 from utils.generated_compute import require_current_generated_compute
 from utils.conversations.v3 import metrics, pass_budget
@@ -478,6 +478,11 @@ def early_excerpt(transcript):
 def early_name(uid, transcript):
     require_current_generated_compute(EARLY_NAME_FEATURE, uid=uid, provider='openai', allow_byok=False)
     excerpt = early_excerpt(transcript)
+    ceiling = early_cost({})
+    day = early_name_budget.reserve(ceiling + early_name_budget.NAME_USD)
+    if not day:
+        metrics.safe_metric(lambda: metrics.EARLY_NAME_TASKS.labels('budget').inc())
+        return None
     with track_usage(uid, EARLY_NAME_FEATURE):
         model = get_or_create_omi_gateway_llm(
             feature_auto_lane_id(EARLY_NAME_FEATURE),
@@ -485,14 +490,19 @@ def early_name(uid, transcript):
             feature=EARLY_NAME_FEATURE,
         )
         metrics.safe_metric(metrics.EARLY_NAME_CALLS.inc)
-        usage = {}
+        cost = ceiling
         try:
             response = model.bind(reasoning_effort='none', max_completion_tokens=EARLY_NAME_OUTPUT).invoke(
                 [('system', EARLY_NAME_PROMPT), ('human', excerpt)]
             )
-            usage = response.response_metadata.get('token_usage') or {}
+            cost = early_cost(response.response_metadata.get('token_usage') or {})
+        except Exception as error:
+            if is_gateway_model_not_found(error):
+                cost = 0  # Nothing was called.
+            raise
         finally:
-            metrics.safe_metric(lambda: metrics.EARLY_NAME_USD.inc(early_cost(usage)))
+            metrics.safe_metric(lambda: metrics.EARLY_NAME_USD.inc(cost))
+            early_name_budget.give_back(day, ceiling - cost)
     if not isinstance(response.content, str) or response.response_metadata.get('finish_reason') != 'stop':
         return None
     lines = [line.strip() for line in response.content.splitlines() if line.strip()]
