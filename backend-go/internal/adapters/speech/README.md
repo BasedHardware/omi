@@ -104,3 +104,4 @@ propagates to the caller. Errors contain closed causes, with no vendor payload o
 | Reserved sends refuse owner keys unbilled, with no request and no key in the error | `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` |
 | The upload carries `language` only for a `LanguageHint` batch Parakeet cannot serve, with Python's aliases | `TestReservedSendsLanguageOnlyWhenGated`, `TestModulateLanguageHintMatchesPython` |
 | The hintable codes and aliases match `backend/config/stt_provider_policy.py` | `TestModulateHintCodesMatchPython` |
+| A joined Soniox word retains a missing speaker marker from any token | `TestSonioxResumedWordTokens` |
