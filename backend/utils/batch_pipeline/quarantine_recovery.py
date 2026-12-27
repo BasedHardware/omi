@@ -502,7 +502,8 @@ class QuarantineRecovery:
     def _refused_attempt(self, segment_id, token, may_send, *, answered=False):
         """How an attempt that the check stopped ends, or None. After a request that may cost money it fails like
         any other, so nothing is paid twice: the unit is held with its audio, as after a denied allowance.
-        ``answered``: ``may_send`` is the second recognizer's. If that one was not asked, the unit waits for it."""
+        ``answered``: ``may_send`` is the second recognizer's, and the first answered or may have been paid. If the
+        second was not asked, the unit waits for it."""
         if not may_send.refusals:
             return None
         refusal = may_send.refusals[0]
@@ -630,6 +631,68 @@ class QuarantineRecovery:
             return b'', None, self._refuse_send(segment_id, token, refusal)
         return audio, may_send, None
 
+    def _resume_running(self, segment_id, token, job, item):
+        """What a pass does with an attempt that another one started: take its result, or wait. Never runs STT."""
+        recovered = self.artifacts.recover_result(item, token)
+        if recovered is not None:
+            uri, payload = recovered
+            outcome = result_outcome(payload)
+            measured = result_vad_evidence(payload)
+            floor_limit = speech_floor_limit_seconds(payload)
+            independent = payload.get('words_provider') == 'independent_empty_strict_vad'
+            if not held_result_allowed(
+                job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
+            ):
+                failure = {'stage': 'payload_validation', 'reason': 'invalid_payload'}
+                return (
+                    'failed_held'
+                    if self.protocol.settle(
+                        segment_id,
+                        token,
+                        self.clock(),
+                        failure=failure,
+                        measured_held_vad_speech_seconds=measured,
+                    )
+                    else 'held'
+                )
+            try:
+                return (
+                    'reconciled'
+                    if self.protocol.settle(
+                        segment_id,
+                        token,
+                        self.clock(),
+                        uri,
+                        outcome=outcome,
+                        measured_held_vad_speech_seconds=measured,
+                        independent_silence=independent,
+                        speech_floor_limit_seconds=floor_limit,
+                    )
+                    else 'held'
+                )
+            except ResultReservationUnavailable:
+                pass
+        # Receipts contain counts, not the transcript. Requeue once
+        # under a new token; the normal task path rechecks funding and
+        # privacy before another call. Never run STT in this scan.
+        if self.clock() - job['recovery']['started_at'] > MISSING_RESULT_DWELL_SECONDS:
+            if (
+                has_words_receipt(job['recovery'])
+                or has_speech_floor_intent(job['recovery'])
+                or first_answer(job['recovery'])
+            ):
+                retry = self.protocol.retry_missing_result(segment_id, token, self.clock())
+                if retry == 'awaits_second':
+                    SECOND_WAITS.labels('waiting').inc()
+                logger.warning('event=batch_recovery_missing_result outcome=%s', retry)
+                return 'held'
+            # No usable receipt: retain the existing bounded dwell.
+            failure = {'stage': 'provider', 'reason': 'abandoned_running'}
+            started_at = job['recovery']['started_at']
+            if self.protocol.settle(segment_id, token, self.clock(), failure=failure, started_at=started_at):
+                log_failure(failure)
+        return 'held'
+
     def _recover_steps(self, segment_id, owner_id):
         try:
             job, policy = load_stage_policy(self.store, segment_id, 'recovery')
@@ -645,65 +708,7 @@ class QuarantineRecovery:
             item = WorkItem(**{field.name: job[field.name] for field in fields(WorkItem) if field.name in job})
             token = job['recovery']['token']
             if job['recovery_state'] == 'running':
-                recovered = self.artifacts.recover_result(item, token)
-                if recovered is not None:
-                    uri, payload = recovered
-                    outcome = result_outcome(payload)
-                    measured = result_vad_evidence(payload)
-                    floor_limit = speech_floor_limit_seconds(payload)
-                    independent = payload.get('words_provider') == 'independent_empty_strict_vad'
-                    if not held_result_allowed(
-                        job, outcome, measured, independent=independent, floor_limit_seconds=floor_limit
-                    ):
-                        failure = {'stage': 'payload_validation', 'reason': 'invalid_payload'}
-                        return (
-                            'failed_held'
-                            if self.protocol.settle(
-                                segment_id,
-                                token,
-                                self.clock(),
-                                failure=failure,
-                                measured_held_vad_speech_seconds=measured,
-                            )
-                            else 'held'
-                        )
-                    try:
-                        return (
-                            'reconciled'
-                            if self.protocol.settle(
-                                segment_id,
-                                token,
-                                self.clock(),
-                                uri,
-                                outcome=outcome,
-                                measured_held_vad_speech_seconds=measured,
-                                independent_silence=independent,
-                                speech_floor_limit_seconds=floor_limit,
-                            )
-                            else 'held'
-                        )
-                    except ResultReservationUnavailable:
-                        pass
-                # Receipts contain counts, not the transcript. Requeue once
-                # under a new token; the normal task path rechecks funding and
-                # privacy before another call. Never run STT in this scan.
-                if self.clock() - job['recovery']['started_at'] > MISSING_RESULT_DWELL_SECONDS:
-                    if (
-                        has_words_receipt(job['recovery'])
-                        or has_speech_floor_intent(job['recovery'])
-                        or first_answer(job['recovery'])
-                    ):
-                        retry = self.protocol.retry_missing_result(segment_id, token, self.clock())
-                        if retry == 'awaits_second':
-                            SECOND_WAITS.labels('waiting').inc()
-                        logger.warning('event=batch_recovery_missing_result outcome=%s', retry)
-                        return 'held'
-                    # No usable receipt: retain the existing bounded dwell.
-                    failure = {'stage': 'provider', 'reason': 'abandoned_running'}
-                    started_at = job['recovery']['started_at']
-                    if self.protocol.settle(segment_id, token, self.clock(), failure=failure, started_at=started_at):
-                        log_failure(failure)
-                return 'held'
+                return self._resume_running(segment_id, token, job, item)
             previous = self._previous_result(job, item, token)
             if previous is not None:
                 return previous
@@ -948,7 +953,8 @@ class QuarantineRecovery:
                         waiver=waiver,
                         may_send=ask_second,
                     )
-                    refused = self._refused_attempt(segment_id, token, ask_second, answered=True)
+                    answered = answer is not None or may_send.spent
+                    refused = self._refused_attempt(segment_id, token, ask_second, answered=answered)
                     if refused is not None:
                         return refused
                     if payload is not None:

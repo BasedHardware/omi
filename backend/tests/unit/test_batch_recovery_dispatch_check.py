@@ -68,6 +68,7 @@ def live(setup, monkeypatch, legacy_dependencies, blocked):
     client.rows[CARD] = {}
     world = SimpleNamespace(card=client.rows[CARD], posts=[], utterances=WORDS, on_modulate=lambda: None)
     world.on_probe = world.on_files = world.on_create = lambda: None
+    world.transcript = TRANSCRIPT
 
     def handler(request):
         if request.method == 'POST':
@@ -79,7 +80,7 @@ def live(setup, monkeypatch, legacy_dependencies, blocked):
             world.on_probe()
             return httpx.Response(200, json={'predicted_language_code': 'vi', 'confidence': 0.99})
         if request.url.path.endswith('/transcript'):
-            return httpx.Response(200, json=TRANSCRIPT)
+            return httpx.Response(200, json=world.transcript)
         if request.method == 'POST' and request.url.path.endswith('/files'):
             world.on_files()
         if request.method == 'POST' and request.url.path.endswith('/transcriptions'):

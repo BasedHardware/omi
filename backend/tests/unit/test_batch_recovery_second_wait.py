@@ -1,10 +1,15 @@
 """A held unit whose second recognizer could not be asked waits for it, and the first one is never asked again."""
 
+import copy
+
 import httpx
 import pytest
 
 from config.batch_pipeline import HELD_DEAD_LETTER_SECONDS
 from database import batch_provider_dispatch
+from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from database.batch_pipeline_quarantine_recovery import first_answer
+from database.batch_pipeline_recognizer_receipts import record_sent
 from tests.unit.test_batch_pipeline_quarantine_recovery import (  # noqa: F401 (fixtures)
     _wake_env,
     legacy_dependencies,
@@ -12,6 +17,7 @@ from tests.unit.test_batch_pipeline_quarantine_recovery import (  # noqa: F401 (
     setup,
 )
 from tests.unit.test_batch_recovery_dispatch_check import (  # noqa: F401 (fixtures)
+    CARD,
     MARKS,
     WORDS,
     blocked,
@@ -282,3 +288,111 @@ def test_an_answered_intent_is_no_unattempted_one(unit, silent):
         with pytest.raises(ValueError):
             recovery.protocol.start('bad', token, world.clock.now, **{'provider': 'modulate', **refused})
     assert row(client)['recovery_state'] == 'prepared' and saved(client) == 'empty'
+
+
+def answers(world, monkeypatch, vad, first, second):
+    """What each recognizer says from now on."""
+    world.on_modulate = lambda: httpx.Response(400) if first == 'error' else None
+    world.utterances = WORDS if first == 'words' else []
+    if first == 'words':
+        monkeypatch.setattr(vad, 'offline_pcm_speech_segments', lambda _: [])
+    world.on_create = lambda: httpx.Response(400) if second == 'error' else None
+    if second == 'empty':
+        world.transcript = {**world.transcript, 'text': '', 'tokens': []}
+
+
+@pytest.mark.parametrize('second', ['words', 'empty', 'error'])
+@pytest.mark.parametrize('first', ['empty', 'error', 'words'])
+def test_a_wait_ends_as_the_same_attempt_without_one(unit, silent, first, second, legacy_dependencies, monkeypatch):
+    client, artifacts, recovery, world = unit
+    if first == 'words' and not world.guarded:
+        pytest.skip('sound without speech closes such a unit before any recognizer')
+    answers(world, monkeypatch, legacy_dependencies[1], first, second)
+    untouched, ends = copy.deepcopy(client.rows), []
+    for waits in (False, True):
+        client.rows.clear()
+        client.rows.update(copy.deepcopy(untouched))
+        world.card, before, asked = client.rows[CARD], world.counted(), len(world.posts)
+        paid = len(world.paid)
+        artifacts.persist_recovery_result.reset_mock()
+        if waits:
+            said = world.on_modulate
+            world.on_modulate = lambda: silent(world.clock.now, world.clock.now + 60) or said()
+            assert recover(recovery) == 'held' and saved(client) == first
+            world.clock.now += 120
+        outcome, job = recover(recovery), row(client)
+        ending = 'failed' if outcome == 'failed_held' else 'finished'
+        counted = world.counted()
+        assert counted == ({**before, 'waiting': 1, 'returned': 1, ending: 1} if waits else before)
+        payload = artifacts.persist_recovery_result.call_args
+        receipts = {name: receipt['outcome'] for name, receipt in job['recovery']['recognizers'].items()}
+        kept = {key: job.get(key) for key in ('state', 'recovery_state', 'terminal_disposition', 'quarantine_reason')}
+        failure = job['recovery'].get('failure')
+        ends.append((outcome, kept, failure, receipts, payload and payload.args[1], world.posts[asked:]))
+        ends[-1] += (world.paid[paid:],)
+    assert ends[0] == ends[1]
+    assert ends[0][3] == {'modulate': first, 'soniox': second}
+
+
+def test_a_wait_outlives_switches_turned_off_and_a_later_local_close(unit, silent, monkeypatch):
+    client, _, recovery, world = unit
+    silent_after_the_first(silent, world, 60)
+    assert recover(recovery) == 'held'
+    world.clock.now += 120
+    for name in ('EMPTY_ASR_SAFETY_NET', 'EMPTY_ASR_DISPOSITION', 'SPEECH_EMPTY_MULTILINGUAL'):
+        monkeypatch.setenv(f'BATCH_PIPELINE_{name}_ENABLED', 'false')
+    monkeypatch.setattr(quarantine_recovery, 'local_close_payload', lambda *_: pytest.fail('nothing is left to close'))
+    assert recover(recovery) == 'recovered' and world.posts == FIRST + SECOND
+
+
+def test_a_second_that_may_be_paid_and_is_then_stopped_ends_the_attempt(unit):
+    client, _, recovery, world = unit
+    world.on_create = lambda: world.card.update(MARKS['broken_link'][0]) or httpx.Response(503)
+    assert recover(recovery) == 'failed_held'
+    assert row(client)['recovery']['recognizers']['soniox']['outcome'] == 'error'
+    assert world.counted() == {}
+
+
+def test_a_first_that_was_stopped_is_no_wait_for_the_second(unit):
+    client, artifacts, recovery, world = unit
+    audio = artifacts.fetch_audio.return_value
+    artifacts.fetch_audio.side_effect = lambda *a, **kw: world.card.update(MARKS['broken_link'][0]) or audio
+    assert recover(recovery) == 'held' and world.posts == [] and world.counted() == {}
+
+
+def test_a_late_report_of_a_lost_process_does_not_end_an_answered_attempt(unit, silent):
+    client, _, recovery, world = unit
+    with pytest.MonkeyPatch.context() as patch:
+        die(patch, recovery, silent, world, 'second_allowed')
+        with pytest.raises(Killed):
+            recover(recovery, 'sync')
+    marker = row(client)['recovery']
+    lost = {'failure': {'stage': 'provider', 'reason': 'abandoned_running'}, 'started_at': marker['started_at']}
+    assert not recovery.protocol.settle('bad', marker['token'], world.clock.now + DWELL + 1, **lost)
+    assert row(client)['recovery_state'] == 'running'
+
+
+def test_only_the_running_attempt_records_that_its_request_leaves(unit):
+    client, _, recovery, world = unit
+    seen = []
+
+    def leaves():
+        token, store = row(client)['recovery']['token'], recovery.protocol.store
+        with pytest.raises(ProjectionBlocked):
+            record_sent(store, 'bad', 'another', 'soniox')
+        row(client)['recovery_state'] = 'prepared'
+        with pytest.raises(ProjectionBlocked):
+            record_sent(store, 'bad', token, 'soniox')
+        row(client)['recovery_state'] = 'running'
+        seen.append(row(client)['recovery']['recognizers']['soniox']['sent'])
+
+    world.on_files = leaves
+    assert recover(recovery) == 'recovered' and seen == [False]
+
+
+@pytest.mark.parametrize('paid', ['paid_state', 'paid_attempt'])
+def test_an_attempt_an_operator_paid_for_is_no_answer(paid):
+    marker = {'recognizers': {'modulate': {'outcome': 'empty'}}}
+    assert first_answer(marker) == {'outcome': 'empty'}
+    assert first_answer({**marker, paid: 'reserved'}) is None
+    assert first_answer({'recognizers': {'modulate': {'outcome': 'words', 'word_count': 3}}}) is None

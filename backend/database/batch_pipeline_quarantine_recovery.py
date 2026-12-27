@@ -738,10 +738,10 @@ class RecoveryStore(RecoveryFence):
                 or recovery.get('token') != token
             ):
                 return False
-            answer = first_answer(recovery) if started else None
+            answer = first_answer(recovery) if started and spent else None
             if spent and not deleted and answer is None:
                 raise ValueError('a spent intent is never prepared again')
-            if not spent and answer is None:
+            if not spent:
                 recovery = {k: v for k, v in recovery.items() if k not in {'provider', 'started_at', 'recognizers'}}
             job['recovery'] = recovery
             if deleted:
