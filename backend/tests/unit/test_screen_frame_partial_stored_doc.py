@@ -61,8 +61,14 @@ def stored_frames(monkeypatch):
     monkeypatch.setattr(db, "get_conversation_screen_frames_revision", lambda *_, **__: 2)
     monkeypatch.setattr(db, "get_conversation_screen_frames_adjudicated_at", lambda *_, **__: None)
     monkeypatch.setattr(db, "get_conversation_screen_frames_selection_fingerprint", lambda *_, **__: None)
-    monkeypatch.setattr(enforcement.storage, "get_screen_frame_signed_url", lambda *_: ("https://signed/content", _URL_EXPIRES_AT))
-    monkeypatch.setattr(enforcement.storage, "get_screen_frame_thumbnail_signed_url", lambda *_: ("https://signed/thumb", _URL_EXPIRES_AT))
+    monkeypatch.setattr(
+        enforcement.storage, "get_screen_frame_signed_url", lambda *_: ("https://signed/content", _URL_EXPIRES_AT)
+    )
+    monkeypatch.setattr(
+        enforcement.storage,
+        "get_screen_frame_thumbnail_signed_url",
+        lambda *_: ("https://signed/thumb", _URL_EXPIRES_AT),
+    )
     return frames
 
 
@@ -86,6 +92,13 @@ def test_skip_log_names_the_frame_and_error_type_but_not_the_stored_value(stored
     assert "frame_id=bad" in caplog.text
     assert "ValueError" in caplog.text
     assert "stored-rank-value" not in caplog.text
+
+
+@pytest.fixture(autouse=True)
+def live_conversation(monkeypatch):
+    # The routes also check deletion markers before reading frames; these conversations are live.
+    monkeypatch.setattr(screen_frames_router.conversation_tombstones, "is_deleted", lambda *_: False)
+    monkeypatch.setattr(screen_frames_router, "account_deletion_blocks_user_work", lambda *_: False)
 
 
 def _client() -> TestClient:
