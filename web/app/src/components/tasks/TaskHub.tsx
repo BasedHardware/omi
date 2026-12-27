@@ -436,6 +436,10 @@ export function TaskHub() {
 
   // Filter tasks based on view mode and selected date
   const isEmpty = complete && items.length === 0;
+  const hasMatchingTasks =
+    viewMode === 'hub' && filteredView
+      ? filteredView.pending.length + filteredView.completed.length > 0
+      : filteredItems.length > 0;
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -545,7 +549,8 @@ export function TaskHub() {
             {/* Error state */}
             {loadError && (
               <LoadError
-                what="your tasks"
+                className={viewMode === 'hub' ? 'pl-4' : 'pl-3'}
+                what={hasMatchingTasks ? 'all your tasks' : 'your tasks'}
                 onRetry={refresh}
                 retrying={loading || loadingMore}
               />

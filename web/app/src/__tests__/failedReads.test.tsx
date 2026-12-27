@@ -393,13 +393,23 @@ it.each([
       taskPage = response;
       requests = [];
       const view = render(page);
-      await screen.findByText('Couldn’t load your tasks');
+      const notice =
+        reason === 'partial'
+          ? 'Couldn’t load all your tasks'
+          : 'Couldn’t load your tasks';
+      await screen.findByText(notice);
+      if (reason === 'partial' && name === 'Tasks') {
+        for (const mode of ['List', 'Hub']) {
+          fireEvent.click(screen.getByRole('button', { name: mode }));
+          expect(screen.getByText(notice)).toBeInTheDocument();
+        }
+      }
       expect(screen.queryByText(empty), reason).toBeNull();
       expect(requests.filter((r) => r.includes('/action-items?'))).toHaveLength(1);
       taskPage = () => Response.json({ action_items: [], has_more: false });
       fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
       expect(await screen.findByText(empty)).toBeInTheDocument();
-      expect(screen.queryByText('Couldn’t load your tasks')).toBeNull();
+      expect(screen.queryByText(notice)).toBeNull();
       view.unmount();
     }
 
@@ -612,6 +622,7 @@ it('does not claim that nothing matches beyond the task scan limit', async () =>
     if (offset === 1500) expect(requests.at(-1)).toContain('limit=499');
   }
   expect(screen.queryByText(/No tasks match/)).toBeNull();
+  expect(screen.getByText('Couldn’t load your tasks')).toBeInTheDocument();
   expect(screen.queryByText('Load more results')).toBeNull();
 });
 

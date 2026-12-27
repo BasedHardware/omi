@@ -22,16 +22,28 @@ export function ChatHistoryButton() {
 
   if (historyStatus !== 'more' && historyStatus !== 'unavailable') return null;
   return (
-    <Button
-      variant="ghost"
-      disabled={isLoading}
-      onClick={(event) => {
-        const node = nearestVerticalScroller(event.currentTarget);
-        if (node && messages.length) anchor.current = { node, height: node.scrollHeight };
-        void loadOlder();
-      }}
-    >
-      {historyStatus === 'more' ? 'Load more results' : 'Retry'}
-    </Button>
+    <div className="flex flex-wrap items-center justify-center gap-x-2 text-sm text-text-secondary">
+      {historyStatus === 'unavailable' && !isLoading && (
+        <span role="alert">
+          Couldn’t load {messages.length ? 'older messages' : 'messages'}
+        </span>
+      )}
+      <Button
+        variant="ghost"
+        disabled={isLoading}
+        onClick={(event) => {
+          const node = nearestVerticalScroller(event.currentTarget);
+          if (node && messages.length)
+            anchor.current = { node, height: node.scrollHeight };
+          void loadOlder();
+        }}
+      >
+        {isLoading
+          ? 'Loading…'
+          : historyStatus === 'more'
+          ? 'Show older messages'
+          : 'Retry'}
+      </Button>
+    </div>
   );
 }

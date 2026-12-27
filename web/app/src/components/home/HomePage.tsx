@@ -85,8 +85,11 @@ export function HomePage() {
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [openGoalId, setOpenGoalId] = useState<string | null>(null);
-  // A message id stays put when older history is prepended.
-  const [historyEnd, setHistoryEnd] = useState<string | null>(null);
+  // Remember how many live messages predate this exchange. A history retry
+  // can prepend older rows and replace temporary ids in the same read.
+  const [exchangeOffset, setExchangeOffset] = useState<number | null>(null);
+  const beginExchange = () =>
+    setExchangeOffset((current) => current ?? messages.length - chat.historyLength);
   const askRef = useRef<ChatComposerHandle>(null);
   const currentsRef = useRef<HTMLDivElement>(null);
   const { ref: scrollRef, edges } = useScrollEdges<HTMLDivElement>();
@@ -106,7 +109,7 @@ export function HomePage() {
   useEffect(() => {
     let active = true;
     readerOwnsViewportRef.current = false;
-    setHistoryEnd(null);
+    setExchangeOffset(null);
     void loadHistoryRef.current().finally(() => {
       if (!active || readerOwnsViewportRef.current) return;
       window.requestAnimationFrame(() => {
@@ -132,7 +135,7 @@ export function HomePage() {
   }, []);
 
   const handleSend = async (text: string, files: MessageFile[]): Promise<boolean> => {
-    setHistoryEnd((current) => current ?? messages.at(-1)?.id ?? '');
+    beginExchange();
     return sendMessage(
       text,
       files.map((file) => file.id),
@@ -143,11 +146,8 @@ export function HomePage() {
 
   const name = firstName(user?.displayName);
   const exchangeStart =
-    historyEnd === null
-      ? messages.length
-      : messages.findIndex((m) => m.id === historyEnd) + 1;
-  const historyMessages =
-    historyEnd === null ? messages : messages.slice(0, exchangeStart);
+    exchangeOffset === null ? messages.length : chat.historyLength + exchangeOffset;
+  const historyMessages = messages.slice(0, exchangeStart);
   const exchangeMessages = messages.slice(exchangeStart);
 
   return (
@@ -189,7 +189,7 @@ export function HomePage() {
           onTouchMove={markReaderOwned}
           onPointerDown={markReaderOwned}
         >
-          {isLoading && messages.length === 0 ? (
+          {isLoading && messages.length === 0 && chat.historyStatus !== 'unavailable' ? (
             <div className="mx-auto max-w-3xl px-4 py-5 sm:px-6 sm:py-6">
               <ChatTranscript
                 messages={[]}
@@ -206,7 +206,7 @@ export function HomePage() {
                 chat.historyStatus === 'more') && (
                 <section
                   aria-label="Chat history"
-                  className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-10"
+                  className="mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-6 sm:py-10"
                 >
                   <ChatHistoryButton />
                   <ChatTranscript
@@ -227,7 +227,7 @@ export function HomePage() {
                 transition={{ duration: 0.25 }}
                 className={cn(
                   'mx-auto flex max-w-[560px] flex-col items-center justify-center px-4 py-8 sm:px-6 sm:py-12',
-                  historyMessages.length > 0
+                  historyMessages.length > 0 || chat.historyStatus === 'unavailable'
                     ? 'min-h-[calc(100%-14rem)] scroll-mt-56'
                     : 'min-h-full',
                 )}
@@ -344,7 +344,7 @@ export function HomePage() {
                   )}
                 </section>
               </motion.section>
-              {(historyEnd !== null || isStreaming) && (
+              {(exchangeOffset !== null || isStreaming) && (
                 <section
                   aria-label="Current chat"
                   className="mx-auto flex min-h-full max-w-3xl flex-col justify-end px-4 py-8 sm:px-6 sm:py-10"
@@ -393,7 +393,7 @@ export function HomePage() {
               isActive: isLive,
               level: live.level,
               onStart: () => {
-                setHistoryEnd((current) => current ?? messages.at(-1)?.id ?? '');
+                beginExchange();
                 void live.start();
               },
               onStop: live.stop,

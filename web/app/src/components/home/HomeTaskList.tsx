@@ -46,7 +46,7 @@ export function HomeTaskList({
   }
 
   if (error && !items.length) {
-    return <LoadError what="your tasks" onRetry={onRetry} />;
+    return <LoadError className="pl-3" what="your tasks" onRetry={onRetry} />;
   }
 
   if (items.length === 0 && !hasMore) {
@@ -95,7 +95,7 @@ export function HomeTaskList({
       </ul>
 
       {error ? (
-        <LoadError what="your tasks" onRetry={onRetry} />
+        <LoadError className="pl-3" what="all your tasks" onRetry={onRetry} />
       ) : (
         (hasMore || overflow > 0) && (
           <Link

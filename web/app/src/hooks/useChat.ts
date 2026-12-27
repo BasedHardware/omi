@@ -24,6 +24,8 @@ interface UseChatOptions {
 
 interface UseChatReturn {
   messages: ClientMessage[];
+  /** Number of prepended rows, excluding duplicates and reconciled live turns. */
+  historyLength: number;
   isLoading: boolean;
   isStreaming: boolean;
   streamingText: string;
@@ -45,7 +47,10 @@ interface UseChatReturn {
 export function useChat(options: UseChatOptions = {}): UseChatReturn {
   const { appId, chatSessionId = null } = options;
 
-  const [messages, setMessages] = useState<ClientMessage[]>([]);
+  const [{ messages, historyLength }, setTranscript] = useState({
+    messages: [] as ClientMessage[],
+    historyLength: 0,
+  });
   const [isLoading, setIsLoading] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState('');
@@ -66,7 +71,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
     historyOffset.current = null;
     pending.current = null;
     setHistoryStatus('complete');
-    setMessages([]);
+    setTranscript({ messages: [], historyLength: 0 });
     setError(null);
     setStreamingText('');
     setCurrentThinking('');
@@ -91,7 +96,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
         setHistoryStatus(page.status);
         // New turns may arrive during a read, and can shift the next offset.
         // Prepend only unseen ids; never replace the live end of the thread.
-        setMessages((current) => {
+        setTranscript(({ messages: current, historyLength }) => {
           // A send returns the reply's id, but the question still has a
           // temporary id. Match it to the question before that same reply,
           // so repeated questions and unsaved turns stay distinct.
@@ -105,13 +110,15 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
           });
           const seen = new Set(live.map((message) => message.id));
           const older = page.items.filter((message) => !seen.has(message.id));
-          return [...older.reverse(), ...live];
+          return {
+            messages: [...older.reverse(), ...live],
+            historyLength: historyLength + older.length,
+          };
         });
       } catch (err) {
         if (!isCurrent()) return;
         console.error('Failed to load message history:', err);
         setHistoryStatus('unavailable');
-        setError('Failed to load message history');
       } finally {
         if (isCurrent()) {
           pending.current = null;
@@ -177,7 +184,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
         ask_for_nps: false,
       };
 
-      setMessages((prev) => [...prev, userMessage]);
+      setTranscript((prev) => ({ ...prev, messages: [...prev.messages, userMessage] }));
 
       let accumulatedText = '';
 
@@ -201,7 +208,10 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
               case 'done':
                 // Replace streaming text with final message
                 if (chunk.message) {
-                  setMessages((prev) => [...prev, chunk.message!]);
+                  setTranscript((prev) => ({
+                    ...prev,
+                    messages: [...prev.messages, chunk.message!],
+                  }));
                 }
                 setStreamingText('');
                 setCurrentThinking('');
@@ -239,7 +249,10 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
             memories: [],
             ask_for_nps: false,
           };
-          setMessages((prev) => [...prev, partialMessage]);
+          setTranscript((prev) => ({
+            ...prev,
+            messages: [...prev.messages, partialMessage],
+          }));
         }
       } finally {
         if (isCurrent()) {
@@ -268,7 +281,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
       setIsStreaming(false);
       setStreamingText('');
       setCurrentThinking('');
-      setMessages([]);
+      setTranscript({ messages: [], historyLength: 0 });
       historyOffset.current = 0;
       setHistoryStatus('complete');
     } catch (err) {
@@ -304,7 +317,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
         app_id: appId,
       }));
 
-      setMessages((current) => [...current, ...optimistic]);
+      setTranscript((prev) => ({ ...prev, messages: [...prev.messages, ...optimistic] }));
       setError(null);
 
       const isCurrentSession = cacheSession();
@@ -330,6 +343,7 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
 
   return {
     messages,
+    historyLength,
     isLoading,
     isStreaming,
     streamingText,

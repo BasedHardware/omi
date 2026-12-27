@@ -142,8 +142,8 @@ export function ChatPanel() {
 
   // Prepending older history must not scroll the reader back to the bottom.
   const newest = messages.at(-1)?.id;
-  const empty =
-    messages.length === 0 && !isLoading && chat.historyStatus !== 'unavailable';
+  const noMessages = messages.length === 0 && chat.historyStatus !== 'unavailable';
+  const empty = noMessages && !isLoading;
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [newest, streamingText]);
@@ -496,7 +496,7 @@ export function ChatPanel() {
                 )}
 
                 {/* Loading state when fetching history */}
-                {isLoading && messages.length === 0 && (
+                {isLoading && noMessages && (
                   <div className="flex justify-center py-8">
                     <div className="flex gap-1">
                       <div
