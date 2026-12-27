@@ -14,7 +14,10 @@ import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_row.dart';
 
 final _rowStart = RegExp(r'\{"(?:timer_start|file_path)"');
-final _mark = RegExp(r'"recovered_orphan"\s*:\s*(?!(?:false|null)\b)');
+// The key that says a row was restored, also with one wrong or missing letter.
+const _key = 'recovered_orphan';
+final _markKey = '"(?:${[for (var i = 0; i < _key.length; i++) _key.replaceRange(i, i + 1, '.?')].join('|')})"';
+final _marked = RegExp(_markKey), _mark = RegExp('$_markKey' r'\s*:\s*(?!(?:false|null)\b)');
 final _filePath = RegExp(r'"file_path"\s*:\s*("(?:[^"\\]|\\.)*")');
 final _time = RegExp(r'\d{10,}');
 // What tells which recording a damaged row is about: its start time, or an audio file name with one.
@@ -30,7 +33,7 @@ final _tail = RegExp(r'^\s*(?:,\s*|\].*)?$', dotAll: true);
 /// Collects the [waiting] among the audio [files] in Documents. Unless this phone has [restored] recordings, a damaged
 /// row is no sign of one: then only a mark that can still be read counts.
 class WaitingAudioScan {
-  WaitingAudioScan(Iterable<String> files, {required bool restored}) : _restored = restored {
+  WaitingAudioScan(Iterable<String> files, {required this.restored}) {
     for (final file in files) {
       _files[walStoredFileKey(file)] = file;
       for (final time in _timesIn(file)) {
@@ -39,7 +42,7 @@ class WaitingAudioScan {
     }
   }
 
-  final bool _restored;
+  final bool restored;
   final _files = <String, String>{}, _byTime = <String, Set<String>>{};
   final waiting = <String>{};
 
@@ -56,8 +59,8 @@ class WaitingAudioScan {
     }
     var at = _head.firstMatch(text)?.end ?? 0, row = at, unnamed = false;
     void damaged(String part) {
-      final marked = part.contains('"recovered_orphan"');
-      if ((unfinished || !_restored) && !marked) return;
+      final marked = _marked.hasMatch(part);
+      if ((unfinished || !restored) && !marked) return;
       if (_subject.hasMatch(part)) {
         waiting.addAll(_aboutTimesIn(part).difference(marked ? const {} : listed));
       } else {
@@ -105,10 +108,10 @@ class WaitingAudioScan {
         writtenAt: writtenAt);
   }
 
-  /// One stored row of the SQLite index that is marked or damaged.
+  /// One stored row of the SQLite index.
   void stored(String? filePath, int timerStart, String payload) {
     final columns = '"timer_start":$timerStart,"file_path":${jsonEncode(filePath ?? '')}';
-    if (_row(payload, {}, columns) || !_restored && !payload.contains('"recovered_orphan"')) return;
+    if (_row(payload, {}, columns) || !restored && !_marked.hasMatch(payload)) return;
     waiting.addAll(_aboutTimesIn('$columns $payload'));
   }
 
@@ -121,14 +124,25 @@ class WaitingAudioScan {
     } catch (_) {
       return false;
     }
-    final paths = _filePath.allMatches('$text $columns').map((path) => '${jsonDecode(path[1]!)}'.split('/').last);
+    final paths = [
+      for (final path in _filePath.allMatches('$text $columns')) '${jsonDecode(path[1]!)}'.split('/').last,
+    ];
     final files = [
       for (final name in paths)
         if (_files[walStoredFileKey(name)] case final file?) file,
     ];
-    final waits = _mark.hasMatch(text) && (row as Map)['owner_proven'] != true;
-    (waits ? waiting : listed).addAll(files);
-    return !waits || paths.isNotEmpty;
+    final fields = row as Map;
+    if (!_mark.hasMatch(text) || fields['owner_proven'] == true) {
+      listed.addAll(files);
+      return true;
+    }
+    waiting.addAll(files);
+    // A damaged name leads nowhere or to another recording. The start times then still tell which one it was.
+    final start = '${fields['timer_start']}';
+    if (files.length < paths.length || !files.every((file) => _timesIn(file).contains(start))) {
+      waiting.addAll(_aboutTimesIn([start, columns, ...paths].join(' ')));
+    }
+    return paths.isNotEmpty;
   }
 
   Set<String> _aboutTimesIn(String text) => {for (final time in _timesIn(text)) ...?_byTime[time]};

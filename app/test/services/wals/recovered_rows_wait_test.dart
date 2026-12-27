@@ -13,6 +13,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
+import 'package:omi/services/playback/local_wal_audio_source.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -788,6 +789,14 @@ void main() {
       'no start time': (row) => without(row, '"timer_start":$start,'),
       'a missing quote': (row) => without(row, '"codec'),
       'its own end missing': (row) => row.substring(0, row.length - 1),
+      // These still read as JSON, and the last three as a row.
+      'neither the mark nor the codec': (row) =>
+          without(without(row, '"recovered_orphan":true,'), '"codec":"opus_fs320",'),
+      'no mark and a word where a number belongs': (row) =>
+          without(row, '"recovered_orphan":true,').replaceFirst('"seconds":1', '"seconds":"x"'),
+      'a wrong letter in the mark': (row) => row.replaceFirst('recovered_orphan', 'recovered_orphxn'),
+      'a wrong letter in its file name': (row) => row.replaceFirst('audio_pendant', 'audio_pendanx'),
+      'the time of another recording in its file name': (row) => row.replaceFirst(name(0), name(1000)),
     };
     for (final MapEntry(key: damage, value: change) in damages.entries) {
       for (final second in ['no', 'own', 'next']) {
@@ -806,23 +815,26 @@ void main() {
           await inStore(0, change);
           // A row SQLite took in after the import is in no other copy.
           if (sqlite) await File('${dir.path}/wals_backup.json').copy('${dir.path}/wals.json');
+          await restoredBefore();
           await withoutMarks();
           SharedPreferencesUtil().uid = second == 'next' ? 'next' : 'owner';
           online = true;
           later = true;
           // SQLite gives out no row at all while the text of one is broken. JSON goes back to its copy.
-          final loads = !sqlite || !damage.contains('missing');
+          final loads = !sqlite || !damage.contains('missing'), other = damage.contains('another recording');
           LocalWalSyncImpl? phone;
           for (var i = 0; i < 2; i++) {
             phone = await launch(phone, loads);
-            expect(waitingNames(), {name(0)});
+            // The name in the row waits as well, also when it leads nowhere.
+            expect(waitingNames().where((mark) => File('${dir.path}/$mark').existsSync()),
+                {name(0), if (other) name(1000)});
             expect(files(await phone.getAllWals()), isNot(contains(name(0))));
             expect(await exported(phone), isNot(contains(name(0))));
             await syncAll(phone);
             await phone.applySyncedCopyRetention();
             await phone.reclaimOrphanAudio();
           }
-          expect(sent, second == 'next' || !loads ? isEmpty : [name(1000)]);
+          expect(sent, second == 'next' || !loads || other ? isEmpty : [name(1000)]);
           expect(await audio(0).exists(), isTrue);
 
           if (loads) {
@@ -1450,6 +1462,30 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     expect(view.currentPlayingId, isNull);
+  });
+
+  test('the conversation player plays nothing more of a recording that waits, also not what it decoded before',
+      () async {
+    await audio(0).writeAsBytes([4, 0, 0, 0, 17, 18, 19, 20]);
+    final wal = Wal.fromJson(row(0, {'codec': 'pcm16'}));
+    final cache = LocalWalWavCache(tempDirectory: () async => dir.path);
+    addTearDown(cache.dispose);
+    final source = LocalWalAudioSource(wal, cache);
+    Future<List<int>> played() async => [for (final part in await (await source.request(44)).stream.toList()) ...part];
+    expect(await played(), [17, 18, 19, 20]);
+    expect(await played(), [17, 18, 19, 20]);
+    await WaitingAudioFile.append([name(0)]);
+    await expectLater(played(), throwsStateError);
+    expect(await cache.wavFor(wal), isNull);
+
+    // The mark comes while the file is being decoded.
+    await marks().delete(recursive: true);
+    final decoding = Completer<File?>(), slow = LocalWalWavCache(decoder: (_, __) => decoding.future);
+    final wav = slow.wavFor(wal);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await WaitingAudioFile.append([name(0)]);
+    decoding.complete(audio(0));
+    expect(await wav, isNull);
   });
 
   test('a start that never answers ends the wait too', () async {

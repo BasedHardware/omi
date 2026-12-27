@@ -658,10 +658,11 @@ class WalSqliteStore {
         .map((row) => row['file_path'] as String);
   }
 
-  /// Hands [scan] every row that can be about a file without a proven owner: marked ones and damaged ones.
+  /// Hands [scan] every row that can be about a file without a proven owner. Whether a row is damaged only its decoder
+  /// can tell, so on a phone that ever restored that is all of them; elsewhere only marked ones count.
   void scanWaiting(WaitingAudioScan scan) {
-    for (final row in _db.select('SELECT file_path, timer_start, CAST(payload_json AS BLOB) payload FROM wals '
-        "WHERE instr(payload_json, 'recovered_orphan') > 0 OR NOT json_valid(payload_json)")) {
+    for (final row in _db.select('SELECT file_path, timer_start, CAST(payload_json AS BLOB) payload FROM wals'
+        "${scan.restored ? '' : " WHERE instr(payload_json, 'recovered_orphan') > 0"}")) {
       scan.stored(row['file_path'] as String?, row['timer_start'] as int,
           utf8.decode(row['payload'] as List<int>, allowMalformed: true));
     }

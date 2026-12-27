@@ -53,16 +53,20 @@ class LocalWalWavCache {
   final Map<String, Future<File?>> _decoded = {};
   bool _disposed = false;
 
-  Future<File?> wavFor(Wal wal) {
-    if (_disposed) return Future.value(null);
-    return _decoded[wal.id] ??= () async {
+  /// Null too for a recording that waits for its owner. Asked on every call, so also for a WAV that is already there.
+  Future<File?> wavFor(Wal wal) async {
+    final path = await Wal.getFilePath(wal.filePath);
+    bool waits() => path != null && WaitingAudioFile.waits(path);
+    if (_disposed || waits()) return null;
+    final file = await (_decoded[wal.id] ??= () async {
       final file = await _decoder(wal, await _tempDirectory());
       if (_disposed && file != null) {
         unawaited(file.delete().then((_) {}, onError: (_) {}));
         return null;
       }
       return file;
-    }();
+    }());
+    return waits() ? null : file;
   }
 
   /// Starts decoding [wal] without waiting, so the next file is ready before playback reaches it.

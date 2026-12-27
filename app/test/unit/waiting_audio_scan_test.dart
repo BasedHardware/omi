@@ -76,14 +76,38 @@ void main() {
   test('damage at every byte of a marked row, and what stays free', () {
     final marked = row(0, mark: true), text = index([row(1), marked, row(2)]);
     final from = text.indexOf(marked), readable = text.indexOf('"on_device_conversation"', from);
-    for (final wrong in ['', '\u0000', '"', '{', '}', '[', r'\', ':', ',']) {
+    for (final wrong in ['', '\u0000', '"', '{', '}', '[', r'\', ':', ',', 'x', '7']) {
       for (var at = from; at < from + marked.length; at++) {
         final broken = text.replaceRange(at, at + 1, wrong), names = copy(broken);
-        // The words inside the row and a changed letter in a key leave a row that reads as whole.
-        if (!_reads(broken)) expect(names, contains(0), reason: '$at "$wrong"');
+        expect(names, contains(0), reason: '$at "$wrong"');
         if (at < readable && !_reads(broken)) expect(names, isNot(contains(3)), reason: '$at "$wrong"');
+        final payload = marked.replaceRange(at - from, at - from + 1, wrong);
+        expect(waiting((scan) => scan.stored(file(0), start, payload)), contains(0), reason: 'SQLite $at "$wrong"');
       }
     }
+  });
+
+  test('a damaged name leads to no other recording of that phone, and a whole one to no neighbour', () {
+    const neighbour = 'audio_other_opus_fs320_16000_1_fs320_$start.bin';
+    Set<String> scanned(String text) =>
+        (WaitingAudioScan([file(0), file(1), neighbour], restored: true)..copy(text)).waiting;
+    expect(scanned(index([row(0, mark: true)])), {file(0)});
+    // Which of the two it was, nobody can say.
+    expect(
+        scanned(index([
+          row(0, mark: true, more: {'file_path': 'audio_pendanx_$start.bin'})
+        ])),
+        {file(0), neighbour});
+    expect(
+        scanned(index([
+          row(0, mark: true, more: {'file_path': file(1)})
+        ])),
+        {file(0), file(1), neighbour});
+    expect(
+        scanned(index([
+          row(0, mark: true, more: {'timer_start': 1})
+        ])),
+        {file(0), neighbour});
   });
 
   test('a row that tells nothing makes the recordings wait that its copy does not list and that are older', () {

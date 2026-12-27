@@ -843,10 +843,11 @@ restores nothing when it cannot. A row goes only when its mark is there. Nothing
 explicit release of a proven recording. A recording that has a mark but no row (the app was killed, or the save failed)
 goes on waiting and is not recovered again.
 
-Every upload, erasure, playback and export asks the disk right before it touches the file (`WaitingAudioFile.waits`);
-only a missing mark is a no. Lists use the marks in memory (`WalWaitingAudio`): `_walAdmittedAtLoad` at load and before
-an upload, the readers of older history when their answer arrives, retention, reclaim, export and the account purge. A
-row that calls itself a playback copy but names a file in Documents waits like any other.
+Every upload, erasure, playback and export asks the disk right before it touches the file (`WaitingAudioFile.waits`),
+the players also before a WAV they decoded earlier; only a missing mark is a no. Lists use the marks in memory
+(`WalWaitingAudio`): `_walAdmittedAtLoad` at load and before an upload, the readers of older history when their answer
+arrives, retention, reclaim, export and the account purge. A row that calls itself a playback copy but names a file in
+Documents waits like any other.
 
 Versions up to 1.0.622 restored without a mark. `WalFileManager._markRestoredRows` makes those marks from what the index
 still says (`utils/waiting_audio_scan.dart`), before anything reads, repairs, imports or rewrites it: wal_index.sqlite
@@ -854,8 +855,12 @@ and every JSON copy (current, backup, journal, `.tmp`, set aside as damaged). It
 budget changed since, because a version without marks may have restored in between. A damaged row counts as one without a
 proven owner: every recording with a start time in it waits, and when it no longer tells what it is about, every older
 recording that its copy does not list in a whole row. That holds only on a phone that has a restore budget, so one that
-ever restored; elsewhere, and in a write that never ended, only a readable mark counts. A row behind the end of a copy
-that was cut off cannot be known. If a copy cannot be read or a mark not be written, no index loads.
+ever restored; elsewhere, and in a write that never ended, only a readable mark counts. Damaged is what the row decoder
+refuses, in SQLite as in JSON, so every stored row is read once. A mark counts with one wrong or missing letter. When the
+file name of a marked row leads nowhere, or to a recording with another start time, the recordings with its start time
+wait too. Not known can be: a row behind the end of a copy that was cut off, a mark that is gone from a row that is whole
+otherwise, and a name that became the one of another recording of the same second. If a copy cannot be read or a mark not
+be written, no index loads.
 
 While the marks cannot be read every file waits, ordinary ones too: nothing is listed, sent or erased, and at a start the
 index does not load. Sound still in memory is no file yet and goes on being recorded. A pull, a return to the app, an
