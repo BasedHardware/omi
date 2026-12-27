@@ -28,7 +28,10 @@ async def discard(controller: Any, cid: str, sid: str, *, wait: bool = True) -> 
 
 
 async def _discard(controller: Any, cid: str, sid: str) -> None:
-    """Publish the close barrier first. The transaction still decides whether the row is empty."""
+    """Publish the close barrier first. Each transaction still decides whether the row is ours and empty.
+
+    A reconnecting socket without a client ID resumes the newest open row, which can be this one.
+    """
     host = controller.host
     if host.state.current_conversation_id == cid:
         return
@@ -36,9 +39,20 @@ async def _discard(controller: Any, cid: str, sid: str) -> None:
     deleted = False
     try:
         token = controller.batch_producer_token(cid)
-        await host.persistence.call(close_server_batch_audio, uid, cid, **({'producer_token': token} if token else {}))
+        await host.persistence.call(
+            close_server_batch_audio,
+            uid,
+            cid,
+            creator_session=sid,
+            **({'producer_token': token} if token else {}),
+        )
         deleted = await host.persistence.call(
-            lifecycle.delete_empty_recording_conversation, uid, cid, sid, allow_empty_server_batch=True
+            lifecycle.delete_empty_recording_conversation,
+            uid,
+            cid,
+            sid,
+            allow_empty_server_batch=True,
+            creator_only=True,
         )
     except Exception as error:
         logger.warning('event=v3_recording_rotation outcome=successor_cleanup_failed type=%s', type(error).__name__)
@@ -88,7 +102,9 @@ async def generation_cleanup(
     controller: Any, previous_id: str | None, *, wrapped: bool
 ) -> AsyncIterator[GenerationCleanup]:
     # A holder must get back to its five-second poll before the returning phone stops waiting.
-    budget = 2 if wrapped and previous_id and controller.batch_producer_token(previous_id) else None
+    # Leaving an unwritable row runs outside that poll, so it keeps its full time.
+    bounded = wrapped and controller._rotation_bounded
+    budget = 2 if bounded and previous_id and controller.batch_producer_token(previous_id) else None
     deadline = asyncio.timeout(budget)
     cleanup = GenerationCleanup(controller, deadline)
     failed = True

@@ -156,6 +156,7 @@ class LiveConversationController:
         self._supersede_lock = asyncio.Lock()
         self._rotation_task: asyncio.Task[Any] | None = None
         self._rotation_successor: str | None = None
+        self._rotation_bounded = False
         self._batch_producer_tokens: dict[str, str] = {}
         self._batch_renewed_at: datetime | None = None
         self._epoch: lifecycle_epoch.EpochState | None = None
@@ -1548,18 +1549,21 @@ class LiveConversationController:
         before it seals. A failed successor keeps the current recording and backs off.
         """
         await self.host.transcripts.flush_speaker_assignments(previous_id)
-        if not await self._supersede_recording(previous_id):
+        if not await self._supersede_recording(previous_id, bounded=True):
             return
         self._unsealed_rotations[previous_id] = _PendingSeal(self.clock(), timeout_rollover)
         self._rotation_retry_at = None
         await self._seal_rotated()
 
-    async def _supersede_recording(self, previous_id: str, *, v3_continuation: bool = True) -> bool:
+    async def _supersede_recording(
+        self, previous_id: str, *, v3_continuation: bool = True, bounded: bool = False
+    ) -> bool:
         """Switch to a successor and retarget late audio; False when this call did not switch."""
         async with self._supersede_lock:
             if self.host.state.current_conversation_id != previous_id:
                 return False
             self._rotation_task = asyncio.current_task()
+            self._rotation_bounded = bounded
             try:
                 return await self._supersede_recording_locked(previous_id, v3_continuation=v3_continuation)
             finally:

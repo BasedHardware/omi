@@ -3,6 +3,7 @@
 import asyncio
 import os
 from copy import deepcopy
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -286,3 +287,87 @@ async def test_rejected_batch_row_uses_transactional_content_checks(monkeypatch,
             assert session.get('lifecycle_phase') == 'in_progress'
     finally:
         client.close()
+
+
+@pytest.mark.parametrize('adopted', [False, True])
+@pytest.mark.parametrize('refusal', ['attempts', 'policy'])
+async def test_reconnecting_socket_keeps_the_rejected_row_it_resumed(monkeypatch, refusal, adopted):
+    """Without a client ID, a reconnect resumes the newest open row while cleanup is still waiting."""
+    if os.environ.get('FIRESTORE_EMULATOR_HOST', '').rpartition(':')[0] not in ('127.0.0.1', 'localhost', '[::1]'):
+        pytest.skip('requires a loopback Firestore emulator')
+    delete = lifecycle.delete_empty_recording_conversation
+    controller, _, _, _, written, _ = await reject(monkeypatch)
+    monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', delete)
+    monkeypatch.setattr(conversations, 'delete_conversation_photos', lambda *_: None)
+    monkeypatch.setattr(recording_sessions, 'invalidate_people_stats_cache', lambda *_: None)
+    monkeypatch.setattr(typesense_index, 'delete_conversation_index_doc', lambda *_: None)
+    client = Client(project='demo-listen-' + uuid4().hex[:12])
+    monkeypatch.setattr(conversations, 'db', client)
+    rows = client.collection('users').document('u').collection('conversations')
+    host = controller.host
+    host.state.current_conversation_id = host.client_conversation_id = host._policy_resume_candidate = None
+    host.recording_session_id = 'first-socket'
+    host.server_batch_only = refusal == 'policy'
+    if refusal == 'policy':
+        host.private_cloud_sync_enabled = False
+    started, ticks = controller.clock(), iter(range(10**6))
+    controller.clock = lambda: started + timedelta(milliseconds=next(ticks))
+    call, release = host.persistence.call, asyncio.Event()
+
+    async def persist(fn, *args, **kwargs):
+        if fn is lifecycle.open_live_recording_session:
+            return fn(*args, **kwargs, firestore_client=client)
+        if fn is lifecycle.create_in_progress_conversation:
+            result = await call(fn, *args, **kwargs)
+            rows.document(written[-1]['id']).set(written[-1])
+            return result
+        if fn is server_batch_audio.close_server_batch_audio:
+            await release.wait()
+            return fn(*args, **kwargs, firestore_client=client)
+        if fn is delete:
+            return fn(*args, **kwargs, firestore_client=client)
+        return await call(fn, *args, **kwargs)
+
+    host.persistence.call = persist
+    try:
+        if refusal == 'policy':
+            await controller.prepare()
+            assert host.state.close_code == 1013
+        else:
+            with pytest.raises(WebSocketException):
+                await controller.prepare()
+        found = conversations.get_in_progress_conversation('u')
+        assert found['id'] == written[-1]['id']
+        if adopted:
+            binding = lifecycle.open_live_recording_session('u', 'second-socket', found['id'], firestore_client=client)
+            assert binding['conversation_id'] == found['id'] and not binding['requires_rollover']
+        release.set()
+        await finish_cleanup()
+        left = {row.id: row.to_dict() for row in rows.stream()}
+        assert set(left) == ({found['id']} if adopted else set())
+        if adopted:
+            assert not left[found['id']].get('server_batch_audio_closed')
+    finally:
+        release.set()
+        client.close()
+
+
+@pytest.mark.parametrize('poll', [True, False])
+async def test_only_the_lifecycle_split_is_timed(monkeypatch, poll):
+    controller, current, *_ = await timeout_split(monkeypatch)
+    monkeypatch.setattr(controller, 'batch_producer_token', lambda cid: 'holder' if cid == current else None)
+    controller.process_conversation = AsyncMock(return_value=True)
+    call = controller.host.persistence.call
+
+    async def slow(fn, *args, **kwargs):
+        if fn is lifecycle.create_in_progress_conversation:
+            await asyncio.sleep(2.3)
+        return await call(fn, *args, **kwargs)
+
+    controller.host.persistence.call = slow
+    if poll:
+        await controller._rotate_recording(current)
+    else:
+        await controller.rollover_unwritable_conversation(v3_recording=True)
+    await finish_cleanup()
+    assert (controller.host.state.current_conversation_id == current) is poll
