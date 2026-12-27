@@ -187,6 +187,10 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	}
 	emulator.seed(t, c.Given.Firestore)
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
+	var credential string
+	if strings.HasPrefix(c.ID, "developer-goals-") {
+		credential = goalCredential(t, rdb, c)
+	}
 	for key, value := range c.Given.Redis {
 		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
 			t.Fatal(setErr)
@@ -205,12 +209,12 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid)
+	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid, credential)
 
 	started := clock.System{}.Now()
 	got := httptest.NewRecorder()
 	serve(kit.Handler(), got, request(t, c))
-	redisAfter := ownerKeys(ctx, t, rdb, uid)
+	redisAfter := ownerKeys(ctx, t, rdb, uid, credential)
 	if taskIntegrationCase(c.ID) {
 		oauthURLState(t, got, rdb, uid, c.ID, redisAfter)
 	}
@@ -236,7 +240,14 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route,
 		t.Errorf("body\n  go:     %s\n  python: %s", compact(t, body), compact(t, want.Body))
 	}
 	diffKeyed(t, "document", opaqueTokens(in.mask(changed(t, before, after))), opaqueTokens(normal(t, want.FirestoreAfter)), nil)
-	written := strings.ReplaceAll(compact(t, redisChanges(t, redisBefore, redisAfter)), project, projectMark)
+	changes := redisChanges(t, redisBefore, redisAfter)
+	if strings.HasPrefix(c.ID, "developer-goals-") {
+		goalCacheJSON(t, changes, credential)
+		goalCacheJSON(t, want.RedisChanged, credential)
+		maskGoalVersion(t, changes, uid)
+		maskGoalVersion(t, want.RedisChanged, uid)
+	}
+	written := strings.ReplaceAll(compact(t, changes), project, projectMark)
 	diffKeyed(t, "redis key", in.mask(normal(t, json.RawMessage(written))), normal(t, want.RedisChanged), sameRedisEntry)
 	if t.Failed() {
 		t.Logf("shell log:\n%s", kit.Logs())

@@ -381,7 +381,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 }
 
 func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, project string) error {
-	if slices.Contains(names, "developer-cards") {
+	if slices.Contains(names, "developer-cards") || slices.Contains(names, "developer-goals") {
 		if err := b.configureDeveloperAuth(auth); err != nil {
 			return err
 		}

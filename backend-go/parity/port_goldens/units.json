@@ -445,6 +445,21 @@
       "routes": [
         "GET /v1/entities/{entity_id}/page"
       ]
+    },
+    "developer-goals": {
+      "python_sources": [
+        "backend/routers/developer.py",
+        "backend/dependencies.py",
+        "backend/database/goals.py",
+        "backend/utils/goals_response.py"
+      ],
+      "routes": [
+        "GET /v1/dev/user/goals",
+        "GET /v1/dev/user/goals/{goal_id}",
+        "GET /v1/dev/user/goals/{goal_id}/history",
+        "PATCH /v1/dev/user/goals/{goal_id}",
+        "PATCH /v1/dev/user/goals/{goal_id}/progress"
+      ]
     }
   },
   "version": 1

@@ -6,9 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/devapistore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
 	mcpscopes "github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -75,4 +78,12 @@ func (b *batch) developerCards() (apix.Unit, error) {
 		return b.Take(ctx, limit, key)
 	}
 	return developer.Cards(read, take, fences), nil
+}
+
+func (b *batch) developerGoals() (apix.Unit, error) {
+	fences := developer.Fences{Cutover: developerFence("ACCOUNT_CUTOVER_ENFORCEMENT"), Directory: developerFence("DIRECTORY_ROUTING_MODE"), DailyCap: developerFence("LADDER_V1_MCP_DAILY_CAPS_ENABLED")}
+	take := func(ctx context.Context, _ apix.Call, limit apix.RateLimit, key string) (apix.Count, error) {
+		return b.Take(ctx, limit, key)
+	}
+	return developer.Goals(goalstore.New(b.docs, clock.System{}, uuid.NewString, b.itemStore().Invalidator()), take, fences), nil
 }
