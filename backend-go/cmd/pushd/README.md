@@ -32,7 +32,7 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | Failure closes | Malformed binary frames normally close 1003 after drain. Text messages and array or object close phases raise Python application errors and close 1011. A frame over `PUSHD_MAX_FRAME_BYTES` (default 16 MiB) closes 1009 with an empty reason. `PUSHD_RECEIVE_TIMEOUT` must be positive; no frame for that interval (default 300 s) closes 1011. | `TestInvalidFrameCloseCodesMatchPython`, `TestOversizedFrameClosesWith1009`, `TestSilentUpstreamClosesWith1011AfterReceiveTimeout` |
 | Backpressure | A stuck audio consumer evicts the oldest optional audio. Capture keeps reading, and the drain is bounded by `PUSHD_DRAIN_TIMEOUT` plus 5 s. | `TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded` |
 | Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers; `pushd drain` (the preStop hook) calls it. The hook waits for Python’s 20 s deregistration, uniform 0–180 s restart flags (PUSHER_DRAIN_JITTER_SECONDS), and up to 25 s for acknowledgements. Each socket finishes its next frame before 1012. Without preStop, SIGTERM staggers 1012 restart closes over the last half of `PUSHD_SHUTDOWN_GRACE` (at most 5 s), then drains queues. Zero grace closes immediately. A listener failure runs the same drain and returns the listener error. | `TestPreStopUsesFullPythonWindow`, `TestPreStopClosesBetweenFrames`, `TestPreStopWaitsForJitterAndAcknowledgement`, `TestShutdownClosesOpenSocketsWith1012`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains`, `TestListenerErrorStillDrainsOpenSocketsAndKeepsTheError` |
-| Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. `PUSHD_MODE=serve` refuses to start when `PUSHD_MAX_SESSIONS` × per-socket worst case (20 MiB with live custody, plus 8 MiB with live audio apps or audio webhook) exceeds `PUSHD_POD_MEMORY_LIMIT_BYTES` (the container limit through the downward API; default 512 MiB) less 128 MiB. Shadow never applies it. | `TestHundredsOfSessionsFitTheMemoryBudget`, `TestServeMemoryBudgetRefusesSessionsThePodCannotHold`, `TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow` |
+| Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. `PUSHD_MODE=serve` refuses to start when `PUSHD_MAX_SESSIONS` × per-socket buffer allowance (20 MiB with live custody, plus 8 MiB with live audio apps or audio webhook) exceeds `PUSHD_POD_MEMORY_LIMIT_BYTES` (the container limit through the downward API; default 512 MiB) less 128 MiB. This check excludes inbound messages. See the [serve blockers](#blockers-before-routing-any-connection). Shadow never applies it. | `TestHundredsOfSessionsFitTheMemoryBudget`, `TestServeMemoryBudgetRefusesSessionsThePodCannotHold`, `TestServeMemoryBudgetReadsThePodLimitAndNeverRefusesShadow` |
 | Config | Defaults to shadow mode with fixed settings. Bad values fail at startup. Live settings need Redis and a Firestore project, and refuse a production database outside `based-hardware`. | `TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase` |
 | Serve gate | `PUSHD_MODE=serve` needs live settings, live developer webhooks, live FCM, live app integrations, live speaker learning and live custody, and is refused while any port lacks a production adapter; the refusal names each. Live webhooks and live custody are refused in shadow mode; live custody needs its bucket and key. | `TestServeRequiresLiveAdaptersAndSufficientMemory`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase`, `TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey` |
 | Live adapters | Live settings and developer webhooks are wired to their ports and measured: `omi_pushd_settings_reads_total{result}`, `omi_pushd_firestore_reads_total{op}`, `omi_pushd_dev_webhook_deliveries_total{webhook,outcome}`, `omi_pushd_dev_webhook_attempts_total{webhook,result}`, `omi_pushd_port_seconds{port,result}`. | `TestLiveAdaptersAreWiredAndMeasured` |
@@ -47,9 +47,9 @@ Python's `_validate_static_capabilities` checks the capabilities of a serving re
 | Custody harness | On the integrated C1 buffer, C2 store, owner fence and writer: heap per private-cloud socket with a 59 s 16 kHz window open while 64 drains are retained; 12 fence reads per committed window with regional routing off on the emulator (`omi_pushd_firestore_reads_total{op="custody_<kind>"}`, the owner's ceiling), with C2's token reads metered apart (`custody_token_<kind>`); release and settled abandon on real rows. | `TestPrivateCloudCustodyMemoryHarness`, `TestIntegratedCustodyReadsPerWindowAndRelease` |
 | Custody gates | `PUSHD_CUSTODY=live` refuses to start until `RECORD_PRODUCER_PROOF_COVERAGE=pusher,pushd`, so record seal repair lists pushd pods before a pushd producer token can exist (custody C0, SCA-8598 rev 5; the key is set only after C0 SERVING, its 24 h readback and the permanent floor). It refuses `LIVE_PRIVACY_LEASE=serve` and reads the existing Python framing, compression, record-close and PCM admission settings. Regional raw-live requires both `PUSHD_REGIONAL_RAW_LIVE=on` (default off) and `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true`, with a distinct `BUCKET_AUDIO_CANONICAL_REGIONAL`. | `TestRegionalRawLiveOptInLiftsOnlyItsOwnGate`, `TestLiveCustodyIsRefusedUntilProducerProofCoversPushd`, `TestLiveCustodyRefusesPythonCustodyFlagsItDoesNotPort` |
 
-The chart scrapes `GET /metrics` without credentials in every mode. Setting
-`METRICS_SECRET` requires the scraper to send the matching bearer token.
-`TestPythonMetricsRoute` checks configured-secret FastAPI responses including status, media
+Serve mode requires [authenticated scrapes](#blockers-before-routing-any-connection).
+Shadow and mirror allow unauthenticated scrapes when the variable is unset.
+`TestPythonMetricsRoute` checks eleven FastAPI responses including status, media
 type and error JSON. The process series differ. Python’s names are in parentheses.
 `omi_pushd_active_ws_connections` (`pusher_active_ws_connections`),
 `omi_pushd_queue_drops_total` and `omi_pushd_queue_dropped_bytes_total` (same `queue`
@@ -70,7 +70,7 @@ the reference trace. Both runs include a deliberate retry-state mismatch to
 check that the comparison detects it.
 
 The [ordered requests](testdata/routes.json) exercise readiness, rejected and
-repeated drains, and liveness. The runner compares HTTP status, JSON body and
+repeated drains, and liveness. The runner compares HTTP status, media type, body bytes, length and
 drain state after each request. It loads just the Python route definitions
 with an isolated readiness gate, and calls Go's router with `httptest`.
 This covers neither service startup and middleware nor WebSocket delivery.
@@ -368,3 +368,86 @@ not claimed here.
 ## Socket queries
 
 `TestSocketQueryPython` replays Python admission results from `testdata/socket/queries.json`.
+From backend-go, use fresh local stores and the backend Python 3.11 environment.
+The paired runner checks the same queries against Uvicorn and a shadow Go process
+with live settings. It compares close codes, reasons and binary replies, verifies
+unchanged Firestore and Redis contents and an empty Postgres database, then writes
+the Python admission results. Both read one user document and two Redis keys or
+sets for an admitted peer with no apps, webhook or private cloud. Invalid queries
+and pod probes read no stores. Live custody has separate owner and token costs.
+
+## Shutdown and frame sizing
+
+```sh
+go build -o /tmp/pushd ./cmd/pushd
+scripts/with-postgres.sh scripts/with-redis.sh scripts/with-firestore.sh env PYTHONPATH=.:../backend:../backend/testing/e2e ../backend/.venv/bin/python -Bu cmd/pushd/testdata/socket/compare.py /tmp/pushd
+go test -race -count=5 -run 'TestCloseScan|TestResume' ./cmd/pushd
+go test -race -v -run '^$' -bench PodShutdown -benchtime=1x -timeout=12m ./cmd/pushd
+../backend/.venv/bin/python cmd/pushd/testdata/socket/memory.py /tmp/pushd --limit-mib 4096 --message-mib 4 --sessions 140
+```
+
+`TestCloseScanConcurrentDispatch` streams conversation and audio frames across
+three live scans, checking each old producer's commit, clear and seal. The
+blocked-Clear cases separately cover token replacement and disconnect.
+
+`BenchmarkPodShutdown` is a manual loopback check. Three sockets exercise
+`trickle` with known offsets of 1.5, 3 and 4.5 s after deregistration. Each
+flagged socket sends a final partial batch and must receive 1012. Five more
+sockets send audio for 360 s and through deregistration during the real preStop
+request. They then go quiet with a partial batch pending. Cancelling the signal
+context checks staggered SIGTERM closes. Both runs count accepted frames and
+compare every batch byte for byte in order per peer at the webhook sink.
+They do not exercise live custody, a load balancer or external sink outages.
+
+The manual Linux sizing run starts a fresh shadow process per cell. It fails
+if the total server peak RSS exceeds `--limit-mib` in any cell. Omit both
+`--message-mib` and `--sessions` for the original four cells below. Shadow omits
+live custody and optional audio buffers, so a pass against the full pod
+limit provides no assurance that the serve profile fits. Each client sends
+one uncompressed binary 101 message including the 12-byte prefix. A ping between
+fragments confirms the server has read each payload before any client sends FIN.
+The table gives server VmHWM in KiB and the increase over startup RSS divided
+by the socket count, measured on Go 1.27.0 amd64. Client memory is separate.
+
+| Message limit | One socket peak | Increase | 200 sockets peak | Increase per socket |
+| --- | ---: | ---: | ---: | ---: |
+| 4 MiB | 32,108 | 12,716 | 1,985,656 | 9,830.3 |
+| 16 MiB | 58,248 | 38,700 | 7,013,024 | 34,968.2 |
+
+Two Linux arm64 shadow runs with 140 simultaneous 4 MiB messages on Go
+1.27.0 reached 1,400,252 KiB (failed `--limit-mib 48`) and 1,284,356 KiB
+(passed `--limit-mib 4096`). The increase above startup was 1,350 MiB and
+1,237 MiB respectively.
+
+### Blockers before routing any connection
+
+* **Inbound memory.** The production serve profile in
+  `deploy/pushd/values-prod-serve.yaml` allows 140 sockets in 4 GiB.
+  `checkServeMemory` counts 140 × (20 MiB custody + 8 MiB optional audio)
+  plus 128 MiB reserve, leaving **48 MiB** of 4,096 MiB. It omits inbound
+  messages and assembly copies. At the measured 9.6 MiB per socket, simultaneous
+  4 MiB messages would need **about 1,340 MiB** more. This estimate uses the
+  shadow measurement. Allow for concurrent reads alongside live buffers
+  and validate the combined peak before serving.
+* **Metrics authentication.** The chart omits `METRICS_SECRET` and neither
+  `PodMonitoring` nor the custody `PodMonitor` sends credentials. Serve mode
+  returns 401, hiding the custody alert counter. Provision the secret and
+  verify successful scrapes with the matching bearer token on both monitors.
+
+| Socket or shutdown limit | Go default | Production pushd serve profile | Python pusher |
+| --- | --- | --- | --- |
+| Message | 16 MiB | 4 MiB | Uvicorn 16 MiB |
+| Concurrent sockets | 1,000 | 140 | No application cap or Uvicorn concurrency flag |
+| Inbound buffering | One message at a time | Same | Uvicorn queue of 32 |
+| Keepalive | No server pings | Same | 20 s ping and 20 s timeout |
+| Pod memory | 512 MiB serve admission input | 4 GiB hard limit | Production limit 3.5 GiB |
+| Closed drains | 64 | 64 | 32 default, 64 production |
+| preStop client timeout | 230 s | 230 s | Production curl 240 s plus 15 s fallback |
+| SIGTERM | 0 s socket grace, 75 s overall deadline | 10 s socket grace, 85 s overall | Uvicorn closes sockets on TERM, 90 s graceful timeout then lifespan cleanup |
+| Pod termination | No pod timer | 360 s minimum | Production 360 s, LB draining 240 s |
+
+Receive timeout (300 s), background drain (30 s), deregistration (20 s), jitter
+(180 s), acknowledgement wait (25 s) and four concurrent abandons agree.
+See `config.go`, `main.go`, `drain.go`, `drain_registry.go`, `deploy/pushd`,
+Python's `pusher/Dockerfile`, `routers/pusher.py`, `utils/ws_drain.py`,
+`utils/pusher_record_finish.py` and `charts/pusher/prod_omi_pusher_values.yaml`.
