@@ -23,7 +23,8 @@ and the check of that deletion is not still owed to one of the parts, or to a co
 
 **When.** A pending notes pass that could have read the deleted conversation must restart, even if its own transcript
 stayed intact. A live summary that began before the deletion is not stored either. One stored before it goes: it is
-encrypted and only a cache, so its words are not compared, and the open page asks for a new one. After erasure the
+encrypted and only a cache, so its words are not compared, and the open page asks for a new one. The same goes for a
+summary that somebody is opening at that moment (its lease says so). After erasure the
 deletion wakes these conversations. The delayed purge retries a failed wake before it closes the job, up to
 `NEIGHBOUR_ATTEMPTS`. If a deletion stopped before the erasure and nobody repeats it, that purge wakes them too, and
 waits for the work: the deletion marker already keeps the deleted title, transcript, memories and tasks out of the
@@ -31,7 +32,11 @@ prompts. A task that came from a deleted conversation can stay in the list, but 
 `source_conversations` names every conversation a task came from, also when it was accepted from a suggestion. An
 unreadable line or section cannot interrupt the deletion. The marker keeps unfinished checks for the purge.
 
-**Early recordings that are closed.** One under `pre_pairing_quarantine_hold` stays as it is. Any other loses the deleted
+**Conversations this step does not write.** Backfilled and private ones stay as they are, and the marker lists them under
+`blind`. One that Go owns, or an early recording under `pre_pairing_quarantine_hold`, stays on the marker as left: a later
+pass looks at it if that has ended. None of them counts as clean, neither by itself nor in a merge.
+
+**Early recordings that are closed.** One without that hold loses the deleted
 lines like every neighbour and gets a title from its own first words, but no notes are owed: a notes pass skips a closed
 recording, so an owed one would leave it without a summary when Support opens it.
 
@@ -56,6 +61,10 @@ The builder merges two closed conversations only if both are clean of the same d
 conversation stays clean only of what that one was clean of too. The builder leaves the trace of its merge on the
 conversation that went, so a later merge or deletion follows the marker's list to where those conversations are now. If
 that is unknown, or the list is longer than 50, the conversation does not count as clean.
+
+A merge by hand takes over the texts first and the recordings after that. It stops when a text has changed since it was
+read. A deletion between the two leaves the source alone and looks for the merged conversation up to three times, three
+seconds apart, while it still knows the deleted words. After that the marker keeps it for the purge.
 
 A pass visits no conversation that already names the deletion, and it writes down what is left even when its time is up,
 so the next one goes on from there. It follows a conversation that was merged in between to where its lines are now. A
@@ -116,7 +125,9 @@ a named line.
 Release `apid` before the backend: an older one hides the new title and summary and does not know `v3_beside_unmarked`.
 
 **An earlier deletion nearby.** One whose own check is finished is cleaned up together with the new one. One whose check
-still has to look at this conversation keeps its own turn, and until then title and summary stay hidden.
+still has to look at this conversation keeps its own turn, and until then title and summary stay hidden. They also stay
+hidden for one that no check ever named, if the conversation has a second recording with a line said at that time: nothing
+can tell what it repeats. At most 20 earlier deletions are cleaned up at once.
 
 **Many conversations at one time.** One pass reads up to 500 around a deletion. With more, it changes none and the marker
 keeps the whole check for the purge.

@@ -134,6 +134,12 @@ def live_title_candidate(row):
     )
 
 
+def covered(row):
+    """The stored summary was made from the whole conversation, or from all but its last minutes."""
+    covers, end = row.get('summary_covers_through'), row.get('finished_at')
+    return bool(covers and end and end - covers < timedelta(minutes=5))
+
+
 def live_summary_target(row):
     return (
         row.get('v3_derived') is True

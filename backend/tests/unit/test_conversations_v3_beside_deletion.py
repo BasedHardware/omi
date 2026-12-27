@@ -667,9 +667,8 @@ async def test_a_deletion_does_not_vouch_for_an_earlier_one_that_was_never_compa
     if not waits:
         del marker(client)[UNCHECKED]
     world.delete('last', client=client)
-    assert set(world.cards['kept'][CLEAN_OF]) == ({'last'} if waits else {'gone', 'last'})
+    assert world.cards['kept'][CLEAN_OF] == ['last'] and world.shown() == ('', '')
     if waits:
-        assert world.shown() == ('', '')
         world.delete('gone', client=client, row=row)
         assert set(world.cards['kept'][CLEAN_OF]) == {'gone', 'last'}
         world.notes()
@@ -1020,7 +1019,8 @@ async def test_an_early_recording_under_its_hold_is_not_touched(world, shared):
     before = deepcopy(client.rows[path('conversations', 'kept')])
     world.delete('gone', client=client)
     assert client.rows[path('conversations', 'kept')] == before
-    assert UNCHECKED not in marker(client) and WAITING_NOTES not in marker(client) and not world.wakes
+    assert marker(client)[UNCHECKED]['left'] == ['kept'], 'the hold can end, and nobody compared it'
+    assert WAITING_NOTES not in marker(client) and not world.wakes
 
 
 async def test_a_closed_early_neighbour_owes_no_notes_and_opens_with_a_title(world, stored_notes):
@@ -1889,6 +1889,7 @@ async def test_a_conversation_deleted_during_the_check_is_asked_for_again(world,
 
     with world.monkeypatch.context() as patch:
         patch.setattr(beside, '_clean', deleted_first)
+        patch.setattr(beside, '_MERGE_LOOKS', 0)
         world.commit_deletion('gone', client)
     assert marker(client)[UNCHECKED]['left'] == ['kept']
     client.rows[path('deleted_conversations', 'kept')] = {'id': 'kept'}

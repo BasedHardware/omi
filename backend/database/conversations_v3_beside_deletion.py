@@ -33,6 +33,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import logging
+import time
 from types import SimpleNamespace
 from typing import Any, TypeVar
 
@@ -41,7 +42,7 @@ from google.cloud import firestore
 from config.conversations_v3 import boundary_seconds, stretch_cohesion_enabled
 from database._client import get_firestore_client
 from database import conversations, conversations_v3 as store, conversations_v3_unread_lines as unread_lines
-from database import conversation_headroom, home_visibility_index, rpc_deadline
+from database import conversation_headroom, conversations_v3_leases as leases, home_visibility_index, rpc_deadline
 from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNMARKED, UNREAD, UNREAD_LINES, WAITING_NOTES
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversations_v3_deleted_words import CLOCKS, Said, strings, words
@@ -81,6 +82,7 @@ _WINDOW_FIELDS = [
     'deleted',
     'v3_process_pending',
     'v3_recording_ids',
+    'summary_covers_through',
     'structured',
     'user_title',
     'user_overview',
@@ -96,7 +98,8 @@ _KEPT_LISTS = ('action_items', 'events')
 # goes on without the request, up to ``_WORK_SECONDS``. What is left then is on the marker, for the delayed purge.
 _SECONDS, _WAKE_SECONDS, _WORK_SECONDS = 2.0, 1.0, 25.0
 # Under ``UNCHECKED``: conversations another device recorded at the same time, when the deleted words were gone before
-# they could be compared. Nobody can tell what they repeat, so they stay owed for good and are not looked at again.
+# they could be compared, and those this step never writes. Nobody can tell what they repeat, so they stay owed for good
+# and are not looked at again.
 _BLIND = 'blind'
 # Under ``UNCHECKED``: a repeated deletion could read what the first one could not, so its ``unmarked`` replaces the time
 # that a conversation may name instead of the lines.
@@ -111,6 +114,11 @@ _LEFT_ALONE = timedelta(seconds=60)
 _MOST_ROWS = 500
 # As many are looked up one by one in a transaction, to find where a merge took them.
 _MOST_FOLLOWED = 50
+# As many earlier deletions are cleaned up together with a new one.
+_MOST_EARLIER = 20
+# A merge by hand has taken over the text of a neighbour and not yet its recordings. Only now are the deleted words known,
+# so they are compared with the merged conversation as soon as it has them.
+_MERGE_LOOKS, _MERGE_SECONDS = 3, 3.0
 
 # (deleted conversation, start, end) on a recording
 _Cut = tuple[str, datetime, datetime]
@@ -256,10 +264,13 @@ def _cut_before(collection: Any, raw: Mapping[str, Any], cid: str) -> tuple[list
     return spans, {mark['id'] for row in found for mark in row.get(UNREAD_LINES) or []}
 
 
-def _outdated(row: Mapping[str, Any], unchecked: Mapping[str, Any], cid: str) -> bool:
-    """Whether a conversation leaves out the whole time of ``cid`` although its lines are known by now."""
-    marks = row.get(UNMARKED) or [] if unchecked.get(_EXACT) else []
-    return any(mark.get('conversation_id') == cid and not mark.get('ids') for mark in marks)
+def _outdated(mark: Mapping[str, Any], unchecked: Mapping[str, Any], cid: str) -> bool:
+    """Whether a mark leaves out the whole time of ``cid`` although its lines are known by now.
+
+    A deleted line without an id is named by a time as well, but by its own.
+    """
+    whole = unchecked.get(_EXACT) and mark.get('conversation_id') == cid and not mark.get('ids')
+    return bool(whole) and (mark.get('start'), mark.get('end')) == (unchecked.get('start'), unchecked.get('end'))
 
 
 def read_deleted(client, uid: str, snapshot, earlier: Deleted | None = None) -> Deleted:
@@ -552,11 +563,16 @@ def _lineage(row: Mapping[str, Any]) -> set[str]:
     return {str(row.get('id'))}.union(row.get('sync_merged_from') or [], *by_hand)
 
 
-def _still_checked(tx, marker, rows: Iterable[Mapping[str, Any]]) -> bool:
-    """Whether that deletion has yet to be compared with one of ``rows``, or with what was merged into one."""
+def _still_checked(tx, marker, rows: Iterable[Mapping[str, Any]]) -> bool | None:
+    """Whether that deletion has yet to be compared with one of ``rows``, or with what was merged into one.
+
+    None when its marker says nothing: the check is over, or the deletion is older than the check.
+    """
     unchecked = (marker.get(field_paths=[UNCHECKED], transaction=tx).to_dict() or {}).get(UNCHECKED)
-    if not unchecked or unchecked.get('left') is None:
-        return bool(unchecked)
+    if not unchecked:
+        return None
+    if unchecked.get('left') is None:
+        return True
     owed = {*unchecked['left'], *(unchecked.get(_BLIND) or [])}
     lines = set[str]().union(*(_lineage(row) for row in rows))
     if not owed or not owed.isdisjoint(lines):
@@ -568,24 +584,32 @@ def _still_checked(tx, marker, rows: Iterable[Mapping[str, Any]]) -> bool:
     return now is None or not now.isdisjoint(lines)
 
 
+def _being_opened(tx, ref) -> bool:
+    """Whether somebody opened the conversation and its summary is at the model."""
+    lease = ref.parent.parent.collection(leases.LEASE_COLLECTION).document('summary-' + ref.id)
+    row = lease.get(transaction=tx).to_dict() or {}
+    return bool(row.get('token') and row.get('until') and row['until'] > datetime.now(timezone.utc))
+
+
 def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unchecked) -> str:
     """One neighbour, in one transaction. Returns what was done, never what was read."""
     snapshot = ref.get(transaction=tx)
     raw = snapshot.to_dict() or {}
     known = list(raw.get(CLEAN_OF) or [])
-    timed = _outdated(raw, unchecked, deleted_id)
+    timed = any(_outdated(mark, unchecked, deleted_id) for mark in raw.get(UNMARKED) or [])
     if deleted_id in known and not timed:
         return 'known'
-    if not raw or raw.get('deleted') or raw.get('v3_claims_transferred_to'):
-        return 'gone'  # Deleted since, or merged: another conversation can hold its lines by now (``_now_in``).
     if (
-        not raw.get('v3_derived')
-        or raw.get('backfilled')
-        or raw.get('data_protection_level') == 'private'
-        or is_pre_pairing_quarantine_held(raw)
-        or not python_owns_finalization(raw)
+        not raw
+        or raw.get('deleted')
+        or raw.get('v3_claims_transferred_to')
+        or raw.get('transcript_corrections_moved_to')
     ):
-        return 'skipped'
+        return 'gone'  # Deleted since, or merged: another conversation can hold its lines by now (``_now_in``).
+    if not raw.get('v3_derived') or raw.get('backfilled') or raw.get('data_protection_level') == 'private':
+        return 'never'
+    if is_pre_pairing_quarantine_held(raw) or not python_owns_finalization(raw):
+        return 'skipped'  # until the hold ends, or Python has it back
     # Not every deletion runs under the gate that keeps a hold out, and this rewrites stored words.
     held = validate_legal_hold_snapshot(hold.get(transaction=tx))
     if held is not None and held['active']:
@@ -593,14 +617,10 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
     row = decode_row(uid, snapshot, data=dict(raw)) or {}
     if timed:
         known = [cid for cid in known if cid != deleted_id]
-        exact = [m for m in raw[UNMARKED] if m.get('conversation_id') != deleted_id or m.get('ids')]
+        exact = [mark for mark in raw[UNMARKED] if not _outdated(mark, unchecked, deleted_id)]
         raw = {**raw, UNMARKED: exact}
     touching = _touching(row, cuts)
     earlier = list(dict.fromkeys(cid for cid, _, _ in touching if cid not in (*known, deleted_id)))
-    # A deletion from before this step existed is cleaned up with the new one. One whose own check still waits is not:
-    # nothing here compares the conversation with what that one said.
-    itself = {**raw, 'id': ref.id}
-    done = [cid for cid in earlier if not _still_checked(tx, marker.parent.document(cid), [itself])]
     stored = raw.get('transcript_segments')
     # Raw lines, so that what is written back is what was stored. Parts and offloaded text are not edited here.
     inline = not isinstance(stored, dict)
@@ -653,6 +673,17 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
             for s in lines
             if id(s) not in still
         ]
+    # A deletion from before this step existed is cleaned up with the new one. One whose own check still waits is not:
+    # nothing here compares the conversation with what that one said. Nor is one that no check ever named, when a second
+    # recording can hold what was said at its time.
+    itself, done = {**raw, 'id': ref.id}, []
+    for cid in earlier[:_MOST_EARLIER]:
+        waits = _still_checked(tx, marker.parent.document(cid), [itself])
+        times = [{'start': start, 'end': end, _LAST_SAID: end} for name, start, end in touching if name == cid]
+        if waits is None and len(recordings) > 1:
+            waits = any(_spoken_at_once(row, kept, time) for time in times)
+        if not waits:
+            done.append(cid)
     own = words(s.get('text') for s in kept)
 
     def repeats(texts: Iterable[Any]) -> bool:
@@ -684,6 +715,10 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
                     'v3_process_retry_after': None,
                 }
             )
+        elif not policy.covered(row) and _being_opened(tx, ref):
+            # So could the summary somebody is opening: it is refused, and made again when the page asks.
+            revision = int(row.get('sync_content_revision') or 0) + 1
+            patch.update({'sync_content_revision': revision, policy.NOTES_VOID_BEFORE: revision})
         if not patch and not touching and not hidden:
             return 'kept'
     else:
@@ -784,7 +819,7 @@ def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None
         if left is not None and cid not in left and not _meeting(row, unchecked):
             continue
         touched = any(cut[0] == deleted_id for cut in _touching(row, cuts[cid], _LAST_LINE))
-        timed = _outdated(row, unchecked, deleted_id)
+        timed = any(_outdated(mark, unchecked, deleted_id) for mark in row.get(UNMARKED) or [])
         if (
             not row.get('deleted')
             and not row.get('v3_claims_transferred_to')
@@ -794,6 +829,7 @@ def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None
                 or timed
                 or row.get('v3_process_pending')
                 or row.get('status') == 'in_progress'  # its live summary may be at the model
+                or not policy.covered(row)  # so may the one somebody is opening
                 or _meeting(row, unchecked)
                 or (
                     _overlaps(row, unchecked)
@@ -839,9 +875,9 @@ def _look(client, uid, deleted_id, unchecked: Mapping[str, Any], said: Said | No
                 outcome = 'error'
                 _log_error(error)
             outcomes.append(outcome)
-            if outcome in {'error', 'held', 'unmarked', 'gone'}:
+            if outcome in {'error', 'held', 'unmarked', 'gone', 'skipped'}:
                 left.append(cid)
-            if outcome == 'blind':
+            if outcome in {'blind', 'never'} and cid not in blind:
                 blind.append(cid)
             if outcome in {'cleared', 'hidden', 'unmarked', 'blind'}:
                 submit_with_context(postprocess_executor, conversations.sync_conversation_search_index_public, uid, cid)
@@ -872,7 +908,10 @@ def clean_neighbours(client, uid, deleted_id, gone: Deleted) -> None:
         said = None if gone.row is None else Said.of(gone.row, _notes(gone.row))
         unchecked = unchecked_neighbours(gone.raw, gone)[UNCHECKED]
         outcomes = ['error'] if gone.unmarked else []
-        _look(client, uid, deleted_id, unchecked, said, outcomes)
+        looks = _MERGE_LOOKS
+        while not _look(client, uid, deleted_id, unchecked, said, outcomes) and looks and 'gone' in outcomes:
+            looks, outcomes = looks - 1, [outcome for outcome in outcomes if outcome != 'gone']
+            time.sleep(_MERGE_SECONDS)
         if said is None and set(outcomes) - {'known'}:
             outcomes.append('error')
         _count(outcomes)

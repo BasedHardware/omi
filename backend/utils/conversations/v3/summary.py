@@ -33,10 +33,7 @@ from utils.observability.fallback import record_fallback
 from utils.executors import run_blocking, db_executor, llm_executor, start_background_task
 from utils.subscription import should_skip_omi_paid_postprocessing
 
-
-def fresh(row):
-    covers, end = row.get('summary_covers_through'), row.get('finished_at')
-    return bool(covers and end and end - covers < timedelta(minutes=5))
+fresh = policy.covered
 
 
 def summary_eligible(row):

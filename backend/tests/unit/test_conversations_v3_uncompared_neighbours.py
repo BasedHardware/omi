@@ -5,19 +5,25 @@ conversation's own list, whatever comes later.
 """
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from database import conversations_v3 as store
 from database import conversations_v3_beside_deletion as beside
+from database import conversations_v3_leases as leases
+from database import conversations_v3_processing as writers
+from database import review_overlay_merge, review_store
 from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNMARKED, UNREAD_LINES
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from tests.unit.test_conversations_v3_beside_deletion import (  # noqa: F401
     GONE,
     MORE,
     OWN,
     SECRET,
+    apart,
     apply_field_deletes,
     at,
     builder,
@@ -107,6 +113,7 @@ async def test_a_failed_check_leaves_the_card_owed(world, monkeypatch, failure):
     with monkeypatch.context() as patch:
         name = {'the transaction fails': '_clean', 'the hold cannot be read': 'validate_legal_hold_snapshot'}[failure]
         patch.setattr(beside, name, lambda *a, **kw: 1 / 0)
+        patch.setattr(beside, 'time', SimpleNamespace(sleep=lambda seconds: pytest.fail('waited for no merge')))
         world.delete('gone', client=client)
     apply_field_deletes(client)
     assert CLEAN_OF not in kept(client) and marker(client)[UNCHECKED]['left'] == ['kept']
@@ -177,6 +184,21 @@ async def test_a_card_with_a_line_in_deleted_time_is_rewritten_and_stays_owed(wo
     assert not row['structured'].get('overview') and row[CLEAN_OF] == []
     assert marker(client)[UNCHECKED]['blind'] == ['kept']
     assert world.shown() == ('', ''), 'the reader goes on withholding title and summary'
+
+
+async def test_a_card_that_is_looked_at_again_is_named_once(world, monkeypatch):  # noqa: F811
+    beside_shared_time(world, (82, 100, MORE))
+    client = world.firestore()
+    deleted_without_the_step(world, client)
+    marker(client)[UNCHECKED]['unmarked'] = [{'conversation_id': 'gone', 'start': at(14), 'end': at(17)}]
+    real = beside._clean
+    monkeypatch.setattr(
+        beside, '_clean', lambda tx, uid, ref, *a: 1 / 0 if ref.id == 'third' else real(tx, uid, ref, *a)
+    )
+    for _ in range(2):
+        later(client)
+        assert finish(client) is False
+        assert marker(client)[UNCHECKED]['blind'] == ['kept'] and marker(client)[UNCHECKED]['left'] == ['third']
 
 
 def third_deleted(world, client):
@@ -277,7 +299,212 @@ async def test_the_next_deletion_vouches_for_a_card_the_earlier_one_does_not_nam
     assert third_deleted(world, client) == (['gone', 'third'] if vouches else ['third'])
 
 
+GO = {'finalization_engine': 'go', 'finalization_owner_epoch': 1}
+
+
+@pytest.mark.parametrize(
+    'extra, where',
+    [({'backfilled': True}, 'blind'), ({'data_protection_level': 'private'}, 'blind'), (GO, 'left')],
+    ids=['backfilled', 'private', 'with Go'],
+)
+async def test_a_card_this_step_does_not_write_stays_owed_and_makes_no_merge_clean(world, extra, where):  # noqa: F811
+    two_devices(world, ECHO, (51, 95, OWN), title=f'The {SECRET}', **extra)
+    client = world.firestore()
+    world.delete('gone', client=client)
+    apply_field_deletes(client)
+    assert marker(client)[UNCHECKED][where] == ['kept'] and CLEAN_OF not in kept(client)
+    other = conversation('other', 0, 30, [('live', 0, 30, MORE)], **{CLEAN_OF: ['gone']})
+    other.pop('claims_')
+    client.rows[path('conversations', 'other')] = other
+    store.transfer_claims('u', [{**kept(client), 'id': 'kept'}], other, firestore_client=client)
+    assert kept(client, 'other')[CLEAN_OF] == []
+
+
+async def test_a_card_python_gets_back_is_looked_at_then(world):  # noqa: F811
+    two_devices(world, ECHO, (51, 95, OWN), title=f'The {SECRET}', **GO)
+    client = world.firestore()
+    world.delete('gone', client=client)
+    apply_field_deletes(client)
+    for key in GO:
+        kept(client).pop(key)
+    later(client)
+    assert finish(client) is True
+    owed = marker(client)[UNCHECKED]
+    assert owed['left'] == [] and owed['blind'] == ['kept'], 'by then the words are gone'
+
+
+def before_the_step_existed(world, client):
+    """``gone`` was deleted by an older version: its marker names nobody."""
+    deleted_without_the_step(world, client)
+    marker(client).pop(UNCHECKED)
+    world.reload(client)
+    world.cards.pop('gone', None)
+
+
+async def test_a_new_deletion_does_not_vouch_for_one_nobody_ever_checked(world):  # noqa: F811
+    """The second recording repeats a line at its time. The title stays hidden, as it was."""
+    beside_shared_time(world, (82, 100, MORE))
+    client = world.firestore()
+    before_the_step_existed(world, client)
+    assert third_deleted(world, client) == ['third']
+    world.reload(client)
+    world.cards.pop('third', None)
+    world.notes()
+    assert world.shown() == ('', '')
+
+
+@pytest.mark.parametrize('devices', [1, 2])
+async def test_a_new_deletion_cleans_up_an_old_one_that_nothing_else_could_repeat(world, devices):  # noqa: F811
+    """One recording holds all of it, or no other line was said at the time of the old one."""
+    first = (6, 10, MORE) if devices == 1 else (0, 4, MORE)
+    gone, own, third, last = (12, 16, GONE), (30, 60, OWN), (62, 66, 'boats are cheaper in spring'), (68, 74, MORE)
+    rid = 'live' if devices == 1 else 'mac'
+    recordings = [recording('live', first, gone, own, third, *([last] if devices == 1 else []))]
+    if devices == 2:
+        recordings.append(recording('mac', last, device='mac'))
+    claims = {'live': [first[:2], own[:2]]}
+    claims.setdefault(rid, []).append(last[:2])
+    lines = [('live', *first), ('live', *own), (rid, *last)]
+    world.store(
+        recordings,
+        [
+            conversation('gone', 12, 16, [('live', *gone)]),
+            conversation('kept', first[0], 74, lines, claims=claims),
+            conversation('third', 62, 66, [('live', *third)]),
+        ],
+    )
+    client = world.firestore()
+    before_the_step_existed(world, client)
+    assert third_deleted(world, client) == ['gone', 'third']
+
+
+async def test_only_so_many_earlier_deletions_are_cleaned_up_at_once(world, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(beside, '_MOST_EARLIER', 0)
+    beside_shared_time(world, (82, 100, MORE))
+    client = world.firestore()
+    deleted_without_the_step(world, client)
+    marker(client)[UNCHECKED].update(left=[], blind=['another'])
+    client.rows[path('conversations', 'another')] = {'v3_recording_ids': ['far']}
+    assert third_deleted(world, client) == ['third']
+
+
+async def test_two_minutes_count_as_the_last_line_when_nobody_knows_it(world):  # noqa: F811
+    two_devices(world, (76, 84, MORE), (100, 130, OWN), gone=(0, 50, GONE))
+    client = world.firestore()
+    kept(client)['started_at'] = at(40)
+    for segment in kept(client)['transcript_segments']:
+        segment.update(start=segment['start'] + 36, end=segment['end'] + 36)
+    deleted_without_the_step(world, client)
+    marker(client)[UNCHECKED].pop('last_said', None)
+    finish(client)
+    assert CLEAN_OF not in kept(client) and marker(client)[UNCHECKED]['blind'] == ['kept']
+
+
+# ---- a merge by hand at the same moment ---------------------------------------------------------------------
+
+
+async def test_a_merge_that_read_the_deleted_line_stops(world, monkeypatch):  # noqa: F811
+    """``perform_merge_async`` reads the texts, joins them, and gives up here when one has changed since."""
+    two_devices(world, ECHO, (51, 95, OWN))
+    client = world.firestore()
+    read = deepcopy(kept(client))
+    joined = {**deepcopy(read), 'id': 'joined'}
+    joined.pop('has_transcript_corrections', None)
+    monkeypatch.setattr(review_overlay_merge, 'publication', lambda *a: {})
+    unchanged = StrictFirestore(require_begun=True)
+    unchanged.rows = {**deepcopy(client.rows), path('conversations', 'joined'): deepcopy(joined)}
+    assert review_overlay_merge.transfer('u', ['kept'], 'joined', firestore_client=unchanged) is True
+    world.delete('gone', client=client)
+    apply_field_deletes(client)
+    client.rows[path('conversations', 'joined')] = joined
+    with pytest.raises(review_store.ReviewConflict, match='Captured speech changed'):
+        review_overlay_merge.transfer('u', ['kept'], 'joined', firestore_client=client)
+
+
+@pytest.mark.parametrize('soon', [True, False], ids=['while the words are known', 'too late'])
+async def test_a_deletion_between_the_two_steps_of_a_merge_reaches_the_merged_card(
+    world, monkeypatch, soon
+):  # noqa: F811
+    """The text is taken over, the recordings are not yet. The card that goes is no longer the one to clean."""
+    two_devices(world, ECHO, (51, 95, OWN), title=f'The {SECRET}')
+    client = world.firestore()
+    read = {**deepcopy(kept(client)), 'id': 'kept'}
+    client.rows[path('conversations', 'joined')] = {**deepcopy(read), 'id': 'joined', 'v3_recording_ids': []}
+    kept(client)['transcript_corrections_moved_to'] = 'joined'
+    waits = []
+
+    def the_merge_goes_on(seconds):
+        waits.append(seconds)
+        if soon:
+            store.transfer_claims('u', [read], kept(client, 'joined'), firestore_client=client)
+            apply_field_deletes(client)
+
+    monkeypatch.setattr(beside, 'time', SimpleNamespace(sleep=the_merge_goes_on))
+    world.commit_deletion('gone', client)
+    apply_field_deletes(client)
+    assert CLEAN_OF not in kept(client), 'its own text is not what is shown from now on'
+    if soon:
+        assert len(waits) == 1 and SECRET not in str(kept(client, 'joined')['transcript_segments'])
+        assert kept(client, 'joined')[CLEAN_OF] == ['gone'] and UNCHECKED not in marker(client)
+        return
+    assert len(waits) == beside._MERGE_LOOKS and 'kept' in marker(client)[UNCHECKED]['left']
+    store.transfer_claims('u', [read], kept(client, 'joined'), firestore_client=client)
+    assert not kept(client, 'joined').get(CLEAN_OF)
+
+
+# ---- a summary somebody is opening --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('minutes, refused', [(1, True), (-1, False)], ids=['at the model', 'given up'])
+async def test_a_summary_being_opened_that_read_the_deleted_title_is_refused(world, minutes, refused):  # noqa: F811
+    notes = {'summary_covers_through': None, 'structured': {'title': '', 'overview': ''}}
+    apart(world, v3_process_pending=False, v3_notes_written=False)
+    world.cards['kept'].update(notes)
+    client = world.firestore()
+    lease = {'token': 't', 'until': datetime.now(timezone.utc) + timedelta(minutes=minutes)}
+    client.rows[path(leases.LEASE_COLLECTION, 'summary-kept')] = lease
+    before = deepcopy(kept(client))
+    world.delete('gone', client=client)
+    apply_field_deletes(client)
+    assert (kept(client) != before) is refused
+    if refused:
+        assert writers._notes_void(kept(client), before['sync_content_revision'])
+        assert not kept(client)['v3_process_pending'], 'nothing is owed, the page asks again'
+
+
 # ---- a deletion that is asked for again ---------------------------------------------------------------------
+
+
+async def test_a_later_pass_does_not_take_the_time_of_one_line_for_the_time_of_all(world, monkeypatch):  # noqa: F811
+    """A line without an id is named by its time. A repeated deletion knows all lines, and ``kept`` is done with."""
+    own, said = (10, 50, OWN), [(12, 20, f'a {SECRET} in between'), (55, 70, GONE)]
+    world.store(
+        [recording('live', own, *said), recording('mac', (22, 30, MORE), (60, 90, MORE), device='mac')],
+        [
+            conversation('kept', 10, 50, [('live', *own), ('mac', 22, 30, MORE)]),
+            conversation('other', 52, 90, [('mac', 60, 90, MORE)]),
+            conversation('gone', 12, 70, [('live', *line) for line in said]),
+        ],
+    )
+    client = world.firestore()
+    kept(client, 'gone')['transcript_segments'][0].pop('id')
+    world.commit_deletion('gone', client)
+    apply_field_deletes(client)
+    real = beside._clean
+    monkeypatch.setattr(
+        beside, '_clean', lambda tx, uid, ref, *a: 1 / 0 if ref.id == 'other' else real(tx, uid, ref, *a)
+    )
+    world.commit_deletion('gone', client)
+    world.erase('gone', client)
+    assert kept(client)[CLEAN_OF] == ['gone'] and marker(client)[UNCHECKED]['exact']
+    notes = {'title': 'Fresh', 'overview': 'Fresh notes', 'sections': []}
+    kept(client).update(structured=notes, v3_process_pending=False, summary_covers_through=at(50))
+    before = deepcopy(kept(client))
+    for _ in range(2):
+        later(client)
+        assert finish(client) is False
+        assert kept(client) == before and 'blind' not in marker(client)[UNCHECKED]
+    assert marker(client)[UNCHECKED]['left'] == ['other']
 
 
 def unreadable(world, client):
@@ -313,10 +540,13 @@ async def test_a_repeated_deletion_gives_the_living_lines_back(world, covered): 
     unreadable(world, client)
     whole = [mark for mark in kept(client).get(UNMARKED) or [] if not mark.get('ids')]
     assert whole, 'the first try could only name the time'
+    another = {'conversation_id': 'another', 'start': at(70), 'end': at(71)}
+    kept(client)[UNMARKED].append(another)
     world.commit_deletion('gone', client)
     world.erase('gone', client)
-    named = [mark.get('ids') for mark in kept(client)[UNMARKED]]
-    assert named == ([] if covered else [['live-40']]), 'the second one could read the lines'
+    named = kept(client)[UNMARKED]
+    assert named.pop(0) == another, 'the time of a line of another deletion stays'
+    assert [mark.get('ids') for mark in named] == ([] if covered else [['live-40']]), 'the second one could read it'
     assert kept(client)[CLEAN_OF] == ['gone']
     world.reload(client)
     world.cards.pop('gone', None)
