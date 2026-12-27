@@ -65,6 +65,7 @@ def _install(monkeypatch, seed, checked):
     monkeypatch.setattr(apps_db, 'get_memory_cache', _PassThroughCache)
     monkeypatch.setattr(apps_db, 'get_public_approved_apps_cache', lambda: [dict(r) for r in public])
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: True)
+    monkeypatch.setattr(apps_utils, '_tester_allowed_app_ids_db', lambda uid: {r['id'] for r in tester})
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [dict(r) for r in private])
     monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda uid: [dict(r) for r in unapproved])
     monkeypatch.setattr(apps_utils, 'get_apps_for_tester_db', lambda uid: [dict(r) for r in tester])

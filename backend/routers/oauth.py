@@ -62,11 +62,11 @@ def oauth_authorize(
     # A malformed stored app cannot be authorized; treat it as missing rather than a 500.
     raw_app = get_available_app_by_id(app_id, None, fresh=True)
     app = AppModel.deserialize_safe(raw_app)
-    if not app:
+    if not raw_app or not app:
         raise HTTPException(status_code=404, detail="App not found")
+    # Deliberate second gate enforcing public+approved visibility even if lookup is mocked or bypassed.
     if (
-        not isinstance(raw_app, dict)
-        or raw_app.get('private') is not False
+        raw_app.get('private') is not False
         or app.private is not False
         or not bool(raw_app.get('approved', False))
         or not app.approved

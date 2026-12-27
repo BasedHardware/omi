@@ -14,6 +14,7 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from database import apps as apps_db  # noqa: E402
+from routers import apps as apps_router  # noqa: E402
 from routers import oauth as oauth_router  # noqa: E402
 from utils import apps as apps_utils  # noqa: E402
 
@@ -274,3 +275,104 @@ def test_oauth_token_allows_owner_and_app_scoped_tester_for_private_app(monkeypa
     assert resp.status_code == 200
     assert resp.json() == {'uid': uid, 'redirect_url': 'https://app.example.test/home', 'state': 's1'}
     enable_mock.assert_called_once_with(uid, 'private-app', False)
+
+
+def test_get_available_apps_and_v1_apps_hide_non_allowlisted_enabled_apps_from_tester(monkeypatch):
+    private_app = _base_app('private-app', private=True, approved=False, name='Secret Private')
+    unapproved_app = _base_app('unapproved-app', private=False, approved=False, name='Unapproved App')
+    draft_app = _base_app(
+        'draft-app',
+        private=False,
+        approved=True,
+        has_draft=True,
+        draft_revision=1,
+        name='Live Draft App',
+    )
+    apps_by_id = {
+        'private-app': private_app,
+        'unapproved-app': unapproved_app,
+        'draft-app': draft_app,
+    }
+    drafts_by_id = {
+        'draft-app': {
+            'app_id': 'draft-app',
+            'uid': 'owner-uid',
+            'revision': 1,
+            'status': 'under-review',
+            'fields': {'name': 'Secret Draft Name'},
+        }
+    }
+    allowlists = {
+        'tester-other': ['other-app'],
+        'tester-allowed': ['private-app', 'draft-app'],
+    }
+    _patch_tester_and_lookup(monkeypatch, apps_by_id, allowlists)
+
+    class _DraftDoc:
+        def __init__(self, data):
+            self._data = data
+
+        def to_dict(self):
+            return deepcopy(self._data)
+
+    class _DraftCollection:
+        def __init__(self, name: str):
+            self.name = name
+
+        def document(self, doc_id: str):
+            data = drafts_by_id.get(doc_id) if self.name == 'marketplace_drafts' else apps_by_id.get(doc_id)
+            return SimpleNamespace(get=lambda: _DraftDoc(data))
+
+    monkeypatch.setattr(apps_db, 'get_firestore_client', lambda: SimpleNamespace(collection=_DraftCollection))
+    monkeypatch.setattr(
+        apps_utils, 'get_memory_cache', lambda: SimpleNamespace(get_or_fetch=lambda _k, fn, ttl=30: fn())
+    )
+    monkeypatch.setattr(apps_utils, 'get_public_approved_apps_cached_db', lambda: [deepcopy(draft_app)])
+    monkeypatch.setattr(apps_utils, 'get_private_apps', lambda _uid: [])
+    monkeypatch.setattr(apps_utils, 'get_public_unapproved_apps', lambda _uid: [])
+    monkeypatch.setattr(
+        apps_utils,
+        'get_apps_for_tester_db',
+        lambda uid: [deepcopy(apps_by_id[aid]) for aid in allowlists.get(uid, []) if aid in apps_by_id],
+    )
+    monkeypatch.setattr(
+        apps_utils,
+        'current_app_records',
+        lambda ids: [deepcopy(apps_by_id[aid]) for aid in ids if aid in apps_by_id],
+    )
+    monkeypatch.setattr(apps_utils, 'active_creator_ids', lambda owners: set(owners))
+    monkeypatch.setattr(apps_utils, 'get_enabled_apps', lambda _uid: ['private-app', 'unapproved-app', 'draft-app'])
+    monkeypatch.setattr(apps_utils, 'get_apps_reviews', lambda _ids: {})
+    monkeypatch.setattr(apps_router, 'get_is_user_paid_app', lambda _app_id, _uid: False)
+
+    # Non-allowlisted tester gets NO projection of private/unapproved apps even when enabled,
+    # and sees only the live public version (not the draft preview) of a has_draft public app.
+    other_apps = apps_utils.get_available_apps('tester-other')
+    assert [(a.id, a.name) for a in other_apps] == [('draft-app', 'Live Draft App')]
+    assert apps_utils.get_available_apps('tester-other', enabled_only=True) == other_apps
+
+    # Allowlisted tester still gets their allowlisted private app and draft preview.
+    allowed_apps = apps_utils.get_available_apps('tester-allowed')
+    assert {(a.id, a.name) for a in allowed_apps} == {
+        ('private-app', 'Secret Private'),
+        ('draft-app', 'Secret Draft Name'),
+    }
+
+    # Verify GET /v1/apps enforces the same scoping.
+    api = FastAPI()
+    api.include_router(apps_router.router)
+    current_uid = {'uid': 'tester-other'}
+    api.dependency_overrides[apps_router.auth.get_current_user_uid] = lambda: current_uid['uid']
+    client = TestClient(api, raise_server_exceptions=False)
+
+    resp_other = client.get('/v1/apps', params={'include_reviews': False})
+    assert resp_other.status_code == 200
+    assert [(item['id'], item['name']) for item in resp_other.json()] == [('draft-app', 'Live Draft App')]
+
+    current_uid['uid'] = 'tester-allowed'
+    resp_allowed = client.get('/v1/apps', params={'include_reviews': False})
+    assert resp_allowed.status_code == 200
+    assert {(item['id'], item['name']) for item in resp_allowed.json()} == {
+        ('private-app', 'Secret Private'),
+        ('draft-app', 'Secret Draft Name'),
+    }

@@ -36,6 +36,7 @@ from database.apps import (
     is_tester_db,
     can_tester_access_app_db,
     get_apps_for_tester_db,
+    _tester_allowed_app_ids_db,
     update_app_in_db,
     get_audio_apps_count,
     get_persona_by_uid_db,
@@ -541,11 +542,20 @@ def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only:
     app_ids = [app['id'] for app in all_apps]
     apps_install = get_apps_installs_count(app_ids)
     apps_review = get_apps_reviews(app_ids) if include_reviews else {}
+    has_other_restricted = any(
+        not app.get('disabled')
+        and app.get('uid') != uid
+        and (app.get('has_draft') or app.get('private') is not False or app.get('approved') is not True)
+        for app in all_apps
+    )
+    allowed_tester_apps = _tester_allowed_app_ids_db(uid) if (tester and has_other_restricted) else set()
 
     for app in all_apps:
         if app.get('disabled'):
             continue
-        app_dict = resolve_marketplace_app(app, tester or app.get('uid') == uid)
+        app_dict = resolve_marketplace_app(
+            app, bool(uid and (app.get('uid') == uid or app.get('id') in allowed_tester_apps))
+        )
         if not app_dict:
             continue
         app_dict['enabled'] = app['id'] in user_enabled
@@ -587,7 +597,7 @@ def marketplace_record_for_viewer(app: dict, uid: str | None) -> dict | None:
     if is_app_creator_deletion_blocked(app, fresh=True):
         return None
     is_private = app.get('private') is not False
-    is_approved = bool(app.get('approved', False)) and app.get('approved') is True
+    is_approved = app.get('approved') is True
     restricted = is_private or not is_approved or bool(app.get('has_draft'))
     is_owner = bool(uid and owner == uid)
     app_id = app.get('id')
