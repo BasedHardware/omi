@@ -107,15 +107,16 @@ def leave(bucket, uid, conversation_id, merged_into):
 
 def owe(uid, sources):
     """The owner deleted the conversation that merges had put the words of ``sources`` into. What a merge left of them is
-    owed from now on: it is counted, with its age, until a delete takes it. This erases nothing and never raises."""
+    owed from now on: it is counted, with its age, until a delete takes it. This erases nothing, never raises and does
+    not wait for long. ``sources`` is called here, so a list that cannot be read does not stop the delete either."""
     try:
         client = get_firestore_client()
-        refs = [jobs.originals_ref(client, uid, source) for source in dict.fromkeys(sources)]
-        for row in client.get_all(refs, timeout=5) if refs else ():
+        refs = [jobs.originals_ref(client, uid, source) for source in dict.fromkeys(sources())]
+        for row in client.get_all(refs, timeout=5, retry=None) if refs else ():
             said = row.to_dict() or {}
             if said.get('original_merged_into') and not said.get('original_owed_at'):
                 with suppress(NotFound):
-                    row.reference.update({'original_owed_at': datetime.now(timezone.utc)}, timeout=5)
+                    row.reference.update({'original_owed_at': datetime.now(timezone.utc)}, timeout=5, retry=None)
     except Exception as error:
         KEPT.labels('uncounted').inc()
         logger.warning('event=merge_original_owed uid=%s error_type=%s', uid, type(error).__name__)
