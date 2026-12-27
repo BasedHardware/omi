@@ -208,12 +208,25 @@ def test_the_tasks_of_a_recap_share_one_limit_of_reads(cards, monkeypatch):
 
     def read(uid, ids, include_discarded, read_budget):
         budgets.append(read_budget)
+        return cards(*ids)
+
+    def checked(uid, rows, budget):
+        budgets.append(budget)
+        return visible_cards(uid, rows, budget=budget)
+
+    monkeypatch.setattr(conversations_db, 'get_conversations_by_id_without_photos', read)
+    monkeypatch.setattr(recap_cards, 'visible_cards', checked)
+    assert recap_window.tasks_as_shown(UID, [_task('whole')]) == [_task('whole')]
+    assert len(budgets) == 2 and budgets[0] is budgets[1]
+
+
+def test_the_tasks_of_a_recap_need_no_more_reads_than_the_limit(cards, monkeypatch):
+    def read(uid, ids, include_discarded, read_budget):
         read_budget.charge(len(ids))
         return cards(*ids)
 
     monkeypatch.setattr(conversations_db, 'get_conversations_by_id_without_photos', read)
-    assert recap_window.tasks_as_shown(UID, [_task('whole')]) == [_task('whole')]
-    monkeypatch.setattr(recap_cards, 'MAX_DOCUMENTS', recap_cards.MAX_DOCUMENTS - budgets[0].remaining_documents - 1)
+    monkeypatch.setattr(recap_cards, 'MAX_DOCUMENTS', 0)
     with pytest.raises(ConversationMarkersUnavailable) as refused:
         recap_window.tasks_as_shown(UID, [_task('whole')])
     assert refused.value.budget_or_timeout

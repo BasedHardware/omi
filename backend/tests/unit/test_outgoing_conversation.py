@@ -302,6 +302,23 @@ def test_a_refused_body_is_not_queued_when_it_cannot_be_checked_again(receiver, 
     assert len(receiver.bodies) == 2 and receiver.queued == [{'id': 'whole'}]
 
 
+def test_a_refused_body_is_not_queued_when_its_reference_can_never_be_read(receiver, made, reads):
+    receiver.answers = [503]
+    conversation = made()
+    reads(None, None, InvalidConversationReference('synthetic'))
+    _to_the_webhook(conversation)
+    assert len(receiver.bodies) == 2 and receiver.queued == []
+
+
+def test_a_recap_that_cannot_be_checked_does_not_count_against_the_receiver(receiver, monkeypatch):
+    monkeypatch.setattr(webhooks, 'visible_records', MagicMock(side_effect=ConversationMarkersUnavailable()))
+    asyncio.run(webhooks.day_summary_webhook(UID, 'synthetic', {'id': 'day'}))
+    assert receiver.bodies == []
+    receiver.breaker.release_unused_probe.assert_called_once_with()
+    receiver.breaker.record_failure.assert_not_called()
+    receiver.breaker.endpoint_failed.assert_not_called()
+
+
 def test_what_a_closed_address_would_have_got_is_queued_by_its_id(receiver, made, reads):
     receiver.breaker.allow_request.return_value = False
     conversation = made()

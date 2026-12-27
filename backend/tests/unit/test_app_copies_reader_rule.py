@@ -3,7 +3,7 @@
 import asyncio
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
@@ -146,6 +146,14 @@ def test_the_personas_of_an_account_share_one_read(condensed, store, monkeypatch
     monkeypatch.setattr(apps, 'get_conversations', lambda *a, **k: reads.append(a) or read(*a, **k))
     assert _refresh(monkeypatch, FIRST, SECOND) == ['set', 'first', 'second']
     assert len(reads) == 1 and sorted(condensed, key=len) == [[UNCUT], [CUT, UNCUT]]
+
+
+def test_a_refreshed_prompt_is_built_from_the_conversations_already_read(monkeypatch):
+    sources = AsyncMock(side_effect=InterruptedError)
+    monkeypatch.setattr(apps, '_persona_sources', sources)
+    with pytest.raises(InterruptedError):
+        asyncio.run(apps._refreshed_prompt({'uid': UID}, READ := [{'id': 'read'}]))
+    assert sources.await_args.kwargs['recent'] is READ
 
 
 @pytest.mark.parametrize('error', [ServiceUnavailable('synthetic'), MultipartPointerReadExpired('synthetic')])
