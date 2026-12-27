@@ -24,7 +24,7 @@ from database.batch_account_authority_schema import (
     recording_policy_denies,
 )
 from database.batch_pipeline_conversation_purge import purge_cursor
-from database.batch_pipeline_privacy import BatchPrivacyReason, privacy_owner_key
+from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_privacy_queries import owner_documents
 from database.batch_pipeline_purge import NAMESPACES, retire_recording_audio_job
 from database.batch_pipeline_shadow_hook import purge_owner
@@ -88,12 +88,9 @@ ACCOUNT_DELETED_SCAN = 500
 # a receipt is erased only when its job is a head the scheduler retired as
 # recording_privacy_changed. Removing the token is the kill switch; Release owns rollout.
 DEAD_HEADS = 'recording_policy_dead_heads'
-# A fenced unit is never transcribed. Retirement names the reason; lease recovery
-# (quarantine_fenced) writes none, so a missing reason is a fenced unit too.
-DEAD_HEAD_REASONS = frozenset({BatchPrivacyReason.RECORDING_PRIVACY_CHANGED.value, None})
-# Custody has left the compute queue (batch_pipeline_store.is_queue_dispositioned). Any other
-# state, including provider STT and states added later, can still be fenced: the intent waits.
-TERMINAL_JOB_STATES = frozenset({'dead', 'quarantined', 'quarantine_parked', 'committed', 'privacy_blocked'})
+# Quarantine recovery can requeue these (requeue_quarantined), so they may still be fenced or
+# transcribed: the intent waits for them, on the legal-hold cadence.
+PARKED_JOB_STATES = frozenset({'dead', 'quarantined', 'quarantine_parked'})
 # Proof that history cannot settle parks the intent (no schedule, row kept)
 # instead of dead-lettering it; resolve_unresolved_proofs re-drives it.
 UNRESOLVED_CAUSES = frozenset({'scope_history_ambiguous', 'scope_history_unavailable'})
@@ -591,26 +588,30 @@ def _legacy_history_expiry(event, data, commit=None) -> datetime | None:
 
 
 def _head_state(client, namespace, uid, receipt) -> str:
-    """Classify the job behind a receipt for dead-heads-only execution.
+    """Classify a matching receipt for dead-heads-only execution; nothing owed is dropped.
 
-    ``dead``: a unit the privacy fence refused for recording policy (terminal, never transcribed).
-    ``live``: any non-terminal state; the job can still be fenced or transcribed, so the intent waits.
-    ``other_reason`` (fenced for another reason, erased by its own purge), ``finished`` (committed:
-    transcribed), ``terminal`` (dead or quarantined) and ``ambiguous`` (no such job): kept.
+    ``erase``: the job is ``privacy_blocked`` (fenced, any reason: never transcribed), or there is no
+    job and nothing owns cleanup (an upload never admitted, which the unrestricted pass erases too).
+    ``finished``: committed (transcribed) or no job, and retention owns the object: the receipt
+    carries ``cleanup_after`` (set with the commit, ``stage_completion_expiry``) or is already
+    cleaned. Kept: the capture span stays transcribed.
+    ``parked``: dead, quarantined, or committed without a retention deadline; recovery can still
+    move it, so the intent waits an hour. ``live``: any other state; the intent waits 5 minutes.
     """
+    retained = 'cleanup_after' in receipt or _already_cleaned(receipt, privacy_owner_key(uid))
     segment_id = receipt.get('segment_id')
-    if not _document_id(segment_id):
-        return 'ambiguous'
-    job = client.document(f'{namespace}_jobs/{segment_id}').get(timeout=5, retry=None)
-    data = (job.to_dict() or {}) if job.exists else {}
+    data = {}
+    if _document_id(segment_id):
+        job = client.document(f'{namespace}_jobs/{segment_id}').get(timeout=5, retry=None)
+        data = (job.to_dict() or {}) if job.exists else {}
     if data.get('owner_id') != uid:
-        return 'ambiguous'
+        return 'finished' if retained else 'erase'
     state = data.get('state')
     if state == 'privacy_blocked':
-        return 'dead' if data.get('privacy_blocked_reason') in DEAD_HEAD_REASONS else 'other_reason'
-    if state not in TERMINAL_JOB_STATES:
-        return 'live'
-    return 'finished' if state == 'committed' else 'terminal'
+        return 'erase'
+    if state == 'committed':
+        return 'finished' if retained else 'parked'
+    return 'parked' if state in PARKED_JOB_STATES else 'live'
 
 
 def _run(client, event, now, origin=None, dead_heads_only=False):
@@ -716,13 +717,14 @@ def _run(client, event, now, origin=None, dead_heads_only=False):
                 return 'waiting_for_upload'
             if dead_heads_only:
                 head = _head_state(client, namespace, uid, receipt)
-                if head == 'live':
-                    # Wait until the scheduler retires or finishes it; acknowledging now would skip it forever.
-                    _advance(client, event.reference, authority, event, uid, reason, park({'execute_at': now + RETRY}))
+                if head in ('live', 'parked'):
+                    # Wait until it is fenced or committed; acknowledging now would drop the obligation.
+                    retry_at = now + (RETRY if head == 'live' else HOLD_RETRY)
+                    _advance(client, event.reference, authority, event, uid, reason, park({'execute_at': retry_at}))
+                    POST_WINDOW_OPERATIONS.labels(reason, f'waiting_{head}').inc()
                     return 'waiting_for_head'
-                if head != 'dead':
-                    POST_WINDOW_OPERATIONS.labels(reason, f'skipped_{head}').inc()
-                    logger.info('batch privacy late sweep dead-heads-only skipped receipt head=%s', head)
+                if head == 'finished':
+                    POST_WINDOW_OPERATIONS.labels(reason, 'skipped_finished').inc()
                     continue
             if (
                 reason == 'recording_policy'

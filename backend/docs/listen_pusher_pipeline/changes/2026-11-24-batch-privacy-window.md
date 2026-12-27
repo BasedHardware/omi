@@ -194,15 +194,16 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    Dead recording heads (SCA-6348, David's SCA-9622 decision of 2026-12-17):
    while the restriction excludes `recording_policy`, the extra token
    `recording_policy_dead_heads` (e.g. `account_deleted,recording_policy_dead_heads`)
-   runs `recording_policy` intents in dead-heads-only mode. A matching receipt is
-   erased only when its job is a unit the fence refused for recording policy:
-   `privacy_blocked` with reason `recording_privacy_changed` (head retirement) or
-   no reason (lease recovery). Any non-terminal job (queued, leased, provider STT,
-   result pending) makes the intent wait (`waiting_for_head`, off the due queue
-   for 5 minutes). Committed, dead, quarantined, other-reason and missing jobs
-   are kept and counted in
-   `omi_batch_pipeline_privacy_post_window_operations_total{sink="skipped_*"}`.
-   The intent completes only after every receipt is erased or skipped. Kill
+   runs `recording_policy` intents in dead-heads-only mode. Each matching
+   receipt is handled by its job. A `privacy_blocked` job (any reason) or no job
+   with no retention deadline (an upload never admitted) is erased. A committed
+   job, or no job, whose receipt retention already owns (`cleanup_after` or
+   already cleaned) is kept: the capture span stays transcribed. Dead,
+   quarantined and unretained committed jobs hold the intent for an hour, since
+   recovery can still requeue them; any other state holds it for 5 minutes
+   (`waiting_for_head`, off the due queue). Counts:
+   `omi_batch_pipeline_privacy_post_window_operations_total{sink=~"skipped_finished|waiting_.*"}`.
+   The intent completes only after every receipt is erased or owned by retention. Kill
    switch: remove the token; already-erased heads stay erased. Release owns the
    rollout and brings the prod step to David.
 2. During tokenless-write qualification, raise only `bpp_tokenless_write_shadow`.
