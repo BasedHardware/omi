@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import fakeredis
 from google.api_core import exceptions
 import pytest
+import yaml
 
 from database import batch_pipeline_privacy as privacy, conversation_tombstones as tombstones
 from database import batch_privacy_write_cache as write_cache
@@ -19,8 +20,6 @@ from database.batch_privacy_attempt import batch_privacy_attempt
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from utils.batch_pipeline import artifact_reads
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 UID = 'privacy-test-owner'
 TOKEN = ('batch_pipeline_privacy', privacy.privacy_owner_key(UID))
@@ -466,7 +465,7 @@ def test_owner_shadow_error_classes_are_closed_and_kept_by_cloud_run(config_name
         assert counter._value.get() == before + 1
     rendered = repr(list(metrics.OWNER_SHADOW_ERRORS.collect()))
     assert 'private' not in rendered.lower()
-    config = load_cloud_run_gmp(Path(__file__).parents[2] / 'deploy' / config_name)
+    config = yaml.safe_load((Path(__file__).parents[2] / 'deploy' / config_name).read_text())
     for endpoint in config['spec']['endpoints']:
         for metric in (
             'privacy_owner_shadow_error_total',

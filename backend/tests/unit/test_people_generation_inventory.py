@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location(
@@ -54,7 +54,7 @@ def test_repeat_counter_and_paid_generation_grade_metrics_leave_both_gmp_profile
         'omi_fsr_leader_lease_total',
     )
     for name in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
-        profile = load_cloud_run_gmp(ROOT / 'backend/deploy' / name)
+        profile = yaml.safe_load((ROOT / 'backend/deploy' / name).read_text())
         rules = profile['spec']['endpoints'][0]['metricRelabeling']
         keep = [rule['regex'] for rule in rules if rule['action'] == 'keep' and rule['sourceLabels'] == ['__name__']]
         assert all(any(re.fullmatch(pattern, metric) for pattern in keep) for metric in metrics)

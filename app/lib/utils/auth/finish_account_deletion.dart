@@ -129,12 +129,14 @@ Future<void> _clearFinishedDeletion(BuildContext context, AccountToDelete asked,
       await saveDeletedAccountUids(owners);
     } finally {
       // Leaving the account has already cleared the rest.
-      try {
-        await audio().purgeAccountWals(uid);
-      } catch (_) {
-        // The next load erases what is left of a listed account.
+      if (!_returned(asked)) {
+        try {
+          await audio().purgeAccountWals(uid);
+        } catch (_) {
+          // The next load erases what is left of a listed account.
+        }
+        await eraseLegacyPendantRecordings(uid);
       }
-      await eraseLegacyPendantRecordings(uid);
     }
     return;
   }
