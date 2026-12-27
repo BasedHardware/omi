@@ -107,8 +107,8 @@ def _add_months(ts: int, months: int) -> int:
     return int(start.replace(year=year, month=month + 1, day=day).timestamp())
 
 
-def _billing_boundary(stripe_sub: Mapping, redeemed: int) -> int:
-    """Project the original billing day into the redemption month, then advance if that date has passed."""
+def _billing_term_end(stripe_sub: Mapping, redeemed: int, months: int) -> int:
+    """Count from the first eligible renewal without losing the billing day when that renewal is clamped."""
     anchor = _ts(stripe_sub.get('billing_cycle_anchor'))
     if not anchor:
         # Of two adjacent boundaries, at most one is clamped (Jan 31 -> Feb 28 -> Mar 31).
@@ -118,9 +118,10 @@ def _billing_boundary(stripe_sub: Mapping, redeemed: int) -> int:
         )
     cycle = datetime.fromtimestamp(anchor, timezone.utc)
     start = datetime.fromtimestamp(redeemed, timezone.utc)
-    months = 12 * (start.year - cycle.year) + start.month - cycle.month
-    boundary = _add_months(anchor, months)
-    return boundary if boundary >= redeemed else _add_months(anchor, months + 1)
+    offset = 12 * (start.year - cycle.year) + start.month - cycle.month
+    if _add_months(anchor, offset) < redeemed:
+        offset += 1
+    return _add_months(anchor, offset + months)
 
 
 def _term_end(stripe_sub: Mapping, invoice: object, refunded: Optional[Callable[[], bool]] = None) -> Optional[int]:
@@ -146,7 +147,8 @@ def _term_end(stripe_sub: Mapping, invoice: object, refunded: Optional[Callable[
                 # Both dates can clamp to the same day at different hours. Bound either refund outcome.
                 ends.append(_add_months(anchor, months))
             if not (in_period and refunded and refunded()):
-                anchor = _billing_boundary(stripe_sub, anchor)
+                ends.append(_billing_term_end(stripe_sub, anchor, months))
+                continue
         ends.append(_add_months(anchor, months))
     return max(ends, default=None)
 

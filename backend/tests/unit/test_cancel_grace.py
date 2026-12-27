@@ -285,6 +285,22 @@ def test_deleted_quarter_without_end_keeps_the_same_term_across_short_months(has
         assert cancel_grace.kept_until(sub, _on_a_line(discount), utc(2030, month + 1, 2), lambda: False) == end
 
 
+@pytest.mark.parametrize('coupon_id,end_month', [(SHOP_MONTH, 3), (SHOP_QUARTER, 5)])
+@pytest.mark.parametrize('has_anchor', [True, False])
+def test_february_renewal_preserves_the_original_billing_day(coupon_id, end_month, has_anchor):
+    start = utc(2030, 1, 31, 12)
+    expected = utc(2030, end_month, 31, 12)
+    sub = _sub(
+        start_date=start,
+        billing_cycle_anchor=start if has_anchor else None,
+        current_period_start=start,
+        current_period_end=utc(2030, 2, 28, 12),
+        discount={**_repeating(coupon_id), 'start': utc(2030, 2, 5)},
+    )
+    assert cancel_grace.kept_until(sub, PAID, utc(2030, 2, 6), lambda: False) == expected
+    assert cancel_grace.latest_end(sub) == expected
+
+
 @pytest.mark.parametrize('coupon_id,months', [(SHOP_MONTH, 1), (SHOP_QUARTER, 3)])
 def test_repeating_shop_grace_is_bounded_by_the_window_and_the_months_sold(coupon_id, months):
     for day in (1, 28, 29, 30, 31):
@@ -292,7 +308,7 @@ def test_repeating_shop_grace_is_bounded_by_the_window_and_the_months_sold(coupo
         boundary = cancel_grace._add_months(start, 1)
         for redeemed in (start, start + 1, boundary - 1, boundary):
             shop = {**_repeating(coupon_id), 'start': redeemed}
-            term = cancel_grace._add_months(start if redeemed == start else boundary, months)
+            term = cancel_grace._add_months(start, months if redeemed == start else months + 1)
             for late in (False, True):
                 limit = cancel_grace._add_months(term, int(late))
                 for period in range(months + 1):
