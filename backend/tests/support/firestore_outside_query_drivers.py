@@ -609,3 +609,18 @@ _driver(
     neutrals={'deadline': (None, 'RPC wall-time bound only; no query-shape change')},
     profile='recap-learning-source-successor',
 )
+
+_driver(
+    'jobs.memory_delivery.discover',
+    domains={'after': [None, f'users/{UID}/memory_outbox/row']},
+    neutrals={'limit': LIMIT},
+    profile='operational-memory-delivery',
+    serving=False,
+)
+_driver(
+    'jobs.memory_delivery.siblings',
+    base={'uid': UID, 'memory_id': 'memory-1'},
+    neutrals={'transaction': (None, 'transaction context only')},
+    profile='operational-memory-delivery',
+    serving=False,
+)
