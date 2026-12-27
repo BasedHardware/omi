@@ -27,6 +27,7 @@ from utils.conversations.v3 import OWNER_DELETED, metrics
 from utils.conversations.v3.deleted_copies import (
     HIDDEN_SINCE,
     HIDDEN_SPANS,
+    HIDDEN_UNREAD,
     HIDDEN_UNTIL,
     HIDES_SPEECH,
     LATER,
@@ -226,7 +227,7 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
         if kept or asked_for is None:
             tx.update(ref, {HIDDEN_UNTIL: now + LATER})
             return kept or 'mark_gone'
-        if (row.get('v3_pending') or asked_for) and not row.get(OWNER_DELETED):
+        if (row.get('v3_pending') or row.get(HIDDEN_UNREAD) or asked_for) and not row.get(OWNER_DELETED):
             # The builder decides: the hidden speech may be shown again, and new speech of this recording not be shown yet.
             # The sweep wakes it when nobody else does. Not for a recording that its owner deleted: the builder makes no
             # conversation of it any more.

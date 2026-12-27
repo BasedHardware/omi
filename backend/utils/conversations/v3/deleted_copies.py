@@ -53,6 +53,8 @@ DELETED = '_v3_deleted_time'
 DELETIONS = '_v3_deletions'
 HIDDEN = '_v3_hidden'
 UNREAD = '_v3_hidden_unread'
+# Set on a recording that this pass compared with the deletions. Without it nobody knows that nothing is hidden.
+COMPARED = '_v3_deletions_compared'
 # Stored on a recording by the builder's commit: that it has hidden lines, when they were said, a code for each of them,
 # when the first of them was hidden, and when somebody has to look at them again: at the end of the first, or earlier.
 HIDES_SPEECH = 'v3_hides_speech'
@@ -60,8 +62,10 @@ HIDDEN_SPANS = 'v3_hidden_spans'
 HIDDEN_LINES = 'v3_hidden_lines'
 HIDDEN_SINCE = 'v3_hidden_since'
 HIDDEN_UNTIL = 'v3_hidden_until'
+# The last pass could not read the others and hid what it could not judge. So another one has to come before a term ends.
+HIDDEN_UNREAD = 'v3_hidden_unread'
 # No hidden speech waits, or not any more.
-NOTHING_HIDDEN = {HIDDEN_SPANS: [], HIDDEN_LINES: '', HIDDEN_SINCE: None, HIDDEN_UNTIL: None}
+NOTHING_HIDDEN = {HIDDEN_SPANS: [], HIDDEN_LINES: '', HIDDEN_SINCE: None, HIDDEN_UNTIL: None, HIDDEN_UNREAD: False}
 # Go has the same two terms (``backend-go/internal/adapters/sessionstore/hidden_speech.go``). Hidden speech is gone 30 days
 # after it was hidden: the four days in between are for whatever delays its end, and for somebody to look at that.
 TERM = timedelta(days=26)
@@ -90,6 +94,7 @@ def find(client: Any, uid: str, recordings: Iterable[dict]) -> None:
     """Note on each recording the deleted time in it. Usually one query without a row."""
     waiting = []
     for row in recordings:
+        row[COMPARED] = True
         try:
             if lines := _not_shown_yet(row):
                 waiting.append((row, lines, (min(low for low, _ in lines), max(high for _, high in lines))))
@@ -405,7 +410,7 @@ def stored(row: Mapping[str, Any], claims: list[Any], now: datetime) -> dict[str
             )
         )
 
-    if row.get(UNREAD):
+    if row.get(UNREAD) or _hid_before(row) and COMPARED not in row:
         # Somebody can still repair what is stored. The sweep looks at it soon, and says so if it cannot read it either.
         known = _whole_codes(row)
         codes = {*known, *(_code(*line) for line in row.get(HIDDEN, ()))} if known else known
@@ -413,6 +418,7 @@ def stored(row: Mapping[str, Any], claims: list[Any], now: datetime) -> dict[str
             HIDES_SPEECH: True,
             **({HIDDEN_LINES: ''.join(sorted(codes))} if codes else {}),
             HIDDEN_UNTIL: min(utc(row.get(HIDDEN_UNTIL)) or now + LATER, now + LATER),
+            HIDDEN_UNREAD: True,
         }
     look = look_at_empty(row, claims, now)
     until = look.get(HIDDEN_UNTIL) or utc(row.get(HIDDEN_UNTIL))
@@ -437,6 +443,7 @@ def stored(row: Mapping[str, Any], claims: list[Any], now: datetime) -> dict[str
         HIDDEN_LINES: ''.join(sorted({_code(low, high) for low, high, end in lines if end is not None})),
         HIDDEN_SINCE: utc(row.get(HIDDEN_SINCE)) or now,
         HIDDEN_UNTIL: min(ends[0], until or ends[0]),
+        HIDDEN_UNREAD: False,
     }
 
 
@@ -484,6 +491,8 @@ def _not_shown_yet(row: Mapping[str, Any]) -> list[Seconds]:
     claimed = _claimed(row)
     if (claimed is None or not _known_sound(row)) and not _hid_before(row):
         return []
+    if _hid_before(row) and _origin(row) is None:
+        raise ValueError('hidden speech of a recording without its start')
     shown, always = _union(claimed or []), [(float('-inf'), float('inf'))]
     return [line for line in _lines(row) if _rest_is_within(line, shown, always)]
 
@@ -616,10 +625,14 @@ def _claimed(row: Mapping[str, Any]) -> list[Seconds] | None:
     return known if len(known) == len(claims) else None
 
 
+def _origin(row: Mapping[str, Any]) -> datetime | None:
+    return utc(row.get('started_at')) or utc(row.get('recorded_start'))
+
+
 def _lines(row: Mapping[str, Any]) -> Iterator[Seconds]:
     """The recording's lines, but not those a deletion took from this very recording: they are cut already. To the
     microsecond as the builder has them (``outline``)."""
-    origin = utc(row.get('started_at')) or utc(row.get('recorded_start'))
+    origin = _origin(row)
     if origin is None:
         return
     for segment in row.get('transcript_segments') or []:

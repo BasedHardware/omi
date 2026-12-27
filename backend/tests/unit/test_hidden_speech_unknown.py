@@ -218,6 +218,8 @@ async def test_hidden_speech_that_cannot_be_read_stays_as_it_is(
     assert late('failed') + late('mark_gone') > failed and 'deleted_spans' not in owner.rows[OTHER]
 
     owner.rows[OTHER].update(good, v3_hidden_until=soon)
+    assert await sweep(soon) == (['pass_owed'], 0), 'the builder has not read it since'
+    owner.rows[OTHER]['v3_hidden_until'] = soon
     assert list(await cards_after(owner, monkeypatch, owner.rows[OTHER])) == [(100, 158)]
     assert await sweep(soon) == (['changed'], 0) and until(owner) == over, 'the wait is as long as before'
     assert await sweep(over) == (['cut'], 0) and until(owner) is None
@@ -293,7 +295,8 @@ async def test_a_damaged_code_beside_good_parts_shows_nothing(owner, monkeypatch
 async def test_the_end_of_the_term_takes_nothing_beside_a_damaged_code(
     owner, monkeypatch, sweep, damage, others
 ):  # noqa: F811
-    """New speech is hidden with the rest then, and nobody deleted it. It is shown once the code is repaired."""
+    """New speech is hidden with the rest then, and nobody deleted it. It is shown once the code is repaired: the sweep
+    asks for that pass, and ends the term after it."""
     await cards_after(owner, monkeypatch, recording(words(2, 58), *others))
     row, over = owner.rows[OTHER], until(owner)
     code, row['v3_hidden_lines'] = row['v3_hidden_lines'], damage(row['v3_hidden_lines'])
@@ -306,8 +309,13 @@ async def test_the_end_of_the_term_takes_nothing_beside_a_damaged_code(
     assert late('mark_gone') > told and 'deleted_spans' not in row and not row.get('v3_audio_purge_pending')
 
     row['v3_hidden_lines'] = code
-    shown = await cards_after(owner, monkeypatch, row)
+    for when in (over + 3 * DAY, over + 5 * DAY):
+        assert await sweep(when) == (['pass_owed'], 0)
+    assert owner.rows[OTHER]['v3_pending'] and 'deleted_spans' not in owner.rows[OTHER]
+    shown = await cards_after(owner, monkeypatch, owner.rows[OTHER])
     assert max(end for _, end in shown) == 358 and min(start for start, _ in shown) >= 100
+    assert await sweep(over + 7 * DAY) == (['cut'], 0)
+    assert owner.rows[OTHER]['claims'] and not owner.rows[OTHER].get('v3_audio_purge_pending')
 
 
 @pytest.mark.parametrize('spans', [[{'conversation_id': 'x'}], ['x'], 'text'])
@@ -316,7 +324,56 @@ def test_an_odd_cut_does_not_clear_what_is_hidden(owner, spans):  # noqa: F811
     deleted_copies.find(owner, 'u', [held])
     assert deleted_copies.hides_speech(held)
     written = deleted_copies.stored(held, [], at(9000))
-    assert written == {'v3_hides_speech': True, 'v3_hidden_until': at(9000) + DAY}
+    assert written == {'v3_hides_speech': True, 'v3_hidden_until': at(9000) + DAY, 'v3_hidden_unread': True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('compared', [True, False], ids=['compared', 'not compared'])
+async def test_a_recording_without_its_start_keeps_what_is_hidden(owner, monkeypatch, sweep, compared):  # noqa: F811
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    row, over = owner.rows[OTHER], until(owner)
+    kept = {key: row[key] for key in ('v3_hides_speech', 'v3_hidden_spans', 'v3_hidden_lines')}
+    start, row['started_at'] = row['started_at'], None
+    if compared:
+        held = {**row, 'id': 'other'}
+        deleted_copies.find(owner, 'u', [held])
+        row.update(deleted_copies.stored(held, [], at(9000)))
+    else:
+        # The builder has no lines of it to compare then.
+        assert not await cards_after(owner, monkeypatch, row)
+    row = owner.rows[OTHER]
+    assert {key: row[key] for key in kept} == kept and row['v3_hidden_unread'] is True
+
+    del owner.rows[MARK]
+    row['started_at'] = start
+    assert not await cards_after(owner, monkeypatch, row)
+    assert await sweep(over) == (['mark_gone'], 0)
+
+
+@pytest.mark.asyncio
+async def test_a_text_that_cannot_be_decoded_for_a_while_keeps_what_is_hidden(owner, monkeypatch, sweep):  # noqa: F811
+    """The builder stores such a recording without comparing it."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    before, over, plain = dict(owner.rows[OTHER]), until(owner), store.decode_row
+
+    def decode_row(uid, snapshot, **kwargs):
+        if snapshot.id == OTHER[-1]:
+            raise ValueError('no key')
+        return plain(uid, snapshot, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, 'decode_row', decode_row)
+        assert not await cards_after(owner, patched, owner.rows[OTHER])
+    row = owner.rows[OTHER]
+    assert row['v3_hidden_unread'] is True and row['v3_hidden_until'] < over
+    assert all(row[key] == before[key] for key in ('v3_hides_speech', 'v3_hidden_spans', 'v3_hidden_lines'))
+
+    # Nothing but what is stored can hide it now.
+    del owner.rows[MARK]
+    assert not await cards_after(owner, monkeypatch, row)
+    assert owner.rows[OTHER]['v3_hidden_spans'] == before['v3_hidden_spans']
+    assert owner.rows[OTHER]['v3_hidden_unread'] is False
+    assert await sweep(over) == (['mark_gone'], 0)
 
 
 OVERLAPS = {

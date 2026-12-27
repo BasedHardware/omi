@@ -259,6 +259,7 @@ def test_a_recording_that_was_cut_and_shows_nothing_is_looked_at_within_a_day(hi
     """However it came to that. One that shows something needs no look, and one that was not cut does not either."""
     row = {**recording(words(2, 28), words(100, 128)), 'id': 'other', 'v3_hides_speech': hid}
     row.update(v3_hidden_since=at(5), v3_hidden_until=look, deleted_spans=[CUT], claims=[CLAIM])
+    row[deleted_copies.COMPARED] = True
     now = at(9000)
     kept = {**row, **deleted_copies.stored(row, [], now)}
     assert kept['v3_hidden_until'] == min(look or now + DAY, now + DAY) and kept['v3_hidden_since'] == at(5)

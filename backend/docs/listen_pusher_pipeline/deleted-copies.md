@@ -52,12 +52,12 @@ margin, when a line of the recording really lies in that time). Differences from
 - The sweep cuts nothing while any of these holds, and looks again a day later. All of it is read in the transaction of
   the cut:
   - The account is under a legal hold, or waits for its deletion.
-  - The account is on the operators' list of accounts that no timer erases, or that list was not sent in the last
-    three days (`database/timed_erasure_keeps.py`,
-    [the command](../runbooks/support-operator-cli.md#accounts-that-no-timer-erases)). Before the first list no timer
-    erases anything.
+  - The account is on the operators' list of accounts that no timer erases, or that list was not sent in the last three
+    days (`database/timed_erasure_keeps.py`, [the command](../runbooks/support-operator-cli.md#accounts-that-no-timer-erases)).
+    Before the first list no timer erases anything.
   - A mark of one of those deletions is gone or not named, so nobody knows if it was opened. The speech is not shown.
-  - The recording waits for a builder pass, or one of those deletions was opened. The sweep asks for a pass.
+  - The recording waits for a builder pass, its last one could not read what is hidden (`v3_hidden_unread`), or one of
+    those deletions was opened. The sweep asks for a pass.
   - The check failed. The recording then goes to the back of the queue, and three failures in a row end the phase.
 - It also waits for Go, which can have hidden other words of that time later, or of this recording or one that was
   merged into it: after the cut and the purge nothing there can be brought back. The sweep asks workerd (`hidden-until`)
