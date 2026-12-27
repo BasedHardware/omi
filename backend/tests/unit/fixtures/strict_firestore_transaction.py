@@ -206,6 +206,7 @@ class StrictFirestoreDocument:
             # semantics as the already supported projection below.
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
+                ['duration_seconds'],
                 ['id'],
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
@@ -904,6 +905,7 @@ class StrictFirestore:
             _MOBILE_LATE_FIELDS,
             _STT_DISPATCH_FIELDS,
             ['processing_tier'],
+            ['duration_seconds'],
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],

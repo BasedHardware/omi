@@ -44,7 +44,7 @@ from database import batch_pipeline_privacy_queries as queries
 from database import record_wal_capacity
 from utils.batch_pipeline.record_wal_erasure import conversation_objects
 from database.batch_pipeline_privacy import privacy_owner_key
-from database.batch_pipeline_purge import NAMESPACES, keep_pending_audio, purge_match
+from database.batch_pipeline_purge import NAMESPACES, keep_pending_audio, purge_match, recheck_intake
 from database.batch_pipeline_purge import delete_job as _delete_job
 from database.batch_pipeline_purge import erase_artifact as _erase_artifact
 from database.batch_pipeline_purge import erase_result as _erase_result
@@ -304,35 +304,32 @@ def purge_conversations(
     ) -> Callable[[Any, Any], bool | None]:
         def erase(item: Any, authority: Any) -> bool | None:
             snapshot, data = item
-            selected = segments
-            if resuming and table == 'intakes' and not belongs(data):
-                linked = segments & set(data.get('segment_ids') or ())
-                selected = {sid for sid in linked if previously_selected(namespace, sid)}
-                if not selected:
-                    return False
-            if (
-                table == 'intakes'
-                and not belongs(data)
-                and data.get('kind') not in INTAKE_RECORD_WAL_KINDS
-                and _intake_scope(data, selected) == 'some'
-            ):
-                # A shared capture_span intake reached through only some of its units: erase
-                # those units from it in one fenced transaction; other conversations keep it.
-                _erase_intake_segments(
-                    client,
-                    namespace,
-                    snapshot.reference,
-                    selected,
-                    fence=authority.fence,
-                    in_transaction=lambda body: _in_transaction(client, body),
-                )
-                return
+            if table == 'intakes' and not belongs(data):
+                wal = data.get('kind') in INTAKE_RECORD_WAL_KINDS
+                selected = segments
+                if resuming and (wal or _references(data)):
+                    # These also own external objects. Check before invoking their separate deleters.
+                    linked = segments & set(data.get('segment_ids') or ())
+                    selected = recheck_intake(client, namespace, None, linked, uid, members)
+                    if not selected:
+                        return False
+                if not wal and ((resuming and not _references(data)) or _intake_scope(data, selected) == 'some'):
+                    # An older journal can include destination-only matches. Recheck the
+                    # whole intake with the fence, even if discovery selected every piece.
+                    outcome = _erase_intake_segments(
+                        client,
+                        namespace,
+                        snapshot.reference,
+                        segments,
+                        fence=authority.fence,
+                        in_transaction=lambda body: _in_transaction(client, body),
+                        recheck=(uid, members.keys()) if resuming else None,
+                    )
+                    return outcome is not None
             if table == 'artifacts':
                 segment = data.get('segment_id')
-                if segment in segments:
-                    if resuming and not previously_selected(namespace, segment):
-                        return False
-                elif keep_pending_audio(client, namespace, uid, data, members):
+                selected = segment in segments and (not resuming or previously_selected(namespace, segment))
+                if not selected and (not belongs(data) or keep_pending_audio(client, namespace, uid, data, members)):
                     return False
                 pending = _erase_artifact(
                     uid, namespace, snapshot, data, remote_delete(authority), fence=authority.fence, client=client
