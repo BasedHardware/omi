@@ -35,6 +35,7 @@ export interface TimelineDayGroup {
 export interface BuildTimelineOptions {
   conversations: Conversation[];
   recaps: DailySummary[];
+  pinnedId?: string;
   /** Injectable clock so `Today` / `Yesterday` labels are testable. */
   now?: Date;
 }
@@ -68,6 +69,7 @@ export function conversationDate(conversation: Conversation): Date {
 export function buildTimelineDayGroups({
   conversations,
   recaps,
+  pinnedId,
   now = new Date(),
 }: BuildTimelineOptions): TimelineDayGroup[] {
   const groups = new Map<string, TimelineDayGroup>();
@@ -121,6 +123,18 @@ export function buildTimelineDayGroups({
     group.items.sort((a, b) => b.sortTime - a.sortTime);
   }
 
+  // Keep the same slot through handoff, even above a recap or across midnight.
+  if (pinnedId) {
+    for (const group of ordered) {
+      const index = group.items.findIndex(
+        (item) => item.kind === 'conversation' && item.id === pinnedId,
+      );
+      if (index < 0) continue;
+      group.items.unshift(...group.items.splice(index, 1));
+      ordered.unshift(...ordered.splice(ordered.indexOf(group), 1));
+      break;
+    }
+  }
   return ordered;
 }
 

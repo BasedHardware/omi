@@ -63,6 +63,7 @@ import type { Conversation } from '@/types/conversation';
 import type { DailySummary } from '@/types/recap';
 import type { Folder, CreateFolderRequest, UpdateFolderRequest } from '@/types/folder';
 import { buildTimelineDayGroups, countTimelineItems } from '@/lib/conversationTimeline';
+import { useLiveRecordingPreview } from '@/hooks/useLiveRecordingPreview';
 import { selectConversationSummary } from '@/lib/conversationSummarySelection';
 import {
   MIN_CONVERSATION_GALLERY_WIDTH,
@@ -373,7 +374,7 @@ export function ConversationSplitView() {
         ? searchResults
         : conversations;
     const source = conversationsForSurface(
-      loaded,
+      loaded.filter((row) => row.status !== 'in_progress'),
       selectedFolderId === FOLDER_ACTIVITY,
       failurePlacement,
     );
@@ -398,13 +399,26 @@ export function ConversationSplitView() {
     return recaps;
   }, [isSearching, filterDate, selectedFolderId, recaps]);
 
+  const live = useLiveRecordingPreview(
+    user?.uid,
+    !searchQuery &&
+      !isSearching &&
+      !filterDate &&
+      selectedFolderId === FOLDER_ALL &&
+      !isSelectionMode,
+    refresh,
+    conversations,
+  );
   const dayGroups = useMemo(
     () =>
       buildTimelineDayGroups({
-        conversations: visibleConversations,
+        conversations: live.row
+          ? [live.row, ...visibleConversations]
+          : visibleConversations,
         recaps: visibleRecaps,
+        pinnedId: live.pinnedId,
       }),
-    [visibleConversations, visibleRecaps],
+    [visibleConversations, visibleRecaps, live.row, live.pinnedId],
   );
 
   const isLoading = isSearching ? searchLoading : listLoading || folderSwitching;
@@ -417,8 +431,18 @@ export function ConversationSplitView() {
       !isSearching && !filterDate && selectedFolderId === FOLDER_ALL && recapsLoading;
     if (listLoading || waitingForRecaps || preventAutoSelect.current) return;
 
-    const firstItem = dayGroups[0]?.items[0];
-    if (!firstItem) return;
+    const firstItem = dayGroups
+      .flatMap((group) => group.items)
+      .find(
+        (item) =>
+          item.kind !== 'conversation' || item.conversation.status !== 'in_progress',
+      );
+    // Completing the only preview must not open the detail over the gallery.
+    if (
+      !firstItem ||
+      (firstItem.kind === 'conversation' && firstItem.id === live.pinnedId)
+    )
+      return;
 
     if (firstItem.kind === 'recap') {
       setSelection({ kind: 'recap', id: firstItem.id });
@@ -428,6 +452,7 @@ export function ConversationSplitView() {
     }
   }, [
     dayGroups,
+    live.pinnedId,
     filterDate,
     isSearching,
     listLoading,
