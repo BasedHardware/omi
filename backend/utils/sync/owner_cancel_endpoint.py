@@ -66,7 +66,7 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
 
     Batch (``bp_``) uploads and legacy uploads held in cap holds are both covered. Idempotent. Wrong-owner, unknown and legacy handles share the ``not_found``
     answer. Work that a worker is computing, merging or projecting answers 409
-    ``sync_job_processing`` (retry later), and so does every ``bp_go_`` handle; a committed transcript is never
+    ``sync_job_processing`` (retry later); a committed transcript is never
     deleted here and answers ``already_processed`` with its conversations.
     Runs under the account destructive-operation gate, so a legal hold refuses it.
     """
