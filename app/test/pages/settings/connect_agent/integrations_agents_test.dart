@@ -140,6 +140,31 @@ void main() {
     expect(inRow('instinct', 'Connected'), findsOneWidget);
   });
 
+  testWidgets('it stops looking while Omi is in the background and goes on when it is back', (tester) async {
+    captureClipboard(tester);
+    final backend = await pumpPage(tester, FakeAgentBackend());
+    await openMore(tester);
+    await tap(tester, row('instinct'));
+    await tapKey(tester, 'agent_key_copy_prompt');
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester);
+    final loads = backend.loads;
+    await tester.pump(const Duration(minutes: 10));
+    expect(backend.loads, loads);
+
+    for (final state in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester);
+    backend.useKey('key-new-1', DateTime.utc(2026, 10, 17));
+    await tester.pump(const Duration(seconds: 5));
+    await settle(tester);
+    expect(find.text('Connected to Instinct'), findsOneWidget);
+  });
+
   testWidgets('the old key goes once the agent has used the newer one, not before', (tester) async {
     final backend = await pumpPage(tester, FakeAgentBackend(keys: {'Instinct': DateTime.utc(2026, 10, 15)}));
     await tap(tester, row('instinct'));

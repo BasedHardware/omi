@@ -75,6 +75,9 @@ class FakeAgentBackend {
   bool museConnected;
   bool failLoad;
 
+  /// How often the screens asked what is connected.
+  int loads = 0;
+
   /// Scopes on the ChatGPT grant; null leaves them off the record.
   List<String>? chatGptScopes;
 
@@ -163,6 +166,7 @@ class FakeAgentBackend {
           return _leadAgent;
         },
         loadGrants: () async {
+          loads++;
           if (failLoad) throw Exception('offline');
           return McpOauthGrants(grants: [
             if (chatGptConnected)

@@ -35,6 +35,8 @@ class AgentsController extends ChangeNotifier {
   int _saving = 0;
   int _choices = 0;
   Timer? _checks;
+  int _checksLeft = 0;
+  AppLifecycleListener? _lifecycle;
   bool _answeredOnboarding = false;
 
   /// What is connected; null until the first load.
@@ -50,6 +52,7 @@ class AgentsController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _checks?.cancel();
+    _lifecycle?.dispose();
     // Something may have been connected here: Home's agent card checks again.
     AgentCardGate.instance.refresh();
     super.dispose();
@@ -86,16 +89,20 @@ class AgentsController extends ChangeNotifier {
     return true;
   }
 
-  /// Looks again every few seconds for five minutes. What the person is setting up finishes in another app or
-  /// on another computer, and nothing tells this phone.
+  /// Looks again every few seconds, for five minutes with Omi on screen. What the person is setting up finishes
+  /// in another app or on another computer, and nothing tells this phone.
   void expectChange() {
+    _checksLeft = _maxChecks;
+    _lifecycle ??= AppLifecycleListener(onStateChange: _checkWhileInFront);
+    _checkWhileInFront(WidgetsBinding.instance.lifecycleState);
+  }
+
+  void _checkWhileInFront(AppLifecycleState? state) {
     _checks?.cancel();
-    var left = _maxChecks;
+    if (_checksLeft <= 0 || (state != null && state != AppLifecycleState.resumed)) return;
     _checks = Timer.periodic(_checkEvery, (timer) {
-      if (--left <= 0) timer.cancel();
-      final state = WidgetsBinding.instance.lifecycleState;
-      final inFront = state == null || state == AppLifecycleState.resumed;
-      if (inFront && _loads == _finishedLoads) load();
+      if (--_checksLeft <= 0) timer.cancel();
+      if (_loads == _finishedLoads) load();
     });
   }
 
