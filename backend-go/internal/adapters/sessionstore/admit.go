@@ -387,34 +387,26 @@ func (s *Store) commitUpload(ctx context.Context, a queue.Admitting, handle stri
 	return out, err
 }
 
-// admitChunk inserts a new chunk. One that is already stored comes back unchanged.
-func (s *Store) admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, bool, error) {
-	out, err := lookup(ctx, tx, c.UID, c.Key)
-	switch {
-	case err == nil && out.Kind != details.Kind:
-		return session.Chunk{}, false, session.ErrChunkKind
-	case err == nil:
-		return out, false, nil
-	case !errors.Is(err, session.ErrAbsent):
-		return session.Chunk{}, false, err
-	}
+// admitChunk runs under the tenant lock, after looking up the upload's keys.
+func (s *Store) admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, details session.UploadDetails) (session.Chunk, error) {
 	if c.State != session.Pending && c.State != session.Silent {
-		return session.Chunk{}, false, session.ErrChunkState
+		return session.Chunk{}, session.ErrChunkState
 	}
 	c.SessionID = ""
 	if c.State == session.Pending {
 		if bindErr := s.bindSession(ctx, tx, &c, details.Kind); bindErr != nil {
-			return session.Chunk{}, false, bindErr
+			return session.Chunk{}, bindErr
 		}
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
+	var out session.Chunk
+	err := tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
 		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,kind)
 		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),
         CASE WHEN $10::jsonb ? 'journal_generation' THEN $10::jsonb || jsonb_build_object('journal_content',$15::text)
              ELSE $10::jsonb END,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),$14)
 		RETURNING `+chunkColumns, c.UID, c.Key, c.SessionID, c.CaptureStart, c.CaptureEnd,
 		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind, details.ContentID).Scan(chunkFields(&out)...)
-	return out, err == nil, err
+	return out, err
 }
 
 type sessionCandidate struct {

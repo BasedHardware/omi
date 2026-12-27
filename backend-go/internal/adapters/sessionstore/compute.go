@@ -62,10 +62,11 @@ const claimable = `s.deleted_at IS NULL AND ` + recordEligible + ` AND ` + eligi
 // holds to the next claim instead of waiting for it (README, "Lock order").
 //
 // A vendor claim that ends before its grant sent nothing. If it was the last one, its chunk ends like a hold that
-// ran out (expiredHold), so the phone may send the recording again, whatever kept the worker from saying so.
+// ran out (expiredHold), so the phone may send the recording again, unless it already has a paid job.
 const expireClaims = `WITH expired_lease AS (
         UPDATE session_chunks SET state='failed',lease_until=NULL,settled_at=statement_timestamp(),
-          allowance_deadline=CASE WHEN route<>'gpu' AND kind='external_upload' THEN statement_timestamp() END` + expireRows + `state='reserved' AND authorized_at IS NULL
+          allowance_deadline=CASE WHEN route<>'gpu' AND kind='external_upload' AND NOT COALESCE(metadata ? 'vendor_job',false)
+            THEN statement_timestamp() END` + expireRows + `state='reserved' AND authorized_at IS NULL
           AND lease_until<=statement_timestamp() AND attempts >= $6` + expireFree + `
     ), expired_allowance AS (` + expireSQL + `state='pending' AND allowance_deadline<=statement_timestamp()` + expireFree + `
     ), exhausted AS (` + expireSQL + `state='pending' AND allowance_deadline IS NULL AND ready_at < 'infinity' AND attempts >= $6` + expireFree + `

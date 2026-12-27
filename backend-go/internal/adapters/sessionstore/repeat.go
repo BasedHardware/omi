@@ -191,39 +191,70 @@ func attachUpload(ctx context.Context, tx pgx.Tx, uid, handle string, keys []str
 	return err
 }
 
-// bindUpload finishes binding new chunks before reopening any old ones. Returning an
-// expired reservation can lock completed chunks in other sessions of the same month.
-// Lock every session we may reopen first, including those reopened by reopenFailed.
-func (s *Store) bindUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, out *admittedUpload) ([]bool, []string, error) {
-	out.chunks = make([]session.Chunk, len(chunks))
-	fresh := make([]bool, len(chunks))
-	var repeated []string
+// priorChunks runs under the tenant lock. A publication can hold a closed
+// session while it waits for its successor. Lock failed repeats before a new
+// chunk can bind to that successor, regardless of their order in the upload.
+func (s *Store) priorChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Chunk, kind session.Kind) (map[session.IdempotencyKey]session.Chunk, []int, error) {
+	prior := make(map[session.IdempotencyKey]session.Chunk)
 	var failures []session.IdempotencyKey
+	var retries []int
 	for i, c := range chunks {
-		row, inserted, err := s.admitChunk(ctx, tx, handle, c, details)
+		row, err := lookup(ctx, tx, uid, c.Key)
+		if errors.Is(err, session.ErrAbsent) {
+			continue
+		}
 		if err != nil {
 			return nil, nil, err
 		}
-		out.chunks[i], fresh[i] = row, inserted
-		if !inserted {
-			repeated = append(repeated, string(row.Key))
-			if s.SecondTranscriber && details.Kind == session.ExternalUpload && row.State == session.Failed && c.State == session.Pending {
-				failures = append(failures, row.Key)
-			}
+		if row.Kind != kind {
+			return nil, nil, session.ErrChunkKind
+		}
+		prior[c.Key] = row
+		if s.SecondTranscriber && kind == session.ExternalUpload && row.State == session.Failed && c.State == session.Pending {
+			failures = append(failures, row.Key)
+			retries = append(retries, i)
 		}
 	}
-	if len(failures) == 0 {
-		return fresh, repeated, nil
+	if len(failures) != 0 {
+		if err := lockSessionsOf(ctx, tx, uid, failures); err != nil {
+			return nil, nil, err
+		}
 	}
-	if err := lockSessionsOf(ctx, tx, uid, failures); err != nil {
+	return prior, retries, nil
+}
+
+// A fresh neighbour should see an eligible empty session, but returning a
+// reservation can lock completed chunks across the month. Bind every fresh
+// chunk before the first refund.
+func (s *Store) bindUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, out *admittedUpload) ([]bool, []string, error) {
+	prior, retries, err := s.priorChunks(ctx, tx, uid, chunks, details.Kind)
+	if err != nil {
 		return nil, nil, err
 	}
-	for i, row := range out.chunks {
-		if row.State != session.Failed || chunks[i].State != session.Pending {
-			continue
+	for _, i := range retries {
+		if _, err = tx.Exec(ctx, prepareEmptySQL, uid, chunks[i].Key, chunks[i].Metadata); err != nil {
+			return nil, nil, err
 		}
-		var err error
-		out.chunks[i], fresh[i], err = s.reopenExpired(ctx, tx, row, chunks[i])
+	}
+	out.chunks = make([]session.Chunk, len(chunks))
+	fresh := make([]bool, len(chunks))
+	var repeated []string
+	for i, c := range chunks {
+		row, exists := prior[c.Key]
+		if exists {
+			repeated = append(repeated, string(row.Key))
+		} else {
+			row, err = s.admitChunk(ctx, tx, handle, c, details)
+			if err != nil {
+				return nil, nil, err
+			}
+			prior[c.Key] = row
+			fresh[i] = true
+		}
+		out.chunks[i] = row
+	}
+	for _, i := range retries {
+		out.chunks[i], fresh[i], err = s.reopenExpired(ctx, tx, out.chunks[i], chunks[i])
 		if err != nil {
 			return nil, nil, err
 		}
