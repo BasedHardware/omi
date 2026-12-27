@@ -178,7 +178,7 @@ def _seen_rows(_uid, rows):
 def _prior_meeting(world):
     world.patch(meeting_context_pack, _context_participants_overlap=lambda *_a: True)
     world.patch(meeting_context_pack.calendar_db, list_meetings=lambda *_a, **_k: [])
-    world.patch(meeting_context_pack.action_items_db, get_action_items=lambda *_a, **_k: [])
+    world.patch(meeting_context_pack, open_tasks_of=lambda *_a: [])
     person = RosterEntry('Synthetic', 'person@example.com', None, 'human', 'calendar')
     roster = MeetingRoster(entries=(person,), display_title='x', title_is_window_title=False)
     now = datetime.now(timezone.utc)
@@ -188,6 +188,7 @@ def _prior_meeting(world):
 def _outline_titles(world):
     rows = [SimpleNamespace(id=row['id'], to_dict=lambda row=row: row) for row in world.list()]
     world.patch(conversations_v3_context, budgeted_stream_list=lambda *_a: rows)
+    world.patch(conversations_v3_context, deleted_ids=lambda *_a, **_k: set())
     now = datetime.now(timezone.utc)
     return conversations_v3_context.earlier_titles(UID, now, now, None, firestore_client=MagicMock())
 

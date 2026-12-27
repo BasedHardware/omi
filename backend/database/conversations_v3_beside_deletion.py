@@ -769,7 +769,10 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
             # So could the summary somebody is opening: it is refused, and made again when the page asks.
             revision = int(row.get('sync_content_revision') or 0) + 1
             patch.update({'sync_content_revision': revision, policy.NOTES_VOID_BEFORE: revision})
-        if not patch and not touching and not hidden:
+        # The change journal reads no line, so to it a deletion that begins this soon after the end reaches the conversation
+        # until that is clean of it (backend-go/internal/adapters/reviewstore/beside_deletion.go).
+        reached = _touching({**row, 'transcript_segments': []}, cuts, _LAST_LINE)
+        if not patch and not touching and not hidden and deleted_id not in {cut[0] for cut in reached}:
             return 'kept'
     else:
         whole = {key: firestore.DELETE_FIELD for key in _RETOLD if raw.get(key) is not None}

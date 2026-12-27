@@ -140,7 +140,10 @@ async def test_the_model_never_reads_a_line_of_the_deleted_conversation(page, li
     before = deepcopy(page.rows)
     frames = await page.open(live)
     assert not page.read, 'the model was asked'
-    assert frames[-1].startswith('error: ') and SECRET not in ''.join(frames)
+    if UNMARKED in before[KEPT] and not live:  # known before any reading, and answered like the page
+        assert told(frames) == {'structured': {'title': '', 'overview': ''}, 'summary_covers_through': None}
+    else:
+        assert frames[-1].startswith('error: ') and SECRET not in ''.join(frames)
     assert page.rows[KEPT] == before[KEPT], 'nothing is stored, and the notes stay owed'
     assert page.free()
 

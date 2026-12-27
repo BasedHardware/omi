@@ -39,6 +39,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestore,
     StrictFirestoreDocument,
     StrictFirestoreSnapshot,
+    StrictFirestoreTransaction,
 )
 from tests.unit.test_conversation_batch_purge_resumable import owner  # noqa: F401
 from tests.unit.test_conversation_delete_gate_wait import UID, armed, gate_client, tombstone_db  # noqa: F401
@@ -343,6 +344,29 @@ class World:
         return found
 
 
+def promised(write, broken):
+    """A write of a deletion, with what others rely on in each of them. The step itself survives an error, so what is
+    ``broken`` is told at the end of the test.
+
+    The change journal finds an open comparison by its deadline. A save of notes compares the content revision, to see that
+    lines are gone since it read them.
+    """
+
+    def checked(self, *args):
+        (kind, cid), patch = (args[0] if len(args) > 1 else self).path[-2:], args[-1]
+        unchecked = patch.get(UNCHECKED)
+        if kind == 'deleted_conversations' and unchecked and unchecked is not firestore.DELETE_FIELD:
+            if not isinstance(unchecked.get('until'), datetime):
+                broken.append(f'{cid}: a comparison without a deadline')
+        lines = patch.get('transcript_segments', firestore.DELETE_FIELD)
+        if kind == 'conversations' and not patch.get('deleted') and lines is not firestore.DELETE_FIELD:
+            if 'sync_content_revision' not in patch:
+                broken.append(f'{cid}: lines taken out under the old revision')
+        return write(self, *args)
+
+    return checked
+
+
 @pytest.fixture
 def world(builder, monkeypatch):  # noqa: F811
     def outline(uid, prompt):
@@ -353,6 +377,14 @@ def world(builder, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(service.models, 'outline', outline)
     monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', None, raising=False)
+    broken = []
+    writes = (
+        (StrictFirestoreTransaction, 'update'),
+        (StrictFirestoreTransaction, 'create'),
+        (StrictFirestoreDocument, 'update'),
+    )
+    for writer, name in writes:
+        monkeypatch.setattr(writer, name, promised(getattr(writer, name), broken))
     monkeypatch.setattr(beside, 'postprocess_executor', Inline())
     made = World(builder[0], monkeypatch)
     monkeypatch.setattr(triggers, 'enqueue', lambda uid, *, source, **kw: made.wakes.append(source))
@@ -360,7 +392,8 @@ def world(builder, monkeypatch):  # noqa: F811
     monkeypatch.setattr(
         beside.conversations, 'sync_conversation_search_index_public', lambda uid, cid: made.indexed.append(cid)
     )
-    return made
+    yield made
+    assert not broken
 
 
 # ---- where the deletion lies --------------------------------------------------------------------------------
@@ -411,15 +444,34 @@ SHARED = pytest.mark.parametrize('shared', [False, True], ids=['own words', 'sha
 
 
 @pytest.mark.parametrize('before', [True, False], ids=['before', 'after'])
-async def test_a_neighbour_the_deletion_does_not_reach_is_not_written_at_all(world, before):
+async def test_a_neighbour_the_deletion_does_not_reach_keeps_everything(world, before):
+    """One that ends just before the deletion is only marked as compared: the change journal waits for that."""
     apart(world, before=before)
     client = world.firestore()
-    before = deepcopy(client.rows[path('conversations', 'kept')])
+    stored = deepcopy(client.rows[path('conversations', 'kept')])
     world.delete('gone', client=client)
-    assert client.rows[path('conversations', 'kept')] == before
-    assert world.shown() == ('About kept', 'Summary of kept') and not world.wakes
+    row = client.rows[path('conversations', 'kept')]
+    marks = {key: row.pop(key) for key in (CLEAN_OF, CLEANED_AT) if key in row}
+    assert row == stored and marks.get(CLEAN_OF) == (None if before else ['gone']) and len(marks) in (0, 2)
+    assert world.shown() == ('About kept', 'Summary of kept') and not world.wakes and not world.indexed
     await world.build()
     assert world.shown() == ('About kept', 'Summary of kept') and not world.leaks()
+
+
+@pytest.mark.parametrize('gap, marked', [(0, True), (119, True), (120, False)])
+async def test_a_deletion_this_soon_after_the_end_is_marked_as_compared(world, gap, marked):
+    begin = 50 + gap
+    world.store(
+        [recording('live', (0, 50, OWN), (begin, begin + 40, GONE))],
+        [
+            conversation('kept', 0, 50, [('live', 0, 50, OWN)]),
+            conversation('gone', begin, begin + 40, [('live', begin, begin + 40, GONE)]),
+        ],
+    )
+    world.delete('gone')
+    card = world.cards['kept']
+    assert (card.get(CLEAN_OF) == ['gone'] and CLEANED_AT in card) is marked
+    assert (CLEANED_AT in card) is marked and world.shown() == ('About kept', 'Summary of kept')
 
 
 @pytest.mark.parametrize('before', [True, False], ids=['before', 'after'])

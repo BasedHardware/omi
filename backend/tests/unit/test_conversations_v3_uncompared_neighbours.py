@@ -547,8 +547,12 @@ async def test_a_repeated_deletion_gives_the_living_lines_back(world, covered): 
     assert whole, 'the first try could only name the time'
     another = {'conversation_id': 'another', 'start': at(70), 'end': at(71)}
     kept(client)[UNMARKED].append(another)
+    kept(client)['v3_process_pending'] = False  # what a notes pass does with a conversation that names a time
+    revision = kept(client)['sync_content_revision']
     world.commit_deletion('gone', client)
     world.erase('gone', client)
+    assert kept(client)['v3_process_pending'], 'only now can its notes be written'
+    assert kept(client)['sync_content_revision'] > revision
     named = kept(client)[UNMARKED]
     assert named.pop(0) == another, 'the time of a line of another deletion stays'
     assert [mark.get('ids') for mark in named] == ([] if covered else [['live-40']]), 'the second one could read it'
