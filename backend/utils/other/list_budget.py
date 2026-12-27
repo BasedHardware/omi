@@ -347,6 +347,11 @@ class ListReadBudget:
                 self._exhaustion = None
                 self.mark_partial()
 
+    def set_document_limit(self, limit: int) -> None:
+        """Change the ceiling without resetting charges, deadlines or exhaustion."""
+        self._remaining_documents += limit - self._max_documents
+        self._max_documents = limit
+
     def mark_exhausted(self, reason: BudgetExhaustionReason) -> None:
         """Flag truncation without raising; partial results still ship."""
         if self._exhaustion is None:

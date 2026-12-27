@@ -1,7 +1,7 @@
 """``search_transcripts``: literal words in saved transcripts, located to the segment.
 
 Reuses the bounded owner/query-bound scan that chat transcript recall uses
-(``database.transcript_search``): no derived index, fifty records per call,
+(``database.transcript_search``): no derived index, up to 25 conversations per call,
 newest first, and a signed cursor that resumes after the last record examined,
 including invisible ones. Hits carry ``segment_index`` so an agent can read
 around them with ``get_conversation_by_id`` ``offset``.
@@ -158,6 +158,9 @@ def search_transcripts(
         examined += 1
         next_cursor = row_cursor or next_cursor
 
+    if not conversation_id and stopped_early:
+        # A prefetched failure beyond the cursor belongs to the next call.
+        unreadable -= sum(entry.unreadable for entry in page.rows[examined:])
     if unreadable:
         _record_partial('other')
     complete = exhausted and not stopped_early
