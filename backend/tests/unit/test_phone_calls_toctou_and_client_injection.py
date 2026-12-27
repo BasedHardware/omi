@@ -28,8 +28,8 @@ def test_delete_phone_number_idempotent_with_injected_client():
 @patch('routers.phone_calls.phone_calls_db')
 @patch('routers.phone_calls.delete_caller_id', return_value=True)
 @patch('routers.phone_calls.check_call_access')
-def test_remove_phone_number_returns_success_when_already_gone(mock_access, mock_delete_caller, mock_db):
-    """Repeated/concurrent delete still returns success since Firestore delete is idempotent."""
+def test_remove_phone_number_concurrent_delete_returns_success(mock_access, mock_delete_caller, mock_db):
+    """If the record exists on lookup and vanishes before DB delete, the endpoint still succeeds."""
     mock_db.get_phone_number.return_value = {'id': 'pn1', 'phone_number': '+15551234567', 'twilio_sid': 'PN123'}
     mock_db.delete_phone_number.return_value = None
 
@@ -37,6 +37,24 @@ def test_remove_phone_number_returns_success_when_already_gone(mock_access, mock
     assert res == {'success': True}
     mock_delete_caller.assert_called_once_with('PN123')
     mock_db.delete_phone_number.assert_called_once_with('uid_test', 'pn1')
+
+
+@patch('routers.phone_calls.phone_calls_db')
+@patch('routers.phone_calls.delete_caller_id', return_value=True)
+@patch('routers.phone_calls.check_call_access')
+def test_remove_phone_number_already_absent_returns_404_without_deletes(mock_access, mock_delete_caller, mock_db):
+    """HTTP DELETE keeps main's 404 contract when already absent; no Twilio or Firestore delete runs."""
+    import pytest
+    from fastapi import HTTPException
+
+    mock_db.get_phone_number.return_value = None
+
+    with pytest.raises(HTTPException) as exc:
+        phone_router.remove_phone_number('pn1', uid='uid_test')
+    assert exc.value.status_code == 404
+    mock_access.assert_called_once_with('uid_test')
+    mock_delete_caller.assert_not_called()
+    mock_db.delete_phone_number.assert_not_called()
 
 
 def test_delete_pending_verification_with_client():
