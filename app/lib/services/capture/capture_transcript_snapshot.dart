@@ -8,17 +8,31 @@ class _TranscriptRead {
   final bool startedEmpty;
   final replaced = <String, Set<String>>{};
   final deleted = <String>{};
+  final assigned = <String>{};
 
   void merge(List<TranscriptSegment> server, List<TranscriptSegment> current) {
     if (deleted.isNotEmpty) server.removeWhere((line) => deleted.contains(line.id));
-    if (replaced.isEmpty) return;
+    if (replaced.isEmpty && assigned.isEmpty) return;
     final live = {
       for (final line in current)
-        if (replaced.containsKey(line.id)) line.id: line
+        if (replaced.containsKey(line.id) || assigned.contains(line.id)) line.id: line
     };
     for (final line in server) {
       final update = live.remove(line.id);
       if (update == null) continue;
+      // Recognition may arrive without a text change. Never replace a manual decision
+      // or transfer a name when diarization has moved the line to another voice.
+      if (line.speakerLabelSource != 'manual' &&
+          !line.isUser &&
+          (line.personId?.isEmpty ?? true) &&
+          (update.isUser || (update.personId?.isNotEmpty ?? false)) &&
+          line.sameRecordingVoice(update)) {
+        line.isUser = update.isUser;
+        line.personId = update.personId;
+        line.speakerLabelSource = update.speakerLabelSource;
+      }
+      // A speaker assignment alone cannot restore missing words or revise text.
+      if (!replaced.containsKey(line.id)) continue;
       // No revision number on the wire. Only advance text we actually saw
       // replaced while waiting. A distinct server correction wins.
       if (line.text != update.text && line.originalText == null && replaced[line.id]!.contains(line.text)) {
@@ -30,7 +44,7 @@ class _TranscriptRead {
         line.translations = update.translations;
       }
     }
-    server.addAll(live.values);
+    server.addAll(live.values.where((line) => replaced.containsKey(line.id)));
   }
 }
 

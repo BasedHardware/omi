@@ -1330,11 +1330,12 @@ class CaptureController extends ChangeNotifier
   /// the answer and carries a manual name for the line may put a name back.
   final Map<String, int> _clearedLinesAtEpoch = {};
 
-  void _dropExcludedLabels() {
+  void _dropExcludedLabels({List<int>? serverExcluded}) {
     for (final segment in segments) {
       // A line being saved now carries the user's newer answer.
       final cleared = _clearedLinesAtEpoch.containsKey(segment.id) && !taggingSegmentIds.contains(segment.id);
-      if (!cleared && !_excludedSpeakers.contains(segment.speakerId)) continue;
+      final excludedAuto = !segment.hasManualName && serverExcluded?.contains(segment.speakerId) == true;
+      if (!cleared && !excludedAuto && !_excludedSpeakers.contains(segment.speakerId)) continue;
       segment.isUser = false;
       segment.personId = null;
       segment.speakerLabelSource = null;
@@ -4200,7 +4201,7 @@ class CaptureController extends ChangeNotifier
       // Decide exclusions from server receipts alone, then filter the merged result.
       if (mergeLive) read?.merge(segments, live);
       segments.sort((a, b) => a.start.compareTo(b.start));
-      if (isSameConversation) _dropExcludedLabels();
+      _dropExcludedLabels(serverExcluded: _conversation!.excludedSpeakers);
       // Merge server photos with locally-captured temp photos to avoid losing
       // photos that haven't been processed server-side yet.
       final serverPhotos = _conversation!.photos;

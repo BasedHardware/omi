@@ -774,7 +774,8 @@ void main() {
     late CaptureProvider provider;
     late List<Completer<List<ServerConversation>>> reads;
 
-    ServerConversation snapshot(String text, {String id = 'live'}) => ServerConversation(
+    ServerConversation snapshot(String text, {String id = 'live', List<int>? excluded}) => ServerConversation(
+          excludedSpeakers: excluded,
           id: id,
           createdAt: DateTime.utc(2026),
           structured: Structured('Live', 'Live'),
@@ -882,6 +883,55 @@ void main() {
       reads.last.complete([snapshot('history')]);
       await _flushEventQueue();
       expect(provider.segments.single.id, 'a');
+    });
+
+    test('live recognition survives an older unnamed snapshot without overriding a manual name', () async {
+      provider.onSegmentReceived([
+        _segment('a', 'first')
+          ..personId = 'recognized'
+          ..speakerLabelSource = 'auto',
+        _segment('b', 'second')..isUser = true,
+        _segment('c', 'third')..isUser = true,
+      ]);
+      final stale = snapshot('first');
+      stale.transcriptSegments.addAll([
+        _segment('b', 'second'),
+        _segment('c', 'third')
+          ..personId = 'chosen'
+          ..speakerLabelSource = 'manual',
+      ]);
+      reads.single.complete([stale]);
+      await _flushEventQueue();
+      expect(provider.segments.first.personId, 'recognized');
+      expect(provider.segments.first.speakerLabelSource, 'auto');
+      expect(provider.segments[1].isUser, isTrue);
+      expect(provider.segments.last.isUser, isFalse);
+      expect(provider.segments.last.personId, 'chosen');
+    });
+
+    test('a speaker assignment during a read survives without a new text event', () async {
+      provider.applyInProgressConversation(snapshot('first'));
+      unawaited(provider.refreshInProgressConversations());
+      provider.onMessageEventReceived(
+        SpeakerLabelSuggestionEvent(speakerId: 0, personId: 'user', personName: 'You', segmentId: 'a'),
+      );
+      expect(provider.segments.single.isUser, isTrue);
+      reads.single.complete([snapshot('first')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.isUser, isTrue);
+    });
+
+    test('a server exclusion blocks recognition on both matching and live-only lines', () async {
+      provider.onSegmentReceived([
+        _segment('a', 'first')..isUser = true,
+        _segment('b', 'second')..personId = 'recognized',
+      ]);
+      reads.single.complete([
+        snapshot('first', excluded: [0])
+      ]);
+      await _flushEventQueue();
+      expect(provider.segments.map((s) => s.text), ['first', 'second']);
+      expect(provider.segments.every((s) => !s.isUser && s.personId == null), isTrue);
     });
 
     test('a refresh cannot rename an excluded voice or lose its new line', () async {
