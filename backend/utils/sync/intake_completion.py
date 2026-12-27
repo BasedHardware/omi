@@ -11,6 +11,7 @@ markers never escape into persistence or receipts.
 
 from __future__ import annotations
 
+from contextlib import suppress
 import logging
 import threading
 from typing import Callable, Optional
@@ -27,7 +28,7 @@ from utils.observability.fallback import record_fallback
 from utils.stt.outcomes import TranscriptionOutcome
 from utils.sync.assignment_telemetry import CREATED_UNKNOWN_REASONS
 from utils.sync.bridge_observation import log_bridge_observation
-from utils.sync.absorption_metrics import record_assignment_metrics
+from utils.sync.absorption_metrics import record_assignment_metrics, record_late_upload
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,11 @@ def log_append_observations(conversation: dict) -> None:
     """Consume transient append/stamp markers once, only after commit."""
     stats = conversation.pop('_sync_lineage_dedupe', None)
     if stats is not None:
+        result = stats.pop('late_upload', None)
+        if result is not None:
+            # Even a failed warning sink must leave the post-commit wake and finish intact.
+            with suppress(Exception):
+                record_late_upload(result)
         log_sync_lineage_append(
             stats,
             existing_completion=bool(

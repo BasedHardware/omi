@@ -1,6 +1,7 @@
 """Atomic sync intake and conservative, speaker-independent relevance policy.
 Index holds interval metadata only; Firestore retries on contention with no expiring lock."""
 
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -83,7 +84,7 @@ from utils.sync.live_speech_dedupe import (
 from utils.sync.merge_dedupe import dedupe_segments_for_merge
 from utils.sync.donor_dedupe import DonorDedupe, dedupe_donor, live_reference
 from utils.sync.bridge_observation import bridge_observation
-from utils.sync.absorption_metrics import capture_assignment_metrics
+from utils.sync.absorption_metrics import capture_assignment_metrics, late_upload_result
 from utils.sync.assignment_telemetry import lineage_span_delta_bucket as _lineage_span_delta_bucket
 from utils.sync.assignment_telemetry import created_sync_row_observation
 from utils.capture.dedupe import choose_segments
@@ -296,6 +297,7 @@ def assign_in_transaction(
     initial_target_id = target_id
     lineage_eligible = incoming.pop('_sync_lineage_eligible', False) is True
     lineage_binding = incoming.pop('_sync_lineage_binding', None)
+    late_upload = incoming.pop('_batch_late_upload', False) is True
     discovered_target = incoming.pop('_sync_discovered_target', False) is True and exclude_recording_denied
     capture_clock_shift = float(incoming.pop('_sync_capture_clock_offset', 0.0) or 0.0)
     require_live_target = incoming.pop('_batch_require_live_target', False)
@@ -1048,6 +1050,23 @@ def assign_in_transaction(
                 'repeat_only': not survivors,
                 'lineage_admitted': bool(observe_bridge or (lineage_eligible and sync_lineage_resolve_enabled())),
             }
+            if (
+                late_upload
+                and exclude_recording_denied
+                and live_dedupe
+                and live_row.get('record_lane_owner') == 'batch_live_v1'
+                and live_row.get('record_projection_revision')
+                and len(new) == len(incoming['transcript_segments']) == 1
+            ):
+                # An observation must never abort the transaction.
+                with suppress(Exception):
+                    append_stats['late_upload'] = late_upload_result(
+                        new[0],
+                        live_row,
+                        kept=bool(survivors),
+                        bound=initial_target_id == canonical and lineage_binding in ('bound', 'stamp_overridden'),
+                        covered=0 in verified,
+                    )
             append_stats['appended_seconds_overlapping_live'] = speech_overlap_seconds(
                 survivors,
                 live_row.get('transcript_segments') or [],
@@ -1486,6 +1505,8 @@ def assign_in_transaction(
                 stamp_fallback_live, target_id, chosen.matched.get(chosen.canonical), no_op
             ),
         }
+        if chosen.append_stats and 'late_upload' in chosen.append_stats:
+            no_op['_sync_lineage_dedupe']['late_upload'] = chosen.append_stats['late_upload']
         if stamp_fallback_live:
             no_op['_sync_lineage_stamp_append'] = no_op['_sync_lineage_dedupe']['span_delta_bucket']
         no_op['_sync_projected_size_bucket'] = projected_size_bucket(
