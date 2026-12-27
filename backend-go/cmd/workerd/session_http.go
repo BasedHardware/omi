@@ -32,12 +32,14 @@ const (
 )
 
 type sessionHTTP struct {
-	intake         session.Intake
-	store          *sessionstore.Store
-	queue          *queue.Store
-	secret         []byte
-	saverKey       []byte
+	intake   session.Intake
+	store    *sessionstore.Store
+	queue    *queue.Store
+	secret   []byte
+	saverKey []byte
+	// pullAudio lets the saver claim work. audioList is checked in every mode once workerd is given the file.
 	pullAudio      bool
+	audioList      *audioList
 	clock          session.Clock
 	vendor         map[session.Route]sessionVendor
 	observeIntake  func(outcome string)

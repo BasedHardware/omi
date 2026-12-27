@@ -22,7 +22,12 @@ func signedSessionRequest(r *http.Request, encoded string, proof, key []byte) bo
 	return hmac.Equal(proof, expected.Sum(nil))
 }
 
+// audioOwner accepts the saver's key, and only while the saver may claim: after a switch to off one still at work is
+// refused, and its sessions stay owed.
 func (s sessionHTTP) audioOwner(r *http.Request, encoded string, proof []byte) bool {
+	if !s.pullAudio {
+		return false
+	}
 	switch r.URL.Path {
 	case sessionAudioPath, sessionAudioSavedPath, sessionAudioOwnedPath:
 		return r.Method == http.MethodPost && signedSessionRequest(r, encoded, proof, s.saverKey)
@@ -74,9 +79,13 @@ func (s sessionHTTP) claimAudio(w http.ResponseWriter, r *http.Request) {
 	}
 	sessions := make([]claim, 0, request.Limit)
 	if s.pullAudio {
+		list, valid := s.leaveOut(w)
+		if !valid {
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		targets, claimErr := s.store.ClaimAudio(ctx, now, request.Limit)
+		targets, claimErr := s.store.ClaimAudio(ctx, now, request.Limit, list)
 		if claimErr != nil {
 			batchComputeError(w, http.StatusServiceUnavailable)
 			return

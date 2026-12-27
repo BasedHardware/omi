@@ -83,6 +83,10 @@ class GoAdmissionUnavailable(RuntimeError):
         self.reason = reason
 
 
+class AudioListUnavailable(GoAdmissionUnavailable):
+    """Definitive: workerd has no valid leave-out list, so it recorded nothing of this call."""
+
+
 class GoAdmissionRefused(GoAdmissionUnavailable):
     """Definitive: workerd refused the request (403/422) or it was never sent.
 

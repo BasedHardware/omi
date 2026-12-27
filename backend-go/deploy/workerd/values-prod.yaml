@@ -27,3 +27,5 @@ intake:
   saveSessionAudio: "off"
   # The key alone opens four routes to the saver. Saving stays off.
   audioSaverSecret: "go-playback-saver"
+  # The people and recordings that saving leaves out, mounted read-only. Until the Secret exists the mount stays empty.
+  audioLeaveOutSecret: "playback-leave-out"

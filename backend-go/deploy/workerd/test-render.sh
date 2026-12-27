@@ -77,7 +77,9 @@ done
 for key in MODULATE_API_KEY SONIOX_API_KEY; do
   [[ "$intake_render" == *"key: $key"* ]] || { echo "intake render missing $key" >&2; exit 1; }
 done
-[[ "$intake_render" != *'optional: true'* ]] || { echo 'intake render mounts an optional secret key' >&2; exit 1; }
+# Only the leave-out list may be missing at the start: without it workerd runs, and hands out no audio to save.
+[[ "$(grep -B3 'optional: true' <<<"$intake_render" | tr -s ' \n' ' ')" == *'secretName: "playback-leave-out" defaultMode: 0440 optional: true '* &&
+   "$(grep -c 'optional: true' <<<"$intake_render")" == 1 ]] || { echo 'intake render mounts an optional secret key' >&2; exit 1; }
 if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
    render "${intake[@]}" --set-string intake.privacySubject=123456 >/dev/null 2>&1 ||
    render --set-string intake.enabled=false >/dev/null 2>&1 ||
@@ -132,11 +134,27 @@ fi
 ! render "${intake[@]}" --set-string intake.repeatCheck=false >/dev/null 2>&1 || { echo 'intake accepted a repeat check value the binary would not read' >&2; exit 1; }
 
 [[ "$intake_render" == *'GO_BATCH_AUDIO_SAVER_KEY'*'name: "go-playback-saver"'* ]] || { echo 'prod must give workerd the saver key' >&2; exit 1; }
-if render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret= >/dev/null 2>&1; then
+if render "${intake[@]}" --set-string intake.saveSessionAudio=pull_listed,intake.audioSaverSecret= >/dev/null 2>&1; then
   echo 'pull accepted without saver key binding' >&2; exit 1
 fi
-pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret=saver)
-[[ "$pull" == *'GO_BATCH_AUDIO_SAVER_KEY'* && "$pull" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "pull"'* ]] ||
+! render "${intake[@]}" --set-string intake.saveSessionAudio=pull >/dev/null 2>&1 || { echo 'legacy pull accepted' >&2; exit 1; }
+[[ "$chart_default" != *audio-leave-out* && "$chart_default" != *GO_BATCH_AUDIO_LEAVE_OUT_FILE* ]] ||
+  { echo 'default intake pinned the leave-out list' >&2; exit 1; }
+[[ "$intake_render" == *'secretName: "playback-leave-out"'* && "$intake_render" == *GO_BATCH_AUDIO_LEAVE_OUT_FILE* ]] ||
+  { echo 'prod must mount the leave-out list' >&2; exit 1; }
+listed=$(render "${intake[@]}" --set-string intake.audioLeaveOutSecret=test-list)
+for fragment in 'fsGroup: 65532' 'secretName: "test-list"' 'defaultMode: 0440' 'key: entries, path: entries' \
+  'name: audio-leave-out, mountPath: /var/run/workerd-audio, readOnly: true' \
+  'name: GO_BATCH_AUDIO_LEAVE_OUT_FILE, value: "/var/run/workerd-audio/entries"'; do
+  [[ "$listed" == *"$fragment"* ]] || { echo "missing $fragment" >&2; exit 1; }
+done
+[[ "$listed" != *subPath:* && "$listed" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "off"'* ]]
+for mode in on ''; do  # Both ask Python for every session. workerd would refuse to start.
+  ! render "${intake[@]}" --set-string intake.audioLeaveOutSecret=test-list,intake.saveSessionAudio="$mode" >/dev/null 2>&1 ||
+    { echo "the leave-out list rendered with saving '$mode'" >&2; exit 1; }
+done
+pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull_listed,intake.audioSaverSecret=saver)
+[[ "$pull" == *'GO_BATCH_AUDIO_SAVER_KEY'* && "$pull" == *'GO_BATCH_SAVE_SESSION_AUDIO, value: "pull_listed"'* ]] ||
   { echo 'pull configuration missing' >&2; exit 1; }
 
 # SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod renders
@@ -224,6 +242,12 @@ claims_ok '[]' "$saver_env" && claims_ok "$saver_env" '[]' ||
   { echo 'claims preflight refused the audio saver key' >&2; exit 1; }
 ! claims_ok '[]' "${saver_env/go-playback-saver/other-secret}" ||
   { echo 'claims preflight admitted the audio saver key from another Secret' >&2; exit 1; }
+# So may the path of its leave-out list, but only the one the chart mounts.
+list_env='[{"name":"GO_BATCH_AUDIO_LEAVE_OUT_FILE","value":"/var/run/workerd-audio/entries"}]'
+claims_ok '[]' "$list_env" && claims_ok "$list_env" '[]' ||
+  { echo 'claims preflight refused the leave-out list' >&2; exit 1; }
+! claims_ok '[]' "${list_env/workerd-audio/other}" ||
+  { echo 'claims preflight admitted a leave-out list from another path' >&2; exit 1; }
 # SCA-10726: Release may set or clear the multipart transcript switch and cohort on a running worker.
 multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
 claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||

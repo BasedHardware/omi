@@ -1101,13 +1101,17 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotEqual(run(preflight, WAIT="1").returncode, 0)
             # SCA-10741: the audio saver's key may appear on a running worker, but only from its own Secret.
             key = "GO_BATCH_AUDIO_SAVER_KEY"
-            for source, ok in (
-                ({"valueFrom": {"secretKeyRef": {"name": "go-playback-saver", "key": key}}}, True),
-                ({"valueFrom": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": key}}}, False),
-                ({"value": "plain"}, False),
+            # The path of its leave-out list may appear too, but only the one the chart mounts.
+            listed = "GO_BATCH_AUDIO_LEAVE_OUT_FILE"
+            for name, source, ok in (
+                (key, {"valueFrom": {"secretKeyRef": {"name": "go-playback-saver", "key": key}}}, True),
+                (key, {"valueFrom": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": key}}}, False),
+                (key, {"value": "plain"}, False),
+                (listed, {"value": "/var/run/workerd-audio/entries"}, True),
+                (listed, {"value": "/tmp/entries"}, False),
             ):
                 changed = json.loads(json.dumps(live).replace(digest, target))
-                changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": key, **source})
+                changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": name, **source})
                 (root / "target").write_text(json.dumps(changed))
                 result = run(preflight)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
@@ -1188,7 +1192,7 @@ class WorkflowContractTests(unittest.TestCase):
                     "summaryInvoker": "fixture@based-hardware.iam.gserviceaccount.com"}
         config = yaml.safe_load((chart / "values-prod.yaml").read_text())
         config["image"] = {"digest": "sha256:" + "a" * 64}
-        config["intake"] = {**config["intake"], **listener, "chunkRecovery": "off", "saveSessionAudio": ""}
+        config["intake"] = {**config["intake"], **listener, "chunkRecovery": "off", "saveSessionAudio": "", "audioLeaveOutSecret": ""}
         manifest = subprocess.run(["helm", "template", release, str(chart), "--namespace", namespace, "-f", "-"],
                                   input=json.dumps(config), capture_output=True, text=True, check=True).stdout
 

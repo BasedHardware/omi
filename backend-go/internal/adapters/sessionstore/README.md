@@ -47,6 +47,11 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+In `pull_listed` every selection of a claim skips refused owners and matches for the owner, session or conversation in
+the current leave-out file: copies about to expire, new recordings and the longest owed. A later match returns a gone page so the saver discards earlier pages. Hand-back
+and settlement also recheck the list and leave the retry in place. A settlement names the conversation the audio is
+saved in when a merge made that another one, and a match for it counts too. `OwedAudio` leaves out what the list does.
+
 A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
 owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
 still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in

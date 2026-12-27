@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-
 	"sync"
 	"time"
 
@@ -52,6 +51,7 @@ type sessionRuntime struct {
 	sonioxConcurrency int
 	seeder            retentionSeeder
 	audio             *audioTasks
+	audioList         *audioList
 	close             func()
 }
 
@@ -131,6 +131,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
 		observeCustody: func(reason string) { custodyFailures.WithLabelValues(reason).Inc() },
 		observeRelease: func(state string) { paidReleases.WithLabelValues(state).Inc() }}
+	edge.audioList = s.openAudioList(registry, edge.clock.Now)
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
@@ -157,7 +158,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), audioList: edge.audioList, close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
 func configureSummaryMeasurement(store *sessionstore.Store, outbox *batchfollow.SessionOutbox, registry *prometheus.Registry, logger *slog.Logger) {

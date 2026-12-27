@@ -1,13 +1,21 @@
 """How long one Go Batch playable-audio save may run, and what it does when the owner's settings change meanwhile."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
 import pytest
 
 from database import legal_holds
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _add_piece, save, world  # noqa: F401
 from utils.batch_pipeline import go_session_audio, piece_audio
+
+SYNC_OFF = ('private_cloud_sync_enabled', False)
+
+
+def _at(seconds):
+    return datetime.fromtimestamp(START + seconds, timezone.utc)
 
 
 @pytest.fixture
@@ -59,7 +67,8 @@ def test_pieces_that_stay_owed_never_keep_a_save_from_the_ones_behind_them(world
         world.row['transcript_segments'] = world.row['transcript_segments'][-3:]
     _save_until_settled(world, slow)
     # The first five outlast the limit in every save, yet each save settles one more piece for good.
-    assert list(world.states.values()) == [leading] * 5 + ['saved'] * 3 and len(slow.saves) == 3
+    assert [state for _, state in sorted(world.states.items())] == [leading] * 5 + ['saved'] * 3
+    assert len(slow.saves) == 3
 
 
 def test_a_dry_run_checks_every_piece_however_long_it_takes(world, slow):
@@ -86,6 +95,57 @@ def test_an_unsupported_protection_level_set_during_a_save_stops_it(world):
     assert save() == {'stored': 1, 'unsupported_protection': 1}
     assert world.stored == {'1790000000.000': (10.0, 'standard')}  # The piece saved before the change stays.
     assert world.states == {KEYS[0]: 'saved', KEYS[1]: 'unsupported_protection'} and world.finished == 1
+
+
+@pytest.mark.parametrize('when', ['before the second piece', 'after the last one'])
+@pytest.mark.parametrize(
+    'setting, refusal', [(('data_protection_level', 'e2ee'), 'unsupported_protection'), (SYNC_OFF, 'sync_off')]
+)
+def test_what_a_refused_save_stored_goes_when_the_owner_is_on_the_leave_out_list_by_then(world, setting, refusal, when):
+    def change(*_args):
+        world.user.update([setting])
+        world.listed.add(CID)
+
+    if when == 'before the second piece':
+        world.on_fetch = lambda: change() if len(world.fetches) == 2 else None
+    else:
+        world.bucket.after = lambda _cid, at: change() if at == START + 10 else None
+    assert save() == {'stored': 0, 'left_out': 1}
+    assert world.stored == {} and world.states == {} and world.finished == 0 and world.projected == []
+    world.listed.clear()  # Without the list the owner's setting has the last word.
+    assert save() == {refusal: 1} and world.states == dict.fromkeys(KEYS, refusal)
+
+
+@pytest.mark.parametrize('first', ['held back', 'unreadable'])
+def test_the_erasure_stays_owed_while_a_piece_is_not_final(world, first):
+    world.staged[world.name(KEYS[0])] = b'no sound'
+    if first == 'held back':
+        world.stage(KEYS[0], 10.0)
+        taken = f'chunks/{UID}/{CID}/{START:.3f}.opus'
+        world.row['deleted_spans'] = [{'conversation_id': 'card', 'start': _at(0), 'end': _at(0.5)}]
+        world.client.rows[('legal_holds', UID)] = {'schema_version': 'legal_hold.v1', 'issuer': 'admin', 'active': True}
+        world.bucket.names.add(taken)
+        world.bucket.generations[taken] = 7
+        world.bucket.metadata[taken] = {
+            **{'rendition': 'sync-pcm-reencode', 'pcm_sha256': 'x', 'v2_start': repr(START)},
+            **{'v2_samples': '8000', 'v2_sample_rate': '16000'},
+        }
+    assert save()['blocked' if first == 'held back' else 'failed'] == 1
+    assert world.states == {KEYS[1]: 'saved'} and world.finished == 0
+    assert [path for path in world.client.rows if path[0] == 'session_audio_purge_jobs']
+
+
+def test_a_card_deleted_during_a_long_save_stops_it_before_its_next_part_is_recorded(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio, 'BATCH', 1)
+    _add_piece(world, 3)
+
+    def delete():
+        if len(world.fetches) == 2:
+            world.row['deleted_spans'] = [{'conversation_id': 'card', 'start': _at(0), 'end': _at(5)}]
+
+    world.on_fetch = delete
+    assert save()['target_changed'] == 1
+    assert world.states == {} and world.stored == {} and world.finished == 0
 
 
 def test_a_stricter_level_set_during_a_save_protects_the_next_piece(world):
@@ -179,6 +239,61 @@ def test_an_erasure_that_is_refused_settles_nothing(world):
     with pytest.raises(legal_holds.LegalHoldActive):
         save()
     assert len(world.stored) == 2 and world.states == {} and world.finished == 0
+
+
+def _refuses_write(monkeypatch, number, refusal):
+    """Only this write is refused, so whatever the save still tries after it would be stored."""
+    gate, asked = go_session_audio.storage.owner_storage_write_gate, []
+
+    def refuses(*args):
+        asked.append(args)
+        if len(asked) == number:
+            raise refusal
+        return gate(*args)
+
+    monkeypatch.setattr(go_session_audio.storage, 'owner_storage_write_gate', refuses)
+    return asked
+
+
+@pytest.mark.parametrize(
+    'refusal',
+    [legal_holds.LegalHoldAuthorityUnavailable, legal_holds.LegalHoldActive, legal_holds.DestructiveGateTakeover],
+)
+@pytest.mark.parametrize('number', [1, 2])
+def test_a_write_the_account_may_not_get_ends_the_save(world, monkeypatch, refusal, number):
+    """It is no fault of the piece: the pieces after it may not be written either."""
+    _add_piece(world, 3)
+    asked = _refuses_write(monkeypatch, number, refusal('no proof that this account may be written to'))
+    with pytest.raises(refusal):
+        save()
+    assert len(asked) == number and len(world.stored) == number - 1 and world.finished == 0
+    assert world.projected == []
+    assert save()['saved'] == 1 and len(world.stored) == 3
+
+
+@pytest.mark.parametrize('number', [1, 2])
+def test_an_owner_who_may_not_be_written_to_gets_no_later_piece_either(world, monkeypatch, number):
+    _add_piece(world, 3)
+    asked = _refuses_write(monkeypatch, number, BatchPrivacyBlocked('recording_privacy_changed'))
+    assert save()['blocked'] == 1
+    assert len(asked) == number and len(world.stored) == number - 1 and world.finished == 0
+    assert world.projected == []
+
+
+@pytest.mark.parametrize('held', [False, True])
+def test_a_person_on_the_leave_out_list_at_the_first_piece_gets_none_of_the_others(world, held):
+    """The list named them while the first piece was read. With a legal hold it is the same: nothing is written."""
+    _add_piece(world, 3)
+
+    def listed():
+        world.listed.add(CID)
+        if held:
+            legal_holds.place_legal_hold(UID, issuer='admin', firestore_client=world.client)
+
+    world.on_fetch = listed
+    assert save()['left_out'] == 1
+    assert len(world.fetches) == 1 and world.stored == {} and world.states == {} and world.finished == 0
+    assert world.projected == [] and world.bucket.metadata == {}
 
 
 def test_busy_deletion_gate_refuses_upload_then_retry_finishes(world, monkeypatch):

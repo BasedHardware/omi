@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -45,7 +47,8 @@ func audioRequest(m http.Handler, key []byte, method, path, subject, body string
 }
 
 func TestAudioSaverRoutes(t *testing.T) {
-	s := sessionHTTP{secret: []byte(strings.Repeat("e", 32)), saverKey: []byte(strings.Repeat("s", 32)), clock: clock.Fixed{T: time.Unix(100, 0)}}
+	now := time.Unix(100, 0)
+	s := sessionHTTP{secret: []byte(strings.Repeat("e", 32)), saverKey: []byte(strings.Repeat("s", 32)), clock: clock.Fixed{T: now}, pullAudio: true, audioList: testAudioList(t, now)}
 	routes := &audioRoutes{ServeMux: http.NewServeMux()}
 	s.mount(routes)
 	auth := batchComputeEndpoint{}
@@ -90,28 +93,89 @@ func TestAudioSaverRoutes(t *testing.T) {
 			t.Fatal(limit, got)
 		}
 	}
-	w := audioRequest(routes, s.saverKey, "POST", sessionAudioClaimPath, ":130", `{"limit":64}`)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"sessions":[]`) {
-		t.Fatal("disabled", w.Code, w.Body.String())
+}
+
+// Off, the saver's key opens nothing, and with the file workerd still checks it for what was handed out before.
+func TestAudioSaverSwitchedOff(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.seed("owner", "bss_a", "conv-a", 2)
+	f.seed("other-owner", "bss_listed", "conv-listed", 1)
+	f.exec("UPDATE sessions SET audio_retry_at=$1", f.now)
+	keys, err := json.Marshal(f.unsaved())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listedKey string
+	if err := f.pool.QueryRow(t.Context(), "SELECT chunk_key FROM session_chunks WHERE session_id='bss_listed'").Scan(&listedKey); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Audio = audioOffer(func(queue.Admitting, sessionstore.AudioTarget) { t.Error("asked Python for a save") })
+	edge, saver := []byte(strings.Repeat("e", 32)), []byte(strings.Repeat("s", 32))
+	list := testAudioList(t, f.now)
+	expires := ":" + strconv.FormatInt(f.now.Unix()+30, 10)
+	subject := func(uid string) string { return base64.RawURLEncoding.EncodeToString([]byte(uid)) + expires }
+	page := `{"session":"bss_a"}`
+	settle := `{"session":"bss_a","pieces":{"saved":` + string(keys) + `},"finished":true}`
+	for _, file := range []*audioList{nil, list} {
+		mux := http.NewServeMux()
+		sessionHTTP{store: f.s, queue: f.q, secret: edge, saverKey: saver, clock: clock.Fixed{T: f.now}, audioList: file}.mount(mux)
+		for _, call := range []struct{ path, body string }{
+			{sessionAudioPath, page}, {sessionAudioOwnedPath, `{"session":"bss_a","keys":` + string(keys) + `}`},
+			{sessionAudioSavedPath, settle}, {sessionAudioSavedPath, `{"session":"bss_a","pieces":{},"finished":false,"hand_back":true}`},
+		} {
+			if w := audioRequest(mux, saver, "POST", call.path, subject("owner"), call.body); w.Code != http.StatusUnauthorized {
+				t.Errorf("saver on %s = %d %s", call.path, w.Code, w.Body)
+			}
+		}
+		if w := audioRequest(mux, saver, "POST", sessionAudioClaimPath, expires, `{"limit":64}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"sessions":[]`) {
+			t.Fatal("claim", w.Code, w.Body)
+		}
+		if w := audioRequest(mux, edge, "POST", sessionAudioPath, subject("owner"), page); w.Code != 200 || !strings.Contains(w.Body.String(), `"conversation_id":"conv-a"`) {
+			t.Fatal("Python", w.Code, w.Body)
+		}
+	}
+	if got := f.slot(); len(f.unsaved()) != 2 || got == nil || !got.Equal(f.now) {
+		t.Fatalf("unsaved = %d, slot = %v", len(f.unsaved()), got)
+	}
+	mux := http.NewServeMux()
+	sessionHTTP{store: f.s, queue: f.q, secret: edge, clock: clock.Fixed{T: f.now}, audioList: list}.mount(mux)
+	if w := audioRequest(mux, edge, "POST", sessionAudioPath, subject("other-owner"), `{"session":"bss_listed"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"gone":true`) {
+		t.Fatal("listed page", w.Code, w.Body)
+	}
+	if w := audioRequest(mux, edge, "POST", sessionAudioSavedPath, subject("other-owner"), `{"session":"bss_listed","pieces":{"saved":["`+listedKey+`"]},"finished":true}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"saved":false`) {
+		t.Fatal("listed settlement", w.Code, w.Body)
+	}
+	replaceAudioFile(t, list.path, "damaged")
+	for n, call := range []struct{ path, body string }{{sessionAudioPath, page}, {sessionAudioSavedPath, settle}, {sessionAudioSavedPath, `{"session":"bss_a","pieces":{},"finished":false,"hand_back":true}`}} {
+		if w := audioRequest(mux, edge, "POST", call.path, subject("owner"), call.body); w.Code != http.StatusServiceUnavailable || strings.Count(w.Body.String(), "version") != 1 {
+			t.Errorf("%s with a damaged list = %d %s", call.path, w.Code, w.Body)
+		}
+		checkSessionFailures(t, list.refused.WithLabelValues("format"), float64(n+1))
+	}
+	if got := f.slot(); len(f.unsaved()) != 2 || got == nil || !got.Equal(f.now) {
+		t.Fatalf("with a damaged list: unsaved = %d, slot = %v", len(f.unsaved()), got)
 	}
 }
 
 func TestAudioSaverConfig(t *testing.T) {
+	const file = "/var/run/workerd-audio/entries"
 	for _, tc := range []struct {
-		mode, key         string
+		mode, key, file   string
 		valid, send, pull bool
 	}{
-		{"", "", true, true, false}, {"off", "", true, false, false}, {"pull", "", false, false, false},
-		{"pull", preflightEdgeKey, false, false, false}, {"pull", "short", false, false, false},
-		{"pull", strings.Repeat("x", 32), true, false, true}, {"on", strings.Repeat("x", 32), true, true, false},
+		{"", "", "", true, true, false}, {"off", "", "", true, false, false}, {"pull", strings.Repeat("x", 32), "", false, false, false}, {"pull_listed", "", "", false, false, false},
+		{"pull_listed", preflightEdgeKey, "", false, false, false}, {"pull_listed", "short", "", false, false, false},
+		{"pull_listed", strings.Repeat("x", 32), file, true, false, true}, {"on", strings.Repeat("x", 32), "", true, true, false},
+		{"off", "", file, true, false, false}, {"on", "", file, false, true, false}, {"", "", file, false, true, false},
 	} {
 		env := preflightFullEnv()
 		env["GO_BATCH_AUDIO_SAVER_KEY"] = tc.key
 		env["GO_BATCH_SAVE_SESSION_AUDIO"] = tc.mode
+		env["GO_BATCH_AUDIO_LEAVE_OUT_FILE"] = tc.file
 		var s sessionConfig
 		err := s.read(envLookup(env))
-		if (err == nil) != tc.valid || s.saveAudio != tc.send || s.pullAudio != tc.pull && tc.valid {
-			t.Fatalf("mode %q: send=%t pull=%t err=%v", tc.mode, s.saveAudio, s.pullAudio, err)
+		if (err == nil) != tc.valid || s.saveAudio != tc.send || tc.valid && (s.pullAudio != tc.pull || s.audioLeaveOutFile != tc.file) {
+			t.Fatalf("mode %q file %q: send=%t pull=%t err=%v", tc.mode, tc.file, s.saveAudio, s.pullAudio, err)
 		}
 	}
 }
@@ -124,7 +188,7 @@ func TestAudioClaimsDisjoint(t *testing.T) {
 	f.exec("UPDATE sessions SET audio_retry_at=$1", f.now)
 	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='later'", f.now.Add(time.Minute))
 	f.exec("UPDATE sessions SET deleted_at=$1 WHERE session_id='gone'", f.now)
-	s := sessionHTTP{store: f.s, clock: clock.Fixed{T: f.now}, pullAudio: true, saverKey: []byte(strings.Repeat("s", 32))}
+	s := sessionHTTP{store: f.s, clock: clock.Fixed{T: f.now}, pullAudio: true, audioList: testAudioList(t, f.now), saverKey: []byte(strings.Repeat("s", 32))}
 	mux := http.NewServeMux()
 	s.mount(mux)
 	take := func() *httptest.ResponseRecorder {
@@ -179,7 +243,7 @@ func TestAudioClaimSkipsLockedOldest(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	claims, err := f.s.ClaimAudio(ctx, f.now, 1)
+	claims, err := f.s.ClaimAudio(ctx, f.now, 1, testAudioExclusions())
 	if err != nil || len(claims) != 1 || claims[0].ID != "second" {
 		t.Fatal(claims, err)
 	}
@@ -202,7 +266,7 @@ func TestAudioClaimSharesABatchBetweenNewAndOldest(t *testing.T) {
 		"new6 new7 old0 old3 old4 old5 old6 old7", // Too few new ones: their places are not wasted.
 		"",
 	} {
-		claims, err := f.s.ClaimAudio(t.Context(), f.now, 8)
+		claims, err := f.s.ClaimAudio(t.Context(), f.now, 8, testAudioExclusions())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -219,10 +283,11 @@ func TestAudioClaimSharesABatchBetweenNewAndOldest(t *testing.T) {
 
 // The saver may not list the raw audio of a live or merged recording, so it hands the finished pieces back.
 func TestAudioPullAsksPythonOnlyForWhatIsHandedBack(t *testing.T) {
-	f := newSessionAudioFixture(t)
+	s := newListedSaver(t)
+	replaceAudioFile(t, s.list.path, audioFile(s.now, audioEntry("u", "other")))
+	f := s.sessionAudioFixture
 	f.seed("owner", "bss_a", "conv-a", 2)
 	var sent []sessionstore.AudioTarget
-	f.s.AudioPull = true
 	f.s.Audio = audioOffer(func(_ queue.Admitting, target sessionstore.AudioTarget) { sent = append(sent, target) })
 	f.publish("bss_a", 4)
 	// A partial save leaves the rest to the next claim.
@@ -242,6 +307,42 @@ func TestAudioPullAsksPythonOnlyForWhatIsHandedBack(t *testing.T) {
 	f.settle("saved", true)
 	if code, reply := f.call("owner", sessionAudioSavedPath, body); code != http.StatusOK || reply.Saved || f.slot() != nil || len(sent) != 1 {
 		t.Fatalf("finished session: %d %+v, slot = %v, sent = %d", code, reply, f.slot(), len(sent))
+	}
+}
+
+func TestAudioIsNotSettledIntoAListedConversation(t *testing.T) {
+	s := newListedSaver(t)
+	s.seed("owner", "bss_a", "merged-away", 1)
+	s.exec("UPDATE sessions SET audio_retry_at=$1", s.now)
+	replaceAudioFile(t, s.list.path, audioFile(s.now, audioEntry("r", "owner/survivor")))
+	key := s.unsaved()[0]
+	for into, want := range map[string]bool{"survivor": false, "another": true} {
+		// Python asks with no pieces before it stores the first one.
+		for _, pieces := range []string{`{}`, `{"saved":["` + key + `"]}`} {
+			code, reply := s.call("owner", sessionAudioSavedPath, `{"session":"bss_a","into":"`+into+`","finished":false,"pieces":`+pieces+`}`)
+			if code != http.StatusOK || reply.Saved != want {
+				t.Fatalf("%s %s = %d %t", into, pieces, code, reply.Saved)
+			}
+		}
+	}
+	if code, _ := s.call("owner", sessionAudioSavedPath, `{"session":"bss_a","into":"a/b","pieces":{}}`); code != http.StatusUnprocessableEntity {
+		t.Fatal(code)
+	}
+}
+
+func TestOwedAudioLeavesOutTheListed(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.seed("owner", "bss_a", "conv-a", 1)
+	f.seed("other-owner", "bss_listed", "conv-listed", 1)
+	f.exec("UPDATE sessions SET audio_retry_at=$1,last_result_at=$1", f.now)
+	f.exec("UPDATE sessions SET last_result_at=now()-interval '3 days' WHERE uid='other-owner'")
+	s := sessionRuntime{store: f.s, audio: newAudioTasks(prometheus.NewRegistry(), nil), audioList: testAudioList(t, f.now)}
+	for _, want := range []float64{1, 2} {
+		if err := s.saveAudio(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		checkGauge(t, s.audio.owed, want)
+		s.audioList = nil
 	}
 }
 
@@ -266,12 +367,12 @@ func TestAudioClaimExpiringCopiesBeforeFresh(t *testing.T) {
 	f.exec("UPDATE session_chunks SET audio_state='saved' WHERE session_id IN ('handed','settled')")
 	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='settled'", now.Add(-72*time.Hour))
 	for first := 3; first <= 10; first += 2 {
-		claims, err := f.s.ClaimAudio(t.Context(), now, 2)
+		claims, err := f.s.ClaimAudio(t.Context(), now, 2, testAudioExclusions())
 		if err != nil || len(claims) != 2 || claims[0].ID != "day"+strconv.Itoa(first) || claims[1].ID != "day"+strconv.Itoa(first+1) {
 			t.Fatalf("first %d got %+v err %v", first, claims, err)
 		}
 	}
-	claims, err := f.s.ClaimAudio(t.Context(), now.Add(time.Minute), 1)
+	claims, err := f.s.ClaimAudio(t.Context(), now.Add(time.Minute), 1, testAudioExclusions())
 	if err != nil || len(claims) != 1 || claims[0].ID != "leased" {
 		t.Fatal(claims, err)
 	}
@@ -287,7 +388,7 @@ func TestAudioClaimHorizonCrossesAgeChange(t *testing.T) {
 	}
 	f.exec("UPDATE sessions SET last_result_at=$1 WHERE session_id='old'", now.AddDate(0, 0, -8))
 	f.exec("UPDATE session_chunks SET object_generation=$1 WHERE session_id='old'", now.AddDate(0, 0, -8).UnixMicro())
-	claims, err := f.s.ClaimAudio(t.Context(), now, 1)
+	claims, err := f.s.ClaimAudio(t.Context(), now, 1, testAudioExclusions())
 	if err != nil || len(claims) != 1 || claims[0].ID != "old" {
 		t.Fatal(claims, err)
 	}

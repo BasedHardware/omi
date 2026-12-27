@@ -35,6 +35,9 @@ spec:
       terminationGracePeriodSeconds: 65
       securityContext:
         runAsNonRoot: true
+        {{- if and .Values.intake.enabled .Values.intake.audioLeaveOutSecret }}
+        fsGroup: 65532
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       {{- if or .Values.erase.enabled .Values.intake.enabled }}
@@ -46,6 +49,15 @@ spec:
             secretName: {{ .Values.erase.tlsSecret | quote }}
       {{- end }}
       {{- if .Values.intake.enabled }}
+        {{- with .Values.intake.audioLeaveOutSecret }}
+        - name: audio-leave-out
+          secret:
+            secretName: {{ . | quote }}
+            defaultMode: 0440
+            optional: true
+            items:
+              - {key: entries, path: entries}
+        {{- end }}
         - name: intake-tls
           secret:
             secretName: {{ .Values.intake.tlsSecret | quote }}
@@ -166,9 +178,14 @@ spec:
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.keepStagedAudio must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_KEEP_STAGED_AUDIO, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.audioLeaveOutSecret }}
+            {{- if not $.Values.intake.saveSessionAudio }}{{ fail "intake.audioLeaveOutSecret needs saveSessionAudio off or pull_listed" }}{{ end }}
+            - {name: GO_BATCH_AUDIO_LEAVE_OUT_FILE, value: "/var/run/workerd-audio/entries"}
+            {{- end }}
             {{- with .Values.intake.saveSessionAudio }}
-            {{- if not (has . (list "on" "off" "pull")) }}{{ fail "intake.saveSessionAudio must be on, off, pull or empty" }}{{ end }}
-            {{- if and (eq . "pull") (not $.Values.intake.audioSaverSecret) }}{{ fail "pull requires intake.audioSaverSecret" }}{{ end }}
+            {{- if not (has . (list "on" "off" "pull_listed")) }}{{ fail "intake.saveSessionAudio must be on, off, pull_listed or empty" }}{{ end }}
+            {{- if and (eq . "pull_listed") (not $.Values.intake.audioSaverSecret) }}{{ fail "pull_listed requires intake.audioSaverSecret" }}{{ end }}
+            {{- if and (eq . "on") $.Values.intake.audioLeaveOutSecret }}{{ fail "intake.audioLeaveOutSecret needs saveSessionAudio off or pull_listed" }}{{ end }}
             - {name: GO_BATCH_SAVE_SESSION_AUDIO, value: {{ . | quote }}}
             {{- end }}
             {{- with .Values.intake.repeatCheck }}
@@ -189,6 +206,9 @@ spec:
             - {name: erase-tls, mountPath: /var/run/workerd-erase, readOnly: true}
             {{- end }}
             {{- if .Values.intake.enabled }}
+            {{- with .Values.intake.audioLeaveOutSecret }}
+            - {name: audio-leave-out, mountPath: /var/run/workerd-audio, readOnly: true}
+            {{- end }}
             - {name: intake-tls, mountPath: /var/run/workerd-intake, readOnly: true}
             {{- if .Values.intake.summaryCohort }}
             - {name: summary-cohort, mountPath: /var/run/workerd-summary, readOnly: true}

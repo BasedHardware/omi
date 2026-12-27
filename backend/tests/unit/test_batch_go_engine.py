@@ -988,6 +988,73 @@ def test_session_privacy_wait_is_a_retryable_answer(monkeypatch, tag, branch):
     assert [c._value.get() for c in counters] == [before[0] + int(branch is None), before[1]]
 
 
+@pytest.mark.parametrize(
+    'status, tag, named', [(503, 'leave_out', True), (503, 'store', False), (502, 'leave_out', False)]
+)
+def test_only_a_bad_leave_out_list_says_that_nothing_was_recorded(monkeypatch, status, tag, named):
+    """A save erases what it wrote on this answer. After any other failure workerd may have recorded it."""
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda *args: 'synthetic-oidc')
+    respond = lambda _request: httpx.Response(status, headers={'X-Omi-Session-Rejection': tag})
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        with pytest.raises(go_session.GoAdmissionUnavailable) as caught:
+            go_session.settle_audio('owner', 'session', {'0' * 64: 'saved'}, finished=False)
+    assert isinstance(caught.value, go_session.AudioListUnavailable) == named
+
+
+def _cut_off():
+    yield b'{"version": 1, "sa'
+    raise httpx.RemoteProtocolError('closed')
+
+
+@pytest.mark.parametrize(
+    'answer',
+    [
+        httpx.ConnectError('refused'),
+        httpx.ConnectTimeout('late'),
+        httpx.ReadTimeout('late'),
+        httpx.RemoteProtocolError('closed'),
+        lambda: httpx.Response(500),
+        lambda: httpx.Response(503, text='{"version": 1, "saved": false}'),
+        lambda: httpx.Response(504),
+        lambda: httpx.Response(200),
+        lambda: httpx.Response(200, text='<html>'),
+        lambda: httpx.Response(200, text='[]'),
+        lambda: httpx.Response(200, text='null'),
+        lambda: httpx.Response(200, text='false'),
+        lambda: httpx.Response(200, text='{"saved": false}'),
+        lambda: httpx.Response(200, text='{"version": 1, "saved": "false"}'),
+        lambda: httpx.Response(200, content=_cut_off()),
+    ],
+)
+def test_a_lost_or_unreadable_answer_is_no_refusal(monkeypatch, answer):
+    """workerd may have recorded the sound, and a save erases what it wrote only after a clear refusal."""
+    monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))
+    monkeypatch.setattr(go_session, 'session_edge_key', lambda: 'x' * 32)
+    monkeypatch.setattr(go_session, 'fetch_id_token', lambda *args: 'synthetic-oidc')
+
+    def respond(_request):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer()
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(go_session.httpx, 'stream', client.stream)
+        with pytest.raises(go_session.GoAdmissionUnavailable) as caught:
+            go_session.settle_audio('owner', 'session', {'0' * 64: 'saved'}, finished=False)
+    assert not isinstance(caught.value, go_session.AudioListUnavailable)
+
+
+@pytest.mark.parametrize('reply', [{}, {'saved': None}, {'saved': 0}, {'gone': True}])
+def test_a_settlement_without_a_clear_answer_is_no_refusal(monkeypatch, reply):
+    """A save erases what it wrote when workerd refuses it."""
+    monkeypatch.setattr(go_session, '_call', lambda *_args, **_options: {'version': 1, **reply})
+    with pytest.raises(go_session.GoAdmissionUnavailable):
+        go_session.settle_audio('owner', 'session', {'0' * 64: 'saved'}, finished=False)
+
+
 @pytest.mark.parametrize('tag', ['deleted', 'privacy', 'untrusted-detail', None])
 def test_session_410_submit_accounting(monkeypatch, caplog, tag):
     monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))

@@ -69,11 +69,15 @@ func (s sessionHTTP) audio(w http.ResponseWriter, r *http.Request, uid string) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	list, valid := s.leaveOut(w)
+	if !valid {
+		return
+	}
 	var row session.Session
 	var chunks []session.Chunk
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		var err error
-		row, chunks, err = s.store.UnsavedAudio(ctx, sc.Admitting(), request.Session, request.After, sessionAudioPage+1)
+		row, chunks, err = s.store.UnsavedAudio(ctx, sc.Admitting(), request.Session, request.After, sessionAudioPage+1, list)
 		return err
 	})
 	if errors.Is(err, session.ErrAbsent) || errors.Is(err, queue.ErrErased) {
@@ -130,18 +134,24 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 		Pieces   map[string][]string `json:"pieces"`
 		Finished bool                `json:"finished"`
 		HandBack bool                `json:"hand_back"`
+		// Into is the conversation the audio is saved in, when a merge made that another one.
+		Into string `json:"into"`
 	}
-	if !decodeSessionRequest(w, r, &request) || !batchOpaqueID(request.Session, 256) {
+	if !decodeSessionRequest(w, r, &request) || !batchOpaqueID(request.Session, 256) || request.Into != "" && !batchOpaqueID(request.Into, 256) {
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	list, valid := s.leaveOut(w)
+	if !valid {
+		return
+	}
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 		if request.HandBack {
-			return s.store.HandBackAudio(ctx, sc.Admitting(), request.Session, s.clock.Now())
+			return s.store.HandBackAudio(ctx, sc.Admitting(), request.Session, s.clock.Now(), list)
 		}
-		return s.store.SettleAudio(ctx, sc.Admitting(), request.Session, request.Pieces, request.Finished, s.clock.Now())
+		return s.store.SettleAudio(ctx, sc.Admitting(), request.Session, request.Into, request.Pieces, request.Finished, s.clock.Now(), list)
 	})
 	switch {
 	case errors.Is(err, session.ErrInvalid):
@@ -209,7 +219,9 @@ func (t *audioTasks) OfferAudio(ctx context.Context, g queue.Admitting, target s
 
 // saveAudio repeats the requests Python never answered. Switched off, it only counts.
 func (s *sessionRuntime) saveAudio(ctx context.Context) error {
-	owed, oldest, err := s.store.OwedAudio(ctx)
+	// Without a valid list everything counts as owed.
+	list, _, _ := s.audioList.read(time.Now())
+	owed, oldest, err := s.store.OwedAudio(ctx, list)
 	if err != nil {
 		return err
 	}

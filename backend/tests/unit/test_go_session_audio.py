@@ -62,14 +62,17 @@ class Bucket:
 
     def __init__(self):
         self.names, self.metadata, self.before, self.after = set(), {}, None, None
+        self.payloads = {}
         self.generations, self.versions = {}, count(1001)
 
     def blob(self, name):
         return _Blob(self, name)
 
-    def list_blobs(self, prefix, **_options):
-        drop = lambda name: lambda **_kwargs: self.names.discard(name)
-        return [SimpleNamespace(name=n, delete=drop(n)) for n in sorted(self.names) if n.startswith(prefix)]
+    def list_blobs(self, prefix, start_offset='', end_offset='~', **_options):
+        blobs = [_Blob(self, n) for n in sorted(self.names) if n.startswith(prefix) and start_offset <= n < end_offset]
+        for blob in blobs:
+            blob.reload()
+        return blobs
 
     def purge(self, uid, cid, **_options):
         self.names = {n for n in self.names if not n.startswith(f'chunks/{uid}/{cid}/')}
@@ -87,8 +90,9 @@ class _Blob:
         if self.name not in self.bucket.names:
             raise NotFound('no object')
         self.metadata = self.bucket.metadata.get(self.name)
+        self.generation, self.metageneration = self.bucket.generations.get(self.name), 1
 
-    def upload_from_string(self, _payload, *, if_generation_match, **_options):
+    def upload_from_string(self, payload, *, if_generation_match, **_options):
         assert if_generation_match == 0  # Create-only: the save never replaces an object.
         _, _uid, cid, file = self.name.split('/')
         start = float(file.split('.opus')[0])
@@ -97,15 +101,15 @@ class _Blob:
         if self.name in self.bucket.names:
             raise PreconditionFailed('exists')
         self.bucket.names.add(self.name)
-        self.bucket.metadata[self.name] = dict(self.metadata)
+        self.bucket.metadata[self.name], self.bucket.payloads[self.name] = dict(self.metadata), payload
         self.generation = self.bucket.generations[self.name] = next(self.bucket.versions)
         self.metageneration = 1
         if self.bucket.after:
             self.bucket.after(cid, start)
 
-    def delete(self, *, if_generation_match, if_metageneration_match, **_options):
-        assert if_metageneration_match == 1
-        if self.bucket.generations.get(self.name) != if_generation_match:
+    def delete(self, *, if_generation_match=None, if_metageneration_match=None, **_options):
+        assert if_metageneration_match == (1 if if_generation_match else None)  # Both, or a purge of the whole folder.
+        if if_generation_match and self.bucket.generations.get(self.name) != if_generation_match:
             raise PreconditionFailed('another generation', response=SimpleNamespace())
         self.bucket.names.discard(self.name)
 
@@ -136,6 +140,7 @@ class _World:
         self.states, self.finished, self.gone, self.routed = {}, 0, False, True
         self.fetches, self.fetch_error, self.on_fetch, self.on_settle = [], None, None, None
         self.chunks, self.asked, self.old_workerd = [], [], False
+        self.listed, self.checked = set(), []  # Conversations on workerd's leave-out list; what it was asked about.
         for i, (key, segments) in enumerate(zip(KEYS, (2, 1))):
             self.stage(key, 10.0)
             start = START + 10 * i
@@ -166,13 +171,13 @@ class _World:
         owner = hashlib.sha256(UID.encode()).hexdigest()
         return f'batch-pipeline/batch_pipeline_dev/session-staging/owners/{owner}/{key}/audio'
 
-    def stage(self, key, seconds, bound=None):
+    def stage(self, key, seconds, bound=None, wav=None):
         nonce = b'n' * 12
-        body = f'audio:{bound or key}:'.encode() + _wav(seconds)
+        body = f'audio:{bound or key}:'.encode() + (wav or _wav(seconds))
         self.staged[self.name(key)] = base64.b64encode(nonce + AESGCM(derive_key(UID)).encrypt(nonce, body, None))
 
     def blob(self, name, generation=None):
-        assert generation == 7
+        assert generation == 7 or name not in self.staged
 
         def download(**_options):
             self.fetches.append(name)
@@ -196,6 +201,10 @@ class _World:
         if path == go_session.AUDIO_SAVED_PATH:
             if self.on_settle:
                 self.on_settle()
+            assert set(request) <= {'session', 'pieces', 'finished', 'into'}  # It refuses any other field.
+            self.checked.append(request.get('into', CID))
+            if {CID, request.get('into', CID)} & self.listed:
+                return {'version': 1, 'saved': False}
             for state, keys in request['pieces'].items():
                 self.states.update({key: state for key in keys if self.states.get(key) != 'saved'})
             self.finished += request['finished']
@@ -444,6 +453,75 @@ def test_audio_that_expired_from_staging_is_recorded_and_not_asked_for_again(wor
     assert save() == {'saved': 1}
 
 
+def test_a_missing_copy_reports_when_the_newest_was_uploaded(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio, '_newest_missing', 0.0)
+    shown = lambda: go_session_audio.NEWEST_MISSING.collect()[0].samples[0].value
+    go_session_audio.NEWEST_MISSING.set(0)
+    world.chunks[1]['audio_uri'] = ''
+    save()
+    assert shown() == 0  # Never uploaded, or already erased: there is no copy to date.
+    for generation in (1_790_000_500_250_000, 1_790_000_100_000_000):
+        world.chunks[0]['audio_uri'] = f'gs://staging/{world.name(KEYS[0])}#{generation}'
+        world.staged.pop(world.name(KEYS[0]), None)
+        world.states.clear()
+        assert save() == {'staged_missing': 2, 'saved': 1}
+        assert shown() == 1_790_000_500.25
+
+
+def test_a_conversation_left_out_is_never_written(world):
+    world.listed = {CID}
+    assert save() == {'left_out': 1}
+    assert world.stored == {} and world.states == {} and world.projected == [] and world.finished == 0
+    assert len(world.fetches) == len(world.checked) == 1  # The first refusal ends it.
+
+
+def test_a_person_left_out_during_the_save_keeps_nothing_of_it(world):
+    asked = iter([None, lambda: world.listed.add(CID)])  # Before the first upload, and before the listing.
+    world.on_settle = lambda: (next(asked) or (lambda: None))()
+    counts = save()
+    assert counts['left_out'] == 1 and not counts.get('stored') and 'saved' not in counts
+    assert world.stored == {} and world.projected == [] and world.states == {} and world.finished == 0
+
+
+def test_only_what_workerd_never_recorded_is_erased(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio, 'BATCH', 1)
+    asked = iter([None, None, lambda: world.listed.add(CID)])
+    world.on_settle = lambda: (next(asked) or (lambda: None))()
+    assert save()['left_out'] == 1
+    assert set(world.stored) == {'1790000000.000'} and world.states == {KEYS[0]: 'saved'} and world.projected == []
+
+
+def test_a_refused_part_of_a_save_ends_it(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio, 'BATCH', 1)
+    _add_piece(world, 3)
+    asked = iter([None, lambda: world.listed.add(CID)])
+    world.on_settle = lambda: (next(asked) or (lambda: None))()
+    assert save()['left_out'] == 1
+    assert len(world.fetches) == 2 and world.stored == {} and world.states == {}
+
+
+def test_sound_found_in_place_is_not_erased_when_left_out(world):
+    save()
+    stored = dict(world.stored)
+    world.states.clear()
+    world.listed = {CID}
+    assert save() == {'left_out': 1}
+    assert world.stored == stored
+
+
+def test_a_refusal_ends_a_save_that_found_sound_in_place(world):
+    save()
+    stored = dict(world.stored)
+    world.states.clear()
+    _add_piece(world, 3)
+    before, asked = len(world.checked), iter([None, lambda: world.listed.add(CID)])
+    world.on_settle = lambda: (next(asked, None) or (lambda: None))()
+    counts = save()
+    assert counts['left_out'] == 1 and counts['present'] == 2
+    assert world.stored == stored and world.states == {} and world.finished == 1  # The first save's.
+    assert len(world.checked) == before + 2  # The states of what it found are not sent after the refusal.
+
+
 def test_sync_turned_off_before_the_write_stores_nothing(world):
     world.user['private_cloud_sync_enabled'] = False
     assert save() == {'sync_off': 1}
@@ -629,7 +707,8 @@ def test_an_unwritten_list_leaves_the_session_owed(world, monkeypatch, outcome):
         save()
     assert go_session_audio.transient(raised.value) and len(world.stored) == 2 and not world.finished
     given_up = go_session_audio.SESSIONS.labels('unlisted')._value.get()
-    assert save(last_try=True) == {'present': 2, 'unlisted': 1} and world.finished
+    assert world.states == dict.fromkeys(KEYS, 'saved')  # Recorded before the list, and never uploaded again.
+    assert save(last_try=True) == {'unlisted': 1} and world.finished
     assert go_session_audio.SESSIONS.labels('unlisted')._value.get() == given_up + 1
     world.finished = 0
     world.states.clear()
@@ -784,3 +863,31 @@ def test_a_piece_is_encoded_once_however_many_names_are_taken(store, monkeypatch
     )
     assert store(_sound('d', 2)) == 'stored'
     assert encoded == [{'complexity': piece_audio.OPUS_COMPLEXITY}]
+
+
+@pytest.mark.parametrize('during_fetch', [False, True])
+def test_deletion_requested_after_claim_blocks_save_before_any_write(world, monkeypatch, during_fetch):
+    def claim(method, path, uid, body, **options):
+        if path == go_session.AUDIO_CLAIM_PATH:
+            return {'version': 1, 'sessions': [{'uid': UID, 'session': SESSION}]}
+        return world.workerd(method, path, uid, body, **options)
+
+    monkeypatch.setattr(go_session, '_call', claim)
+    [target] = go_session.claim_audio()
+
+    def request_deletion():
+        world.client.rows[('account_deletions', UID)] = {'wipe_status': 'pending_deletion'}
+
+    if during_fetch:
+        monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
+        monkeypatch.setenv('PROVIDER_MODE', 'test')
+        world.on_fetch = request_deletion
+        with pytest.raises(go_session_audio.legal_holds.DestructiveOperationInProgress):
+            go_session_audio.save(*target)
+        assert len(world.fetches) == 1
+    else:
+        request_deletion()
+        assert go_session_audio.save(*target) == {'blocked': 1}
+        assert world.fetches == []
+    assert world.stored == {} and world.projected == []
+    assert world.finished == 0 and world.states == {}

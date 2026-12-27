@@ -173,6 +173,49 @@ uses `audioSaver.parallel=1` and keeps the daily stop. Never reset the spend row
 The [claim contract](../listen_pusher_pipeline/audio-custody-and-playback.md#playback-saver-claims)
 defines the expiry window and worker concurrency.
 
+**Prepare the leave-out Secret.** Refresh the approved file every 12 hours. Use UTF-8 with LF, at most 1 MiB.
+Start with `# version=1 generated_at=<UTC RFC3339> count=<N> body_sha256=<64 lowercase hex>`.
+Follow with N unique lines, then `END` on its own line. Hash the N lines including each LF for the checksum.
+Use `u:` plus the lowercase SHA-256 hex of the uid, or `r:` plus that of `uid/session_id` or
+`uid/conversation_id`. Never print the file. Set `FILE` to its protected local path.
+
+Create or replace the Secret and compare the read-back bytes without displaying them.
+
+```bash
+set -eo pipefail
+kubectl -n prod-omi-backend create secret generic playback-leave-out --from-file=entries="$FILE" \
+  --dry-run=client -o yaml | kubectl -n prod-omi-backend apply --server-side -f -
+kubectl -n prod-omi-backend get secret playback-leave-out -o jsonpath='{.data.entries}' | base64 --decode | cmp - "$FILE"
+```
+
+Only workerd mounts the directory, read-only with mode 0440 for group 65532. Wait for projection on every pod.
+Before the switch to `pull_listed`, with saving still `off`, every pod must already show the same
+`omi_go_batch_audio_leave_out_lines` and an `omi_go_batch_audio_leave_out_age_seconds` that matches the file.
+Each claim, page, hand-back and settlement reopens the file, in every mode. A missing path, empty or invalid file, time
+over five minutes ahead or age over 36 hours means HTTP 503 and no new lease, and counts in
+`omi_go_batch_audio_claim_refused_total` whichever of the four asked. One exception: while saving is `off`, a list that was
+never installed refuses nothing, so sound that phones send again is still recorded. Alerts warn above 30 hours and after
+10 minutes of continuing refusals. Pause the saver and replace the file if validation fails.
+
+Keep refreshing the file as long as the chart names the Secret, also after a switch to `off`: saves handed to Python and
+sound a phone sends again still ask for their pages and settle here. Take the name out of `audioLeaveOutSecret` only when
+no lease and no such task is left. With the name set, saving can only be `off` or `pull_listed`.
+
+A recording is left out when its owner, its session, its conversation or the conversation a merge moved it to is
+listed. The save asks before its first upload and again before anything is listed for playback. If someone was put on the
+list meanwhile, it erases what it wrote and `workerd` had not recorded yet, and reports `left_out`. Under a legal hold
+nothing is erased. What an earlier save had recorded stays. A save that finds nothing to write asks too. So does one that
+the owner's settings end: what it stored before is recorded, or erased for the list. For a session that a merge moved, a
+save asks once more before its first piece, so one whose conversation is listed costs a question and fetches nothing.
+
+Two kinds of sessions stay owed on purpose: one that a merge moved into a listed conversation (the claim knows only the
+session's own conversation) and one whose sound a legal hold keeps (`held`). Each is claimed again after its 15-minute
+lease and counts as owed, so a single one can keep the 24-hour overdue alert firing. If that alert fires while saves go
+through, look at the `left_out`, `held` and `blocked` outcomes first.
+
+Workerd accepts the saver's key only in `pull_listed`, so after a switch to `off` the calls of a running saver
+fail with 401 and count in its error metrics. Its sessions stay owed. Scale the saver to 0 first to avoid that.
+
 **Access of its service account, and nothing wider:**
 
 | Access | Scope |
@@ -198,18 +241,24 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    - a read of any database but `omi-uc1`
    - another Kubernetes account using this one
    - the new key on any other `workerd` route, and a wrong key on the four allowed ones
-2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
-   `intake.saveSessionAudio` at `off`. Nothing is claimed.
+2. Apply migrations 025 (#31000) and 026 (its two indexes first, see above). Install `workerd` before the Python
+   services and the saver: an older one refuses the field that names a merged conversation, and such a save fails and
+   stays owed.
+   `values-prod.yaml` names both Secrets and leaves `intake.saveSessionAudio` at `off`, so nothing is claimed. The pods
+   also start without the list. Wait for all pods to use the new image.
 3. Trial: let the saver claim work by changing the running Deployment, not by an install. Without a saver nothing is
    claimed, as with `off`. This rolls the pods: go on only when they are healthy.
 
    ```bash
-   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=pull
+   kubectl -n prod-omi-backend set env deployment/prod-omi-workerd GO_BATCH_SAVE_SESSION_AUDIO=pull_listed
    kubectl -n prod-omi-backend rollout status deployment/prod-omi-workerd --timeout=10m
    ```
 
-   Install no `workerd` while it is `pull`: the chart says `off`, and Helm refuses a release that differs from a value
-   `kubectl set` owns. Then, from the merged commit in `backend/charts/batch-pipeline-worker`, with `DIGEST` the digest the
+   Install or roll back no `workerd` while it is `pull_listed`: the chart says `off`, and Helm refuses a release that
+   differs from a value `kubectl set` owns. A chart from before `pull_listed` does not take the value either, so the
+   automatic restore would refuse too. Set `off` first.
+
+   Then, from the merged commit in `backend/charts/batch-pipeline-worker`, with `DIGEST` the digest the
    live `prod-omi-batch-pipeline-worker` runs, apply only the saver. Don't run a Helm install here either: the live workers
    carry image and depth changes made outside Helm.
 
@@ -243,6 +292,7 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 
 - `sum(rate(omi_go_audio_saver_saves_total[5m]))`, `max(omi_go_audio_saver_last_success_seconds)`, and increases in
   `omi_go_audio_saver_claim_errors_total` and `omi_go_audio_saver_save_errors_total`.
+- `max(omi_go_session_audio_missing_newest_upload_seconds)`: stop if a copy uploaded after the last known loss is missing.
 - `omi_go_session_audio_chunks_total{outcome="erased"}`, the unsaved share, node count and vendor spend, against the
   preceding comparable window.
 - `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in
@@ -299,11 +349,12 @@ millisecond is saved whole, 1 to 5 ms further on. Neither counts.
 `omi_go_session_audio_sessions_total{outcome="gate_busy"}` counts saves refused by a busy deletion gate.
 They retry without acknowledging the save.
 
-`omi_go_session_audio_chunks_total{outcome="erased"}` counts pieces a save erased because the owner turned cloud
-sync off during their upload. If another save had just listed one, that recording does not play until its next save
-rebuilds the list. A list repair is requested too, but on 2026-12-24 nothing drained
-`record_projection_rebuild_jobs` in production. Expect 0. If it is ever above 0, check whether that recording plays,
-and rebuild its list by hand once the owner's sync is on again.
+`omi_go_session_audio_chunks_total{outcome="erased"}` counts pieces of which a save erased an object: sync went off during
+its upload, a card was deleted, or the person was put on the leave-out list. Deletions make it move in normal use. If
+another save had just listed such an object, that recording does not play until its next save rebuilds the list. A list
+repair is requested too, but on 2026-12-24 nothing drained `record_projection_rebuild_jobs` in production. After a deletion
+the next save of the session writes the list again. Compare the count with `left_out` and `sync_off` in
+`omi_go_session_audio_sessions_total`: for those, check that the recording plays once the owner's sync is on again.
 
 `omi_go_session_audio_sessions_total{outcome="unlisted"}` counts saves that stored the audio but could not write the
 playback list, in ten tries or because it is over its size limit. The recording plays once its next save lists it.

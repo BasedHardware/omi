@@ -66,6 +66,23 @@ def test_failed_gpu_audio_alerts_read_the_outcomes_workerd_exports():
     assert '> 5000' in expr(RULES['omi-go-batch-gpu-handover-share-high'])
 
 
+def test_playback_list_alerts_only_report_fleet_numbers():
+    refused = RULES['omi-go-audio-list-refused']
+    age = RULES['omi-go-audio-list-age']
+    assert (
+        expr(refused)
+        == 'sum(increase(omi_go_batch_audio_claim_refused_total{job="prod-omi-workerd"}[3m])) or vector(0)'
+    )
+    assert refused['for'] == '10m'
+    assert expr(age) == 'max(omi_go_batch_audio_leave_out_age_seconds{job="prod-omi-workerd"}) or vector(0)'
+    for rule, threshold in [(refused, 0), (age, 30 * 3600)]:
+        assert rule['labels']['severity'] == 'ticket'
+        assert rule['annotations']['runbook'] == 'backend/docs/runbooks/batch-runtime-ramp.md'
+        decision = next(n for n in rule['data'] if n['refId'] == 'C')['model']['expression']
+        assert not math_expression(decision, {'A': threshold})
+        assert math_expression(decision, {'A': threshold + 1})
+
+
 def test_extra_try_opens_a_ticket_only_above_twenty_in_one_day():
     source = (MONITORING.parents[2] / 'backend-go/internal/adapters/sessionstore/second_error.go').read_text()
     assert 'Name: "omi_go_batch_extra_try_total"' in source
