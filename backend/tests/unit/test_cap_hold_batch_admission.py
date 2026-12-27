@@ -13,6 +13,7 @@ from utils.batch_pipeline import cap_hold_admission as adapter
 from utils.batch_pipeline import intake
 from utils.sync import cap_hold, cap_hold_recovery
 from utils.sync.legacy_dark import LegacySyncMode
+from tests.unit.test_held_content_deletion import authority, artifacts, settled_source  # noqa: F401
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
 UID = 'synthetic-owner'
@@ -636,3 +637,54 @@ async def test_whole_audio_confirmation_is_bound_to_the_decoded_units(held):
     assert (await adapter.admit_held(UID, held.snapshot, {'state': 'held'})).whole_audio
     held.meta['early_capture_offset'] = 1.0
     assert not (await adapter.admit_held(UID, held.snapshot, {'state': 'held'})).whole_audio
+
+
+@pytest.mark.parametrize('change', ['collapsed', 'foreign_keys', 'purged', 'valid'])
+async def test_full_upload_requires_same_manifest(artifacts, settled_source, monkeypatch, held, change):
+    from unittest.mock import AsyncMock
+    from utils.batch_pipeline import go_session
+
+    recovery = cap_hold_recovery
+    row, paths, objects, _, snap = artifacts
+    monkeypatch.setenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'true')
+    monkeypatch.setattr(cap_hold, 'read_audio', lambda uid, row, path: _wav(path, 4))
+    keys = []
+
+    async def send(**kwargs):
+        for unit in kwargs['decode'](2):
+            keys.append(go_session.chunk_key(b'synthetic', unit.wav, unit.capture_at))
+        return JSONResponse(status_code=202, content={'job_id': go_session.upload_handle(sorted(keys))})
+
+    monkeypatch.setattr(intake, 'accept_upload', send)
+    row.update(state='held', lease_token='synthetic')
+    monkeypatch.setattr(recovery, '_selected_lane', AsyncMock(return_value='sync'))
+    monkeypatch.setattr(recovery.cap_hold, 'claim', lambda *a: dict(row))
+    monkeypatch.setattr(recovery.cap_hold, 'checkpoint', lambda u, ref, t, update: row.update(update) or True)
+    monkeypatch.setattr(recovery.cap_hold, 'release', lambda *a: None)
+    monkeypatch.setattr(recovery.cap_hold_admission, 'enabled_for', lambda *args, **kw: True)
+    monkeypatch.setattr(recovery, '_new_dispatch_allowed', lambda *a: True)
+    monkeypatch.setattr(recovery, '_handoff_paced', AsyncMock(return_value=True))
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'reserve', lambda *args, **kw: None)
+    assert await recovery.recover_selected('synthetic', snap)
+    job = row['batch_job_id']
+    assert len(keys) == 2 and row['whole_audio_job'] == job
+    if change == 'collapsed':
+        keys = [job[6:]]
+        assert go_session.upload_handle(keys) == job
+    elif change == 'foreign_keys':
+        keys = ['1' * 64, '2' * 64]
+    receipt = dict(
+        job_id=job,
+        projected=True,
+        cancelled=False,
+        seconds=3,
+        remaining_audio_saved=True,
+        purged_count=int(change == 'purged'),
+        segments=len(keys),
+        audio_parts=dict.fromkeys(keys, 'saved'),
+    )
+    monkeypatch.setattr(recovery.go_backfill, 'terminal_hold', lambda *_: receipt)
+    monkeypatch.setattr(go_session, 'status', lambda *a, **kw: None)
+    monkeypatch.setattr(recovery.cap_hold_reservations, 'settle_go', lambda *a: True)
+    assert await recovery.finish_handoff('synthetic', snap) is (change == 'valid')
+    assert objects == (set() if change == 'valid' else paths)

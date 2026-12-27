@@ -882,3 +882,31 @@ def test_skip_refund_leaves_prior_day_release_units_untouched():
         now=NOW,
     )
     assert same_day == {'reserved': {}, 'remaining': 13.0, 'release_day_units': 9.0}
+
+
+async def test_reserved_release_continues_after_checkpoint_loss(worker_reservation, monkeypatch):
+    recovery = worker.cap_hold_recovery
+    recover = recovery.recover_selected
+    h = worker_reservation()
+    h.choice['cursor_audio'] = {'id': 'excluded', 'at': 20}
+    h.source.update(
+        state='retained',
+        retain_audio=True,
+        settled=True,
+        cleanup_pending=False,
+        retention_reason='retained_unknown',
+        next_attempt_at=recovery.cap_hold.RETAINED_NEXT_ATTEMPT_AT,
+    )
+    monkeypatch.setenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'false')
+
+    async def resume(uid, snap):
+        if snap.to_dict()['name'] == 'excluded':
+            return await recover(uid, snap)
+        return await h.provider(uid, snap)
+
+    monkeypatch.setattr(recovery, 'recover_selected', resume)
+    previous = h.choice['remaining']
+    await worker.run(UID, continuation=True, max_items=1)
+    assert not h.choice['reserved'] and h.choice['remaining'] == previous
+    await worker.run(UID, continuation=True, max_items=1)
+    assert h.provider.await_count == 1

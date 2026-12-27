@@ -1,19 +1,15 @@
 """Synthetic release, rollback, receipt and operator checks for settled sources."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
-from fastapi.responses import JSONResponse
 from google.cloud import firestore
 import pytest
 
 from database import legal_holds, sync_cap_holds
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from tests.unit.test_cap_hold_batch_admission import _wav
 from tests.unit.test_held_content_deletion import authority, artifacts, settled_source  # noqa: F401
-from tests.unit.test_processing_backlog_reservation import UID, reservation, worker_reservation  # noqa: F401
-from utils import processing_backlog_worker as worker
-from utils.batch_pipeline import go_session, intake
+from utils.batch_pipeline import go_session
 from utils.support import held_uploads as support
 from utils.sync import cap_hold_recovery as recovery, held_audio_summary
 
@@ -21,83 +17,6 @@ from utils.sync import cap_hold_recovery as recovery, held_audio_summary
 @pytest.fixture(autouse=True)
 def enabled(monkeypatch):
     monkeypatch.setenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'true')
-
-
-async def test_reserved_release_continues_after_checkpoint_loss(worker_reservation, monkeypatch):
-    recover = recovery.recover_selected
-    h = worker_reservation()
-    h.choice['cursor_audio'] = {'id': 'excluded', 'at': 20}
-    h.source.update(
-        state='retained',
-        retain_audio=True,
-        settled=True,
-        cleanup_pending=False,
-        retention_reason='retained_unknown',
-        next_attempt_at=recovery.cap_hold.RETAINED_NEXT_ATTEMPT_AT,
-    )
-    monkeypatch.setenv('CAP_HOLD_SOURCE_RETENTION_ENABLED', 'false')
-
-    async def resume(uid, snap):
-        if snap.to_dict()['name'] == 'excluded':
-            return await recover(uid, snap)
-        return await h.provider(uid, snap)
-
-    monkeypatch.setattr(recovery, 'recover_selected', resume)
-    previous = h.choice['remaining']
-    await worker.run(UID, continuation=True, max_items=1)
-    assert not h.choice['reserved'] and h.choice['remaining'] == previous
-    await worker.run(UID, continuation=True, max_items=1)
-    assert h.provider.await_count == 1
-
-
-@pytest.mark.parametrize('change', ['collapsed', 'foreign_keys', 'purged', 'valid'])
-async def test_full_upload_requires_same_manifest(artifacts, settled_source, monkeypatch, tmp_path, change):
-    row, paths, objects, _, snap = artifacts
-    monkeypatch.setattr(recovery.cap_hold, 'metadata', lambda *a: dict(source='omi', timestamp=1000))
-    monkeypatch.setattr(recovery.cap_hold, 'read_audio', lambda uid, row, path: _wav(path, 4))
-    monkeypatch.setattr(
-        recovery.cap_hold, 'recovery_directory', lambda uid: SimpleNamespace(name=str(tmp_path), cleanup=lambda: None)
-    )
-    keys = []
-
-    async def send(**kwargs):
-        for unit in kwargs['decode'](2):
-            keys.append(go_session.chunk_key(b'synthetic', unit.wav, unit.capture_at))
-        return JSONResponse(status_code=202, content={'job_id': go_session.upload_handle(sorted(keys))})
-
-    monkeypatch.setattr(intake, 'accept_upload', send)
-    row.update(state='held', lease_token='synthetic')
-    monkeypatch.setattr(recovery, '_selected_lane', AsyncMock(return_value='sync'))
-    monkeypatch.setattr(recovery.cap_hold, 'claim', lambda *a: dict(row))
-    monkeypatch.setattr(recovery.cap_hold, 'checkpoint', lambda u, ref, t, update: row.update(update) or True)
-    monkeypatch.setattr(recovery.cap_hold, 'release', lambda *a: None)
-    monkeypatch.setattr(recovery.cap_hold_admission, 'enabled_for', lambda *args, **kw: True)
-    monkeypatch.setattr(recovery, '_new_dispatch_allowed', lambda *a: True)
-    monkeypatch.setattr(recovery, '_handoff_paced', AsyncMock(return_value=True))
-    monkeypatch.setattr(recovery.cap_hold_reservations, 'reserve', lambda *args, **kw: None)
-    assert await recovery.recover_selected('synthetic', snap)
-    job = row['batch_job_id']
-    assert len(keys) == 2 and row['whole_audio_job'] == job
-    if change == 'collapsed':
-        keys = [job[6:]]
-        assert go_session.upload_handle(keys) == job
-    elif change == 'foreign_keys':
-        keys = ['1' * 64, '2' * 64]
-    receipt = dict(
-        job_id=job,
-        projected=True,
-        cancelled=False,
-        seconds=3,
-        remaining_audio_saved=True,
-        purged_count=int(change == 'purged'),
-        segments=len(keys),
-        audio_parts=dict.fromkeys(keys, 'saved'),
-    )
-    monkeypatch.setattr(recovery.go_backfill, 'terminal_hold', lambda *_: receipt)
-    monkeypatch.setattr(go_session, 'status', lambda *a, **kw: None)
-    monkeypatch.setattr(recovery.cap_hold_reservations, 'settle_go', lambda *a: True)
-    assert await recovery.finish_handoff('synthetic', snap) is (change == 'valid')
-    assert objects == (set() if change == 'valid' else paths)
 
 
 def test_support_explicit_completed_job_preserves_published_ledger(artifacts, settled_source, monkeypatch):
