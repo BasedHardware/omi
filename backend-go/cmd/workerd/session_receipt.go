@@ -93,13 +93,21 @@ func uploadKeys(uid string, wire sessionAdmissionWire) []session.IdempotencyKey 
 	return keys
 }
 
-// ownerCancelled reports whether the owner deleted this upload. Its audio must not be staged again.
-func (s sessionHTTP) ownerCancelled(ctx context.Context, uid, handle string) (cancelled bool, err error) {
+// ownerDeleted reports whether the owner deleted this upload. Its audio must not be staged again.
+// Audio that another deleted upload shared is refused until that upload's copies are erased.
+func (s sessionHTTP) ownerDeleted(ctx context.Context, uid string, kind session.Kind, handle string, keys []session.IdempotencyKey) (deleted bool, err error) {
+	if kind != session.ExternalUpload {
+		return false, nil
+	}
+	var erasing bool
 	err = s.queue.Tenant(ctx, uid, func(sc *queue.Scope) (e error) {
-		cancelled, e = s.store.OwnerCancelled(ctx, sc.Admitting(), handle)
+		deleted, erasing, e = s.store.UploadFence(ctx, sc.Admitting(), handle, keys)
 		return e
 	})
-	return cancelled, err
+	if err == nil && erasing && !deleted {
+		err = session.ErrPrivacyPending
+	}
+	return deleted, err
 }
 
 // Keep the original manifest and proof. Only existing live chunks may
@@ -108,18 +116,17 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 	var receipt session.UploadReceipt
 	var narrowed, cancelled bool
 	prepare := func() ([]sessionprivacy.Capture, error) {
-		if details.Kind == session.ExternalUpload {
-			receipt.Handle = session.UploadHandle(uploadKeys(uid, wire))
-			var err error
-			if cancelled, err = s.ownerCancelled(ctx, uid, receipt.Handle); err != nil || cancelled {
-				return nil, err
-			}
+		var err error
+		all := uploadKeys(uid, wire)
+		receipt.Handle = session.UploadHandle(all)
+		if cancelled, err = s.ownerDeleted(ctx, uid, details.Kind, receipt.Handle, all); err != nil || cancelled {
+			return nil, err
 		}
 		if details.ContentID == "" || len(details.Keys) < 2 {
 			return spans, nil
 		}
 		var keys []session.IdempotencyKey
-		err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		err = s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
 			var e error
 			keys, e = s.store.ReplayKeys(ctx, sc.Admitting(), details)
 			return e

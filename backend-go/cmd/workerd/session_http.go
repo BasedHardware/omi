@@ -402,11 +402,6 @@ func inspectSessionWAV(raw []byte) (duration float64, silent bool, err error) {
 	return duration, true, nil
 }
 
-func validUploadHandle(handle string) bool {
-	key, ok := strings.CutPrefix(handle, "bp_go_")
-	return ok && sessionstore.ValidKey(session.IdempotencyKey(key))
-}
-
 func (s sessionHTTP) status(w http.ResponseWriter, r *http.Request, uid string) {
 	handle := r.PathValue("handle")
 	if !validUploadHandle(handle) {

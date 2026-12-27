@@ -27,7 +27,7 @@ const serverHeldKeys = "ARRAY['journal_generation','journal_content','hold_conte
 // replaceCopySQL picks an expired hold whose copy is old. A newer copy belongs to
 // an upload that may still be on its way to admission, and an older worker may
 // still take a GPU failure's copy, so both stay.
-const replaceCopySQL = `SELECT COALESCE((` + expiredHold + ` OR ` + reopenableStop + `) AND to_timestamp(c.object_generation/1000000.0)<statement_timestamp()-interval '1 day',false)
+const replaceCopySQL = `SELECT COALESCE(` + expiredHold + ` AND to_timestamp(c.object_generation/1000000.0)<statement_timestamp()-interval '1 day',false)
 	FROM session_chunks c WHERE c.uid=$1 AND c.chunk_key=$2`
 
 // Replaced records an expired chunk's new copy before its upload is admitted. The
@@ -84,8 +84,8 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 // that upload's audio, route and metadata, and no trace of the earlier hold.
 // received_at stays, because deletions are compared with when the audio first came.
 // $7 says the stored copy is under a hold: it does not end with its age, so the new
-// attempt gets its full time. A chunk that a deleted upload stopped starts again the same
-// way for any other upload ($8), keeps its new copy, and remembers which one was deleted.
+// attempt gets its full time. A chunk that a deleted upload stopped starts again the same way
+// for another upload ($8), never for that one, and remembers which one was deleted.
 const reopenExpiredSQL = `WITH reopened AS (
 	UPDATE session_chunks c SET state='pending',route=$3,object_uri=$4,object_generation=$5,attempts=0,
 		settled_at=NULL,allowance_deadline=NULL,ready_at=statement_timestamp(),
@@ -97,7 +97,8 @@ const reopenExpiredSQL = `WITH reopened AS (
 			||CASE WHEN ` + ownerStopped + ` OR COALESCE(c.metadata ? 'owner_cancelled_before',false) THEN jsonb_build_object('owner_cancelled_before',
 				COALESCE(c.metadata->'owner_cancelled_before','[]'::jsonb)||COALESCE(c.metadata->'owner_cancelled','[]'::jsonb)) ELSE '{}'::jsonb END
 	FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND ` + reopenScope + `
-		AND (` + expiredHold + ` OR (` + reopenableStop + ` AND NOT c.metadata->'owner_cancelled' ? $8))
+		AND (` + expiredHold + ` OR ` + reopenableStop + `)
+		AND NOT COALESCE(c.metadata->'owner_cancelled' ? $8 OR c.metadata->'owner_cancelled_before' ? $8,false)
 		AND NOT COALESCE($6::jsonb ?| ` + serverHeldKeys + `,false)
 	RETURNING c.uid,c.session_id
 ) UPDATE sessions SET last_chunk_at=clock_timestamp(),` + reopenEmptySQL + `
@@ -107,8 +108,8 @@ const reopenExpiredSQL = `WITH reopened AS (
 // reopenExpired admits the new upload of an expired chunk, or of one stopped for another upload. The caller then decides
 // its allowance with the upload's new chunks, so both are judged and charged once.
 func (s *Store) reopenExpired(ctx context.Context, tx pgx.Tx, handle string, row, c session.Chunk) (session.Chunk, bool, error) {
-	if !s.SecondTranscriber || row.State != session.Failed || c.State != session.Pending {
-		return row, false, nil
+	if err := refuseStopped(ctx, tx, handle, row); err != nil || !s.SecondTranscriber || row.State != session.Failed || c.State != session.Pending {
+		return row, false, err
 	}
 	var deleted bool
 	err := tx.QueryRow(ctx, reopenExpiredSQL, c.UID, c.Key, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, c.HeldCopy, handle).Scan(&deleted)

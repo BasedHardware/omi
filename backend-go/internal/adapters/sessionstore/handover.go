@@ -147,7 +147,8 @@ func (s *Store) ReopenableUpload(ctx context.Context, a queue.Admitting, handle 
 		return false, err
 	}
 	rows, err := s.pool.Query(ctx, `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,settled_at,
-			allowance_deadline,authorized_at,result,object_uri,staging_purge_at,staging_purge_if_refused_at,metadata FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+			allowance_deadline,authorized_at,result,object_uri,staging_purge_at,staging_purge_if_refused_at,metadata,upload_details
+			FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT c.chunk_key FROM c,sessions s WHERE c.uid=$1 AND NOT `+stoppedBy+` AND `+reopenable, a.Tenant(), handle)
 	if err != nil {
 		return false, err

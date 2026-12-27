@@ -726,7 +726,7 @@ def status(uid, handle, *, replay=False):
 
 
 CANCEL_PATH = '/internal/batch/session-cancel'
-CANCEL_OUTCOMES = frozenset({'cancelled', 'already_processed', 'not_found', 'in_progress', 'not_cancellable'})
+CANCEL_OUTCOMES = frozenset({'cancelled', 'already_processed', 'not_found', 'in_progress'})
 
 
 def cancel_upload(uid, handle):

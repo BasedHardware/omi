@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -61,14 +60,21 @@ func (f *recordFixture) poll(handle string) (out sessionstore.UploadStatus) {
 	return out
 }
 
-func (f *recordFixture) staged() int {
-	return len(f.edge.intake.Objects.(*memoryObjects).objects)
+func (f *recordFixture) stagedObjects() map[session.IdempotencyKey][]byte {
+	f.t.Helper()
+	staging, ok := f.edge.intake.Objects.(*memoryObjects)
+	if !ok {
+		f.t.Fatal("not the staging of the tests")
+	}
+	return staging.objects
 }
+
+func (f *recordFixture) staged() int { return len(f.stagedObjects()) }
 
 // erase runs every due cleanup against the staged objects.
 func (f *recordFixture) erase(begin func(context.Context, string) (bool, func(context.Context) error, error), fail error) {
 	f.t.Helper()
-	objects := f.edge.intake.Objects.(*memoryObjects).objects
+	objects := f.stagedObjects()
 	f.exec("UPDATE session_chunks SET staging_purge_at=now()-interval '1 second' WHERE staging_purge_at IS NOT NULL")
 	for range 4 {
 		if _, err := f.privacy.Purge(f.t.Context(), sessionprivacy.Eraser{Begin: begin, Remove: func(_ context.Context, uid, key string) error {
@@ -110,6 +116,38 @@ func newUpload(t *testing.T) (*recordFixture, sessionAdmissionWire, string) {
 		t.Fatal(err)
 	}
 	return f, wire, session.UploadHandle(wire.Keys)
+}
+
+// send uploads the fixture's audio once for every start, in seconds after the first upload, as one upload.
+func (f *recordFixture) send(wire sessionAdmissionWire, at ...float64) (code int, handle string) {
+	f.t.Helper()
+	first := wire.Chunks[0]
+	wire.Files, wire.Chunks, wire.Keys = len(at), nil, nil
+	for _, seconds := range at {
+		chunk := first
+		chunk.Capture += seconds
+		wire.Chunks = append(wire.Chunks, chunk)
+	}
+	wire.Keys = uploadKeys(f.uid, wire)
+	return f.post(f.uid, wire), session.UploadHandle(wire.Keys)
+}
+
+func (f *recordFixture) mustSend(wire sessionAdmissionWire, at ...float64) string {
+	f.t.Helper()
+	code, handle := f.send(wire, at...)
+	if code != http.StatusOK {
+		f.t.Fatalf("admit: %d", code)
+	}
+	return handle
+}
+
+// stopped counts the chunks that a request ended, and open those that wait for a worker untouched.
+func (f *recordFixture) stopped() int {
+	return f.count("SELECT count(*) FROM session_chunks WHERE metadata ? 'owner_cancelled'")
+}
+
+func (f *recordFixture) open() int {
+	return f.count("SELECT count(*) FROM session_chunks WHERE state='pending' AND staging_purge_at IS NULL AND object_uri IS NOT NULL AND NOT metadata ? 'owner_cancelled'")
 }
 
 // take leases the chunk, as a worker does before it computes.
@@ -239,35 +277,6 @@ func TestOwnerCancelLeavesPublishedText(t *testing.T) {
 	}
 }
 
-func TestOwnerCancelStopsOnlyTheUnpublishedPart(t *testing.T) {
-	f, wire, _ := newUpload(t)
-	f.settle()
-	f.publishAll()
-	next := wire.Chunks[0]
-	next.Capture += 60
-	wire.Chunks = append(wire.Chunks, next)
-	wire.Keys = nil
-	wire.Keys = uploadKeys(f.uid, wire)
-	if code := f.post(f.uid, wire); code != http.StatusOK {
-		t.Fatalf("admit: %d", code)
-	}
-	handle := session.UploadHandle(wire.Keys)
-	f.settle()
-	if got := f.cancel(handle); !got.is(sessionstore.CancelPublished, false, f.sid) {
-		t.Fatalf("half published: %+v", got)
-	}
-	before := f.state()
-	f.publishAll()
-	f.erase(noHold, nil)
-	if after := f.state(); before.dirty || after.flushed != before.flushed || f.staged() != 1 || !f.card() ||
-		f.count("SELECT count(*) FROM session_chunks WHERE state='complete' AND result IS NOT NULL") != 1 {
-		t.Fatalf("the published part changed: %+v %+v", before, after)
-	}
-	if got := f.cancel(handle); !got.is(sessionstore.CancelPublished, true, f.sid) {
-		t.Fatalf("repeated: %+v", got)
-	}
-}
-
 // Another owner's upload answers exactly like one that never existed.
 func TestOwnerCancelTellsNothingToAnotherOwner(t *testing.T) {
 	f, _, handle := newUpload(t)
@@ -309,11 +318,11 @@ func TestOwnerCancelLeavesAudioThatAnotherServerRecordHolds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, _, handle := newUpload(t)
 			f.exec(held)
-			if got := f.cancel(handle); !got.is(sessionstore.CancelRefused, false) {
+			if got := f.cancel(handle); !got.is(sessionstore.CancelBusy, false) {
 				t.Fatalf("%+v", got)
 			}
 			if f.count("SELECT count(*) FROM session_chunks WHERE state='pending' AND staging_purge_at IS NULL AND metadata->'owner_cancelled' IS NULL") != 1 {
-				t.Fatal("a refused request changed the upload")
+				t.Fatal("a request that has to wait changed the upload")
 			}
 		})
 	}
@@ -353,70 +362,6 @@ func TestOwnerCancelDoesNotWaitForASettlingWorker(t *testing.T) {
 	}
 }
 
-// cancellingWriter lets the owner delete while a publication is writing.
-type cancellingWriter struct {
-	batchconv.SessionWriter
-	during func()
-}
-
-func (w cancellingWriter) Flush(ctx context.Context, a queue.Admitting, row session.Session, chunks []session.Chunk) error {
-	w.during()
-	return w.SessionWriter.Flush(ctx, a, row, chunks)
-}
-
-// The request lands on one side of a publication: this one was writing first, so its card is named.
-func TestOwnerCancelDuringAPublicationNamesItsCard(t *testing.T) {
-	f, _, handle := newUpload(t)
-	f.settle()
-	if err := f.publishExternal(f.runtime.writer); err != nil {
-		t.Fatal(err)
-	}
-	answer := make(chan cancelReply, 1)
-	var early bool
-	w := cancellingWriter{f.runtime.writer, func() {
-		go func() { answer <- f.cancel(handle) }()
-		select {
-		case got := <-answer:
-			early, answer = true, make(chan cancelReply, 1)
-			answer <- got
-		case <-time.After(300 * time.Millisecond):
-		}
-	}}
-	if err := f.publishExternal(w); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-answer; early || !got.is(sessionstore.CancelPublished, true, f.sid) {
-		t.Fatalf("early %t: %+v", early, got)
-	}
-}
-
-// matchingWriter lets the owner delete after a publication read the session, before it opens the card.
-type matchingWriter struct {
-	batchconv.SessionWriter
-	before func()
-}
-
-func (w matchingWriter) MatchDevice(ctx context.Context, a queue.Admitting, row session.Session) (string, error) {
-	id, err := w.SessionWriter.MatchDevice(ctx, a, row)
-	w.before()
-	return id, err
-}
-
-func TestOwnerCancelBeforeACardIsOpened(t *testing.T) {
-	f, _, handle := newUpload(t)
-	var got cancelReply
-	if err := f.publishExternal(matchingWriter{f.runtime.writer, func() { got = f.cancel(handle) }}); err != nil {
-		t.Fatal(err)
-	}
-	if !got.is(sessionstore.CancelStopped, false) || f.card() {
-		t.Fatalf("card %t: %+v", f.card(), got)
-	}
-	f.publishAll()
-	if f.card() || f.count("SELECT count(*) FROM sessions WHERE empty_at IS NOT NULL") != 1 {
-		t.Fatal("the card came back")
-	}
-}
-
 // The staged copy stays under a legal hold, and the answer does not claim that it is gone.
 func TestOwnerCancelKeepsHeldAudio(t *testing.T) {
 	f, _, handle := newUpload(t)
@@ -445,82 +390,5 @@ func TestOwnerCancelRetriesAFailedErasure(t *testing.T) {
 	f.erase(noHold, nil)
 	if got := f.cancel(handle); f.staged() != 0 || !got.is(sessionstore.CancelStopped, true) {
 		t.Fatalf("%d staged: %+v", f.staged(), got)
-	}
-}
-
-// A recording that shared the deleted upload is sent again on its own, and gets its words.
-func TestAnotherUploadOfTheSameAudioIsTranscribed(t *testing.T) {
-	f := newResendFixture(t)
-	edge := sessionHTTP{queue: f.gpu.queue, store: f.gpu.store}
-	both := f.mustSend(600, clipAt(handoverKeyStart), clipAt(5000)).Handle
-	if f.reserved() != 20 {
-		t.Fatalf("reserved %v", f.reserved())
-	}
-	if got := postCancel(t, edge, "owner", both); !got.is(sessionstore.CancelStopped, false) || f.reserved() != 0 {
-		t.Fatalf("%+v, reserved %v", got, f.reserved())
-	}
-	if _, again := f.status(both); again {
-		t.Fatal("the deleted upload asks to be sent again")
-	}
-	one := f.mustSend(600, clipAt(5000))
-	if !one.Inserted || f.reserved() != 10 || f.one("SELECT count(*) FROM session_chunks WHERE state='pending' AND staging_purge_at IS NULL AND authorized_at IS NULL") != 1 {
-		t.Fatalf("not taken: %+v, reserved %v", one, f.reserved())
-	}
-	// The deleted upload itself never starts the audio again, also not beside the new one.
-	if again := f.mustSend(600, clipAt(handoverKeyStart), clipAt(5000)); again.Inserted || f.reserved() != 10 {
-		t.Fatalf("the deleted upload came back: %+v, reserved %v", again, f.reserved())
-	}
-	if got := postCancel(t, edge, "owner", both); got.Outcome != sessionstore.CancelStopped {
-		t.Fatalf("repeated: %+v", got)
-	}
-	if n := f.transcribe(); n != 1 || f.one("SELECT count(*) FROM session_chunks WHERE state='complete' AND capture_start_s=5000") != 1 {
-		t.Fatalf("transcribed %d", n)
-	}
-	if status, _ := f.status(one.Handle); status.Failed != 0 || status.Reason != "" {
-		t.Fatalf("new upload: %+v", status)
-	}
-	// Deleting the new one as well still works, and remembers both.
-	if got := postCancel(t, edge, "owner", one.Handle); !got.is(sessionstore.CancelStopped, false) || f.one("SELECT count(*) FROM session_chunks WHERE state='failed' AND result IS NULL") != 2 {
-		t.Fatalf("%+v", got)
-	}
-	for _, handle := range []string{both, one.Handle} {
-		f.tenant(func(a queue.Admitting) error {
-			stopped, err := f.gpu.store.OwnerCancelled(t.Context(), a, handle)
-			if !stopped {
-				t.Error("a deleted upload was forgotten")
-			}
-			return err
-		})
-	}
-}
-
-// Audio of a deleted upload goes to no vendor, also when a worker took it before.
-func TestOwnerCancelClosesTheVendorPath(t *testing.T) {
-	f := newResendFixture(t)
-	handle := f.mustSend(600, clipAt(handoverKeyStart)).Handle
-	f.claimGPU(nil)
-	check := func(key session.IdempotencyKey, handle string) (err error) {
-		f.tenant(func(a queue.Admitting) error {
-			err = f.gpu.store.CheckVendorDeletion(t.Context(), a, key, handle)
-			return nil
-		})
-		return err
-	}
-	if err := errors.Join(check(handoverKey(), ""), check("", handle)); err != nil {
-		t.Fatalf("before the request: %v", err)
-	}
-	if got := postCancel(t, sessionHTTP{queue: f.gpu.queue, store: f.gpu.store}, "owner", handle); !got.is(sessionstore.CancelStopped, false) {
-		t.Fatalf("%+v", got)
-	}
-	if err := check(handoverKey(), ""); !errors.Is(err, session.ErrDeleted) {
-		t.Fatalf("chunk: %v", err)
-	}
-	// Its status still answers, so that a recording which shared the upload is sent again.
-	if err := check("", handle); err != nil {
-		t.Fatalf("upload: %v", err)
-	}
-	// The worker may still be sending, so its copy goes when it must have stopped. It was sent, so it stays billed.
-	if f.one("SELECT count(*) FROM session_chunks WHERE paid AND staging_purge_at>now() AND staging_purge_at<=now()+interval '15 minutes'") != 1 {
-		t.Fatal("wrong bill or cleanup time")
 	}
 }

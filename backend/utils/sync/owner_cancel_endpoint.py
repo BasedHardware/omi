@@ -68,12 +68,10 @@ def _count(job_id: str, outcome: str) -> None:
 def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Owner deletes an uploaded recording that has not been transcribed; its server copy is erased.
 
-    Batch (``bp_``) uploads, those in workerd's queue (``bp_go_``) and legacy uploads held in cap holds
-    are all covered. Idempotent. Wrong-owner, unknown and legacy handles share the ``not_found``
+    Batch (``bp_``) uploads and legacy uploads held in cap holds are both covered. Idempotent. Wrong-owner, unknown and legacy handles share the ``not_found``
     answer. Work that a worker is computing, merging or projecting answers 409
     ``sync_job_processing`` (retry later); a committed transcript is never
-    deleted here and answers ``already_processed`` with its conversations. Without an answer from
-    workerd the request is 503 ``sync_job_cancel_unavailable``: the phone keeps it and asks again.
+    deleted here and answers ``already_processed`` with its conversations.
     Runs under the account destructive-operation gate, so a legal hold refuses it.
     """
     if not admit_sync_job_poll(uid):
@@ -101,6 +99,7 @@ def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid
         _count(job_id, 'disabled')
         return _disabled()
     except GoAdmissionUnavailable:
+        # Workerd gave no answer about an upload in its queue. The phone keeps the request.
         _count(job_id, 'unavailable')
         return _refusal(503, 'sync_job_cancel_unavailable', 'The recording could not be deleted yet; retry later', 60)
     except BatchPrivacyBlocked as error:

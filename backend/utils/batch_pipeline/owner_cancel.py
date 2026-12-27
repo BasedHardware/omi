@@ -258,10 +258,13 @@ def _mark_erased(tx, uid: str, job_id: str, now: float) -> None:
 
 
 def _cancel_go_upload(uid: str, handle: str) -> CancelResult:
-    outcome, erased, conversations = go_session.cancel_upload(uid, handle)
-    erasure = ('complete' if erased else 'pending') if outcome == Outcome.CANCELLED.value else None
-    logger.info('event=sync_owner_cancel queue=go outcome=%s erasure=%s', outcome, erasure)
-    return CancelResult(Outcome(outcome), conversations, erasure)
+    answer, erased, conversations = go_session.cancel_upload(uid, handle)
+    outcome, erasure = Outcome(answer), None
+    if outcome is Outcome.CANCELLED:
+        # A copy that is still to be erased keeps the phone asking. Only then is the upload gone.
+        outcome, erasure = (outcome, 'complete') if erased else (Outcome.IN_PROGRESS, 'pending')
+    logger.info('event=sync_owner_cancel queue=go outcome=%s erasure=%s', answer, erasure)
+    return CancelResult(outcome, conversations, erasure)
 
 
 def cancel_owner_upload(

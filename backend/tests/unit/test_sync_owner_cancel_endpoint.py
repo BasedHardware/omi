@@ -226,7 +226,6 @@ def counted(outcome, queue='go'):
 @pytest.mark.parametrize(
     'answer, body, count',
     [
-        (go_answer('cancelled'), {'outcome': 'cancelled', 'erasure': 'pending'}, 'erasure_pending'),
         (go_answer('cancelled', erased=True), {'outcome': 'cancelled', 'erasure': 'complete'}, 'cancelled'),
         (
             go_answer('already_processed', conversation_ids=['conv-1', 'conv-2']),
@@ -248,15 +247,18 @@ def test_go_handle_returns_the_answer_of_workerd(api, workerd, answer, body, cou
     assert counted(count) == before + 1
 
 
-@pytest.mark.parametrize(
-    'outcome, code, retry_after',
-    [('in_progress', 'sync_job_processing', '300'), ('not_cancellable', 'sync_job_not_cancellable', None)],
-)
-def test_go_handle_that_cannot_be_deleted_now_is_a_conflict(api, workerd, outcome, code, retry_after):
-    workerd.reply = go_answer(outcome)
-    response = api[0].delete(f'/v2/sync-local-files/{GO_JOB}')
-    assert response.status_code == 409 and response.json()['code'] == code
-    assert response.headers.get('Retry-After') == retry_after
+def test_go_handle_waits_until_nothing_of_it_is_left(api, workerd):
+    """A request that had to wait, or whose copies are still to be erased, gets its result later."""
+    client, *_ = api
+    for outcome, count in (('in_progress', 'in_progress'), ('cancelled', 'erasure_pending')):
+        workerd.reply = go_answer(outcome)
+        before = counted(count)
+        response = client.delete(f'/v2/sync-local-files/{GO_JOB}')
+        assert response.status_code == 409 and response.json()['detail'] == 'sync_job_processing'
+        assert response.headers['Retry-After'] == '300' and counted(count) == before + 1
+    workerd.reply = go_answer('cancelled', erased=True)
+    response = client.delete(f'/v2/sync-local-files/{GO_JOB}')
+    assert response.status_code == 200 and response.json()['erasure'] == 'complete'
 
 
 @pytest.mark.parametrize(
@@ -272,6 +274,7 @@ def test_go_handle_that_cannot_be_deleted_now_is_a_conflict(api, workerd, outcom
         {},
         go_answer('cancelled') | {'version': 2},
         go_answer('erased'),
+        go_answer('not_cancellable'),
         go_answer('cancelled') | {'erased': None},
         go_answer('cancelled') | {'conversation_ids': None},
         go_answer('cancelled', conversation_ids=['conv-1']),

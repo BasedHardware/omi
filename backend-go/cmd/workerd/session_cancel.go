@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 const (
@@ -15,6 +17,11 @@ const (
 	// Python waits 15 seconds for the answer.
 	sessionCancelTime = 13 * time.Second
 )
+
+func validUploadHandle(handle string) bool {
+	key, ok := strings.CutPrefix(handle, "bp_go_")
+	return ok && sessionstore.ValidKey(session.IdempotencyKey(key))
+}
 
 // cancel stops an upload that the proved owner deleted. An unknown handle and another owner's
 // answer alike. No answer means that nothing is known, and the caller must ask again.

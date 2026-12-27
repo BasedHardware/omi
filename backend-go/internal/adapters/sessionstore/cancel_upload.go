@@ -4,37 +4,37 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 // CancelOutcome says what an owner's request to delete an upload came to.
 type CancelOutcome string
 
 const (
-	// CancelStopped means nothing of the upload is or will be published.
+	// CancelStopped means nothing of the upload is or will be in a conversation.
 	CancelStopped CancelOutcome = "cancelled"
-	// CancelPublished means that a conversation already has text of the upload. Whatever was
-	// not published yet is stopped.
+	// CancelPublished means that conversations have text of the upload, and nothing more of it is
+	// on its way. Nothing changed.
 	CancelPublished CancelOutcome = "already_processed"
 	// CancelAbsent means the owner has no such upload.
 	CancelAbsent CancelOutcome = "not_found"
-	// CancelBusy means another worker holds part of the upload. Nothing changed.
+	// CancelBusy means that neither is proven yet. Nothing changed, and the owner's request must
+	// be repeated.
 	CancelBusy CancelOutcome = "in_progress"
-	// CancelRefused is audio that another server record also keeps, so stopping it here would
-	// not stop it. Nothing changed.
-	CancelRefused CancelOutcome = "not_cancellable"
 )
 
 // Cancellation is the state of an upload after its owner asked to delete it.
 type Cancellation struct {
 	Outcome CancelOutcome
-	// Erased is false while a staged copy waits for the cleanup.
+	// Erased is false while a stopped upload still has a staged copy, or the empty conversation
+	// that was opened for it.
 	Erased bool
 	// Conversations have published text of the upload.
 	Conversations []string
@@ -42,42 +42,13 @@ type Cancellation struct {
 
 const (
 	// cancelLockWait must leave the route time to answer after waiting for a publication.
-	cancelLockWait = "4s"
-	cancelTries    = 3
+	cancelLockWait  = "4s"
+	cancelChunkWait = "100ms"
+	cancelTries     = 3
 )
 
-// ownerStopped is a chunk whose owner deleted its upload before the text was published. The key
-// lists the deleted uploads. A new upload of the same audio, by a recording that shared a
-// deleted upload, may reopen it, which moves the list to owner_cancelled_before.
-const ownerStopped = `COALESCE(c.metadata ? 'owner_cancelled',false)`
-
-// stoppedBy is true for a chunk that this deleted upload ($2) stopped, even if reopened since.
-const stoppedBy = `COALESCE(c.metadata->'owner_cancelled' ? $2 OR c.metadata->'owner_cancelled_before' ? $2,false)`
-
-// reopenableStop is a stopped chunk that another upload may start again.
-const reopenableStop = `(c.state='failed' AND ` + ownerStopped + `)`
-
-// As in statusSQL, look the handle up before filtering by owner.
-const cancelPartsSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,kind,state,result,result_revision,metadata,
-			staging_purge_at,object_uri FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
-		SELECT c.chunk_key,COALESCE(c.session_id,''),
-		c.kind<>'external_upload' OR s.journal_generation IS NOT NULL OR COALESCE(c.metadata ?| ` + serverHeldKeys + `,false),
-		COALESCE(s.deleted_at IS NOT NULL,false),
-		COALESCE(c.state='complete' AND c.result IS NOT NULL AND s.conversation_id IS NOT NULL AND COALESCE(c.result_revision,s.revision)<=s.flushed,false),
-		COALESCE(s.conversation_id,''),` + stoppedBy + `,
-		c.staging_purge_at IS NOT NULL OR COALESCE(s.deleted_at IS NOT NULL AND c.object_uri IS NOT NULL,false)
-		FROM c LEFT JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 ORDER BY c.chunk_key`
-
-type cancelPart struct {
-	Key, Session string
-	// Server is audio that another server record holds too.
-	Server, Deleted, Published bool
-	Conversation               string
-	Stopped, Owed              bool
-}
-
-// stopSQL ends chunks without a published text. Every worker needs a reserved row to settle, so a
-// late result finds none and is dropped. The cleanup erases the staged copy under the owner's
+// stopSQL ends chunks whose text was never written. Every worker needs a reserved row to settle, so
+// a late result finds none and is dropped. The cleanup erases the staged copy under the owner's
 // erase gate, once a worker that already sent the audio can no longer write beside it.
 const stopSQL = `UPDATE session_chunks c SET
 		state=CASE WHEN c.state='silent' THEN c.state ELSE 'failed' END,
@@ -94,48 +65,44 @@ const stopSQL = `UPDATE session_chunks c SET
 		WHERE c.uid=$1 AND c.chunk_key=ANY($3)
 		RETURNING COALESCE(c.metadata->>'free_period','')`
 
-// settleStoppedSQL takes back the revisions of text that is gone. Text of other uploads still
-// publishes. A session left with nothing is empty, and publication removes its placeholder: the
-// new intake time puts it among the sessions that publication looks at first.
-const settleStoppedSQL = `UPDATE sessions s SET revision=s.flushed,dirty_since=NULL,
-		last_chunk_at=CASE WHEN s.flushed=0 AND ` + noActiveChunks + ` THEN clock_timestamp() ELSE s.last_chunk_at END
+// settleStoppedSQL returns a session that has no text left, and never began to write any, to the
+// revision of a new one. No other session gives a revision back: a conversation that already has the
+// number would take the next text for text it has. Publication then removes the empty conversation
+// that was opened for it: the new intake time puts it among the sessions that publication looks at first.
+const settleStoppedSQL = `UPDATE sessions s SET revision=0,dirty_since=NULL,
+		last_chunk_at=CASE WHEN ` + noActiveChunks + ` THEN clock_timestamp() ELSE s.last_chunk_at END
 		WHERE s.uid=$1 AND s.session_id=ANY($2) AND s.deleted_at IS NULL AND s.empty_at IS NULL
-		  AND NOT EXISTS (SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
-			AND c.result IS NOT NULL AND COALESCE(c.result_revision,s.revision)>s.flushed)`
+		  AND s.flushed=0 AND s.first_flush_started_at IS NULL
+		  AND NOT EXISTS (SELECT FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.result IS NOT NULL)`
 
 var errCancelMoved = errors.New("upload moved while it was being locked")
 
-// CancelUpload stops an upload for the owner who deleted it. It commits on one side of a
-// publication: either the text was published first, and its conversation is named, or it never
-// is. A repeated call changes nothing and reports the erasure.
+// CancelUpload stops an upload for the owner who deleted it, if no conversation can have its text.
+// It commits on one side of a publication, and stops the whole upload or nothing of it. A repeated
+// call changes nothing and reports the erasure.
 func (s *Store) CancelUpload(ctx context.Context, a queue.Admitting, handle string) (Cancellation, error) {
 	if err := a.Err(); err != nil {
 		return Cancellation{}, err
 	}
-	var out Cancellation
-	var periods []string
-	for try := 1; ; try++ {
+	for range cancelTries {
+		var out Cancellation
+		var periods []string
 		err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) (err error) {
-			out, periods, err = cancelUpload(ctx, tx, a.Tenant(), handle)
+			out, periods, err = s.cancelUpload(ctx, tx, a.Tenant(), handle)
 			return err
 		})
-		if err == nil {
-			break
+		if contended(err) {
+			continue
 		}
-		if !contended(err) {
+		if err != nil {
 			return Cancellation{}, err
 		}
-		if try == cancelTries || ctx.Err() != nil {
-			return Cancellation{Outcome: CancelBusy}, nil
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	for _, period := range slices.Compact(slices.Sorted(slices.Values(periods))) {
-		if period != "" {
+		for _, period := range periods {
 			s.releaseSettled(ctx, a, period)
 		}
+		return s.surviving(ctx, a, out)
 	}
-	return out, nil
+	return Cancellation{Outcome: CancelBusy}, nil
 }
 
 // contended is a lock that another worker holds, or a session that changed under the request.
@@ -144,8 +111,42 @@ func contended(err error) bool {
 	return errors.Is(err, errCancelMoved) || ok && (failure.Code == "55P03" || failure.Code == "40P01")
 }
 
-func cancelUpload(ctx context.Context, tx pgx.Tx, uid, handle string) (Cancellation, []string, error) {
-	parts, err := lockCancel(ctx, tx, uid, handle)
+// surviving names the conversations that hold the words now. A merge moves them to another one, and
+// a deletion that is still on its way here takes them.
+func (s *Store) surviving(ctx context.Context, a queue.Admitting, out Cancellation) (Cancellation, error) {
+	if out.Outcome != CancelPublished {
+		return out, nil
+	}
+	if s.NativeDocs == nil {
+		return Cancellation{}, session.ErrInvalid
+	}
+	var live []string
+	err := s.NativeDocs.FencedRead(ctx, a, a.Tenant(), func(read *docstore.Tx) error {
+		live = nil
+		for _, id := range out.Conversations {
+			kept, err := read.SurvivingConversation(a.Tenant(), id)
+			if err != nil {
+				return err
+			}
+			if kept != "" {
+				live = append(live, kept)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Cancellation{}, err
+	}
+	if len(live) == 0 {
+		return Cancellation{Outcome: CancelBusy}, nil
+	}
+	slices.Sort(live)
+	out.Conversations = slices.Compact(live)
+	return out, nil
+}
+
+func (s *Store) cancelUpload(ctx context.Context, tx pgx.Tx, uid, handle string) (Cancellation, []string, error) {
+	parts, err := s.lockCancel(ctx, tx, uid, handle)
 	if err != nil {
 		return Cancellation{}, nil, err
 	}
@@ -153,23 +154,7 @@ func cancelUpload(ctx context.Context, tx pgx.Tx, uid, handle string) (Cancellat
 		out, absentErr := absentUpload(ctx, tx, uid, handle)
 		return out, nil, absentErr
 	}
-	out := Cancellation{Outcome: CancelStopped, Erased: true}
-	var stop []string
-	for _, p := range parts {
-		switch {
-		case p.Server:
-			return Cancellation{Outcome: CancelRefused}, nil, nil
-		case p.Published && !p.Deleted:
-			out.Outcome = CancelPublished
-			out.Conversations = append(out.Conversations, p.Conversation)
-		case p.Deleted || p.Stopped:
-			out.Erased = out.Erased && !p.Owed
-		default:
-			stop = append(stop, p.Key)
-			out.Erased = false
-		}
-	}
-	out.Conversations = slices.Compact(slices.Sorted(slices.Values(out.Conversations)))
+	out, stop := judge(parts)
 	if len(stop) == 0 {
 		return out, nil, nil
 	}
@@ -177,11 +162,12 @@ func cancelUpload(ctx context.Context, tx pgx.Tx, uid, handle string) (Cancellat
 	return out, periods, err
 }
 
-// lockCancel takes, in publication's order, the owner's privacy lock, the sessions and the chunks.
-// The privacy lock waits for an upload that is still staging this audio, and keeps the cleanup
-// out. A session lock waits for a publication. A worker that settles takes the chunk before its
-// session, so a held chunk is not waited for.
-func lockCancel(ctx context.Context, tx pgx.Tx, uid, handle string) ([]cancelPart, error) {
+// lockCancel takes, in admission's and publication's order, the owner's privacy lock, the tenant,
+// the sessions and the chunks. The privacy lock waits for an upload that is still staging this
+// audio, and keeps the cleanup out. The tenant lock keeps out a release that has already picked a
+// chunk. A session lock waits for a publication. A worker that settles takes the chunk before its
+// session, so a held chunk is waited for only briefly.
+func (s *Store) lockCancel(ctx context.Context, tx pgx.Tx, uid, handle string) ([]cancelPart, error) {
 	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout='"+cancelLockWait+"'"); err != nil {
 		return nil, err
 	}
@@ -190,6 +176,10 @@ func lockCancel(ctx context.Context, tx pgx.Tx, uid, handle string) ([]cancelPar
 	}
 	seen, err := cancelParts(ctx, tx, uid, handle)
 	if err != nil || len(seen) == 0 {
+		return nil, err
+	}
+	// The owner may delete audio whatever their settings refuse to add.
+	if err = s.lockOwner(ctx, tx, uid, "false"); err != nil {
 		return nil, err
 	}
 	locked := sessionsOf(seen)
@@ -201,8 +191,11 @@ func lockCancel(ctx context.Context, tx pgx.Tx, uid, handle string) ([]cancelPar
 	for i, p := range seen {
 		keys[i] = p.Key
 	}
+	if _, err = tx.Exec(ctx, "SET LOCAL lock_timeout='"+cancelChunkWait+"'"); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, `SELECT FROM session_chunks WHERE uid=$1 AND chunk_key=ANY($2)
-		ORDER BY chunk_key FOR UPDATE NOWAIT`, uid, keys); err != nil {
+		ORDER BY chunk_key FOR UPDATE`, uid, keys); err != nil {
 		return nil, err
 	}
 	parts, err := cancelParts(ctx, tx, uid, handle)
@@ -210,24 +203,6 @@ func lockCancel(ctx context.Context, tx pgx.Tx, uid, handle string) ([]cancelPar
 		err = errCancelMoved // A closed conversation gave its chunks to the next session.
 	}
 	return parts, err
-}
-
-func cancelParts(ctx context.Context, tx pgx.Tx, uid, handle string) ([]cancelPart, error) {
-	rows, err := tx.Query(ctx, cancelPartsSQL, uid, handle)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[cancelPart])
-}
-
-func sessionsOf(parts []cancelPart) []string {
-	ids := []string{}
-	for _, p := range parts {
-		if p.Session != "" {
-			ids = append(ids, p.Session)
-		}
-	}
-	return slices.Compact(slices.Sorted(slices.Values(ids)))
 }
 
 // absentUpload tells an upload whose parts are still arriving from one the owner does not have.
@@ -241,7 +216,7 @@ func absentUpload(ctx context.Context, tx pgx.Tx, uid, handle string) (Cancellat
 	return Cancellation{Outcome: CancelAbsent}, err
 }
 
-// stopParts returns the months whose claims reserved the stopped chunks' seconds.
+// stopParts returns the months whose claims got the stopped chunks' seconds back.
 func stopParts(ctx context.Context, tx pgx.Tx, uid, handle string, keys, sessions []string) ([]string, error) {
 	rows, err := tx.Query(ctx, stopSQL, uid, handle, keys)
 	if err != nil {
@@ -250,6 +225,12 @@ func stopParts(ctx context.Context, tx pgx.Tx, uid, handle string, keys, session
 	periods, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return nil, err
+	}
+	periods = slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(periods))), func(period string) bool { return period == "" })
+	for _, period := range periods {
+		if _, err = tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period); err != nil {
+			return nil, err
+		}
 	}
 	if _, err = tx.Exec(ctx, settleStoppedSQL, uid, sessions); err != nil {
 		return nil, err
@@ -260,14 +241,43 @@ func stopParts(ctx context.Context, tx pgx.Tx, uid, handle string, keys, session
 	return periods, err
 }
 
-// OwnerCancelled reports whether the owner deleted this upload before it was published. Intake
-// asks under the owner's privacy lock, so a late copy of the upload stages nothing.
-func (s *Store) OwnerCancelled(ctx context.Context, a queue.Admitting, handle string) (bool, error) {
-	if err := a.Err(); err != nil {
-		return false, err
+// UploadFence tells whether the owner deleted this upload before its text was written, and whether
+// one of its chunks still waits for an erasure that an owner's request began. Intake asks under the
+// owner's privacy lock, so a late copy of a deleted upload stages nothing, and no new copy joins one
+// that is about to be erased.
+func (s *Store) UploadFence(ctx context.Context, a queue.Admitting, handle string, keys []session.IdempotencyKey) (deleted, erasing bool, err error) {
+	if err = a.Err(); err != nil {
+		return false, false, err
 	}
-	var stopped bool
-	err := s.pool.QueryRow(ctx, `WITH c AS MATERIALIZED (SELECT uid,metadata FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
-		SELECT EXISTS (SELECT FROM c WHERE c.uid=$1 AND `+stoppedBy+`)`, a.Tenant(), handle).Scan(&stopped)
-	return stopped, err
+	err = s.pool.QueryRow(ctx, uploadFenceSQL, a.Tenant(), handle, keys).Scan(&deleted, &erasing)
+	return deleted, erasing, err
+}
+
+// refuseStopped keeps a deleted upload deleted on every way in. It turns another upload of that
+// audio away until its old copies are erased, because the erasure takes every copy of the chunk.
+func refuseStopped(ctx context.Context, tx pgx.Tx, handle string, row session.Chunk) error {
+	if row.Kind != session.ExternalUpload {
+		return nil
+	}
+	var stopped, erasing bool
+	err := tx.QueryRow(ctx, "SELECT "+stoppedBy+",c.state='failed' AND "+ownerStopped+" AND "+stagedLeft+`
+		FROM session_chunks c WHERE c.uid=$1 AND c.chunk_key=$3`, row.UID, handle, row.Key).Scan(&stopped, &erasing)
+	switch {
+	case err == nil && stopped:
+		return session.ErrDeleted
+	case err == nil && erasing:
+		return session.ErrPrivacyPending
+	}
+	return err
+}
+
+// skipInitialization leaves a session whose last upload was deleted after the caller read it. Without
+// an attempt of its own to recover, the session can close as empty at once.
+func skipInitialization(ctx context.Context, tx pgx.Tx, row session.Session, keep bool) error {
+	if !keep {
+		if err := clearInitialization(ctx, tx, row); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }

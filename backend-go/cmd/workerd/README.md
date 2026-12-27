@@ -420,27 +420,44 @@ not prove a transcript reached a conversation.
 `POST /internal/batch/session-cancel` takes `{"handle"}` under the session owner proof and stops that upload
 for its owner. It answers `{"version":1,"outcome","erased","conversation_ids"}`:
 
-- `cancelled`: no text of the upload is published, now or later. The staged copy is due for the existing
-  staging cleanup, which keeps a held object, and `erased` turns true once it is gone.
-- `already_processed`: a conversation has text of it, named in `conversation_ids`. Parts not yet published are stopped.
+- `cancelled`: no conversation has text of the upload, and none will get any. The staged copies, and the original
+  upload they came in, are due for the existing staging cleanup, which keeps a held object. `erased` turns true
+  once they and the empty conversation opened for the upload are gone.
+- `already_processed`: conversations have its text, and nothing more of it is on its way. `conversation_ids` names
+  the ones that hold the words now, after merges. Nothing changed.
 - `not_found`: this owner has no such upload. Another owner's upload answers the same.
-- `in_progress`: a worker holds a part, or parts are still arriving. Nothing changed.
-- `not_cancellable`: another server record holds the same audio. Nothing changed.
+- `in_progress`: neither is proven yet. Nothing changed, and the request must be repeated.
 
 A store error is 503, never `not_found`. The backend calls it inside the account's destructive-operation gate.
-The call takes publication's locks in publication's order, so it commits on one side of a publication. A
-stopped chunk keeps the deleted upload's handle in `metadata.owner_cancelled`. A late copy of that upload
-stages nothing. Another upload of the same audio starts the chunk again.
+The call takes publication's locks in publication's order and stops the whole upload or nothing of it. Text is
+in no conversation only if its session's first write was never begun, or the piece has no text. A piece that
+another upload also brought is never stopped. A stopped chunk keeps the deleted upload's handle in
+`metadata.owner_cancelled`, so a late copy of that upload stages nothing. Another upload of that audio gets
+`privacy_pending` until the old copies are erased, and then starts the chunk again. Only a piece that was
+deleted on its own stays closed.
+
+What ends `in_progress`:
+
+| Waits for | Ends |
+| --- | --- |
+| Text that is ready, or a write without an answer | The next publication pass, normally seconds: `already_processed` |
+| A part still being computed beside published text | Its result or its last retry: `already_processed` |
+| A deletion of the conversation | The conversation cleanup, every 15 seconds: `not_found` |
+| Copies of a stopped upload (`cancelled`, not `erased`) | The staging cleanup, every 15 seconds. A worker that was sending keeps its copy until its lease ends, at most 15 minutes. A hold keeps it until it is lifted |
+| A piece that another upload also brought | That piece's publication: `already_processed` |
 
 | Rule | Test |
 | --- | --- |
 | Every state before publication stops, its copy is erased, and no card appears | `TestOwnerCancelStopsAnUploadWithoutPublishedText`, `TestOwnerCancelBeforeACardIsOpened` |
-| Published text stays and is named; the rest of the upload stops | `TestOwnerCancelLeavesPublishedText`, `TestOwnerCancelStopsOnlyTheUnpublishedPart`, `TestOwnerCancelDuringAPublicationNamesItsCard` |
+| Published text stays and is named, once nothing more can come | `TestOwnerCancelLeavesPublishedText`, `TestOwnerCancelWaitsForTheRestOfAPublishedUpload`, `TestOwnerCancelDuringAPublicationNamesItsCard` |
+| A write without an answer is never taken for no write, and no later text is lost behind it | `TestOwnerCancelWaitsForAWriteWithoutAnAnswer`, `TestOwnerCancelKeepsTheTextOfOtherUploads` |
+| Only a live conversation is named | `TestOwnerCancelNamesOnlyALiveConversation` |
+| An empty card that its owner changed stays | `TestOwnerCancelLeavesACardThatItsOwnerChanged` |
 | Another owner and an unknown handle read alike, and change nothing | `TestOwnerCancelTellsNothingToAnotherOwner` |
-| A result or a request to a vendor that comes later is refused | `TestOwnerCancelStopsAnUploadWithoutPublishedText`, `TestOwnerCancelClosesTheVendorPath`, `TestOwnerCancelDoesNotWaitForASettlingWorker` |
-| A held copy stays, and a failed erasure is tried again | `TestOwnerCancelKeepsHeldAudio`, `TestOwnerCancelRetriesAFailedErasure` |
-| Audio that another record keeps, and parts still arriving, are left alone | `TestOwnerCancelLeavesAudioThatAnotherServerRecordHolds`, `TestOwnerCancelWaitsForPartsStillArriving` |
-| The same audio in another upload is transcribed | `TestAnotherUploadOfTheSameAudioIsTranscribed` |
+| Audio of another upload or another record, and parts still arriving, are left alone | `TestOwnerCancelLeavesAudioOfAnotherUpload`, `TestOwnerCancelLeavesAudioThatAnotherServerRecordHolds`, `TestOwnerCancelWaitsForPartsStillArriving` |
+| `erased` only after every copy is gone, held or failed ones included | `TestOwnerCancelReportsTheErasureOfEveryCopy`, `TestOwnerCancelKeepsHeldAudio`, `TestOwnerCancelRetriesAFailedErasure` |
+| No late result, retry, release or vendor call revives a stopped upload | `TestOwnerCancelOutlastsEveryRetry`, `TestOwnerCancelClosesTheVendorPath`, `TestOwnerCancelDoesNotWaitForASettlingWorker`, `TestOwnerCancelWaitsForTheOwnersOtherWork` |
+| Another upload of the audio is transcribed, and the deleted one stays deleted | `TestOwnerCancelLetsAnotherUploadOfTheSameAudioIn`, `TestOwnerCancelBesideEverythingElse` |
 
 ## Paid-plan release
 

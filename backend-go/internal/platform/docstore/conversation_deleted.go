@@ -30,37 +30,53 @@ const maxMergeHops = 16
 // go when that row is deleted, so the redirect alone is not a deletion. The deletion of the
 // surviving row queues its own notice for every absorbed ID.
 func (t *Tx) ConversationDeleted(uid, id string) (bool, error) {
+	kept, err := t.mergedInto(uid, id)
+	return err == nil && kept == "", err
+}
+
+// SurvivingConversation names the conversation that holds this one's words now, or "" once its owner
+// has asked to delete it.
+func (t *Tx) SurvivingConversation(uid, id string) (string, error) {
+	if gone, err := t.deletionAccepted(uid, id); err != nil || gone {
+		return "", err
+	}
+	return t.mergedInto(uid, id)
+}
+
+// deletionAccepted reads the marker that accepting a deletion writes before the row is removed.
+func (t *Tx) deletionAccepted(uid, id string) (bool, error) {
+	tombstone, err := Doc("users", uid, "deleted_conversations", id)
+	if err != nil {
+		return false, err
+	}
+	return t.Get(tombstone, &struct{}{})
+}
+
+// mergedInto follows the merges of a conversation to the row at their end, or "" if that is gone.
+func (t *Tx) mergedInto(uid, id string) (string, error) {
 	for hop := range maxMergeHops {
 		if hop > 0 {
-			// Accepting a deletion writes this before the row is removed.
-			tombstone, err := Doc("users", uid, "deleted_conversations", id)
-			if err != nil {
-				return false, err
-			}
-			if gone, err := t.Get(tombstone, &struct{}{}); err != nil || gone {
-				return gone, err
+			if gone, err := t.deletionAccepted(uid, id); err != nil || gone {
+				return "", err
 			}
 		}
 		ref, err := Doc("users", uid, "conversations", id)
 		if err != nil {
-			return false, err
+			return "", err
 		}
 		var data struct {
 			Deleted    bool   `firestore:"deleted"`
 			MergedInto string `firestore:"sync_merged_into"`
 		}
 		exists, err := t.Get(ref, &data)
-		if err != nil {
-			return false, err
-		}
-		if !exists || (data.Deleted && data.MergedInto == "") {
-			return true, nil
+		if err != nil || !exists || (data.Deleted && data.MergedInto == "") {
+			return "", err
 		}
 		if !data.Deleted {
-			return false, nil
+			return id, nil
 		}
 		id = data.MergedInto
 	}
 	// A loop shows no deletion, so keep the words.
-	return false, nil
+	return id, nil
 }
