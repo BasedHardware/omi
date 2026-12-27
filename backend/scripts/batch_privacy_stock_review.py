@@ -11,6 +11,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import json
 
+from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud import firestore
 
 from scripts.batch_privacy_custody_manifest import (
@@ -69,6 +70,13 @@ def evidence_matches(ledger):
             expected.insert(0, refs['target_receipt_update_time'])
         if versions[: len(expected)] != expected:
             return False
+        # Only the target is live. Keep nanosecond precision at the whole-second
+        # snapshot boundary for both receipt timestamps and any appended job.
+        source_start = 0 if basis == 'receipt_deleted_after_cleanup' else 1
+        for version in versions[source_start:]:
+            source_time = DatetimeWithNanoseconds.from_rfc3339(version.replace('+00:00', 'Z'))
+            if source_time > EPOCH or (source_time == EPOCH and source_time.nanosecond):
+                return False
         # The writer appends the frozen job version when the receipt alone
         # cannot establish the lane. Cleanup may follow either proof path.
         extra = len(versions) - len(expected)

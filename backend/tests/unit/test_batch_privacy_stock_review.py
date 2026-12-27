@@ -75,6 +75,31 @@ def test_job_lane_requires_job_version_even_with_matching_digest(proof):
     assert not audit.evidence_matches(ledger)
 
 
+@pytest.mark.parametrize('basis', ['source_job_lane', 'receipt_cleanup_proven', 'receipt_deleted_after_cleanup'])
+@pytest.mark.parametrize('late_index', [None, 0, 1, 2])
+def test_frozen_source_cutoff_with_live_target_and_matching_digest(proof, basis, late_index):
+    _, ledger = proof
+    live = (audit.EPOCH + timedelta(seconds=1)).isoformat()
+    sources = [audit.EPOCH.isoformat()] * 3
+    if late_index is not None:
+        sources[late_index] = live if late_index != 2 else audit.EPOCH.strftime('%Y-%m-%dT%H:%M:%S.000000001Z')
+    has_target = basis != 'receipt_deleted_after_cleanup'
+    ledger['proof_basis'] = basis
+    refs = ledger['source_proof_refs'] = {
+        'proof_basis': basis,
+        'source_receipt_exists': True,
+        'target_receipt_exists': has_target,
+        'target_receipt_update_time': live if has_target else None,
+        'source_receipt_create_time': sources[0],
+        'source_receipt_update_time': sources[1],
+        'proof_versions': ([live] if has_target else []) + sources,
+    }
+    ledger['evidence_digest'] = audit.compute_evidence_digest(
+        dict(ledger, expected_update_time=ledger['row_version']), refs
+    )
+    assert audit.evidence_matches(ledger) is (late_index is None)
+
+
 def test_archive_followup_is_separate_from_unresolved_erasure(monkeypatch, proof):
     monkeypatch.setattr(audit, 'verify_ledger_record', lambda *a, **kw: (True, ''))
     intent, ledger = proof
