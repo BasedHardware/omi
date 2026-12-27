@@ -1217,8 +1217,8 @@ extension AppState {
     // Capture state before rotation; memory_created may arrive on the new WebSocket.
     let finishedUsesLocalSTT = sttSession.useLocalSTT
     var sessionToFinalize = currentSessionId
-    // WS-1: cloud PCM the old socket could not send, replayed first on the new one.
-    var cloudReplay = Data()
+    let nextClientConversationId = finishedUsesLocalSTT ? nil : UUID().uuidString.lowercased()
+    let sessionConversationRole = nextConversationRole ?? currentConversationRole
     if sessionToFinalize != nil {
       // The bound row's creation task is spent; a stop during this rotation
       // must not adopt it and finish the retired conversation a second time.
@@ -1241,9 +1241,21 @@ extension AppState {
     } else {
       // Close the cloud stream before marking the old local session finished, so no late
       // WebSocket segments can be persisted after the finalization snapshot starts.
-      transcriptionService?.markFinalizationReason(finalizationReason.rawValue)
-      cloudReplay = transcriptionService?.stop() ?? Data()
-      transcriptionService = nil
+      guard let account = transcriptionService?.account ?? RecordingOwnerScope.session,
+        account == RecordingOwnerScope.session, account.ownerID == RecordingOwnerScope.binding,
+        RecordingOwnerScope.isCurrent, RecordingOwnerScope.isAuthorized
+      else {
+        stopCaptureWithoutFinalizing(reason: .sessionEnded)
+        return .error("transcription session changed before rotation")
+      }
+      do {
+        try handOffCloudAudio(
+          account: account, clientConversationId: nextClientConversationId, role: sessionConversationRole,
+          reason: finalizationReason)
+      } catch {
+        logError("Transcription: Failed to reconnect for next conversation", error: error)
+        return .error(error.localizedDescription)
+      }
     }
     guard isTranscribing, recordingGeneration == rotationGeneration else {
       return .error("transcription session changed during rotation")
@@ -1359,7 +1371,6 @@ extension AppState {
     guard isTranscribing, recordingGeneration == rotationGeneration else {
       return .error("transcription session changed before reconnect")
     }
-    let nextClientConversationId = sttSession.useLocalSTT ? nil : UUID().uuidString.lowercased()
     currentClientConversationId = nextClientConversationId
 
     // Start the next conversation's DB session before any reconnect await. The
@@ -1367,7 +1378,6 @@ extension AppState {
     // `currentSessionId` already nil; a stop landing there must find this task
     // to adopt, or the segments buffered meanwhile have no row to persist to.
     let lang = AssistantSettings.shared.effectiveTranscriptionLanguage
-    let sessionConversationRole = nextConversationRole ?? currentConversationRole
     let sessionGeneration = recordingGeneration
     let sessionUsesLocalSTT = sttSession.useLocalSTT
     let sessionCaptureAttemptId = captureAttempt?.attemptId
@@ -1396,73 +1406,61 @@ extension AppState {
       return createdSessionId
     }
 
-    do {
-      let languageSelection = AssistantSettings.shared.transcriptionLanguageSelection
-      if sttSession.useLocalSTT {
-        // On-device mode: re-arm fresh local Parakeet instances (mic + system) for the next
-        // conversation — do NOT reconnect the cloud WebSocket. Stopping the old ones flushes
-        // their final tails; the source-routed capture callbacks feed the new instances.
-        if let rearm = localRotationRearmOverrideForTesting {
-          await rearm()
-        } else {
-          startLocalTranscription(languageSelection)
-          // CoreAudio callbacks capture their local transcription sinks when the
-          // tap starts. Rebuild them so audio reaches these fresh services rather
-          // than the retired instances whose tails were just flushed.
-          await rebuildCoreAudioCaptureStack(reason: "local_conversation_rotation")
-        }
-        guard isTranscribing, recordingGeneration == rotationGeneration else {
-          return .error("transcription session changed during reconnect")
-        }
-        log("Transcription: Re-armed on-device Parakeet (mic + system) for next conversation")
+    if sttSession.useLocalSTT {
+      // On-device mode: re-arm fresh local Parakeet instances (mic + system) for the next
+      // conversation — do NOT reconnect the cloud WebSocket. Stopping the old ones flushes
+      // their final tails; the source-routed capture callbacks feed the new instances.
+      if let rearm = localRotationRearmOverrideForTesting {
+        await rearm()
       } else {
-        guard let account = RecordingOwnerScope.session, account.ownerID == RecordingOwnerScope.binding,
-          RecordingOwnerScope.isCurrent, RecordingOwnerScope.isAuthorized
-        else {
-          stopCaptureWithoutFinalizing(reason: .sessionEnded)
-          return .error("transcription session changed before reconnect")
-        }
-        transcriptionService = try TranscriptionService(
-          language: languageSelection.effective,
-          clientConversationId: nextClientConversationId,
-          conversationRole: nextConversationRole ?? currentConversationRole,
-          account: account
-        )
-        transcriptionService?.enqueueReplayPrefix(cloudReplay)
-        let owner = RecordingOwnerScope.binding
-        transcriptionService?.start(
-          onSegments: { [weak self] segments in
-            Task { @MainActor in
-              RecordingOwnerScope.resume(owner) { self?.handleBackendSegments(segments) }
-            }
-          },
-          onEvent: { [weak self] event in
-            Task { @MainActor in
-              RecordingOwnerScope.resume(owner) { self?.handleListenEvent(event) }
-            }
-          },
-          onError: { [weak self] error in
-            Task { @MainActor in
-              logError("Transcription error (reconnect)", error: error)
-              // Mirror startTranscription: on cloud reconnect exhaustion, fail
-              // over to on-device Parakeet (Apple Silicon) instead of hard-
-              // stopping capture mid-meeting. Plain stopTranscription() here
-              // dropped the cloud->local resilience for every conversation after
-              // the first.
-              RecordingOwnerScope.resume(owner) { self?.handleCloudSTTReconnectFailure() }
-            }
-          },
-          onConnected: {
-            log("Transcription: Reconnected to Python backend for next conversation")
-          },
-          onDisconnected: {
-            log("Transcription: Disconnected from Python backend")
-          }
-        )
+        startLocalTranscription(AssistantSettings.shared.transcriptionLanguageSelection)
+        // CoreAudio callbacks capture their local transcription sinks when the
+        // tap starts. Rebuild them so audio reaches these fresh services rather
+        // than the retired instances whose tails were just flushed.
+        await rebuildCoreAudioCaptureStack(reason: "local_conversation_rotation")
       }
-    } catch {
-      logError("Transcription: Failed to reconnect for next conversation", error: error)
-      return .error(error.localizedDescription)
+      guard isTranscribing, recordingGeneration == rotationGeneration else {
+        return .error("transcription session changed during reconnect")
+      }
+      log("Transcription: Re-armed on-device Parakeet (mic + system) for next conversation")
+    } else {
+      guard let account = transcriptionService?.account, account == RecordingOwnerScope.session,
+        account.ownerID == RecordingOwnerScope.binding,
+        RecordingOwnerScope.isCurrent, RecordingOwnerScope.isAuthorized
+      else {
+        stopCaptureWithoutFinalizing(reason: .sessionEnded)
+        return .error("transcription session changed before reconnect")
+      }
+      let owner = RecordingOwnerScope.binding
+      transcriptionService?.start(
+        onSegments: { [weak self] segments in
+          Task { @MainActor in
+            RecordingOwnerScope.resume(owner) { self?.handleBackendSegments(segments) }
+          }
+        },
+        onEvent: { [weak self] event in
+          Task { @MainActor in
+            RecordingOwnerScope.resume(owner) { self?.handleListenEvent(event) }
+          }
+        },
+        onError: { [weak self] error in
+          Task { @MainActor in
+            logError("Transcription error (reconnect)", error: error)
+            // Mirror startTranscription: on cloud reconnect exhaustion, fail
+            // over to on-device Parakeet (Apple Silicon) instead of hard-
+            // stopping capture mid-meeting. Plain stopTranscription() here
+            // dropped the cloud->local resilience for every conversation after
+            // the first.
+            RecordingOwnerScope.resume(owner) { self?.handleCloudSTTReconnectFailure() }
+          }
+        },
+        onConnected: {
+          log("Transcription: Reconnected to Python backend for next conversation")
+        },
+        onDisconnected: {
+          log("Transcription: Disconnected from Python backend")
+        }
+      )
     }
 
     // Refresh the conversations list to show the new conversation

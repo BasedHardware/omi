@@ -361,8 +361,9 @@ func vendorResult(transcript speech.Transcript, duration, speechSeconds float64,
 	lines := slices.Clone(transcript.Utterances)
 	slices.SortStableFunc(lines, func(a, b speech.Utterance) int { return cmp.Compare(a.Start, b.Start) })
 	for _, line := range lines {
-		start, end := min(line.Start, duration), min(line.End, duration)
-		if !(start >= 0 && end > start) {
+		// A point word carries text but contributes no voice time.
+		start, end := line.Start, min(line.End, duration)
+		if !(start >= 0 && end >= start) {
 			continue
 		}
 		words = append(words, vendorWord{line.Text, line.Speaker, [2]float64{start, end}})

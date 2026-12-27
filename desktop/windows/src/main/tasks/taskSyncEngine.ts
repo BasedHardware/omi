@@ -41,6 +41,7 @@
 // embedding service): `setTaskDeletionListener` wires a callback that every
 // hard-delete path (deleteTask + removeMissingTasks) calls with the storage-
 // returned deleted ids. App startup wires the embedding index's evictor to it.
+import { createHash, randomUUID } from 'node:crypto'
 import { BrowserWindow, net } from 'electron'
 import {
   answerEdit,
@@ -103,6 +104,8 @@ const SYNC_RETRY_MS = 30_000
 const PAGE_LIMIT = 100
 // Hard ceiling on paging so a runaway `has_more` can never loop forever.
 const MAX_PAGES = 200
+// Leave room under the account-wide 12 listings/minute for other devices.
+const REPAIR_PAGES_PER_SYNC = 5
 // Per-id document lookups one background sync may issue (new / bucket-moved ids).
 // Bounds the repair burst after a mass remote change; the remainder stays
 // "missing" in the next tick's census diff and converges on later ticks.
@@ -190,6 +193,7 @@ function isTombstoned(backendId: string): boolean {
  *  baseline (cross-account hygiene). */
 export function resetPendingDeletes(): void {
   pendingDeletes.clear()
+  pendingToggles.clear()
   lockedItemSkips.clear()
   liveMissingSkips.clear()
   goneUntilCensus.clear()
@@ -304,7 +308,8 @@ async function apiFetch(
   method: string,
   path: string,
   body: unknown,
-  external?: AbortSignal
+  external?: AbortSignal,
+  createKey?: string
 ): Promise<Response> {
   return fetchWithFreshToken(
     (session) =>
@@ -315,7 +320,8 @@ async function apiFetch(
             method,
             headers: {
               Authorization: `Bearer ${session.token}`,
-              'Content-Type': 'application/json'
+              'Content-Type': 'application/json',
+              ...(createKey ? { 'Idempotency-Key': createKey } : {})
             },
             body: body !== undefined ? JSON.stringify(body) : undefined,
             signal
@@ -344,7 +350,7 @@ async function fetchPage(
   offset: number,
   external?: AbortSignal,
   newestFirst = false
-): Promise<{ items: BackendActionItem[]; hasMore: boolean }> {
+): Promise<{ items: BackendActionItem[]; hasMore: boolean; truncated: boolean }> {
   const q = new URLSearchParams({ limit: String(PAGE_LIMIT), offset: String(offset) })
   q.set('completed', String(completed))
   if (newestFirst) q.set('start_date', '2000-01-01T00:00:00Z')
@@ -354,10 +360,18 @@ async function fetchPage(
   roundServedBackendRead = true
   const res = await apiFetch('GET', `/v1/action-items?${q.toString()}`, undefined, external)
   if (!res.ok) throw new HttpError(res.status)
-  const json = (await res.json()) as { action_items?: BackendActionItem[]; has_more?: boolean }
+  const json = (await res.json()) as {
+    action_items?: BackendActionItem[]
+    has_more?: boolean
+    truncated?: boolean
+  } | null
+  if (!Array.isArray(json?.action_items) || typeof json.has_more !== 'boolean') {
+    throw new Error('Invalid task page')
+  }
   return {
-    items: Array.isArray(json.action_items) ? json.action_items : [],
-    hasMore: json.has_more === true
+    items: json.action_items,
+    hasMore: json.has_more,
+    truncated: json.truncated === true || res.headers.get('x-omi-list-truncated') === 'true'
   }
 }
 
@@ -373,9 +387,8 @@ function mergeItems(items: BackendActionItem[]): boolean {
 }
 
 /** Page an entire listing (until has_more is false). Bails if the session epoch
- *  moved mid-paging. Pages read before a failure stay in `out`. NOT used on any
- *  hot path — only the one-time versioned full sync and the explicit user
- *  reconcile. NOTE: the backend hard-caps a listing at 2000 docs and reports
+ *  moved mid-paging. Used only for explicit refresh. Pages read before a failure
+ *  stay in `out`. The backend hard-caps a listing at 2000 docs and reports
  *  has_more=false AT the cap, so a "complete" fetchAll can silently be truncated on
  *  large accounts — which is exactly why removeMissingTasks starts from the
  *  (uncapped) census, not the listing. */
@@ -387,12 +400,15 @@ async function fetchAll(
 ): Promise<void> {
   let offset = 0
   for (let page = 0; page < MAX_PAGES; page++) {
-    if (getSessionEpoch() !== epoch) break
-    const { items, hasMore } = await fetchPage(completed, offset, external)
+    if (getSessionEpoch() !== epoch) return
+    const { items, hasMore, truncated } = await fetchPage(completed, offset, external)
     out.push(...items)
-    if (!hasMore || items.length === 0) break
+    // Keep usable rows, but never checkpoint or reconcile an interrupted listing.
+    if (truncated || (hasMore && items.length === 0)) throw new Error('Incomplete task page')
+    if (!hasMore) return
     offset += items.length
   }
+  throw new Error('Task listing exceeded page limit')
 }
 
 /** One bucket of the ID census: `GET /v1/action-items/ids?completed=<bucket>`.
@@ -611,10 +627,8 @@ function uidFromToken(token: string): string | null {
   }
 }
 
-/** Page EVERYTHING (incomplete + completed) for CONTENT and sync it. Shared by the
- *  one-time versioned populate and the explicit user reconcile — the only two paths
- *  that still move full documents. Pages that arrived are merged and shown even when
- *  a later one fails; the failure is then rethrown. Epoch-guarded: nothing is written
+/** Page both buckets for an explicit user reconcile. Pages that arrived
+ *  are merged and shown even when a later one fails. Nothing is written
  *  after a session change (never write one account's data into the next account's DB).
  *
  *  The backend hard-caps a listing at 2000 docs. Tail rows past it simply stay "new"
@@ -629,30 +643,49 @@ async function syncAllContent(epoch: number, external?: AbortSignal): Promise<vo
   }
 }
 
-/** Once per (user, schema version): full-populate the local store, then reconcile.
- *  The flag lives in app_meta (survives sign-out, keyed per uid) so it runs exactly
- *  once per install per account, whether or not the census that follows succeeds.
- *  Returns true when the populate ran (it includes that round's census). v2: the sync model changed from every-read full listings to the ID
- *  census, and census buckets cannot see in-place content edits — so every
- *  existing install re-populates ONCE after updating (repairing drift accumulated
- *  under v1); content afterwards flows through mutations, the census, and the
- *  explicit reconcile. */
-async function maybeFullSync(
+// app_meta survives sign-out. Keep only fingerprints while the repair runs,
+// never the task IDs or bodies. Replace the checkpoint with '1' when done.
+function repairFingerprint(id: string): string {
+  return createHash('sha256').update(id).digest('base64url')
+}
+
+type RepairProgress = { bucket: 'open' | 'done' | 'verify'; offset: number; seen: string[] }
+
+/** Repair stale content that the ID census alone cannot detect. Commit each
+ *  page before advancing the cursor. Verify coverage against the census even
+ *  after both listings end: offsets can shift and the server caps each list. */
+async function repairTaskPages(
   session: BackendSession,
   epoch: number,
   external?: AbortSignal
-): Promise<boolean> {
+): Promise<{ key: string; seen: Set<string> } | undefined> {
   const uid = uidFromToken(session.token)
-  if (!uid) return false
-  const key = `tasksFullSyncCompleted_v2_${uid}`
-  if (getAppMeta(key)) return false
-  await syncAllContent(epoch, external)
-  if (getSessionEpoch() !== epoch) return false
-  setAppMeta(key, '1')
-  const census = await fetchCensus(external)
-  if (getSessionEpoch() !== epoch) return false
-  await removeMissingTasks(census, epoch, external)
-  return true
+  if (!uid) return
+  const key = `tasksFullSyncCompleted_v3_${uid}`
+  const progress = getAppMeta(key)
+  if (progress === '1') return
+  const cursor: RepairProgress = progress
+    ? JSON.parse(progress)
+    : { bucket: 'open', offset: 0, seen: [] }
+  for (let page = 0; page < REPAIR_PAGES_PER_SYNC && cursor.bucket !== 'verify'; page++) {
+    const { items, hasMore, truncated } = await fetchPage(
+      cursor.bucket === 'done',
+      cursor.offset,
+      external
+    )
+    if (getSessionEpoch() !== epoch) return
+    if (mergeItems(items)) broadcastTasksChanged()
+    if (truncated || (hasMore && items.length === 0)) return
+    for (const item of items) cursor.seen.push(repairFingerprint(item.id))
+    if (hasMore) {
+      cursor.offset += items.length
+    } else {
+      cursor.bucket = cursor.bucket === 'open' ? 'done' : 'verify'
+      cursor.offset = 0
+    }
+    setAppMeta(key, JSON.stringify(cursor))
+  }
+  return cursor.bucket === 'verify' ? { key, seen: new Set(cursor.seen) } : undefined
 }
 
 // --- Background sync (throttled, census-based) --------------------------------
@@ -683,10 +716,13 @@ async function doBackgroundSync(): Promise<void> {
     if (getSessionEpoch() !== epoch) return
     await retryPendingEdits()
     if (getSessionEpoch() !== epoch) return
-    // First run per (user, version) pages everything once. It already compares the
-    // local tasks with the census, and its content pages cover everything the per-id
-    // path would fetch — no separate diff needed.
-    if (await maybeFullSync(session, epoch, external)) return
+    // A refused repair page must never starve normal ID-based sync.
+    let repair
+    try {
+      repair = await repairTaskPages(session, epoch, external)
+    } catch (e) {
+      console.warn('[tasks] content repair paused:', errName(e))
+    }
     if (getSessionEpoch() !== epoch) return
     // ID census, one request per completion bucket. A bucket that cannot be listed
     // stops deletions this round, not the changes the other requests bring.
@@ -699,6 +735,16 @@ async function doBackgroundSync(): Promise<void> {
     const toFetch: string[] = []
     for (const id of census.incomplete ?? []) if (local.get(id) !== false) toFetch.push(id)
     for (const id of census.completed ?? []) if (local.get(id) !== true) toFetch.push(id)
+    // New and moved tasks come first. Spend only the remaining lookup budget
+    // on existing rows skipped by changing offsets or the 2,000-row list cap.
+    const gaps = new Set<string>()
+    if (repair && census.incomplete && census.completed) {
+      for (const id of [...census.incomplete, ...census.completed]) {
+        if (!repair.seen.has(repairFingerprint(id))) gaps.add(id)
+      }
+      const queued = new Set(toFetch)
+      for (const id of gaps) if (!queued.has(id)) toFetch.push(id)
+    }
     const items: BackendActionItem[] = []
     // Slice AFTER dropping TTL-active locked skips, so a locked id can never
     // occupy one of the MAX_CENSUS_LOOKUPS slots and starve genuine new ids.
@@ -726,6 +772,21 @@ async function doBackgroundSync(): Promise<void> {
     // and before this throttle every read kicked another sync — an unconditional
     // broadcast recreates that polling loop even with the throttle in place.
     if (mergeItems(items)) broadcastTasksChanged()
+    if (repair && census.incomplete && census.completed) {
+      for (const item of items) {
+        if (gaps.delete(item.id)) repair.seen.add(repairFingerprint(item.id))
+      }
+      setAppMeta(
+        repair.key,
+        gaps.size === 0
+          ? '1'
+          : JSON.stringify({
+              bucket: 'verify',
+              offset: 0,
+              seen: [...repair.seen]
+            })
+      )
+    }
     // AFTER the per-id syncs. An id in EITHER bucket is live, so a bucket-moved row
     // whose per-id GET failed (or was cut by MAX_CENSUS_LOOKUPS) is not missing and
     // is retried next tick.
@@ -815,35 +876,73 @@ export function createTask(fields: TaskCreateFields): ActionItemRecord {
     createdAt: now,
     updatedAt: now
   })
-  void pushCreate(rec.id, fields, getSessionEpoch())
+  void pushCreate(rec, getSessionEpoch()).then((changed) => {
+    if (changed) broadcastTasksChanged()
+  })
   broadcastTasksChanged()
   return rec
 }
 
-async function pushCreate(localId: number, fields: TaskCreateFields, epoch: number): Promise<void> {
+// A response can be lost after the server commits. The row id survives a
+// restart; a new database gets its own namespace even if ids start over.
+function taskCreateKey(row: ActionItemRecord, session: BackendSession): string {
+  const key = 'taskCreateNamespace'
+  let namespace = getAppMeta(key)
+  if (!namespace) {
+    namespace = randomUUID()
+    setAppMeta(key, namespace)
+  }
+  return createHash('sha256')
+    .update(JSON.stringify([namespace, uidFromToken(session.token), row.id, row.createdAt]))
+    .digest('hex')
+}
+
+async function pushCreate(row: ActionItemRecord, epoch: number): Promise<boolean> {
   const session = getBackendSession()
-  if (!session) return // stays unsynced — retryUnsynced picks it up later
-  const external = getAbortSignal()
+  if (!session) return false
   try {
-    const res = await apiFetch('POST', '/v1/action-items', createBody(fields), external)
+    const res = await apiFetch(
+      'POST',
+      '/v1/action-items',
+      createBody(row),
+      getAbortSignal(),
+      taskCreateKey(row, session)
+    )
     if (!res.ok) throw new HttpError(res.status)
     const created = (await res.json()) as BackendActionItem
-    if (getSessionEpoch() !== epoch) return
-    if (created?.id) {
-      markSyncedActionItem(localId, created.id, Date.now())
-      broadcastTasksChanged()
-    }
+    if (getSessionEpoch() !== epoch || !created?.id) return false
+    markSyncedActionItem(row.id, created.id, Date.now())
+    return true
   } catch (e) {
     console.warn('[tasks] create sync failed (kept local, will retry):', errName(e))
+    return false
   }
 }
+
+// IPC returns before PATCH settles. A second click can undo an optimistic
+// change that never reached the server. Only the last queued toggle owns the UI.
+type ToggleState = { epoch: number; confirmed: boolean; pending: number }
+const pendingToggles = new Map<string, ToggleState>()
 
 /** Toggle completion: flip locally, PATCH in the background. On success absorb the
  *  server echo; on FAILURE REVERT the local completion (Mac behavior). */
 export function toggleTask(backendId: string, completed: boolean): void {
   updateCompletionStatus(backendId, completed, Date.now())
   broadcastTasksChanged()
-  void inTaskOrder(backendId, (epoch) => pushToggle(backendId, completed, epoch))
+  const previous = pendingToggles.get(backendId)
+  const epoch = getSessionEpoch()
+  const state = previous?.epoch === epoch ? previous : { epoch, confirmed: !completed, pending: 0 }
+  state.pending++
+  pendingToggles.set(backendId, state)
+  void inTaskOrder(backendId, async () => {
+    try {
+      await pushToggle(backendId, completed, state)
+    } finally {
+      if (--state.pending === 0 && pendingToggles.get(backendId) === state) {
+        pendingToggles.delete(backendId)
+      }
+    }
+  })
   // Event-driven promote (Mac TasksStore.swift:1225): completing a task vacates a
   // slot, so pull the top staged task up. ONLY on complete (not un-complete), like
   // Mac. Deviation: UNGATED — Mac gates on `source contains "screenshot"`, but the
@@ -862,7 +961,12 @@ function absorbEcho(item: BackendActionItem): void {
   syncTaskActionItems([mapBackendItem(item, now)], { now, isTombstoned, onlyExisting: true })
 }
 
-async function pushToggle(backendId: string, completed: boolean, epoch: number): Promise<void> {
+async function pushToggle(
+  backendId: string,
+  completed: boolean,
+  state: ToggleState
+): Promise<void> {
+  const { epoch } = state
   const session = getBackendSession()
   if (!session) return
   const external = getAbortSignal()
@@ -884,13 +988,15 @@ async function pushToggle(backendId: string, completed: boolean, epoch: number):
     if (!res.ok) throw new HttpError(res.status)
     const item = (await res.json()) as BackendActionItem
     if (getSessionEpoch() !== epoch) return
+    state.confirmed = item.completed
+    if (state.pending > 1) return
     absorbEcho(item)
     broadcastTasksChanged()
   } catch (e) {
     console.warn('[tasks] toggle sync failed — reverting:', errName(e))
     // Re-check the epoch: never revert into a different user's DB after sign-out.
-    if (getSessionEpoch() !== epoch) return
-    updateCompletionStatus(backendId, !completed, Date.now())
+    if (getSessionEpoch() !== epoch || state.pending > 1) return
+    updateCompletionStatus(backendId, state.confirmed, Date.now())
     broadcastTasksChanged()
   }
 }
@@ -1187,33 +1293,10 @@ export async function retryUnsynced(): Promise<void> {
   retrying = true
   try {
     const epoch = getSessionEpoch()
-    const external = getAbortSignal()
-    const rows = getUnsyncedActionItems()
     let changed = false
-    for (const row of rows) {
+    for (const row of getUnsyncedActionItems()) {
       if (getSessionEpoch() !== epoch) break
-      try {
-        const res = await apiFetch(
-          'POST',
-          '/v1/action-items',
-          createBody({
-            description: row.description,
-            completed: row.completed,
-            dueAt: row.dueAt,
-            conversationId: row.conversationId
-          }),
-          external
-        )
-        if (!res.ok) throw new HttpError(res.status)
-        const created = (await res.json()) as BackendActionItem
-        if (getSessionEpoch() !== epoch) break
-        if (created?.id) {
-          markSyncedActionItem(row.id, created.id, Date.now())
-          changed = true
-        }
-      } catch (e) {
-        console.warn('[tasks] retryUnsynced item failed (will retry later):', errName(e))
-      }
+      if (await pushCreate(row, epoch)) changed = true
     }
     if (changed) broadcastTasksChanged()
   } finally {

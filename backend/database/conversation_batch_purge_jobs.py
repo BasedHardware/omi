@@ -43,6 +43,8 @@ from database.canonical_apply_errors import (
 from database.privacy_check_metrics import (
     POST_WINDOW_SWEEPS,
     PURGE_COMPLETED,
+    observe_erasure_scan_failure,
+    observe_erasures_overdue,
     observe_post_window_pending,
     observe_session_audio_overdue,
     observe_session_audio_scan_failure,
@@ -270,11 +272,15 @@ def due_jobs(
     except Exception:
         if session_audio:
             observe_session_audio_scan_failure()
+        if collection in (ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION):
+            observe_erasure_scan_failure()
         raise
     if collection == COLLECTION and not post_window:
         observe_post_window_pending(queue, 'post_window_due_at', 'conversation_execution')
     if session_audio:
         observe_session_audio_overdue(queue, now or _now())
+    if collection in (ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION):
+        observe_erasures_overdue(queue, now or _now())
     return rows
 
 
@@ -489,7 +495,16 @@ def finish_run(
 
     ``release_batch`` completes the job alone: its batch was not covered, so those jobs fall due again.
     """
-    if outcome not in {'completed', 'held', 'failed', 'checkpointed', 'busy', 'artifact_pending'}:
+    if outcome not in {
+        'completed',
+        'held',
+        'held_merge',
+        'hop_limit',
+        'failed',
+        'checkpointed',
+        'busy',
+        'artifact_pending',
+    }:
         if collection != COLLECTION or outcome != TRANSACTION_TOO_BIG:
             raise ValueError('invalid purge outcome')
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -1026,12 +1041,14 @@ def run_erasure_job(
     ``hide(uid, conversation_id)`` runs when a legal hold keeps the delete from erasing. The hold can be newer
     than the accepted delete, or the request could not hide everything itself. It repeats at every check of the hold.
     """
+    from database.conversation_tombstones import HeldMerge, MergeDepthExceeded, source_list
+
     client = firestore_client if firestore_client is not None else get_firestore_client()
     claim, row, token = begin_run(job, generation, firestore_client=client, collection=collection)
     if claim != 'run' or row is None or token is None:
         return claim
     uid, conversation_id = str(row['uid']), str(row['conversation_id'])
-    audio_source_ids = row.get('audio_source_ids') or []
+    audio_source_ids = []
     options = {'retract_memories': True} if row.get('retract_memories') is True else {}
 
     def finish(outcome: str, *, erased_audio_source_ids: list[str] | None = None) -> bool:
@@ -1046,6 +1063,7 @@ def run_erasure_job(
         )
 
     try:
+        audio_source_ids = source_list(row.get('audio_source_ids'))
         tombstone = client.collection('users').document(uid).collection(TOMBSTONES).document(conversation_id)
         if not tombstone.get().exists:
             # Account deletion supersedes: the wipe removed the subtree, tombstone included.
@@ -1082,6 +1100,12 @@ def run_erasure_job(
                 raise
         finish('held')
         return 'held'
+    except MergeDepthExceeded:
+        finish('hop_limit')
+        raise
+    except HeldMerge:
+        finish('held_merge')
+        raise
     except BaseException:
         _finish_failed(finish)
         raise
