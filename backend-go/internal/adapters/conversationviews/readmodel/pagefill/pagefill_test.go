@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 func TestFillMatchesPython(t *testing.T) {
@@ -343,5 +344,36 @@ func TestRefillAfterNonTimestampIsTheSentinel(t *testing.T) {
 	_, err := after(&readmodel.Stored{ID: "c1", Fields: map[string]any{"created_at": "2026-12-15"}})
 	if !errors.Is(err, ErrRefillNotTimestamp) {
 		t.Fatalf("after(non-timestamp) = %v; want ErrRefillNotTimestamp", err)
+	}
+}
+
+func TestHomeTailGuardKeepsRecentCursor(t *testing.T) {
+	recent := readmodel.Position{CreatedAt: epoch.Add(time.Hour), ID: "new"}
+	src := &fakeSource{rows: []readmodel.Stored{
+		{ID: recent.ID, Fields: map[string]any{"created_at": recent.CreatedAt, "discarded": false, "home_list_visible": true}},
+		{ID: "old", Fields: map[string]any{"created_at": epoch.Add(-time.Hour), "discarded": false}},
+	}}
+	clk := &clock.Fixed{T: epoch}
+	read := func(cur *readmodel.Position) readmodel.PageResult {
+		b := &readmodel.Budget{MaxDocuments: 10, ReadDeadline: clk.T.Add(time.Second)}
+		page, err := Fill(src, readmodel.ListRequest{Limit: 2}, readmodel.HomeMode{Cutoff: &epoch}, nil, cur,
+			func(map[string]any) (bool, error) { return true, nil }, nil,
+			func(s readmodel.Stored) (readmodel.Row, bool, error) {
+				if s.ID == recent.ID {
+					clk.T = b.ReadDeadline.Add(-49 * time.Millisecond)
+				}
+				return readmodel.Row{"id": s.ID}, true, nil
+			}, mint, b, clk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	page := read(nil)
+	if !page.Truncated || !page.HasMore || page.NextCursor != mint(recent, branchRecent) || len(src.windows) != 1 {
+		t.Fatalf("interrupted page: %+v", page)
+	}
+	if next := read(&recent); next.Truncated || len(next.Rows) != 1 || next.Rows[0]["id"] != "old" {
+		t.Fatalf("resumed page: %+v", next)
 	}
 }

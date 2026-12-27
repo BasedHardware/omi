@@ -161,6 +161,17 @@ afterEach(() => {
 })
 
 describe('space gesture', () => {
+  it('releases a Space hold when focus leaves the window before key-up', async () => {
+    const { result } = setup()
+    pressSpace()
+    await advance(HOLD_THRESHOLD_MS)
+    expect(result.current.recording).toBe(true)
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+    })
+    expect(result.current.recording).toBe(false)
+  })
+
   it('a quick tap never starts a capture', async () => {
     setup()
     pressSpace()
