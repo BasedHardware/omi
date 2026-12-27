@@ -419,39 +419,43 @@ class AudioPlayerUtils extends ChangeNotifier {
   }
 
   /// One WAV for a whole recording, oldest file first: a recording can be hundreds of short files,
-  /// and sharing them one at a time is not practical. Files with no audio on the phone are left out.
+  /// and sharing them one at a time is not practical. Recovery can skip unavailable files. When sharing the entire
+  /// recording, require every selected file to contribute audio before opening the share sheet.
   /// Per-file decode and WAV combination run in a background isolate so multi-hour recordings do
   /// not block the UI isolate; the caller opens the share sheet on the main isolate.
   @visibleForTesting
-  Future<File?> writeRecordingWav(List<Wal> wals, {required String outputPath}) async {
+  Future<File?> writeRecordingWav(List<Wal> wals, {required String outputPath, bool requireAllParts = false}) async {
     final sorted = [...wals]..sort((a, b) => a.timerStart.compareTo(b.timerStart));
     final playable = sorted.where(canPlayOrShare).toList();
-    if (playable.isEmpty) return null;
+    if (playable.isEmpty || (requireAllParts && playable.length != wals.length)) return null;
 
     final tempDir = await getTemporaryDirectory();
     final items = <WalWavWorkItem>[];
     for (final wal in playable) {
       final item = await _prepareWalWavWorkItem(wal, tempDir: tempDir, forSharing: true);
+      if (requireAllParts && item == null) return null;
       if (item != null) items.add(item);
     }
     if (items.isEmpty) return null;
 
     final result = await compute(
       buildRecordingWavInIsolate,
-      RecordingWavJob(items: items, outputPath: outputPath, tempDirectory: tempDir.path),
+      RecordingWavJob(
+          items: items, outputPath: outputPath, tempDirectory: tempDir.path, requireAllParts: requireAllParts),
       debugLabel: 'writeRecordingWav',
     );
     _lastWorkerIsolateName = result.isolateName;
     return result.path == null ? null : File(result.path!);
   }
 
-  Future<void> shareRecordingAsAudio(List<Wal> wals) async {
+  Future<void> shareRecordingAsAudio(List<Wal> wals, {bool requireAllParts = false}) async {
     final start = wals.map((w) => w.timerStart).reduce((a, b) => a < b ? a : b);
     final tempDir = await getTemporaryDirectory();
     final shareDir = await tempDir.createTemp('omi-recording-');
     File? file;
     try {
-      file = await writeRecordingWav(wals, outputPath: '${shareDir.path}/omi_recording_$start.wav');
+      file = await writeRecordingWav(wals,
+          requireAllParts: requireAllParts, outputPath: '${shareDir.path}/omi_recording_$start.wav');
     } catch (_) {
       await shareDir.delete(recursive: true);
       rethrow;

@@ -486,6 +486,38 @@ void main() {
       expect((await dir.list().map((e) => e.path).toList()).toSet(), before);
     });
 
+    for (final failure in ['missing', 'empty', 'corrupt cache']) {
+      test('complete share rejects a middle file with $failure audio', () async {
+        final first = await pcmFile(3000, [1, 2]);
+        final middle = await pcmFile(3010, [3, 4]);
+        final last = await pcmFile(3020, [5, 6]);
+        final file = File('${dir.path}/${middle.filePath}');
+        if (failure == 'missing') {
+          await file.delete();
+        } else if (failure == 'corrupt cache') {
+          final cached = await player.ensureAudioFileExists(middle);
+          await File(cached!).writeAsBytes([0, 1, 2, 3]);
+        } else {
+          await file.writeAsBytes([]);
+        }
+        final before = await dir.list().map((e) => e.path).toSet();
+        await expectLater(player.shareRecordingAsAudio([last, middle, first], requireAllParts: true), throwsException);
+        expect(shares, isEmpty);
+        expect(await dir.list().map((e) => e.path).toSet(), before);
+      });
+    }
+
+    test('a complete share sends all three parts in time order and preserves the originals', () async {
+      final first = await pcmFile(3000, [1, 2]);
+      final middle = await pcmFile(3010, [3, 4]);
+      final last = await pcmFile(3020, [5, 6]);
+      await player.shareRecordingAsAudio([last, middle, first], requireAllParts: true);
+      expect((await File(shares.single).readAsBytes()).sublist(44), [1, 2, 3, 4, 5, 6]);
+      for (final part in [first, middle, last]) {
+        expect(await File('${dir.path}/${part.filePath}').exists(), isTrue);
+      }
+    });
+
     test('concurrent recording shares publish independent files', () async {
       final a = await pcmFile(2990, [1, 2]);
       final b = await pcmFile(2991, [3, 4]);

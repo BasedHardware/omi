@@ -83,8 +83,13 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   List<Wal>? shared;
   @override
   bool canPlayOrShareWal(Wal wal) => wal.filePath != null;
+  bool? requireComplete;
   @override
-  Future<void> shareRecordingAsWav(List<Wal> wals) async => shared = wals;
+  Future<void> shareRecordingAsWav(List<Wal> wals, {bool requireAllParts = false}) async {
+    shared = wals;
+    requireComplete = requireAllParts;
+  }
+
   String? retainedPendingId;
   List<Wal>? discoveredWals;
 
@@ -338,7 +343,55 @@ void main() {
     expect(find.text(l.shareRecording), findsOneWidget);
     await tester.tap(find.text(l.shareRecording));
     await tester.pumpAndSettle();
-    expect(sync.shared, unorderedEquals(files));
+    expect(sync.shared, orderedEquals(files.reversed));
+    expect(sync.requireComplete, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a missing middle file never offers a shorter WAV as the entire recording', (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final files = [
+      for (var i = 1; i <= 3; i++)
+        Wal(
+          timerStart: now - i * 10,
+          seconds: 10,
+          device: 'omi',
+          codec: BleAudioCodec.opus,
+          storage: WalStorage.disk,
+          status: WalStatus.miss,
+          filePath: i == 2 ? null : 'audio_$i.bin',
+        ),
+    ];
+    final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: files);
+    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+    await tester.tap(find.textContaining('· 30s'));
+    await tester.pumpAndSettle();
+    expect(find.text(l.shareRecording), findsNothing);
+    expect(sync.shared, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('losing audio while the file sheet is open prevents sharing', (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final files = [
+      for (var i = 1; i <= 3; i++)
+        Wal(
+            timerStart: now - i * 10,
+            seconds: 10,
+            device: 'omi',
+            codec: BleAudioCodec.opus,
+            storage: WalStorage.disk,
+            status: WalStatus.miss,
+            filePath: 'audio_$i.bin'),
+    ];
+    final sync = await _pump(tester, const SyncPage(), WalStatus.miss, recordings: files);
+    final l = AppLocalizations.of(tester.element(find.byType(SyncPage)));
+    await tester.tap(find.textContaining('· 30s'));
+    await tester.pumpAndSettle();
+    files[1].filePath = null;
+    await tester.tap(find.text(l.shareRecording));
+    await tester.pumpAndSettle();
+    expect(sync.shared, isNull);
     expect(tester.takeException(), isNull);
   });
 

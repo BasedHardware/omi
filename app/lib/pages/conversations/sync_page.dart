@@ -96,7 +96,7 @@ class WalListItem extends StatelessWidget {
   /// The whole recording as one audio file, instead of one share per short file.
   Future<void> _shareRecording(BuildContext context, SyncProvider sync, List<Wal> wals) async {
     try {
-      await sync.shareRecordingAsWav(wals);
+      await sync.shareRecordingAsWav(wals, requireAllParts: true);
     } catch (e) {
       Logger.error('Sync: failed to share recording audio: $e');
       if (context.mounted) OmiFeedback.error(context, context.l10n.audioPlaybackFailed);
@@ -125,24 +125,37 @@ class WalListItem extends StatelessWidget {
           selector: (_, provider) => (provider.allWals, provider.allWals.length),
           shouldRebuild: (previous, next) => previous != next,
           builder: (_, __, ___) {
-            final live = Set<Wal>.identity()..addAll(sync.derivedWals.rowsForIds(ids));
-            // Older history rows are not in the provider's views: keep them while their page is loaded.
-            final history = sync.syncedHistory;
-            final current = selected.where((w) => live.contains(w) || history?.holds(w) == true).toList();
+            List<Wal> currentMembers() {
+              final live = Set<Wal>.identity()..addAll(sync.derivedWals.rowsForIds(ids));
+              // Older history rows are not in the provider's views: keep them while their page is loaded.
+              final history = sync.syncedHistory;
+              return selected.where((w) => live.contains(w) || history?.holds(w) == true).toList();
+            }
+
+            bool canShareAll(List<Wal> rows) =>
+                rows.length == selected.length &&
+                rows.every((w) => w.storage != WalStorage.sdcard && sync.canPlayOrShareWal(w));
+
+            final current = currentMembers();
             if (current.isEmpty) return const SizedBox.shrink();
-            // Audio still on the device has nothing on the phone to share yet.
-            final onPhone = current.where((w) => w.storage != WalStorage.sdcard && sync.canPlayOrShareWal(w)).toList();
             return ConstrainedBox(
               constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (onPhone.isNotEmpty)
+                  if (canShareAll(current))
                     OmiSettingsRow(
                       leading: const Icon(Icons.ios_share_rounded),
                       title: context.l10n.shareRecording,
                       showChevron: false,
-                      onTap: () => _shareRecording(context, sync, onPhone),
+                      onTap: () {
+                        // Rows can change in place while the sheet is open.
+                        if (!canShareAll(currentMembers())) {
+                          OmiFeedback.error(sheetContext, sheetContext.l10n.audioPlaybackFailed);
+                          return;
+                        }
+                        _shareRecording(context, sync, selected);
+                      },
                     ),
                   Flexible(
                     child: ListView.builder(

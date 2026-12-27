@@ -10,7 +10,9 @@ native Opus initialization/decoder disposal and PCM WAV writing. Disk input is s
 output is buffered to 256 KiB, so decoded memory does not grow with recording duration. A frame
 may cross read chunks; complete frames before a truncated tail retain the existing behavior.
 Missing local files, corrupt Opus packets and unreadable WAV artifacts retain the established
-skip behavior. Native-library, file-read/write and incompatible-format failures propagate.
+skip behavior for best-effort recovery. Classic Sync's Share Recording requires every selected
+file to contribute audio. Missing, empty or unreadable parts cancel that share and leave the
+individual files available. Native-library, file-read/write and incompatible-format failures propagate.
 Zero-byte payloads contain no audio and are skipped before native Opus can synthesize concealment
 samples; decoder typed-list views retain only their selected sample range.
 
