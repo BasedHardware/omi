@@ -120,7 +120,8 @@ func (p *recordPublisher) failed(row sessionprivacy.PublicationCandidate, err er
 	if prior, held := p.hold(row); held {
 		failures += prior.failures
 	}
-	p.set(row, publicationHold{until: now.Add(publicationDelay(err, now.Sub(row.Since), failures)),
+	delay := publicationSpread(row.PublicationTarget, publicationDelay(err, now.Sub(row.Since), failures))
+	p.set(row, publicationHold{until: now.Add(delay),
 		revision: row.Revision, failures: failures})
 }
 
