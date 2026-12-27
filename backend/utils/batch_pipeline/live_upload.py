@@ -1785,12 +1785,11 @@ async def _answer_registered_upload(
                 return _pending(RecordUploadWait.COVERAGE_CHECK_FAILED, content, path='coverage', memo='off')
             # For days the phone heard 'later' only because our check never ended. Now that it has, a miss is still no
             # final refusal of the one copy left, and no memo may turn it into one.
-            remember = coverage_key is not None and not packets.long
-            if remember:
+            memo = 'off'
+            if coverage_key is not None and not packets.long:
                 await run_blocking(db_executor, remember_coverage_wait, coverage_key)
-            response = _coverage_pending(
-                uid, conversation_id, content, coverage_key, identity, memo='miss' if remember else 'off'
-            )
+                memo = 'miss'
+            response = _coverage_pending(uid, conversation_id, content, coverage_key, identity, memo=memo)
             response.checked_long = packets.long
             return response
 
