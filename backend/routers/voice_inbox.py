@@ -69,10 +69,14 @@ class LeadAgentResponse(BaseModel):
 
 
 class ButtonAgentSetup(BaseModel):
-    """What the person sends to the agent so that it answers the button, and the page to send it from."""
+    """What the person sends to the agent so that it answers the button, and the page to send it from.
+
+    ``app_url`` opens that page in the agent's own app. It is missing when only the browser can do this step.
+    """
 
     message: str
     url: str
+    app_url: Optional[str] = None
 
 
 class ClaudeRoutine(BaseModel):

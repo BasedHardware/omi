@@ -959,6 +959,7 @@ export interface BulkMoveConversationsResponse {
 }
 
 export interface ButtonAgentSetup {
+  app_url?: string | null;
   message: string;
   url: string;
 }
