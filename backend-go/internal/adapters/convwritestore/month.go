@@ -65,12 +65,32 @@ func (s *Polls) monthlySeconds(ctx context.Context, tx docstore.TenantReadTx, ui
 	if s.usage.epoch != "" && selected("usage_month_total", uid, s.usage.total) {
 		var data row
 		_, err := tx.Get([]string{"monthly_usage_totals", month.Format("2006-01")}, &data)
-		// Python counts the hourly rows when the total cannot be read. An unusable transaction fails that scan too.
-		if err == nil && readyMonth(data, s.usage.epoch, month) {
+		if err != nil {
+			return s.freshHourly(ctx, uid, month, cutoff)
+		}
+		if readyMonth(data, s.usage.epoch, month) {
 			return projectedSeconds(data, month, cutoff)
 		}
 	}
 	return hourlySeconds(tx, month, cutoff)
+}
+
+type monthOwner struct {
+	uid  string
+	live func() error
+}
+
+func (o monthOwner) Tenant() string { return o.uid }
+func (o monthOwner) Err() error     { return o.live() }
+
+// Python counts the hourly rows when the total cannot be read. The failed read
+// may have spoiled its transaction, so the scan gets a fenced read of its own.
+func (s *Polls) freshHourly(ctx context.Context, uid string, month, cutoff time.Time) (used *big.Int, err error) {
+	err = s.Docs.ReadTenant(ctx, monthOwner{uid, ctx.Err}, func(tx docstore.TenantReadTx) error {
+		used, err = hourlySeconds(tx, month, cutoff)
+		return err
+	})
+	return used, err
 }
 
 func usageFields() []string {

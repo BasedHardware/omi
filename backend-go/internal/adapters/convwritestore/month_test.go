@@ -87,7 +87,8 @@ func TestUsageReadFailure(t *testing.T) {
 		t.Run(target, func(t *testing.T) {
 			s := Polls{SubscriptionLaunch: now.AddDate(-1, 0, 0)}
 			s.ConfigureUsage(`{"usage_month_total":100}`, "v1")
-			docs := fs.Refusing(t, codes.PermissionDenied, target)
+			docs := fs.Refusing(t, codes.Unavailable, target)
+			s.Docs = docs
 			err := docs.ReadTenant(ctx, usageOwner{}, func(tx docstore.TenantReadTx) error {
 				return s.checkRecovery(ctx, tx, "owner", user, now)
 			})
