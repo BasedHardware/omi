@@ -1,0 +1,10 @@
+# Reading ordinary speech after a manual merge
+
+[Manual merge](../conversation-lifecycle.md#manual-merge-and-live-audio) keeps the original time bounds of
+recording-free parts across repeated merges. Only a confirmed ordinary span can add coverage to a card that
+also has recording claims. Detail, shared links and export check the account hold and original source rows
+and deletion markers at read time. No flag or backfill. Older untyped parts remain unclaimed.
+
+`omi_conversation_merge_hidden_speech_total{reason}` counts withheld parts on reads. It contains no ids.
+[Reader tests](../../../tests/unit/test_merged_speech.py) and the
+[loopback merge test](../../../tests/integration/test_merged_speech_firestore.py) cover the boundary.
