@@ -481,11 +481,16 @@ def switch(
     if preview_amount(sub, price_id) != expected_amount:
         raise Refused('preview_changed')
 
+    def restore_if_changed() -> None:
+        # A manual switch is allowed even when Stripe has already stopped retrying the yearly charge.
+        if _get(invoice, 'auto_advance') is not False:
+            _restore_collection(invoice_id)
+
     # No Stripe retry may collect the yearly invoice while (or after) the monthly charge runs.
     try:
         paused = _set_collection(invoice_id, paused=True)
     except BaseException:
-        _restore_collection(invoice_id)  # a timed-out pause may still have landed
+        restore_if_changed()  # a timed-out pause may still have landed
         raise
     # The yearly invoice can settle during the preview, before the pause takes effect.
     if _get(paused, 'status') != 'open':
@@ -493,7 +498,7 @@ def switch(
     try:
         held = hold_lock(uid, attempt)
     except BaseException:
-        _restore_collection(invoice_id)  # the lock store failed after the pause: never leave it paused
+        restore_if_changed()
         raise
     if not held:
         # Stripe was slow enough for the lock to pass to another switch: that one owns the charge. Its
@@ -503,7 +508,7 @@ def switch(
         except Exception:  # noqa: BLE001 - unreadable: put back this caller's own pause
             servers = False
         if not servers:
-            _restore_collection(invoice_id)
+            restore_if_changed()
         raise Refused('lock_lost')
     try:
         updated = stripe.Subscription.modify(
@@ -518,12 +523,12 @@ def switch(
         if _get(updated, 'status') != 'active' or _get(updated, 'pending_update'):
             raise Incomplete(str(_get(updated, 'status')))
     except stripe.CardError:
-        _restore_collection(invoice_id)  # declined: Stripe changed nothing
+        restore_if_changed()  # declined: Stripe changed nothing
         raise
     except BaseException:
         # Unknown outcome: keep collection paused only if the switch landed (the void follows on retry).
         if not _switch_landed(_get(sub, 'id'), invoice_id):
-            _restore_collection(invoice_id)
+            restore_if_changed()
         raise
     try:
         void_superseded(updated)

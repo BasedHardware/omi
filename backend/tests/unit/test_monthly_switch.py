@@ -338,6 +338,24 @@ def test_yearly_invoice_closed_during_preview_stops_monthly_charge(monkeypatch, 
     assert ('collection', 'in_yearly', True) not in fake.calls
 
 
+@pytest.mark.parametrize(
+    'failure, error',
+    [
+        ({'decline': True}, stripe.error.CardError),
+        ({'collection_errors': [stripe.error.APIConnectionError('timeout')]}, stripe.error.APIConnectionError),
+        ({'modify_error': stripe.error.APIConnectionError('timeout')}, stripe.error.APIConnectionError),
+    ],
+)
+def test_failed_switch_preserves_an_existing_yearly_collection_pause(monkeypatch, failure, error):
+    fake = _Stripe(monkeypatch, invoice=_invoice(auto_advance=False), **failure)
+
+    with pytest.raises(error):
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1')
+
+    assert ('collection', 'in_yearly', True) not in fake.calls
+    assert fake.auto_advance() is False
+
+
 def test_declined_monthly_charge_changes_nothing_and_never_voids(monkeypatch):
     fake = _Stripe(monkeypatch, decline=True)
 
