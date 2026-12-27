@@ -84,9 +84,8 @@ def get_memories_text(
         while scan_offset < max_scan and len(visible) < target_end:
             batch_limit = min(500, max_scan - scan_offset)
             fetch_limit = target_end if scan_offset == 0 else batch_limit
-            batch = service.read(uid, limit=fetch_limit, offset=scan_offset, now=now)
-            if not batch:
-                break
+            with track_search_coverage() as coverage:
+                batch = service.read(uid, limit=fetch_limit, offset=scan_offset, now=now)
             scan_offset += len(batch)
             for memory in batch:
                 if memory.is_locked or getattr(memory, 'user_review', None) is False:
@@ -98,6 +97,7 @@ def get_memories_text(
                     continue
                 visible.append(memory)
             if len(batch) < fetch_limit:
+                scan_truncated = not coverage.complete
                 break
             # Rows come newest-updated first and are not created after their last update, so once the walk is
             # older than start_date no later row can match. Each further page would re-read the whole prefix.
