@@ -52,7 +52,7 @@ const statusSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
 		` + heldChunk + `, ` + setAside + `, COALESCE(c.speech_seconds,0), ` + byokChunk + `,
-		COALESCE(` + expiredHold + ` AND ` + reopenScope + `,false), ` + stoppedBy + ` OR (c.state='failed' AND ` + ownerStopped + `)
+		COALESCE(` + expiredHold + ` AND ` + reopenScope + `,false), ` + stoppedBy + `
 		FROM c JOIN queue_tenants t ON t.uid=$1 LEFT JOIN sessions s ON s.uid=c.uid AND s.session_id=c.session_id
 		WHERE c.uid=$1`
 

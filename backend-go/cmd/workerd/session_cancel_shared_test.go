@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"strings"
@@ -103,6 +104,25 @@ func TestOwnerCancelReportsTheErasureOfEveryCopy(t *testing.T) {
 	if got := f.cancel(handle); got.Outcome != sessionstore.CancelStopped {
 		t.Fatalf("beside the other upload: %+v", got)
 	}
+	// The deleted upload does not need its audio, so it keeps nobody from deleting the other one.
+	_, other := f.send(wire, 0, 60)
+	if got := f.cancel(other); !got.is(sessionstore.CancelStopped, false) || f.open() != 0 {
+		t.Fatalf("the other upload: %+v, %d open", got, f.open())
+	}
+}
+
+// Seconds that a deleted upload gives back go to audio that waits for them, as after a transcription.
+func TestOwnerCancelReleasesAudioThatWaitsForItsSeconds(t *testing.T) {
+	f := newRecordedFixture(t)
+	f.mustSend(0, clipAt(handoverKeyStart+7200))
+	handle := f.mustSend(10, clipAt(handoverKeyStart+14400)).Handle
+	const waiting = "SELECT count(*) FROM session_chunks WHERE state='pending' AND ready_at='infinity'"
+	if f.one(waiting) != 1 || f.reserved() != 10 {
+		t.Fatalf("%v waiting, reserved %v", f.one(waiting), f.reserved())
+	}
+	if got := f.cancel(handle); !got.is(sessionstore.CancelStopped, false) || f.one(waiting) != 0 || f.reserved() != 10 {
+		t.Fatalf("%+v, %v waiting, reserved %v", got, f.one(waiting), f.reserved())
+	}
 }
 
 // eraseStopped runs the cleanups that are due.
@@ -142,20 +162,32 @@ func TestOwnerCancelLetsAnotherUploadOfTheSameAudioIn(t *testing.T) {
 	if f.reserved() != 20 {
 		t.Fatalf("reserved %v", f.reserved())
 	}
+	// The seconds come back with the stop itself, and not only with the release that follows it.
+	plans := f.gpu.store.Plans
+	f.gpu.store.Plans = nil
 	if got := f.cancel(both); !got.is(sessionstore.CancelStopped, false) || f.reserved() != 0 {
 		t.Fatalf("%+v, reserved %v", got, f.reserved())
 	}
+	f.gpu.store.Plans = plans
 	f.wantDeleted(both)
+	f.exec("UPDATE session_chunks SET reservation='old',reserved_at=now(),authorized_at=now(),speech_seconds=4")
 	// The cleanup takes every copy of the audio, so a new one waits for it.
-	if _, err := f.send(600, clipAt(5000)); !errors.Is(err, session.ErrPrivacyPending) || len(f.objects.staged) != 2 {
+	if _, err := f.send(600, clipAt(5000)); !errors.Is(err, session.ErrPrivacyPending) || len(f.objects.staged) != 2 || f.reopenable(5000) {
 		t.Fatalf("before the cleanup: %v, %d staged", err, len(f.objects.staged))
 	}
 	f.eraseStopped()
+	if !f.reopenable(5000) || !f.reopenable(handoverKeyStart) {
+		t.Fatal("a recording that shared the deleted upload cannot come back")
+	}
 	one := f.mustSend(600, clipAt(5000))
-	if !one.Inserted || f.reserved() != 10 || f.one("SELECT count(*) FROM session_chunks WHERE state='pending' AND staging_purge_at IS NULL AND authorized_at IS NULL") != 1 {
+	if !one.Inserted || f.reserved() != 10 || f.one(`SELECT count(*) FROM session_chunks WHERE state='pending' AND staging_purge_at IS NULL
+		AND reservation IS NULL AND reserved_at IS NULL AND authorized_at IS NULL AND speech_seconds=0`) != 1 {
 		t.Fatalf("not taken: %+v, reserved %v", one, f.reserved())
 	}
 	f.wantDeleted(both)
+	f.exec("UPDATE session_chunks SET state='failed',settled_at=now(),allowance_deadline=now(),metadata=metadata||'{\"already_recorded\":4}' WHERE state='pending'")
+	f.wantDeleted(both) // The new one was set aside as a repeat, which is not the old one's state.
+	f.exec("UPDATE session_chunks SET state='pending',settled_at=NULL,allowance_deadline=NULL,metadata=metadata-'already_recorded' WHERE metadata ? 'already_recorded'")
 	// The deleted upload itself never starts the audio again, also not beside the new one.
 	if _, err := f.send(600, clipAt(handoverKeyStart), clipAt(5000)); !errors.Is(err, session.ErrDeleted) || f.reserved() != 10 {
 		t.Fatalf("the deleted upload came back: %v, reserved %v", err, f.reserved())
@@ -179,6 +211,31 @@ func TestOwnerCancelLetsAnotherUploadOfTheSameAudioIn(t *testing.T) {
 	if again := f.mustSend(600, clipAt(5000), clipAt(9000)); f.one("SELECT count(*) FROM session_chunks WHERE state='pending'") != 1 || len(again.Chunks) != 2 {
 		t.Fatalf("deleted audio came back: %+v", again)
 	}
+}
+
+// reopenable tells whether intake would take the audio of a closed chunk again.
+func (f *resendFixture) reopenable(start float64) (reopen bool) {
+	f.t.Helper()
+	clip := clipAt(start)
+	f.tenant(func(a queue.Admitting) (err error) {
+		reopen, _, err = f.gpu.store.Reopenable(f.t.Context(), a, session.Key("owner", clip.CaptureStart, sha256.Sum256(clip.Bytes)))
+		return err
+	})
+	return reopen
+}
+
+// The recording that came in after the deleted upload waited for minutes until its hold ran out, and is sent again.
+func TestOwnerCancelIsRememberedThroughAnExpiredHold(t *testing.T) {
+	f := newResendFixture(t)
+	both := f.mustSend(600, clipAt(handoverKeyStart), clipAt(5000)).Handle
+	f.cancel(both)
+	f.eraseStopped()
+	f.mustSend(0, clipAt(5000))
+	f.expireHolds()
+	if again := f.mustSend(600, clipAt(5000)); !again.Inserted || f.transcribe() != 1 {
+		t.Fatalf("not taken: %+v", again)
+	}
+	f.wantDeleted(both)
 }
 
 // Nothing that puts failed or waiting audio back to work finds a stopped upload.
@@ -269,33 +326,6 @@ func TestOwnerCancelOutlastsEveryRetry(t *testing.T) {
 				t.Fatal("a copy is left")
 			}
 		})
-	}
-}
-
-// A release that has already picked the audio finishes before the request looks at it.
-func TestOwnerCancelWaitsForTheOwnersOtherWork(t *testing.T) {
-	f := newResendFixture(t)
-	handle := f.mustSend(600, clipAt(handoverKeyStart)).Handle
-	tx, err := f.pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.Exec(t.Context(), "SELECT FROM queue_tenants FOR NO KEY UPDATE"); err != nil {
-		t.Fatal(err)
-	}
-	answer := make(chan cancelReply, 1)
-	go func() { answer <- f.cancel(handle) }()
-	select {
-	case got := <-answer:
-		t.Errorf("did not wait: %+v", got)
-		answer <- got
-	case <-time.After(300 * time.Millisecond):
-	}
-	if err = tx.Rollback(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-answer; !got.is(sessionstore.CancelStopped, false) {
-		t.Fatalf("%+v", got)
 	}
 }
 

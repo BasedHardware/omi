@@ -456,7 +456,7 @@ What ends `in_progress`:
 | Another owner and an unknown handle read alike, and change nothing | `TestOwnerCancelTellsNothingToAnotherOwner` |
 | Audio of another upload or another record, and parts still arriving, are left alone | `TestOwnerCancelLeavesAudioOfAnotherUpload`, `TestOwnerCancelLeavesAudioThatAnotherServerRecordHolds`, `TestOwnerCancelWaitsForPartsStillArriving` |
 | `erased` only after every copy is gone, held or failed ones included | `TestOwnerCancelReportsTheErasureOfEveryCopy`, `TestOwnerCancelKeepsHeldAudio`, `TestOwnerCancelRetriesAFailedErasure` |
-| No late result, retry, release or vendor call revives a stopped upload | `TestOwnerCancelOutlastsEveryRetry`, `TestOwnerCancelClosesTheVendorPath`, `TestOwnerCancelDoesNotWaitForASettlingWorker`, `TestOwnerCancelWaitsForTheOwnersOtherWork` |
+| No late result, retry, release or vendor call revives a stopped upload | `TestOwnerCancelOutlastsEveryRetry`, `TestOwnerCancelClosesTheVendorPath`, `TestOwnerCancelDoesNotWaitForASettlingWorker`, `TestOwnerCancelWaitsForWorkThatBeganFirst` |
 | Another upload of the audio is transcribed, and the deleted one stays deleted | `TestOwnerCancelLetsAnotherUploadOfTheSameAudioIn`, `TestOwnerCancelBesideEverythingElse` |
 
 ## Paid-plan release

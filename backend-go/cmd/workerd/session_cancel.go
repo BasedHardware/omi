@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -40,10 +39,6 @@ func (s sessionHTTP) cancel(w http.ResponseWriter, r *http.Request, uid string) 
 		done, err = s.store.CancelUpload(ctx, sc.Admitting(), request.Handle)
 		return err
 	})
-	if errors.Is(err, queue.ErrErased) {
-		// The account's own erasure takes the upload.
-		done, err = sessionstore.Cancellation{Outcome: sessionstore.CancelAbsent}, nil
-	}
 	if err != nil {
 		batchComputeError(w, http.StatusServiceUnavailable)
 		return

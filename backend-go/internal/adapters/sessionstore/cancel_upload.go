@@ -84,11 +84,12 @@ func (s *Store) CancelUpload(ctx context.Context, a queue.Admitting, handle stri
 	if err := a.Err(); err != nil {
 		return Cancellation{}, err
 	}
+	uid := a.Tenant()
 	for range cancelTries {
 		var out Cancellation
 		var periods []string
 		err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) (err error) {
-			out, periods, err = s.cancelUpload(ctx, tx, a.Tenant(), handle)
+			out, periods, err = s.cancelUpload(ctx, tx, uid, handle)
 			return err
 		})
 		if contended(err) {
@@ -120,11 +121,12 @@ func (s *Store) surviving(ctx context.Context, a queue.Admitting, out Cancellati
 	if s.NativeDocs == nil {
 		return Cancellation{}, session.ErrInvalid
 	}
+	uid := a.Tenant()
 	var live []string
-	err := s.NativeDocs.FencedRead(ctx, a, a.Tenant(), func(read *docstore.Tx) error {
+	err := s.NativeDocs.FencedRead(ctx, a, uid, func(read *docstore.Tx) error {
 		live = nil
 		for _, id := range out.Conversations {
-			kept, err := read.SurvivingConversation(a.Tenant(), id)
+			kept, err := read.SurvivingConversation(uid, id)
 			if err != nil {
 				return err
 			}

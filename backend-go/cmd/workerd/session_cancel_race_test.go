@@ -9,11 +9,80 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
+
+// lock opens another transaction of the server that holds what the statement locks for the owner.
+func (f *recordFixture) lock(statement string) pgx.Tx {
+	f.t.Helper()
+	tx, err := f.pool.Begin(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err = tx.Exec(f.t.Context(), statement, f.uid); err != nil {
+		f.t.Fatal(err)
+	}
+	return tx
+}
+
+// commit lets the transaction finish its work once the request waits for it.
+func (f *recordFixture) commit(tx pgx.Tx, answer chan cancelReply, change string) {
+	f.t.Helper()
+	for f.count("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'") == 0 {
+		select {
+		case got := <-answer:
+			f.t.Fatalf("did not wait: %+v", got)
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
+	if _, err := tx.Exec(f.t.Context(), change); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := tx.Commit(f.t.Context()); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// The request decides on what the server's other work left behind, never on what was there before it.
+func TestOwnerCancelWaitsForWorkThatBeganFirst(t *testing.T) {
+	const held = `UPDATE session_chunks SET metadata=metadata||'{"hold_content":"x"}'`
+	for name, tc := range map[string]struct{ lock, change string }{
+		"another upload of the audio": {"SELECT pg_advisory_xact_lock_shared(" + pg.SessionPrivacyLockKey + ")", "UPDATE session_chunks SET upload_ids=upload_ids||'bp_go_other'::text"},
+		"a release":                   {"SELECT FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE", held},
+		"a publication":               {"SELECT FROM sessions WHERE uid=$1 FOR NO KEY UPDATE", "UPDATE sessions SET first_flush_started_at=now()"},
+		"a worker":                    {"SELECT FROM session_chunks WHERE uid=$1 FOR UPDATE", held},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, handle := newUpload(t)
+			f.settle()
+			tx, answer := f.lock(tc.lock), make(chan cancelReply, 1)
+			go func() { answer <- f.cancel(handle) }()
+			f.commit(tx, answer, tc.change)
+			if got := <-answer; !got.is(sessionstore.CancelBusy, false) || f.stopped() != 0 {
+				t.Fatalf("%d stopped: %+v", f.stopped(), got)
+			}
+		})
+	}
+	t.Run("a close that moves the audio", func(t *testing.T) {
+		f, _, handle := newUpload(t)
+		f.settle()
+		f.exec("INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES ($1,'next',0,1)", f.uid)
+		closing, writing := f.lock("SELECT FROM queue_tenants WHERE uid=$1 FOR NO KEY UPDATE"), f.lock("SELECT FROM sessions WHERE uid=$1 AND session_id='next' FOR NO KEY UPDATE")
+		answer := make(chan cancelReply, 1)
+		go func() { answer <- f.cancel(handle) }()
+		f.commit(closing, answer, "UPDATE session_chunks SET session_id='next'")
+		f.commit(writing, answer, "UPDATE sessions SET first_flush_started_at=now() WHERE session_id='next'")
+		if got := <-answer; !got.is(sessionstore.CancelBusy, false) || f.stopped() != 0 {
+			t.Fatalf("%d stopped: %+v", f.stopped(), got)
+		}
+	})
+}
 
 // cancelStorm sends, transcribes, publishes, erases and deletes the same audio all at once.
 type cancelStorm struct {

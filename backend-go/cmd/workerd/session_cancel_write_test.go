@@ -51,31 +51,54 @@ func TestOwnerCancelDuringAPublicationNamesItsCard(t *testing.T) {
 // matchingWriter lets the owner delete after a publication read the session, before it opens the card.
 type matchingWriter struct {
 	batchconv.SessionWriter
+	match  string
 	before func()
 }
 
 func (w matchingWriter) MatchDevice(ctx context.Context, a queue.Admitting, row session.Session) (string, error) {
 	id, err := w.SessionWriter.MatchDevice(ctx, a, row)
 	w.before()
-	return id, err
+	return id + w.match, err
 }
 
+// Without a match no attempt was made, and nothing has to be waited for. With one the marker stays, because an
+// older worker opens a card where it is missing.
 func TestOwnerCancelBeforeACardIsOpened(t *testing.T) {
+	for match, waits := range map[string]int{"": 0, "another-recording": 1} {
+		t.Run(match, func(t *testing.T) {
+			f, _, handle := newUpload(t)
+			var got cancelReply
+			if err := f.publishExternal(matchingWriter{f.runtime.writer, match, func() { got = f.cancel(handle) }}); err != nil {
+				t.Fatal(err)
+			}
+			if !got.is(sessionstore.CancelStopped, false) || f.card() {
+				t.Fatalf("card %t: %+v", f.card(), got)
+			}
+			if n := f.count("SELECT count(*) FROM sessions WHERE initialize_started_at IS NOT NULL"); n != waits {
+				t.Fatalf("%d sessions wait for a card that nobody opened", n)
+			}
+			f.exec("UPDATE sessions SET initialize_started_at=initialize_started_at-interval '6 minutes'")
+			f.publishAll()
+			if f.card() || f.count("SELECT count(*) FROM sessions WHERE empty_at IS NOT NULL") != 1 {
+				t.Fatal("the card came back")
+			}
+		})
+	}
+}
+
+// The answer of the attempt that opened the card was lost. The card is found again and removed.
+func TestOwnerCancelRemovesACardWhoseOpeningWasLost(t *testing.T) {
 	f, _, handle := newUpload(t)
-	var got cancelReply
-	if err := f.publishExternal(matchingWriter{f.runtime.writer, func() { got = f.cancel(handle) }}); err != nil {
-		t.Fatal(err)
+	if err := f.publishExternal(f.runtime.writer); err != nil || !f.card() {
+		t.Fatalf("no placeholder: %v", err)
 	}
-	if !got.is(sessionstore.CancelStopped, false) || f.card() {
-		t.Fatalf("card %t: %+v", f.card(), got)
-	}
-	// No attempt was made, so nothing has to be waited for.
-	if f.count("SELECT count(*) FROM sessions WHERE initialize_started_at IS NOT NULL") != 0 {
-		t.Fatal("the session waits for a card that nobody opened")
+	f.exec("UPDATE sessions SET conversation_id=NULL,initialize_started_at=now()-interval '6 minutes'")
+	if got := f.cancel(handle); !got.is(sessionstore.CancelStopped, false) {
+		t.Fatalf("%+v", got)
 	}
 	f.publishAll()
 	if f.card() || f.count("SELECT count(*) FROM sessions WHERE empty_at IS NOT NULL") != 1 {
-		t.Fatal("the card came back")
+		t.Fatalf("card %t", f.card())
 	}
 }
 
@@ -277,4 +300,115 @@ func TestOwnerCancelNamesOnlyALiveConversation(t *testing.T) {
 			t.Fatalf("after the cleanup: %+v", got)
 		}
 	})
+}
+
+// Rows that an older release wrote, or that something else changed, never make an answer say more than they prove.
+func TestOwnerCancelAnswersOnlyWhatTheRowsProve(t *testing.T) {
+	const deleted = "UPDATE sessions SET deleted_at=now()"
+	ready := func(f *recordFixture, change string) {
+		f.settle()
+		f.exec("UPDATE sessions SET first_flush_started_at=now()")
+		f.exec(change)
+	}
+	later := func(f *recordFixture, wire sessionAdmissionWire) string {
+		f.settle()
+		f.publishAll()
+		handle := f.mustSend(wire, 60)
+		f.settle()
+		return handle
+	}
+	stopped := func(f *recordFixture, handle, change string) {
+		f.cancel(handle)
+		f.publishAll()
+		f.exec(change)
+	}
+	for name, tc := range map[string]struct {
+		before  func(f *recordFixture, wire sessionAdmissionWire, handle string) string
+		outcome sessionstore.CancelOutcome
+		erased  bool
+	}{
+		"text without the number of its write": {func(f *recordFixture, _ sessionAdmissionWire, handle string) string {
+			ready(f, "UPDATE session_chunks SET result_revision=NULL")
+			return handle
+		}, sessionstore.CancelBusy, false},
+		"a numbered write whose text is gone": {func(f *recordFixture, _ sessionAdmissionWire, handle string) string {
+			ready(f, "UPDATE session_chunks SET result=NULL")
+			return handle
+		}, sessionstore.CancelBusy, false},
+		"a conversation written before writes were marked": {func(f *recordFixture, wire sessionAdmissionWire, _ string) string {
+			handle := later(f, wire)
+			f.exec("UPDATE sessions SET first_flush_started_at=NULL")
+			return handle
+		}, sessionstore.CancelBusy, false},
+		"text that a closed conversation refused": {func(f *recordFixture, wire sessionAdmissionWire, _ string) string {
+			handle := later(f, wire)
+			f.publishAll()
+			f.exec("UPDATE session_chunks SET metadata=metadata||'{\"phone_retry_blocked\":true}' WHERE result_revision=2")
+			return handle
+		}, sessionstore.CancelStopped, false},
+		"a stopped piece whose cleanup is still due": {func(f *recordFixture, _ sessionAdmissionWire, handle string) string {
+			stopped(f, handle, "UPDATE session_chunks SET object_uri=NULL,object_generation=NULL")
+			return handle
+		}, sessionstore.CancelStopped, false},
+		"a stopped piece without a cleanup": {func(f *recordFixture, _ sessionAdmissionWire, handle string) string {
+			stopped(f, handle, "UPDATE session_chunks SET staging_purge_at=NULL")
+			return handle
+		}, sessionstore.CancelStopped, false},
+		"a deleted conversation that never had the text": {func(f *recordFixture, _ sessionAdmissionWire, handle string) string {
+			f.exec(deleted)
+			return handle
+		}, sessionstore.CancelStopped, false},
+		"the same without a copy": {func(f *recordFixture, _ sessionAdmissionWire, handle string) string {
+			f.exec(deleted)
+			f.exec("UPDATE session_chunks SET object_uri=NULL,object_generation=NULL")
+			return handle
+		}, sessionstore.CancelStopped, true},
+		"a deleted conversation that had the text": {func(f *recordFixture, _ sessionAdmissionWire, handle string) string {
+			f.settle()
+			f.publishAll()
+			f.exec(deleted)
+			return handle
+		}, sessionstore.CancelBusy, false},
+		"a placeholder whose deletion is on its way": {func(f *recordFixture, _ sessionAdmissionWire, handle string) string {
+			f.publishAll()
+			if err := f.privacy.EnqueueConversation(f.t.Context(), f.uid, f.sid); err != nil || !f.card() {
+				f.t.Fatalf("no placeholder: %v", err)
+			}
+			return handle
+		}, sessionstore.CancelBusy, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, wire, handle := newUpload(t)
+			handle = tc.before(f, wire, handle)
+			before := f.stopped()
+			if got := f.cancel(handle); !got.is(tc.outcome, tc.erased) || tc.outcome == sessionstore.CancelBusy && f.stopped() != before {
+				t.Fatalf("%d stopped: %+v", f.stopped(), got)
+			}
+		})
+	}
+}
+
+// The copies can go before the empty conversation does, and another upload may still need that one.
+func TestOwnerCancelReportsAnEmptyConversation(t *testing.T) {
+	f, wire, handle := newUpload(t)
+	f.publishAll()
+	f.exec("UPDATE sessions SET last_chunk_at=now()-interval '3 days'")
+	f.cancel(handle)
+	if f.count("SELECT count(*) FROM sessions WHERE last_chunk_at>now()-interval '1 hour'") != 1 {
+		t.Fatal("publication comes to the empty conversation last")
+	}
+	f.erase(noHold, nil)
+	if got := f.cancel(handle); !f.card() || !got.is(sessionstore.CancelStopped, false) {
+		t.Fatalf("card %t: %+v", f.card(), got)
+	}
+	other := f.mustSend(wire, 60)
+	if got := f.cancel(handle); !got.is(sessionstore.CancelStopped, true) || f.open() != 1 {
+		t.Fatalf("beside another upload: %+v", got)
+	}
+	f.cancel(other)
+	f.publishAll()
+	f.erase(noHold, nil)
+	if got := f.cancel(other); f.card() || !got.is(sessionstore.CancelStopped, true) {
+		t.Fatalf("card %t: %+v", f.card(), got)
+	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -132,6 +133,24 @@ func (f *recordFixture) send(wire sessionAdmissionWire, at ...float64) (code int
 	return f.post(f.uid, wire), session.UploadHandle(wire.Keys)
 }
 
+// disposition is what an upload is told that has no session of its own to name.
+func (f *recordFixture) disposition(wire sessionAdmissionWire) string {
+	f.t.Helper()
+	body, err := json.Marshal(wire)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	f.edge.admit(response, httptest.NewRequestWithContext(f.t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), sessionOwnerProof{uid: f.uid})
+	var reply struct {
+		Disposition string `json:"disposition"`
+	}
+	if err = json.Unmarshal(response.Body.Bytes(), &reply); err != nil || response.Code != http.StatusOK {
+		f.t.Fatalf("upload: %d %s", response.Code, response.Body)
+	}
+	return reply.Disposition
+}
+
 func (f *recordFixture) mustSend(wire sessionAdmissionWire, at ...float64) string {
 	f.t.Helper()
 	code, handle := f.send(wire, at...)
@@ -257,10 +276,10 @@ func TestOwnerCancelStopsAnUploadWithoutPublishedText(t *testing.T) {
 			if got := f.cancel(handle); !got.is(sessionstore.CancelStopped, true) {
 				t.Fatalf("repeated request after the cleanup: %+v", got)
 			}
-			// A copy of the same upload that was still on its way.
-			if code := f.post(f.uid, wire); code != http.StatusOK || f.staged() != 0 ||
+			// A copy of the same upload that was still on its way. The caller takes no other answer.
+			if got := f.disposition(wire); got != "cache_hit" || f.staged() != 0 ||
 				f.count("SELECT count(*) FROM session_chunks WHERE state='failed' AND object_uri IS NULL") != 1 {
-				t.Fatalf("a late copy was taken: %d, %d staged", code, f.staged())
+				t.Fatalf("a late copy was taken: %q, %d staged", got, f.staged())
 			}
 		})
 	}
@@ -283,7 +302,7 @@ func TestOwnerCancelLeavesPublishedText(t *testing.T) {
 
 // Another owner's upload answers exactly like one that never existed.
 func TestOwnerCancelTellsNothingToAnotherOwner(t *testing.T) {
-	f, _, handle := newUpload(t)
+	f, wire, handle := newUpload(t)
 	before := f.count("SELECT count(*) FROM session_chunks WHERE state='pending' AND metadata->'owner_cancelled' IS NULL AND staging_purge_at IS NULL")
 	unknown := "bp_go_" + strings.Repeat("a", 64)
 	if theirs, none := postCancel(t, f.edge, "stranger", handle), postCancel(t, f.edge, f.uid, unknown); !theirs.is(sessionstore.CancelAbsent, false) || !none.is(sessionstore.CancelAbsent, false) {
@@ -291,6 +310,37 @@ func TestOwnerCancelTellsNothingToAnotherOwner(t *testing.T) {
 	}
 	if before != 1 || f.count("SELECT count(*) FROM session_chunks WHERE state='pending' AND metadata->'owner_cancelled' IS NULL AND staging_purge_at IS NULL") != 1 {
 		t.Fatal("another owner's request changed the upload")
+	}
+	f.cancel(handle)
+	for uid, want := range map[string]bool{f.uid: true, "stranger": false} {
+		if err := f.queue.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+			deleted, erasing, err := f.store.UploadFence(t.Context(), sc.Admitting(), handle, wire.Keys)
+			if deleted != want || erasing != want {
+				t.Errorf("fence of %q: deleted %t, erasing %t", uid, deleted, erasing)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A silent piece keeps its state, and nothing is left that a later pass would work on.
+func TestOwnerCancelLeavesNoWorkBehind(t *testing.T) {
+	for name, tc := range map[string]struct{ state, change string }{
+		"silent":                          {"silent", `UPDATE session_chunks SET state='silent',session_id=NULL,settled_at=now()`},
+		"failed":                          {"failed", `UPDATE session_chunks SET state='failed',settled_at=now(),metadata=metadata||'{"second_error_due":true,"vendor_job":"x","speech_due":true}'`},
+		"a repeat that waits for nothing": {"failed", `UPDATE session_chunks SET state='failed',settled_at=now(),allowance_deadline=now(),metadata=metadata||'{"already_recorded":1}'`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, handle := newUpload(t)
+			f.exec(tc.change)
+			got := f.cancel(handle)
+			if !got.is(sessionstore.CancelStopped, false) || f.stopped() != 1 || f.poll(handle).Reason != "owner_cancelled" ||
+				f.count("SELECT count(*) FROM session_chunks WHERE state='"+tc.state+"' AND NOT metadata ?| ARRAY['second_error_due','vendor_job','speech_due']") != 1 {
+				t.Fatalf("%d stopped, %+v: %+v", f.stopped(), f.poll(handle), got)
+			}
+		})
 	}
 }
 
@@ -309,6 +359,26 @@ func TestOwnerCancelRefusesABadRequest(t *testing.T) {
 	f.mux.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionCancelPath, strings.NewReader(good)))
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("no proof: %d", response.Code)
+	}
+}
+
+// A request that could not be decided says so. The phone asks again.
+func TestOwnerCancelDoesNotAnswerWhatItDoesNotKnow(t *testing.T) {
+	f, _, handle := newUpload(t)
+	gone, stop := context.WithCancel(t.Context())
+	stop()
+	response := httptest.NewRecorder()
+	f.edge.cancel(response, httptest.NewRequestWithContext(gone, http.MethodPost, sessionCancelPath, strings.NewReader(`{"handle":"`+handle+`"}`)), f.uid)
+	if response.Code != http.StatusServiceUnavailable || f.stopped() != 0 {
+		t.Fatalf("%d %s", response.Code, response.Body)
+	}
+	f.settle()
+	f.publishAll()
+	f.store.NativeDocs = nil // Which conversation has the text cannot be read.
+	response = httptest.NewRecorder()
+	f.edge.cancel(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionCancelPath, strings.NewReader(`{"handle":"`+handle+`"}`)), f.uid)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("%d %s", response.Code, response.Body)
 	}
 }
 
