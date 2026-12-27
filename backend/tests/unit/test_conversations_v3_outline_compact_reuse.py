@@ -339,3 +339,18 @@ async def test_a_paid_outline_saves_its_lines_key_and_growth_baseline(monkeypatc
     outlines, cache, report = await by_lines(monkeypatch, [], group(5), derived)
     assert derived[0]['lines_key'] == cache[0]['lines_key']
     assert (derived[0]['c_key'], derived[0]['c_lines'], derived[0]['c_prompt']) == ('k1', 5, prompt_of(group(5)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('guard', [True, False])
+async def test_finish_rechecks_growth_cached_while_open(monkeypatch, guard):
+    monkeypatch.setenv('CONVERSATIONS_V3_OUTLINE_TAIL_BLEED_GUARD', 'on' if guard else 'off')
+    derived = []
+    paid = [{'fingerprint': 'old', 'lines_key': 'old', **paid_row(10, prompt=prompt_of(group(10)))}]
+    _, grown, _ = await by_lines(monkeypatch, paid, group(15), derived)
+    assert not derived and grown[0]['c_lines'] == 10
+    finished = dict(group(15), locked=True, finished=True)
+    _, fresh, _ = await by_lines(monkeypatch, grown, finished, derived)
+    assert fresh[0]['c_lines'] == (15 if guard else 10)
+    await by_lines(monkeypatch, fresh, finished, derived)
+    assert len(derived) == int(guard)

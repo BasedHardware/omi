@@ -933,6 +933,10 @@ async def _outlines_by_lines(
             if matched_key is not None:
                 preview = unmatched_previews.pop(matched_key)
                 consumed_previews.add(matched_key)
+        # Growth reuse saves the longer transcript's key but keeps the original paid line count.
+        if reuse and hit and group.get('finished') and outline_tail_bleed_guard_enabled():
+            if 0 < (hit.get('c_lines') or 0) < len(group['lines']):
+                hit = preview = None
         asked = group['outline_ready'] or on_open
         preview_fields = {}
         if pre_pairing_quarantine.group_quarantined(group, recordings, quarantine_anchor):
