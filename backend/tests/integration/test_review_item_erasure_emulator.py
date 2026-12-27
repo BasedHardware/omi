@@ -379,7 +379,7 @@ def test_restart_catches_inserts_behind_the_cursor_and_in_finished_collections(p
     cursor = active.get('review_cursor')
     assert cursor['phase'] == 1 and cursor['after'] == 'n'
 
-    # One commit time, several keys. Evidence creation dates are deliberately old.
+    # One request timestamp, several keys. Evidence creation dates are deliberately old.
     owner = review_store.user(plane.uid)
     write = plane.client.batch()
     for collection, _ in erasure._REVIEW:
@@ -388,13 +388,27 @@ def test_restart_catches_inserts_behind_the_cursor_and_in_finished_collections(p
             write.set(owner.collection(collection).document(key), review_store.encode_history(plane.uid, fields))
     write.commit()
     control = _save(plane, 'c', {'source': {'memory_id': 'other'}})
-    # Resume in a new interpreter, including multiple pages of equal commit timestamps.
+    # A request started before the first page but only becomes visible now.
+    changes = owner.collection('review_changes')
+    prior = cursor['since'] + erasure._WRITE_WINDOW - timedelta(milliseconds=1)
+    changes.document('delayed').set({**review_store.encode_doc(plane.uid, row), 'review_written_at': prior})
+    assert erasure.reconcile() == 0
+    waiting = active.reference.get().to_dict()
+    assert waiting['review_attempts'] == 0
+    assert waiting['review_cursor']['phase'] == len(erasure._REVIEW)
+    assert not waiting['review_cursor'].get('recent')
+    # A different commit has the same server stamp as 'a', but sorts before it.
+    stamp = changes.document('a').get().get('review_written_at')
+    changes.document('0').set({**review_store.encode_doc(plane.uid, row), 'review_written_at': stamp})
+    active.reference.update({'review_due_at': firestore.SERVER_TIMESTAMP})
+    # Simulate the end of the settling window and resume in a new interpreter.
     subprocess.run(
         [
             sys.executable,
             '-c',
             """
 import os, sys
+from datetime import timedelta
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from database import _client, review_item_erasure as worker
@@ -402,6 +416,7 @@ assert os.environ['FIRESTORE_EMULATOR_HOST'].startswith(('127.0.0.1:', 'localhos
 assert sys.argv[1].startswith('demo-purge-')
 client = firestore.Client(project=sys.argv[1], credentials=AnonymousCredentials())
 _client._data_plane_firestore_client = _client._firestore_client = client
+worker._WRITE_WINDOW = timedelta()
 worker._ROWS_PER_JOB = 2
 assert any(worker.reconcile() for _ in range(16))
 """,

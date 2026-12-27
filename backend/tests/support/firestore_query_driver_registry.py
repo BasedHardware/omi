@@ -193,9 +193,9 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
-    'database.review_item_erasure._process': 'c4210462489b76de8a005b2b7426562fbaa90c8f302ceb3ebb21c9a1c6087779',
-    'database.review_item_erasure._catch_up': '83a4ddf69c73bee32c22af31c9b75ec68fe18d4e27acd18614cd8913bc8f2b7a',
-    'database.review_item_erasure._erase': 'f5097b7dcada13119894dd9f1587fe96c3df82408bc0010d2e314310531a5a8a',
+    'database.review_item_erasure._process': '71f318a318ddc46b10337ba41d9d8ae782648b0f72b724df9c858cf2b6b16b8f',
+    'database.review_item_erasure._catch_up': 'd36544953f1cb0f69f93bdfb029fa023f8b015ca700f3c30cdbb2f0ad9bd76e0',
+    'database.review_item_erasure._erase': 'c6003cab39feee6e3f0e7783e1ae9bf19441e492bdb0f39247fd3eb1f25aa8b2',
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'bda70df9bc1a88e5f02ef92e8c43da2cf56bb2f6431b894e9a433595c6a063c9',

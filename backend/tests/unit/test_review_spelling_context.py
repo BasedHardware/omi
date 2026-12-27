@@ -121,6 +121,7 @@ def test_question_source_keeps_only_cited_record_and_existing_names():
 def storage(monkeypatch):
     db = DreamFirestore()
     db.rows[('users', UID, *REF.split('/'))] = {'id': 'toy'}
+    db.rows[('users', UID, 'people', 'alex')] = {'name': 'Alex'}
     monkeypatch.setattr(store, 'client', lambda: db)
     monkeypatch.setattr(store.firestore, 'transactional', lambda fn: fn)
     monkeypatch.setenv('REVIEW_SURFACE_MODE', 'on')

@@ -64,7 +64,7 @@ def record_merge(uid, change, edit, edit_key, *, expected_records=None):
     if data['phase'] == 'applied':
         return parse_payload_strict(ReviewChange, data['change'], document_path=ref.path)
     target = _merge(uid, data['before'], edit.content, 'review:' + change.change_id)
-    ref.update({'phase': 'applied', 'active_memory_ids': [target]})
+    ref.update(store.encode_history(uid, {'phase': 'applied', 'active_memory_ids': [target]}))
     return change
 
 

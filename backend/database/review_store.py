@@ -381,7 +381,7 @@ def _json_hook(value):
 
 
 def encode_history(uid: str, data: dict) -> dict:
-    """Stamp a new or replaced Review row at commit, regardless of when its evidence was captured."""
+    """Use Firestore request time rather than the age of the underlying evidence."""
     return {**encode_doc(uid, data), 'review_written_at': firestore.SERVER_TIMESTAMP}
 
 

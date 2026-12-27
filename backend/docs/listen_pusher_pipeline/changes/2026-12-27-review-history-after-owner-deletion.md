@@ -21,8 +21,11 @@ consuming the retry limit.
 A tick reads up to 20 due notices and one additional document per freeze. A pass takes
 up to 1,000 rows per notice in pages of 100. The dispatcher stops starting
 work after 20 seconds. The next pass resumes by collection and document key, even if the
-previous row was deleted. Review writers stamp the commit time. A final indexed read of
-each collection catches new rows behind the cursor, ordered by commit time and key.
+previous row was deleted. Review writers use the server request timestamp. A final indexed
+read of each collection catches new rows behind the cursor, ordered by timestamp and key.
+The query starts five minutes before the first read. Its cursor only moves past writes
+older than five minutes, beyond the 270-second Firestore transaction limit. Newer writes
+defer completion without consuming a retry.
 The last three reads and job removal share a transaction.
 A failed read does not clear the obligation. After five failed
 passes the notice stays blocked with the earliest unfinished position for investigation.

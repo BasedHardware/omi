@@ -47,6 +47,7 @@ def harness(monkeypatch):
     from database import review_item_erasure
 
     monkeypatch.setattr(review_item_erasure, '_DELETE_GRACE', timedelta())
+    monkeypatch.setattr(review_item_erasure, '_WRITE_WINDOW', timedelta())
     host = os.environ.get('FIRESTORE_EMULATOR_HOST', '')
     if urlparse(f'//{host}').hostname not in {'127.0.0.1', 'localhost', '::1'}:
         pytest.fail('Loopback Firestore emulator is required')

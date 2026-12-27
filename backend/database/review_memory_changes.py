@@ -83,7 +83,9 @@ def record_memory_change(
         db_client=store.client(),
         required_source_item=source,
     )
-    ref.update({'phase': 'applied', 'active_memory_id': target_id, 'after_memory_id': target_id})
+    ref.update(
+        store.encode_history(uid, {'phase': 'applied', 'active_memory_id': target_id, 'after_memory_id': target_id})
+    )
     return change
 
 

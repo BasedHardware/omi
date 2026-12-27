@@ -31,6 +31,9 @@ _PAGE = 100
 _ROWS_PER_JOB = 1000
 _ATTEMPTS = 5
 _DELETE_GRACE = review_erasure.UNFINISHED_AFTER
+# Firestore stamps request time at millisecond precision. A transaction can run for
+# up to 270 seconds. Neither end of a cursor may cut through that in-flight window.
+_WRITE_WINDOW = timedelta(minutes=5)
 _MAX_ACTIVE_TARGETS = 8000  # Leave ample space for both cursors in a 1 MiB document.
 _REVIEW = (
     ('review_changes', lambda row: None),
@@ -284,11 +287,20 @@ def _catch_up(snapshot, client, owner, progress, size):
 
     @firestore.transactional
     def read(tx):
+        pending = False
         for collection, patch in _REVIEW:
             cursor = progress.get('recent', {}).get(collection)
             page = _written_since(owner, collection, progress['since'], cursor, size, tx)
             if page:
-                return collection, patch, page
+                cutoff = page[0].read_time - _WRITE_WINDOW
+                stable = [doc for doc in page if doc.get('review_written_at') < cutoff]
+                if stable:
+                    return collection, patch, stable
+                pending = True
+        if pending:
+            # Do not advance past a key until every write with the same or an
+            # earlier request timestamp must have committed or expired.
+            return None, None, []
         tx.delete(snapshot.reference, option=client.write_option(last_update_time=snapshot.update_time))
         return None
 
@@ -306,7 +318,7 @@ def _erase(snapshot, client, progress, deadline) -> bool:
         keys = {_key(path) for path in _paths(uid, row)}
         return [key for key in keys if review_store.safe_id(f"{job['review_salt']}/{key}") in targets]
 
-    progress.setdefault('since', snapshot.read_time)
+    progress.setdefault('since', snapshot.read_time - _WRITE_WINDOW)
     remaining = _ROWS_PER_JOB
     with legal_holds.background_erase_gate(uid, firestore_client=client):
         while remaining > 0 and time.monotonic() < deadline:
@@ -320,6 +332,9 @@ def _erase(snapshot, client, progress, deadline) -> bool:
                 if batch is None:
                     return True
                 collection, patch, page = batch
+                if not page:
+                    progress['settling'] = True
+                    return False
             else:
                 collection, patch = _REVIEW[progress['phase']]
                 page = _page(owner, collection, progress['after'], size)
@@ -365,6 +380,8 @@ def _process(snapshot, client, deadline) -> bool:
         attempts += 1
         delay = timedelta(minutes=5)
     else:
+        if progress.pop('settling', False):
+            delay = _WRITE_WINDOW
         if done:
             if 'gap' not in progress:
                 return True
