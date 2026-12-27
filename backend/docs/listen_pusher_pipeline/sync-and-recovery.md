@@ -829,57 +829,34 @@ ones then weekly). It reports any refusal after seven days, asking nothing of th
 
 ### Deleted time
 
-`users/{uid}/deletion_times/current` holds the periods, or everything so far, that an account's owner deleted. Only
-`scripts/support/ops.py deleted-time` writes it, for a few accounts. Deleting single conversations never sets it.
+Only the [Support CLI](../runbooks/support-operator-cli.md#deleted-time) writes `users/{uid}/deletion_times/current`.
+Deleting a conversation does not set a cutoff. Existing conversations require separate erasure.
+[Rollout and tests](changes/2026-12-27-deleted-time.md) cover both Python and Go.
 
-Sound **recorded** in such a time is stopped on its way in and before it is transcribed. It is kept as it is and listed
-in `users/{uid}/deletion_held` for a person: time, length, device and reason, no content. No reader of conversations
-knows about it: what the servers already have must be erased
-([runbook](../runbooks/support-operator-cli.md#deleted-time)). The rule is `config/deleted_time.py`, and
-`backend-go/internal/platform/docstore/deleted_time.go` runs the same cases:
+Hold a recording whole if its date is uncertain or within 24 hours of a deleted interval. Cutoffs must end at
+least 24 hours before setting them. Record time, length, device and reason in `users/{uid}/deletion_held`.
+Retry if listing fails. An approved interval admits complete recordings inside it at any age. For an undated
+file, match device, name and bytes. For undated text, match device and session or, without a session, its lines.
+Lifting one interval preserves other cutoffs.
 
-- **A time that is not proven is neither published nor erased.** The phone keeps the sound, or the servers do if they
-  have it already, for as long as the account has a deleted time. A person can let it through.
-- A time is proven if nothing cast doubt on the recorder's clock and it is at least 24 hours away from every deleted
-  time, on both sides: a clock can be so far off without anybody noticing. A deleted time must end 24 hours before it is
-  set, so what is recorded from then on never waits because of its date.
-- For a file it takes an app that marks the clocks it guessed: iOS and Android since 1.0.571. The Mac app dates what it
-  loads from a recorder with the time of the load, so none of its files is proven.
-- Of a stored upload nobody knows the app's version. It is proven only if it is from a phone and came in an hour or more
-  after the time was set, so through a door that knew it. An earlier one waits, whatever its date. What a server recorded
-  live needs neither.
-- Text is proven only from our Mac or Windows app, about what the computer heard itself, and not if it starts before 2024
-  or ends more than ten minutes ahead. A phone does not say when it guessed, and a sender that does not name itself proves
-  nothing.
-- A piece waits whole. It is never cut, and never refused for good.
-- What a person let through goes on at any age and whatever its date is worth. A time that was taken back stops nothing,
-  and opens nothing that another one covers.
-- Files, text and pieces without any time of their own are let through one by one, by the `item` that the list names. A
-  date before 2024 is no time: it is a clock that was lost. Such a file is known by its device, name and bytes, and such a
-  text by its device and session, or by its lines if it names no session.
-- What waits counts as held only once it is listed. If that fails the sound comes again soon, with an alarm.
+Trust phone files only from 1.0.571 onward with no suspected clock reset. Mac uploads use load time.
+Stored uploads must be from phones and arrive at least an hour after the cutoff was set. Server live capture
+uses server time. Only Mac and Windows text recorded by the computer qualifies, excluding starts before 2024
+and ends more than ten minutes ahead.
 
-| Way in | Answer |
+| Path | Held result |
 | --- | --- |
-| `POST /v2/sync-local-files`, before anything is stored or counts as delivered | `409 record_capture_conflict`: every released app keeps the file, and current ones ask again each day. If the files of one request need different answers, `413 deleted_time_mixed` makes the phone (1.0.573 and later) send them one by one; other clients get the `409` for all. The exceptions of the age limit come first, and a file that was ever listed keeps its right to come in at any age. For an account that ever had a deleted time an old file without any of these gets the `409` too, listed as `too_old`, and never the final `422`: a phone gives up older files with it, also released ones that it did not send yet. Asking again gives such a file no right to come in |
-| The same route served by Go | Handed to Python for an account on the list |
-| Text of a recording (`from-segments`) | `422` for the whole recording, before a stored result is replayed. The client keeps it. Phones go on with their other recordings only since `c0163870` (iOS 1.0.622); older ones end the run at the first refusal, so no account gets a time before all its phones have it |
-| A piece before a vendor call or the GPU, Python and Go | Waits like a partly deleted piece, with its attempts. The owner's newer sound passes it. A GPU result that comes back after the time was set is not taken and its sound waits. Go deletes it at once, Python with its ordinary cleanup of unused results. Under a legal hold, or if that cannot be read, it is kept |
-| Sound that waits on the server for the monthly allowance, before it is sent | Goes on waiting there |
-| Finish on the phone | No fast pass. The queue decides piece by piece. Asked again in the write itself, for a time set during the vendor call |
-| Text of held sound from the phone (`held-audio/commit`) | `409 deleted_time` |
-| A finished transcript before it joins a conversation, Python | Stays with its unit, which steps aside (`projection_privacy_refusal`, reason `deleted_time`). The owner's later units go on. The scan of held units brings it back once it may go on |
-| The same in Go | The whole session waits, because a card is never written with a gap. What readers can see already stays. A session of which every part waits gets no card |
+| `POST /v2/sync-local-files` | Go routes listed accounts to Python. Return `409 record_capture_conflict` before storage. For mixed batches, phones since 1.0.573 split on `413 deleted_time_mixed`. Others keep the batch on 409. |
+| Age limit | For accounts with current or lifted cutoffs, use 409 for age alone and list as `too_old`. A final 422 would retire older files too. Only an independent exception or prior deletion hold permits retry past the limit. |
+| `from-segments` | Return 422 before replay. Require `c0163870` on every phone so later recordings continue. |
+| `held-audio/commit` | List all blocked items and return `409 deleted_time`. |
+| Vendor, GPU, Finish | Preserve attempts, skip fast Finish and recheck at write. Go discards withheld GPU results immediately and Python uses staged cleanup. Retain on legal hold or unreadable hold status. |
+| Publication | Python skips held units until release. Go waits for the whole session. Existing cards stay visible. |
+| Live sockets | No original timestamp. List and alert on the first connection per device after each cutoff, except `LISTEND_DIRECT`. Imports and connected apps are outside this rule. |
 
-**Sound that waits is not deleted by its age.** Python's staged input has no such rule. The bucket of the Go servers
-deletes a copy 7 days after it was written (14 or 21 for the moment), so workerd writes the copy of each waiting piece
-anew once it is a day old (`renewDeletedTimeCopies`), also of pieces whose session waits for another one. `held` shows
-`copy_kept_until`. A copy that cannot be renewed raises `kind=not_renewed`. An erasure finds the new copy as it found the
-old one.
-
-A live connection is not stopped: its sound carries no recording time. A device's first one since the border raises an
-alarm and is listed, because after a lost connection it can carry older sound. Sockets that Go serves itself
-(`LISTEND_DIRECT`) do not raise it. Imports and connected apps are not held either: they are not the account's own sound.
+Workerd checks unpublished copies every five minutes and renews those at least a day old. The seven-day
+`copy_kept_until` clock begins at the last storage write. Failures raise `not_renewed`. Monthly allowance
+retention still applies.
 
 Each process refreshes the complete list every minute. Requests normally use it from memory. Failed refreshes log
 `event=deleted_time_alarm kind=refresh_failed`. Without a complete list from the last 150 seconds, the process logs

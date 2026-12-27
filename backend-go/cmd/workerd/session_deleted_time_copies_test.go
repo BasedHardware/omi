@@ -89,6 +89,31 @@ func (b *ageRule) serve(t *testing.T, codec crypt.Codec) batchobjects.SessionObj
 	return batchobjects.SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "test", Codec: codec}
 }
 
+// A vendor refusal may write the only review row before any GPU or publication check.
+func TestDeletedTimeVendorListsCopyAge(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.admit()
+	written := time.Now().Add(-6*24*time.Hour - 23*time.Hour).UnixMicro()
+	if _, err := f.pool.Exec(t.Context(), "UPDATE session_chunks SET object_generation=$1", written); err != nil {
+		t.Fatal(err)
+	}
+	deleted := f.deletedTime()
+	deleted.everything()
+	f.tenant(func(a queue.Admitting) error {
+		if f.gpu.store.CheckVendorDeletion(t.Context(), a, handoverKey(), "") == nil {
+			t.Error("vendor received a held piece")
+		}
+		return nil
+	})
+	rows := deleted.listed()
+	if len(rows) != 1 {
+		t.Fatalf("got %d review rows", len(rows))
+	}
+	if at, ok := rows[0]["stored_at"].(time.Time); !ok || at.UnixMicro() != written {
+		t.Fatal("vendor hold omitted the original copy time")
+	}
+}
+
 // The bucket deletes a copy by its age. While a person decides, the copy of every piece that waits is written anew: of one
 // that waits before the GPU and of one whose words wait. Everybody else's copies, and what is about to be erased, stay.
 func TestDeletedTimeKeepsTheCopyOfWhatWaits(t *testing.T) {

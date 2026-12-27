@@ -15,16 +15,18 @@ import (
 const deletedBinding = `( s.deleted_at IS NOT NULL OR EXISTS(SELECT FROM session_privacy_purges p WHERE p.uid=s.uid
  AND p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))))`
 
-// sender is what sentBy asks. Only a deleted time looks at it.
-const sender = `c.kind,c.received_at,COALESCE(c.metadata->>'client_platform',''),COALESCE(c.metadata->>'hold_accepted_at','')`
+const vendorBinding = ` SELECT DISTINCT s.session_id,COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
+ c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + deletedBinding + "," + finalTry
 
-const vendorBinding = ` SELECT DISTINCT c.chunk_key,COALESCE(c.metadata->>'client_device_id',''),s.session_id,COALESCE(s.conversation_id,''),COALESCE(s.target_conversation_id,''),
- c.capture_start_s,c.capture_end_s,COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false),` + sender + "," + deletedBinding + "," + finalTry
+const byChunk = ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
+const chunkBindingSQL = vendorBinding + byChunk
 
-const chunkBindingSQL = vendorBinding + ` FROM session_chunks c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1 AND c.chunk_key=$2`
+// Only a send with cutoff checks enabled needs the sender and the storage clock.
+const timedChunkBindingSQL = vendorBinding + `,COALESCE(c.metadata->>'client_device_id',''),c.kind,c.received_at,
+ COALESCE(c.metadata->>'client_platform',''),COALESCE(c.metadata->>'hold_accepted_at',''),COALESCE(c.object_generation,0)` + byChunk
 
 // As in statusSQL, look the handle up before filtering by owner.
-const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,chunk_key,session_id,capture_start_s,capture_end_s,metadata,kind,received_at
+const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_start_s,capture_end_s,metadata
  FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])` + vendorBinding + ` FROM c JOIN sessions s USING(uid,session_id) WHERE c.uid=$1`
 
 // CheckVendorDeletion resolves current bindings, including a card created after
@@ -40,6 +42,8 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 	query, arg := chunkBindingSQL, string(key)
 	if handle != "" {
 		query, arg = uploadBindingSQL, handle
+	} else if s.DeletedTimes != nil {
+		query = timedChunkBindingSQL
 	}
 	rows, err := s.pool.Query(ctx, query, a.Tenant(), arg)
 	if err != nil {
@@ -49,26 +53,14 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 	var ids []docstore.DeletionBinding
 	var fenced, extra bool
 	for rows.Next() {
-		var sid, cid, target string
-		var deleted bool
-		var binding docstore.DeletionBinding
-		var sent session.Chunk
-		var platform, held string
-		if err = rows.Scan(&binding.Key, &binding.Device, &sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &sent.Kind, &sent.ReceivedAt, &platform, &held, &deleted, &extra); err != nil {
-			return err
+		binding, deleted, scanErr := scanVendorBinding(rows, key, handle == "", query == timedChunkBindingSQL, &extra)
+		if scanErr != nil {
+			return scanErr
 		}
 		if deleted {
 			fenced = true
 			continue
 		}
-		var accepted *time.Time
-		if at, parseErr := time.Parse(time.RFC3339Nano, held); parseErr == nil {
-			accepted = &at
-		} else if held != "" {
-			sent.ReceivedAt = time.Time{} // Not known when it came in: this proves nothing.
-		}
-		binding.Unproven, binding.Arrived = sentBy(sent, platform, binding.Device, accepted)
-		binding.IDs, binding.Send = []string{sid, cid, target}, handle == ""
 		ids = append(ids, binding)
 	}
 	if err = rows.Err(); err != nil {
@@ -94,6 +86,34 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 		return s.checkFinal(finalCtx, a, key)
 	}
 	return nil
+}
+
+// scanVendorBinding adds the storage clock only for a cutoff check on a single chunk.
+func scanVendorBinding(row pgx.Row, key session.IdempotencyKey, send, timed bool, extra *bool) (docstore.DeletionBinding, bool, error) {
+	var sid, cid, target, platform, held string
+	var deleted bool
+	var binding docstore.DeletionBinding
+	var sent session.Chunk
+	fields := []any{&sid, &cid, &target, &binding.Start, &binding.End, &binding.Untrusted, &deleted, extra}
+	if timed {
+		fields = append(fields, &binding.Device, &sent.Kind, &sent.ReceivedAt, &platform, &held, &sent.Object.Generation)
+	}
+	if err := row.Scan(fields...); err != nil || deleted {
+		return binding, deleted, err
+	}
+	binding.IDs, binding.Send = []string{sid, cid, target}, send
+	if timed {
+		var accepted *time.Time
+		if at, parseErr := time.Parse(time.RFC3339Nano, held); parseErr == nil {
+			accepted = &at
+		} else if held != "" {
+			sent.ReceivedAt = time.Time{} // Unknown receipt time cannot prove the recording date.
+		}
+		binding.Key = string(key)
+		binding.Stored = storedAt(sent.Object.Generation)
+		binding.Unproven, binding.Arrived = sentBy(sent, platform, binding.Device, accepted)
+	}
+	return binding, false, nil
 }
 
 func (s *Store) checkDeletionBindings(ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, handle string) error {

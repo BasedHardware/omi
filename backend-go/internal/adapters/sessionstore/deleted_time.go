@@ -60,10 +60,15 @@ func deletedTimeBinding(c session.Chunk) docstore.DeletionBinding {
 	binding := docstore.DeletionBinding{Key: string(c.Key), Device: meta.ClientDeviceID, Start: c.CaptureStart, End: c.CaptureEnd,
 		Untrusted: unread || meta.UntrustedCapture}
 	binding.Unproven, binding.Arrived = sentBy(c, meta.ClientPlatform, meta.ClientDeviceID, meta.HoldAcceptedAt)
-	if c.Object.Generation > firstGeneration {
-		binding.Stored = time.UnixMicro(c.Object.Generation)
-	}
+	binding.Stored = storedAt(c.Object.Generation)
 	return binding
+}
+
+func storedAt(generation int64) time.Time {
+	if generation > firstGeneration {
+		return time.UnixMicro(generation)
+	}
+	return time.Time{}
 }
 
 // sentBy says whether a chunk's sender proves nothing, and when an upload came in. Sound that a hold kept first came in
