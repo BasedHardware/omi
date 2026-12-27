@@ -94,10 +94,12 @@ type recordPublisher struct {
 // oversized transcript smaller.
 type publicationHold struct {
 	until    time.Time
+	since    time.Time
 	revision int64
 	failures int
 	handoff  bool
 	size     bool
+	recovery bool
 }
 
 // sweep forgets sessions that stopped being offered, such as erased ones. A
@@ -110,7 +112,10 @@ func (p *recordPublisher) sweep(now time.Time) {
 
 func (p *recordPublisher) hold(row sessionprivacy.PublicationCandidate) (publicationHold, bool) {
 	hold, ok := p.parked[row.PublicationTarget]
-	return hold, ok && (hold.handoff || hold.size || hold.revision == row.Revision)
+	// Appends preserve dirty_since. A later dirty window means another
+	// replica already finished the blocked publication.
+	sameWindow := (hold.size || hold.recovery) && !row.Since.After(hold.since)
+	return hold, ok && (hold.handoff || sameWindow || hold.revision == row.Revision)
 }
 
 func (p *recordPublisher) park(row sessionprivacy.PublicationCandidate, now time.Time) {
@@ -118,13 +123,14 @@ func (p *recordPublisher) park(row sessionprivacy.PublicationCandidate, now time
 }
 
 func (p *recordPublisher) failed(row sessionprivacy.PublicationCandidate, err error, now time.Time) {
+	size := sessionFailureCause(err) == "size"
 	failures := 1
-	if prior, held := p.hold(row); held {
+	if prior, held := p.hold(row); held && prior.size == size {
 		failures += prior.failures
 	}
-	delay := publicationSpread(row.PublicationTarget, publicationDelay(err, now.Sub(row.Since), failures))
+	delay := p.retryDelay(row, err, now, failures, size)
 	p.set(row, publicationHold{until: now.Add(delay),
-		revision: row.Revision, failures: failures, size: sessionFailureCause(err) == "size"})
+		revision: row.Revision, since: row.Since, failures: failures, size: size})
 }
 
 func (p *recordPublisher) set(row sessionprivacy.PublicationCandidate, hold publicationHold) {

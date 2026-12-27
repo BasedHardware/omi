@@ -78,16 +78,17 @@ func TestOversizedHoldOutlastsNewText(t *testing.T) {
 	now := time.Now()
 	p := recordPublisher{}
 	row := sessionprivacy.PublicationCandidate{UID: "a", ID: "s", Since: now, Revision: 1}
-	for i, want := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute} {
+	for i, want := range []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour, 8 * time.Hour, 8 * time.Hour} {
 		row.Revision = int64(i + 1)
 		p.failed(row, fmt.Errorf("flush: %w", docstore.ErrFieldSize), now)
-		if got := p.parked[row.PublicationTarget].until.Sub(now); got != want {
+		if got := p.parked[row.PublicationTarget].until.Sub(now); got < want || got >= want+15*time.Minute {
 			t.Fatalf("wait %d = %v, want %v", i, got, want)
 		}
 	}
 	row.Revision++
 	page := []sessionprivacy.PublicationCandidate{row}
-	if len(p.selectPage(page, now)) != 0 || len(p.selectPage(page, now.Add(2*time.Minute))) != 1 {
+	due := p.parked[row.PublicationTarget].until
+	if len(p.selectPage(page, due.Add(-time.Second))) != 0 || len(p.selectPage(page, due)) != 1 {
 		t.Fatal("an oversized transcript must wait out its hold and then be tried again")
 	}
 	// A different failure returns to the usual rule.
@@ -188,5 +189,79 @@ func TestFiftyFailingSessionsDoNotDelayAFreshOne(t *testing.T) {
 	}
 	if got := b.count("SELECT count(*) FROM sessions WHERE empty_at IS NULL"); got != 0 || len(s.records.parked) != 0 {
 		t.Fatalf("%d sessions never published, %d still held", got, len(s.records.parked))
+	}
+}
+
+func TestSizeRetriesSpreadAcrossReplicas(t *testing.T) {
+	now := time.Now()
+	var replicas [2]recordPublisher
+	var page []sessionprivacy.PublicationCandidate
+	var distinct int
+	for i := range 100 {
+		row := sessionprivacy.PublicationCandidate{UID: "a", ID: fmt.Sprint(i), Revision: 1}
+		page = append(page, row)
+		for j := range replicas {
+			replicas[j].failed(row, docstore.ErrFieldSize, now)
+		}
+		if replicas[0].parked[row.PublicationTarget].until != replicas[1].parked[row.PublicationTarget].until {
+			distinct++
+		}
+	}
+	if distinct == 0 {
+		t.Fatal("replicas share the same first retry deadlines")
+	}
+	page = append(page, sessionprivacy.PublicationCandidate{UID: "fresh", ID: "s", Fresh: true, Since: now})
+	for i := range replicas {
+		p := &replicas[i]
+		due := now.Add(75 * time.Minute)
+		for tick, want := range []int{2, 1, 2} {
+			selected := p.selectPage(page, due.Add(time.Duration(tick)*heavyInterval/2))
+			if len(selected) != want || selected[0].UID != "fresh" {
+				t.Fatalf("replica %d tick %d selected %v", i, tick, selected)
+			}
+		}
+	}
+}
+
+func TestRestartPacesUnfinishedFlushes(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('a');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,first_flush_started_at,dirty_since,last_result_at)
+			SELECT 'a',i::text,i::text,1,2,2,i%2,now(),now()-interval '1 hour',now()-interval '1 minute' FROM generate_series(1,100) i;
+		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES ('a','fresh',1,2);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	page, _, err := b.privacy.PublicationPage(ctx, now, sessionprivacy.PublicationCursor{})
+	if err != nil || len(page) != 101 {
+		t.Fatalf("candidates = %d, %v", len(page), err)
+	}
+	for range 2 {
+		p := recordPublisher{}
+		if rows := p.selectPage(page, now); len(rows) != 1 || rows[0].ID != "fresh" {
+			t.Fatalf("first pass selected %v", rows)
+		}
+		if rows := p.selectPage(page, now.Add(time.Minute)); len(rows) != 2 || rows[0].ID != "fresh" {
+			t.Fatalf("recovery selected %v", rows)
+		}
+	}
+}
+
+func TestSizeHoldEndsAfterPeerPublishes(t *testing.T) {
+	now := time.Now()
+	p := recordPublisher{}
+	row := sessionprivacy.PublicationCandidate{UID: "a", ID: "s", Since: now, Revision: 1}
+	p.failed(row, &docstore.DocumentSizeError{}, now)
+	row.Revision++
+	row.Since = now.Add(time.Second)
+	if len(p.selectPage([]sessionprivacy.PublicationCandidate{row}, row.Since)) != 1 {
+		t.Fatal("new publication waited for the previous dirty window")
+	}
+	p.failed(row, docstore.ErrFieldSize, row.Since)
+	if got := p.parked[row.PublicationTarget].failures; got != 1 {
+		t.Fatalf("new publication inherited %d failures", got)
 	}
 }

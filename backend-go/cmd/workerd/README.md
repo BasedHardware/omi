@@ -323,7 +323,7 @@ Each workerd pass groups eligible sessions by time from capture end to latest
 intake. Zero through ten minutes is fresh. Other sessions catch up. Each
 group gets 16 attempts, with unused slots available to the other group.
 Owners take turns within each group. At most four distinct sessions run at
-once. A failed attempt waits 30 seconds before this replica tries again, and
+once. An ordinary failure waits 30 seconds before this replica tries again, and
 the wait doubles with each failure in a row, to 15 minutes at most (10 to 15, spread by session). Success or
 new text resets it. Retries run after first attempts, at most four a pass and
 the longest overdue first, so failing sessions add at most one attempt to a
@@ -540,9 +540,14 @@ Firestore document or field size rejection. Each failed attempt also logs
 it read, and how many revisions the conversation lags, never an identifier or
 text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
 
-An oversized transcript keeps its place in the retry schedule when more words
-arrive, since they cannot make it smaller. Other failures start again with new words
-(`TestPublicationHoldEndsWithNewText`, `TestOversizedHoldOutlastsNewText`).
+A size rejection waits 1, 2, 4, then 8 hours, plus up to 15 minutes spread by
+session and replica from the first retry. Appending words preserves the wait.
+A new dirty window after a successful flush starts over. The selection page
+has no byte counts to distinguish a smaller replacement from an append.
+After a restart, an unfinished first flush or an attempted update dirty for
+at least 15 minutes gets up to a minute of jitter. These recovery attempts
+and size retries together have one turn per replica every 10 seconds, after
+ordinary work (`TestRestartPacesUnfinishedFlushes`, `TestSizeRetriesSpreadAcrossReplicas`).
 
 `omi_go_batch_capture_to_text_seconds` measures the end of the sound to its first
 words in the conversation, with Python's `omi_batch_pipeline_capture_to_text_seconds`

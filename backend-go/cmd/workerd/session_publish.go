@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"hash/fnv"
+	"hash/maphash"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -23,9 +25,11 @@ const (
 	publicationBatch   = 32
 	publicationWorkers = 4
 	publicationRetry   = 30 * time.Second
-	// A session that keeps failing is tried at most this far apart.
+	// Ordinary failures keep their short retry window.
 	publicationRetryMax = 15 * time.Minute
 	publicationForget   = time.Hour
+	sizeRetryMax        = 8 * time.Hour
+	heavyInterval       = 10 * time.Second
 )
 
 // publicationDelay doubles the wait with each failure in a row. A missing
@@ -39,8 +43,7 @@ func publicationDelay(err error, waited time.Duration, failures int) time.Durati
 }
 
 // publicationSpread shortens the longest wait by up to a third, by a different
-// share for each session. A restart retries every held session at once, and the
-// large ones among them would otherwise meet again every 15 minutes.
+// share for each session with an ordinary failure.
 func publicationSpread(row sessionprivacy.PublicationTarget, delay time.Duration) time.Duration {
 	if delay < publicationRetryMax {
 		return delay
@@ -53,11 +56,13 @@ func publicationSpread(row sessionprivacy.PublicationTarget, delay time.Duration
 // One publish loop owns the cursors and holds. Losing them can repeat a
 // fenced attempt, never acknowledge a revision or change its eligibility.
 type publicationSchedule struct {
-	cursor   sessionprivacy.PublicationCursor
-	after    [2]string
-	wait     *prometheus.HistogramVec
-	retries  prometheus.Counter
-	failures *prometheus.CounterVec
+	spread    maphash.Hash
+	nextHeavy time.Time
+	cursor    sessionprivacy.PublicationCursor
+	after     [2]string
+	wait      *prometheus.HistogramVec
+	retries   prometheus.Counter
+	failures  *prometheus.CounterVec
 }
 
 func newPublicationSchedule(registry *prometheus.Registry) publicationSchedule {
@@ -115,11 +120,35 @@ func ownerTurns(rows []sessionprivacy.PublicationCandidate, after string) []sess
 	return slices.Concat(rounds...)
 }
 
+// The hash seed belongs to this replica. Two workers seeing the same backlog
+// after a rollout should not repeatedly pick the same sessions together.
+func (p *recordPublisher) jitter(row sessionprivacy.PublicationTarget, window time.Duration) time.Duration {
+	h := maphash.String(p.spread.Seed(), row.UID+"/"+row.ID)
+	return time.Duration(h&math.MaxInt64) % window
+}
+
+func (p *recordPublisher) retryDelay(row sessionprivacy.PublicationCandidate, err error, now time.Time, failures int, size bool) time.Duration {
+	if size {
+		return min(rules.Backoff(time.Hour, failures), sizeRetryMax) + p.jitter(row.PublicationTarget, 15*time.Minute)
+	}
+	return publicationSpread(row.PublicationTarget, publicationDelay(err, now.Sub(row.Since), failures))
+}
+
 func (p *recordPublisher) selectPage(page []sessionprivacy.PublicationCandidate, now time.Time) []sessionprivacy.PublicationCandidate {
 	var lanes [2][]sessionprivacy.PublicationCandidate
 	var retries []sessionprivacy.PublicationCandidate
 	for _, row := range page {
-		if hold, held := p.hold(row); held {
+		hold, held := p.hold(row)
+		if _, known := p.parked[row.PublicationTarget]; !known && row.Retrying {
+			// A restart loses the cause. Pace previously attempted flushes
+			// until their first result here, without counting a size failure.
+			p.set(row, publicationHold{
+				until:    now.Add(p.jitter(row.PublicationTarget, time.Minute)),
+				revision: row.Revision, since: row.Since, recovery: true,
+			})
+			continue
+		}
+		if held {
 			if !now.Before(hold.until) {
 				retries = append(retries, row)
 			}
@@ -134,7 +163,7 @@ func (p *recordPublisher) selectPage(page []sessionprivacy.PublicationCandidate,
 	for i := range lanes {
 		lanes[i] = ownerTurns(lanes[i], p.after[i])
 	}
-	retries = p.retryTurns(retries)
+	retries = p.retryTurns(retries, now)
 	budget := publicationBatch - len(retries)
 	var selected []sessionprivacy.PublicationCandidate
 	// Alternate to reserve half the shared budget for each class, borrowing
@@ -157,11 +186,25 @@ func (p *recordPublisher) selectPage(page []sessionprivacy.PublicationCandidate,
 
 // Retries run last, one per worker, longest overdue first. However many
 // sessions keep failing, they add at most one attempt to a pass.
-func (p *recordPublisher) retryTurns(due []sessionprivacy.PublicationCandidate) []sessionprivacy.PublicationCandidate {
+func (p *recordPublisher) retryTurns(due []sessionprivacy.PublicationCandidate, now time.Time) []sessionprivacy.PublicationCandidate {
 	slices.SortStableFunc(due, func(a, b sessionprivacy.PublicationCandidate) int {
 		return p.parked[a.PublicationTarget].until.Compare(p.parked[b.PublicationTarget].until)
 	})
-	return due[:min(len(due), publicationWorkers)]
+	selected := due[:0]
+	for _, row := range due {
+		hold := p.parked[row.PublicationTarget]
+		if hold.size || hold.recovery {
+			if now.Before(p.nextHeavy) {
+				continue
+			}
+			p.nextHeavy = now.Add(heavyInterval)
+		}
+		selected = append(selected, row)
+		if len(selected) == publicationWorkers {
+			break
+		}
+	}
+	return selected
 }
 
 func (p *recordPublisher) observeSelected(selected []sessionprivacy.PublicationCandidate, now time.Time) {
