@@ -37,12 +37,18 @@ def display(**changes):
 
 
 @pytest.fixture
-def enabled(monkeypatch):
+def submit(monkeypatch):
+    queue = MagicMock(side_effect=lambda executor, fn: fn())
+    monkeypatch.setattr(trial_offers, 'submit_with_context', queue)
+    return queue
+
+
+@pytest.fixture
+def enabled(monkeypatch, submit):
     store = StrictFirestore()
     monkeypatch.setenv('TRIAL_OFFER_RECORDS_ENABLED', 'true')
     monkeypatch.setenv('TRIAL_OFFER_RETENTION_DAYS', '100')
     monkeypatch.setattr(records, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(trial_offers, 'submit_with_context', lambda executor, fn: fn())
     monkeypatch.setattr(trial_offers, 'record_fallback', MagicMock())
     return store
 
@@ -109,11 +115,9 @@ def complete(buyer, params, monkeypatch):
     return {'id': 'evt_test', 'type': 'checkout.session.completed', 'created': buyer.now, 'data': {'object': session}}
 
 
-def test_default_off_and_no_retention_approval(buyer, monkeypatch):
+def test_default_off_and_no_retention_approval(buyer, monkeypatch, submit):
     monkeypatch.delenv('TRIAL_OFFER_RECORDS_ENABLED', raising=False)
     monkeypatch.delenv('TRIAL_OFFER_RETENTION_DAYS', raising=False)
-    submit = MagicMock()
-    monkeypatch.setattr(trial_offers, 'submit_with_context', submit)
     params = buy(buyer, trial_offer=display())
     assert params['metadata'] == params['subscription_data']['metadata'] | {
         key: params['metadata'][key] for key in ('omi_offer', 'omi_attempt', 'omi_guard_lane')
@@ -305,18 +309,17 @@ def test_write_failure_is_counted_without_leaking_input_or_delaying_checkout(ena
     assert 'private' not in repr(trial_offers.record_fallback.call_args)
 
 
-def test_queue_failure_does_not_reject_checkout(enabled, buyer, monkeypatch):
-    monkeypatch.setattr(trial_offers, 'submit_with_context', MagicMock(side_effect=RuntimeError('private')))
+def test_queue_failure_does_not_reject_checkout(enabled, buyer, submit):
+    submit.side_effect = RuntimeError('private')
     buy(buyer, trial_offer=display())
     assert not enabled.rows
     assert trial_offers.record_fallback.call_args.kwargs['from_mode'] == 'trial_offer_queue'
     assert 'private' not in repr(trial_offers.record_fallback.call_args)
 
 
-def test_missing_staged_write_cannot_fabricate_a_record_on_checkout_replay(enabled, buyer, monkeypatch):
+def test_missing_staged_write_cannot_fabricate_a_record_on_checkout_replay(enabled, buyer, monkeypatch, submit):
     # Simulate an instance stopping after the response, before the optional write.
-    submit = MagicMock()
-    monkeypatch.setattr(trial_offers, 'submit_with_context', submit)
+    submit.side_effect = None
     params = buy(buyer, trial_offer=display())
     submit.assert_called_once()
     event = complete(buyer, params, monkeypatch)
