@@ -396,7 +396,7 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id, into str
 		if err = s.refuseAskedAway(ctx, tx, target.UID, id); err != nil {
 			return err
 		}
-		if err = recordAudio(ctx, tx, target.UID, id, pieces); err != nil || !finished {
+		if err = recordAudio(ctx, tx, target.UID, id, pieces, now); err != nil || !finished {
 			return err
 		}
 		offer, err = s.freeAudio(ctx, tx, target, now)
@@ -409,7 +409,7 @@ func (s *Store) SettleAudio(ctx context.Context, a queue.Admitting, id, into str
 }
 
 // recordAudio stores the states of these pieces and, with them, that the session owes a save.
-func recordAudio(ctx context.Context, tx pgx.Tx, uid, id string, pieces map[string][]string) error {
+func recordAudio(ctx context.Context, tx pgx.Tx, uid, id string, pieces map[string][]string, now time.Time) error {
 	for state, keys := range pieces {
 		if _, err := tx.Exec(ctx, `UPDATE session_chunks SET audio_state=$3 WHERE uid=$1 AND session_id=$2 AND chunk_key=ANY($4)
 			AND state='complete' AND audio_state IS DISTINCT FROM $3 AND audio_state IS DISTINCT FROM 'saved'`, uid, id, state, keys); err != nil {
@@ -419,7 +419,7 @@ func recordAudio(ctx context.Context, tx pgx.Tx, uid, id string, pieces map[stri
 	if len(pieces) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=now()+$3::interval WHERE uid=$1 AND session_id=$2 AND audio_retry_at IS NULL", uid, id, AudioRetry)
+	_, err := tx.Exec(ctx, "UPDATE sessions SET audio_retry_at=$3 WHERE uid=$1 AND session_id=$2 AND audio_retry_at IS NULL", uid, id, now.Add(AudioRetry))
 	return err
 }
 

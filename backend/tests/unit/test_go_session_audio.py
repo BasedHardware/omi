@@ -804,10 +804,12 @@ def test_an_erased_piece_stays_erased_when_the_list_repair_cannot_be_queued(worl
 def store(world):
     created = []
 
-    def run(pcm):
-        return piece_audio.store(UID, CID, START, pcm, 'standard', created.append)
+    found = []
 
-    run.created = created
+    def run(pcm):
+        return piece_audio.store(UID, CID, START, pcm, 'standard', created.append, on_found=found.append)
+
+    run.created, run.found = created, found
     return run
 
 
@@ -820,12 +822,15 @@ def test_a_longer_piece_adds_only_its_exact_rest(store):
     assert [store(a), store(a + b), store(a + b)] == ['stored', 'stored', 'present']
     assert len(store.created) == 2
     assert store.created[1].metadata['pcm_sha256'] == hashlib.sha256(b).hexdigest()
+    first, rest = (blob.name for blob in store.created)
+    assert [blob.name for blob in store.found] == [first, first, rest]
 
 
 @pytest.mark.parametrize('first, second', [(5, 10), (10, 5), (5, 5)])
 def test_other_audio_at_the_same_start_is_saved_whole_beside_it(store, first, second):
     other = _sound('other', second)
-    assert [store(_sound('a', first)), store(other), store(other)] == ['stored', 'stored', 'present']
+    assert [store(_sound('a', first)), store(other)] == ['stored', 'stored'] and store.found == []
+    assert store(other) == 'present' and [blob.name for blob in store.found] == [store.created[1].name]
     assert len(store.created) == 2
     assert store.created[1].metadata['pcm_sha256'] == hashlib.sha256(other).hexdigest()
     assert store.created[1].name.endswith('.001.opus') and float(store.created[1].metadata['v2_start']) == START + 0.001

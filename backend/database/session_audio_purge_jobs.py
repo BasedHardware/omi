@@ -317,7 +317,7 @@ def run(
     generation: int,
     *,
     erase: Callable[[str, list[str]], None],
-    erase_unrecorded: Callable[[str, str, str, dict[str, Any]], bool] | None = None,
+    erase_unrecorded: Callable[[str, str, str, dict[str, Any]], bool | None] | None = None,
     firestore_client: Any = None,
     sweep_originals: Any = None,
 ) -> str:
@@ -326,7 +326,7 @@ def run(
     ``erase`` takes the account gate, which refuses under a legal hold or an account wipe. It is idempotent,
     so a duplicate run is harmless and needs no lease. It cannot use up a later pass either: the age of the
     row, and not the number of runs, decides what is still owed. ``erase_unrecorded`` gets the uploads of an unfinished
-    save whose conversation is still there, and answers whether that is settled.
+    save whose conversation is still there, and answers whether that is settled, or None while nobody can tell.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = _ref(client, job)
@@ -379,7 +379,7 @@ def run(
         if not lost_gate_to_peer(error, uid):
             raise
         return finish('busy', {'due_at': _now() + timedelta(seconds=BUSY_RETRY_SECONDS)})
-    if not settled and started < armed_at + UNRECORDED_FOR:
+    if settled is None or not settled and started < armed_at + UNRECORDED_FOR:
         return finish('unrecorded', _due(_now() + PASSES[1]))
     later = [armed_at + after for after in PASSES if armed_at + after > started]
     return finish('erased' if erasable else 'kept', _due(later[0]) if later else None)

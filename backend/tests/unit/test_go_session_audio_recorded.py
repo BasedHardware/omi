@@ -7,10 +7,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from database import session_audio_purge_jobs as jobs
+from google.api_core.exceptions import ServiceUnavailable
+
+from database import record_projection_rebuild, session_audio_purge_jobs as jobs
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
 from tests.unit.test_audio_resend import FILES, _deleted, phone  # noqa: F401
-from tests.unit.test_go_session_audio import CID, KEYS, START, UID, _add_piece, save, world  # noqa: F401
+from tests.unit.test_go_session_audio import CID, KEYS, SESSION, START, UID, _add_piece, save, world  # noqa: F401
 from tests.unit.test_go_session_audio_deleted_card import (
     ENDED,
     HOLD,
@@ -232,9 +234,15 @@ def test_what_a_later_save_recorded_stays_also_of_someone_left_out(world, left):
 
 
 @pytest.mark.parametrize(
-    'says', [None, {'version': 1, 'owned': True}, {'version': 1, 'owned': False, 'recorded': None}]
+    'says,outcome',
+    [
+        (None, 'unrecorded'),
+        ({'version': 1, 'owned': True}, 'unrecorded'),
+        ({'version': 1, 'owned': False, 'recorded': None}, 'unrecorded'),
+        ({'version': 2, 'owned': False, 'recorded': []}, 'retry'),
+    ],
 )
-def test_it_stays_owed_while_workerd_cannot_say_what_is_recorded(world, left, monkeypatch, says):
+def test_it_stays_owed_while_workerd_cannot_say_what_is_recorded(world, left, monkeypatch, says, outcome):
     _recording(world, 'one piece for both')
     run, names = left(), set(world.bucket.names)
     world.listed.add(CID)
@@ -244,7 +252,8 @@ def test_it_stays_owed_while_workerd_cannot_say_what_is_recorded(world, left, mo
     )
     with monkeypatch.context() as old:
         old.setattr(go_session, '_call', asked)
-        assert run() == 'unrecorded' and world.bucket.names == names
+        assert run() == outcome and world.bucket.names == names
+        assert run(jobs.UNRECORDED_FOR + timedelta(days=10)) == outcome and _owed(world)
     assert run() == 'kept' and world.bucket.names == set()
 
 
@@ -253,6 +262,105 @@ def test_what_no_save_can_record_any_more_goes(world, left):
     run = left()
     world.states[world.chunks[0]['key']] = 'sync_off'
     assert run() == 'kept' and world.bucket.names == set()
+
+
+def _dies_before_the_record(world, monkeypatch, act=save):
+    with monkeypatch.context() as process, pytest.raises(Killed):
+        process.setattr(go_session_audio.Save, '_record', Mock(side_effect=Killed))
+        act()
+    assert world.bucket.names and 'saved' not in world.states.values()
+
+
+def test_a_piece_whose_staged_copy_is_gone_keeps_its_only_sound(world, monkeypatch):
+    _recording(world, 'one piece for both')
+    _dies_before_the_record(world, monkeypatch)
+    names = set(world.bucket.names)
+    world.staged.clear()
+    save()
+    assert world.states == {KEYS[0]: 'staged_missing'}
+    assert _run(world) == 'unrecorded' and world.bucket.names == names
+    world.listed.add(CID)
+    assert _run(world) == 'kept' and world.bucket.names == set()
+
+
+SHORT, LONG = (0, 6, [(1, 5)]), (0, 12, [(1, 5), (7, 11)])
+
+
+@pytest.mark.parametrize('listed', [False, True])
+@pytest.mark.parametrize('moved', [False, True])
+def test_a_longer_piece_that_was_recorded_with_the_help_of_it_keeps_it(world, monkeypatch, moved, listed):
+    """The first save dies with the shorter piece stored. The next one stores only the rest of the longer one."""
+    _pieces(world, SHORT, LONG)
+    both, world.chunks = world.chunks, world.chunks[:1]
+    _dies_before_the_record(world, monkeypatch)
+    world.chunks = both
+    if moved:  # The words of the shorter piece are now the longer one's.
+        lines = world.row['transcript_segments']
+        world.row['transcript_segments'] = [line for line in lines if KEYS[0] not in str(line['speaker_id_scope'])]
+    else:
+        del world.staged[world.name(KEYS[0])]
+    save()
+    assert world.states == {KEYS[0]: 'no_retained_text' if moved else 'staged_missing', KEYS[1]: 'saved'}
+    if listed:
+        world.listed.add(CID)
+    assert _seconds(world) == set(range(12))
+    _run(world)
+    assert _seconds(world) == set(range(12))
+
+
+def test_so_does_one_that_was_recorded_beside_a_deleted_card(world, monkeypatch):
+    _pieces(world, SHORT, LONG)
+    both, world.chunks = world.chunks, world.chunks[:1]
+    _dies_before_the_record(world, monkeypatch)
+    world.chunks = both
+    del world.staged[world.name(KEYS[0])]
+    _delete(world, (10, 12))
+    save()
+    assert world.states[KEYS[1]] == 'saved' and _seconds(world) == set(range(10))
+    world.listed.add(CID)
+    _run(world)
+    assert _seconds(world) == set(range(10))
+
+
+def test_sound_that_a_phone_sends_again_stays_until_that_is_recorded(phone, monkeypatch):
+    world = phone.world
+    _dies_before_the_record(world, monkeypatch, phone.send)
+    names, (first,) = set(world.bucket.names), _owed(world)
+    ran, record = [], go_session_audio.Save._record
+
+    def before_the_record(this):
+        others = {
+            job: world.client.rows.pop((jobs.SESSION_AUDIO_COLLECTION, job)) for job in set(_owed(world)) - {first}
+        }
+        ran.append(_run(world))
+        world.client.rows.update({(jobs.SESSION_AUDIO_COLLECTION, job): row for job, row in others.items()})
+        return record(this)
+
+    monkeypatch.setattr(go_session_audio.Save, '_record', before_the_record)
+    phone.send()
+    assert ran == ['unrecorded'] and set(world.states.values()) == {'saved'} and world.bucket.names == names
+
+
+def test_an_erasure_whose_list_cannot_be_marked_is_not_begun(world, left, monkeypatch):
+    _recording(world, 'one piece for both')
+    run, names = left(), set(world.bucket.names)
+    world.states[KEYS[0]] = 'sync_off'
+    with monkeypatch.context() as down:
+        down.setattr(record_projection_rebuild, 'mark_due', Mock(side_effect=ServiceUnavailable('synthetic')))
+        assert run() == 'retry' and world.bucket.names == names
+    steps, erase = [], go_session_audio.audio_purge.delete_generation
+    monkeypatch.setattr(record_projection_rebuild, 'mark_due', lambda *_: steps.append('marked'))
+    monkeypatch.setattr(
+        go_session_audio.audio_purge, 'delete_generation', lambda blob: steps.append('erased') or erase(blob)
+    )
+    assert run() == 'kept' and world.bucket.names == set() and steps == ['marked', 'erased', 'marked']
+
+
+def test_many_pieces_are_asked_about_in_parts(world, monkeypatch):
+    monkeypatch.setattr(go_session, 'AUDIO_PIECES_PER_CALL', 1)
+    _pieces(world, SHORT, LONG)
+    world.states.update({key: 'saved' for key in KEYS[:2]})
+    assert go_session.recorded_pieces(UID, SESSION, KEYS[:2]) == set(KEYS[:2]) and len(world.asked) == 2
 
 
 def test_what_was_recorded_before_stays_also_of_someone_left_out(world, left, monkeypatch):
@@ -324,7 +432,7 @@ def test_it_stays_owed_while_workerd_cannot_answer(world, left):
     run, names = left(), set(world.bucket.names)
     world.listed.add(CID)
     world.on_settle = Mock(side_effect=AudioListUnavailable('no list'))
-    assert run(jobs.PASSES[1]) == 'unrecorded'
+    assert run(jobs.PASSES[1]) == run(jobs.UNRECORDED_FOR) == 'unrecorded'
     world.on_settle = Mock(side_effect=GoAdmissionUnavailable('no answer'))
     assert run(jobs.PASSES[1]) == 'retry' and world.bucket.names == names and len(_owed(world)) == 1
 

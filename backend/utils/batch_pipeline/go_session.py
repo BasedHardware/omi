@@ -631,6 +631,8 @@ def recorded_pieces(uid, session, keys):
     for i in range(0, len(keys), AUDIO_PIECES_PER_CALL):
         body = {'session': session, 'keys': keys[i : i + AUDIO_PIECES_PER_CALL]}
         reply = _call('POST', AUDIO_OWNED_PATH, uid, _json_bytes(body), timeout=15)
+        if reply is not None and reply.get('version') != 1:
+            raise GoAdmissionUnavailable('recorded session pieces unavailable')
         found = (reply or {}).get('recorded')
         if not isinstance(found, list):
             return None

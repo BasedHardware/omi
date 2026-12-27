@@ -10,11 +10,12 @@ second pass in the same save cuts out what was deleted in between. The rest of t
   up. Pieces without deleted time are not read again.
 - **Audio that nobody recorded is erased later.** Each object of new sound carries the id of its save and its piece. The
   erasure job that a save writes before its first upload keeps the session too, and asks `workerd` which pieces were
-  recorded. What nobody recorded, and no save can record any more, goes; the job asks once a day for 30 days at most. A
-  legal hold, or one that cannot be read, stops it and the job stays.
+  recorded. What nobody recorded, and no save can record any more, goes. A piece that is still the session's own keeps
+  its sound, and so does any piece that was recorded with the help of it. The job asks once a day for 30 days at most,
+  and longer only while it gets no answer. A legal hold, or one that cannot be read, stops it and the job stays.
 - **A recording with an upload that its owner asked to delete is not saved at all**, whichever part of it carries the
   request, also when the request came to nothing. This is asked when a save is handed out and again when its pieces are
-  recorded, under the same lock as the owner's own privacy changes.
+  recorded. The second question is asked under the lock of the owner's own privacy changes.
 
 `workerd` hands out no save until it has a reader of those requests (`Store.DeletionRequests`). This change brings the
 question and not a reader, so no save is claimed, offered or listed with it.

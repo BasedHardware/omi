@@ -419,6 +419,7 @@ def _save_piece(save: 'Save', piece: dict) -> str:
     replaced = [(place, blob) for place, blob in own if piece_audio.reaches(place, gone)]
     if good:
         parts = piece_audio.without(parts or [], good)
+        save.leaned += [(key, blob) for place, blob in own if place in good]
     # An object with deleted time can be of a shorter piece of the same sound, which is settled and not looked at again.
     # What it holds beside that piece's words is stored again too, although they are not this piece's.
     held = piece_audio.divided([(0.0, end - start)], [place for place, _ in own])[0] if replaced else []
@@ -491,6 +492,7 @@ class Save:
         self.states: dict[str, str] = {}  # What is still to be recorded.
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
         self.unsettled: list[tuple[str, Any]] = []  # Written, and not yet recorded by workerd.
+        self.leaned: list[tuple[str, Any]] = []  # Found stored with sound of a piece that is not yet recorded.
         self.again: set[str] = set()  # Pieces with sound written in place of an earlier save's.
         self.beside: list[dict] = []  # The pieces with deleted time in them.
         self.earlier: list[Any] | None = None  # What earlier saves stored around those, once it is listed.
@@ -508,8 +510,11 @@ class Save:
     def fetch(self, item: _Piece) -> bytes:
         return fetch_session_audio(self.artifacts, item)
 
+    def put(self, start: float, pcm: bytes, created: Callable[[Any], None] = lambda _blob: None, **options: Any) -> str:
+        return piece_audio.store(self.uid, self.target, start, pcm, self.level, created, on_found=self.found, **options)
+
     def store(self, start: float, pcm: bytes, created: Callable[[Any], None]) -> str:
-        return piece_audio.store(self.uid, self.target, start, pcm, self.level, created, marks=self.marks)
+        return self.put(start, pcm, created, marks=self.marks)
 
     def store_again(self, key: str, start: float, pcm: bytes) -> str:
         """Store what an earlier save's object holds beside a deleted card, before that object is erased.
@@ -517,7 +522,7 @@ class Save:
         The conversation had this sound before this save, so no refusal that comes later erases it.
         """
         self.again.add(key)
-        return piece_audio.store(self.uid, self.target, start, pcm, self.level, lambda _blob: None)
+        return self.put(start, pcm)
 
     def others_in(self, key: str, start: float, parts: list[tuple[float, float]]) -> list[tuple[float, float]]:
         """Which of these parts of a piece hold words of another piece."""
@@ -560,9 +565,17 @@ class Save:
         self.marks = {'save': self.obligation, 'piece': key}
 
     def keep(self, written: list[tuple[str, Any]]) -> None:
-        """These objects are not this save's to erase any more."""
-        if written and self.obligation is not None:
-            session_audio_purge_jobs.keep(self.obligation, [_file(blob) for _, blob in written])
+        """No run may erase these objects any more, whichever save wrote them."""
+        files: dict[str, list[str]] = {}
+        for _, blob in written:
+            if job := (blob.metadata or {}).get('save'):
+                files.setdefault(job, []).append(_file(blob))
+        for job, names in files.items():
+            session_audio_purge_jobs.keep(job, names)
+
+    def found(self, blob: Any) -> None:
+        """This object already holds sound of the piece that is being stored, so the piece is recorded without it."""
+        self.leaned.append((self.marks['piece'], blob))
 
     def policy(self) -> tuple[str | None, str]:
         return _policy(self.client, self.uid, self.row)
@@ -599,8 +612,9 @@ class Save:
                     pass  # ``erase_unrecorded`` looks at it again.
             raise
         if taken:
-            self.keep([(key, blob) for key, blob in self.unsettled if key in states])
+            self.keep([(key, blob) for key, blob in [*self.unsettled, *self.leaned] if key in states])
             self.unsettled = [(key, blob) for key, blob in self.unsettled if key not in states]
+            self.leaned = [(key, blob) for key, blob in self.leaned if key not in states]
             return True
         if self.unsettled:
             self.erase(self.unsettled)
@@ -944,11 +958,12 @@ def _file(blob: Any) -> str:
     return blob.name.rpartition('/')[2]
 
 
-def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, Any]) -> bool:
+def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, Any]) -> bool | None:
     """Erase what an unfinished save wrote into a living conversation and workerd never recorded, for the same runner.
 
     False: ask again later. A later save of the session records what it finds, unless workerd takes no more of its
-    audio. Then nobody else would look at it again.
+    audio. Then nobody else would look at it again. While workerd takes it, a piece that is the session's own keeps its
+    sound: its staged copy can be gone, or a save is just about to record it. None: workerd cannot say.
     """
     session = save['session']
     kept: set[str] = set(save.get('kept') or [])
@@ -958,19 +973,25 @@ def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, A
     pieces = {blob.metadata['piece'] for blob in written}
     into = None if conversation_id == save['origin'] else conversation_id
     try:
-        if go_session.settle_audio(uid, session, {}, finished=False, into=into):
+        accepted = go_session.settle_audio(uid, session, {}, finished=False, into=into)
+        if accepted:
             listed = go_session.unsaved_audio(uid, session)
             if listed is not None and any(piece['key'] in pieces for piece in listed[1]):
                 return False  # The session still owes a save.
     except AudioListUnavailable:
-        return False
+        return None
     # Another save can have recorded it, and that stays, whatever happened to the session since.
     recorded = go_session.recorded_pieces(uid, session, pieces)
     if recorded is None:
-        return False
-    written = [blob for blob in written if blob.metadata['piece'] not in recorded]
+        return None
+    waiting = {
+        key for key in pieces - recorded if accepted and go_session.owns_pieces(uid, session, [key]) is not False
+    }
+    written = [blob for blob in written if blob.metadata['piece'] not in recorded | waiting]
     if written:
         with storage.audio_purge_gate(uid):
+            # Before it too: a list that names an erased object plays nothing, and a later run finds nothing to erase.
+            record_projection_rebuild.mark_due(uid, conversation_id)
             for blob in written:
                 try:
                     audio_purge.delete_generation(blob)
@@ -978,4 +999,4 @@ def erase_unrecorded(uid: str, conversation_id: str, job: str, save: dict[str, A
                     pass
         PIECES.labels('erased').inc(len({blob.metadata['piece'] for blob in written}))
         record_projection_rebuild.mark_due(uid, conversation_id)
-    return True
+    return not waiting

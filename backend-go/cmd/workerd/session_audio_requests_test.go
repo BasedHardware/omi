@@ -254,7 +254,7 @@ func TestARecordedPieceIsNamedWhateverHappenedToItsSession(t *testing.T) {
 	check := func(when, uid string, want []string) {
 		t.Helper()
 		code, reply := f.call(uid, sessionAudioOwnedPath, string(body))
-		if code != http.StatusOK || !slices.Equal(reply.Recorded, want) {
+		if code != http.StatusOK || reply.Recorded == nil || !slices.Equal(reply.Recorded, want) { // No list is no answer.
 			t.Fatalf("%s: recorded = %d %v, want %v", when, code, reply.Recorded, want)
 		}
 	}
