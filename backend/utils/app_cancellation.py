@@ -7,11 +7,14 @@ from fastapi import HTTPException
 
 from database import apps as apps_db
 from utils import stripe as billing
+from utils.billing_flags import creator_app_subscription_isolation_enabled
 
 UNCONFIRMED = 'Could not confirm cancellation for all purchases. Please try again.'
 
 
 def matches(sub: Mapping, sid: str, app_id: str, uid: str) -> bool:
+    if not creator_app_subscription_isolation_enabled():
+        return False
     labels = sub.get('metadata') or {}
     if sub.get('id') != sid or labels.get('app_id') != app_id or labels.get('uid') not in (uid, None, ''):
         return False

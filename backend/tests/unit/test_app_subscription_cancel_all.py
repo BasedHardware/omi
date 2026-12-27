@@ -432,3 +432,12 @@ def test_search_cannot_forget_an_observed_purchase(stripe_mock, monkeypatch):
     monkeypatch.setattr(stripe_utils, 'find_app_subscription_ids', lambda *args: next(hits))
     assert_unconfirmed()
     assert stripe_mock.scheduled == {'sub_1', 'sub_2'}
+
+
+def test_detail_cannot_confirm_an_issued_renewal_after_cancel(stripe_mock):
+    stripe_mock.primary = {'id': 'sub_1', 'status': 'active', 'cancel_at_period_end': True}
+    stripe_mock.scheduled.add('sub_1')
+    stripe_mock.final['sub_1'] = {'latest_invoice': {'status': 'open'}}
+    assert payment.get_app_subscription('app-1', uid='user-1')['has_cancellable_subscription']
+    stripe_mock.final.clear()
+    assert not payment.get_app_subscription('app-1', uid='user-1')['has_cancellable_subscription']

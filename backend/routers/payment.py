@@ -3403,28 +3403,26 @@ def get_app_subscription(app_id: str, uid: str = Depends(auth.get_current_user_u
             has_cancellable_subscription = True
             logger.warning('App subscription search unavailable: %s', type(error).__name__)
 
-        for subscription_id in dict.fromkeys(subscription_ids):
+        # A scheduled flag alone cannot prove that an issued renewal stopped collecting.
+        if (
+            latest_subscription
+            and latest_subscription.get('status') in stripe_utils.CANCELABLE_SUBSCRIPTION_STATUSES
+            and not latest_subscription.get('cancel_at_period_end')
+        ):
+            has_cancellable_subscription = True
+        if subscription_ids and not has_cancellable_subscription:
             try:
-                candidate = (
-                    latest_subscription
-                    if latest_subscription and latest_subscription.get('id') == subscription_id
-                    else stripe.Subscription.retrieve(subscription_id)
-                )
-            except stripe.InvalidRequestError as error:
-                if error.code == 'resource_missing' or error.http_status == 404:
-                    continue
-                logger.warning('App subscription status unavailable: %s', type(error).__name__)
+                snapshots = {}
+                for sid in dict.fromkeys(subscription_ids):
+                    sub = stripe.Subscription.retrieve(sid)
+                    if not stripe_utils.cancellation_confirmed(sub):
+                        has_cancellable_subscription = True
+                        break
+                    snapshots[sid] = sub
+                else:
+                    app_cancellation.confirmed_end(snapshots, app_id, uid)
+            except (stripe.StripeError, HTTPException):
                 has_cancellable_subscription = True
-                break
-            except stripe.error.StripeError as error:
-                logger.warning('App subscription status unavailable: %s', type(error).__name__)
-                has_cancellable_subscription = True
-                break
-            if candidate.get('status') in stripe_utils.CANCELABLE_SUBSCRIPTION_STATUSES and not candidate.get(
-                'cancel_at_period_end'
-            ):
-                has_cancellable_subscription = True
-                break
 
         if latest_subscription:
             return {
