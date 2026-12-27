@@ -27,6 +27,7 @@ from utils.batch_pipeline import cap_hold_admission as adapter
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.sync import cap_hold, cap_hold_recovery
 from utils.sync import cap_hold_reservations as reservations
+from tests.unit.test_held_content_deletion import artifacts, authority, settled_source  # noqa: F401
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
 UID = 'synthetic-owner'
@@ -444,3 +445,78 @@ def test_go_debit_keeps_pending_capacity(reservation_db):
     assert (
         reservations.open_units(UID, PERIOD, status_reader=lambda *_: pytest.fail('Python ledger read'), now=200) == 2
     )
+
+
+@pytest.mark.asyncio
+async def test_overlapping_go_pages_release_one_reservation_and_keep_original(
+    artifacts, settled_source, reservation_db, monkeypatch
+):
+    import asyncio
+    from threading import Barrier, Lock
+    from unittest.mock import Mock
+    from utils.sync import cap_hold_redrive as redrive
+    from tests.unit.test_retained_link_retry import JOB, RECEIPT, status
+
+    row, _, objects, _, snap = artifacts
+    objects.remove(row.pop('audio_parts')[0])
+    row.update(state='batch_admitted', batch_job_id=JOB, whole_audio_job=JOB, whole_audio_segments=1)
+    snap.reference.path = 'users/synthetic/stt_cap_holds/hold'
+    snap.to_dict = Mock(return_value=row.copy())
+    barrier = Barrier(2)
+
+    def terminal(*args):
+        barrier.wait(timeout=5)
+        return RECEIPT.copy()
+
+    key = ('users', 'synthetic', 'stt_cap_holds', 'hold')
+    res = ('users', 'synthetic', reservations.COLLECTION, reservations.DOCUMENT)
+    db = reservation_db
+    db.rows[key] = row.copy()
+    reservations.reserve('synthetic', 'hold', units=1, period=PERIOD, batch_job_id=JOB)
+    ref = db.document('/'.join(key))
+    current = snap.reference.get.return_value
+    current.to_dict.side_effect = lambda: dict(db.rows[key])
+    snap.reference.get.side_effect = lambda **kw: ref.get(**kw) if 'transaction' in kw else current
+    snap.reference.update.side_effect = lambda fields, **kw: db.rows[key].update(fields)
+    # The strict transaction fixture uses tuple paths, the scheduler uses strings.
+    settle = reservations.settle_go
+    tx_snap = SimpleNamespace(id=snap.id, reference=ref)
+    monkeypatch.setattr(reservations, 'settle_go', lambda uid, _, job, receipt: settle(uid, tx_snap, job, receipt))
+    monkeypatch.setattr(reservations.llm_usage, 'resolve_usage_plan_id', lambda *a, **kw: 'synthetic')
+    debit = Mock(return_value={'seconds': 1})
+    monkeypatch.setattr(reservations.backfill_usage, 'usage_updates', debit)
+    monkeypatch.setattr(reservations.monthly_usage_totals, 'queue_increment', Mock())
+    monkeypatch.setattr(reservations.speech_steps, 'record_speech_steps', Mock())
+
+    guard = Lock()
+
+    def publish(client, uid, commit):
+        with guard:
+            tx = client.transaction()
+            write = tx.set
+
+            def apply(ref, fields, **options):
+                if ref.path[2] == 'hourly_usage':
+                    # StrictFirestore has no hourly usage merge implementation.
+                    assert options == {'merge': True}
+                    assert ref.path not in client.rows
+                    return write(ref, fields)
+                return write(ref, fields, **options)
+
+            tx.set = apply
+            return commit(tx)
+
+    monkeypatch.setattr(reservations.backfill_usage, 'publish', publish)
+    monkeypatch.setattr(cap_hold_recovery.go_backfill, 'terminal_hold', terminal)
+    monkeypatch.setattr(cap_hold_recovery.go_session, 'status', lambda *args, **kw: status())
+    monkeypatch.setenv('CAP_HOLD_DURABLE_REDRIVE_ENABLED', 'true')
+    monkeypatch.setenv('CAP_HOLD_FLEET_SNAPSHOT_ENABLED', 'false')
+    monkeypatch.setattr(redrive, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(redrive, 'execution_admission_configured', lambda: False)
+    monkeypatch.setattr(redrive.store, 'discover', lambda kind, **kw: [snap] if kind == 'handoff' else [])
+    await asyncio.gather(redrive.sweep(), redrive.sweep())
+    debit.assert_called_once()
+    assert [v for k, v in db.rows.items() if len(k) == 4 and k[2] == 'hourly_usage'] == [{'seconds': 1}]
+    assert db.rows[res]['entries'] == {}
+    assert db.rows[key]['state'] == 'retained' and db.rows[key]['retained_links_complete']
+    assert objects
