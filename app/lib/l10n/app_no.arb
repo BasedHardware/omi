@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Lyden din er lagret på denne telefonen.",
     "unableToDetermineFirmwareVersion": "Kan ikke bestemme gjeldende fastvareversjon",
     "applyCodeToCurrentPlan": "Bruk på nåværende abonnement",
+    "monthlyProCodeOnly": "Denne koden gjelder månedsabonnementet på Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Koden er brukt på ditt nåværende abonnement.} refused{Koden kan ikke brukes. Sjekk koden og abonnementet som kreves.} conflict{Koden er allerede brukt, eller abonnementet ditt har allerede rabatt.} rateLimited{For mange forsøk. Vent og prøv igjen senere.} other{Koden kunne ikke brukes. Prøv igjen.}}",
     "promoCode": "Kampanjekode",
     "enterPromoCode": "Skriv inn kampanjekode",

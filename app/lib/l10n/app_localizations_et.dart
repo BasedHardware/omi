@@ -9200,6 +9200,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get applyCodeToCurrentPlan => 'Rakenda praegusele paketile';
 
   @override
+  String get monthlyProCodeOnly => 'See kood on Omi Pro kuupaketi jaoks.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Je audio staat opgeslagen op deze telefoon.",
     "unableToDetermineFirmwareVersion": "Kan de huidige firmwareversie niet bepalen",
     "applyCodeToCurrentPlan": "Toepassen op huidig abonnement",
+    "monthlyProCodeOnly": "Deze code is voor het maandabonnement van Omi Pro.",
     "subscriptionCodeResult": "{result, select, applied{Code toegepast op je huidige abonnement.} refused{Deze code kan niet worden toegepast. Controleer de code en het vereiste abonnement.} conflict{Code al gebruikt, of je abonnement heeft al korting.} rateLimited{Te veel pogingen. Wacht en probeer het later opnieuw.} other{Code kon niet worden toegepast. Probeer het opnieuw.}}",
     "promoCode": "Promotiecode",
     "enterPromoCode": "Voer promotiecode in",

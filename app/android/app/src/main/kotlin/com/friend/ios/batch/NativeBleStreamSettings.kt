@@ -7,6 +7,7 @@ interface NativeBlePreferences {
     fun string(key: String, defaultValue: String = ""): String
     fun boolean(key: String, defaultValue: Boolean = false): Boolean
     fun integer(key: String, defaultValue: Int): Int
+    fun long(key: String, defaultValue: Long = 0L): Long
 
     /** Whether a preference key exists, including a present-but-empty value. */
     fun contains(key: String): Boolean = false
@@ -24,6 +25,7 @@ internal data class NativeBleStreamConfig(
     val geolocation: String?,
     /** Account that wrote the config; empty in configs saved by older builds. */
     val uid: String = "",
+    val recordingSessionId: String? = null,
 )
 
 internal data class NativeBleStreamSettings(
@@ -92,6 +94,7 @@ internal class NativeBleStreamSettingsReader(private val prefs: NativeBlePrefere
                 json.optString("source"), json.optString("apiBaseUrl"), serviceUuid, characteristicUuid,
                 json.optString("deviceType"), json.optJSONObject("geolocation")?.toString(),
                 json.optString("uid"),
+                json.optString("recordingSessionId").takeIf { it.isNotBlank() },
             )
         }
     } catch (_: Exception) {

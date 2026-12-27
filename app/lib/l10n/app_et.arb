@@ -2954,6 +2954,7 @@
     "syncCardPausedOnPhone": "Sinu heli on selles telefonis salvestatud.",
     "unableToDetermineFirmwareVersion": "Praeguse püsivara versiooni ei õnnestunud tuvastada",
     "applyCodeToCurrentPlan": "Rakenda praegusele paketile",
+    "monthlyProCodeOnly": "See kood on Omi Pro kuupaketi jaoks.",
     "subscriptionCodeResult": "{result, select, applied{Kood rakendati sinu praegusele paketile.} refused{Seda koodi ei saa rakendada. Kontrolli koodi ja nõutavat paketti.} conflict{Koodi on juba kasutatud või paketil on juba soodustus.} rateLimited{Liiga palju katseid. Oota ja proovi hiljem uuesti.} other{Koodi ei saanud rakendada. Proovi uuesti.}}",
     "promoCode": "Sooduskood",
     "enterPromoCode": "Sisestage sooduskood",

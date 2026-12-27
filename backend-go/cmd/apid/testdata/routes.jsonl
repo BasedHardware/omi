@@ -82,7 +82,16 @@
 {"unit":"desktop","method":"GET","path":"/{$}","effect":"pure_read","auth_activity":"read_only","python_activity":"absent","mountable_in_mode":true}
 {"unit":"desktop","method":"POST","path":"/v2/agent/provision","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"desktop","method":"POST","path":"/v2/agent/vm/stop-self","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"desktop-chat","method":"POST","path":"/v2/chat/completions","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"desktop-control","method":"DELETE","path":"/v2/desktop/previews/{slug}","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
+{"unit":"desktop-control","method":"POST","path":"/v2/desktop/beta/breakglass","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
+{"unit":"desktop-control","method":"POST","path":"/v2/desktop/beta/candidates/reserve","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
+{"unit":"desktop-control","method":"POST","path":"/v2/desktop/beta/promote-candidate","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
+{"unit":"desktop-control","method":"POST","path":"/v2/desktop/channels/promote","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
+{"unit":"desktop-control","method":"POST","path":"/v2/desktop/previews/publish","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
+{"unit":"desktop-control","method":"PUT","path":"/v2/desktop/beta/admission","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
 {"unit":"desktop-prompts","method":"GET","path":"/v2/desktop/prompts","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"desktop-realtime","method":"POST","path":"/v2/realtime/usage","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"developer-cards","method":"GET","path":"/v1/dev/user/conversations","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
 {"unit":"device-diagnostics","method":"POST","path":"/v1/mobile/device-diagnostics","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"dream-cohort","method":"PUT","path":"/v1/users/release-channel","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
@@ -194,6 +203,7 @@
 {"unit":"review","method":"GET","path":"/v1/review/changes","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"review","method":"GET","path":"/v1/review/open-loops","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"review","method":"GET","path":"/v1/spaces/{sid}/changes","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"screen-admission","method":"GET","path":"/v1/screen-task/admission","effect":"read_with_cache","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"screen-frames","method":"DELETE","path":"/v1/conversations/{conversation_id}/screenshots","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"screen-frames","method":"DELETE","path":"/v1/conversations/{conversation_id}/screenshots/{frame_id}","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"screen-frames","method":"GET","path":"/v1/conversations/{conversation_id}/photos/{photo_id}/image","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
@@ -347,6 +357,12 @@
 {"unit":"userstail","method":"POST","path":"/v1/users/processing-backlog/process","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"voice-inbox","method":"GET","path":"/v1/mcp/voice-inbox/guide","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
 {"unit":"voice-inbox","method":"GET","path":"/v1/users/lead-agent","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"voice-proxy","method":"GET","path":"/download","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"voice-proxy","method":"GET","path":"/updates/latest","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"voice-proxy","method":"GET","path":"/v1/config/api-keys","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"voice-proxy","method":"GET","path":"/v1/tts/voices","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"voice-proxy","method":"GET","path":"/v1/users/voice","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
+{"unit":"voice-proxy","method":"PATCH","path":"/v1/users/voice","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"work-intents","method":"POST","path":"/v1/work-intents","effect":"mutation","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"workstream-detail","method":"GET","path":"/v1/workstreams/{workstream_id}","effect":"pure_read","auth_activity":"with_activity_hooks","python_activity":"records","mountable_in_mode":false}
 {"unit":"workstreams","method":"DELETE","path":"/v1/focus-sessions/{session_id}","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}

@@ -122,7 +122,10 @@ allowlist before any client opens.
 | conversations | 8 | 4 | 4 | 4 | 4 |
 | convwrite | 8 | 1 | 1 | 1 | 1 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
+| desktop-chat | 1 | 0 | 0 | 0 | 0 |
+| desktop-control | 7 | 0 | 0 | 0 | 0 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
+| desktop-realtime | 1 | 0 | 0 | 0 | 0 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |
 | device-diagnostics | 1 | 0 | 0 | 0 | 0 |
 | dream-cohort | 1 | 0 | 0 | 0 | 0 |
@@ -146,6 +149,7 @@ allowlist before any client opens.
 | pending-work | 1 | 0 | 0 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
+| screen-admission | 1 | 1 | 1 | 0 | 0 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | speakers | 5 | 4 | 4 | 4 | 4 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
@@ -174,6 +178,7 @@ allowlist before any client opens.
 | users | 18 | 9 | 9 | 9 | 9 |
 | userstail | 2 | 0 | 0 | 0 | 0 |
 | voice-inbox | 2 | 2 | 2 | 2 | 2 |
+| voice-proxy | 6 | 5 | 5 | 2 | 2 |
 | work-intents | 1 | 0 | 0 | 0 | 0 |
 | workstream-detail | 1 | 1 | 1 | 0 | 0 |
 | workstreams | 15 | 5 | 5 | 0 | 0 |

@@ -9070,6 +9070,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get applyCodeToCurrentPlan => '현재 요금제에 적용';
 
   @override
+  String get monthlyProCodeOnly => '이 코드는 Omi Pro 월간 요금제용입니다.';
+
+  @override
   String subscriptionCodeResult(String result) {
     String _temp0 = intl.Intl.selectLogic(
       result,

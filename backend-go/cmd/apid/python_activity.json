@@ -82,7 +82,16 @@
 {"method": "GET", "path": "/{$}", "python": "absent", "records": null}
 {"method": "POST", "path": "/v2/agent/provision", "python": "served", "records": null}
 {"method": "POST", "path": "/v2/agent/vm/stop-self", "python": "served", "records": null}
+{"method": "POST", "path": "/v2/chat/completions", "python": "served", "records": "get_current_user_uid"}
+{"method": "DELETE", "path": "/v2/desktop/previews/{slug}", "python": "served", "records": null}
+{"method": "POST", "path": "/v2/desktop/beta/breakglass", "python": "served", "records": null}
+{"method": "POST", "path": "/v2/desktop/beta/candidates/reserve", "python": "served", "records": null}
+{"method": "POST", "path": "/v2/desktop/beta/promote-candidate", "python": "served", "records": null}
+{"method": "POST", "path": "/v2/desktop/channels/promote", "python": "served", "records": null}
+{"method": "POST", "path": "/v2/desktop/previews/publish", "python": "served", "records": null}
+{"method": "PUT", "path": "/v2/desktop/beta/admission", "python": "served", "records": null}
 {"method": "GET", "path": "/v2/desktop/prompts", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v2/realtime/usage", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/dev/user/conversations", "python": "served", "records": null}
 {"method": "POST", "path": "/v1/mobile/device-diagnostics", "python": "served", "records": "get_current_user_uid"}
 {"method": "PUT", "path": "/v1/users/release-channel", "python": "served", "records": "get_current_user_uid"}
@@ -194,6 +203,7 @@
 {"method": "GET", "path": "/v1/review/changes", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/review/open-loops", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/spaces/{sid}/changes", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/screen-task/admission", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/conversations/{conversation_id}/screenshots", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/conversations/{conversation_id}/screenshots/{frame_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/conversations/{conversation_id}/photos/{photo_id}/image", "python": "served", "records": "get_current_user_uid"}
@@ -347,6 +357,12 @@
 {"method": "POST", "path": "/v1/users/processing-backlog/process", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/mcp/voice-inbox/guide", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/users/lead-agent", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/download", "python": "served", "records": null}
+{"method": "GET", "path": "/updates/latest", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/config/api-keys", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/tts/voices", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/users/voice", "python": "served", "records": "get_current_user_uid"}
+{"method": "PATCH", "path": "/v1/users/voice", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/work-intents", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/workstreams/{workstream_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/focus-sessions/{session_id}", "python": "served", "records": "get_current_user_uid"}
