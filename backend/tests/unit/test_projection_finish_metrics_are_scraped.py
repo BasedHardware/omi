@@ -17,11 +17,10 @@ Both counters are label-free, so the addition costs two series per instance.
 import re
 from pathlib import Path
 
+import yaml
 from prometheus_client import REGISTRY
 
 import utils.batch_pipeline.metrics  # noqa: F401  (registers the counters)
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 BACKEND = Path(__file__).resolve().parents[2]
 SYNC_PROFILE = BACKEND / 'deploy' / 'cloud_run_gmp_sync.yaml'
@@ -34,7 +33,7 @@ FINISH_SAMPLES = (
 
 
 def _relabels(profile):
-    config = load_cloud_run_gmp(profile)
+    config = yaml.safe_load(profile.read_text(encoding='utf-8'))
     return config['spec']['endpoints'][0]['metricRelabeling']
 
 

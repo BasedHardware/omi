@@ -1008,7 +1008,7 @@ _add(
         'database.action_item_sync.get_action_items_sync_page',
         base={'uid': UID},
         domains={'updated_since': [None, T0], 'after': [None, (T0, 'doc-1')]},
-        neutrals={'limit': _LIMIT},
+        neutrals={'limit': _LIMIT, 'budget': _BUDGET},
     )
 )
 _add(
@@ -5830,6 +5830,11 @@ for _entry in (
     DriverEntry(
         'utils.batch_pipeline.archive_followup.report',
         base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
+    ),
+    DriverEntry(
+        'database.archive_links.open_paths',
+        base={'uid': UID},
+        patchers=(lambda client: unittest.mock.patch.dict(os.environ, {'OMI_ENV_STAGE': 'prod'}),),
     ),
     DriverEntry(
         'database.archive_links.resolve',

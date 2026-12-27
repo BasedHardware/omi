@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from google.auth.credentials import AnonymousCredentials
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud import firestore
@@ -16,8 +17,6 @@ from google.cloud.firestore_v1.query import Query
 
 from database import released_memory_projection as projection
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
-
-from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 
 @pytest.fixture
@@ -366,7 +365,7 @@ def test_last_read_preserves_mcp_source_prefix_without_head_reads(store):
 
 
 def test_sync_scrape_keeps_projection_and_existing_billing_authority_counters():
-    config = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml')
+    config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
     filters = config['spec']['endpoints'][0]['metricRelabeling']
     for name in (
         'omi_memory_released_projection_total',

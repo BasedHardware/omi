@@ -138,7 +138,8 @@ def test_failed_cas_keeps_work(store):
 
 
 @pytest.mark.parametrize('partial', [True, False])
-def test_missing_generation_and_account_wipe(store, partial):
+def test_missing_generation_and_account_wipe(store, partial, monkeypatch):
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'false')
     ref = waiting(store, state='ready', ids=['source'], partial=partial)
     ref.delete = Mock(side_effect=lambda *, option: store.rows.pop(ref.path))
     b, blob = bucket()
@@ -298,6 +299,7 @@ def test_archive_metadata_leaves_existing_routes_unchanged(monkeypatch):
 
 
 def test_registration_reuses_content_without_replacing_result(monkeypatch):
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'false')
     ref = Mock()
     ref.create.side_effect = links.AlreadyExists('exists')
     monkeypatch.setattr(links, 'pending', lambda *_: ref)
@@ -309,6 +311,7 @@ def test_registration_reuses_content_without_replacing_result(monkeypatch):
 
 
 def test_provisional_expiry_replaced_at_completion(store, monkeypatch):
+    monkeypatch.setenv('AUDIO_LINK_CLEANUP_ENABLED', 'false')
     ref = Mock()
     monkeypatch.setattr(links, 'pending', lambda *a: ref)
     links.register('owner', 'bundle', PATH, None, firestore_client=store)
