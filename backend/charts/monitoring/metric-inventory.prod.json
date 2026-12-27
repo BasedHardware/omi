@@ -2500,6 +2500,7 @@
       "declared_metrics": [
         "omi_conversations_v3_backoff_owners_total",
         "omi_conversations_v3_recent_speech_blocked_total",
+        "omi_conversations_v3_reconcile_final_refusals_total",
         "cloudtasks_googleapis_com:queue_task_attempt_count",
         "logging_googleapis_com:user_omi_cloud_run_instance_start_failures",
         "logging_googleapis_com:user_omi_pipeline_firestore_contention_exhausted",
@@ -2556,6 +2557,7 @@
         "omi_sync_second_audio_disagreements_total",
         "omi_sync_second_audio_stop_failed_total",
         "omi_conversation_merge_leftover_objects_total",
+        "omi_mcp_get_conversations_read_failures_total",
         "omi_conversation_merge_needs_person_total",
         "omi_mcp_get_conversations_results_total",
         "omi_sync_conversation_erasure_passes_total"

@@ -17,44 +17,36 @@ func ownerCase(id string) bool {
 }
 
 func memoryCase(id string) bool {
-	return ownerCase(id) || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
+	return ownerCase(id) || strings.HasPrefix(id, "convwrite-") || strings.HasPrefix(id, "memory-list-") || strings.HasPrefix(id, "memory-history-") || strings.HasPrefix(id, "memory-search-")
 }
 
 // The SDK's implicit emulator connection bypasses accounting. Keep the
 // explicit loopback endpoint supplied to docstore.Open.
-func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
+func memoryCosts(t *testing.T, c parityCase) []docstore.Accounting {
 	t.Helper()
+	id := c.ID
 	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
-	var c struct {
-		Then struct {
-			Cost struct {
-				Reads int `json:"firestore_reads"`
-			} `json:"cost"`
-		} `json:"then"`
+	wantWrites := c.Then.Cost.Writes
+	if strings.HasPrefix(id, "convwrite-") {
+		wantWrites = actionWrites(t, c)
 	}
-	if err := json.Unmarshal(raw, &c); err != nil {
-		t.Fatal(err)
-	}
-	var reads atomic.Int64
+	var reads, writes atomic.Int64
 	t.Cleanup(func() {
-		if taskCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
-			t.Errorf("read budget exceeded: %d > %d", reads.Load(), c.Then.Cost.Reads)
+		if (strings.HasPrefix(id, "convwrite-") || taskCase(id) || ownerCase(id) || taskIntegrationCase(id)) && reads.Load() > int64(c.Then.Cost.Reads) {
+			t.Errorf("read budget exceeded on %s: %d > %d", id, reads.Load(), c.Then.Cost.Reads)
 		}
-		if ownerCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
-			t.Errorf("Firestore reads exceed Python on %s", id)
-		}
-		if taskIntegrationCase(id) && reads.Load() > int64(c.Then.Cost.Reads) {
-			t.Errorf("task integration reads exceed Python budget")
+		if strings.HasPrefix(id, "convwrite-") && writes.Load() != int64(wantWrites) {
+			t.Errorf("commit count mismatch: %d writes, want %d", writes.Load(), wantWrites)
 		}
 		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
 	})
 	return []docstore.Accounting{{
 		Enabled: func(context.Context) bool { return true },
 		Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
-		Write:   func(_, _, _ string) {},
+		Write:   func(_, _, _ string) { writes.Add(1) },
 	}}
 }
 
@@ -65,18 +57,7 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if !memoryCase(id) && !taskCase(id) && !taskIntegrationCase(id) {
 		return
 	}
-	if taskIntegrationCase(id) {
-		for h := range got.Header() {
-			if _, ok := want.Headers[strings.ToLower(h)]; !ok && !strings.EqualFold(h, "Content-Length") {
-				t.Errorf("unexpected response header %s", h)
-			}
-		}
-	}
-	for _, h := range []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
-		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
-			t.Errorf("unexpected header %s", h)
-		}
-	}
+	checkWireHeaders(t, id, got, want)
 	if want.Status == 204 {
 		if got.Body.Len() != 0 {
 			t.Error("expected empty 204 response")
@@ -99,10 +80,7 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 		t.Fatal(err)
 	}
 	peopleReadEffects(t, id, want)
-	expected := c.Then
-	if c.ExpectGo != nil {
-		expected = c.ExpectGo
-	}
+	expected := c.expected()
 	if id == "owner-people-people-foreignsample" {
 		omitForeignLink(t, expected.Body)
 		omitForeignLink(t, want.Body)
@@ -112,6 +90,22 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 		omitRecapFields(want.Body)
 	}
 	if !same(t, in.mask(body), expected.Body) {
-		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, expected.Body))
+		t.Errorf("wire body\n  go: %s\n  expected: %s", compact(t, in.mask(body)), compact(t, expected.Body))
+	}
+}
+
+func checkWireHeaders(t *testing.T, id string, got *httptest.ResponseRecorder, want *outcome) {
+	t.Helper()
+	if taskIntegrationCase(id) {
+		for h := range got.Header() {
+			if _, ok := want.Headers[strings.ToLower(h)]; !ok && !strings.EqualFold(h, "Content-Length") {
+				t.Errorf("unexpected response header %s", h)
+			}
+		}
+	}
+	for _, h := range []string{"x-omi-lock-reason", "cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
+		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
+			t.Errorf("unexpected header %s", h)
+		}
 	}
 }

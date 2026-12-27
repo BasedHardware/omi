@@ -119,6 +119,7 @@ allowlist before any client opens.
 | candidate-create | 2 | 0 | 0 | 0 | 0 |
 | chat-sessions | 9 | 5 | 5 | 5 | 5 |
 | conversations | 8 | 4 | 4 | 4 | 4 |
+| convwrite | 7 | 0 | 0 | 0 | 0 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
 | developer-cards | 1 | 0 | 0 | 0 | 0 |

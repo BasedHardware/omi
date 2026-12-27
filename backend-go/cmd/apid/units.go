@@ -170,13 +170,20 @@ func (b *batch) chats() (apix.Unit, error) {
 	return chatsessions.Unit(s, s), nil
 }
 
-func (b *batch) conversations() (apix.Unit, error) {
+func (b *batch) initConversationReads() error {
 	if b.metrics != nil && b.conversationReads == nil {
 		m, err := conversationviews.NewReadMetrics(b.metrics)
 		if err != nil {
-			return apix.Unit{}, err
+			return err
 		}
 		b.conversationReads = m
+	}
+	return nil
+}
+
+func (b *batch) conversations() (apix.Unit, error) {
+	if err := b.initConversationReads(); err != nil {
+		return apix.Unit{}, err
 	}
 	list := b.listConfig()
 	list.Redis = homemode.RedisExists(b.redis)
