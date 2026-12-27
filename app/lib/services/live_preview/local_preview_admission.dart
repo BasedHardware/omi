@@ -353,8 +353,9 @@ class LocalPreviewAdmission {
       _flush(send);
     }
     if (effective != admitted) _set(effective);
-    // An undeclared socket's `ready` is no answer to a request.
-    if (socketDeclared && leftOutByTour) {
+    // An undeclared socket's `ready` is no answer to a request, and neither is a renewal on the socket
+    // the tour refused: only a replacement's answer ends the words after the tour.
+    if (socketDeclared && !_refusedForSocket && leftOutByTour) {
       leftOutByTour = false;
       onChanged();
     }

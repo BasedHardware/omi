@@ -1682,7 +1682,8 @@ class CaptureController extends ChangeNotifier
     _lastPendantPacketUs = null;
     _liveSocketIdentity = null;
     _pausedRecording = null;
-    liveWordsRoute.begin();
+    // The details of the connected Omi arrive on the connection already resolved, and nothing resolves it again.
+    if (!sameCapture || !_socketRouteCurrent) liveWordsRoute.begin();
     _captureSttRevision = null;
     _mobileStandardBatch?.authorize(false);
     if (activeRecordingId case final id?) onMobileBatchCaptureEnded?.call(id);
