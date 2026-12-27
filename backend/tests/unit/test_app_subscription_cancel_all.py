@@ -37,6 +37,12 @@ def stripe_mock(monkeypatch):
         scheduled=set(),
         unconfirmed=set(),
         fixed_end={},
+        final={},
+        invoices=set(),
+        siblings=[],
+        reads=[],
+        labels={},
+        owners={},
     )
 
     def search(query, limit=None):
@@ -53,15 +59,39 @@ def stripe_mock(monkeypatch):
             state.scheduled.add(sub_id)
         return retrieve(sub_id)
 
-    def retrieve(sub_id):
+    def retrieve(sub_id, **params):
+        state.reads.append((sub_id, len(state.modified)))
         return {
+            'id': sub_id,
+            'latest_invoice': {'status': 'paid'},
+            'items': {'data': [{'price': {'id': 'price_app', 'product': 'prod_app'}}]},
             'status': state.recorded_status.get(sub_id, 'active'),
-            'metadata': {'uid': 'user-1', 'app_id': 'app-1'},
+            'metadata': state.labels.get(sub_id, {'uid': 'user-1', 'app_id': 'app-1'}),
             'cancel_at_period_end': sub_id in state.scheduled,
             'cancel_at': state.fixed_end.get(sub_id),
             'current_period_end': 1800000000 if sub_id == 'sub_1' else 1900000000,
+            **(state.final.get(sub_id, {}) if params else {}),
         }
 
+    monkeypatch.setattr(
+        stripe.Invoice,
+        'list',
+        lambda subscription, status, limit: SimpleNamespace(
+            data=[{}] if (subscription, status) in state.invoices else []
+        ),
+    )
+    monkeypatch.setattr(
+        stripe.Price,
+        'list',
+        lambda **kw: SimpleNamespace(auto_paging_iter=lambda: iter([{'id': 'price_app'}, {'id': 'price_old'}])),
+    )
+    monkeypatch.setattr(
+        stripe.Subscription,
+        'list',
+        lambda price, **kw: SimpleNamespace(
+            auto_paging_iter=lambda: iter(state.siblings if price == 'price_old' else [])
+        ),
+    )
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_x')
     monkeypatch.setattr(stripe_utils.stripe.Subscription, 'search', staticmethod(search))
     monkeypatch.setattr(stripe_utils.stripe.Subscription, 'modify', staticmethod(modify))
@@ -72,6 +102,7 @@ def stripe_mock(monkeypatch):
     )
     monkeypatch.setattr(payment, 'find_app_subscription', lambda *a, **k: state.primary)
     monkeypatch.setattr(payment.apps_db, 'get_paid_app_subscription_ids', lambda *a: state.recorded)
+    monkeypatch.setattr(payment.apps_db, 'paid_app_receipt_owners', lambda app, sid: state.owners.get(sid, []))
     state.primary = None
     state.recorded_status = {}
     return state
@@ -216,7 +247,7 @@ def test_duplicate_unconfirmed_then_retry_skips_the_confirmed_purchase(stripe_mo
 
     with pytest.raises(HTTPException) as exc:
         payment.cancel_app_subscription('app-1', uid='user-1')
-    assert exc.value.status_code == 503
+    assert exc.value.status_code == 409
     assert stripe_mock.scheduled == {'sub_1'}
 
     stripe_mock.unconfirmed.clear()
@@ -294,3 +325,110 @@ def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monke
         asyncio.run(payment.stripe_webhook(_Request(), 'sig'))
     assert exc.value.status_code == 503
     assert granted == [('app-1', 'user-1', None)]
+
+
+def assert_unconfirmed():
+    with pytest.raises(HTTPException) as error:
+        payment.cancel_app_subscription('app-1', uid='user-1')
+    assert error.value.status_code == 409
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'cancel_at_period_end': False},
+        {'id': 'other'},
+        {'metadata': {'uid': 'other', 'app_id': 'app-1'}},
+        {'latest_invoice': {'status': 'open'}},
+        {'latest_invoice': {'status': 'draft'}},
+        {'latest_invoice': 'in_unexpanded'},
+        {'latest_invoice': None},
+        {'cancel_at': 2000000000},
+        {'current_period_end': 2000000000},
+    ],
+)
+def test_recheck_each_purchase_after_last_write(stripe_mock, change):
+    stripe_mock.search = [_Sub(id=sid, status='active') for sid in ('sub_1', 'sub_2')]
+    stripe_mock.final['sub_1'] = change
+    assert_unconfirmed()
+    assert ('sub_1', 2) in stripe_mock.reads and ('sub_2', 2) in stripe_mock.reads
+
+
+@pytest.mark.parametrize('status', ['draft', 'open'])
+def test_older_outstanding_invoice_prevents_confirmation(stripe_mock, status):
+    stripe_mock.search = [_Sub(id='sub_1', status='active')]
+    stripe_mock.invoices.add(('sub_1', status))
+    assert_unconfirmed()
+
+
+def test_receipt_arriving_during_cancel_needs_another_confirmation(stripe_mock, monkeypatch):
+    stripe_mock.search = [_Sub(id='sub_1', status='active')]
+    monkeypatch.setattr(
+        payment.apps_db, 'get_paid_app_subscription_ids', lambda *args: ['sub_new'] if stripe_mock.modified else []
+    )
+    assert_unconfirmed()
+    assert stripe_mock.scheduled == {'sub_1'}
+
+
+def test_receipt_cannot_authorize_unlabelled_purchase(stripe_mock):
+    stripe_mock.recorded = ['sub_1']
+    stripe_mock.labels['sub_1'] = {'uid': 'user-1'}
+    assert_unconfirmed()
+    assert not stripe_mock.modified
+
+
+def test_search_misses_sibling_on_older_price_after_first_page(stripe_mock):
+    stripe_mock.recorded = ['sub_1']
+    stripe_mock.search = [_Sub(id='sub_1', status='active')]
+    stripe_mock.siblings = [{'id': str(n), 'status': 'active', 'metadata': {'uid': 'other'}} for n in range(100)]
+    stripe_mock.siblings.append({'id': 'sub_2', 'status': 'active', 'metadata': {'uid': 'user-1', 'app_id': 'app-1'}})
+    assert_unconfirmed()
+    assert stripe_mock.scheduled == {'sub_1'}
+
+
+@pytest.mark.parametrize('missing', [True, False])
+def test_final_read_never_confirms_missing_or_unavailable_purchase(stripe_mock, monkeypatch, missing):
+    stripe_mock.search = [_Sub(id='sub_1', status='active')]
+    original = stripe.Subscription.retrieve
+
+    def retrieve(sid, **kwargs):
+        if kwargs.get('expand'):
+            if missing:
+                raise stripe.InvalidRequestError('fixture', param='id', code='resource_missing')
+            raise stripe.APIError('fixture')
+        return original(sid)
+
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', retrieve)
+    with pytest.raises(HTTPException) as error:
+        payment.cancel_app_subscription('app-1', uid='user-1')
+    assert error.value.status_code == (409 if missing else 503)
+
+
+def test_final_read_proves_a_terminal_subscription(stripe_mock):
+    stripe_mock.recorded = ['sub_1']
+    stripe_mock.final['sub_1'] = {'status': 'canceled', 'cancel_at_period_end': False}
+    result = payment.cancel_app_subscription('app-1', uid='user-1')
+    assert result['current_period_end'] is None and not result['cancel_at_period_end']
+
+
+def test_only_unique_receipt_can_supply_a_missing_payer(stripe_mock):
+    stripe_mock.recorded = ['sub_1', 'sub_2']
+    stripe_mock.labels = {sid: {'app_id': 'app-1'} for sid in stripe_mock.recorded}
+    stripe_mock.owners = {'sub_1': ['user-1'], 'sub_2': ['user-1', 'other']}
+    assert_unconfirmed()
+    assert stripe_mock.scheduled == {'sub_1'}
+    stripe_mock.recorded = ['sub_1']
+    assert payment.cancel_app_subscription('app-1', uid='user-1')['status'] == 'success'
+
+
+def test_ended_card_keeps_cancel_when_search_fails(stripe_mock):
+    stripe_mock.primary = {'id': 'sub_1', 'status': 'canceled'}
+    stripe_mock.search_unavailable = True
+    assert payment.get_app_subscription('app-1', uid='user-1')['has_cancellable_subscription']
+
+
+def test_search_cannot_forget_an_observed_purchase(stripe_mock, monkeypatch):
+    hits = iter([['sub_1', 'sub_2'], ['sub_1']])
+    monkeypatch.setattr(stripe_utils, 'find_app_subscription_ids', lambda *args: next(hits))
+    assert_unconfirmed()
+    assert stripe_mock.scheduled == {'sub_1', 'sub_2'}

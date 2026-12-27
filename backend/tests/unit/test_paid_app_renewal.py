@@ -22,6 +22,7 @@ os.environ.setdefault("PINECONE_API_KEY", "test-pinecone-key-not-real")
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -186,8 +187,30 @@ def test_a_live_subscription_can_be_cancelled_when_the_entitlement_cache_is_cold
     monkeypatch.setattr(
         payment.stripe.Subscription,
         'retrieve',
-        lambda sub_id: {'status': 'active', 'metadata': {'uid': 'user-1', 'app_id': 'app-1'}},
+        lambda sub_id, **kwargs: {
+            'id': sub_id,
+            'status': 'active',
+            'metadata': {'uid': 'user-1', 'app_id': 'app-1'},
+            'latest_invoice': {'status': 'paid'},
+            'current_period_end': 1800000000,
+            'cancel_at_period_end': bool(cancelled),
+            'items': {'data': [{'price': {'product': 'prod_app'}}]},
+        },
     )
+    monkeypatch.setattr(payment.stripe.Invoice, 'list', lambda **kwargs: SimpleNamespace(data=[]))
+    monkeypatch.setattr(
+        payment.stripe.Price,
+        'list',
+        lambda **kwargs: SimpleNamespace(auto_paging_iter=lambda: iter([{'id': 'price_app'}])),
+    )
+    monkeypatch.setattr(
+        payment.stripe.Subscription,
+        'list',
+        lambda **kwargs: SimpleNamespace(
+            auto_paging_iter=lambda: iter([payment.stripe.Subscription.retrieve('sub_1')])
+        ),
+    )
+    monkeypatch.setattr(payment.apps_db, 'paid_app_receipt_owners', lambda *a: [])
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', _modify)
     monkeypatch.setattr(payment.apps_db, 'get_paid_app_subscription_ids', lambda uid, app_id: [])
 
