@@ -32,4 +32,33 @@ class NativeBatchUploadStateTest {
         assertFalse(NativeBatchUploadState.accountMatches("owner-a", "owner-a", "owner-b", "owner-a"))
         assertFalse(NativeBatchUploadState.accountMatches("owner-a", "owner-a", "owner-a", "owner-b"))
     }
+
+    @Test fun `upload permission preserves 64-bit grant expiry without 32-bit truncation`() {
+        val nowMs = 1_766_850_000_000L
+        val validGrantMs = nowMs + 60_000L
+        val expiredGrantMs = nowMs - 1L
+        val payload = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"sub":"owner-a","exp":2000000000}""".toByteArray(Charsets.UTF_8))
+        val token = "header.$payload.sig"
+
+        fun prefs(grantExpiresAtMs: Long) = object : NativeBlePreferences {
+            private val values = mapOf<String, Any>(
+                "uid" to "owner-a",
+                "autoSyncOfflineRecordings" to true,
+                "nativeBackgroundPrivateCloudSyncEnabled" to true,
+                "nativeBackgroundPrivateCloudSyncUid" to "owner-a",
+                "customSttConfig" to "",
+                "nativeLocalPreviewGrantUid" to "owner-a",
+                "nativeLocalPreviewGrantExpiresAtMs" to grantExpiresAtMs,
+            )
+            override fun string(key: String, defaultValue: String) = values[key] as? String ?: defaultValue
+            override fun boolean(key: String, defaultValue: Boolean) = values[key] as? Boolean ?: defaultValue
+            override fun integer(key: String, defaultValue: Int) = (values[key] as? Number)?.toInt() ?: defaultValue
+            override fun long(key: String, defaultValue: Long) = (values[key] as? Number)?.toLong() ?: defaultValue
+        }
+
+        assertTrue(AndroidBackgroundBatchUploadWorker.uploadPermitted(prefs(validGrantMs), "owner-a", "owner-a", token, nowMs))
+        assertFalse(AndroidBackgroundBatchUploadWorker.uploadPermitted(prefs(expiredGrantMs), "owner-a", "owner-a", token, nowMs))
+        assertFalse(AndroidBackgroundBatchUploadWorker.uploadPermitted(prefs(nowMs), "owner-a", "owner-a", token, nowMs))
+    }
 }

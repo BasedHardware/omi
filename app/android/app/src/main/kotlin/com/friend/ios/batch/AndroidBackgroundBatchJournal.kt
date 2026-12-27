@@ -2,10 +2,10 @@ package com.friend.ios.batch
 
 import android.os.StatFs
 import org.json.JSONObject
+import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
-import java.nio.channels.FileChannel
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -26,38 +26,48 @@ internal class AndroidBackgroundBatchJournal(
         const val MAX_FILES = 4096
         const val MIN_FREE_BYTES = 512L * 1024 * 1024
         const val MAX_SECONDS = 60L
-        const val FPS = 50L
         const val MAX_FRAME_BYTES = 1275
-        private const val CHECKPOINT_FRAMES = 50L
     }
 
-    private val fileName = "audio_omimobilebatch${UUID.randomUUID().toString().replace("-", "")}_${codec}_16000_1_fs320_$startEpochSeconds.bin"
+    private val frameSize: Int = when (codec) {
+        "opus" -> 160
+        "opus_fs320" -> 320
+        else -> throw IllegalArgumentException("Unsupported batch journal codec: $codec")
+    }
+    private val framesPerSecond: Long = when (codec) {
+        "opus" -> 100L
+        "opus_fs320" -> 50L
+        else -> throw IllegalArgumentException("Unsupported batch journal codec: $codec")
+    }
+
+    private val fileName = "audio_omimobilebatch${UUID.randomUUID().toString().replace("-", "")}_${codec}_16000_1_fs${frameSize}_$startEpochSeconds.bin"
     private val batchDevice = "omimobilebatch${fileName.substringAfter("audio_omimobilebatch").substringBefore('_')}"
     private val audio = File(directory, fileName)
     private val journal = File(directory, "$fileName.batch-journal")
     private val digest = MessageDigest.getInstance("SHA-256")
     private var output: RandomAccessFile? = null
-    private var heldLock: FileChannel? = null
+    private var heldLock: Closeable? = null
     private var lastCheckpointMs = nowMs()
     private var frames = 0L
     private var bytes = 0L
     private var sealed = false
+    var sealReason: String? = null
+        private set
 
     init {
         require(ownerUid.isNotBlank())
         require(recordingSessionId.isNotBlank())
-        require(codec == "opus" || codec == "opus_fs320")
         require(deviceId.isNotBlank())
     }
 
     val file: File get() = audio
     val isOpen: Boolean get() = output != null && !sealed
 
-    /** Returns false on admission or disk failure; callers still route this frame live. */
+    /** Returns false on admission, duration rotation, or disk failure. */
     @Synchronized
     fun append(frame: ByteArray): Boolean {
         if (sealed || frame.isEmpty() || frame.size > MAX_FRAME_BYTES) return false
-        if (frames >= MAX_SECONDS * FPS || (frames > 0 && nowMs() - startEpochSeconds * 1000 >= MAX_SECONDS * 1000)) {
+        if (frames >= MAX_SECONDS * framesPerSecond || (frames > 0 && nowMs() - startEpochSeconds * 1000 >= MAX_SECONDS * 1000)) {
             seal("duration")
             return false
         }
@@ -69,27 +79,25 @@ internal class AndroidBackgroundBatchJournal(
             encoded[2] = (frame.size ushr 16).toByte()
             encoded[3] = (frame.size ushr 24).toByte()
             frame.copyInto(encoded, 4)
-            RandomAccessFile(File(directory, ".budget.lock"), "rw").channel.use { channel ->
-                channel.lock().use {
-                    if (!hasBudget(encoded.size.toLong())) {
-                        seal("disk_budget")
-                        return false
-                    }
-                    val before = output!!.length()
-                    try {
-                        output!!.write(encoded)
-                    } catch (_: Exception) {
-                        output!!.setLength(before)
-                        output!!.fd.sync()
-                        seal("write_error")
-                        return false
-                    }
+            NativeBatchFileFlock.lock(File(directory, ".budget.lock")).use {
+                if (!hasBudget(encoded.size.toLong())) {
+                    seal("disk_budget")
+                    return false
+                }
+                val before = output!!.length()
+                try {
+                    output!!.write(encoded)
+                } catch (_: Exception) {
+                    output!!.setLength(before)
+                    output!!.fd.sync()
+                    seal("write_error")
+                    return false
                 }
             }
             digest.update(encoded)
             frames += 1
             bytes += encoded.size
-            if (frames % CHECKPOINT_FRAMES == 0L || nowMs() - lastCheckpointMs >= 1000L) {
+            if (frames % framesPerSecond == 0L || nowMs() - lastCheckpointMs >= 1000L) {
                 output!!.fd.sync()
                 checkpoint()
             }
@@ -104,6 +112,7 @@ internal class AndroidBackgroundBatchJournal(
     fun seal(reason: String) {
         if (sealed) return
         sealed = true
+        sealReason = reason
         try {
             output?.fd?.sync()
             if (frames > 0) checkpoint()
@@ -121,18 +130,16 @@ internal class AndroidBackgroundBatchJournal(
         if (output != null) return
         directory.mkdirs()
         val budgetFile = File(directory, ".budget.lock")
-        RandomAccessFile(budgetFile, "rw").channel.use { channel ->
-            channel.lock().use {
-                if (!hasBudget(0)) {
-                    throw IllegalStateException("batch journal disk budget exhausted")
-                }
-                // Publish the owner-stamped sidecar durably before creating or writing frame zero.
-                writeJournal()
-                val lockFile = File(audio.path + ".lock")
-                heldLock = RandomAccessFile(lockFile, "rw").channel.also { it.lock() }
-                output = openAudio(audio)
-                lastCheckpointMs = nowMs()
+        NativeBatchFileFlock.lock(budgetFile).use {
+            if (!hasBudget(0)) {
+                throw IllegalStateException("batch journal disk budget exhausted")
             }
+            // Publish the owner-stamped sidecar durably before creating or writing frame zero.
+            writeJournal()
+            val lockFile = File(audio.path + ".lock")
+            heldLock = NativeBatchFileFlock.lock(lockFile)
+            output = openAudio(audio)
+            lastCheckpointMs = nowMs()
         }
     }
 
@@ -173,14 +180,14 @@ internal class AndroidBackgroundBatchJournal(
             .put("captured_on_device_only", if (keptOnDevice) false else JSONObject.NULL)
             .put("kept_for_allowance", keptOnDevice)
             .put("file_path", fileName)
-            .put("seconds", ((frames + FPS - 1) / FPS).coerceAtLeast(1))
+            .put("seconds", ((frames + framesPerSecond - 1) / framesPerSecond).coerceAtLeast(1))
             .put("device", batchDevice)
             .put("device_model", "Omi")
             .put("storage_offset", 0)
             .put("storage_total_bytes", bytes)
             .put("file_num", 1)
             .put("total_frames", frames)
-            .put("frame_size", 320)
+            .put("frame_size", frameSize)
             .put("synced_frame_offset", 0)
             .put("recording_session_id", recordingSessionId)
             .put("owner_uid", ownerUid)
@@ -190,12 +197,6 @@ internal class AndroidBackgroundBatchJournal(
             value.put("job_id", jobId).put("syncJobId", jobId).put("uploaded_at", nowMs() / 1000)
         }
         return value
-    }
-
-    /** Persist uploader state while the caller holds the cross-engine file lock. */
-    @Synchronized
-    fun recordUploadJob(jobId: String) {
-        checkpoint(jobId = jobId)
     }
 
     @Synchronized

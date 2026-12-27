@@ -5,6 +5,7 @@ import com.friend.ios.BuildConfig
 import com.friend.ios.ble.OmiBleManager
 
 import android.content.Context
+import android.os.StatFs
 import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -29,6 +30,7 @@ class OmiBackgroundAudioStreamer internal constructor(
     private val renewToken: (uid: String, onResult: (String?) -> Unit) -> Unit,
     private val lock: Any = Any(),
     private val dispatchUpload: (file: File, connected: Boolean) -> Unit = { _, _ -> },
+    private val availableBytes: (File) -> Long = { StatFs(it.absolutePath).availableBytes },
 ) {
     constructor(context: Context) : this(
         SharedPreferencesValues(context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)),
@@ -203,6 +205,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             }
             return
         }
+        var socketToClose: WebSocket? = null
         synchronized(lock) {
             // Publish activation before re-reading gates. A racing disabled callback either
             // stops this state, or this callback observes the gate before opening a socket.
@@ -219,29 +222,39 @@ class OmiBackgroundAudioStreamer internal constructor(
             val config = settings.config
             if (!config.deviceId.equals(address, ignoreCase = true) ||
                 !matches(config, serviceUuid, characteristicUuid)) {
-                hasNativeState = activeSettings != null
+                hasNativeState = activeSettings != null || batchJournal != null
                 return
             }
 
             val frames = transformFrames(config, value)
             if (frames.isEmpty()) {
-                hasNativeState = activeSettings != null
+                hasNativeState = activeSettings != null || batchJournal != null
                 return
             }
             // Re-read immediately before admission. This protects the sink
             // against a policy transition while config/frame extraction ran.
             val currentAdmission = CaptureAdmissionPolicy.load(preferences)
             if (!currentAdmission.permits(admission.revision)) {
-                hasNativeState = activeSettings != null
+                hasNativeState = activeSettings != null || batchJournal != null
                 return
             }
-            ensureSocket(settings)
-            countUndelivered()
+            var countedUndelivered = false
             for (frame in frames) {
-                appendBatchJournalIfAdmitted(settings, frame)
+                if (appendBatchJournalIfAdmitted(settings, frame)) {
+                    if (socket != null || activeSettings != null || pendingFrames.isNotEmpty()) {
+                        socketToClose = closeLiveSocketLocked("batch_journal_active") ?: socketToClose
+                    }
+                    continue
+                }
+                ensureSocket(settings)
+                if (!countedUndelivered) {
+                    countUndelivered()
+                    countedUndelivered = true
+                }
                 sendOrQueue(frame, admission)
             }
         }
+        socketToClose?.close(1000, "batch_journal_active")
         dispatchRenewal()
     }
 
@@ -256,45 +269,74 @@ class OmiBackgroundAudioStreamer internal constructor(
         }
     }
 
-    private fun appendBatchJournalIfAdmitted(settings: NativeBleStreamSettings, frame: ByteArray) {
+    // Caller holds lock. Tears down an idle live socket when batch journaling takes over.
+    private fun closeLiveSocketLocked(reason: String): WebSocket? {
+        val socketToClose = socket
+        if (socketToClose != null) {
+            log(Log.INFO, "Closing background transcription websocket ($reason)")
+        }
+        forgetSocket()
+        activeSettings = null
+        renewal = null
+        pendingFrames.clear()
+        undeliveredMs = 0L
+        return socketToClose
+    }
+
+    private fun openBatchJournal(
+        directory: File,
+        settings: NativeBleStreamSettings,
+        session: String,
+    ): AndroidBackgroundBatchJournal? = try {
+        AndroidBackgroundBatchJournal(
+            directory = directory,
+            ownerUid = settings.uid,
+            recordingSessionId = session,
+            codec = settings.config.codec,
+            deviceId = settings.config.deviceId,
+            startEpochSeconds = nowMs() / 1000,
+            nowMs = nowMs,
+            availableBytes = { availableBytes(directory) },
+        ).also { batchJournal = it }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun appendBatchJournalIfAdmitted(settings: NativeBleStreamSettings, frame: ByteArray): Boolean {
         if (!journalAdmissionAllowed(settings)) {
             sealBatchJournal("admission_closed")
-            return
+            return false
         }
-        val session = settings.config.recordingSessionId ?: return
-        val directory = preferences.string("batchAudioDir")
-        if (directory.isBlank()) return
+        val session = settings.config.recordingSessionId ?: return false
+        val directoryPath = preferences.string("batchAudioDir")
+        if (directoryPath.isBlank()) return false
+        val directory = File(directoryPath)
         var journal = batchJournal
         if (journal != null && (!journal.isOpen ||
                 journal.ownerUid != settings.uid ||
                 journal.recordingSessionId != session ||
                 journal.codec != settings.config.codec ||
-                journal.file.parentFile?.absolutePath != File(directory).absolutePath)) {
+                journal.file.parentFile?.absolutePath != directory.absolutePath)) {
             sealBatchJournal("journal_rotated")
             journal = null
         }
         if (journal == null) {
-            journal = try {
-                AndroidBackgroundBatchJournal(
-                    directory = File(directory),
-                    ownerUid = settings.uid,
-                    recordingSessionId = session,
-                    codec = settings.config.codec,
-                    deviceId = settings.config.deviceId,
-                    startEpochSeconds = nowMs() / 1000,
-                    nowMs = nowMs,
-                ).also { batchJournal = it }
-            } catch (_: Exception) {
-                return
-            }
+            journal = openBatchJournal(directory, settings, session) ?: return false
         }
-        if (!journal.append(frame)) {
-            sealBatchJournal("write_or_duration")
+        if (journal.append(frame)) return true
+        if (!journal.isOpen && journal.sealReason == "duration") {
+            sealBatchJournal("duration")
+            val nextJournal = openBatchJournal(directory, settings, session) ?: return false
+            if (nextJournal.append(frame)) return true
+            sealBatchJournal(nextJournal.sealReason ?: "write_error")
+            return false
         }
+        sealBatchJournal(journal.sealReason ?: "write_error")
+        return false
     }
 
     private fun journalAdmissionAllowed(settings: NativeBleStreamSettings): Boolean {
-        val grantExpiry = preferences.integer("nativeLocalPreviewGrantExpiresAtMs", 0).toLong()
+        val grantExpiry = preferences.long("nativeLocalPreviewGrantExpiresAtMs", 0L)
         return preferences.boolean("androidBgBatchJournalEnabled") &&
             settings.config.codec in listOf("opus", "opus_fs320") &&
             settings.config.recordingSessionId?.isNotBlank() == true &&

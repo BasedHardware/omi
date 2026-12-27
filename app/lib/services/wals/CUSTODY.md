@@ -16,11 +16,12 @@ actions authorize deletion.
 The Android background batch journal is a narrow exception to the uploader rule below: while
 Flutter is absent, the native BLE service may append sealed Opus batches and its WorkManager worker
 may upload and poll those batches. It uses the same app-private batch directory and WAL sidecar
-format. Both native and Flutter acquire `<file_path>.lock` before upload, recovery, or deletion, so
-only one engine owns a batch at a time. The native worker parks files when owner, token, cached
-sync policy, or network checks fail. It deletes only after a validated `completed`/`synced` job
-receipt. `android_bg_batch_journal_enabled` starts off pending David's Dec 16 battery gate and
-real-device Android measurement.
+format. Both native (Android JNI) and Flutter (Dart FFI) acquire OS `flock(2)` open-file-description
+locks on `<file_path>.lock` before upload, recovery, or deletion and on `.budget.lock` for shared
+budget admission, so only one engine owns a batch at a time even within the same Android process.
+The native worker parks files when owner, token, cached sync policy, or network checks fail. It
+deletes only after a validated `completed`/`synced` job receipt. `android_bg_batch_journal_enabled`
+starts off pending David's Dec 16 battery gate and real-device Android measurement.
 
 There are exactly three audio paths:
 

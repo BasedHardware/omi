@@ -1,59 +1,226 @@
+// Owns cross-engine batch journal locking on the Dart side via POSIX flock(2).
+// Enforces open-file-description mutual exclusion with Android JNI flock(2)
+// (not process-scoped fcntl locks) so Flutter and native background Kotlin
+// serialize safely even inside the same Android process.
+import 'dart:ffi';
 import 'dart:io';
 
-/// Kernel-enforced cross-engine lock shared with Android's FileChannel.lock().
-/// The lock has no age-based reclamation; process death releases it in the OS.
+import 'package:ffi/ffi.dart';
+
+/// An open-file-description OS lock handle shared with Android JNI `flock(2)`.
+///
+/// Releasing closes the underlying file description; process death also
+/// releases the kernel lock automatically with no age-based reclamation.
+class NativeBatchFileLock implements Finalizable {
+  NativeBatchFileLock._posix(this._stream, this._fd) : _windows = null {
+    _finalizer.attach(this, _stream!, detach: this);
+  }
+
+  NativeBatchFileLock._windows(this._windows)
+      : _stream = null,
+        _fd = -1;
+
+  static const int _lockEx = 2;
+  static const int _lockNb = 4;
+  static const int _lockUn = 8;
+  static const int _eintr = 4;
+
+  static final _lib = DynamicLibrary.process();
+  static final _fopen = _lib.lookupFunction<Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>),
+      Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>)>('fopen');
+  static final _fileno = _lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('fileno');
+  static final _fclose = _lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('fclose');
+  static final _flock = _lib.lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
+    'flock',
+  );
+  static final _errno = _lib.lookupFunction<Pointer<Int32> Function(), Pointer<Int32> Function()>(
+    Platform.isAndroid
+        ? '__errno'
+        : Platform.isMacOS || Platform.isIOS
+            ? '__error'
+            : '__errno_location',
+  );
+  static final _finalizer = NativeFinalizer(
+    _lib.lookup<NativeFunction<Int32 Function(Pointer<Void>)>>('fclose').cast(),
+  );
+
+  final Pointer<Void>? _stream;
+  final int _fd;
+  final RandomAccessFile? _windows;
+  bool _closed = false;
+
+  static bool _isContendedErrno(int err) => err == 11 || err == 35;
+
+  /// Non-blocking POSIX `flock(LOCK_EX | LOCK_NB)` on a fresh open file
+  /// description. Returns `null` when another handle currently holds the lock.
+  static NativeBatchFileLock? tryAcquireSync(String lockPath) {
+    if (Platform.isWindows) return null;
+    return using((arena) {
+      final stream = _fopen(
+        lockPath.toNativeUtf8(allocator: arena),
+        'a+'.toNativeUtf8(allocator: arena),
+      );
+      if (stream == nullptr) {
+        final err = _errno().value;
+        throw FileSystemException(
+          'opening native batch file lock',
+          lockPath,
+          OSError('fopen', err),
+        );
+      }
+      final fd = _fileno(stream);
+      while (true) {
+        final rc = _flock(fd, _lockEx | _lockNb);
+        if (rc == 0) {
+          return NativeBatchFileLock._posix(stream, fd);
+        }
+        final err = _errno().value;
+        if (err == _eintr) continue;
+        _fclose(stream);
+        if (_isContendedErrno(err)) return null;
+        throw FileSystemException(
+          'locking native batch file',
+          lockPath,
+          OSError('flock', err),
+        );
+      }
+    });
+  }
+
+  /// Blocking POSIX `flock(LOCK_EX)` on a fresh open file description.
+  static NativeBatchFileLock acquireBlockingSync(String lockPath) {
+    return using((arena) {
+      final stream = _fopen(
+        lockPath.toNativeUtf8(allocator: arena),
+        'a+'.toNativeUtf8(allocator: arena),
+      );
+      if (stream == nullptr) {
+        final err = _errno().value;
+        throw FileSystemException(
+          'opening native batch file lock',
+          lockPath,
+          OSError('fopen', err),
+        );
+      }
+      final fd = _fileno(stream);
+      while (true) {
+        final rc = _flock(fd, _lockEx);
+        if (rc == 0) {
+          return NativeBatchFileLock._posix(stream, fd);
+        }
+        final err = _errno().value;
+        if (err == _eintr) continue;
+        _fclose(stream);
+        throw FileSystemException(
+          'locking native batch file',
+          lockPath,
+          OSError('flock', err),
+        );
+      }
+    });
+  }
+
+  void releaseSync() {
+    if (_closed) return;
+    _closed = true;
+    final stream = _stream;
+    if (stream != null) {
+      _finalizer.detach(this);
+      while (_flock(_fd, _lockUn) != 0 && _errno().value == _eintr) {}
+      _fclose(stream);
+    }
+  }
+
+  Future<void> release() async {
+    if (_closed) return;
+    final windows = _windows;
+    if (windows != null) {
+      _closed = true;
+      try {
+        await windows.unlock();
+      } finally {
+        await windows.close();
+      }
+      return;
+    }
+    releaseSync();
+  }
+}
+
+/// Acquires sorted, deduplicated `flock(2)` locks for every mobile batch file
+/// in [audioFiles] before running [action], then releases them in reverse order.
 Future<T> withNativeBatchFileLocks<T>(
   Iterable<File> audioFiles,
   Future<T> Function() action,
 ) async {
-  final files = audioFiles
-      .where(
-        (file) => file.uri.pathSegments.last.startsWith('audio_omimobilebatch') && file.path.endsWith('.bin'),
-      )
-      .toList()
-    ..sort((a, b) => a.path.compareTo(b.path));
-  final locks = <RandomAccessFile>[];
+  final byPath = <String, File>{};
+  for (final file in audioFiles) {
+    if (file.uri.pathSegments.last.startsWith('audio_omimobilebatch') && file.path.endsWith('.bin')) {
+      byPath[file.path] = file;
+    }
+  }
+  final files = byPath.values.toList()..sort((a, b) => a.path.compareTo(b.path));
+  final locks = <NativeBatchFileLock>[];
   try {
     for (final audio in files) {
-      final lockFile = File('${audio.path}.lock');
-      await lockFile.parent.create(recursive: true);
-      final handle = await lockFile.open(mode: FileMode.append);
-      locks.add(handle);
-      await _lockExclusively(handle);
+      locks.add(await acquireNativeBatchFileLock(audio));
     }
     return await action();
   } finally {
-    for (final handle in locks.reversed) {
-      try {
-        await handle.unlock();
-      } finally {
-        await handle.close();
-      }
+    for (final lock in locks.reversed) {
+      await lock.release();
     }
   }
 }
 
-/// Acquires one journal's companion lock for recovery or retirement.
-Future<RandomAccessFile> acquireNativeBatchFileLock(File audio) async {
+/// Acquires one journal's companion `.lock` via `flock(2)` without parking the
+/// Dart isolate in a blocking C call.
+Future<NativeBatchFileLock> acquireNativeBatchFileLock(File audio) async {
   final lockFile = File('${audio.path}.lock');
   await lockFile.parent.create(recursive: true);
-  final handle = await lockFile.open(mode: FileMode.append);
-  await _lockExclusively(handle);
-  return handle;
+  if (Platform.isWindows) {
+    final handle = await lockFile.open(mode: FileMode.append);
+    try {
+      while (true) {
+        try {
+          await handle.lock(FileLock.exclusive);
+          return NativeBatchFileLock._windows(handle);
+        } on FileSystemException catch (error) {
+          if (error.osError?.errorCode != 11 && error.osError?.errorCode != 35) {
+            rethrow;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+    } catch (_) {
+      await handle.close();
+      rethrow;
+    }
+  }
+  while (true) {
+    final lock = NativeBatchFileLock.tryAcquireSync(lockFile.path);
+    if (lock != null) return lock;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
 }
 
-Future<void> _lockExclusively(RandomAccessFile handle) async {
-  while (true) {
-    try {
-      await handle.lock(FileLock.exclusive);
-      return;
-    } on FileSystemException catch (error) {
-      // Dart's platform lock call can surface EAGAIN instead of waiting for an
-      // existing kernel lock. Retry that contention only; no age-based reclaim.
-      if (error.osError?.errorCode != 11 && error.osError?.errorCode != 35) {
-        rethrow;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
+/// Synchronously serializes `.budget.lock` with Android's native background
+/// batch writer using FFI `flock(2)`. No-op on non-Android platforms (where no
+/// concurrent native writer exists) unless [forceForTesting] is true.
+T withNativeBatchBudgetLockSync<T>(
+  Directory directory,
+  T Function() action, {
+  bool forceForTesting = false,
+}) {
+  if (Platform.isWindows || (!Platform.isAndroid && !forceForTesting)) {
+    return action();
+  }
+  final lock = NativeBatchFileLock.acquireBlockingSync(
+    '${directory.path}/.budget.lock',
+  );
+  try {
+    return action();
+  } finally {
+    lock.releaseSync();
   }
 }

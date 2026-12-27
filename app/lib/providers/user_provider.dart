@@ -270,6 +270,18 @@ class UserProvider with ChangeNotifier {
     if (generation == _sessionGeneration) notifyListeners();
   }
 
+  Future<void> _persistNativeBackgroundPrivateCloudSync(String owner, bool enabled) async {
+    if (owner.isEmpty) return;
+    await SharedPreferencesUtil().saveString(
+      'nativeBackgroundPrivateCloudSyncUid',
+      owner,
+    );
+    await SharedPreferencesUtil().saveBool(
+      'nativeBackgroundPrivateCloudSyncEnabled',
+      enabled,
+    );
+  }
+
   Future<void> _loadPrivateCloudSyncStatus(int generation) async {
     final owner = SharedPreferencesUtil().uid;
     final session = SharedPreferencesUtil().accountSession;
@@ -289,16 +301,7 @@ class UserProvider with ChangeNotifier {
         _privateCloudSyncEnabled = enabled;
         SyncUploadGate.confirmAccountSync(owner, enabled);
         _privateCloudSyncKnown = true;
-        if (owner.isNotEmpty) {
-          await SharedPreferencesUtil().saveString(
-            'nativeBackgroundPrivateCloudSyncUid',
-            owner,
-          );
-          await SharedPreferencesUtil().saveBool(
-            'nativeBackgroundPrivateCloudSyncEnabled',
-            enabled,
-          );
-        }
+        await _persistNativeBackgroundPrivateCloudSync(owner, enabled);
       }
     } catch (e) {
       if (generation != _sessionGeneration) return;
@@ -530,6 +533,7 @@ class UserProvider with ChangeNotifier {
       _privateCloudSyncEnabled = enabled;
       SyncUploadGate.confirmAccountSync(owner, enabled);
       _privateCloudSyncKnown = true;
+      await _persistNativeBackgroundPrivateCloudSync(owner, enabled);
       if (enabled != value) throw failure!;
       return true;
     } catch (e, stackTrace) {

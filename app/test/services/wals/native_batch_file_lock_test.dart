@@ -47,55 +47,120 @@ void main() {
     expect(recovered.single.filePath, fileName);
   });
 
-  test(
-    'Dart recovery/upload lock serializes contenders on the shared lock file',
-    () async {
-      final directory = await Directory.systemTemp.createTemp(
-        'native-batch-lock-',
-      );
-      addTearDown(() => directory.delete(recursive: true));
-      final audio = File(
-        '${directory.path}/audio_omimobilebatch0123456789abcdef0123456789abcdef_opus_16000_1_fs320_1700000000.bin',
-      );
-      final lockFile = File('${audio.path}.lock');
-      final readyFile = File('${directory.path}/locked');
-      final helper = File('${directory.path}/holder.dart')..writeAsStringSync('''
-import 'dart:io';
+  test('same-process flock serializes two handles inside the same Dart process', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'native-batch-same-proc-lock-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final audio = File(
+      '${directory.path}/audio_omimobilebatch0123456789abcdef0123456789abcdef_opus_16000_1_fs160_1700000000.bin',
+    );
+    final first = await acquireNativeBatchFileLock(audio);
+    var secondEntered = false;
+    final contender = withNativeBatchFileLocks([audio], () async {
+      secondEntered = true;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(
+      secondEntered,
+      isFalse,
+      reason: 'open-file-description flock(2) must serialize handles in the same process',
+    );
+    await first.release();
+    await contender;
+    expect(secondEntered, isTrue);
+
+    // Budget lock also serializes against a held flock on .budget.lock.
+    final budgetLockPath = '${directory.path}/.budget.lock';
+    final heldBudget = NativeBatchFileLock.tryAcquireSync(budgetLockPath);
+    expect(heldBudget, isNotNull);
+    expect(NativeBatchFileLock.tryAcquireSync(budgetLockPath), isNull);
+    heldBudget!.releaseSync();
+    var budgetRan = false;
+    withNativeBatchBudgetLockSync(directory, () {
+      budgetRan = true;
+      expect(NativeBatchFileLock.tryAcquireSync(budgetLockPath), isNull);
+    }, forceForTesting: true);
+    expect(budgetRan, isTrue);
+    final reacquired = NativeBatchFileLock.tryAcquireSync(budgetLockPath);
+    expect(reacquired, isNotNull);
+    reacquired!.releaseSync();
+  });
+
+  test('Dart recovery/upload flock serializes contenders across processes on the shared lock file', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'native-batch-lock-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final audio = File(
+      '${directory.path}/audio_omimobilebatch0123456789abcdef0123456789abcdef_opus_16000_1_fs320_1700000000.bin',
+    );
+    final lockFile = File('${audio.path}.lock');
+    final readyFile = File('${directory.path}/locked');
+    final helper = File('${directory.path}/holder.dart')..writeAsStringSync('''
 import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+
+Pointer<Uint8> toCString(Pointer<Void> Function(int) malloc, String s) {
+  final bytes = utf8.encode(s);
+  final ptr = malloc(bytes.length + 1).cast<Uint8>();
+  for (var i = 0; i < bytes.length; i++) {
+    ptr[i] = bytes[i];
+  }
+  ptr[bytes.length] = 0;
+  return ptr;
+}
+
 Future<void> main(List<String> args) async {
-  final lock = await File(args[0]).open(mode: FileMode.append);
-  await lock.lock(FileLock.exclusive);
+  final lib = DynamicLibrary.process();
+  final malloc = lib.lookupFunction<Pointer<Void> Function(IntPtr), Pointer<Void> Function(int)>('malloc');
+  final free = lib.lookupFunction<Void Function(Pointer<Void>), void Function(Pointer<Void>)>('free');
+  final fopen = lib.lookupFunction<Pointer<Void> Function(Pointer<Uint8>, Pointer<Uint8>),
+      Pointer<Void> Function(Pointer<Uint8>, Pointer<Uint8>)>('fopen');
+  final fileno = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('fileno');
+  final flock = lib.lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>('flock');
+  final fclose = lib.lookupFunction<Int32 Function(Pointer<Void>), int Function(Pointer<Void>)>('fclose');
+
+  final pathPtr = toCString(malloc, args[0]);
+  final modePtr = toCString(malloc, 'a+');
+  final stream = fopen(pathPtr, modePtr);
+  free(pathPtr.cast());
+  free(modePtr.cast());
+  if (stream == nullptr) exit(2);
+  final fd = fileno(stream);
+  if (flock(fd, 2) != 0) exit(3);
   await File(args[1]).create();
   await Future<void>.delayed(const Duration(milliseconds: 250));
-  await lock.unlock();
-  await lock.close();
+  flock(fd, 8);
+  fclose(stream);
 }
 ''');
-      var flutterRoot = File(Platform.resolvedExecutable).parent;
-      while (flutterRoot.path != flutterRoot.parent.path &&
-          !File('${flutterRoot.path}/bin/cache/dart-sdk/bin/dart').existsSync()) {
-        flutterRoot = flutterRoot.parent;
-      }
-      final dart = File('${flutterRoot.path}/bin/cache/dart-sdk/bin/dart');
-      final holder = await Process.start(dart.path, [
-        helper.path,
-        lockFile.path,
-        readyFile.path,
-      ]);
-      addTearDown(() async => await holder.exitCode);
-      while (!readyFile.existsSync()) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      var entered = false;
-      final contender = withNativeBatchFileLocks([audio], () async {
-        entered = true;
-      });
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-      expect(entered, isFalse);
-      await contender;
-      await holder.exitCode;
-      expect(entered, isTrue);
-      expect(File('${audio.path}.lock').existsSync(), isTrue);
-    },
-  );
+    var flutterRoot = File(Platform.resolvedExecutable).parent;
+    while (flutterRoot.path != flutterRoot.parent.path &&
+        !File('${flutterRoot.path}/bin/cache/dart-sdk/bin/dart').existsSync()) {
+      flutterRoot = flutterRoot.parent;
+    }
+    final dart = File('${flutterRoot.path}/bin/cache/dart-sdk/bin/dart');
+    final holder = await Process.start(dart.path, [
+      helper.path,
+      lockFile.path,
+      readyFile.path,
+    ]);
+    addTearDown(() async => await holder.exitCode);
+    while (!readyFile.existsSync()) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    var entered = false;
+    final contender = withNativeBatchFileLocks([audio], () async {
+      entered = true;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(entered, isFalse);
+    await contender;
+    expect(await holder.exitCode, 0);
+    expect(entered, isTrue);
+    expect(File('${audio.path}.lock').existsSync(), isTrue);
+  });
 }

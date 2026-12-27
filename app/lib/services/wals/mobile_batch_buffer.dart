@@ -403,6 +403,7 @@ class MobileBatchBuffer {
           final journalPath = journaled[entryPath];
           if (journalPath != null) {
             try {
+              // omi-perf-allow: sync-file-io -- Same worker scan; only matching journal sidecar is measured.
               bytes += File(journalPath).lengthSync();
             } on PathNotFoundException {
               // A concurrent atomic checkpoint may replace the sidecar; next scan corrects it.
@@ -451,22 +452,19 @@ class MobileBatchBuffer {
     // Account-change frames carry their capture time, not the clock's.
     final clock = preserveAccountChangeFrames ? _now() : now;
     bool fileLimitReached() => _files + _publishedAt(clock).files >= _fileLimit;
-    RandomAccessFile? budgetLock;
-    var budgetLocked = false;
     var accepted = false;
     try {
       if (enforceBudget) {
-        directory.createSync(recursive: true);
-        budgetLock = File(
-          '${directory.path}/.budget.lock',
-        ).openSync(mode: FileMode.append);
-        budgetLock.lockSync(FileLock.exclusive);
-        budgetLocked = true;
         bool overBudget() =>
             (_writer == null && fileLimitReached()) ||
             _bytes + _publishedAt(clock).bytes + payload.length + 4 > maxBytes;
-        _refreshIfRefused(overBudget);
-        if (overBudget()) return false;
+        if (overBudget()) {
+          final stillOver = withNativeBatchBudgetLockSync(directory, () {
+            _refreshIfRefused(overBudget);
+            return overBudget();
+          });
+          if (stillOver) return false;
+        }
       }
       if (failed || uid.isEmpty || _deletedOwners.contains(uid) || !codec.isOpusSupported()) return false;
       if (!batchRingProofEnabled) liveContext = null;
@@ -483,40 +481,44 @@ class MobileBatchBuffer {
         seal();
       }
       if (_writer == null) {
-        // A codec/origin change can seal an existing writer above.
-        if (enforceBudget) {
-          _refreshIfRefused(fileLimitReached);
-          if (fileLimitReached()) return false;
-        }
-        final token = const Uuid().v4().replaceAll('-', '');
-        final start = now.microsecondsSinceEpoch / 1000000;
-        final origin = microphone ? 'omimobilebatchphonemic' : 'omimobilebatch';
-        final name = 'audio_$origin${token}_${codec}_16000_1_fs${codec.getFrameSize()}_$start.bin';
-        final wal = Wal(
-          timerStart: start.floor(),
-          seconds: 0,
-          codec: codec,
-          sampleRate: 16000,
-          channel: 1,
-          storage: WalStorage.disk,
-          status: WalStatus.miss,
-          filePath: name,
-          device: '$origin$token',
-          micSampleStart: micSampleStart,
-          micEpoch: micEpoch,
-          deviceModel: microphone ? 'Phone Microphone' : 'Omi',
-          ownerUid: uid,
-          geolocation: geolocation,
-          recordingSessionId: recordingSessionId,
-        );
-        _journal = File('${directory.path}/$name.batch-journal');
-        _journal!.writeAsStringSync(jsonEncode(wal.toJson()), flush: true);
-        _writer = _openWriter(File('${directory.path}/$name'));
-        _files++;
-        _usageVersion++;
-        _wal = wal;
-        _chunkFrames = 0;
-        _liveContext = liveContext;
+        final opened = withNativeBatchBudgetLockSync(directory, () {
+          // A codec/origin change can seal an existing writer above.
+          if (enforceBudget) {
+            _refreshIfRefused(fileLimitReached);
+            if (fileLimitReached()) return false;
+          }
+          final token = const Uuid().v4().replaceAll('-', '');
+          final start = now.microsecondsSinceEpoch / 1000000;
+          final origin = microphone ? 'omimobilebatchphonemic' : 'omimobilebatch';
+          final name = 'audio_$origin${token}_${codec}_16000_1_fs${codec.getFrameSize()}_$start.bin';
+          final wal = Wal(
+            timerStart: start.floor(),
+            seconds: 0,
+            codec: codec,
+            sampleRate: 16000,
+            channel: 1,
+            storage: WalStorage.disk,
+            status: WalStatus.miss,
+            filePath: name,
+            device: '$origin$token',
+            micSampleStart: micSampleStart,
+            micEpoch: micEpoch,
+            deviceModel: microphone ? 'Phone Microphone' : 'Omi',
+            ownerUid: uid,
+            geolocation: geolocation,
+            recordingSessionId: recordingSessionId,
+          );
+          _journal = File('${directory.path}/$name.batch-journal');
+          _journal!.writeAsStringSync(jsonEncode(wal.toJson()), flush: true);
+          _writer = _openWriter(File('${directory.path}/$name'));
+          _files++;
+          _usageVersion++;
+          _wal = wal;
+          _chunkFrames = 0;
+          _liveContext = liveContext;
+          return true;
+        });
+        if (!opened) return false;
       }
       final bytes = encodeWalFrames([payload]);
       _writer!.writeFromSync(bytes);
@@ -566,14 +568,6 @@ class MobileBatchBuffer {
       _writer = null;
       _wal = null;
       return accepted;
-    } finally {
-      if (budgetLock != null) {
-        try {
-          if (budgetLocked) budgetLock.unlockSync();
-        } finally {
-          budgetLock.closeSync();
-        }
-      }
     }
   }
 
@@ -768,7 +762,7 @@ class MobileBatchBuffer {
       reserved ??= await protectedNames();
       if (reserved.contains(name.toLowerCase())) continue;
       final audio = entry.path.substring(0, entry.path.length - suffix.length);
-      RandomAccessFile? crossEngineLock;
+      NativeBatchFileLock? crossEngineLock;
       try {
         crossEngineLock = await acquireNativeBatchFileLock(File(audio));
       } on FileSystemException {
@@ -789,8 +783,7 @@ class MobileBatchBuffer {
           if (path == entry.path) removed++;
         }
       } finally {
-        await crossEngineLock.unlock();
-        await crossEngineLock.close();
+        await crossEngineLock.release();
       }
     }
     return removed;
@@ -819,7 +812,7 @@ class MobileBatchBuffer {
       );
       if (!_isBatchAudio(candidateName)) continue;
       final audio = File('${directory.path}/$candidateName');
-      RandomAccessFile? crossEngineLock;
+      NativeBatchFileLock? crossEngineLock;
       try {
         crossEngineLock = await acquireNativeBatchFileLock(audio);
         final metadata = jsonDecode(await entry.readAsString());
@@ -918,8 +911,7 @@ class MobileBatchBuffer {
         // Invalid optional fields cannot strand other recoverable recordings.
       } finally {
         if (crossEngineLock != null) {
-          await crossEngineLock.unlock();
-          await crossEngineLock.close();
+          await crossEngineLock.release();
         }
       }
     }

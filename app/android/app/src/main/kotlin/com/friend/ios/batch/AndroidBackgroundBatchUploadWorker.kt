@@ -19,8 +19,6 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.io.RandomAccessFile
-import java.nio.channels.FileLock
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
@@ -64,74 +62,81 @@ class AndroidBackgroundBatchUploadWorker(context: Context, params: WorkerParamet
                 .optString("sub").takeIf { it.isNotBlank() }
         } catch (_: Exception) { null }
 
+        internal fun uploadPermitted(
+            values: NativeBlePreferences,
+            owner: String,
+            firebaseUid: String?,
+            token: String,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Boolean =
+            NativeBatchUploadState.accountMatches(owner, firebaseUid, values.string("uid"), tokenSubject(token)) &&
+                values.boolean("autoSyncOfflineRecordings", true) &&
+                values.boolean("nativeBackgroundPrivateCloudSyncEnabled") &&
+                values.string("nativeBackgroundPrivateCloudSyncUid") == owner &&
+                values.string("customSttConfig").isEmpty() &&
+                values.string("nativeLocalPreviewGrantUid") == owner &&
+                values.long("nativeLocalPreviewGrantExpiresAtMs", 0L) > nowMs
+
         /** Shared by the connected fast path and WorkManager. `false` means keep/retry the file. */
         internal fun upload(context: Context, file: File): Boolean {
             val lockFile = File(file.path + ".lock")
-            if (!lockFile.exists()) lockFile.parentFile?.mkdirs()
-            RandomAccessFile(lockFile, "rw").use { lockHandle ->
-                val lock = try { lockHandle.channel.tryLock() } catch (_: Exception) { null } ?: return false
-                lock.use {
-                    if (!file.isFile || file.name.endsWith(".part")) return true
-                    val journal = File(file.path + ".batch-journal")
-                    val metadata = try { JSONObject(journal.readText()) } catch (_: Exception) { return false }
-                    val owner = metadata.optString("owner_uid")
-                    val session = metadata.optString("recording_session_id")
-                    val jobId = NativeBatchUploadState.persistedJob(metadata)
-                    if (owner.isBlank() || session.isBlank() || metadata.optString("file_path") != file.name) return false
-                    val prefs = context.getSharedPreferences(BaseBatchAudioWriter.FLUTTER_PREFS, Context.MODE_PRIVATE)
-                    val values = SharedPreferencesValues(prefs)
-                    fun permitted(token: String): Boolean = currentOwner(values, owner, token) &&
-                        values.boolean("autoSyncOfflineRecordings", true) &&
-                        values.boolean("nativeBackgroundPrivateCloudSyncEnabled") &&
-                        values.string("nativeBackgroundPrivateCloudSyncUid") == owner &&
-                        values.string("customSttConfig").isEmpty() &&
-                        values.string("nativeLocalPreviewGrantUid") == owner &&
-                        values.integer("nativeLocalPreviewGrantExpiresAtMs", 0) > System.currentTimeMillis()
+            val lock = NativeBatchFileFlock.tryLock(lockFile) ?: return false
+            lock.use {
+                if (!file.isFile || file.name.endsWith(".part")) return true
+                val journal = File(file.path + ".batch-journal")
+                val metadata = try { JSONObject(journal.readText()) } catch (_: Exception) { return false }
+                val owner = metadata.optString("owner_uid")
+                val session = metadata.optString("recording_session_id")
+                val jobId = NativeBatchUploadState.persistedJob(metadata)
+                if (owner.isBlank() || session.isBlank() || metadata.optString("file_path") != file.name) return false
+                val prefs = context.getSharedPreferences(BaseBatchAudioWriter.FLUTTER_PREFS, Context.MODE_PRIVATE)
+                val values = SharedPreferencesValues(prefs)
+                fun permitted(token: String): Boolean =
+                    uploadPermitted(values, owner, FirebaseIdTokenSource.uid(), token)
 
-                    if (jobId.isNotBlank()) {
-                        return poll(context, file, journal, metadata, owner, values, jobId)
-                    }
-                    var token = values.string("nativeAuthToken").ifEmpty { values.string("authToken") }
-                    if (!permitted(token) || (jwtExpiryMs(token, owner) ?: 0L) <= System.currentTimeMillis() + 120_000L) {
-                        val ready = java.util.concurrent.CountDownLatch(1)
-                        NativeAuthTokenRenewer(prefs).renew(owner) { token = it.orEmpty(); ready.countDown() }
-                        if (!ready.await(15, TimeUnit.SECONDS) || !permitted(token)) return false
-                    }
-                    val config = try { JSONObject(values.string("nativeBleStreamConfig")) } catch (_: Exception) { return false }
-                    val base = config.optString("apiBaseUrl").trimEnd('/')
-                    if (!base.startsWith("https://")) return false
-                    val request = Request.Builder()
-                        .url("$base/v2/sync-local-files?recording_session_id=${java.net.URLEncoder.encode(session, "UTF-8")}")
-                        .header("Authorization", "Bearer $token")
-                        .header("X-App-Platform", "android")
-                        .header("X-Device-Id-Hash", values.string("deviceIdHash"))
-                        .post(MultipartBody.Builder().setType(MultipartBody.FORM)
-                            .addFormDataPart("files", file.name, file.asRequestBody("application/octet-stream".toMediaType()))
-                            .build())
-                        .build()
+                if (jobId.isNotBlank()) {
+                    return poll(context, file, journal, metadata, owner, values, jobId)
+                }
+                var token = values.string("nativeAuthToken").ifEmpty { values.string("authToken") }
+                if (!permitted(token) || (jwtExpiryMs(token, owner) ?: 0L) <= System.currentTimeMillis() + 120_000L) {
+                    val ready = java.util.concurrent.CountDownLatch(1)
+                    NativeAuthTokenRenewer(prefs).renew(owner) { token = it.orEmpty(); ready.countDown() }
+                    if (!ready.await(15, TimeUnit.SECONDS) || !permitted(token)) return false
+                }
+                val config = try { JSONObject(values.string("nativeBleStreamConfig")) } catch (_: Exception) { return false }
+                val base = config.optString("apiBaseUrl").trimEnd('/')
+                if (!base.startsWith("https://")) return false
+                val request = Request.Builder()
+                    .url("$base/v2/sync-local-files?recording_session_id=${java.net.URLEncoder.encode(session, "UTF-8")}")
+                    .header("Authorization", "Bearer $token")
+                    .header("X-App-Platform", "android")
+                    .header("X-Device-Id-Hash", values.string("deviceIdHash"))
+                    .post(MultipartBody.Builder().setType(MultipartBody.FORM)
+                        .addFormDataPart("files", file.name, file.asRequestBody("application/octet-stream".toMediaType()))
+                        .build())
+                    .build()
+                if (!permitted(token)) return false
+                val response = try { client.newCall(request).execute() } catch (_: Exception) { return false }
+                response.use {
+                    if (it.code == 401 || it.code == 403) return false
+                    if (it.code != 202) return false
+                    val body = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { return false }
                     if (!permitted(token)) return false
-                    val response = try { client.newCall(request).execute() } catch (_: Exception) { return false }
-                    response.use {
-                        if (it.code == 401 || it.code == 403) return false
-                        if (it.code != 202) return false
-                        val body = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { return false }
-                        if (!permitted(token)) return false
-                        when (val receipt = NativeBatchUploadState.receipt(body)) {
-                            NativeBatchUploadState.StartReceipt.KeptOnDevice -> {
+                    when (val receipt = NativeBatchUploadState.receipt(body)) {
+                        NativeBatchUploadState.StartReceipt.KeptOnDevice -> {
                             metadata.put("on_device_only", true).put("captured_on_device_only", false)
                                 .put("kept_for_allowance", true)
                             persist(journal, metadata)
                             return true
-                            }
-                            NativeBatchUploadState.StartReceipt.Retry -> return false
-                            is NativeBatchUploadState.StartReceipt.Job -> {
-                        val acceptedJob = receipt.id
-                        if (!permitted(token)) return false
-                        // The job handle becomes durable before any status poll or deletion.
-                        NativeBatchUploadState.withJob(metadata, acceptedJob, System.currentTimeMillis() / 1000)
-                        persist(journal, metadata)
-                        return poll(context, file, journal, metadata, owner, values, acceptedJob)
-                            }
+                        }
+                        NativeBatchUploadState.StartReceipt.Retry -> return false
+                        is NativeBatchUploadState.StartReceipt.Job -> {
+                            val acceptedJob = receipt.id
+                            if (!permitted(token)) return false
+                            // The job handle becomes durable before any status poll or deletion.
+                            NativeBatchUploadState.withJob(metadata, acceptedJob, System.currentTimeMillis() / 1000)
+                            persist(journal, metadata)
+                            return poll(context, file, journal, metadata, owner, values, acceptedJob)
                         }
                     }
                 }
