@@ -58,6 +58,12 @@ func TestIntegrationWritesPython(t *testing.T) {
 }
 
 func taskIntegrationCase(id string) bool {
+	if strings.HasPrefix(id, "task-callback-") || strings.HasPrefix(id, "integration-callback-") || strings.HasPrefix(id, "integration-url-") {
+		return true
+	}
+	if strings.HasPrefix(id, "task-asana-") || strings.HasPrefix(id, "task-clickup-") || strings.HasPrefix(id, "task-provider-") {
+		return true
+	}
 	return strings.HasPrefix(id, "task-oauth-") || strings.HasPrefix(id, "task-settings-") || strings.HasPrefix(id, "x-account-") || strings.HasPrefix(id, "integration-writes-")
 }
 
@@ -99,10 +105,23 @@ func oauthURLState(t *testing.T, got *httptest.ResponseRecorder, rdb *redisx.Cli
 // A new sign-in gets an independent UUID4 in each runtime.
 func taskConnectionID(t *testing.T, id, uid string, after map[string]any, want *outcome) {
 	t.Helper()
-	if id != "task-settings-save-signin" && id != "task-settings-save-rotate" {
+	provider := "asana"
+	if strings.HasPrefix(id, "task-callback-") {
+		if strings.HasSuffix(id, "-retry") {
+			return
+		}
+		for _, key := range []string{"asana", "clickup", "todoist", "google_tasks"} {
+			if strings.HasPrefix(id, "task-callback-"+strings.ReplaceAll(key, "_", "-")+"-") {
+				provider = key
+			}
+		}
+		if _, exists := want.FirestoreAfter["users/"+uid+"/task_integrations/"+provider]; !exists {
+			return
+		}
+	} else if id != "task-settings-save-signin" && id != "task-settings-save-rotate" {
 		return
 	}
-	path := "users/" + uid + "/task_integrations/asana"
+	path := "users/" + uid + "/task_integrations/" + provider
 	field := func(docs map[string]any) map[string]any {
 		return asObject(asObject(asObject(docs[path])["fields"])["connection_id"])
 	}

@@ -69,6 +69,25 @@
       ],
       "routes": []
     },
+    "integration-callback": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/integrations.py",
+        "backend/templates/oauth_callback.html"
+      ],
+      "routes": [
+        "GET /v2/integrations/{app_key}/callback"
+      ]
+    },
+    "integration-url": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/integrations.py"
+      ],
+      "routes": [
+        "GET /v1/integrations/{app_key}/oauth-url"
+      ]
+    },
     "integration-writes": {
       "python_sources": [
         "backend/routers/integrations.py",
@@ -153,6 +172,44 @@
         "GET /memory/search"
       ]
     },
+    "task-asana": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/task_integrations_ops.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations/asana/projects/{workspace_gid}",
+        "GET /v1/task-integrations/asana/workspaces"
+      ]
+    },
+    "task-callback": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/templates/oauth_callback.html"
+      ],
+      "routes": [
+        "GET /v2/integrations/asana/callback",
+        "GET /v2/integrations/clickup/callback",
+        "GET /v2/integrations/google-tasks/callback",
+        "GET /v2/integrations/todoist/callback"
+      ]
+    },
+    "task-clickup": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/task_integrations_ops.py"
+      ],
+      "routes": [
+        "GET /v1/task-integrations/clickup/lists/{space_id}",
+        "GET /v1/task-integrations/clickup/spaces/{team_id}",
+        "GET /v1/task-integrations/clickup/teams"
+      ]
+    },
     "task-oauth": {
       "python_sources": [
         "backend/routers/task_integrations.py",
@@ -160,6 +217,17 @@
       ],
       "routes": [
         "GET /v1/task-integrations/{app_key}/oauth-url"
+      ]
+    },
+    "task-provider": {
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/task_integrations.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/task_integrations_ops.py"
+      ],
+      "routes": [
+        "POST /v1/task-integrations/{app_key}/tasks"
       ]
     },
     "task-settings": {

@@ -126,6 +126,8 @@ allowlist before any client opens.
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |
+| integration-callback | 1 | 0 | 0 | 0 | 0 |
+| integration-url | 1 | 0 | 0 | 0 | 0 |
 | integration-writes | 3 | 0 | 0 | 0 | 0 |
 | integrations | 9 | 9 | 9 | 0 | 0 |
 | mcp-hosted | 9 | 9 | 3 | 9 | 3 |
@@ -143,9 +145,13 @@ allowlist before any client opens.
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |
 | synchttp-upload | 3 | 1 | 0 | 0 | 0 |
+| task-asana | 2 | 0 | 0 | 0 | 0 |
+| task-callback | 4 | 0 | 0 | 0 | 0 |
+| task-clickup | 3 | 0 | 0 | 0 | 0 |
 | task-integrations-reads | 2 | 2 | 2 | 2 | 2 |
 | task-oauth | 1 | 0 | 0 | 0 | 0 |
 | task-presence | 1 | 1 | 0 | 1 | 0 |
+| task-provider | 1 | 0 | 0 | 0 | 0 |
 | task-settings | 3 | 0 | 0 | 0 | 0 |
 | telemetry | 22 | 7 | 7 | 7 | 7 |
 | updates | 12 | 12 | 12 | 12 | 12 |

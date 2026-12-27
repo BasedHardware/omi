@@ -26,7 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_github_api, redirect_twilio_api
+from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_http_apis, redirect_twilio_api
 from .snapshot import SERVER_TIME, Emulator, changed_documents
 
 BACKEND_DIR = Path(__file__).resolve().parents[3] / 'backend'
@@ -233,7 +233,7 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
         **TEST_SECRETS,
     )
     os.environ.pop('GITHUB_TOKEN', None)
-    redirect_github_api(stub.url)
+    redirect_http_apis(stub.url)
     if unit == 'phone-calls':
         os.environ.update(
             TWILIO_ACCOUNT_SID='ACtest00000000000000000000000000',
@@ -622,7 +622,7 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                 random = stack.enter_context(patch('utils.x_connector.secrets'))
                 random.token_bytes.side_effect = bytes
                 random.token_urlsafe.return_value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-            if unit == 'task-oauth':
+            if unit in ('task-oauth', 'integration-url'):
                 stack.enter_context(patch('secrets.token_urlsafe', return_value='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))
             if unit == 'telemetry':
                 from database import csat
