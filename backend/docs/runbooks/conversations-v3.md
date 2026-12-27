@@ -711,6 +711,10 @@ The alert fires above zero for five minutes. This counts background park events,
 Failed loads and bounded pages can hide newer rows. Compare `omi_conversations_v3_park_decisions_total`
 by decision and rejected kind with the [last lease observation](../listen_pusher_pipeline/changes/2026-12-26-v3-background-park-evidence.md).
 
+For sustained back-off, check `sum by (reason) (increase(omi_conversations_v3_backoff_owners_total[75m]))`.
+A positive increase for five minutes signals a builder parked over two hours with speech from the last seven days.
+The [owner sampling window](../listen_pusher_pipeline/changes/2026-12-26-v3-backoff-owners.md) suppresses retries across reasons. Use the daily census for exact totals.
+
 The final commit remembers a successful smaller page on the builder lease. Before loading
 the projection, the builder can clear discarded or deleted markers within the oldest 50
 pending rows under that lease. A pass loads owner-wide unlocked windows one page at a time and,
