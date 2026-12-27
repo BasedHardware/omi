@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -35,8 +36,16 @@ func (p *mcpReads) chatPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 	if err != nil {
 		return nil, err
 	}
+	withheld, err := p.citesDeleted(ctx, c, rows)
+	if err != nil {
+		return nil, err
+	}
 	messages := []mcpRow{}
-	for _, r := range rows {
+	for i, r := range rows {
+		if withheld[i] {
+			messages = append(messages, nil) // Keeps its place, so the next offset is right.
+			continue
+		}
 		text, e := p.chatText(c.Tenant(), r)
 		if e != nil {
 			return nil, e
@@ -53,7 +62,68 @@ func (p *mcpReads) chatPage(ctx context.Context, c apix.Call, q mcpoauth.ReadQue
 		}
 		messages = append(messages, item)
 	}
-	return offsetEnvelope(c.Tenant(), tool, "messages", filters, messages, offset, q.Limit)
+	out, err := offsetEnvelope(c.Tenant(), tool, "messages", filters, messages, offset, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	if page, ok := out["messages"].([]mcpRow); ok {
+		out["messages"] = slices.DeleteFunc(page, func(r mcpRow) bool { return r == nil })
+	}
+	return out, nil
+}
+
+// citesDeleted marks the answers that cite a conversation whose words may not be used again, as chat does
+// before it reuses an answer. One that is gone without a trace was deleted or merged before either left a
+// record. A page that can't be checked is an error, so the client asks for it again.
+func (p *mcpReads) citesDeleted(ctx context.Context, c apix.Call, rows []mcpRow) ([]bool, error) {
+	sources, tools := make([][]string, len(rows)), make([][]string, len(rows))
+	var ids []string
+	var answers []mcpRow
+	for i, r := range rows {
+		sources[i], tools[i] = chatreadstore.AnswerSources(r)
+		if cited := slices.Concat(sources[i], tools[i]); len(cited) > 0 {
+			ids, answers = append(ids, cited...), append(answers, r)
+		}
+	}
+	withheld := make([]bool, len(rows))
+	if len(ids) == 0 {
+		return withheld, nil
+	}
+	var gone, missing map[string]bool
+	err := p.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		var readErr error
+		gone, missing, readErr = tx.GoneConversations(ids, answeredSince(answers))
+		return readErr
+	})
+	if c.Err() != nil {
+		return nil, c.Err()
+	}
+	if err != nil {
+		return nil, mcpoauth.ReadError(503, "Chat messages temporarily unavailable. Retry shortly.")
+	}
+	for i := range rows {
+		withheld[i] = slices.ContainsFunc(sources[i], func(id string) bool { return gone[id] || missing[id] }) ||
+			slices.ContainsFunc(tools[i], func(id string) bool { return gone[id] })
+	}
+	return withheld, nil
+}
+
+// answeredSince is a day before the oldest of these answers, as in backend/database/recent_removals.py: what
+// they cite was still there then. It is zero if one has no date.
+func answeredSince(answers []mcpRow) (oldest time.Time) {
+	for i, r := range answers {
+		at, ok := r["created_at"].(time.Time)
+		if !ok {
+			return time.Time{}
+		}
+		if i == 0 || at.Before(oldest) {
+			oldest = at
+		}
+	}
+	if oldest.IsZero() {
+		return oldest
+	}
+	return oldest.Add(-24 * time.Hour)
 }
 
 func (p *mcpReads) chatText(uid string, r mcpRow) (string, error) {

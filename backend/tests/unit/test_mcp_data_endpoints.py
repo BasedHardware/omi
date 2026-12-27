@@ -898,9 +898,8 @@ class TestGoals:
 class TestChat:
     @patch('utils.mcp_server.handlers.other.chat_db')
     def test_rest_shapes_message(self, mock_db):
-        mock_db.get_messages.return_value = [
-            {'id': 'm1', 'text': 'hi', 'sender': 'human', 'type': 'text', 'created_at': NOW, 'files_id': []}
-        ]
+        row = {'id': 'm1', 'text': 'hi', 'sender': 'human', 'type': 'text', 'created_at': NOW, 'files_id': []}
+        mock_db.iter_main_chat_batches.return_value = iter([[row]])
         result = rest.get_chat_messages(SimpleNamespace(headers={}), uid=UID)
         assert result == [{'id': 'm1', 'text': 'hi', 'sender': 'human', 'type': 'text', 'created_at': NOW}]
 
