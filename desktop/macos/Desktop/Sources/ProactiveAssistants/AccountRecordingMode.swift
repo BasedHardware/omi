@@ -36,7 +36,8 @@ extension AssistantSettings {
       // Setup that was left halfway had turned recording off for want of a permission.
       let turnedOffBySetup = defaults.bool(forKey: .onboardingMicTurnedRecordingOff)
       let mode = turnedOffBySetup ? audioRecordingModeWhenEnabled : audioRecordingMode
-      keptModes[holder] = [mode.rawValue] + [lastEnabled].compactMap { $0 }
+      let isDeleted = holder == defaults.string(forKey: .acceptedAccountDeletionOwnerId)
+      keptModes[holder] = isDeleted ? nil : [mode.rawValue] + [lastEnabled].compactMap { $0 }
     }
     // Nobody's until the exchange is complete. If the app quits in between, the next start does not
     // take a half-written mode for one that this account chose.

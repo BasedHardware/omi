@@ -11,7 +11,7 @@ final class AccountRecordingModeTests: XCTestCase {
     AssistantSettings.audioRecordingModeDefaultsKey, AssistantSettings.lastEnabledAudioRecordingModeDefaultsKey,
     AssistantSettings.recordingModeHolderDefaultsKey, AssistantSettings.keptRecordingModesDefaultsKey,
     DefaultsKey.hasCompletedOnboarding.rawValue, OnboardingFlow.completionOwnerKey,
-    DefaultsKey.onboardingMicTurnedRecordingOff.rawValue,
+    DefaultsKey.onboardingMicTurnedRecordingOff.rawValue, DefaultsKey.acceptedAccountDeletionOwnerId.rawValue,
   ]
   // omi-test-quality: shared-defaults -- integration: AssistantSettings reads standard defaults
   private let defaults = UserDefaults.standard
@@ -182,7 +182,12 @@ final class AccountRecordingModeTests: XCTestCase {
   func testADeletedAccountLeavesNoMode() {
     settings.audioRecordingMode = .always
     change("a", nil)
-    settings.forgetAudioRecordingMode(of: "a")
+    XCTAssertEqual(settings.keptAudioRecordingMode(of: "a"), .always)
+    change(nil, "a")
+    defaults.set("a", forKey: DefaultsKey.acceptedAccountDeletionOwnerId.rawValue)
+    change("a", nil)
+    XCTAssertNil(settings.keptAudioRecordingMode(of: "a"))
+    defaults.removeObject(forKey: DefaultsKey.acceptedAccountDeletionOwnerId.rawValue)
     change(nil, "a")
     XCTAssertEqual(settings.audioRecordingMode, .onlyMeetings)
     XCTAssertEqual(defaults.dictionary(forKey: AssistantSettings.keptRecordingModesDefaultsKey)?.count, 0)

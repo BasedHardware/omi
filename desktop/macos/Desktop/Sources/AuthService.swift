@@ -2559,9 +2559,6 @@ class AuthService {
       log("AuthService: stale sign-out completion ignored")
       return
     }
-    if acceptedAccountDeletion, let signingOutUserID {
-      AssistantSettings.shared.forgetAudioRecordingMode(of: signingOutUserID)
-    }
     guard sessionAttemptFence.isCurrent(sessionAttempt) else {
       log("AuthService: sign-out superseded by a newer session")
       return
