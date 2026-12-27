@@ -2,6 +2,12 @@
 
 Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outline cache controls](../runbooks/conversation-flex-replay.md#outline-cache-controls) for the gateway wire contract and rollback.
 
+## Transcript cleanup
+
+The internal `POST /v1/conversations-v3/sweep-transcript-parts` takes the sweep's service OIDC
+token and no input. It returns `{"outcome":"finished"}` after one successful page or HTTP 500 if
+setup or cleanup fails or reclamation is disabled. See the [change note](changes/2026-12-27-v3-parts-sweep.md).
+
 ## Day pagination and reconcile reads
 
 Python `FIRESTORE_READ_LEVERS` default to 100. Use 0 to revert. Only when `conversation_day_list_cursor` echoes `X-Omi-Day-Cursor: 1` can the client resume via `X-Omi-Next-Cursor`. Send cumulative offset for fallback. Off ignores cursors. Home unchanged.

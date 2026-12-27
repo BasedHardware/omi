@@ -12,7 +12,7 @@ from config.llm_spend import (
     v3_summary_first_open_gating_enabled,
     v3_unopened_delay_enabled,
 )
-from database import transcript_multipart, transcript_part_retirement
+from database import transcript_multipart
 from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 
@@ -39,7 +39,6 @@ from utils.conversations.historical_batch import stamp_batch
 from utils.conversations.summary_delivery import present
 from config.conversations_v3 import (
     multipart_backfill_bound,
-    multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
     outline_tail_bleed_guard_enabled,
@@ -3093,8 +3092,7 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
-class SweepIncomplete(RuntimeError):
-    """Every phase had its turn, but some of the sweep's work failed. It stays owed for the next sweep."""
+SweepIncomplete = recovery_sweep.SweepIncomplete
 
 
 async def _sweep_stale_owners(client, now, users):
@@ -3273,14 +3271,6 @@ async def _sweep_audio_purges(client, now):
     return 0
 
 
-async def _sweep_transcript_parts(now):
-    if multipart_transcript_reclamation_enabled():
-        try:
-            await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
-        except Exception as error:
-            logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
-
-
 async def sweep():
     """Recover owed work, one phase after another. A failure never keeps a later owner or phase from running.
 
@@ -3288,12 +3278,7 @@ async def sweep():
     """
     from utils.conversations.v3 import memory
 
-    try:
-        async with asyncio.timeout(recovery_sweep.CLIENT_SECONDS):
-            client = await run_blocking(db_executor, store.get_firestore_client)
-    except Exception as error:
-        recovery_sweep.failure('client', error)
-        raise SweepIncomplete('v3 sweep could not open the store') from error
+    client = await recovery_sweep.open_client(store.get_firestore_client)
     now = datetime.now(timezone.utc)
     users = set()
     failures = 0
@@ -3301,7 +3286,7 @@ async def sweep():
         ('stale_owners', partial(_sweep_stale_owners, client, now, users)),
         ('processing', partial(_sweep_processing, client, now, users)),
         ('audio_purges', partial(_sweep_audio_purges, client, now)),
-        ('transcript_parts', partial(_sweep_transcript_parts, now)),
+        ('transcript_parts', partial(recovery_sweep.retire_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
         if phase == 'audio_purges' and released_audio_purge_paused():

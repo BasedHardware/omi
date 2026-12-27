@@ -181,8 +181,9 @@ func (x *exchange) run(request context.Context) {
 			return
 		}
 	}
-	if refusal == nil && policy.JSONBody {
-		refusal = checkJSON(x.r.Header.Get("Content-Type"), body)
+	contentType := x.r.Header.Get("Content-Type")
+	if refusal == nil && policy.JSONBody && (!policy.StrictContentType || contentType != "") {
+		refusal = checkJSON(contentType, body)
 	}
 	if refusal == nil {
 		refusal = x.admit(ctx, body)

@@ -450,6 +450,7 @@ def test_person_report_labels_do_not_reconcile_the_voice_learning_ledger(client,
 def test_stalled_conversation_privacy_lookup_truncates_report(client, runtime, monkeypatch, level):
     from database import conversations, recurring_voices
 
+    monkeypatch.setattr('database._client.db', runtime)
     monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     monkeypatch.setattr(conversations, 'get_firestore_client', lambda: runtime)
     monkeypatch.setattr(recurring_voices, 'get_firestore_client', lambda: runtime)

@@ -40,6 +40,16 @@
 {"method": "POST", "path": "/v1/auth/token", "python": "served", "records": null}
 {"method": "POST", "path": "/v1/candidates", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/candidates/from-conversation", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v2/messages", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v2/messages/shared/{token}", "python": "served", "records": null}
+{"method": "POST", "path": "/v1/chat-first/blocks/validate", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/chat/deferrals", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/chat/materialize-prompts", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v2/chat/materialize-prompts", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v2/desktop/messages", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v2/messages/device-tool/{call_id}/result", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v2/messages/share", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v2/messages/{message_id}/report", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v2/chat-sessions/{session_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v2/desktop/messages", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/stats/chat-messages", "python": "served", "records": "get_current_user_uid"}
@@ -74,6 +84,8 @@
 {"method": "POST", "path": "/v2/agent/vm/stop-self", "python": "served", "records": null}
 {"method": "GET", "path": "/v2/desktop/prompts", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/dev/user/conversations", "python": "served", "records": null}
+{"method": "POST", "path": "/v1/mobile/device-diagnostics", "python": "served", "records": "get_current_user_uid"}
+{"method": "PUT", "path": "/v1/users/release-channel", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/metrics", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/flags", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/frame-requests/temporary/{request_id}/image", "python": "served", "records": "get_current_user_uid"}
@@ -96,6 +108,9 @@
 {"method": "GET", "path": "/v1/users/me/paywall", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/trial", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/usage", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/admin/fair-use/case/{case_ref}", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/admin/fair-use/flagged", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/fair-use/status", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/folders/{folder_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/folders", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/folders/{folder_id}", "python": "served", "records": "get_current_user_uid"}
@@ -167,6 +182,7 @@
 {"method": "GET", "path": "/v3/memories/ledger-history", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v3/memories", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/memory/search", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/messaging/link-proofs", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/pending-work", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/phone/numbers/{phone_number_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/phone/numbers", "python": "served", "records": "get_current_user_uid"}
@@ -329,6 +345,8 @@
 {"method": "PUT", "path": "/v1/users/location-context-consent", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/subscription", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
 {"method": "POST", "path": "/v1/users/processing-backlog/process", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/mcp/voice-inbox/guide", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/users/lead-agent", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/work-intents", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/workstreams/{workstream_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/focus-sessions/{session_id}", "python": "served", "records": "get_current_user_uid"}

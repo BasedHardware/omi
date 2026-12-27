@@ -72,7 +72,24 @@ func forward(upstream *grpc.ClientConn, code codes.Code, paths []string) grpc.St
 // Refusing opens another store on the same database. It answers code to every request that names any of paths.
 func (b Bench) Refusing(tb testing.TB, code codes.Code, paths ...string) *docstore.Store {
 	tb.Helper()
-	upstream, err := grpc.NewClient(b.config.Emulator, grpc.WithTransportCredentials(insecure.NewCredentials()),
+	config := b.config
+	config.Emulator = RefusingEndpoint(tb, config.Emulator, code, paths...)
+	docs, err := docstore.Open(context.Background(), config)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() {
+		if closeErr := docs.Close(); closeErr != nil {
+			tb.Error(closeErr)
+		}
+	})
+	return docs
+}
+
+// RefusingEndpoint proxies the emulator except for requests matching the specified paths.
+func RefusingEndpoint(tb testing.TB, host string, code codes.Code, paths ...string) string {
+	tb.Helper()
+	upstream, err := grpc.NewClient(host, grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultCallOptions(grpc.ForceCodec(frame{})))
 	if err != nil {
 		tb.Fatal(err)
@@ -91,16 +108,5 @@ func (b Bench) Refusing(tb testing.TB, code codes.Code, paths ...string) *docsto
 		}
 	})
 	tb.Setenv(HostEnv, "") // Otherwise the client dials the emulator past the proxy.
-	config := b.config
-	config.Emulator = listener.Addr().String()
-	docs, err := docstore.Open(context.Background(), config)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	tb.Cleanup(func() {
-		if closeErr := docs.Close(); closeErr != nil {
-			tb.Error(closeErr)
-		}
-	})
-	return docs
+	return listener.Addr().String()
 }
