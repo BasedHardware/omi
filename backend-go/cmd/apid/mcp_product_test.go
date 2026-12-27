@@ -155,7 +155,7 @@ func TestMCPRPCTransport(t *testing.T) {
 			Tools []json.RawMessage `json:"tools"`
 		} `json:"result"`
 	}
-	if json.Unmarshal([]byte(out), &tools) != nil || len(tools.Result.Tools) != 18 {
+	if json.Unmarshal([]byte(out), &tools) != nil || len(tools.Result.Tools) != 17 || strings.Contains(out, "get_daily_summaries") {
 		t.Fatalf("registry: %s", out)
 	}
 	out = f.post(f.oauth, "/v1/mcp/sse", `{"jsonrpc":"2.0","id":"x","method":"initialize","params":{"protocolVersion":"2025-06-18"}}`, "text/event-stream", 200)

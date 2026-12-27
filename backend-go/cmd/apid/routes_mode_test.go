@@ -222,3 +222,41 @@ func TestRouteScopedRefusals(t *testing.T) {
 		t.Fatalf("mounted an activity route without a hook: %v", err)
 	}
 }
+
+// Until Go knows Python's rule for recaps with a deleted source, a recap request has to stay on Python.
+func TestNoServerStartsWithARecapRoute(t *testing.T) {
+	reg := registeredUnits()
+	// The developer unit isn't registered yet. The first to register it meets the same refusal.
+	developer := sample("developer", ModeFull, apix.EffectMutation, new(int))
+	one := developer.Declaration.Routes[0]
+	one.Pattern = "/v1/dev/user/daily-summaries"
+	each := one
+	each.Pattern += "/{summary_id}"
+	developer.Declaration.Routes = []apix.Route{one, each}
+	reg = append(reg, developer)
+
+	recaps := 0
+	for _, d := range reg {
+		for _, r := range d.Declaration.Routes {
+			// The shared link has the rule, and a DELETE is never served (narrow).
+			if !strings.Contains(r.Pattern, "/user") || !strings.Contains(r.Pattern, "/daily-summaries") || r.Method == http.MethodDelete {
+				continue
+			}
+			recaps++
+			listed := map[RouteKey]bool{{r.Method, r.Pattern}: true}
+			// The rollout plan reads this list, so it can't send the route here either.
+			err := reg.dumpRoutes(&bytes.Buffer{}, ModeRoutes, []string{d.Declaration.Name}, listed)
+			if err == nil || !strings.Contains(err.Error(), "stays on Python") {
+				t.Errorf("started with %s %s: %v", r.Method, r.Pattern, err)
+			}
+		}
+	}
+	if recaps != 6 {
+		t.Errorf("found %d recap routes", recaps)
+	}
+	read := sample("recap", ModeReadOnly, apix.EffectPureRead, new(int))
+	read.Declaration.Routes[0].Pattern = "/v1/users/daily-summaries"
+	if _, err := (registry{read}).resolve(ModeReadOnly, []string{"recap"}); err == nil || !strings.Contains(err.Error(), "stays on Python") {
+		t.Errorf("read-only started with a recap route: %v", err)
+	}
+}
