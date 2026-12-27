@@ -64,7 +64,10 @@ def test_a_broken_conversation_is_skipped_without_its_words_in_the_log(caplog):
 def _raw_error_logs(path: Path) -> list[int]:
     """Lines that log the caught error itself right after building a model from a stored record."""
     found = []
-    for block in ast.walk(ast.parse(path.read_text())):
+    source = path.read_text()
+    if not any(sign in source for sign in ('(**', 'model_validate', 'deserialize_conversation')):
+        return found
+    for block in ast.walk(ast.parse(source)):
         if not isinstance(block, ast.Try) or not any(_builds_a_model(step) for step in block.body):
             continue
         for handler in block.handlers:
