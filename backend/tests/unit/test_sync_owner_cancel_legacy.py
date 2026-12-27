@@ -90,7 +90,7 @@ def hold(seconds, **extra):
 
 
 def held_upload(store, holds=None, **ledger):
-    holds = {'h1': hold(30), 'h2': hold(10)} if holds is None else holds
+    holds = {'h1': hold(30), 'h2': hold(10, state='retained')} if holds is None else holds
     for hold_id, row in holds.items():
         store.rows[('hold', OWNER, hold_id)] = row
     store.rows[('summary', OWNER, 'current')] = {'version': 2, 'seconds': 100.0, 'count': 5}
@@ -408,7 +408,7 @@ def test_mixed_cancellation_after_go_settlement_preserves_processed_part(state):
     'other',
     [
         None,
-        hold(30, state='retained', failed_reconciliation=True),
+        hold(30, state='retained', failed_reconciliation=True, batch_job_id='bp_go_job'),
         hold(30, piece_receipts={'piece': {'state': 'transcribed'}}),
         hold(30, processed_paths=['piece']),
         hold(30, batch_job_id='bp_go_job'),
@@ -427,3 +427,37 @@ def test_uncertain_or_accounted_part_prevents_whole_upload_cancellation(other):
         assert store.rows.get(('hold', OWNER, 'h1')) == other
         assert ('hold', OWNER, 'h2') not in store.rows
         assert len(eraser.erased) == 1 and not eraser.archives
+
+
+@pytest.mark.parametrize(
+    'evidence',
+    [{}, {'piece_receipts': {'piece': {'state': 'failed_reconciliation', 'has_content': False}}, 'finalized': True}],
+)
+def test_failed_retained_source_is_erasable_without_claiming_whole_cancellation(evidence):
+    store = MemoryLegacyStore()
+    held_upload(
+        store,
+        {'h1': hold(30), 'h2': hold(10, state='retained', failed_reconciliation=True, **evidence)},
+        cap_hold_ids=['h1', 'h2', 'h-settled'],
+        raw_capture_paths=['shared'],
+    )
+    eraser = FakeLegacyEraser(store, fail_holds=1)
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+    for _ in range(2):
+        assert cancel(store, eraser).outcome is Outcome.NOT_CANCELLABLE
+        assert len(eraser.erased) == 2 and not eraser.archives
+        assert store.rows[('ledger', OWNER, CONTENT)]['raw_capture_paths'] == ['shared']
+        assert store.rows[('summary', OWNER, 'current')] == {'version': 2, 'seconds': 60.0, 'count': 3}
+
+
+@pytest.mark.parametrize(
+    'evidence',
+    [{'text_coverage': True}, {'go_usage_seconds': 0.5}, {'piece_receipts': {'piece': {'has_content': True}}}],
+)
+def test_retained_with_speech_or_coverage_is_already_processed(evidence):
+    store = MemoryLegacyStore()
+    held_upload(store, {'h1': hold(30, state='retained', failed_reconciliation=True, **evidence)})
+    before = deepcopy(store.rows)
+    eraser = FakeLegacyEraser(store)
+    assert cancel(store, eraser).outcome is Outcome.ALREADY_PROCESSED
+    assert store.rows == before and not eraser.archives and not eraser.erased

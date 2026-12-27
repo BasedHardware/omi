@@ -20,7 +20,7 @@ Same two phases as the batch path:
    objects and its row, then the upload's unlinked private-cloud originals.
 
 A projected Go handoff answers ``already_processed``. Mixed uploads fence
-only untouched pending holds and preserve the shared archive.
+only erasable parts and preserve the shared archive.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -107,20 +107,27 @@ def _fence(tx: Any, uid: str, job_id: str, content_id: str, now: float) -> tuple
         if not row or row.get('state') in ERASED_HOLD_STATES or is_owner_cancelled_hold(row):
             uncertain = True
             continue
-        if row.get('state') == 'awaiting_audio' or (
-            row.get('state') == 'retained' and (row.get('go_usage_seconds') or row.get('text_coverage'))
-        ):
+        # Keep the owner's existing right to erase unprocessed retained audio.
+        # Permission to erase one part is separate from proof of whole-upload cancellation.
+        receipts = (row.get('piece_receipts') or {}).values()
+        processed = (
+            row.get('go_usage_seconds')
+            or row.get('text_coverage')
+            or any(r.get('has_content') or r.get('coverage_committed') or r.get('coverage_delegated') for r in receipts)
+        )
+        if row.get('state') == 'awaiting_audio' or (row.get('state') == 'retained' and processed):
             projected = True
             continue
         if not _detached(row, now):
             return CancelResult(Outcome.IN_PROGRESS), ()
-        if (
+        if row.get('state') == 'retained' and row.get('failed_reconciliation') and not row.get('batch_job_id'):
+            uncertain = True
+        elif (
             hold_id not in pending_ids
-            or row.get('state') != 'held'
+            or processed
             or any(
                 row.get(k)
                 for k in (
-                    'text_coverage',
                     'go_usage_job',
                     'batch_job_id',
                     'processed_paths',
