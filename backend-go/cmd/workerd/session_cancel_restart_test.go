@@ -93,6 +93,7 @@ func TestOwnerCancelWaitsForTheLastVendorTry(t *testing.T) {
 		t.Fatalf("%d transcribed", n)
 	}
 	f.gpu.store.Plans = nil
+	f.exec("UPDATE sessions SET flushed=revision,dirty_since=NULL")
 	f.dueNow()
 	busy := func(when string) {
 		t.Helper()
