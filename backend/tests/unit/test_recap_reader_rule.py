@@ -38,7 +38,7 @@ def recap(cards, monkeypatch):
         monkeypatch.setattr(users, name, lambda *_, **__: None)
     monkeypatch.setattr(users, 'set_generic_cache', lambda key, by, ttl: state.waits.append((key, by)))
     monkeypatch.setattr(
-        users, 'release_generic_cache', lambda key, by: state.waits.remove((key, by)) or state.waited.append(key)
+        users, 'release_generic_cache', lambda key, by: state.waits.remove((key, by)) or state.waited.append((key, by))
     )
     monkeypatch.setattr(users, 'get_generic_cache', lambda *_: None)
     monkeypatch.setattr(users.notification_db, 'get_user_time_zone', lambda uid: None)
@@ -97,18 +97,15 @@ def test_no_recap_is_made_from_conversations_that_cannot_be_checked(recap, unrea
 def test_a_recap_that_could_not_be_made_again_can_be_asked_for_at_once(recap, unreadable, monkeypatch, basis):
     with pytest.raises(ConversationMarkersUnavailable):
         _regenerated(_refs(coverage_basis=basis), monkeypatch)
-    assert recap.waits == [] and recap.waited == [f'daily_summary_regen:{UID}:s']
+    assert recap.waits == [] and [key for key, _ in recap.waited] == [f'daily_summary_regen:{UID}:s']
 
 
 def test_every_try_to_make_a_recap_again_has_a_wait_of_its_own(recap, unreadable, monkeypatch):
-    tries = []
-    monkeypatch.setattr(users, 'set_generic_cache', lambda key, by, ttl: tries.append(by))
-    monkeypatch.setattr(users, 'release_generic_cache', lambda key, by: tries.append(by))
     for _ in range(2):
         with pytest.raises(ConversationMarkersUnavailable):
             _regenerated(_refs(), monkeypatch)
-    set_first, ended_first, set_second, ended_second = [one['attempt'] for one in tries]
-    assert set_first == ended_first != set_second == ended_second
+    (_, first), (_, second) = recap.waited
+    assert first['attempt'] != second['attempt']
 
 
 @pytest.mark.parametrize('error', [ServiceUnavailable('synthetic'), MultipartPointerReadExpired('synthetic')])
