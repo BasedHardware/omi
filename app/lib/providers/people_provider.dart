@@ -69,6 +69,8 @@ class PeopleProvider extends BaseProvider {
     _sessionGeneration++;
     _samplePositionsUnknown = false;
     _pinOperations.clear();
+    _pendingPins.clear();
+    _refreshPins.clear();
     loading = false;
     loadFailed = false;
     _confidenceLoaded = false;
@@ -88,20 +90,29 @@ class PeopleProvider extends BaseProvider {
     _confidenceLoaded = false;
     notifyListeners();
     final generation = _sessionGeneration;
-    final value = await _loadPeople();
+    // A pin saved after this read began takes precedence over the response.
+    final savedPins = <String, DateTime?>{};
+    _refreshPins.add(savedPins);
+    final PeopleListResponse? value;
+    try {
+      value = await _loadPeople();
+    } finally {
+      _refreshPins.remove(savedPins);
+    }
     if (generation != _sessionGeneration) return;
     loading = false;
     loadFailed = value == null;
     if (value != null) {
       _confidenceLoaded = true;
-      final server = value.statsTruncated
+      final fetched = value.statsTruncated
           ? preserveCachedPeopleStats(
               value.people,
               SharedPreferencesUtil().cachedPeople,
             )
           : value.people;
+      final server = savedPins.isEmpty ? fetched : _withPins(fetched, savedPins).toList();
       people = [
-        ...server,
+        ..._withPins(server, _pendingPins),
         ...people.where((person) => person.id.startsWith('optimistic-person:')),
       ];
       SharedPreferencesUtil().cachedPeople = server;
@@ -315,9 +326,18 @@ class PeopleProvider extends BaseProvider {
 
   // ---- Pinning and clean-up ----
 
-  /// Pins or unpins at once and rolls back when the server refuses. Returns true when stored.
   final Map<String, Future<bool>> _pinOperations = {};
+  // A null timestamp means unpin. Pending changes are shown but not cached.
+  final _pendingPins = <String, DateTime?>{};
+  final _refreshPins = <Map<String, DateTime?>>{};
 
+  Iterable<Person> _withPins(List<Person> rows, Map<String, DateTime?> pins) => rows.map((person) {
+        if (!pins.containsKey(person.id)) return person;
+        final at = pins[person.id];
+        return person.copyWith(pinned: at != null, pinnedAt: () => at);
+      });
+
+  /// Pins or unpins at once and rolls back when the server refuses. Returns true when stored.
   Future<bool> setPinned(String personId, bool pinned) {
     final previous = _pinOperations[personId];
     final generation = _sessionGeneration;
@@ -339,10 +359,9 @@ class PeopleProvider extends BaseProvider {
     if (index == -1) return false;
     final before = people[index];
     if (before.pinned == pinned) return true;
-    people[index] = before.copyWith(
-      pinned: pinned,
-      pinnedAt: () => pinned ? DateTime.now() : null,
-    );
+    final at = pinned ? DateTime.now() : null;
+    _pendingPins[personId] = at;
+    people[index] = before.copyWith(pinned: pinned, pinnedAt: () => at);
     selectedIds.remove(personId);
     notifyListeners();
     final generation = _sessionGeneration;
@@ -354,13 +373,24 @@ class PeopleProvider extends BaseProvider {
       ok = false;
     }
     if (generation != _sessionGeneration) return false;
-    final current = people.indexWhere((p) => p.id == personId);
-    if (!ok && current != -1) {
-      people[current] = before;
-      notifyListeners();
-    } else if (ok) {
-      SharedPreferencesUtil().cachedPeople =
-          people.where((person) => !person.id.startsWith('optimistic-person:')).toList();
+    _pendingPins.remove(personId);
+    final cached = SharedPreferencesUtil().cachedPeople;
+    final saved = cached.indexWhere((p) => p.id == personId);
+    if (ok) {
+      for (final pins in _refreshPins) {
+        pins[personId] = at;
+      }
+      if (saved != -1) {
+        cached[saved] = cached[saved].copyWith(pinned: pinned, pinnedAt: () => at);
+        SharedPreferencesUtil().cachedPeople = cached;
+      }
+    } else {
+      final current = people.indexWhere((p) => p.id == personId);
+      if (current != -1) {
+        final rollback = saved == -1 ? before : cached[saved];
+        people[current] = people[current].copyWith(pinned: rollback.pinned, pinnedAt: () => rollback.pinnedAt);
+        notifyListeners();
+      }
     }
     return ok;
   }
