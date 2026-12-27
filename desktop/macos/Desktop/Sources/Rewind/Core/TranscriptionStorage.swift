@@ -72,7 +72,7 @@ actor TranscriptionStorage {
       conversationRole: conversationRole,
       finalizationStrategy: finalizationStrategy,
       captureAttemptId: captureAttemptId,
-      signedOutStretch: SignInHistory().markForNewRecording()
+      signedOutStretch: SignInHistory().markForRecording()
     )
 
     let record = try await db.write { database in
@@ -83,19 +83,6 @@ actor TranscriptionStorage {
       "TranscriptionStorage: Started session \(record.id ?? -1) (source: \(source), device: \(inputDeviceName ?? "unknown"))"
     )
     return record.id!
-  }
-
-  /// A recording that could not be split when the login ended counts as signed out as a whole.
-  func markRecordedSignedOut(id: Int64) async throws {
-    guard let stretch = SignInHistory().markForNewRecording() else { return }
-    let db = try await ensureInitialized()
-    try await db.write { database in
-      try database.execute(
-        sql: """
-          UPDATE transcription_sessions SET signedOutStretch = ?
-          WHERE id = ? AND signedOutStretch IS NULL AND status = ?
-          """, arguments: [stretch, id, TranscriptionSessionStatus.recording.rawValue])
-    }
   }
 
   struct StopTail: Sendable {
@@ -317,7 +304,7 @@ actor TranscriptionStorage {
       }
 
       // The one claim every upload goes through.
-      if let stretch = record.signedOutStretch, stretch != SignInHistory().stretch {
+      if try Self.waitsForAnswer(id, in: database) {
         log("TranscriptionStorage: Session \(id) was recorded while signed out and waits for an answer")
         return false
       }
@@ -862,10 +849,12 @@ actor TranscriptionStorage {
   {
     let db = try await ensureInitialized()
     let uploadingCutoff = Date().addingTimeInterval(-seconds)
+    let waiting = SignedOutRecordings.waiting()
 
     return try await db.read { database in
       try TranscriptionSessionRecord
         .filter(Column("backendSynced") == false)
+        .filter(sql: "NOT (\(waiting.sql))", arguments: waiting.arguments)
         .filter(
           sql: """
             status = ?
@@ -903,10 +892,12 @@ actor TranscriptionStorage {
   /// include rows an older build gave up on.
   func getExhaustedCloudSessionsWithLocalSegments(maxRetries: Int = 5) async throws -> [TranscriptionSessionRecord] {
     let db = try await ensureInitialized()
+    let waiting = SignedOutRecordings.waiting()
 
     return try await db.read { database in
       try TranscriptionSessionRecord
         .filter(Column("backendSynced") == false)
+        .filter(sql: "NOT (\(waiting.sql))", arguments: waiting.arguments)
         .filter(Column("status") == TranscriptionSessionStatus.failed.rawValue)
         .filter(Column("retryCount") >= maxRetries)
         .filter(

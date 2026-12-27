@@ -532,12 +532,8 @@ actor RewindDatabase {
       recoveredDatabaseAwaitingMigration = nil
     }
 
-    // Before anything else can read them. A failure leaves the rows here, where they still never upload.
-    do {
-      try SignedOutRecordings(ownerDirectory: omiDir).setAside(from: activeQueue)
-    } catch {
-      logError("RewindDatabase: Could not set aside recordings made while signed out", error: error)
-    }
+    // Before anything else can read them.
+    SignedOutRecordings(ownerDirectory: omiDir).setAside(from: activeQueue, includingRunning: true)
 
     dbQueue = activeQueue
     // Bump the pool epoch on every (re)open so storage actors that cached the

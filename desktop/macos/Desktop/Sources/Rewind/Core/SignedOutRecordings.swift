@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import OmiSupport
 
 /// Recordings made while nobody was signed in, after which another account signed in.
 ///
@@ -46,33 +47,61 @@ struct SignedOutRecordings: Sendable {
 
   // MARK: - Out of the database
 
-  /// Runs on every open of the database, before anything else can read it. Safe to repeat after a
-  /// crash: the file has the same name every time, and the rows go only once it is on disk.
-  func setAside(from database: DatabasePool, history: SignInHistory = SignInHistory()) throws {
-    for id in ids where id.hasSuffix(Self.keptSuffix) {
-      _ = try database.write { try restore(file(id), into: $0) }
-      try FileManager.default.removeItem(at: file(id))
+  /// How long after the end of a login its recording may still be cut. What was said until then
+  /// counts as said before.
+  private static let cutTime: TimeInterval = 5
+  /// The mark of a recording the account has kept.
+  private static let answered = "kept"
+
+  /// The rows that wait for an answer: made in a stretch another account ended, or still going on
+  /// after such a stretch began, in whatever state the app left them.
+  static func waiting(_ history: SignInHistory = SignInHistory()) -> (sql: String, arguments: StatementArguments) {
+    let settled = history.settled + [answered]
+    var sql = "(signedOutStretch IS NOT NULL AND signedOutStretch NOT IN (\(databaseQuestionMarks(count: settled.count))))"
+    var arguments = StatementArguments(settled)
+    for stretch in history.foreign {
+      sql += """
+         OR (signedOutStretch IS NOT ? AND startedAt < ?
+           AND (finishedAt IS NULL OR finishedAt > ? OR finalizationReason IS ?)
+           AND EXISTS (
+             SELECT 1 FROM transcription_segments
+             WHERE sessionId = transcription_sessions.id AND createdAt > ?))
+        """
+      arguments += [
+        answered, stretch.to ?? .distantFuture, stretch.from.addingTimeInterval(cutTime),
+        TranscriptionFinalizationReason.crashRecovery.rawValue, stretch.from,
+      ]
     }
-    let sessions = try database.write { db -> [Int64] in
-      // The app ended before it could split the recording that was running when the login ended.
-      if let end = history.lastLoginEnd {
-        try db.execute(
-          sql: """
-            UPDATE transcription_sessions SET signedOutStretch = ?
-            WHERE signedOutStretch IS NULL AND status = 'recording' AND startedAt <= ?
-              AND EXISTS (
-                SELECT 1 FROM transcription_segments
-                WHERE sessionId = transcription_sessions.id AND createdAt > ?)
-            """, arguments: [end.stretch, end.at, end.at])
+    return ("backendSynced = 0 AND (\(sql))", arguments)
+  }
+
+  /// Runs on every open of the database, before anything else can read it, and again later in case
+  /// something failed. Safe to repeat after a crash: the file has the same name every time, and the
+  /// rows go only once it is on disk. One that cannot be moved is still never uploaded.
+  func setAside(from database: DatabasePool, includingRunning: Bool, history: SignInHistory = SignInHistory()) {
+    for id in ids where id.hasSuffix(Self.keptSuffix) {
+      attempt("bring back") {
+        _ = try database.write { try restore(file(id), into: $0) }
+        try FileManager.default.removeItem(at: file(id))
       }
-      return try Int64.fetchAll(
-        db, sql: "SELECT id FROM transcription_sessions WHERE signedOutStretch != ? AND backendSynced = 0",
-        arguments: [history.stretch])
+    }
+    let waiting = Self.waiting(history)
+    var sessions: [Int64] = []
+    attempt("find") {
+      sessions = try database.read {
+        try Int64.fetchAll(
+          $0, sql: "SELECT id FROM transcription_sessions WHERE \(waiting.sql) AND (? OR status != 'recording')",
+          arguments: waiting.arguments + [includingRunning])
+      }
     }
     for id in sessions {
-      try database.write { try setAside(session: id, $0) }
+      attempt("set aside") { try database.write { try setAside(session: id, $0) } }
     }
     if !sessions.isEmpty { log("SignedOutRecordings: \(sessions.count) recordings wait for an answer") }
+  }
+
+  private func attempt(_ step: String, _ work: () throws -> Void) {
+    do { try work() } catch { logError("SignedOutRecordings: Could not \(step) a recording", error: error) }
   }
 
   private func setAside(session id: Int64, _ db: Database) throws {
@@ -132,7 +161,7 @@ struct SignedOutRecordings: Sendable {
       db, sql: "SELECT * FROM transcription_sessions WHERE clientConversationId = ?",
       arguments: [contents.session["clientConversationId"]])
     if let known { return known }
-    contents.session["signedOutStretch"] = .null
+    contents.session["signedOutStretch"] = .text(Self.answered)
     if contents.session["status"] != .text(TranscriptionSessionStatus.recording.rawValue) {
       contents.session["status"] = .text(TranscriptionSessionStatus.pendingUpload.rawValue)
       contents.session["retryCount"] = .integer(0)
@@ -168,7 +197,7 @@ extension SignedOutRecordings {
     case text(String)
 
     static func columns(of row: Row) throws -> [String: Value] {
-      try Dictionary(uniqueKeysWithValues: row.map { column, value in (column, try Value(value)) })
+      try Dictionary(lastWriteWins: row.map { column, value in (column, try Value(value)) })
     }
 
     private init(_ value: DatabaseValue) throws {
@@ -218,8 +247,24 @@ extension SignedOutRecordings {
 }
 
 extension TranscriptionStorage {
+  static func waitsForAnswer(_ id: Int64, in db: Database) throws -> Bool {
+    let waiting = SignedOutRecordings.waiting()
+    return try !TranscriptionSessionRecord.filter(key: id)
+      .filter(sql: waiting.sql, arguments: waiting.arguments).isEmpty(db)
+  }
+
+  func waitsForAnswer(id: Int64) async throws -> Bool {
+    try await ensureInitialized().read { try Self.waitsForAnswer(id, in: $0) }
+  }
+
+  /// An account can come back without its database being opened again.
+  func setAsideSignedOutRecordings() async throws {
+    let database = try await ensureInitialized()
+    await RewindDatabase.shared.signedOutRecordings()?.setAside(from: database, includingRunning: false)
+  }
+
   func signedOutRecordings() async throws -> [SignedOutRecordings.Item] {
-    _ = try await ensureInitialized()
+    try await setAsideSignedOutRecordings()
     return await RewindDatabase.shared.signedOutRecordings()?.items ?? []
   }
 
