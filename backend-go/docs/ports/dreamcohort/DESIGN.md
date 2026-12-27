@@ -7,8 +7,7 @@ A disabled feature returns 404. No worker, model, quota or scheduler is involved
 
 ## Reads and implicit state
 
-DREAM_AGENT_ENABLED is opt-in. CAPTURE_COVERAGE_MODE=serve also admits
-the true words used by config/refactor_modes.py. When enabled, refresh
+DREAM_AGENT_ENABLED is opt-in: only "true" turns it on, as in deployed Python. When enabled, refresh
 dream_control/global at most once every ten seconds per instance. A missing
 field permits recording. Only literal true permits it when the field exists.
 A refresh failure retains the previous decision, initially disabled. The

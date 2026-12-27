@@ -23,7 +23,7 @@ func TestDreamCohort(t *testing.T) {
 	auth := supportAuth(t, parityCase{})
 	replay(t, dir, func(t *testing.T, e env) apix.Unit {
 		t.Helper()
-		enabled := dreamcohort.Enabled(e.Variables["DREAM_AGENT_ENABLED"], e.Variables["CAPTURE_COVERAGE_MODE"])
+		enabled := dreamcohort.Enabled(e.Variables["DREAM_AGENT_ENABLED"])
 		return dreamcohort.Unit(dreamcohortstore.New(e.Docs, e.Clock, enabled))
 	})
 	// The shared replay decodes JSON numbers as float64. Compare the validation

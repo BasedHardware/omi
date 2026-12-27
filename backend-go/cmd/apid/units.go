@@ -387,7 +387,7 @@ func (b *batch) phone() (apix.Unit, error) {
 }
 
 func (b *batch) dreamCohort() (apix.Unit, error) {
-	enabled := dreamcohort.Enabled(os.Getenv("DREAM_AGENT_ENABLED"), os.Getenv("CAPTURE_COVERAGE_MODE"))
+	enabled := dreamcohort.Enabled(os.Getenv("DREAM_AGENT_ENABLED"))
 	return dreamcohort.Unit(dreamcohortstore.New(b.docs, clock.System{}, enabled)), nil
 }
 

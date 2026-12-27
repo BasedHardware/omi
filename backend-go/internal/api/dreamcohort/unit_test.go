@@ -2,14 +2,11 @@ package dreamcohort
 
 import "testing"
 
-func TestDefaultOff(t *testing.T) {
+func TestEnabledNeedsTrue(t *testing.T) {
 	t.Parallel()
-	for _, v := range []string{"1", " YES ", "on"} {
-		if Enabled(v, "shadow") || !Enabled(v, "serve") {
-			t.Errorf("parser for %q", v)
+	for value, want := range map[string]bool{" TRUE ": true, "true": true, "": false, "1": false, " YES ": false, "on": false, "other": false} {
+		if Enabled(value) != want {
+			t.Errorf("Enabled(%q) = %v", value, !want)
 		}
-	}
-	if !Enabled(" TRUE ", "") || Enabled("", "serve") || Enabled("other", "serve") {
-		t.Error("unexpected switch default")
 	}
 }

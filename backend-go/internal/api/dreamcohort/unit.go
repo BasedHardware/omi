@@ -24,10 +24,10 @@ type Store interface {
 	Record(context.Context, apix.Call, string, *json.Number) (bool, error)
 }
 
-// Enabled resolves the two Python default_off parsers for a global switch.
-func Enabled(value, coverage string) bool {
-	v := strings.ToLower(strings.TrimSpace(value))
-	return v == "true" || strings.EqualFold(strings.TrimSpace(coverage), "serve") && slices.Contains([]string{"1", "yes", "on"}, v)
+// Enabled reads DREAM_AGENT_ENABLED as deployed Python does: only "true" turns it on. Python's
+// wider parser waits behind a mode that production does not set, so Go does not port it.
+func Enabled(value string) bool {
+	return strings.EqualFold(strings.TrimSpace(value), "true")
 }
 
 // Unit binds the release channel mutation independently of Dream execution.
