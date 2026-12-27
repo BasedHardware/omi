@@ -21,12 +21,15 @@ import (
 func New(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, codec crypt.Codec, lookup func(string) (string, bool)) *convwritestore.Polls {
 	s := &convwritestore.Polls{Docs: docs, Redis: redis, Clock: clk}
 	launch, _ := lookup("SUBSCRIPTION_LAUNCH_DATE")
-	// Legacy monthly usage treats an invalid launch date as unlaunched.
 	if date, err := time.Parse("2006-1-2", launch); err == nil && date.Year() > 0 {
 		s.SubscriptionLaunch = date
-	} else {
-		s.LaunchRequired = launchRequired(lookup)
 	}
+	levers, _ := lookup("FIRESTORE_READ_LEVERS")
+	epoch, set := lookup("FSR_USAGE_MONTH_TOTAL_EPOCH")
+	if !set {
+		epoch = "v1"
+	}
+	s.ConfigureUsage(levers, epoch)
 	zones := rowfacts.NewZoneCache(4096)
 	s.ReadEdit = editReader(clk, codec, zones)
 	s.StageEdit, s.Render, s.Allowed, s.Hidden = stageEdit, renderCard, allowed, hidden
@@ -39,6 +42,7 @@ func New(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, codec cryp
 			return true
 		}
 	}
+	s.SupportCredit = enabled("SUPPORT_TRANSCRIPTION_CREDIT_ENABLED")
 	s.Repeats = enabled("CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE")
 	s.SkipDirty = enabled("HOME_RECEIPT_KNOWN_DIRTY_SKIP")
 	reviewers, _ := lookup("MARKETPLACE_APP_REVIEWERS")

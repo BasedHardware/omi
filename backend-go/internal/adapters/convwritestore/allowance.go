@@ -1,6 +1,7 @@
 package convwritestore
 
 import (
+	"context"
 	"math/big"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 
 // PaidLockRecovery.eligible asks only about plan funding. It disables BYOK
 // and excludes the support-credit reason even when that credit funds audio.
-func (s *Polls) checkRecovery(tx docstore.TenantReadTx, uid string, user row, now time.Time) error {
+func (s *Polls) checkRecovery(ctx context.Context, tx docstore.TenantReadTx, uid string, user row, now time.Time) error {
 	sub, err := rules.EffectiveSubscription(user, now, false)
 	if err != nil {
 		return convwrite.ErrRecovery
@@ -32,39 +33,45 @@ func (s *Polls) checkRecovery(tx docstore.TenantReadTx, uid string, user row, no
 	if plan != "plus" {
 		return convwrite.ErrRecovery
 	}
-	if s.LaunchRequired != nil && s.LaunchRequired(uid) {
-		return convwrite.ErrRecovery
-	}
-	// get_monthly_usage_for_subscription returns {} before launch.
-	if s.SubscriptionLaunch.IsZero() || now.Before(s.SubscriptionLaunch) {
-		return nil
-	}
-	used, err := monthlySeconds(tx, now.UTC(), s.SubscriptionLaunch)
-	if err != nil {
-		if s.RefusePaidLock != nil {
-			s.RefusePaidLock()
+	if s.SubscriptionLaunch.IsZero() {
+		if s.LegacyUnlaunched != nil && s.LegacyUnlaunched(uid) {
+			return nil
 		}
 		return convwrite.ErrRecovery
 	}
-	if used.Cmp(big.NewInt(rules.PlusTranscriptionSeconds)) >= 0 {
+	if now.Before(s.SubscriptionLaunch) {
+		return nil
+	}
+	used, err := s.monthlySeconds(ctx, tx, uid, now, s.SubscriptionLaunch)
+	if err == nil && used.Cmp(big.NewInt(rules.PlusTranscriptionSeconds)) < 0 {
+		return nil
+	}
+	if err == nil && s.SupportCredit {
+		err = s.checkCreditMonths(ctx, tx, uid, user, now)
+	}
+	if err == nil {
 		return convwrite.ErrLocked
 	}
-	return nil
+	if s.RefusePaidLock != nil {
+		s.RefusePaidLock()
+	}
+	return convwrite.ErrRecovery
 }
 
-// get_monthly_usage_stats_since uses UTC and the launch day, even for
-// subscriptions that started mid-month. The Go publication count does not
-// affect recovery. Its omitted lookup covers a final empty cursor page.
-func monthlySeconds(tx docstore.TenantReadTx, now, launch time.Time) (*big.Int, error) {
+// Earlier credit months use get_monthly_usage_stats (no id filter).
+// For the current month Python filters by the stored id, not the doc name.
+func hourlySeconds(tx docstore.TenantReadTx, now, launch time.Time) (*big.Int, error) {
 	scan := docstore.GroupScan{
 		Collection: "hourly_usage", Limit: 501,
 		Filters: []docstore.Filter{
 			{Field: "year", Operator: "==", Value: now.Year()},
 			{Field: "month", Operator: "==", Value: int(now.Month())},
-			{Field: "id", Operator: ">=", Value: launch.Format(time.DateOnly) + "-00"},
 		},
-		Orders: []docstore.ScanOrder{{Field: "id"}},
-		Fields: []string{"id", "transcription_seconds", "words_transcribed", "insights_gained", "memories_created", "speech_seconds"},
+		Fields: append(usageFields(), "id"),
+	}
+	if !launch.IsZero() {
+		scan.Filters = append(scan.Filters, docstore.Filter{Field: "id", Operator: ">=", Value: launch.Format(time.DateOnly) + "-00"})
+		scan.Orders = []docstore.ScanOrder{{Field: "id"}}
 	}
 	used := new(big.Int)
 	for {

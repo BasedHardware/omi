@@ -116,3 +116,17 @@ func checkActionRefusal(t *testing.T, reg *prometheus.Registry) {
 	}
 	t.Fatal("expected one counted paid lock refusal")
 }
+
+func TestConversationActionLaunchDate(t *testing.T) {
+	fs := docstoretest.Open(t)
+	for _, date := range []string{"", "bad", "2026-02-29", "0000-01-01"} {
+		t.Setenv("SUBSCRIPTION_LAUNCH_DATE", date)
+		b := batch{docs: fs.Store, metrics: prometheus.NewRegistry()}
+		if _, err := b.convwrite(); err == nil {
+			t.Errorf("built convwrite with launch date %q", date)
+		}
+		if len(declaration((*batch).convwrite).Routes) == 0 {
+			t.Fatal("declaration lost routes")
+		}
+	}
+}

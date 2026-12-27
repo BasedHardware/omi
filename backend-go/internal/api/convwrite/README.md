@@ -16,19 +16,27 @@ Deferred, exhausted, inactive and free rows stay locked (402). Unreadable
 usage returns 503 and increments
 `omi_apid_conversation_read_refused_total{route="convwrite",reason="paid_lock_heal"}`.
 
-The hourly query uses the current UTC year and month and an inclusive
-`SUBSCRIPTION_LAUNCH_DATE` day cutoff, independent of local time and the
-current plan's start date. Match Python's launch date before selecting this
-unit. With an invalid or missing date the initial STT dispatch cohort
-gets 503 when enforcement selects live or sync. Others count zero usage.
-This path uses the environment snapshot only. A valid date avoids any
-dependency on dispatch cohort refresh. Keep `usage_month_total` and
-`usage_month_cache` off for this path.
-The existing hourly_usage index needs equality on year and month and
-ascending id. The query projects id and five counters, with one document
-read per match (one for an empty page). Python also looks up the monthly
-publication count. Go can omit that read even when a full page requires
-another query. No new secret, Postgres grant or update path is needed.
+Selecting this unit requires a valid `SUBSCRIPTION_LAUNCH_DATE`. Route
+discovery opens no dependencies and needs no date. Only the Python replay
+exercises legacy dispatch behavior for missing or invalid dates. Before
+selection, check the date, monthly read percentages and epoch against the
+incumbent. A future date means subscriptions have not launched.
+
+The billing month and inclusive launch day use UTC. When enabled by
+`FIRESTORE_READ_LEVERS`, the reader checks `usage_month_cache` with the
+owner, database, month, cutoff, generation and writer fence. On a miss
+it reads `monthly_usage_totals/YYYY-MM` if `usage_month_total` is enabled
+and `FSR_USAGE_MONTH_TOTAL_EPOCH` is valid. A ready projection supplies
+the full month or the daily counters from the launch day. Unavailable
+projections (absent, unready, wrong epoch or invalid shape) use a complete
+hourly scan. A failed durable read or invalid final seconds returns 503.
+Go leaves cache fills and fenced projection rebuilds to Python.
+
+The existing hourly_usage index covers equality on year and month and
+ascending id. After exhaustion, a retained support grant can require
+earlier UTC months. Those use full-month totals without a launch cutoff.
+A readable credit balance never restores access to a locked conversation.
+No new secret, Postgres grant or update path is needed.
 
 ## Recorded effects
 
@@ -37,7 +45,11 @@ the request gate. The replay checks the Python read ceiling and write count
 separately on every request. `TestConversationActionsPython` accepts no
 response overrides. A locked Plus title with one hourly row costs 10 / 16
 reads below the cap, 7 / 10 at or above it and 7 / 8 for a malformed string.
-These routes have no client paging parameters.
+With a ready projection the recorded title costs 10 / 15 reads below
+the cap and 7 / 9 above, including a month with 696 hourly rows. The
+cache hit costs 6 / 8, an unready projection with an hourly fallback
+8 / 16, and the earlier support-credit month 9 / 16. These routes
+have no client paging parameters.
 
 | Action | Go / Python reads | Source and downstream effects |
 | --- | --- | --- |

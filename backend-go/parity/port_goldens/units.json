@@ -73,14 +73,20 @@
       "python_sources": [
         "backend/config/app_channel.py",
         "backend/config/conversations_v3.py",
+        "backend/config/firestore_read_levers.py",
+        "backend/config/monthly_usage.py",
+        "backend/config/support_credit.py",
         "backend/database/auth.py",
         "backend/database/conversation_search_index_jobs.py",
         "backend/database/conversations.py",
         "backend/database/conversations_v3_live.py",
+        "backend/database/fsr_read_cache.py",
         "backend/database/home_feed_writer.py",
         "backend/database/legal_holds.py",
+        "backend/database/monthly_usage_totals.py",
         "backend/database/people_stats_cache.py",
         "backend/database/redis_db.py",
+        "backend/database/user_usage.py",
         "backend/models/conversation.py",
         "backend/models/structured.py",
         "backend/routers/conversations.py",
@@ -98,7 +104,8 @@
         "backend/utils/conversations/v3/sync_repeats.py",
         "backend/utils/other/endpoints.py",
         "backend/utils/speakers/display.py",
-        "backend/utils/subscription.py"
+        "backend/utils/subscription.py",
+        "backend/utils/support_credit.py"
       ],
       "routes": [
         "DELETE /v1/conversations/{conversation_id}/calendar-event",

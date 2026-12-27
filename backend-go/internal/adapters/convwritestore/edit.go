@@ -113,7 +113,7 @@ func (s *Polls) checked(ctx context.Context, c apix.Call, e convwrite.Edit, rend
 		if err != nil {
 			return err
 		}
-		if err = s.check(tx, uid, e.ID, data, now); err != nil {
+		if err = s.check(ctx, tx, uid, e.ID, data, now); err != nil {
 			return err
 		}
 		if on && s.Hidden(tx, e, raw, data, now) {
@@ -182,7 +182,7 @@ func (s *Polls) invalidate(ctx context.Context, uid string) {
 	s.signal(ctx, "people_stats:v1:"+uid+":generation", token(), "86400")
 }
 
-func (s *Polls) check(tx docstore.TenantReadTx, uid, id string, data row, now time.Time) error {
+func (s *Polls) check(ctx context.Context, tx docstore.TenantReadTx, uid, id string, data row, now time.Time) error {
 	if truthy(data["deleted"]) || truthy(data["recording"]) {
 		return convwrite.ErrMissing
 	}
@@ -204,7 +204,7 @@ func (s *Polls) check(tx docstore.TenantReadTx, uid, id string, data row, now ti
 		if _, err = tx.Get(nil, &user); err != nil {
 			return convwrite.ErrRecovery
 		}
-		return s.checkRecovery(tx, uid, user, now)
+		return s.checkRecovery(ctx, tx, uid, user, now.UTC())
 	}
 	return nil
 }

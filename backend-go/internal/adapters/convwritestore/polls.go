@@ -29,7 +29,9 @@ type Polls struct {
 	Allowed                func(docstore.TenantReadTx, string, row) (bool, error)
 	RefusePaidLock         func()
 	SubscriptionLaunch     time.Time
-	LaunchRequired         func(string) bool
+	LegacyUnlaunched       func(string) bool // Only Python replay supplies the pre-launch policy.
+	SupportCredit          bool
+	usage                  usageSettings
 	Hidden                 func(docstore.TenantReadTx, convwrite.Edit, string, row, time.Time) bool
 	History                func(context.Context, apix.Call) (string, bool)
 	Reviewers              map[string]bool

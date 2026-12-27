@@ -84,6 +84,7 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
+	Project     string
 	HistoryRule string
 	Variables   map[string]string
 	Docs        *docstore.Store
@@ -191,13 +192,19 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	emulator.seed(t, c.Given.Firestore)
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
 	for key, value := range c.Given.Redis {
-		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
+		if _, setErr := rdb.Do(ctx, "SET", strings.ReplaceAll(key, projectMark, project), value); setErr != nil {
 			t.Fatal(setErr)
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{HistoryRule: c.Given.HistoryRule, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
+	e := env{Project: project, HistoryRule: c.Given.HistoryRule, Variables: c.Given.Variables, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler)}
 	if strings.HasPrefix(c.ID, "convwrite-") {
+		writers := `fsr:s4:v2:["usage_month_cache","` + uid + `"]:writers`
+		for _, token := range c.Given.RedisSets[writers] {
+			if _, setErr := rdb.Do(ctx, "SADD", writers, token); setErr != nil {
+				t.Fatal(setErr)
+			}
+		}
 		for _, key := range []string{"TYPESENSE_HOST", "FIREBASE_AUTH_EMULATOR_HOST"} {
 			if e.Variables[key] == "127.0.0.1" {
 				e.Variables[key] = providerOrigin(t, uid, raw)

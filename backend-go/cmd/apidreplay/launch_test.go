@@ -1,4 +1,4 @@
-package livepoll
+package apidreplay
 
 import (
 	"crypto/sha256"
