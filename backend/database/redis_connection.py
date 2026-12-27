@@ -224,6 +224,19 @@ def create_bounded_redis_client(timeout_seconds: float, *, env_prefix: str = 'RE
     return create_shared_redis_client(**kwargs)
 
 
+def create_isolated_redis_client(timeout_seconds: float) -> Any:
+    """One private connection for optional work. Reject a busy checkout immediately."""
+    kwargs = redis_connection_kwargs()
+    pool = redis.ConnectionPool(
+        connection_class=_SSLConnection if kwargs.pop('ssl', False) else _Connection,
+        max_connections=1,
+        socket_connect_timeout=timeout_seconds,
+        socket_timeout=timeout_seconds,
+        **kwargs,
+    )
+    return redis.Redis(connection_pool=pool)
+
+
 def create_async_redis_client(**kwargs: Any) -> Any:
     """Give each async singleton its own pool and shutdown lifecycle."""
     limit, checkout_timeout = _pool_limits(kwargs.get('socket_timeout'))

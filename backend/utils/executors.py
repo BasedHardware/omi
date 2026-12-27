@@ -346,6 +346,10 @@ batch_vocabulary_executor = MonitoredThreadPoolExecutor(
 )
 stripe_executor = MonitoredThreadPoolExecutor(name="stripe", max_workers=4, thread_name_prefix="stripe")
 sync_executor = MonitoredThreadPoolExecutor(name="sync", max_workers=16, thread_name_prefix="sync")
+# A slow sample must not keep a sync worker or queue work behind another sample.
+refused_sample_executor = MonitoredThreadPoolExecutor(
+    name="refused_sample", max_workers=1, max_queue_size=0, thread_name_prefix="refused-sample"
+)
 # Auth dependencies under a request deadline are bounded by it. A
 # stalled identity/Firestore call cannot be interrupted, so the wait is
 # abandoned at the deadline; this pool holds those abandoned calls apart from
@@ -492,6 +496,7 @@ _ALL_EXECUTORS = [
     admission_executor,
     batch_vocabulary_executor,
     sync_executor,
+    refused_sample_executor,
     auth_deadline_executor,
     from_segments_executor,
     record_language_executor,

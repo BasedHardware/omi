@@ -386,6 +386,27 @@ def test_plain_tcp_still_works_when_tls_is_off(monkeypatch):
         stub.close()
 
 
+def test_isolated_client_has_one_nonblocking_connection_with_the_same_tls_and_login(monkeypatch, certs, tls_stub):
+    monkeypatch.setenv('REDIS_DB_TLS', 'true')
+    monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', str(certs[0]))
+    monkeypatch.setenv('REDIS_DB_USERNAME', 'sample')
+    monkeypatch.setenv('REDIS_DB_PASSWORD', 'synthetic')
+    shared = redis_connection.create_bounded_redis_client(0.1).connection_pool
+    client = redis_connection.create_isolated_redis_client(0.1)
+    pool = client.connection_pool
+    assert pool is not shared and pool.connection_kwargs == shared.connection_kwargs
+    assert pool.max_connections == 1 and not isinstance(pool, redis.BlockingConnectionPool)
+    assert pool.connection_class is redis_connection._SSLConnection
+    held = pool.get_connection('GET')
+    try:
+        with pytest.raises(redis.ConnectionError):
+            client.ping()
+    finally:
+        pool.release(held)
+    assert client.ping() and b'AUTH' in tls_stub.commands
+    pool.disconnect()
+
+
 def test_sync_client_completes_a_verified_handshake(monkeypatch, certs, tls_stub):
     monkeypatch.setenv('REDIS_DB_TLS', 'true')
     monkeypatch.setenv('REDIS_DB_TLS_CA_CERT', str(certs[0]))

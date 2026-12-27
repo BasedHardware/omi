@@ -25,7 +25,7 @@ from typing import Optional
 
 from config.batch_pipeline_coverage_wait import coverage_wait_ttl_seconds
 from config.batch_pipeline_refused_speech import GO_ENDS_AT, GO_MIN_ACCOUNTS, MAX_DAILY_SAMPLES
-from database.redis_connection import create_bounded_redis_client
+from database.redis_connection import create_bounded_redis_client, create_isolated_redis_client
 from utils.observability.fallback import record_fallback
 from database.redis_db import delete_generic_cache, get_generic_cache, set_generic_cache
 
@@ -154,13 +154,20 @@ def claim_device_shadow_file(kind: str, file: str) -> str:
         return '-'
 
 
+# Used only by the single sample worker. Never borrow a connection from upload admission.
+_sample_redis = None
+
+
 def sampled_refusal_count(uid: str) -> int | None:
     """Count admitted accounts once across reasons. Membership says only that custody is unknown."""
-    if not uid or time.time() >= GO_ENDS_AT:
+    global _sample_redis
+    if not uid or uid.isspace() or time.time() >= GO_ENDS_AT:
         return None
+    if _sample_redis is None:
+        _sample_redis = create_isolated_redis_client(0.1)
     key = 'sync:refused_speech:sampled:v3'
-    client = _marker_client()
-    with client.pipeline() as pipe:
+    client = _sample_redis
+    with client.pipeline(transaction=True) as pipe:
         pipe.sadd(key, hashlib.sha256(uid.encode()).hexdigest())
         _, expires, count = pipe.expireat(key, GO_ENDS_AT).scard(key).execute()
     if expires and count >= GO_MIN_ACCOUNTS and client.set(f'{key}:reported', '1', ex=600, nx=True):

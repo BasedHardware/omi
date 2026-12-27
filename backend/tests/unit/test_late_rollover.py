@@ -12,6 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from threading import Event
 from time import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -21,7 +22,9 @@ from google.api_core.exceptions import NotFound, ServiceUnavailable
 import pytest
 import yaml
 
-from database import audio_purge, redis_db, sync_record_wait_cache
+from config import batch_pipeline_refused_speech as sampling
+from database import audio_purge, redis_connection, redis_db, sync_record_wait_cache
+from database.batch_pipeline_privacy import privacy_owner_key
 from database.late_rollover_reads import DELETION_PAGE
 from database.legal_holds import (
     LEGAL_HOLD_DELETION_GATE_SCHEMA_VERSION,
@@ -44,7 +47,14 @@ from tests.unit.test_record_wal_rollover import (
 )
 from tests.unit.test_record_wal_settle import RATE, voice
 from tests.unit.test_refused_speech import give_units_sound, ledger_path, packed
-from utils.batch_pipeline import go_session, late_rollover, live_upload, record_wal_metrics, recording_coverage
+from utils.batch_pipeline import (
+    go_session,
+    late_rollover,
+    live_upload,
+    record_wal_metrics,
+    recording_coverage,
+    refused_speech,
+)
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.artifacts import InvalidRetainedManifest
 from utils.other import storage
@@ -178,6 +188,86 @@ def stored(case):
         (path,) = [path for path in originals if f'/{name}/' in path]
         assert originals[path]['raw'] == body
     return originals
+
+
+@pytest.mark.parametrize('slow', [False, True])
+def test_slow_sample_cannot_refuse_another_accounts_upload(late, client, monkeypatch, slow):  # noqa: F811
+    """Keep one count in flight across two real multipart requests. Leave one admission connection free."""
+    entered, release = Event(), Event()
+
+    class SlowCount(late.redis.connection_pool.connection_class):
+        def send_packed_command(self, command, *args, **kwargs):
+            super().send_packed_command(command, *args, **kwargs)
+            raw = b''.join(command)
+            if slow and b'SADD' in raw and b'sync:refused_speech:sampled:' in raw:
+                entered.set()
+                release.wait(10)
+                entered.clear()
+
+    monkeypatch.setattr(redis_connection, '_sync_pools', {})
+    monkeypatch.setattr(redis_connection, '_Connection', SlowCount)
+    monkeypatch.setattr(redis_connection, 'redis_connection_kwargs', lambda **kw: {'server': late.redis_server})
+    monkeypatch.setattr(sync_record_wait_cache, '_marker_redis', None)
+    monkeypatch.setattr(sync_record_wait_cache, '_sample_redis', None, raising=False)
+    monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'true')
+    monkeypatch.setattr(sampling, 'GO_ACCOUNT_PERCENT', 100)
+    monkeypatch.setattr(sampling, 'GO_SAMPLE_PERCENT', 100)
+    for module in (sampling, sync_record_wait_cache):
+        monkeypatch.setattr(module, 'GO_ENDS_AT', int(time()) + 3600)
+    monkeypatch.setattr(refused_speech, '_staged_seconds', MagicMock(side_effect=refused_speech._Unclear))
+    submit, workers = refused_speech.submit_with_context, []
+
+    def track(*args):
+        future = submit(*args)
+        workers.append(future)
+        return future
+
+    monkeypatch.setattr(refused_speech, 'submit_with_context', track)
+    other = 'another-owner'
+    late.rows['users', other] = dict(late.rows['users', UID])
+    late.rows['users', other, 'conversations', CID] = dict(late.rows[TARGET])
+    late.rows[OWNER[0], privacy_owner_key(other)] = dict(late.rows[OWNER])
+    owner = client.app.dependency_overrides[router.auth.get_current_user_uid]
+
+    async def other_owner():
+        await owner()  # Set the request clock.
+        return other
+
+    pool = sync_record_wait_cache._marker_client().connection_pool
+    held = [pool.get_connection('GET') for _ in range(pool.max_connections - 1)]
+    try:
+        with monkeypatch.context() as patch:
+            patch.setitem(client.app.dependency_overrides, router.auth.get_current_user_uid, other_owner)
+            first = late.post(device='87654321')
+        assert first.status_code == 409
+        assert first.json() == dict(code='record_capture_conflict', detail='Retain local audio', retryable=False)
+        assert not late.originals() and not late.go.sent
+        if slow:
+            assert entered.wait(2)
+        second = late.post()
+        assert (second.status_code, len(late.originals()), len(late.go.sent)) == (202, 1, 1)
+        assert second.json() == dict(
+            job_id=go_session.upload_handle(late.go.sent[0].body['chunk_keys']),
+            status='queued',
+            total_files=1,
+            total_segments=1,
+            poll_after_ms=3000,
+            lane='backfill',
+        )
+        stored(late)
+        if slow:
+            assert refused_speech._slot.acquire(timeout=2)
+            refused_speech._slot.release()
+            assert entered.is_set()
+    finally:
+        release.set()
+        for connection in held:
+            pool.release(connection)
+        assert refused_speech._slot.acquire(timeout=2)
+        refused_speech._slot.release()
+        for worker in workers:
+            worker.result(timeout=2)
+        pool.disconnect()
 
 
 @pytest.mark.parametrize('manifest', [False, True])

@@ -22,6 +22,7 @@ import time
 
 from prometheus_client import Counter
 
+from config import batch_pipeline_refused_speech as sampling
 from config.batch_pipeline_refused_speech import (
     MAX_DOCUMENT_READS,
     go_account_selected,
@@ -47,7 +48,7 @@ from utils.batch_pipeline.recording_coverage import (
     uncovered,
 )
 from utils.executor_marks import no_provider_call
-from utils.executors import submit_with_context, sync_executor
+from utils.executors import refused_sample_executor, submit_with_context, sync_executor
 from utils.stt.local_vad import offline_pcm_speech_segments
 from utils.subscription import is_paid_plan
 from utils.sync.capture_receipt_telemetry import MARKER_ATTR
@@ -224,6 +225,7 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end, deadline, g
     return sound_spans(store, store.run_read_only(read), deadline, {})
 
 
+@no_provider_call
 def _count_sampled_account(uid: str) -> None:
     """The detached worker sees timing evidence only. No measurement can clear an account."""
     try:
@@ -245,7 +247,11 @@ def measure(store, uid, sid, cid, source, device, content_id, offset, go, paths)
     claimed = claim_refused_speech_marker(content_id)
     if not claimed:
         return 'daily_limit' if claimed is None else 'repeat'
-    _count_sampled_account(uid)
+    if time.time() < sampling.GO_ENDS_AT:
+        try:
+            submit_with_context(refused_sample_executor, _count_sampled_account, uid)
+        except Exception as error:
+            _note('sample_count', error)
     deadline = time.monotonic() + DEADLINE_SECONDS
     planned = 0.0
     for path in paths:

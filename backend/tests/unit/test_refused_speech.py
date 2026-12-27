@@ -6,9 +6,11 @@ from datetime import datetime, timezone
 import hashlib
 import inspect
 import json
+import logging
 import os
 from pathlib import Path
 import struct
+from threading import Event
 from time import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -36,6 +38,7 @@ from tests.unit.test_record_wal_rollover import (
     rollover,  # noqa: F401
 )
 from tests.unit.test_record_wal_settle import RATE, voice, wav
+from utils import executors
 from utils.batch_pipeline import capture_decode, live_upload as live
 from utils.batch_pipeline import recording_coverage, refused_speech as measure
 from utils.sync.capture_manifest import RECOVERY_HEADER, issue_capture_manifest, issue_coverage_recovery_handle
@@ -88,7 +91,9 @@ def added(before):
 def refused(rollover, client, monkeypatch):  # noqa: F811
     rollover.sample_cache = fakeredis.FakeRedis()
     monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: rollover.sample_cache)
+    monkeypatch.setattr(sync_record_wait_cache, '_sample_redis', rollover.sample_cache)
     monkeypatch.setattr(sync_record_wait_cache, 'GO_ENDS_AT', int(time()) + 86400)
+    monkeypatch.setattr(config, 'GO_ENDS_AT', int(time()) + 86400)
     rollover.start = int(time()) - 7200
     rollover.rows[UNIT].update(capture_at=float(rollover.start), duration_seconds=4.0)
     rollover.seen, rollover.dirs, rollover.markers = [], [], set()
@@ -115,7 +120,8 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
         return rollover.speech
 
     def inline(executor, fn, *args):
-        rollover.dirs.append(Path(args[-1][0]).parent)
+        if executor is measure.sync_executor:
+            rollover.dirs.append(Path(args[-1][0]).parent)
         future = Future()
         try:
             future.set_result(fn(*args))
@@ -535,10 +541,47 @@ def test_only_group_totals_leave_redis_and_their_end_never_moves(monkeypatch):
     assert add('one', 'same', 1, 0) == {}
 
 
+def test_go_sums_keep_their_own_ten_minute_report_lock(monkeypatch):
+    client = fakeredis.FakeRedis()
+    monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: client)
+    monkeypatch.setattr(sync_record_wait_cache, 'GO_ENDS_AT', int(time()) + 3600)
+    monkeypatch.setattr(sync_record_wait_cache, 'GO_MIN_ACCOUNTS', 2)
+    add = sync_record_wait_cache.refused_speech_accounts
+    key = 'sync:refused_speech:accounts:v1:same:reported'
+    assert add('first', 'same', 20, 5) == {}
+    assert add('second', 'same', 10, 5) == {}
+    assert client.ttl(key) in (599, 600)
+    client.delete(key)
+    assert add('second', 'same', 10, 5)['audio_seconds'] == 40
+    assert add('third', 'same', 10, 5) == {}
+
+
+@pytest.mark.parametrize('uid', ['', ' \t\n'])
+def test_empty_account_never_touches_redis(monkeypatch, uid):
+    client = MagicMock()
+    monkeypatch.setattr(sync_record_wait_cache, '_sample_redis', client)
+    monkeypatch.setattr(sync_record_wait_cache, 'GO_ENDS_AT', int(time()) + 3600)
+    assert sync_record_wait_cache.sampled_refusal_count(uid) is None
+    client.pipeline.assert_not_called()
+
+
+def test_membership_expiry_and_size_are_one_transaction(refused, monkeypatch):
+    pipeline = type(refused.sample_cache.pipeline())
+    execute, transactions = pipeline.execute, []
+
+    def observe(pipe):
+        transactions.append((pipe.transaction, [args[0] for args, _ in pipe.command_stack]))
+        return execute(pipe)
+
+    monkeypatch.setattr(pipeline, 'execute', observe)
+    sync_record_wait_cache.sampled_refusal_count(UID)
+    assert transactions == [(True, ['SADD', 'EXPIREAT', 'SCARD'])]
+
+
 def test_unknown_people_have_one_fresh_expiring_set_and_one_report_per_ten_minutes(monkeypatch):
     client = fakeredis.FakeRedis()
     end = int(time()) + 3600
-    monkeypatch.setattr(sync_record_wait_cache, '_marker_client', lambda: client)
+    monkeypatch.setattr(sync_record_wait_cache, '_sample_redis', client)
     monkeypatch.setattr(sync_record_wait_cache, 'GO_ENDS_AT', end)
     monkeypatch.setattr(sync_record_wait_cache, 'GO_MIN_ACCOUNTS', 2)
     add = sync_record_wait_cache.sampled_refusal_count
@@ -568,6 +611,98 @@ def test_different_reasons_and_retries_share_one_unknown_person(pinned, monkeypa
         dict(event='refused_speech_sample_totals', severity='INFO', unknown_accounts=1, proven_missing_accounts=None)
     ]
     assert pinned.sample_cache.scard('sync:refused_speech:sampled:v3') == 1
+
+
+def test_sample_failure_logs_only_the_step_and_exception_type(monkeypatch, caplog, capsys):
+    uid = 'count-test-owner'
+    digest = hashlib.sha256(uid.encode()).hexdigest()
+    failure = ConnectionError(f'unavailable-store {uid} {digest}')
+    monkeypatch.setattr(measure, 'sampled_refusal_count', MagicMock(side_effect=failure))
+    with caplog.at_level(logging.INFO, logger=measure.logger.name):
+        measure._count_sampled_account(uid)
+    captured = capsys.readouterr()
+    output = captured.out + captured.err + caplog.text
+    assert 'sample_count_failed' in output and 'ConnectionError' in output
+    assert all(value not in output for value in (uid, digest, 'unavailable-store'))
+
+
+@pytest.mark.parametrize('skip', ['disabled', 'daily_limit', 'expired'])
+def test_skipped_counts_never_submit_work(refused, monkeypatch, skip):
+    if skip == 'disabled':
+        monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'false')
+    elif skip == 'daily_limit':
+        monkeypatch.setattr(measure, 'claim_refused_speech_marker', lambda _: None)
+    else:
+        monkeypatch.setattr(config, 'GO_ENDS_AT', 0)
+    count = MagicMock()
+    monkeypatch.setattr(measure, '_count_sampled_account', count)
+    refused.send()
+    count.assert_not_called()
+    assert refused.seen == ([26.0] if skip == 'expired' else [])
+
+
+@pytest.mark.parametrize('failure', ['submit', 'write', None])
+def test_one_count_attempt_per_claim_and_measurement_survives_failure(pinned, monkeypatch, failure):
+    monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'false')
+    control = pinned.send()
+    monkeypatch.setenv('RECORD_REFUSED_SPEECH_MEASURE_ENABLED', 'true')
+    count = MagicMock(return_value=None, side_effect=ConnectionError if failure == 'write' else None)
+    monkeypatch.setattr(measure, 'sampled_refusal_count', count)
+    inline = measure.submit_with_context
+    offers = []
+
+    def submit(executor, fn, *args):
+        if executor is measure.refused_sample_executor:
+            offers.append(args)
+            if failure == 'submit':
+                raise RuntimeError('unavailable')
+        return inline(executor, fn, *args)
+
+    monkeypatch.setattr(measure, 'submit_with_context', submit)
+    before = totals()
+    for _ in range(2):
+        response = pinned.send()
+        assert (response.status_code, response.content) == (control.status_code, control.content)
+    assert offers == [(UID,)]
+    if failure == 'submit':
+        count.assert_not_called()
+    else:
+        count.assert_called_once_with(UID)
+    delta = added(before)
+    assert delta['same', 'measured'] == delta['same', 'repeat'] == 1
+    assert delta['same', 'paid', 'new', 'edge_speech'] == 1.5
+    assert pinned.seen == [26.0]
+
+
+def test_busy_counter_drops_the_next_count_without_delaying_measurement(pinned, monkeypatch):
+    started, release = Event(), Event()
+    inline, workers = measure.submit_with_context, []
+
+    def block(uid):
+        started.set()
+        release.wait(10)
+
+    def submit(executor, fn, *args):
+        if executor is measure.sync_executor:
+            return inline(executor, fn, *args)
+        future = executors.submit_with_context(executor, fn, *args)
+        workers.append(future)
+        return future
+
+    count = MagicMock(side_effect=block)
+    monkeypatch.setattr(measure, 'sampled_refusal_count', count)
+    monkeypatch.setattr(measure, 'submit_with_context', submit)
+    try:
+        pinned.send()
+        assert started.wait(2)
+        pinned.send(seconds=31)
+        assert pinned.seen == [26.0, 27.0]
+        assert len(workers) == 1 and not workers[0].done()
+    finally:
+        release.set()
+        for future in workers:
+            future.result(timeout=2)
+    count.assert_called_once_with(UID)
 
 
 @pytest.mark.parametrize('reason', [None, 'same', 'changed', measure.UNPROVEN])
@@ -600,8 +735,11 @@ def test_no_verdict_from_manifest_time_or_failed_second_write(pinned, monkeypatc
     ]
 
 
-def test_empty_decoded_file_stays_unknown_and_adds_no_measured_time(pinned, monkeypatch):
-    monkeypatch.setattr(measure, 'wav_pcm', lambda _: b'')
+@pytest.mark.parametrize('pieces', [(b'',), (b'', b'\0\0'), (b'\0\0', b'')])
+def test_empty_decoded_file_stays_unknown_and_adds_no_measured_time(pinned, monkeypatch, pieces):
+    units = [SimpleNamespace(capture_at=pinned.start, wav=piece) for piece in pieces]
+    monkeypatch.setattr(measure, 'source_units', lambda paths: units)
+    monkeypatch.setattr(measure, 'wav_pcm', lambda wav: wav)
     before = totals()
     pinned.send()
     assert added(before)['same', 'unclear_audio'] == 1
