@@ -17,7 +17,8 @@ logger = logging.getLogger(__name__)
 
 async def _schedule(work: Coroutine[Any, Any, None], *, wait: bool) -> None:
     cleanup = start_background_task(work, name='listen_rejected_generations', finish_on_shutdown=True)
-    if wait:
+    task = asyncio.current_task()
+    if wait and not (task and task.cancelling()):
         # A fast failure can finish cleanup before returning. A slow one must leave time for handover.
         await asyncio.wait([cleanup], timeout=1)
 
@@ -97,10 +98,11 @@ async def generation_cleanup(
         failed = wrapped and not controller._rotation_pointer_confirmed
     finally:
         if cleanup.pending:
-            task = asyncio.current_task()
-            cancelled = bool(task and task.cancelling())
-            # A failed split still needs the bindings for its Redis restore decision.
-            if not wrapped or controller._rotation_pointer_confirmed or cancelled:
-                for cid in cleanup.pending:
-                    controller.host.recording_session_ids_by_conversation.pop(cid, None)
-            await _schedule(cleanup.discard_pending(), wait=failed and not cancelled and not deadline.expired())
+            try:
+                await _schedule(cleanup.discard_pending(), wait=failed and not deadline.expired())
+            finally:
+                # Only a failed split still needs the bindings for its Redis restore decision.
+                task = asyncio.current_task()
+                if not wrapped or controller._rotation_pointer_confirmed or (task and task.cancelling()):
+                    for cid in cleanup.pending:
+                        controller.host.recording_session_ids_by_conversation.pop(cid, None)

@@ -11,7 +11,7 @@ import pytest
 from config import server_batch
 from config.listen_reconnect import FIELD as PRODUCER
 from database import conversations, server_batch_audio
-from routers.listen import conversations as conversation_module
+from routers.listen import conversations as conversation_module, generation_cleanup
 from routers.listen.conversations import LiveConversationController
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_audio_durable_outbox import remote, host as archive_host  # noqa: F401 (fixture)
@@ -371,8 +371,6 @@ async def test_a_failed_create_keeps_a_successor_that_has_audio(monkeypatch, aud
 
     outcomes = []
     monkeypatch.setattr(controller_module, 'record_rotation', outcomes.append)
-    from routers.listen import generation_cleanup
-
     monkeypatch.setattr(generation_cleanup, 'record_rotation', outcomes.append)
     db, stray = _failed_create_store(monkeypatch, audio)
     controller, _ = _failing_rotation_host(db, stray)

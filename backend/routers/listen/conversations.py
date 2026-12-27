@@ -918,7 +918,6 @@ class LiveConversationController:
             source = ConversationSource.omi
         use_client_conversation_id = bool(self.host.client_conversation_id) and not rollover
         proposed_id = self.host.client_conversation_id if use_client_conversation_id else str(uuid.uuid4())
-        proposed_id_is_server_generated = not use_client_conversation_id
         binding = await self.host.persistence.call(
             lifecycle_service.open_live_recording_session,
             request.uid,
@@ -929,18 +928,12 @@ class LiveConversationController:
             raise _RetryGeneration
         conversation_id = binding['conversation_id']
         self.host.recording_session_ids_by_conversation[conversation_id] = self.host.recording_session_id
-        fresh = proposed_id_is_server_generated and conversation_id == proposed_id
-        if fresh:
-            # proposed_id was invented for this call and the binding adopted it
-            # verbatim, so no conversation document can exist under it yet: a
-            # lookup here is a guaranteed NOT_FOUND read. Client-supplied ids
-            # always still get looked up below, since they can legitimately
-            # name an existing conversation (resume/idempotency).
-            existing = None
-        elif binding.get('conversation_snapshot_known'):
-            # open_live_recording_session already read this exact document while
-            # resolving the binding; reuse it instead of reading it again.
+        fresh = conversation_id == proposed_id and conversation_id != self.host.client_conversation_id
+        if binding.get('conversation_snapshot_known'):
+            # Even a proposed ID cannot authorize cleanup of a row the binding already found.
             existing = binding['conversation_snapshot']
+        elif fresh:
+            existing = None
         else:
             existing = await self.host.persistence.call(
                 conversations_db.get_conversation,
@@ -1091,9 +1084,7 @@ class LiveConversationController:
         payload = omit_null_processing_state(conversation.model_dump())
         if carry:
             payload['manual_speaker_assignments'] = carry
-        idempotent_create = bool(
-            self.host.client_conversation_id and conversation_id == self.host.client_conversation_id
-        )
+        idempotent_create = conversation_id == self.host.client_conversation_id
         archive = self._writer_archive()
         if archive is not None:
             archive.seed_writer(payload)
@@ -1632,13 +1623,14 @@ class LiveConversationController:
     async def _clear_failed_successor(self, previous_id: str, strays: dict[str, str], failed: BaseException) -> None:
         """Restore Redis and retire only a confirmed create that passed the capture check."""
         uid = self.host.request.uid
-        if not isinstance(failed, WebSocketException):  # ownership loss: another socket owns Redis now
-            try:
+        try:
+            if not isinstance(failed, WebSocketException):  # ownership loss: another socket owns Redis now
                 await self.host.persistence.call(redis_db.set_in_progress_conversation_id, uid, previous_id)
-            except Exception as error:
-                logger.warning('event=v3_recording_rotation outcome=redis_restore_failed type=%s', type(error).__name__)
-        for cid, sid in strays.items():
-            await discard(self, cid, sid)
+        except Exception as error:
+            logger.warning('event=v3_recording_rotation outcome=redis_restore_failed type=%s', type(error).__name__)
+        finally:
+            for cid, sid in strays.items():
+                await discard(self, cid, sid)
 
     async def _seal_rotated(self, *, final: bool = False) -> None:
         """Seal retired recordings until a seal is admitted, with bounded backoff.
