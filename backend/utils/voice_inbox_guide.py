@@ -66,8 +66,11 @@ new = call("GET", f"/wait?after={after}&wait_seconds=0")
 said = [{"test_id": i} for i in new["message_ids"] if i.startswith("test_")]
 if new["message_ids"]:
     for item in reversed(call("GET", "?status=pending&limit=20")["items"]):
-        call("POST", f"/{item['id']}/ack")
-        said.append({"text": item["text"], "spoken_at": item["created_at"]})
+        said.append({"id": item["id"], "text": item["text"], "spoken_at": item["created_at"]})
+        try:
+            call("POST", f"/{item['id']}/ack")
+        except Exception:
+            pass  # It may come once more with the next words. That is better than losing it.
 CURSOR.write_text(new["cursor"])
 print(json.dumps({"said": said}) if said else "")
 PY
@@ -203,8 +206,9 @@ a script that your computer runs every few seconds and that wakes you only when 
 2. Save the API key alone in `~/.omi_button_key` and run `chmod 600 ~/.omi_button_key`.
 3. Save the script below as `~/hooks/scripts/omi_button.sh` and run `chmod +x` on it.
 4. Register it as a hook with this prompt: "The user pressed the button on their Omi pendant and said the text
-   in this event. Treat it as a message they just sent me: answer it or do it now, in our main chat. For a
-   test_id, tell the user in our main chat that the Omi button is connected, and quote the ID."
+   in this event. Treat it as a message they just sent me: answer it or do it now, in our main chat. Skip an id
+   I have already answered. For a test_id, tell the user in our main chat that the Omi button is connected, and
+   quote the ID."
 5. Dry-run it, enable it, then do section 4.
 6. If your computer stops when idle, add a scheduled task every 5 minutes that keeps it on. Hooks do not run
    while it is off, and the user would wait until you are next awake.

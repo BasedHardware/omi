@@ -104,7 +104,7 @@ async def _wait(
             batches = await _read(redis, key, after, deadline, block=look_seconds is None)
             while look_seconds is not None and not batches and monotonic() + look_seconds < deadline:
                 await asyncio.sleep(look_seconds)
-                batches = await _read(redis, key, after, deadline, block=False)
+                batches = await _read(redis, key, after, deadline, block=False, opened=True)
         ids = []
         for _, rows in batches:
             for cursor, fields in rows:
@@ -122,12 +122,13 @@ async def _wait(
         active.remove(key)
 
 
-async def _read(redis: Any, key: str, after: str, deadline: float, *, block: bool) -> Any:
+async def _read(redis: Any, key: str, after: str, deadline: float, *, block: bool, opened: bool = False) -> Any:
     retried = False
     while True:
         async with redis.client() as client:
             try:
-                await client.eval(_OPEN, 1, key)
+                if not opened:
+                    await client.eval(_OPEN, 1, key)
                 if not block:
                     return await client.xread({key: after}, count=64)
                 block_ms = int((deadline - monotonic()) * 1000)

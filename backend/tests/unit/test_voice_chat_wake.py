@@ -184,8 +184,9 @@ async def test_an_inbox_wait_looks_again_until_the_deadline_without_holding_a_co
     redis_client.xread.return_value = []
     for seconds, looks in ((0, 1), (3, 3)):
         redis_client.xread.reset_mock()
+        redis_client.eval.reset_mock()
         assert await wake.wait_for_voice_inbox('user-a', 'key-1', '7-0', seconds) == ('7-0', [])
-        assert redis_client.xread.await_count == looks
+        assert (redis_client.xread.await_count, redis_client.eval.await_count) == (looks, 1)
 
 
 @pytest.mark.asyncio

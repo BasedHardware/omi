@@ -37,6 +37,7 @@ EVENTS_LIST_TTL_MS = 3_600_000
 SUBSCRIPTION_LIFETIME = timedelta(hours=24)
 MIN_LIFETIME = timedelta(minutes=10)
 CALLBACK_ERROR = -32015
+FORBIDDEN = -32012
 INVALID_PARAMS = -32602
 
 # A brand's callbacks stay on its own domains, so its token cannot send what the person says anywhere else.
@@ -117,6 +118,11 @@ async def _subscribe(
     except (UnsafeWebhookURLError, ValueError) as error:
         raise JsonRpcProtocolError(INVALID_PARAMS, 'delivery.url is not an allowed https callback') from error
     known = await run_blocking(db_executor, button_agents_db.get_receiver, auth.uid, subscription_id)
+    if known and known.get('ended_at'):
+        # ChatGPT renews by itself, so this is no wish of the person, who disconnected this chat in Omi.
+        raise JsonRpcProtocolError(
+            FORBIDDEN, 'The user disconnected this chat in the Omi app. To connect again, they open Integrations there.'
+        )
     if known is None:
         await _verify_callback(subscription_id, url, secret)
     expires_at = _expires_at(ttl_ms)
@@ -161,7 +167,7 @@ async def _verify_callback(subscription_id: str, url: str, secret: str) -> None:
                 return
     except (TimeoutError, httpx.TimeoutException):
         reason = 'timeout'
-    except httpx.TransportError:
+    except (httpx.TransportError, UnsafeWebhookURLError):  # The second: its name no longer resolves.
         reason = 'connection_refused'
     except ValueError:
         pass  # The answer was not JSON.

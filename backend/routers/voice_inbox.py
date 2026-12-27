@@ -308,7 +308,7 @@ async def connect_claude_routine(
         button_agents_db.CLAUDE_RECEIVER_ID,
     )
     sent = await _send_test_prompt(uid, agent)
-    if sent.status_code in (401, 403, 404):
+    if sent.status_code in (400, 401, 403, 404):  # 400: the routine is paused.
         raise HTTPException(status_code=422, detail='routine_rejected')
     if not sent.ok:
         raise HTTPException(status_code=502, detail='claude_unavailable')
@@ -321,7 +321,7 @@ async def connect_claude_routine(
 def disconnect_button_agent(
     agent: str = Depends(_button_agent), uid: str = Depends(auth_endpoints.get_current_user_uid)
 ):
-    button_agents_db.delete_agent(uid, agent)
+    button_agents_db.disconnect_agent(uid, agent)
     return _lead_agent_state(uid)
 
 

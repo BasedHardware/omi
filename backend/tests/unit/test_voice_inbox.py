@@ -374,8 +374,13 @@ def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
             if '/wait' in self.path:
                 body = self.waits.pop(0)
             elif 'status=pending' in self.path:
-                body = {'items': [{'id': 'm1', 'text': "what's $(next)?", 'created_at': '2026-12-26T12:00:00Z'}]}
-            self.send_response(200)
+                body = {
+                    'items': [
+                        {'id': 'm1', 'text': "what's $(next)?", 'created_at': '2026-12-26T12:00:00Z'},
+                        {'id': 'm0', 'text': 'its ack fails', 'created_at': '2026-12-26T11:59:00Z'},
+                    ]
+                }
+            self.send_response(500 if self.path.endswith('/m0/ack') else 200)
             self.end_headers()
             self.wfile.write(json.dumps(body).encode())
 
@@ -399,7 +404,11 @@ def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
         woke = run()
         assert woke.startswith('wake Omi button ')
         assert json.loads(woke.removeprefix('wake Omi button ')) == {
-            'said': [{'test_id': 'test_9'}, {'text': "what's $(next)?", 'spoken_at': '2026-12-26T12:00:00Z'}]
+            'said': [
+                {'test_id': 'test_9'},
+                {'id': 'm0', 'text': 'its ack fails', 'spoken_at': '2026-12-26T11:59:00Z'},
+                {'id': 'm1', 'text': "what's $(next)?", 'spoken_at': '2026-12-26T12:00:00Z'},
+            ]
         }
         assert run() == 'silent omi button: nothing new'
     finally:
@@ -409,6 +418,7 @@ def test_example_hook_wakes_the_agent_only_for_new_words(tmp_path):
     assert [call[:2] for call in calls] == [
         ('GET', '/wait?after=0-1&wait_seconds=0'),
         ('GET', '?status=pending&limit=20'),
+        ('POST', '/m0/ack'),
         ('POST', '/m1/ack'),
         ('GET', '/wait?after=5-0&wait_seconds=0'),
     ]

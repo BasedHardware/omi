@@ -1,5 +1,6 @@
 """One press of the pendant button reaches ChatGPT (MCP Events) or Claude (a routine), and only the chosen one."""
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -248,6 +249,7 @@ async def test_a_bad_subscription_is_refused_before_anything_is_sent(db, outside
         (500, 'http_5xx'),
         (httpx.ReadTimeout('slow'), 'timeout'),
         (httpx.ConnectError('refused'), 'connection_refused'),
+        (http_client.UnsafeWebhookURLError('Could not resolve hostname'), 'connection_refused'),
     ],
 )
 async def test_an_unproven_callback_is_not_saved(db, outside, answer, reason):
@@ -276,8 +278,45 @@ async def test_the_newest_live_chat_answers(db, outside):
     assert voice_inbox.resolve_lead_agent(UID).receiver_id == older
     _row(db, older)['expires_at'] = datetime.now(timezone.utc) - timedelta(seconds=1)
     assert voice_inbox.resolve_lead_agent(UID) is None
+
+    newest = await _subscribe(CALLBACK + '3')
+    await _subscribe()  # ChatGPT renews the expired one late. It is still the older chat.
+    assert voice_inbox.resolve_lead_agent(UID).receiver_id == newest
+    _row(db, older)['expires_at'] = datetime.now(timezone.utc) - timedelta(days=31)
     await _subscribe(CALLBACK + '3')
-    assert _row(db, older) is None  # A new chat clears the expired ones.
+    assert _row(db, older) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('then', ['omi', 'agent:claude', KEY])
+async def test_a_chat_the_person_disconnected_cannot_renew_itself_or_take_the_button_back(app, db, outside, then):
+    chat = await _subscribe()
+    assert app.delete('/v1/users/button-agents/chatgpt').json()['lead_agent_key_id'] is None
+    if then == 'agent:claude':
+        app.put('/v1/users/button-agents/claude', json={'pasted': PASTED})
+    else:
+        app.put('/v1/users/lead-agent', json={'key_id': None if then == 'omi' else then})
+    pointer = _pointer(db)
+    sent = len(outside.requests)
+
+    assert (await _rpc('events/subscribe', _subscription()))['error']['code'] == -32012
+    assert _pointer(db) == pointer and len(outside.requests) == sent
+    assert not app.get('/v1/users/lead-agent').json()['hosted_agents'][0]['ready']
+    assert (_row(db, chat)['url'], _row(db, chat)['secret']) == (None, None)
+
+    await _subscribe(CALLBACK + '2')  # A new chat is a new setup.
+    assert app.get('/v1/users/lead-agent').json()['hosted_agents'][0]['ready']
+
+
+@pytest.mark.asyncio
+async def test_only_the_ten_newest_chats_are_kept_and_a_dropped_one_stays_dropped(db, outside):
+    chats = []
+    for index in range(11):
+        chats.append(await _subscribe(f'{CALLBACK}{index}'))
+        _row(db, chats[-1])['created_at'] -= timedelta(minutes=20 - index)
+    assert {row['id'] for row in button_agents_db.list_receivers(UID)} == set(chats[1:])
+    assert (await _rpc('events/subscribe', _subscription(f'{CALLBACK}0')))['error']['code'] == -32012
+    assert voice_inbox.resolve_lead_agent(UID).receiver_id == chats[-1]
 
 
 # --- Delivery ---------------------------------------------------------------------------------------
@@ -321,9 +360,51 @@ async def test_a_press_reaches_chatgpt_as_one_signed_event(db, outside):
 async def test_a_chat_that_is_gone_hands_the_press_to_an_older_one(db, outside):
     older, newer = await _subscribe(), await _subscribe(CALLBACK + '2')
     _row(db, older)['created_at'] -= timedelta(minutes=1)
-    outside.answers = [410, 200]
+    outside.answers = [500, 500, 410, 200]  # A closed chat is not a try of the one that takes over.
     assert await _press(db) == 'delivered'
     assert _row(db, newer) is None and _row(db, older)['delivered_count'] == 1
+    outside.pushes.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_chat_removed_between_tries_gets_nothing_more(db, outside, monkeypatch):
+    await _subscribe()
+    outside.answers = [503]
+
+    async def disconnect_meanwhile(_seconds):
+        button_agents_db.disconnect_agent(UID, 'chatgpt')
+
+    monkeypatch.setattr(voice_inbox.asyncio, 'sleep', disconnect_meanwhile)
+    assert await _press(db) == 'pending'
+    assert len(outside.requests) == 2
+    assert outside.pushes.await_args.args[0].title == 'ChatGPT is not connected'
+
+
+@pytest.mark.asyncio
+async def test_the_person_hears_about_a_press_that_storage_or_a_shutdown_broke_off(db, outside, monkeypatch):
+    await _subscribe()
+    outside.answers = [410]
+
+    def storage_is_down(*_args, **_options):
+        raise RuntimeError('storage is down')
+
+    monkeypatch.setattr(button_agents_db, 'delete_receiver', storage_is_down)
+    with pytest.raises(RuntimeError, match='storage is down'):
+        await _press(db)
+    assert outside.pushes.await_count == 1
+
+    async def never(*_args, **_options):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(voice_inbox, 'post_webhook', never)
+    press = asyncio.create_task(_press(db))
+    for _ in range(50):
+        await asyncio.wait([press], timeout=0.001)
+    press.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await press
+    assert outside.pushes.await_count == 2
+    assert outside.pushes.await_args.args[0].title == 'ChatGPT did not get that'
 
 
 @pytest.mark.asyncio
@@ -383,6 +464,7 @@ def test_claude_is_saved_once_its_first_run_starts(app, db, outside):
     [
         (ROUTINE, [], 422, 'routine_token_missing'),
         (TOKEN, [], 422, 'routine_id_missing'),
+        (PASTED, [400], 422, 'routine_rejected'),
         (PASTED, [401], 422, 'routine_rejected'),
         (PASTED, [404], 422, 'routine_rejected'),
         (PASTED, [529], 502, 'claude_unavailable'),
@@ -397,15 +479,26 @@ def test_claude_details_that_do_not_work_are_not_saved(app, db, outside, pasted,
 
 
 @pytest.mark.parametrize(
-    'failure, tries', [(httpx.ReadTimeout('slow'), 1), (httpx.ConnectError('refused'), 3), (500, 3), (401, 1)]
+    'failure, tries, title',
+    [
+        (httpx.ReadTimeout('slow'), 1, 'Claude did not get that'),
+        (httpx.ConnectError('refused'), 3, 'Claude did not get that'),
+        (http_client.UnsafeWebhookURLError('Could not resolve hostname'), 3, 'Claude did not get that'),
+        (500, 3, 'Claude did not get that'),
+        (502, 1, 'Claude did not get that'),
+        (504, 1, 'Claude did not get that'),
+        (400, 1, 'Claude is not connected'),
+        (401, 1, 'Claude is not connected'),
+    ],
 )
-def test_claude_is_not_asked_twice_when_it_may_have_started(app, db, outside, failure, tries):
+def test_claude_is_not_asked_twice_when_it_may_have_started(app, db, outside, failure, tries, title):
     app.put('/v1/users/button-agents/claude', json={'pasted': PASTED})
     outside.requests.clear()
     outside.answers = [failure] * tries
     assert app.portal.call(_press, db) == 'pending'
     assert len(outside.requests) == tries
     outside.pushes.assert_awaited_once()
+    assert outside.pushes.await_args.args[0].title == title
 
 
 def test_the_person_chooses_between_agents_that_are_set_up(app, db, outside):

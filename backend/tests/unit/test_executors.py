@@ -506,6 +506,16 @@ async def test_drain_background_tasks_cancels_all():
         assert t.done()
 
 
+@pytest.mark.asyncio
+async def test_drain_background_tasks_lets_a_delivery_end_first_but_not_for_ever(monkeypatch):
+    monkeypatch.setattr('utils.executors.FINISH_ON_SHUTDOWN_SECONDS', 0.05)
+    quick = start_background_task(asyncio.sleep(0.01), name='quick-delivery', finish_on_shutdown=True)
+    stuck = start_background_task(asyncio.Event().wait(), name='stuck-delivery', finish_on_shutdown=True)
+    other = start_background_task(asyncio.Event().wait(), name='other')
+    assert await drain_background_tasks(timeout=2.0) == 2
+    assert not quick.cancelled() and stuck.cancelled() and other.cancelled()
+
+
 # ---------------------------------------------------------------------------
 # log_executor_health tests
 # ---------------------------------------------------------------------------

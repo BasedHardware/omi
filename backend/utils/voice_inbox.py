@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 WEBHOOK_TIMEOUT_SECONDS = 5.0
 HOSTED_AGENT_TIMEOUT_SECONDS = 10.0
 RETRY_DELAYS_SECONDS = (0, 2, 5)
+NOT_CONNECTED = 'not_connected'
 
 
 @dataclass(frozen=True)
@@ -168,42 +169,60 @@ def delivery_error(error: Exception) -> str:
 def _failure_push(name: str, error: str) -> Tuple[str, str]:
     if error == 'HTTP 429':
         return f'{name} is at its limit', 'What you said is in your Omi chat. Try again later.'
-    if error in ('HTTP 401', 'HTTP 403', 'HTTP 404', 'HTTP 410'):
+    # Claude answers 400 while its routine is paused.
+    if error in (NOT_CONNECTED, 'HTTP 400', 'HTTP 401', 'HTTP 403', 'HTTP 404'):
         return f'{name} is not connected', 'What you said is in your Omi chat. Connect it again in Integrations.'
     return f'{name} did not get that', 'What you said is in your Omi chat. Press and try again.'
 
 
+def _may_try_again(brand: str, status: int, failure: Optional[Exception]) -> bool:
+    """ChatGPT knows a repeat by its event id. Claude starts a new run each time, so it must not have started one."""
+    if brand == 'claude':
+        return isinstance(failure, (*PINNED_FALLBACK_ERRORS, UnsafeWebhookURLError)) or status in (500, 503)
+    return failure is not None or status >= 500
+
+
 async def _deliver_to_hosted_agent(uid: str, agent: LeadAgent, message_id: str, prompt: Dict[str, Any]) -> None:
     """Try ChatGPT or Claude up to three times, then tell the person: nothing picks this prompt up later."""
-    receiver_id = cast(str, agent.receiver_id)
-    error = ''
-    for delay in RETRY_DELAYS_SECONDS:
-        if delay:
-            await asyncio.sleep(delay)
-        try:
-            status = await post_webhook(agent, 'voice_prompt', message_id, prompt)
-        except Exception as e:
-            error = delivery_error(e)
-            if button_agent_for_id(agent.key_id) == 'claude' and not isinstance(e, PINNED_FALLBACK_ERRORS):
-                break  # Claude may have started, and it cannot tell a repeat from a new request.
-            continue
-        if 200 <= status < 300:
-            await run_blocking(db_executor, voice_inbox_db.mark_delivered, uid, agent.key_id, message_id)
-            await run_blocking(db_executor, button_agents_db.record_delivery, uid, receiver_id, None)
-            logger.info('hosted agent took a prompt agent=%s message_id=%s', agent.name, message_id)
-            return
-        error = f'HTTP {status}'
-        if status == 410:
-            # The chat ended its subscription. An older chat may still listen.
-            await run_blocking(db_executor, button_agents_db.delete_receiver, uid, receiver_id)
-            older = await run_blocking(db_executor, resolve_hosted_agent, uid, button_agent_for_id(agent.key_id))
-            if older is None:
+    brand = cast(str, button_agent_for_id(agent.key_id))
+    waits = list(RETRY_DELAYS_SECONDS[1:])
+    error: Optional[str] = 'interrupted'  # Stays when the server stops or storage fails on the way.
+    receiver_id = None
+    try:
+        while True:
+            # Looked up for each try: the person may have removed it, and an older chat may take over from a closed one.
+            target = await run_blocking(db_executor, resolve_hosted_agent, uid, brand)
+            if target is None:
+                error = NOT_CONNECTED
                 break
-            agent, receiver_id = older, cast(str, older.receiver_id)
-        elif status < 500:
-            break
+            receiver_id = cast(str, target.receiver_id)
+            status, failure = 0, None
+            try:
+                status = await post_webhook(target, 'voice_prompt', message_id, prompt)
+            except Exception as e:
+                failure = e
+            if 200 <= status < 300:
+                error = None
+                await run_blocking(db_executor, voice_inbox_db.mark_delivered, uid, agent.key_id, message_id)
+                await run_blocking(db_executor, button_agents_db.record_delivery, uid, receiver_id, None)
+                logger.info('hosted agent took a prompt agent=%s message_id=%s', agent.name, message_id)
+                break
+            error = delivery_error(failure) if failure else f'HTTP {status}'
+            if status == 410:  # The chat ended its subscription.
+                await run_blocking(db_executor, button_agents_db.delete_receiver, uid, receiver_id)
+            elif waits and _may_try_again(brand, status, failure):
+                await asyncio.sleep(waits.pop(0))
+            else:
+                break
+    finally:
+        if error:
+            await _report_hosted_failure(uid, agent, message_id, receiver_id, error)
+
+
+async def _report_hosted_failure(
+    uid: str, agent: LeadAgent, message_id: str, receiver_id: Optional[str], error: str
+) -> None:
     logger.warning('hosted agent did not take a prompt agent=%s message_id=%s error=%s', agent.name, message_id, error)
-    await run_blocking(db_executor, button_agents_db.record_delivery, uid, receiver_id, error)
     title, body = _failure_push(agent.name, error)
     await dispatch_notification_async(
         NotificationIntent(
@@ -215,6 +234,8 @@ async def _deliver_to_hosted_agent(uid: str, agent: LeadAgent, message_id: str, 
             data={'type': 'lead_agent', 'navigate_to': '/integrations'},
         )
     )
+    if receiver_id:
+        await run_blocking(db_executor, button_agents_db.record_delivery, uid, receiver_id, error)
 
 
 async def deliver_voice_prompt(uid: str, agent: LeadAgent, message_id: str, text: str, created_at: datetime) -> None:
@@ -255,7 +276,9 @@ async def hand_off_voice_prompt(uid: str, agent: LeadAgent, message_id: str, tex
         await voice_chat_wake.publish_voice_inbox_message(uid, agent.key_id, message_id)
     if agent.webhook_url:
         start_background_task(
-            deliver_voice_prompt(uid, agent, message_id, text, created_at), name='voice_inbox:webhook'
+            deliver_voice_prompt(uid, agent, message_id, text, created_at),
+            name='voice_inbox:webhook',
+            finish_on_shutdown=True,
         )
 
 
