@@ -560,6 +560,7 @@ _add(
 _add(DriverEntry('database.delayed_purge_queue.started_rows'))
 _add(DriverEntry('database.delayed_purge_queue.leased_rows', base={'now': T0}))
 _add(DriverEntry('database.delayed_purge_queue.due_count', base={'now': T0}))
+_add(DriverEntry('database.delayed_purge_queue.future_start_count', base={'cutoff': T0}))
 _add(DriverEntry('database.delayed_purge_queue.due_rows', base={'now': T0}, neutrals={'limit': _LIMIT}))
 
 
