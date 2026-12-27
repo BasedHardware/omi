@@ -19,6 +19,8 @@ type Record = map[string]any
 var (
 	// ErrMissing denotes absent or inaccessible content.
 	ErrMissing = errors.New("user content missing")
+	// ErrRecapSources denotes a failed conversation visibility check.
+	ErrRecapSources = errors.New("recap sources unavailable")
 	// ErrRecap denotes an unavailable recap projection.
 	ErrRecap = errors.New("daily recap unavailable")
 	// ErrUnavailable denotes an unavailable dependency.
@@ -175,6 +177,8 @@ func route[T any](decode func(apix.Input) (T, *apix.Error), missing string, run 
 		switch {
 		case errors.Is(err, ErrMissing):
 			return nil, &apix.Error{Status: 404, Reason: "content_missing", Detail: missing}
+		case errors.Is(err, ErrRecapSources):
+			return nil, &apix.Error{Status: 503, Reason: "content_unavailable", Detail: "Conversation temporarily unavailable", Header: map[string]string{"Retry-After": "2"}}
 		case errors.Is(err, ErrRecap):
 			return nil, &apix.Error{Status: 503, Reason: "content_unavailable", Detail: "Daily recap data is temporarily unavailable"}
 		case errors.Is(err, ErrUnavailable):

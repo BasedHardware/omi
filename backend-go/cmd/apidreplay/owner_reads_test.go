@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
@@ -31,6 +32,12 @@ func ownerReads(t *testing.T, e env) apix.Unit {
 	gen[8] = gen[8]&0x3f | 0x80
 	s := usercontentstore.New(e.Docs, e.Redis, e.Clock, func() string { return hex.EncodeToString(gen[:16]) })
 	s.PersonView = speakerstore.ReadPerson
+	if n, err := strconv.Atoi(e.Variables["OMI_LIST_READ_MAX_DOCUMENTS"]); err == nil && n > 0 {
+		s.RecapMaxDocuments = n
+	}
+	if seconds, err := strconv.ParseFloat(e.Variables["OMI_LIST_READ_BUDGET_SECONDS"], 64); err == nil {
+		s.RecapReadBudget = time.Duration(seconds * float64(time.Second))
+	}
 	codec := crypt.New("test-encryption-secret-for-e2e-testing-32chars!")
 	s.DisableLearningRefs = usercontentstore.LearningRefsDisabled(e.Variables["DAILY_RECAP_LEARNING_REFS_ENABLED"])
 	s.LegacyLearning = (&memorystore.Product{Codec: codec}).RecapLearning

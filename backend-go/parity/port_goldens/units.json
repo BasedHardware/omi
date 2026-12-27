@@ -174,7 +174,8 @@
       "routes": [
         "GET /v1/users/daily-summaries",
         "GET /v1/users/daily-summaries/search",
-        "GET /v1/users/daily-summaries/{summary_id}"
+        "GET /v1/users/daily-summaries/{summary_id}",
+        "GET /v1/daily-summaries/{summary_id}/shared"
       ]
     },
     "owner-people": {

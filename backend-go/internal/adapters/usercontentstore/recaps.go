@@ -19,63 +19,74 @@ const recaps = "daily_summaries"
 
 // Recaps lists or searches the owner’s recap snapshots.
 func (s *Store) Recaps(ctx context.Context, c apix.Call, p usercontent.Page) ([]usercontent.Record, error) {
+	readCtx := ctx
+	if p.Query == "" {
+		var cancel context.CancelFunc
+		readCtx, cancel = context.WithTimeout(ctx, s.RecapReadBudget)
+		defer cancel()
+	}
 	var result []record
-	owner := c.Tenant()
-	parent, err := docstore.Doc("users", owner)
+	err := s.docs.ReadTenant(readCtx, c, func(tx docstore.TenantReadTx) error {
+		var readErr error
+		result, readErr = scanRecaps(tx, p, s.RecapMaxDocuments)
+		return readErr
+	})
+	if err != nil {
+		if errors.Is(readCtx.Err(), context.DeadlineExceeded) {
+			return nil, usercontent.ErrRecap
+		}
+		return nil, err
+	}
+	s.refreshLearning(ctx, c, result)
+	return result, nil
+}
+
+func scanRecaps(tx docstore.TenantReadTx, p usercontent.Page, documents int) ([]record, error) {
+	page := newRecapPage(p)
+	if !page.search {
+		page.budget = &documents
+	}
+	scan := docstore.Stream{
+		Collection: recaps, Orders: []docstore.ScanOrder{{Field: "date", Descending: true}},
+		Fields: strings.Fields(`id date headline overview day_emoji created_at window_start window_end stats
+			visibility hidden pre_pairing_quarantined home_hidden_reason status generated_at regenerated_at
+			window_basis covers_until coverage_basis read_contract_version action_items_coverage
+			memories_learned_count memories_learned_coverage highlights action_items unresolved_questions
+			decisions_made knowledge_nuggets memories_learned locations conversation_refs`),
+	}
+	err := tx.StreamChildren(scan, func(row docstore.ScanRow) (bool, error) {
+		if page.budget != nil {
+			documents--
+			if documents < 0 {
+				return false, usercontent.ErrRecap
+			}
+		}
+		if !page.candidate(row.Fields) {
+			return false, nil
+		}
+		page.pending = append(page.pending, row.Fields)
+		if len(page.pending) < 25 && len(page.pending)-page.offset < page.remaining {
+			return false, nil
+		}
+		return page.flush(tx, p.Limit)
+	})
 	if err != nil {
 		return nil, err
 	}
-	err = s.docs.FencedRead(ctx, c, owner, func(tx *docstore.Tx) error {
-		var readErr error
-		result, readErr = scanRecaps(tx, parent, owner, p)
-		return readErr
-	})
-	if err == nil {
-		s.refreshLearning(ctx, c, result)
+	if _, err = page.flush(tx, p.Limit); err != nil {
+		return nil, err
 	}
-	return result, err
-}
-
-func scanRecaps(tx *docstore.Tx, parent docstore.Ref, owner string, p usercontent.Page) ([]record, error) {
-	scan := docstore.GroupScan{Collection: recaps, FullDocument: true, Orders: []docstore.ScanOrder{{Field: "date", Descending: true}}, DocumentIDDescending: true}
-	budget, remaining := 1000, 365
-	page := newRecapPage(p)
-	for budget > 0 {
-		scan.Limit = min(25, budget, remaining)
-		if !page.search {
-			needed := min(scan.Limit, page.offset) + p.Limit - len(page.result)
-			scan.Limit = min(scan.Limit, needed)
-		}
-		rows, err := tx.ScanChildren(parent, scan)
-		if err != nil {
-			return nil, err
-		}
-		visible, err := visibleRecaps(tx, parent, owner, page.candidates(rows))
-		if err != nil {
-			return nil, err
-		}
-		if page.search {
-			remaining -= len(visible)
-		}
-		if page.collect(visible, p.Limit) {
-			return page.result, nil
-		}
-		if len(rows) < scan.Limit || remaining == 0 {
-			break
-		}
-		budget -= len(rows)
-		tail := rows[len(rows)-1]
-		scan.AfterPath, scan.After = tail.Path, []any{tail.Fields["date"]}
-	}
-	if p.Offset == 0 && page.valid == 0 && page.invalid > 0 || budget == 0 && p.Query == "" {
+	if p.Offset == 0 && page.valid == 0 && page.invalid > 0 {
 		return nil, usercontent.ErrRecap
 	}
 	return page.result, nil
 }
 
 type recapPage struct {
-	result                 []record
+	result, pending        []record
 	offset, valid, invalid int
+	remaining              int
+	budget                 *int
 	search                 bool
 	terms                  []string
 	fold                   cases.Caser
@@ -83,36 +94,47 @@ type recapPage struct {
 
 func newRecapPage(p usercontent.Page) recapPage {
 	fold := cases.Fold()
-	return recapPage{result: []record{}, offset: p.Offset, search: p.Query != "", terms: strings.Fields(fold.String(p.Query)), fold: fold}
+	page := recapPage{result: []record{}, offset: p.Offset, remaining: p.Limit, search: p.Query != "", terms: strings.Fields(fold.String(p.Query)), fold: fold}
+	if page.search {
+		page.remaining = 365
+	}
+	return page
 }
 
 // The list validates before source lookups and offset. Search validates
 // only after counting its 365 newest visible records.
-func (page *recapPage) candidates(rows []docstore.ScanRow) []record {
-	pending := make([]record, 0, len(rows))
-	for _, row := range rows {
-		if hiddenRecap(row.Fields) {
-			continue
-		}
-		if !page.search {
-			if _, ok := recapProjection(row.Fields, false); !ok {
-				page.invalid++
-				continue
-			}
-		}
-		pending = append(pending, row.Fields)
+func (page *recapPage) candidate(row record) bool {
+	if hiddenRecap(row) {
+		return false
 	}
-	return pending
+	if !page.search {
+		if _, ok := recapProjection(row, false); !ok {
+			page.invalid++
+			return false
+		}
+	}
+	return true
 }
 
-func (page *recapPage) collect(rows []record, limit int) bool {
-	for _, row := range rows {
-		page.add(row)
-		if len(page.result) == limit {
-			return true
+// Match get_daily_summaries: group eligible rows across skipped documents,
+// then check their distinct source IDs once before applying the offset.
+func (page *recapPage) flush(tx docstore.TenantReadTx, limit int) (bool, error) {
+	visible, err := visibleRecaps(tx, page.pending, page.budget)
+	if err != nil {
+		return false, err
+	}
+	page.pending = page.pending[:0]
+	for _, row := range visible {
+		if len(page.result) < limit {
+			page.add(row)
 		}
 	}
-	return false
+	if page.search {
+		page.remaining -= len(visible)
+	} else {
+		page.remaining = limit - len(page.result)
+	}
+	return page.remaining == 0, nil
 }
 
 func (page *recapPage) add(raw record) {

@@ -50,6 +50,8 @@ func (b *batch) speakers() (apix.Unit, error) {
 // only when a person response actually requests signed samples.
 func (b *batch) bindPeople(s *usercontentstore.Store) {
 	s.PersonView = speakerstore.ReadPerson
+	s.RecapMaxDocuments = listMaxDocuments(os.Getenv("OMI_LIST_READ_MAX_DOCUMENTS"))
+	s.RecapReadBudget = requestListBudget(os.Getenv("OMI_LIST_READ_BUDGET_SECONDS"), os.Getenv("HTTP_GET_TIMEOUT"))
 	codec := crypt.New(b.secret)
 	s.DisableLearningRefs = usercontentstore.LearningRefsDisabled(os.Getenv("DAILY_RECAP_LEARNING_REFS_ENABLED"))
 	s.LegacyLearning = (&memorystore.Product{Codec: codec}).RecapLearning

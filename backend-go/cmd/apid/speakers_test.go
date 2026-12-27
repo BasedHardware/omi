@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speakerstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 )
 
 func TestPeopleProfileRetriesTransientFailure(t *testing.T) {
@@ -40,5 +42,16 @@ func TestUserContentRequiresCodec(t *testing.T) {
 	t.Setenv("ENCRYPTION_SECRET", key)
 	if err := b.configure(opt); err != nil || b.secret != key {
 		t.Fatal("people codec not configured")
+	}
+}
+
+func TestRecapListBudget(t *testing.T) {
+	t.Setenv("OMI_LIST_READ_MAX_DOCUMENTS", "31")
+	t.Setenv("OMI_LIST_READ_BUDGET_SECONDS", "32")
+	var b batch
+	var store usercontentstore.Store
+	b.bindPeople(&store)
+	if store.RecapMaxDocuments != 31 || store.RecapReadBudget != 32*time.Second {
+		t.Fatalf("recap list budget = %d documents, %v", store.RecapMaxDocuments, store.RecapReadBudget)
 	}
 }

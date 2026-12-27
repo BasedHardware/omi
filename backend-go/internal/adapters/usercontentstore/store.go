@@ -32,6 +32,8 @@ type Store struct {
 	profileCache        ProfileCache
 	PrepareSpeech       func(context.Context, docstore.TenantReadTx, string, string, record, *int, bool) error
 	DisableLearningRefs bool
+	RecapMaxDocuments   int
+	RecapReadBudget     time.Duration
 	LegacyLearning      func(docstore.TenantReadTx, string, string, record) (record, bool)
 	PersonView          func(record, string) (record, error)
 	SampleURLs          func(context.Context, apix.Call, []string) ([]string, error)
@@ -44,7 +46,8 @@ func New(docs *docstore.Store, cache *redisx.Client, now clock.Clock, newID func
 	if newID == nil {
 		newID = uuid.NewString
 	}
-	return &Store{docs: docs, cache: cache, clock: now, newID: newID, profileCache: ProfileCache{Enabled: cache != nil, GlobalVersion: "1"}}
+	return &Store{docs: docs, cache: cache, clock: now, newID: newID,
+		RecapMaxDocuments: 25_000, RecapReadBudget: 24 * time.Second, profileCache: ProfileCache{Enabled: cache != nil, GlobalVersion: "1"}}
 }
 
 // WithProfileCache returns a copy configured for the Python projection cache.

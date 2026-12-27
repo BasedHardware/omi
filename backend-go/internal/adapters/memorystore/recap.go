@@ -1,6 +1,7 @@
 package memorystore
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/memories"
@@ -38,16 +39,15 @@ func (s *Product) RecapLearning(tx docstore.TenantReadTx, owner, id string, raw 
 }
 
 func liveSources(tx docstore.TenantReadTx, links []string) bool {
-	if len(links) > 0 {
-		removed, readErr := tx.DeletedConversations(links)
-		if readErr != nil {
-			return false
-		}
-		for _, gone := range removed {
-			if gone {
-				return false
-			}
+	// MemoryService.fetch also calls visible_records without a list budget.
+	slices.Sort(links)
+	links = slices.Compact(links)
+	if len(links) >= 10 {
+		probe, err := tx.ScanChildren(nil, docstore.GroupScan{Collection: "deleted_conversations", Fields: []string{"__name__"}, Limit: 1})
+		if err != nil || len(probe) == 0 {
+			return err == nil
 		}
 	}
-	return true
+	removed, err := tx.DeletedConversations(links)
+	return err == nil && !slices.ContainsFunc(links, func(id string) bool { return removed[id] })
 }
