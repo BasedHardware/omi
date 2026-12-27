@@ -358,8 +358,10 @@ struct ConversationDetailView: View {
       detailReadyConversationID = nil
       isLoadingConversation = true
       isEnrichingDeferred = false
-      loadedConversation = nil
-      if previous.conversationID != current.conversationID {
+      if previous.conversationID == current.conversationID {
+        loadedConversation = loadedConversation.map { _ in keepingWords(conversation) }
+      } else {
+        loadedConversation = nil
         captureFocusGeneration &+= 1
         showTranscriptDrawer = ConversationDetailAutomationState.shared.syncPresentedDetail(
           conversationId: current.conversationID,
@@ -1434,7 +1436,7 @@ struct ConversationDetailView: View {
       )
       guard isCurrentDetailRequest(requestGeneration) else { return }
       loadedConversation = keepingWords(answer)
-      // The words on screen can carry the audio's clock, and this one is stored.
+      // The words on screen can carry the audio's clock. The list keeps its own.
       AppState.current?.replaceConversation(answer)
     } catch {
       AppState.current?.processingWatcher.reprocessFailed(conversation.id, error: error)

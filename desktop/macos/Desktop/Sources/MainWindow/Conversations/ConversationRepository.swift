@@ -890,10 +890,11 @@ final class ConversationRepository {
     {
       return
     }
-    conversations[index] =
+    let row =
       preserveHomeFailure
       ? ConversationReconciliationPolicy.retainingHomeFailure(server: conversation, current: existing)
       : conversation
+    conversations[index] = ConversationReconciliationPolicy.retainingLoadedTranscript(server: row, current: existing)
   }
 
   private func matchesCurrentQuery(_ conversation: ServerConversation) -> Bool {

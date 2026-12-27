@@ -215,6 +215,23 @@ final class ConversationRepositoryTests: XCTestCase {
     XCTAssertEqual(again.transcriptSegments.map(\.text), ["Words on this Mac"], "The open row has them too")
   }
 
+  func testAnotherSummaryWithoutATranscriptKeepsTheWordsInTheRow() async throws {
+    let row = makeConversation(revision: 1, transcript: "Words on this Mac")
+    let repository = ConversationRepository(
+      remote: FakeConversationRemote(listResult: .success([row])), local: FakeConversationLocal())
+    await repository.load(query: .all)
+    var answer = makeConversation(title: "Another summary", revision: 2)
+    answer.transcriptSegmentsIncluded = true
+    repository.replace(answer)
+    XCTAssertEqual(repository.conversations.map(\.title), ["Another summary"])
+    XCTAssertEqual(repository.conversations.first?.transcriptSegments.map(\.text), ["Words on this Mac"])
+
+    var locked = makeConversation(revision: 3, locked: true)
+    locked.transcriptSegmentsIncluded = true
+    repository.replace(locked)
+    XCTAssertEqual(repository.conversations.first?.transcriptSegments.isEmpty, true)
+  }
+
   func testEmptyTranscriptOfALockedOrDeletedConversationStaysEmpty() async throws {
     let cached = makeConversation(revision: 1, transcript: "Words on this Mac")
     var locked = makeConversation(revision: 2, locked: true)
