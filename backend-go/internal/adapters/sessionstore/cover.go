@@ -23,9 +23,11 @@ const CoverReleaseSeconds = 8 * 3600.0
 // bounds a release to a few rounds of small reads, inside the route's five seconds.
 const copyChecks = 512
 
+const copyWritten = `CASE WHEN c.object_generation>1000000000000000
+  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END`
+
 // copyKept holds while the bucket's age rule isn't about to delete the chunk's stored copy.
-const copyKept = `CASE WHEN c.object_generation>1000000000000000
-  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END>statement_timestamp()-
+const copyKept = copyWritten + `>statement_timestamp()-
   CASE WHEN statement_timestamp()<'2027-01-11 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END`
 
 // The expired fence keeps an expired chunk closed when its stored copy is about to be

@@ -7,12 +7,15 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
 
+import 'package:omi/backend/http/api/payment.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/superwall_paywall_page.dart';
+import 'package:omi/pages/settings/widgets/plans/prepaid_code_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
 import 'package:omi/services/billing/superwall_session.dart';
@@ -59,6 +62,18 @@ const _catalog = {
     {'id': 'price_month', 'plan_id': 'unlimited_v2', 'interval': 'month', 'unit_amount': 2999, 'currency': 'usd'},
   ]
 };
+
+/// A reader the server lets redeem a code, or not.
+class _Codes extends UsageProvider {
+  _Codes(this.offered);
+  final bool offered;
+
+  @override
+  bool get canRedeemPrepaidCode => offered;
+
+  @override
+  Future<void> fetchSubscription({bool fresh = false}) async {}
+}
 
 /// A provider whose catalog read never answers with plans.
 class _NoCatalog extends UsageProvider {
@@ -546,6 +561,74 @@ void main() {
     await tester.pumpAndSettle();
     expect(harness.popped, SuperwallPaywallPage.notShown);
     expect(find.text('superwall paywall'), findsNothing);
+  });
+
+  group('"Have a code?" on the paywall', () {
+    final field = find.byKey(const ValueKey('prepaid_code_field'));
+
+    Future<void> tapCode(WidgetTester tester, {bool android = false}) async {
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.redeemCode, platformUsesActions: android);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    Future<void> submit(WidgetTester tester, ApiResult<PrepaidCodeRedemption> answer) async {
+      final shipped = prepaidCodeRedeemer;
+      addTearDown(() => prepaidCodeRedeemer = shipped);
+      prepaidCodeRedeemer = (_) async => answer;
+      await tester.enterText(field, 'OMI-TEST-CODE');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    test('the paywall is told only for a reader who can redeem', () {
+      Map<String, Object> params(bool codeEntry) => SuperwallPaywallPage.placementParams(
+          source: 'onboarding',
+          placement: SuperwallService.onboardingPlacement,
+          hard: false,
+          codeEntry: codeEntry,
+          offer: _offer);
+      expect(params(true)['omi_code_entry'], isTrue);
+      expect(params(false).containsKey('omi_code_entry'), isFalse);
+    });
+
+    for (final android in [false, true]) {
+      testWidgets('a redeemed code closes the paywall as Pro (${android ? 'Android' : 'iOS'})', (tester) async {
+        final checkout = _Checkout();
+        final harness = await _pump(tester, checkout, usage: _Codes(true));
+        await tapCode(tester, android: android);
+        expect(field, findsOneWidget);
+        await submit(
+            tester, ApiSuccess(PrepaidCodeRedemption(plan: 'Omi Pro', endsAt: DateTime(2027, 12, 27), months: 12)));
+        await tester.tap(find.byKey(const ValueKey('prepaid_code_done')));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 5));
+        expect(harness.popped, isTrue);
+        expect(checkout.calls, isEmpty, reason: 'no checkout and no card');
+      });
+    }
+
+    testWidgets('a refused code says why, and closing the sheet leaves the paywall usable', (tester) async {
+      final checkout = _Checkout();
+      final harness = await _pump(tester, checkout, usage: _Codes(true));
+      await tapCode(tester);
+      await submit(
+          tester, const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'invalid_code')));
+      expect(find.textContaining("This code isn't valid"), findsOneWidget);
+      Navigator.of(tester.element(field)).pop();
+      await tester.pumpAndSettle();
+      expect(harness.popped, 'not popped');
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyYearly, platformUsesActions: true);
+      await tester.pumpAndSettle();
+      expect(checkout.calls, ['unlimited_v2:price_year:year']);
+    });
+
+    testWidgets('does nothing for a reader with nothing to redeem', (tester) async {
+      await _pump(tester, _Checkout(), usage: _Codes(false));
+      await tapCode(tester);
+      expect(field, findsNothing);
+    });
   });
 
   group('Android custom buy actions', () {
