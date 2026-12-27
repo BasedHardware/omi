@@ -266,7 +266,7 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         'Hard-deletes the row with no status check (conversations.py:3689)',
     ),
-    'backend/database/merged_sources.py::claim': _writer(
+    'backend/database/merged_sources.py::_claim_one': _writer(
         NOT_LIVE,
         "Writes a source's deletion mark and its later erasures, never a conversation row. 'deleted' is a default for a row it reads.",
     ),
