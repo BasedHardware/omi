@@ -2984,6 +2984,9 @@ def delete_conversation_endpoint(
                 raise HTTPException(
                     status_code=503, detail='Conversation storage deletion is busy, please retry'
                 ) from error
+    except conversation_tombstones.RecordingInUse as error:
+        logger.info('event=conversation_delete outcome=recording_in_use')
+        raise HTTPException(status_code=404, detail="Conversation not found") from error
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
         raise HTTPException(
             status_code=409,

@@ -2654,6 +2654,10 @@ def delete_conversation(
             held_response = _accept_held_conversation_delete(
                 uid, conversation_id, cascade, http_request, voice_samples_too, expected_exists=expected_exists
             )
+        except conversation_tombstones.RecordingInUse:
+            return _recording_in_use_response()
+        except conversation_tombstones.SourcesUndecided as error:
+            raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
         except conversation_tombstones.ConversationDeleteTargetChanged as error:
             raise HTTPException(
                 status_code=409, detail='Conversation changed during deletion; refresh and retry'
@@ -2719,12 +2723,20 @@ def delete_conversation(
         return _accept_conversation_delete(
             uid, conversation_id, http_request, voice_samples_too, expected_exists=expected_exists
         )
+    except conversation_tombstones.RecordingInUse:
+        return _recording_in_use_response()
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
         ) from error
     except conversation_tombstones.SourcesUndecided as error:
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
+
+
+def _recording_in_use_response() -> Response:
+    """As for a merged source: the words and audio belong to conversations that are still here."""
+    logger.info('event=conversation_delete outcome=recording_in_use')
+    return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
 
 
 # Same-account deletes queue behind each other; stays under the released app's 30 s read timeout.

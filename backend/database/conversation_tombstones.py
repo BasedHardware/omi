@@ -48,6 +48,10 @@ class ConversationDeleteTargetChanged(RuntimeError):
     """The conversation disappeared after the delete request observed it."""
 
 
+class RecordingInUse(RuntimeError):
+    """The ID names a recording whose words and audio belong to living conversations. There is nothing to delete."""
+
+
 class SourcesUndecided(RuntimeError):
     """It is not known yet whether a merged source goes with its conversation. Nothing was decided for it; repeat."""
 
@@ -223,6 +227,42 @@ def hide_row(
         transaction.update(conversation_ref, updates)
 
 
+def _keep_used_recording(transaction: Any, client: Any, uid: str, conversation_id: str, snapshot: Any, mark: Any):
+    """Refuse to delete a recording by its own ID while a living conversation claims or lists it.
+
+    What the person can see is always deleted: a conversation, or a recording in progress, also when the erasure
+    follows after it ended. Any other recording is never shown. A conversation's own row decides without a further
+    read. The transaction that hides the row reads the answer, so a claim or a listing cannot appear in between.
+    """
+    row, marked = snapshot.to_dict() or {}, mark.to_dict() or {}
+    if not row.get('recording') if snapshot.exists else mark.exists:
+        return
+    if row.get('status') == 'in_progress' or 'open_at_delete' in marked:
+        return
+    from database.go_conversation_purge import merge_end
+    from database.merged_sources import listed_by_a_living
+
+    conversations = client.collection('users').document(uid).collection('conversations')
+
+    def read(cid: str) -> dict:
+        found = conversations.document(cid).get(field_paths=['deleted', 'sync_merged_into'], transaction=transaction)
+        return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
+
+    claimants = dict.fromkeys(claim['conversation_id'] for claim in row.get('claims') or [])
+    claimants.pop(conversation_id, None)
+    try:
+        used = any(
+            merge_end(cid, read(cid), read, stop=conversation_id) not in (None, conversation_id) for cid in claimants
+        )
+        used = used or listed_by_a_living(client, uid, conversation_id, conversation_id, transaction)
+    except (Aborted, SourcesUndecided):
+        raise
+    except Exception as error:
+        raise SourcesUndecided(conversation_id) from error
+    if used:
+        raise RecordingInUse(conversation_id)
+
+
 @cache_writer('tombstone_negative_cache')
 def accept_deletion(
     uid: str,
@@ -282,6 +322,8 @@ def accept_deletion(
                 'status',
                 TARGET_JOB,
                 GO_SESSION_BINDING,
+                'recording',
+                'claims',
                 *CARD_FIELDS,
             ],
             transaction=transaction,
@@ -294,6 +336,7 @@ def accept_deletion(
         stored = {snapshot.id: snapshot for snapshot in client.get_all(records, transaction=transaction)}
         tombstone = stored[tombstone_ref.id]
         tombstone_exists = tombstone.exists
+        _keep_used_recording(transaction, client, uid, conversation_id, row_snapshot, tombstone)
         owed = stored[obligation_ref.id] if arm_erasure else None
         # A held non-cascade delete arms nothing, but an obligation an earlier accept armed still erases it.
         prior_owed = legal_hold_deferred and not arm_erasure and stored[obligation_ref.id].exists
@@ -715,6 +758,8 @@ def record_deletion(
         source_list(row.get(UNRESOLVED_SOURCES))
         erased_sources = frozenset({conversation_id, *(donors or [])})
         tombstone = tombstone_ref.get(transaction=transaction)
+        if owes is not None:
+            _keep_used_recording(transaction, db, uid, conversation_id, row_snapshot, tombstone)
         # A merged source is on the list of the conversation it merged into.
         owes_audio = deferred is not None and not row.get('sync_merged_into')
         covered = covered_by_delete(transaction, db, uid, conversation_id) if owes_audio else []
