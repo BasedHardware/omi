@@ -1180,7 +1180,7 @@ struct TranscriptSegment: Codable, Identifiable {
   }
 
   private func formatTime(_ seconds: Double) -> String {
-    let totalSeconds = Int(seconds)
+    let totalSeconds = OmiDateFormat.offsetSeconds(seconds)
     let hours = totalSeconds / 3600
     let minutes = (totalSeconds % 3600) / 60
     let secs = totalSeconds % 60

@@ -3,9 +3,11 @@ package stagedtaskstore
 import (
 	"errors"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -60,5 +62,25 @@ func TestScanBudgetRefusesPartialProjection(t *testing.T) {
 	refusal, ok := errors.AsType[*apix.Error](err)
 	if !ok || refusal.Status != 503 || seen != 1 {
 		t.Fatalf("scanned %d rows, error %v", seen, err)
+	}
+}
+
+func TestPromotionSkipsDeletedSourcesAcrossBatches(t *testing.T) {
+	h := openResolutionHarness(t)
+	h.seed("deleted_conversations/gone", document{"deleted_at": h.now})
+	var rows []stagedtasks.Document
+	for i := range 101 {
+		rows = append(rows, stagedtasks.Document{"id": strconv.Itoa(i), "conversation_id": "gone"})
+	}
+	rows = append(rows, stagedtasks.Document{"id": "visible", "conversation_id": "live"})
+	err := h.bench.Store.ReadTenant(t.Context(), h.call, func(tx docstore.TenantReadTx) error {
+		id, readErr := firstVisible(tx, rows, nil)
+		if id != "visible" {
+			t.Errorf("first visible id = %q", id)
+		}
+		return readErr
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

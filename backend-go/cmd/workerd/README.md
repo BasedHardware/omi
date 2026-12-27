@@ -61,7 +61,9 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
-the worker Deployment.
+the worker Deployment. The session privacy schema replays under a 500 ms lock limit, so
+live writers win. The command pauses 5 s after a lost lock race and tries again until 80 s
+have passed, then ends with `privacy_migration_lock_timeout`; run it again.
 
 ## Final try after two vendor errors
 

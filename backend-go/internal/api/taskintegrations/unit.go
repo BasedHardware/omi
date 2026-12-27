@@ -63,21 +63,53 @@ func statusRoutes(store StatusReads) []apix.Route {
 	}
 }
 
-func (s service) mutationRoutes(store Store) []apix.Route {
+// AttributionUnit exposes the two attribution receipts without feedback effects.
+func AttributionUnit(store Store, clk clock.Clock) apix.Unit {
 	write := policy(apix.EffectMutation, 1<<20, idempotencyHeader, generationHeader)
-	snapshot := policy(apix.EffectMutation, 1<<20, idempotencyHeader, generationHeader, platformHeader, deviceHeader)
+	write.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
+	write.AuthActivity = apix.AuthWithActivityHooks
+	return apix.Unit{Name: "task-attribution", Reasons: Reasons(), Routes: service{clock: clk}.attribution(store, write)}
+}
+
+func (s service) attribution(store Store, write apix.Policy) []apix.Route {
 	return []apix.Route{
 		{Method: "POST", Pattern: "/v1/task-intelligence/interventions", Policy: write,
 			Handle: apix.Typed(decodeMutation(Intervention), s.mutate(store.Intervene), document)},
-		{Method: "POST", Pattern: "/v1/task-intelligence/feedback", Policy: write,
-			Handle: apix.Typed(decodeMutation(Feedback), s.mutate(store.Feedback), document)},
 		{Method: "POST", Pattern: "/v1/task-intelligence/outcomes", Policy: write,
 			Handle: apix.Typed(decodeMutation(Outcome), s.mutate(store.Outcome), document)},
+	}
+}
+
+// ContextUnit records task feedback and device-scoped matches.
+func ContextUnit(store Store, clk clock.Clock) apix.Unit {
+	svc := service{clock: clk, devices: DeviceID}
+	routes := svc.contextRoutes(store)
+	for i := range routes {
+		routes[i].Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
+		routes[i].Policy.AuthActivity = apix.AuthWithActivityHooks
+	}
+	return apix.Unit{Name: "task-context", Reasons: Reasons(), Routes: routes}
+}
+
+func (s service) contextRoutes(store Store) []apix.Route {
+	write := policy(apix.EffectMutation, 1<<20, idempotencyHeader, generationHeader)
+	snapshot := policy(apix.EffectMutation, 1<<20, idempotencyHeader, generationHeader, platformHeader, deviceHeader)
+	return []apix.Route{
+		{Method: "POST", Pattern: "/v1/task-intelligence/feedback", Policy: write,
+			Handle: apix.Typed(decodeMutation(Feedback), s.mutate(store.Feedback), document)},
 		{Method: "PUT", Pattern: "/v1/task-intelligence/context-snapshot", Policy: snapshot,
 			Handle: apix.Typed(s.decodeSnapshot(ContextSnapshot), s.snapshot(store), document)},
-		{Method: "PUT", Pattern: "/v1/task-intelligence/open-loop-snapshot", Policy: snapshot,
-			Handle: apix.Typed(s.decodeSnapshot(OpenLoopSnapshot), s.snapshot(store), document)},
 	}
+}
+
+func (s service) mutationRoutes(store Store) []apix.Route {
+	write := policy(apix.EffectMutation, 1<<20, idempotencyHeader, generationHeader)
+	snapshot := policy(apix.EffectMutation, 1<<20, idempotencyHeader, generationHeader, platformHeader, deviceHeader)
+	routes := append(s.attribution(store, write), s.contextRoutes(store)...)
+	return append(routes,
+		apix.Route{Method: "PUT", Pattern: "/v1/task-intelligence/open-loop-snapshot", Policy: snapshot,
+			Handle: apix.Typed(s.decodeSnapshot(OpenLoopSnapshot), s.snapshot(store), document)},
+	)
 }
 
 func policy(effect apix.Effect, maxBody int64, headers ...string) apix.Policy {

@@ -1332,6 +1332,8 @@ class TasksStore: ObservableObject {
       incompleteTasks = surfaceItems(refreshedSurface)
       incompleteSurfaceState.syncFrom(surface: refreshedSurface)
       hasMoreIncompleteTasks = refreshedSurface.hasMoreNoDeadline
+      incompleteError = nil
+      hasLoadedIncomplete = true
       log("TasksStore: Refreshed UI after full sync - \(incompleteTasks.count) incomplete tasks")
     } catch {
       if isCurrent(lease) {
@@ -1840,8 +1842,13 @@ class TasksStore: ObservableObject {
     do {
       let surface = try await fetchIncompleteTaskSurface(lease: lease, operations: operations)
       guard isCurrent(lease) else { return }
-      hasLoadedIncomplete = true
       let datedTasks = surface.activeDatedTasks
+      // With no visible rows, scrolling cannot resume an unfinished first page.
+      if incompleteTasks.isEmpty, datedTasks.isEmpty, surface.hasMoreNoDeadline, surface.apiConsumedNoDeadlineCount == 0
+      {
+        throw APIError.invalidResponse
+      }
+      hasLoadedIncomplete = true
       let noDeadlineTasks = surface.activeNoDeadlineTasks
       incompleteSurfaceState.recordInitialFetch(
         surface: surface,
@@ -2037,6 +2044,9 @@ class TasksStore: ObservableObject {
         operations: operations
       )
       guard isCurrent(lease) else { return }
+      if completedTasks.isEmpty, response.items.isEmpty, response.truncated || response.hasMore {
+        throw APIError.invalidResponse
+      }
       hasLoadedCompleted = true
       log("TasksStore: Fetched \(response.items.count) completed tasks from API")
 

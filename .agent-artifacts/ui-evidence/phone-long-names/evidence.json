@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-folder-preview.png",
+      "platform": "mobile-ios",
+      "description": "A long folder name wraps above the folder actions on a narrow phone.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-entity-people.png",
+      "platform": "mobile-ios",
+      "description": "A long name wraps inside the People section on an organization page.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
