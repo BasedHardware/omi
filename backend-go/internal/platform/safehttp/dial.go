@@ -29,19 +29,25 @@ func PublicDial(resolver *net.Resolver, dialer *net.Dialer) func(context.Context
 		if err != nil {
 			return nil, err
 		}
-		if err := ValidateAddresses(ips); err != nil {
-			return nil, err
-		}
-		var dialErr error
-		for _, ip := range ips {
-			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if err == nil {
-				return conn, nil
-			}
-			dialErr = err
-		}
-		return nil, dialErr
+		return DialPublic(ctx, dialer, network, port, ips)
 	}
+}
+
+// DialPublic dials previously resolved addresses after validating the entire answer.
+// It never performs another host lookup.
+func DialPublic(ctx context.Context, dialer *net.Dialer, network, port string, ips []netip.Addr) (net.Conn, error) {
+	if err := ValidateAddresses(ips); err != nil {
+		return nil, err
+	}
+	var dialErr error
+	for _, ip := range ips {
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		dialErr = err
+	}
+	return nil, dialErr
 }
 
 // ValidateAddresses refuses an empty answer and any answer with a non-public address, so a
