@@ -164,7 +164,7 @@ class RecordingWaitDeferrals {
     final wait = _waits[id];
     if (wait == null) return null;
     final daily = _daily.contains(id);
-    if (!daily && !isWaiting(file) && !isParked(file)) return null;
+    if (!daily && !isParked(file)) return null;
     // A 503 can also park or start daily retries, but only after 72 hours.
     final earlyDaily = daily && wait.deadlineMs - wait.firstMs == _maxBaseSeconds * 1000;
     return (refused: !_failedHolds.contains(id) && !_refusals.has(id) && (isExplainedPark(file) || earlyDaily));

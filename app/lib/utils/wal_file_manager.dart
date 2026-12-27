@@ -329,6 +329,10 @@ class WalFileManager {
   }
 
   static Future<List<Wal>> loadWals() async {
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.uid, session = prefs.accountSession;
+    bool current() => prefs.uid == owner && prefs.accountSession == session;
+
     // A sign-out stamp needs the index slot: wait for it before taking the slot, never inside it.
     await _ownerStamp;
     // A sign-out whose stamp never committed: every ownerless row (warm, resident or cold) is the
@@ -336,20 +340,22 @@ class WalFileManager {
     final pending = pendingOwnerStamp;
     if (pending.isNotEmpty) await stampOwnerlessCold(pending, everywhere: true);
     final rows = await _withIndex(_loadWals);
-    final owner = SharedPreferencesUtil().uid;
-    if (owner.isEmpty) return rows;
+    if (owner.isEmpty || !current()) return rows;
+    final unstamped = pendingOwnerStamp;
     final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
     for (final row in rows) {
-      // After stamping, an ownerless legacy row belongs to this account.
-      if ((row.ownerUid ?? owner) != owner || row.storage != WalStorage.disk || row.onDeviceOnly) continue;
-      if (row.status == WalStatus.miss && !row.refusedByServer) {
+      if (row.storage != WalStorage.disk || row.onDeviceOnly || walNeedsBatchOwner(row)) continue;
+      // Unstamped rows still belong to the outgoing account, including on the JSON fallback.
+      if (row.ownerUid == null && _ownerStampFailed) continue;
+      if ((row.ownerUid ?? (unstamped.isEmpty ? owner : unstamped)) != owner) continue;
+      if (row.status == WalStatus.miss && !row.refusedByServer && !row.recordWaitCopy) {
         final wait = waits.savedFileWait(row.filePath);
         if (wait != null) row.restoreFileWait(refused: wait.refused);
       }
       if (!row.needsAudioProofForCleanup &&
           (row.status == WalStatus.uploadRejected || row.refusedByServer || row.unresolvedFileWait)) {
-        await row.verifyRefusalCopy();
-        if (SharedPreferencesUtil().uid != owner) break;
+        await row.verifyRefusalCopy(sessionCurrent: current);
+        if (!current()) break;
       }
     }
     return rows;

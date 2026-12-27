@@ -46,7 +46,11 @@ class _LocalSyncs {
   Future<void> refreshWalsFromDevice({String? firmwareVersion}) async {}
 
   Future<List<Wal>> getAllWals() => phone.getAllWals();
-  Future<dynamic> deleteWal(Wal wal) => phone.deleteWal(wal);
+  void Function()? onDelete;
+  Future<dynamic> deleteWal(Wal wal) async {
+    onDelete?.call();
+    return phone.deleteWal(wal);
+  }
 
   Future<dynamic> syncAll({IWalSyncProgressListener? progress}) {
     passes++;
@@ -469,6 +473,47 @@ void main() {
     expect(invalidDate.status, WalStatus.uploadRejected);
     expect(tooLarge.status, WalStatus.uploadRejected, reason: 'a retry cannot change the bytes');
   });
+  test('a verified copy cannot follow a change of owner', () async {
+    final row = await diskWal('one.bin', timerStart: 1700000000);
+    row
+      ..ownerUid = 'first'
+      ..clearRecordWait(refused: true)
+      ..audioEvidence = WalAudioEvidence.serverAudio
+      ..custodyDigest = sha256.convert(List.filled(64, 1)).toString();
+    await row.verifyRefusalCopy();
+    expect(row.verifiedRefusal, isTrue);
+    row.ownerUid = 'second';
+    expect(row.verifiedRefusal, isFalse);
+  });
+
+  test('a later deletion failure refreshes the list and reports incomplete', () async {
+    final first = await diskWal('one.bin', timerStart: 1700000000);
+    final second = await diskWal('two.bin', timerStart: 1700000060);
+    final sync = await start([first, second]);
+    var calls = 0;
+    stores.onDelete = () {
+      if (++calls == 2) throw StateError('second deletion failed');
+    };
+    final result = await sync.deleteRecordingFiles([RecordingDeleteTarget(first), RecordingDeleteTarget(second)]);
+    expect(calls, 2);
+    expect(result.complete, isFalse);
+    expect(sync.allWals, [second]);
+    expect(await File('${tempDir.path}/two.bin').exists(), isTrue);
+  });
+
+  test('a grouped delete cannot report success in a new session', () async {
+    SharedPreferencesUtil().uid = 'owner';
+    final row = await diskWal('one.bin', timerStart: 1700000000);
+    final sync = await start([row]);
+    stores.onDelete = () {
+      SharedPreferencesUtil().uid = '';
+      SharedPreferencesUtil().uid = 'owner';
+    };
+    final result = await sync.deleteRecordingFiles([RecordingDeleteTarget(row)]);
+    expect(result.complete, isFalse);
+    expect(result.answers, isEmpty);
+  });
+
   for (final newJob in [true, false]) {
     test('provider cannot delete a replacement row even with the same file and id (job: $newJob)', () async {
       final row = (await diskWal('same.bin', timerStart: 1700000000))..clearRecordWait(refused: true);

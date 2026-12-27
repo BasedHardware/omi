@@ -598,6 +598,7 @@ class Wal implements CustodyIndexRow {
   set ownerUid(String? value) {
     if (_ownerUid == value) return;
     _changing();
+    _invalidateRefusalProof();
     _ownerUid = value;
     _changed();
   }
@@ -1040,7 +1041,7 @@ class Wal implements CustodyIndexRow {
     _proofRevision++;
   }
 
-  Future<void> verifyRefusalCopy() async {
+  Future<void> verifyRefusalCopy({bool Function()? sessionCurrent}) async {
     final revision = ++_proofRevision;
     final digest = custodyDigest, file = filePath;
     final previous = _verifiedRefusal;
@@ -1053,7 +1054,13 @@ class Wal implements CustodyIndexRow {
     } catch (_) {
       // Unavailable evidence leaves the file visible.
     }
-    if (revision != _proofRevision || file != filePath || digest != custodyDigest || needsAudioProofForCleanup) return;
+    if (sessionCurrent?.call() == false ||
+        revision != _proofRevision ||
+        file != filePath ||
+        digest != custodyDigest ||
+        needsAudioProofForCleanup) {
+      return;
+    }
     _verifiedRefusal = matches;
     if (previous != matches) _viewChanged();
   }
@@ -1103,7 +1110,13 @@ class Wal implements CustodyIndexRow {
   /// later 5xx or sign-in error does not take that refusal back.
   void clearRecordWait({bool refused = false}) {
     refused = refused || _refusedByServer;
-    if (refused == _refusedByServer && !_recordWaitCopy && _recordWaitLongAnswers == 0 && _recordWaitUntil == 0) return;
+    if (refused == _refusedByServer &&
+        !_unresolvedFileWait &&
+        !_recordWaitCopy &&
+        _recordWaitLongAnswers == 0 &&
+        _recordWaitUntil == 0) {
+      return;
+    }
     _changing();
     _unresolvedFileWait = false;
     _refusedByServer = refused;

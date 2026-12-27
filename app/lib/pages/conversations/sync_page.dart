@@ -87,7 +87,7 @@ class WalListItem extends StatelessWidget {
     if (!confirmed || !context.mounted) return;
     if (!identical(context.read<SyncProvider>(), sync) || !selection.any((target) => target.unchanged)) return;
     final result = await sync.deleteRecordingFiles(selection, firmwareVersion: firmware);
-    if (!feedback.mounted) return;
+    if (!feedback.mounted || !selection.first.sessionCurrent) return;
     for (final answer in result.answers) {
       showWalServerDeleteNotice(feedback, answer, l);
     }

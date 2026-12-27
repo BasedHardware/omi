@@ -603,10 +603,17 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
           !target.stillListedBy(provider)) {
         return;
       }
-      final result = await provider.deleteWal(target.wal);
-      if (!context.mounted) return;
-      showWalServerDeleteNotice(context, result, context.l10n);
-      omiPop(context);
+      try {
+        final result = await provider.deleteWal(target.wal);
+        if (!context.mounted || !target.sessionCurrent || !identical(context.read<SyncProvider>(), provider)) return;
+        showWalServerDeleteNotice(context, result, context.l10n);
+        omiPop(context);
+      } catch (error) {
+        Logger.debug('Recording delete failed: $error');
+        if (context.mounted && target.sessionCurrent && identical(context.read<SyncProvider>(), provider)) {
+          OmiFeedback.error(context, context.l10n.failedToDeleteSomeItems);
+        }
+      }
     }
   }
 

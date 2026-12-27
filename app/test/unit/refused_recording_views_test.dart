@@ -22,6 +22,13 @@ Wal _wal(int start, {WalStatus status = WalStatus.miss}) => Wal(
     );
 
 void main() {
+  test('a later upload answer clears an unresolved file wait', () {
+    final row = _wal(0)..restoreFileWait(refused: false);
+    expect(row.unresolvedFileWait, isTrue);
+    row.clearRecordWait();
+    expect(row.unresolvedFileWait, isFalse);
+  });
+
   test('an unknown wait stops holding back the synced claim when the file succeeds or leaves', () {
     final first = _wal(0)..restoreFileWait(refused: false);
     final second = _wal(3600)..restoreFileWait(refused: false);

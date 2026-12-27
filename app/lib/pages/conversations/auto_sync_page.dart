@@ -1077,33 +1077,19 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         !selection.every((target) => target.stillListedBy(syncProvider))) {
       return false;
     }
-    return _deleteWalsVerified(syncProvider, selection);
+    final firmware = context.read<DeviceProvider?>()?.currentFirmwareVersion;
+    final result = await syncProvider.deleteRecordingFiles(selection, firmwareVersion: firmware);
+    if (!mounted || !selection.first.sessionCurrent || !identical(context.read<SyncProvider>(), syncProvider)) {
+      return false;
+    }
+    for (final answer in result.answers) {
+      showWalServerDeleteNotice(context, answer, l);
+    }
+    if (!result.complete) OmiFeedback.error(context, l.failedToDeleteSomeItems);
+    return result.complete;
   }
 
   Future<void> _confirmDeleteWal(Wal wal) => _confirmDeleteWals([wal]);
-
-  Future<bool> _deleteWalsVerified(SyncProvider provider, List<RecordingDeleteTarget> wals) async {
-    final firmware = context.read<DeviceProvider>().currentFirmwareVersion;
-    var failed = false;
-    final l10n = context.l10n;
-    for (final target in wals) {
-      if (!target.stillListedBy(provider)) return false;
-      try {
-        final serverCancel = await provider.deleteWal(target.wal);
-        if (mounted) showWalServerDeleteNotice(context, serverCancel, l10n);
-      } catch (e) {
-        failed = true;
-        Logger.debug('Offline Sync delete failed: $e');
-      }
-    }
-    // A device-backed file must stay absent from a fresh listing too.
-    if (wals.any((w) => w.storage != WalStorage.disk && w.storage != WalStorage.mem)) {
-      await provider.discoverDeviceWals(firmwareVersion: firmware);
-    }
-    final remaining = wals.any((item) => provider.allWals.any((w) => w.id == item.id && w.storage == item.storage));
-    if ((failed || remaining) && mounted) OmiFeedback.error(context, context.l10n.failedToDeleteSomeItems);
-    return !failed && !remaining;
-  }
 
   /// Row subtitle (color, icon, label). Colors stay restrained: neutral for
   /// active, waiting and auto-retry (the audio is safe), red for failed or

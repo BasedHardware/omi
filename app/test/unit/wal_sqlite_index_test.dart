@@ -13,6 +13,7 @@ import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_index_inventory.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -86,6 +87,37 @@ void main() {
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
   });
+
+  for (final kind in ['pending JSON', 'failed stamp', 'unowned batch', 'new session', 'record wait']) {
+    test('wait recovery respects admission for $kind', () async {
+      final row = _row(1, file: kind == 'unowned batch' ? 'audio_omibatch_1.bin' : 'one.bin');
+      if (kind == 'record wait') {
+        row.noteRecordWait(nowSeconds: 123, longestServerHint: false);
+      } else if (kind != 'new session') {
+        row.ownerUid = null;
+      }
+      writeIndex('wals.json', [row]);
+      await boot(sqliteOn: kind == 'failed stamp');
+      final prefs = SharedPreferencesUtil();
+      if (kind == 'failed stamp' || kind == 'pending JSON') {
+        await prefs.saveString(WalFileManager.ownerStampPendingKey, 'outgoing');
+        WalFileManager.failOwnerStampForTesting = true;
+      }
+      final key = RecordingWaitDeferrals.key(filePath: row.filePath)!;
+      final waits = RecordingWaitDeferrals(DateTime.now, persist: true);
+      await waits.defer({key}, null, park: true, allowDailyRetry: true);
+      final loading = WalFileManager.loadWals();
+      if (kind == 'new session') {
+        prefs.uid = '';
+        prefs.uid = _owner;
+      }
+      final loaded = (await loading).single;
+      expect(loaded.refusedByServer, isFalse);
+      expect(loaded.unresolvedFileWait, isFalse);
+      expect(loaded.recordWaitCopy, kind == 'record wait');
+      expect(waits.isWaiting(key), isTrue);
+    });
+  }
 
   group('kill switch wal_sqlite_store_off', () {
     test('only an explicit true keeps the JSON index; an unresolved launch uses the last resolved answer', () async {
