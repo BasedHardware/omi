@@ -122,9 +122,12 @@ Future<File?> recoverLegacyBatchPart(File part, LegacyRecordingOwners owners, St
     }
 
     Future<bool> available() async {
-      for (final suffix in ['', '.owner.json', '.part.owner.json', '.hold', '.part.hold']) {
+      for (final suffix in ['', '.hold', '.part.hold', '.owner.json', '.part.owner.json']) {
         if (await FileSystemEntity.type('${target.path}$suffix', followLinks: false) != FileSystemEntityType.notFound) {
-          if (suffix.endsWith('.hold')) owners.withheld.add(name, NativeWithheldReason.unknownOwner);
+          if (suffix.endsWith('.hold')) {
+            owners.withheld
+                .add(name, NativeWithheldReason.unknownOwner, publishing: recordingPublicationActive(target.path));
+          }
           return false;
         }
       }

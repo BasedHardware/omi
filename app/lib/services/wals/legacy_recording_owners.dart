@@ -68,7 +68,10 @@ class LegacyRecordingOwners {
   /// may associate such a row with an account.
   Future<String?> resolve(File file, String name, String uid, {required int timerStart, bool indexed = false}) async {
     String? hold(NativeWithheldReason reason) {
-      if (!indexed) withheld.add(name, reason);
+      if (!indexed) {
+        withheld.add(name, reason,
+            publishing: reason == NativeWithheldReason.unknownOwner && recordingPublicationActive(file.path));
+      }
       return null;
     }
 

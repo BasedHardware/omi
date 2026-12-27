@@ -26,7 +26,7 @@ class NativeWithheldCounts {
 
   final _counts = <String, int>{};
 
-  void add(String name, NativeWithheldReason reason) {
+  void add(String name, NativeWithheldReason reason, {bool publishing = false}) {
     if (!name.startsWith('audio_') || !name.endsWith('.bin')) return;
     final type = switch (name.split('_').elementAtOrNull(1)) {
       'omibatch' => 'omibatch',
@@ -36,8 +36,10 @@ class NativeWithheldCounts {
       _ => null,
     };
     if (type == null) return;
-    // Known recordings of another account do not belong in this notice.
-    if (reason != NativeWithheldReason.otherOwner) _total++;
+    // A slow token refresh or an in-flight move is not an ownership decision.
+    if (!publishing && reason != NativeWithheldReason.otherOwner && reason != NativeWithheldReason.missingAuthTime) {
+      _total++;
+    }
     final key = '$type.${reason.name}';
     final count = _counts[key] ?? 0;
     if (count < maxCount) _counts[key] = count + 1;

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:ui' show IsolateNameServer;
 
 import 'package:crypto/crypto.dart';
 import 'package:ffi/ffi.dart';
@@ -33,6 +35,12 @@ Future<void> _transfer(File source, File target, int length) async {
   }
 }
 
+// Only a display hint. The filesystem hold remains authoritative for admission.
+// The two Flutter engines share this registry, which dies with the process.
+String _publicationKey(String path) => 'batch-publish-${sha256.convert(utf8.encode(path))}';
+
+bool recordingPublicationActive(String path) => IsolateNameServer.lookupPortByName(_publicationKey(path)) != null;
+
 /// Publish a verified part or a flushed temporary receipt. Android 10 lacks
 /// the libc symbol. Some filesystems do not support RENAME_NOREPLACE.
 Future<bool> publishAndroidRecording(
@@ -57,9 +65,16 @@ Future<bool> publishAndroidRecording(
     final hold = File('$base.hold');
     final receipt = File('$base.owner.json');
     if (await FileSystemEntity.type(source.path, followLinks: false) != FileSystemEntityType.file) return false;
+    final key = _publicationKey(base);
     await hold.create(exclusive: true);
     var created = false, stamped = false, committed = false;
+    RawReceivePort? signal;
+    var registered = false;
     try {
+      // Only the winner can advertise this transfer. A losing scan never
+      // clears a different isolate's registration.
+      signal = RawReceivePort()..keepIsolateAlive = false;
+      registered = IsolateNameServer.registerPortWithName(signal.sendPort, key);
       // Both rename and copy can change ctime. Preserve the decision made
       // on the original, keeping the pair hidden until it is complete.
       if (audio) {
@@ -100,11 +115,16 @@ Future<bool> publishAndroidRecording(
       committed = true;
       return true;
     } finally {
-      if (!committed) {
-        if (stamped) await receipt.delete();
-        if (created) await target.delete();
+      try {
+        if (!committed) {
+          if (stamped) await receipt.delete();
+          if (created) await target.delete();
+        }
+        await hold.delete();
+      } finally {
+        if (registered) IsolateNameServer.removePortNameMapping(key);
+        signal?.close();
       }
-      await hold.delete();
     }
   } on FileSystemException {
     return false;

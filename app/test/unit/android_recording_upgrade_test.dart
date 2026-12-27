@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -9,6 +10,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/wals/android_recording_history.dart';
+import 'package:omi/services/wals/android_recording_publication.dart';
 import 'package:omi/services/wals/legacy_recording_owners.dart';
 import 'package:omi/services/wals/native_recording_clock.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
@@ -164,6 +166,60 @@ void main() {
       expect(await path('${name()}.owner.json').exists(), isFalse);
     }
   });
+  test('offline is diagnostic only, then the next online pass admits the same file once', () async {
+    await boot(false, [entry('owner')]);
+    final ledger = await custodyLedger();
+    final offline = NativeRecordingSignIn(android: true, read: (_) async => null);
+    await NativeRecordingIntake(ledger, readLegacyOwners: (_) async => LegacyRecordingOwners({}, null, signIn: offline))
+        .scan();
+    expect(NativeWithheldCounts.snapshot['omibatch.missingAuthTime'], 1);
+    expect(NativeWithheldCounts.unlinked.value, 0);
+    expect((await ledger.getAllWals()).where((row) => row.filePath == name()), isEmpty);
+    expect(await file.readAsBytes(), frame);
+    final intake = NativeRecordingIntake(ledger,
+        readLegacyOwners: (_) async => LegacyRecordingOwners({}, null, signIn: verification(disk: true)));
+    await intake.scan();
+    await intake.scan();
+    expect((await ledger.getAllWals()).where((row) => row.filePath == name()).single.ownerUid, 'owner');
+    expect(NativeWithheldCounts.unlinked.value, 0);
+    expect(NativeWithheldCounts.snapshot['omibatch.missingAuthTime'], isNull);
+  });
+
+  test('active copy in a separate isolate is diagnostic only, abandoned hold is counted', () async {
+    final source = await file.rename('${file.path}.part');
+    final target = file.path;
+    final receipt = path('${name()}.owner.json');
+    final hold = path('${name()}.hold');
+    final ledger = await custodyLedger();
+    expect(
+        await publishAndroidRecording(source, file,
+            verifiedOwner: 'owner',
+            rename: (_, __) => null,
+            transfer: (from, to) async {
+              expect(await hold.exists(), isTrue);
+              expect(await receipt.exists(), isTrue);
+              expect(await publishAndroidRecording(from, to, verifiedOwner: 'owner'), isFalse);
+              expect(await Isolate.run(() => recordingPublicationActive(target)), isTrue);
+              await NativeRecordingIntake(ledger).scan();
+              expect(NativeWithheldCounts.snapshot['omibatch.unknownOwner'], 1);
+              expect(NativeWithheldCounts.unlinked.value, 0);
+              throw const FileSystemException('interrupted');
+            }),
+        isFalse);
+    expect(recordingPublicationActive(target), isFalse);
+    expect(await source.readAsBytes(), frame);
+    // A process killed before or after exclusive creation leaves the hold on disk.
+    await hold.create();
+    await receipt.writeAsString('{"uid":"owner"}');
+    for (final copyExists in [false, true]) {
+      if (copyExists) await file.writeAsBytes(frame.take(2).toList());
+      await NativeRecordingIntake(ledger).scan();
+      expect(NativeWithheldCounts.unlinked.value, 1);
+      expect(await source.readAsBytes(), frame);
+      expect(await ledger.getAllWals(), isEmpty);
+    }
+  });
+
   test('count audio once across repeat scans with both hold and account metadata', () async {
     final overflow = await path(name('omibatchoverflow')).writeAsBytes(frame);
     for (final audio in [file, overflow]) {
