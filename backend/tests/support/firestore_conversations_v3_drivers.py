@@ -217,6 +217,7 @@ def entries():
             covered_by=('database.conversations_v3_deleted_time._markers',),
             reason='Reads the markers of deleted conversations around the loaded lines through _markers, no other query.',
             expect_observed=False,
+            body_digest='71efa937dbf791f546eb24635d0c3ad650920d0d1ed3022cca6b3b5d7c1df6cd',
         ),
         DriverEntry(
             'database.conversations_v3._head_check',
