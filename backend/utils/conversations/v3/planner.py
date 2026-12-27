@@ -946,7 +946,11 @@ def build(
         previous_pieces = [
             piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
         ]
-        if existing.get('v3_refined'):
+        if (
+            existing.get('v3_refined')
+            or existing.get('v3_transcript_unavailable')
+            or existing.get('v3_recovered_transcript')
+        ):
             pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
         else:
             pieces.extend(piece for piece in previous_pieces if piece not in pieces)
@@ -1343,9 +1347,13 @@ class Ownership:
         self.released: set[str] = set()  # open rows past a hard limit: no stored extent or outline protection
         self._keys = {r['id']: _segment_keys(r) for r in self.rows}
         self._claims: dict[str, Any] = {}
+        self._notices = {}
         for rid, recording in (recordings or {}).items():
             if recording.get('claims') is None:
                 continue
+            notice = (existing or {}).get(recording.get('_v3_recovery_owner'))
+            if notice and notice.get('v3_transcript_unavailable'):
+                self._notices[rid] = (notice, recording['finished_at'])
             by_row = self._claims.setdefault(rid, {})
             for claim in recording['claims']:
                 by_row.setdefault(claim['conversation_id'], []).append((claim['start'], claim['end']))
@@ -1405,6 +1413,11 @@ class Ownership:
             (r for r in self.rows if _contains_line(r, line, None if claims is None else claims.get(r['id'], ()))),
             None,
         )
+        # Keep a turn crossing the old seal with the sole reciprocal notice before splitting windows.
+        if owner is None and rid in self._notices:
+            notice, end = self._notices[rid]
+            if notice['started_at'] <= line['start'] < line['end'] <= end:
+                return notice
         if owner is None and self._reach:
             # The stretch an End closed: before that End, from the row's floor. Unclaimed speech only: no
             # other conversation's stored claim of its recording overlaps the line. The row's own claim

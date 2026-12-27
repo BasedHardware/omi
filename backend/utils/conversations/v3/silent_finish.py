@@ -114,23 +114,27 @@ def rows_for_sources(uid, recordings, existing, planned):
 
 def mark_recovered_sources(recordings, existing):
     """A later upload can replace the seal and the marker. Its published claim still identifies the card."""
-    placeholders = {
+    recovery_cards = {
         cid: row['v3_recording_ids'][0]
         for cid, row in existing.items()
-        if row.get('v3_transcript_unavailable') is True
+        if (row.get('v3_transcript_unavailable') is True or row.get('v3_recovered_transcript') is True)
         and len(row.get('v3_recording_ids') or ()) == 1
         and not any(row.get(key) for key in ('deleted', 'discarded', 'is_locked'))
     }
     for rid, source in recordings.items():
-        if not placeholders and not source.get('v3_transcript_unavailable'):
+        source.pop('_v3_recovery_owner', None)
+        if not recovery_cards and not source.get('v3_transcript_unavailable'):
             continue
         if not source.get('transcript_segments') or not policy.builder_eligible(source):
             continue
         if policy.unavailable_finish(source) or any(
-            placeholders.get(claim.get('conversation_id')) == rid for claim in source.get('claims') or ()
+            recovery_cards.get(claim.get('conversation_id')) == rid for claim in source.get('claims') or ()
         ):
             source['_v3_recovering_text'] = True
             source['_v3_exact_capture_input'] = True
+            notice = _claimed_notice(rid, source, existing)
+            if notice:
+                source['_v3_recovery_owner'] = notice['id']
 
 
 def recovered_text(lines, recordings):
@@ -178,20 +182,6 @@ def _claimed_notice(rid, source, existing):
     return prior
 
 
-def extended_notice(window, recordings, existing, used):
-    """Late words may lie entirely past the old seal."""
-    rid = window['lines'][0]['conversation_id']
-    source = recordings[rid]
-    prior = _claimed_notice(rid, source, existing)
-    if (
-        prior
-        and prior['id'] not in used
-        and prior['finished_at'] <= window['lines'][0]['start'] < window['lines'][-1]['end'] <= source['finished_at']
-    ):
-        return prior
-    return None
-
-
 def _refresh_notice(prior, source, rid, unavailable, binding, pieces, files):
     """Reuse the claim when audio arrives or the worker resolves a new seal without text."""
     if prior.get('user_title') or prior.get('user_overview') or prior.get('v3_notes_written'):
@@ -235,6 +225,7 @@ def finish_with_text(row, prior, window):
     """Keep the planner's transcript, audio and edits. The repair owes no paid summary or notification."""
     if not prior or prior.get('v3_transcript_unavailable'):
         row['terminal_no_derived_effects'] = True
+        row['v3_recovered_transcript'] = True
         row.pop('v3_transcript_unavailable', None)
         row.pop('v3_transcript_unavailable_revision', None)
         notes = row['structured']

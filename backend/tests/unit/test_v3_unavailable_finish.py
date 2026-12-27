@@ -238,29 +238,56 @@ async def test_recovered_speech_does_not_merge_into_a_nearby_upload(strict, monk
 
 
 @pytest.mark.asyncio
-async def test_words_after_the_original_end_replace_the_notice(strict, monkeypatch):
+@pytest.mark.parametrize(
+    'spans',
+    [[(10.25, 13.75)], [(4, 9)], [(4, 6)], [(6, 9)], [(0, 14)], [(4, 6.2)], [(2, 4), (10, 13)]],
+)
+async def test_late_words_reuse_the_notice_and_its_audio_on_requeue(strict, monkeypatch, spans):
     source = _source(strict)
     source['finished_at'] = T0 + timedelta(seconds=6)
+    source['audio_files'] = [dict(id='saved', started_at=T0, duration=15, chunk_timestamps=[T0.timestamp()])]
     assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=1)) == 'committed'
     (prior,) = derived(strict)
     source = strict.rows[path('r')]
     source.pop('v3_transcript_unavailable')
     source.pop('v3_transcript_unavailable_revision')
+    words = [dict(line, start=a, end=b) for line, (a, b) in zip(speech(len(spans)), spans)]
     source.update(
-        finished_at=T0 + timedelta(seconds=15),
-        transcript_segments=[dict(speech(1)[0], start=10.25, end=13.75)],
+        record_upload_revision=2 if spans[-1][1] == 6.2 else 3,
+        finished_at=T0 + timedelta(seconds=6.2 if spans[-1][1] == 6.2 else 15),
+        transcript_segments=words,
         has_content=True,
-        v3_pending=True,
     )
-    assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=2)) == 'committed'
-    (card,) = derived(strict)
-    assert card['id'] == prior['id'] and not card.get('v3_transcript_unavailable')
-    assert card['transcript_segments'][0]['text'].strip() == speech(1)[0]['text'].strip()
-    assert card['finished_at'] >= T0 + timedelta(seconds=13.75)
-    assert any(
-        claim['conversation_id'] == card['id'] and claim['end'] >= T0 + timedelta(seconds=13.75)
-        for claim in strict.rows[path('r')]['claims']
-    )
+    # no_generated_notes rejects even one model call, including on a second queue delivery.
+    for attempt in range(2):
+        strict.rows[path('r')]['v3_pending'] = True
+        assert await reconcile_at(strict, monkeypatch, T0 + timedelta(days=2 + attempt)) == 'committed'
+        (card,) = derived(strict)
+        assert card['id'] == prior['id'] and not card.get('v3_transcript_unavailable')
+        assert [line['text'].strip() for line in card['transcript_segments']] == [
+            line['text'].strip() for line in words
+        ]
+        claims = strict.rows[path('r')]['claims']
+        assert {claim['conversation_id'] for claim in claims} == {card['id']}
+        assert min(c['start'] for c in claims) == T0
+        assert max(c['end'] for c in claims) >= T0 + timedelta(seconds=spans[-1][1])
+        pieces = card['recording_pieces']
+        assert {piece['recording_id'] for piece in pieces} == {'r'}
+        assert min(piece['start'] for piece in pieces) == 0
+        assert max(piece['end'] for piece in pieces) >= spans[-1][1]
+        ordered = sorted((p['start'], p['end']) for p in pieces)
+        assert all(a[1] <= b[0] for a, b in zip(ordered, ordered[1:]))
+        for left, right in [(0, 6), *spans]:
+            covered = sum(max(0, min(right, end) - max(left, start)) for start, end in ordered)
+            assert covered == pytest.approx(right - left)
+        edits = {'title': 'Custom', 'overview': 'Existing notes'}
+        if attempt:
+            assert all(card['structured'][key] == value for key, value in edits.items())
+            assert card.get('v3_notes_written')
+        else:
+            saved = strict.rows[path(card['id'])]
+            saved['structured'].update(edits)
+            saved.update(user_title='Custom', title_locked=True, user_overview='Existing notes', v3_notes_written=True)
 
 
 @pytest.mark.asyncio
