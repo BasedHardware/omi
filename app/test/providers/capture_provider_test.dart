@@ -808,6 +808,35 @@ void main() {
       expect(provider.segments.map((line) => line.text), ['first', 'second']);
     });
 
+    test('a quiet start keeps both live lines when the empty conversation rolls over', () async {
+      provider.applyInProgressConversation(snapshot('', id: 'empty')..transcriptSegments.clear());
+      provider.onSegmentReceived([_segment('a', 'first')]);
+      provider.onSegmentReceived([_segment('b', 'second')..start = 2]);
+      reads.single.complete([snapshot('first')]);
+      await _flushEventQueue();
+      expect(provider.segments.map((line) => line.text), ['first', 'second']);
+    });
+
+    test('a read for a new conversation cannot carry over words from the previous one', () async {
+      provider.applyInProgressConversation(snapshot('previous'));
+      unawaited(provider.refreshInProgressConversations());
+      provider.onSegmentReceived([_segment('b', 'previous tail')]);
+      reads.single.complete([snapshot('next', id: 'next')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'next');
+    });
+
+    test('live words already present at refresh keep an empty snapshot from crossing conversations', () async {
+      provider.onSegmentReceived([_segment('b', 'previous')]);
+      reads.single.complete([snapshot('')..transcriptSegments.clear()]);
+      await _flushEventQueue();
+      unawaited(provider.refreshInProgressConversations());
+      provider.onSegmentReceived([_segment('b', 'previous revised')]);
+      reads.last.complete([snapshot('next', id: 'next')]);
+      await _flushEventQueue();
+      expect(provider.segments.single.text, 'next');
+    });
+
     test('first read keeps the latest revision and loads earlier history', () async {
       provider.onSegmentReceived([_segment('b', 'part')..start = 2]);
       provider.onSegmentReceived([_segment('b', 'partial sentence')..start = 2]);

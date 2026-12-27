@@ -4134,8 +4134,12 @@ class CaptureController extends ChangeNotifier
   /// (hermetic scenario / test seam) and is treated as fresh.
   void applyInProgressConversation(ServerConversation? nextConversation, {int? requestEpoch}) {
     final isSameConversation = _conversation?.id == nextConversation?.id;
-    final read = isSameConversation || _conversation == null ? _transcriptReads[requestEpoch] : null;
-    if (_conversation?.id != nextConversation?.id) {
+    final read = _transcriptReads[requestEpoch];
+    // Silence can roll an empty poll result over to a new id before the first words arrive.
+    // An empty server snapshot alone isn't enough: we may already have live words from it.
+    final quietStart = read?.startedEmpty == true && _conversation?.transcriptSegments.isEmpty == true;
+    final mergeLive = isSameConversation || _conversation == null || quietStart;
+    if (!isSameConversation) {
       suggestionsBySegmentId.clear();
       _manualSpeakerDefaults.clear();
       _excludedSpeakers.clear();
@@ -4194,7 +4198,7 @@ class CaptureController extends ChangeNotifier
         }
       }
       // Decide exclusions from server receipts alone, then filter the merged result.
-      read?.merge(segments, live);
+      if (mergeLive) read?.merge(segments, live);
       segments.sort((a, b) => a.start.compareTo(b.start));
       if (isSameConversation) _dropExcludedLabels();
       // Merge server photos with locally-captured temp photos to avoid losing

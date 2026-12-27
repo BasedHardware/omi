@@ -3,6 +3,9 @@ part of 'capture_controller.dart';
 /// Only changes that overlapped this GET may fill holes in its answer. The next
 /// GET starts clean, so it can remove a line without a socket deletion event.
 class _TranscriptRead {
+  _TranscriptRead({required this.startedEmpty});
+
+  final bool startedEmpty;
   final replaced = <String, Set<String>>{};
   final deleted = <String>{};
 
@@ -44,7 +47,7 @@ extension _CaptureTranscriptSnapshot on CaptureController {
     final requestEpoch = ++_snapshotEpoch;
     final window = _conversationWindowRevision;
     final session = _sessionOwner?.token;
-    final read = _transcriptReads[requestEpoch] = _TranscriptRead();
+    final read = _transcriptReads[requestEpoch] = _TranscriptRead(startedEmpty: segments.isEmpty && photos.isEmpty);
     try {
       final fetch = CaptureController.inProgressConversationFetchForTesting;
       final result = fetch != null
