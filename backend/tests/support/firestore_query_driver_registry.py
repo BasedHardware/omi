@@ -5828,6 +5828,11 @@ for _entry in (
         base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
     ),
     DriverEntry(
+        'database.archive_links.open_paths',
+        base={'uid': UID},
+        patchers=(lambda client: unittest.mock.patch.dict(os.environ, {'OMI_ENV_STAGE': 'prod'}),),
+    ),
+    DriverEntry(
         'database.archive_links.resolve',
         base={'uid': UID, 'cid': 'conv-1'},
         domains={'tx': [None, ref_transaction()]},
