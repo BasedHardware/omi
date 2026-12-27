@@ -24,6 +24,7 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/storage_clear.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -40,7 +41,7 @@ final class _CleanupIO extends IOOverrides {
   int audioFiles = 0;
   @override
   File createFile(String path) {
-    if (path.endsWith('.bin')) audioFiles++;
+    if (path.endsWith('.bin') && !path.contains('/${WaitingAudioFile.directoryName}/')) audioFiles++;
     return super.createFile(path);
   }
 
@@ -585,19 +586,27 @@ void main() {
       expect(sync.testWals.where((w) => w.filePath == cold.filePath).single.status, WalStatus.synced);
     });
 
-    test('native intake never takes a file another account holds in cold history (F1)', () async {
-      const name = 'audio_omibatchphone_opus_16000_1_fs320_$_t0.bin';
-      await seed([_row(0, file: name), for (var i = 1; i < 30; i++) _row(i)]);
-      File('${dir.path}/$name').writeAsBytesSync([1, 0, 0, 0, 5]);
-      SharedPreferencesUtil().uid = 'owner-b';
-      final sync = await startLedger();
-      expect(sync.nativeWalForFileName(name), isNull, reason: 'cold at boot');
+    for (final early in [true, false]) {
+      test('native intake never takes a file another account holds in cold history (F1), there at launch: $early',
+          () async {
+        const name = 'audio_omibatchphone_opus_16000_1_fs320_$_t0.bin';
+        await seed([_row(0, file: name), for (var i = 1; i < 30; i++) _row(i)]);
+        void create() => File('${dir.path}/$name').writeAsBytesSync([1, 0, 0, 0, 5]);
+        if (early) create();
+        SharedPreferencesUtil().uid = 'owner-b';
+        final sync = await startLedger();
+        if (!early) {
+          // The launch scans too and would have read the row in.
+          expect(sync.nativeWalForFileName(name), isNull, reason: 'cold at boot');
+          create();
+        }
 
-      await NativeRecordingIntake(sync).scan();
-      expect(store((s) => s.byFilePath(name)).map((r) => r['owner_uid']), [_owner], reason: 'never a B row');
-      expect(sync.testWals.where((w) => w.filePath == name), isEmpty, reason: 'nothing B could upload');
-      expect(File('${dir.path}/$name').existsSync(), isTrue);
-    });
+        await NativeRecordingIntake(sync).scan();
+        expect(store((s) => s.byFilePath(name)).map((r) => r['owner_uid']), [_owner], reason: 'never a B row');
+        expect(sync.testWals.where((w) => w.filePath == name), isEmpty, reason: 'nothing B could upload');
+        expect(File('${dir.path}/$name').existsSync(), isTrue);
+      });
+    }
 
     test('native intake never takes a file A\'s cold row names by an old container path (R12 #5)', () async {
       const name = 'audio_omibatchphoneauto_opus_fs320_16000_1_fs320_$_t0.bin';
@@ -1005,7 +1014,9 @@ void main() {
 
     test('a recovered orphan in history is deleted by its stored row, though its id is not its wal_id (F11)', () async {
       final rows = [for (var i = 0; i < 30; i++) _row(i)];
-      final orphan = Wal.fromJson(rows.first.toJson()..['recovered_orphan'] = true);
+      final orphan = Wal.fromJson(rows.first.toJson()
+        ..['recovered_orphan'] = true
+        ..['owner_proven'] = true);
       expect(orphan.id, startsWith('orphan_'));
       await seed([orphan, ...rows.skip(1)], files: true);
       final sync = await startLedger();

@@ -16,6 +16,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'package:omi/utils/waiting_audio_scan.dart';
 import 'package:omi/services/wals/wal.dart';
 
 part 'held_replay_worker.dart';
@@ -197,7 +198,11 @@ class WalSqliteStore {
       row['playback_copy'] == true ||
       row['mobile_batch_hold_state'] != null ||
       row['batch_live_session'] != null ||
+      ownerUnproven(row) ||
       (row['synced_at'] ?? 0) == 0;
+
+  /// [Wal.ownerUnproven] of a stored row.
+  static bool ownerUnproven(Map<String, dynamic> row) => row['recovered_orphan'] == true && row['owner_proven'] != true;
 
   /// Runs [apply] in one IMMEDIATE transaction; any throw rolls it all back.
   T transaction<T>(T Function() apply) {
@@ -427,6 +432,9 @@ class WalSqliteStore {
   bool migrateFromJson(List<Map<String, dynamic>> rows, {int? nowMs, void Function()? beforeCommitForTesting}) {
     if (authoritative) return false;
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    // Two rows can name one file; the last wins. One that waits for a proven owner must not lose that here.
+    final waiting = {for (final row in rows.where(ownerUnproven)) rowKey(row)};
+    if (waiting.isNotEmpty) rows = rows.where((row) => ownerUnproven(row) || !waiting.contains(rowKey(row))).toList();
     final expected = {for (final row in rows) rowKey(row)}.length;
     transaction(() {
       if (authoritative) return;
@@ -648,6 +656,16 @@ class WalSqliteStore {
     return _db
         .select('SELECT file_path FROM wals WHERE file_path IS NOT NULL$where', args)
         .map((row) => row['file_path'] as String);
+  }
+
+  /// Hands [scan] every row that can be about a file without a proven owner. Whether a row is damaged only its decoder
+  /// can tell, so on a phone that ever restored that is all of them; elsewhere only marked ones count.
+  void scanWaiting(WaitingAudioScan scan) {
+    for (final row in _db.select('SELECT file_path, timer_start, CAST(payload_json AS BLOB) payload FROM wals'
+        "${scan.restored ? '' : " WHERE instr(payload_json, 'recovered_orphan') > 0"}")) {
+      scan.stored(row['file_path'] as String?, row['timer_start'] as int,
+          utf8.decode(row['payload'] as List<int>, allowMalformed: true));
+    }
   }
 
   /// Cold rows naming each of [basenames] (keyed by [walStoredFileKey] with [foldCase]), counted per name.

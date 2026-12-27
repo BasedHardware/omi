@@ -231,7 +231,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
       // Kept outside account preferences, which logout can clear.
-      final budgetFile = File('${documents.path}/orphan_audio_recovery_budget.json');
+      final budgetFile = File('${documents.path}/${WaitingAudioFile.restoreBudgetName}');
       final budgetExists = await budgetFile.exists();
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
@@ -286,7 +286,9 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       final snapshot = census;
       final recoverable = snapshot.orphans.where((f) => f.classification == 'recoverable');
       counts['outsideDocuments'] = recoverable.where((f) => !snapshot.isDocumentsFile(f)).length;
-      final candidates = recoverable.where(snapshot.isDocumentsFile).toList()
+      final candidates = recoverable
+          .where((f) => snapshot.isDocumentsFile(f) && !audioWaits(path.basename(f.filePath)))
+          .toList()
         ..sort((a, b) => a.info!.timerStart.compareTo(b.info!.timerStart));
       await _enqueueBuffer(() async {
         result = fence() ?? 'completed';
@@ -394,6 +396,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         void rollbackUnpublished() {
           if (_isCurrent(generation) && uid == SharedPreferencesUtil().uid) {
             _wals.removeWhere(admitted.contains);
+            _foreignWals.removeWhere(admitted.contains);
           }
           counts['adopted'] = 0;
         }
@@ -437,13 +440,20 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
               ownerUid: uid,
               storageTotalBytes: candidate.bytes)
             ..frameSize = info.frameSize;
-          _wals.add(wal);
+          (_walAdmittedAtLoad(wal) ? _wals : _foreignWals).add(wal);
           admitted.add(wal);
           refs.add(path.basename(candidate.filePath).toLowerCase());
           counts['adopted'] = (counts['adopted'] ?? 0) + 1;
           room--;
         }
         if ((counts['adopted'] ?? 0) == 0) return;
+        // The marks are on disk before any index names these files.
+        _noteWaitingAudio(admitted);
+        if (!await _saveWaitingAudio()) {
+          rollbackUnpublished();
+          result = 'failed';
+          return;
+        }
         returned = null;
         try {
           if (!await _saveWalsToFile(generation)) {

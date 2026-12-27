@@ -275,6 +275,9 @@ class InertLocalRecordingsProvider extends ChangeNotifier implements LocalRecord
   @override
   bool get hasOwnerUnknownAudio => false;
   @override
+  bool get unavailable => false;
+
+  @override
   Future<void> refresh() async {}
   @override
   Future<void> refreshExportAvailability() async {}

@@ -196,18 +196,21 @@ extension _WalWorkingSet on LocalWalSyncImpl {
 
   Future<ColdHistorySummary> _coldHistorySummary() async {
     final before = _coldBefore, owner = _currentWalOwnerUid(), revision = _coldHistoryRevision;
-    if (before == null) return summarizeColdHistory(const []);
+    if (before == null || !recordingsListed) return summarizeColdHistory(const []);
     final query = WalColdQuery(owners: _sessionOwners), exclude = _coldShadowKeys(before);
     final totals = _useSqliteWorker
-        ? await WalHistoryReader.totals(query, exclude)
-        : await WalFileManager.summarizeColdRows(query, summarizeColdHistory, exclude: exclude);
-    if (owner != _currentWalOwnerUid() || revision != _coldHistoryRevision) return summarizeColdHistory(const []);
+        ? await WalHistoryReader.totals(query, exclude, _waitingAudio)
+        : await WalFileManager.summarizeColdRows(query, summarizeColdHistory,
+            exclude: exclude, skipFiles: _waitingAudio);
+    if (owner != _currentWalOwnerUid() || revision != _coldHistoryRevision || !recordingsListed) {
+      return summarizeColdHistory(const []);
+    }
     return totals ?? summarizeColdHistory(const []);
   }
 
   Future<WalColdPage> _coldHistoryPage(WalColdCursor? after, int limit) async {
     final before = _coldBefore;
-    if (before == null || limit <= 0) return WalColdPage([], next: null);
+    if (before == null || limit <= 0 || !recordingsListed) return WalColdPage([], next: null);
     final worker = _useSqliteWorker;
     if (worker) limit = min(limit, walColdHistoryPageSize);
     final query = WalColdQuery(owners: _sessionOwners, after: after, limit: limit);
@@ -218,7 +221,7 @@ extension _WalWorkingSet on LocalWalSyncImpl {
       if (page == null || owner != _currentWalOwnerUid() || revision != _coldHistoryRevision) {
         return WalColdPage([], next: null);
       }
-      return page;
+      return _withoutWaiting(page);
     }
     final read = await WalFileManager.readColdRows(query, exclude: exclude);
     return WalColdPage(read.rows.map((row) => row.$2).where(_walAdmittedAtLoad),
@@ -227,6 +230,9 @@ extension _WalWorkingSet on LocalWalSyncImpl {
 }
 
 extension WalPlaybackHistory on LocalWalSyncImpl {
+  /// The reader does not know the list of waiting files, which can also have grown while it read.
+  WalColdPage _withoutWaiting(WalColdPage page) => WalColdPage(page.rows.where((wal) => !_waits(wal)), next: page.next);
+
   /// One keyset page per reply, including across equal start times. Only
   /// rollback returns the original unfiltered, unbounded SQL selection.
   Future<List<Wal>> coldPlaybackCandidates(String conversationId, String ownerUid,
@@ -236,6 +242,7 @@ extension WalPlaybackHistory on LocalWalSyncImpl {
       void Function(WalColdPage)? onPage}) async {
     final before = _coldBefore, revision = _coldHistoryRevision;
     bool valid() =>
+        recordingsListed &&
         before == _coldBefore &&
         revision == _coldHistoryRevision &&
         ownerUid.isNotEmpty &&
@@ -253,7 +260,7 @@ extension WalPlaybackHistory on LocalWalSyncImpl {
     if (!worker) {
       final read = await WalFileManager.readColdRows(query(null), exclude: exclude);
       if (!valid()) return const [];
-      final rows = read.rows.map((entry) => entry.$2);
+      final rows = read.rows.map((entry) => entry.$2).where((wal) => !_waits(wal));
       onPage?.call(WalColdPage(rows, next: null));
       return rows
           .where((wal) => LocalConversationAudio.isCandidate(wal, ownerUid, conversationId, window.start, window.end))
@@ -265,8 +272,9 @@ extension WalPlaybackHistory on LocalWalSyncImpl {
     do {
       final page = await WalHistoryReader.playback(query(after), exclude, window);
       if (page == null || !valid()) return const [];
-      onPage?.call(page);
-      matches.addAll(page.rows);
+      final admitted = _withoutWaiting(page);
+      onPage?.call(admitted);
+      matches.addAll(admitted.rows);
       after = page.next;
     } while (after != null);
     return List.unmodifiable(matches);

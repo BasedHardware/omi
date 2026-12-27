@@ -307,7 +307,7 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
           children: [
-            if (_changesFailed)
+            if (_changesFailed || context.select<LocalRecordingsProvider?, bool>((p) => p?.unavailable ?? false))
               Padding(
                 padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
                 child: OmiPartialNotice(message: l.activityLoadFailed, onRetry: _refreshManually),

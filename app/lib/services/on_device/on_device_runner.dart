@@ -35,6 +35,7 @@ import 'package:omi/services/on_device/on_device_usage.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/audio/audio_transcoder.dart';
 
@@ -286,7 +287,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
       for (final wal in pending) {
         final path = await Wal.getFilePath(wal.filePath);
         // A missing file is skipped, never a reason to stall its neighbours.
-        if (path != null && await File(path).exists()) work.add(wal);
+        if (path != null && !WaitingAudioFile.waits(path) && await File(path).exists()) work.add(wal);
       }
       final prefs = SharedPreferencesUtil();
       final serverHeldEligible = !controller.settings.keepEverythingOnDevice &&
@@ -506,7 +507,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
     final paths = <String>[];
     for (final member in group) {
       final path = await Wal.getFilePath(member.filePath);
-      if (path == null) throw StateError('Missing WAL path');
+      if (path == null || WaitingAudioFile.waits(path)) throw StateError('Missing WAL path');
       paths.add(path);
     }
     final totalSeconds = group.fold<int>(0, (sum, member) => sum + member.seconds);

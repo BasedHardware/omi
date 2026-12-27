@@ -13,6 +13,7 @@ import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/recording_inventory.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_index_inventory.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -849,12 +850,20 @@ void main() {
       // An existing but unreadable wal_index.sqlite has unknown authority: must NOT switch to JSON.
       File(sqlite()).writeAsStringSync('not a valid sqlite database');
       expect(walSqliteAuthorityStateSync(sqlite()), isNull);
+      await expectLater(boot(sqliteOn: false), throwsA(anything));
+      await expectLater(WalFileManager.loadWals(), throwsA(anything));
+      await expectLater(WalFileManager.saveWals([]), throwsA(anything));
+      expect(File('${dir.path}/wals.json').existsSync(), isFalse, reason: 'nothing may be written to stale JSON');
+
+      // The same once the phone has no marks left to make (waiting_audio_file.dart).
+      await WaitingAudioFile.setSearched(const []);
       await boot(sqliteOn: false);
       expect(
         WalFileManager.sqliteIndexActive,
         isTrue,
         reason: 'unreadable authority check must fail closed on SQLite rather than writing to stale JSON',
       );
+      await expectLater(WalFileManager.loadWals(), throwsA(anything));
     });
   });
 }

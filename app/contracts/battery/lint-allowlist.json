@@ -495,6 +495,12 @@
     },
     {
       "rule": "ui-sync-file-io",
+      "path": "app/lib/services/wals/waiting_audio_file.dart",
+      "count": 1,
+      "reason": "Opens one empty marker file right before one recording is sent, erased, played or exported. Synchronous on purpose: with an await in between, the marker could appear after the answer. Once per file, never per packet."
+    },
+    {
+      "rule": "ui-sync-file-io",
       "path": "app/lib/services/wals/wal_orphan_reclaim.dart",
       "count": 3,
       "reason": "Foreground ledger-owned reclaim on the UI isolate: one sidecar typeSync and unlink per candidate (never follows a link for deletion)."

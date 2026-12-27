@@ -226,6 +226,12 @@ class _StubLocalRecordings extends ChangeNotifier implements LocalRecordingsProv
   @override
   bool get hasOwnerUnknownAudio => false;
 
+  static bool unreadable = false;
+  static int refreshes = 0;
+
+  @override
+  bool get unavailable => unreadable;
+
   @override
   bool isPlaying(LocalRecording recording) => false;
 
@@ -233,7 +239,7 @@ class _StubLocalRecordings extends ChangeNotifier implements LocalRecordingsProv
   bool canPlay(LocalRecording recording) => false;
 
   @override
-  Future<void> refresh() async {}
+  Future<void> refresh() async => refreshes++;
 
   @override
   Future<void> refreshExportAvailability() async {}
@@ -992,6 +998,33 @@ void main() {
       // Home stays uncluttered: End lives on the live conversation's detail page, not on its row.
       expect(find.byKey(const Key('live_conversation_end')), findsNothing);
       expect(_placeholder, findsNothing);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('a pull that cannot read the recordings on this phone says so, and Try Again pulls again',
+      (tester) async {
+    addTearDown(() => _StubLocalRecordings.unreadable = false);
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      final pull = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh;
+      await pull();
+      await tester.pump();
+      expect(find.text("Couldn't refresh."), findsNothing);
+
+      _StubLocalRecordings.unreadable = true;
+      await pull();
+      await tester.pumpAndSettle(
+          const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 3));
+      expect(find.text("Couldn't refresh."), findsOneWidget);
+
+      _StubLocalRecordings.unreadable = false;
+      final before = _StubLocalRecordings.refreshes;
+      await tester.tap(find.text('Try Again'));
+      await tester.pumpAndSettle(
+          const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 10));
+      expect(_StubLocalRecordings.refreshes, before + 1);
+      expect(find.text("Couldn't refresh."), findsNothing);
       await _dispose(tester, home);
     });
   });

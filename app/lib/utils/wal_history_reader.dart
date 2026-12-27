@@ -15,8 +15,9 @@ abstract final class WalHistoryReader {
   static Future<WalColdPage?> page(WalColdQuery query, Set<String> exclude) =>
       _read(WalSqliteOp.coldPage, query, exclude, const []);
 
-  static Future<ColdHistorySummary?> totals(WalColdQuery query, Set<String> exclude) =>
-      _read(WalSqliteOp.coldTotals, query, exclude, const []);
+  /// Rows naming one of [skipFiles] are left out.
+  static Future<ColdHistorySummary?> totals(WalColdQuery query, Set<String> exclude, Set<String> skipFiles) =>
+      _read(WalSqliteOp.coldTotals, query, exclude, [skipFiles.toList(), walStorageFoldsCase]);
 
   static Future<WalColdPage?> playback(WalColdQuery query, Set<String> exclude, ({double start, double end}) window) =>
       _read(WalSqliteOp.coldPlayback, query, exclude,

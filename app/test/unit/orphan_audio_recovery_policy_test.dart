@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -43,6 +44,13 @@ class _Flags extends PostHogAnalyticsAdapter {
   void registerSuperProperties(Map<String, Object> properties) {}
 }
 
+class _BrokenFlags extends _Flags {
+  _BrokenFlags(super.fetch);
+
+  @override
+  bool currentAnswerAllows(String allow, {required String veto}) => throw StateError('unreadable');
+}
+
 typedef _Ledger = ({
   LocalWalSyncImpl sync,
   List<Map<String, Object?>> passes,
@@ -66,8 +74,9 @@ void main() {
   Map<String, OmiFlag> answer(Map<String, bool> flags) =>
       flags.map((key, enabled) => MapEntry(key, (enabled: enabled, variant: null, payloadJson: null)));
 
+  late _Flags adapter;
   Future<void> signIn(Future<Map<String, OmiFlag>?> Function() fetch) async {
-    AnalyticsManager.configure(_Flags(fetch));
+    AnalyticsManager.configure(adapter = _Flags(fetch));
     await AnalyticsManager.init();
     AnalyticsManager().bindIdentity('owner-a');
     await pumpEventQueue();
@@ -117,18 +126,130 @@ void main() {
     });
   }
 
-  test('a failed refresh keeps the last answer only while the app runs', () async {
-    Map<String, OmiFlag>? next = answer({on: true});
-    await signIn(() async => next);
-    await AnalyticsManager().reloadFeatureFlags();
-    next = null;
-    expect(await AnalyticsManager().reloadFeatureFlags(), isFalse);
-    expect(await OrphanAudioRecoveryPolicy.isOff(), isFalse);
+  for (final (name, failure) in <(String, Future<Map<String, OmiFlag>?> Function())>[
+    ('gives no answer', () async => null),
+    ('throws', () async => throw const SocketException('offline')),
+  ]) {
+    test('a refresh that $name after a yes reads as off until the server allows it again', () async {
+      var fetch = () async => answer({on: true}) as Map<String, OmiFlag>?;
+      await signIn(() => fetch());
+      final yes = fetch;
+      await AnalyticsManager().reloadFeatureFlags();
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isFalse);
+      fetch = failure;
+      expect(await AnalyticsManager().reloadFeatureFlags(), isFalse);
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+      // Other flags keep their last answer.
+      expect(await AnalyticsManager().isFeatureEnabled(on), isTrue);
+      fetch = yes;
+      expect(await AnalyticsManager().reloadFeatureFlags(), isTrue);
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isFalse);
 
-    // The next launch, with the preferences of this one and no network.
-    AnalyticsManager.resetForTesting();
-    await signIn(() async => null);
-    expect(await AnalyticsManager().reloadFeatureFlags(), isFalse);
+      // The next launch, with the preferences of this one and no network.
+      AnalyticsManager.resetForTesting();
+      await signIn(() async => null);
+      expect(await AnalyticsManager().reloadFeatureFlags(), isFalse);
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+    });
+  }
+
+  group('while a refresh is open', () {
+    late List<Completer<Map<String, OmiFlag>?>> fetches;
+    setUp(() async {
+      fetches = [];
+      var first = true;
+      await signIn(() {
+        if (first) {
+          first = false;
+          return Future.value(answer({on: true}));
+        }
+        return (fetches..add(Completer())).last.future;
+      });
+      await AnalyticsManager().reloadFeatureFlags();
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isFalse);
+    });
+
+    test('its answer in time counts', () async {
+      final reload = AnalyticsManager().reloadFeatureFlags();
+      final off = OrphanAudioRecoveryPolicy.isOff();
+      fetches.single.complete(answer({on: true}));
+      expect(await off, isFalse);
+      expect(await reload, isTrue);
+    });
+
+    test('no answer in time is a no, and so is a yes after that', () async {
+      final reload = AnalyticsManager().reloadFeatureFlags();
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+      expect(await reload, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      fetches.single.complete(answer({on: true}));
+      await pumpEventQueue();
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+    });
+
+    for (final (name, newest) in <(String, Map<String, OmiFlag>?)>[
+      ('a veto', answer({on: true, off: true})),
+      ('no answer', null),
+    ]) {
+      test('$name to the newest one stands, whatever an older one says later', () async {
+        final older = AnalyticsManager().reloadFeatureFlags(), newer = AnalyticsManager().reloadFeatureFlags();
+        fetches.last.complete(newest);
+        await newer;
+        expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+        fetches.first.complete(answer({on: true}));
+        await older;
+        expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+      });
+    }
+
+    test('the newest answer stays when an older one comes later', () async {
+      final older = AnalyticsManager().reloadFeatureFlags(), newer = AnalyticsManager().reloadFeatureFlags();
+      fetches.last.complete(answer({on: true}));
+      await newer;
+      fetches.first.complete(answer({}));
+      await older;
+      expect(await AnalyticsManager().isFeatureEnabled(on), isTrue);
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isFalse);
+    });
+
+    test('an older yes does not count before the newest one has answered', () async {
+      final older = AnalyticsManager().reloadFeatureFlags(), newer = AnalyticsManager().reloadFeatureFlags();
+      fetches.first.complete(answer({on: true}));
+      expect(await older, isTrue);
+      final off = OrphanAudioRecoveryPolicy.isOff();
+      fetches.last.complete(answer({}));
+      expect(await newer, isTrue);
+      expect(await off, isTrue);
+    });
+
+    for (final (name, change) in [
+      ('another account', () => AnalyticsManager().bindIdentity('owner-b')),
+      ('analytics switched off', () => adapter.disable()),
+    ]) {
+      test('$name ends its say', () async {
+        final reload = AnalyticsManager().reloadFeatureFlags();
+        change();
+        await pumpEventQueue();
+        fetches.single.complete(answer({on: true}));
+        await reload;
+        expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+      });
+    }
+  });
+
+  test('switching analytics off ends a yes', () async {
+    await signIn(() async => answer({on: true}));
+    await AnalyticsManager().reloadFeatureFlags();
+    adapter.disable();
+    expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+  });
+
+  test('an error while the switches are read is off', () async {
+    AnalyticsManager.configure(_BrokenFlags(() async => answer({on: true})));
+    await AnalyticsManager.init();
+    AnalyticsManager().bindIdentity('owner-a');
+    await pumpEventQueue();
+    expect(await AnalyticsManager().reloadFeatureFlags(), isTrue);
     expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
   });
 
@@ -255,7 +376,7 @@ void main() {
       expect(l.scans(), 0);
       expect(audio(), before);
       expect(l.sync.testWals.map((w) => w.filePath), rows);
-      expect(l.sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+      expect([...l.sync.testWals, ...l.sync.testForeignWals].where((w) => w.recoveredOrphan), isEmpty);
       expect(File('${dir.path}/orphan_audio_recovery_budget.json').existsSync(), isFalse);
       expect(Directory('${dir.path}/orphan_audio_reclaim').existsSync(), isFalse);
     });
@@ -300,7 +421,7 @@ void main() {
       expect(audio(), before);
       expect(File('${dir.path}/$returned').existsSync(), isTrue);
       expect(budget.readAsStringSync(), budgetBefore);
-      expect(l.sync.testWals.where((w) => w.recoveredOrphan).map((w) => w.filePath), [returned]);
+      expect(l.sync.testForeignWals.map((w) => w.filePath), [returned], reason: 'it waits for a proven owner');
       expect(l.sync.testWals.map((w) => w.filePath), isNot(contains(lost)));
     });
 
@@ -332,7 +453,7 @@ void main() {
       expect(listedFile.existsSync(), isFalse, reason: 'the clear itself works');
       expect(audio(), before, reason: 'Manage Storage');
 
-      l.sync.clearUserData(ownerUid: 'owner-a');
+      l.sync.clearUserData();
       SharedPreferencesUtil().uid = 'owner-b';
       await l.sync.rehydrateForCurrentUser();
       await l.sync.applySyncedCopyRetention();
@@ -350,7 +471,21 @@ void main() {
       await AnalyticsManager().reloadFeatureFlags();
       expect(await l.sync.recoverOrphanAudio(), isNotNull);
       expect(l.passes.map((pass) => pass['result']), ['kill_switch', 'completed']);
-      expect(l.sync.testWals.where((w) => w.recoveredOrphan).map((w) => w.filePath), [lost]);
+      expect(l.sync.testForeignWals.where((w) => w.recoveredOrphan).map((w) => w.filePath), [lost]);
+      expect(l.sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    });
+
+    test('a failed refresh after a yes starts nothing', () async {
+      Map<String, OmiFlag>? flags = answer({on: true});
+      await signIn(() async => flags);
+      await AnalyticsManager().reloadFeatureFlags();
+      flags = null;
+      await AnalyticsManager().reloadFeatureFlags();
+      final l = await ledger();
+      expect(await l.sync.recoverOrphanAudio(), isNull);
+      expect(l.passes.single['result'], 'kill_switch');
+      expect(l.scans(), 0);
+      expect([...l.sync.testWals, ...l.sync.testForeignWals].where((w) => w.recoveredOrphan), isEmpty);
     });
 
     test('with the server allowing it returns the recording and still deletes nothing', () async {
@@ -363,7 +498,8 @@ void main() {
 
       expect(l.passes.single['result'], 'completed');
       expect(l.reclaims.single['result'], 'kill_switch');
-      expect(l.sync.testWals.where((w) => w.recoveredOrphan).map((w) => w.filePath), [lost]);
+      expect(l.sync.testForeignWals.where((w) => w.recoveredOrphan).map((w) => w.filePath), [lost]);
+      expect(l.sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
       expect(audio(), before);
       final budget = File('${dir.path}/orphan_audio_recovery_budget.json').readAsStringSync();
       expect((jsonDecode(budget) as Map).values.single, [

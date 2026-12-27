@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 
 import 'package:omi/services/capture/native_batch_geolocation.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
 
@@ -73,6 +74,7 @@ WalCleanupResult? runWalCleanup(
                   // A journal or pending receipt whose proof failed authorizes only
                   // forgetting an already absent file.
                   if (type == FileSystemEntityType.file && row[3] != true) continue;
+                  if (type == FileSystemEntityType.file && WaitingAudioFile.waits(fullPath)) continue;
                   final requiresProof = row.length > 4; // Purge and playback copies have no digest field.
                   if (refs == 1 && requiresProof && type == FileSystemEntityType.file) {
                     final stamp = _verifiedBytes(fullPath, row[4]);
@@ -122,6 +124,7 @@ bool reclaimConfirmedCopy(String fullPath, String? writeId, FileStat stamp) {
     if (type == FileSystemEntityType.notFound) return true;
     // omi-perf-allow: sync-file-io -- Worker or rollback's bounded playback fence, recheck metadata without yielding before removal.
     if (type != FileSystemEntityType.file || !sameWalFile(stamp, file.statSync())) return false;
+    if (WaitingAudioFile.waits(fullPath)) return false;
     if (name.startsWith('audio_omibatch')) {
       final sidecar = nativeBatchGeolocationSidecarPath(fullPath);
       final companion = FileSystemEntity.typeSync(sidecar, followLinks: false);

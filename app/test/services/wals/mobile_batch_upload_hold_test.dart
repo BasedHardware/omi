@@ -34,6 +34,7 @@ Wal _wal(int id, int seconds, {String session = 'recording'}) {
     recordingSessionId: session,
     status: WalStatus.miss,
     storage: WalStorage.disk,
+    ownerProven: true, // A recovered row is sent only with it.
   );
 }
 

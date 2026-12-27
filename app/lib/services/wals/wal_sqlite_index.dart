@@ -19,6 +19,7 @@ import 'package:omi/utils/persistent_isolate.dart';
 import 'package:omi/utils/wal_cleanup_worker.dart';
 import 'package:omi/utils/wal_index_journal.dart';
 import 'package:omi/utils/wal_index_row.dart';
+import 'package:omi/utils/waiting_audio_scan.dart';
 
 String walSqlitePath(String documentsPath) => '$documentsPath/${WalSqliteStore.fileName}';
 
@@ -98,6 +99,7 @@ enum WalSqliteOp {
   commit,
   replaceAll,
   ownerStamp,
+  waitingFiles,
   // Read-only cold-history ops: WalFileManager runs these on its second
   // (reader) worker, so a long history summary never delays a commit.
   coldRows,
@@ -190,12 +192,19 @@ Object? walSqliteWorkerHandle(Object? message) {
       // The one function argument: a top-level summary (no captured context),
       // because its grouping rules live in the app layer, not here.
       final summarize = m[8] as Object? Function(List<Wal>);
-      return summarize([for (final (_, wal) in _coldRows(path, m).rows) wal]);
+      final skip = _strings(m[9]).toSet(), fold = m[10] as bool;
+      return summarize([
+        for (final (_, wal) in _coldRows(path, m).rows)
+          if (!skip.contains(walStoredFileKey(wal.fileBasename, foldCase: fold))) wal,
+      ]);
     case WalSqliteOp.coldReferences:
       return withWalSqliteStore(
           path,
           (store) => store.coldFileReferences(m[2] as int, _strings(m[3]).toSet(),
               exclude: _strings(m[4]), foldCase: m[5] as bool));
+    case WalSqliteOp.waitingFiles:
+      return waitingFilesInIndexes(
+          m[2] as String, (path, scan) => withWalSqliteStore(path, (store) => store.scanWaiting(scan)));
     case WalSqliteOp.fileKnown:
       return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.namesFile(name)));
   }
@@ -222,7 +231,12 @@ Object _coldView(String path, List<Object?> m) {
       }
     }
 
-    if (!playback) return countColdHistory(decoded().map((entry) => entry.$2));
+    if (!playback) {
+      final skip = _strings(m[8]).toSet(), fold = m[9] as bool;
+      return countColdHistory(decoded()
+          .map((entry) => entry.$2)
+          .where((wal) => !skip.contains(walStoredFileKey(wal.fileBasename, foldCase: fold))));
+    }
     final owner = m[8] as String, id = m[9] as String;
     final start = m[10] as double, end = m[11] as double;
     final rows = <Wal>[];

@@ -43,6 +43,10 @@ class LocalRecordingsProvider extends ChangeNotifier {
   int _generation = 0;
   bool _isLoading = false;
   bool get isLoading => _isLoading;
+  bool _unavailable = false;
+
+  /// This phone's recordings cannot be read right now, so [recordings] can lack some.
+  bool get unavailable => _unavailable;
   List<LocalRecording> _recordings = [];
   List<LocalRecording> get recordings => _recordings;
   bool _hasOwnerUnknownAudio = false;
@@ -128,13 +132,18 @@ class LocalRecordingsProvider extends ChangeNotifier {
     final session = _ledger.sessionGeneration;
     final uid = SharedPreferencesUtil().uid;
     _isLoading = true;
+    var readable = false;
     try {
-      await _ledger.intakeNativeRecordings();
+      readable = await _ledger.recordingsReadable();
+      if (readable) await _ledger.intakeNativeRecordings();
     } catch (e) {
       Logger.error('LocalRecordings: refresh deferred: $e');
     } finally {
       if (session == _ledger.sessionGeneration && uid == SharedPreferencesUtil().uid) {
         await _readLedger();
+        _unavailable = !readable && !_ledger.recordingsListed;
+        // A start that only took longer than the pull waited still ends the notice.
+        if (_unavailable) unawaited(_ledger.walReady.then((_) => _disposed ? null : _readLedger()));
         _isLoading = false;
         if (!_disposed) notifyListeners();
       }
@@ -167,10 +176,15 @@ class LocalRecordingsProvider extends ChangeNotifier {
     }
     if (_disposed || generation != _generation || currentUid != SharedPreferencesUtil().uid) return;
     recordings.sort((a, b) => b.timerStart.compareTo(a.timerStart));
+    if (_audio.currentPlayingId != null) {
+      final stopped = _rows.values.where((wal) => _audio.isPlaying(wal.id) && !_ledger.available(wal)).firstOrNull;
+      if (stopped != null) unawaited(_audio.togglePlayback(stopped));
+    }
     _rows
       ..clear()
       ..addAll(rows);
     _recordings = recordings;
+    if (_ledger.recordingsListed) _unavailable = false;
     notifyListeners();
   }
 
@@ -181,10 +195,14 @@ class LocalRecordingsProvider extends ChangeNotifier {
     return null;
   }
 
-  Wal? _walFor(LocalRecording r) => _rows[r.fileName];
+  /// Null for a recording that may not be used right now, also while a list still on screen names it.
+  Wal? _walFor(LocalRecording r) => switch (_rows[r.fileName]) {
+        final wal? when _ledger.available(wal) => wal,
+        _ => null,
+      };
 
   Future<LocalUploadOutcome> upload(LocalRecording rec) async {
-    final wal = _rows[rec.fileName];
+    final wal = _walFor(rec);
     if (wal == null || wal.isSyncing || wal.status == WalStatus.uploaded) return LocalUploadOutcome.busy;
     final session = _ledger.sessionGeneration;
     try {
@@ -214,7 +232,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
   }
 
   Future<void> delete(LocalRecording rec) async {
-    final wal = _rows[rec.fileName];
+    final wal = _walFor(rec);
     if (wal == null) return;
     if (isPlaying(rec)) await togglePlayback(rec);
     await _ledger.deleteWal(wal);
@@ -296,8 +314,10 @@ class LocalRecordingsProvider extends ChangeNotifier {
         uid != SharedPreferencesUtil().uid) {
       return;
     }
-    if (_hasOwnerUnknownAudio == available) return;
+    final unavailable = _unavailable || _ledger.waitingAudioUnreadable;
+    if (_hasOwnerUnknownAudio == available && _unavailable == unavailable) return;
     _hasOwnerUnknownAudio = available;
+    _unavailable = unavailable;
     notifyListeners();
   }
 
@@ -312,13 +332,13 @@ class LocalRecordingsProvider extends ChangeNotifier {
   Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
       {required Future<bool> Function(int count) confirmUnmatched,
       void Function(int done, int total)? onProgress}) async {
-    final wals = [
-      for (final r in recordings)
-        if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
-    ];
     // Reclaim waits until the WAVs are built: a file listed here is never unlinked mid-export.
     return _ledger.holdingReclaimForExport(() async {
       final orphans = await _readOwnerUnknownAudio();
+      final wals = [
+        for (final r in recordings)
+          if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
+      ];
       if (wals.isEmpty && orphans.isEmpty) throw StateError('No audio on this phone to save');
       final unmatched = orphans.where((f) => !f.matchesAccount).length;
       if (unmatched > 0 && !await confirmUnmatched(unmatched)) {
@@ -349,7 +369,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
   void clearUserData() {
     _generation++;
     _exportAvailabilityGeneration++;
-    _hasOwnerUnknownAudio = false;
+    _hasOwnerUnknownAudio = _unavailable = false;
     _refreshInFlight = null;
     _isLoading = false;
     _rows.clear();

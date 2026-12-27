@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_history_summary.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
@@ -224,6 +225,7 @@ class WalFileManager {
       _coldBefore = null;
       _dropMirror();
       try {
+        await _markRestoredRows(directory.path);
         await _resolveIndexStore(directory.path);
         _indexStoreResolvedFor = directory.path;
       } catch (_) {
@@ -232,6 +234,19 @@ class WalFileManager {
         rethrow;
       }
     }
+  }
+
+  /// Marks the recordings an earlier version restored ([WaitingAudioFile]), from every copy of the index as it is now.
+  /// Runs before any of them is read, repaired or written anew. Throws when one cannot be read or a mark cannot be kept:
+  /// no index loads then, and the next [init] tries again.
+  static Future<void> _markRestoredRows(String documents) async {
+    final budget = await WaitingAudioFile.unsearched();
+    if (budget == null) return;
+    await withWalIndexLock(_walFile!.path, () async {
+      await WaitingAudioFile.append(
+          await _sqliteIsolate<List<String>>(WalSqliteOp.waitingFiles, walSqlitePath(documents), [documents]));
+      await WaitingAudioFile.setSearched(budget);
+    });
   }
 
   /// Reads the kill switch once per process, and once more after start-up so a
@@ -753,18 +768,23 @@ class WalFileManager {
 
   /// Runs [summarize] on the reader worker over every cold row matching [query].
   /// [summarize] must be a top-level or static function: it is sent, and a
-  /// closure would copy everything it captures.
+  /// closure would copy everything it captures. Rows naming one of [skipFiles] are left out.
   static Future<T?> summarizeColdRows<T>(
     WalColdQuery query,
     T Function(List<Wal> rows) summarize, {
     Set<String> exclude = const {},
+    Set<String> skipFiles = const {},
   }) async {
     await _ownerStamp;
     coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return null;
-    return _sqliteIsolate<T>(
-        WalSqliteOp.coldSummary, path, [...WalHistoryReader.arguments(before, query, exclude), summarize]);
+    return _sqliteIsolate<T>(WalSqliteOp.coldSummary, path, [
+      ...WalHistoryReader.arguments(before, query, exclude),
+      summarize,
+      skipFiles.toList(),
+      walStorageFoldsCase,
+    ]);
   }
 
   static List<Wal> _identity(List<Wal> rows) => rows;
@@ -1239,7 +1259,11 @@ class WalFileManager {
     _withIndex(() {
       if (identical(_queued, save)) _queued = null;
       return _saveWals(save.wals, superseded: save.superseded);
-    }).then(save.completer.complete, onError: save.completer.completeError);
+    }).then(save.completer.complete, onError: (Object error, StackTrace stack) {
+      // An index that did not open never started this save. The next one must not join it.
+      if (identical(_queued, save)) _queued = null;
+      save.completer.completeError(error, stack);
+    });
     return save.completer.future;
   }
 
