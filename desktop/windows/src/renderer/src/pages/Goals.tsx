@@ -150,7 +150,21 @@ export function Goals(): React.JSX.Element {
       return next
     })
 
-  // Optimistic PATCH /v1/goals/{id}. On failure restore the prior list.
+  // Other goals can change while this request is pending. Undo only our row,
+  // and leave a newer replacement from another write or refresh alone.
+  const rollback = (uid: ReturnType<typeof getCacheUid>, id: string, next: Goal[]): void => {
+    const current = cache.goals
+    if (!current || getCacheUid() !== uid) return
+    const index = goals.findIndex((g) => g.id === id)
+    const optimistic = next.find((g) => g.id === id)
+    if (index < 0 || current.find((g) => g.id === id) !== optimistic) return
+    const restored = current.slice()
+    if (optimistic) restored[restored.indexOf(optimistic)] = goals[index]
+    else restored.splice(index, 0, goals[index])
+    writeCache(restored)
+    setGoals(restored)
+  }
+
   const updateGoal = async (id: string, patch: GoalPatch): Promise<void> => {
     const originUid = getCacheUid()
     const prev = goals
@@ -161,10 +175,7 @@ export function Goals(): React.JSX.Element {
     try {
       await omiApi.patch(`/v1/goals/${id}`, patch)
     } catch (e) {
-      setGoals(prev)
-      // Don't persist the restore under a different account if the user switched
-      // while the request was in flight (see fetchAll's account-switch guard).
-      if (getCacheUid() === originUid) writeCache(prev)
+      rollback(originUid, id, next)
       toast('Could not update goal', { tone: 'error', body: apiError(e) })
     } finally {
       markBusy(id, false)
@@ -188,8 +199,7 @@ export function Goals(): React.JSX.Element {
       await omiApi.patch(`/v1/goals/${g.id}/progress`, null, { params: { current_value: value } })
       if (reachedTarget) setCelebrating({ ...g, current_value: value })
     } catch (e) {
-      setGoals(prev)
-      if (getCacheUid() === originUid) writeCache(prev)
+      rollback(originUid, g.id, next)
       toast('Could not update progress', { tone: 'error', body: apiError(e) })
     } finally {
       markBusy(g.id, false)
@@ -221,8 +231,7 @@ export function Goals(): React.JSX.Element {
     try {
       await omiApi.delete(`/v1/goals/${id}`)
     } catch (e) {
-      setGoals(prev)
-      if (getCacheUid() === originUid) writeCache(prev)
+      rollback(originUid, id, next)
       toast('Could not delete goal', { tone: 'error', body: apiError(e) })
     }
   }
