@@ -51,6 +51,9 @@ Future<void> runStorageClear({
           amounts.unuploadedCount > 0
               ? l.storageDeleteAllMessage(dur(amounts.unuploadedSeconds))
               : l.storageDeleteAllUploadedMessage,
+          if (amounts.unconfirmedCount > 0)
+            l.storageDeleteAllUnconfirmedNote(
+                amounts.unconfirmedSeconds > 0 ? dur(amounts.unconfirmedSeconds) : l.unknown),
           // Backups are not "not uploaded", but a gap on-device transcription missed goes with them.
           if (amounts.savedBackupCount > 0) l.storageDeleteAllBackupsNote(dur(amounts.savedBackupSeconds)),
         ].join('\n\n'),

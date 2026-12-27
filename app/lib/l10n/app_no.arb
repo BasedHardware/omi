@@ -5486,5 +5486,9 @@
     "pendantButtonTestStatus": "Webhook returnerte {code}",
     "pendantButtonTestRateLimited": "For mange tester. Vent ett minutt og prøv igjen.",
     "pendantButtonTestFailed": "Kunne ikke sende testen. Prøv igjen.",
-    "updatePaymentMethod": "Oppdater betalingsmetode"
+    "updatePaymentMethod": "Oppdater betalingsmetode",
+    "storageDeleteAllUnconfirmedNote": "Lyd uten en bekreftet sikkerhetskopi ({duration}) kan gå tapt permanent.",
+    "exportIncomplete": "Omi kunne ikke inkludere alle dataene dine. Ingen fil ble delt.",
+    "exportSaveFailed": "Kunne ikke lagre eksporten på denne enheten. Sjekk tilgjengelig lagringsplass og prøv igjen.",
+    "syncInvalidFile": "Omi kunne ikke laste opp en fil i dette formatet. Kontakt support for hjelp."
 }

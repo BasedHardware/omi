@@ -20,6 +20,7 @@ import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_reconciler.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
@@ -86,6 +87,49 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
+  });
+
+  test('partial failure paces exhausted files across network reset and restart without releasing audio', () async {
+    SharedPreferencesUtil().uid = 'owner';
+    RecordingWaitDeferrals open() => RecordingWaitDeferrals(() => now, persist: true);
+    final waits = open();
+    await waits.defer({'wal:private.bin'}, null, park: true);
+    final gate = SyncUploadGate(
+      limiter: limiter,
+      clock: () => now,
+      uploader: uploadLocalFilesV2,
+      fairUseStatusLoader: () async => {'stage': 'none'},
+      recordingWaits: waits,
+    );
+    final sync = LocalWalSyncImpl(
+      _Listener(),
+      now: () => now,
+      persistWals: (_) async {},
+      uploadGate: gate,
+      jobStatusFetcher: (_) async => SyncJobFetch(
+          syncJobFetchOutcomeForStatusCode(200),
+          SyncJobStatusResponse.fromJson({
+            'job_id': 'job-1',
+            'status': 'partial_failure',
+            'total_segments': 2,
+            'processed_segments': 2,
+            'successful_segments': 1,
+            'failed_segments': 1,
+          })),
+    );
+    final wal = pending(1)..retryCount = walMaxAutoRetries - 1;
+    final sibling = pending(2)..jobId = wal.jobId;
+    sync.testWals = [wal, sibling];
+    await sync.reconcileUploadedWals();
+    expect(wal.status, WalStatus.miss);
+    expect(sibling.status, WalStatus.miss);
+    expect(await sync.resetExhaustedAutoRetries(), 1);
+    expect(open().isWaiting('wal:audio_1.bin'), isTrue);
+    expect(open().isWaiting('wal:audio_2.bin'), isFalse);
+    await waits.deferExhaustedJob(['private.bin']);
+    now = now.add(const Duration(minutes: 30));
+    expect(open().isWaiting('wal:audio_1.bin'), isFalse);
+    expect(open().isWaiting('wal:private.bin'), isTrue);
   });
 
   test('reconnect wakes join one pass and completed passes are spaced, including transient retry', () async {

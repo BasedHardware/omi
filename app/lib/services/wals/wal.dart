@@ -21,6 +21,10 @@ import 'package:omi/backend/schema/geolocation.dart';
 part 'wal_sync_display.dart';
 part 'wal_processing.dart';
 
+/// Both UUID and content-addressed receipts use this name. Older rows may store a full path.
+bool isRingMarkerName(String name) =>
+    name.endsWith('.ring-empty') && name.startsWith('custody_empty_', name.lastIndexOf('/') + 1);
+
 const chunkSizeInSeconds = 60;
 
 /// The app-cache folder (relative `filePath` prefix) holding pendant playback copies.
@@ -415,6 +419,10 @@ class Wal implements CustodyIndexRow {
 
   String? _filePath;
   String? get filePath => _filePath;
+
+  /// A pendant custody receipt can hold the only copy of an undecodable record. It is never audio.
+  bool get isRingMarker => isRingMarkerName(_filePath ?? '');
+
   String? _basenameOf;
   String _basename = '';
 
