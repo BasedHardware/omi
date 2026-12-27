@@ -2,9 +2,7 @@ package docstore
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -41,7 +39,9 @@ const (
 	deletedTimeRetry   = 10 * time.Second
 	// Two renewals may fail. A longer lease would let a process go on without a new time for as long.
 	deletedTimeLease = 150 * time.Second
-	deletedTimeList  = 10 * time.Second
+	// How old the last list may get when nothing can be read. What a process may miss at most.
+	deletedTimeOld  = 30 * time.Minute
+	deletedTimeList = 10 * time.Second
 	// The first list may hold up the start of a process this long.
 	deletedTimeFirst   = 3 * time.Second
 	deletedTimeAccount = time.Second
@@ -64,23 +64,8 @@ type DeletedTimeEvents struct {
 	Judged func(verdict string)
 	// Listed gets the number of accounts after each new list.
 	Listed func(accounts int)
-	// Alarm gets refresh_failed, direct_lookup or not_listed, without an account.
+	// Alarm gets refresh_failed, direct_lookup, old_list or not_listed, without an account.
 	Alarm func(kind string, err error)
-}
-
-// deletedAccount is what an owner deleted, what of it a person let through since, and which of these times were taken
-// back. A pass opens a time that still stands. One taken back does not: another can cover the same sound. Items are single
-// things without a time that a person let through, by the name of their row. Before settled no upload is proven.
-type deletedAccount struct {
-	spans, passes, lifted []deletedInterval
-	items                 []string
-	settled               time.Time
-}
-
-// proven says that the time of a chunk is worth something: its recorder did not doubt it, its sender marks the times that
-// it guesses, and it came in after the upload door knew the deleted time.
-func (a deletedAccount) proven(b DeletionBinding) bool {
-	return !b.Untrusted && !b.Unproven && (b.Arrived.IsZero() || !b.Arrived.Before(a.settled))
 }
 
 // deletedTimes keeps the whole list of accounts in memory, so that no check reads anything because of it.
@@ -96,6 +81,7 @@ type deletedTimes struct {
 	asked    time.Time
 	accounts map[string]*pb.Document
 	direct   bool
+	old      bool
 	noted    map[string]time.Time
 }
 
@@ -132,13 +118,16 @@ func (d *deletedTimes) refresh(ctx context.Context, limit time.Duration) bool {
 	defer stop()
 	accounts, err := d.list(bounded)
 	if err != nil {
+		d.mu.Lock()
+		d.old = false // so that old_list is said again for as long as the outage goes on
+		d.mu.Unlock()
 		if ctx.Err() == nil {
 			d.alarm("refresh_failed", err)
 		}
 		return false
 	}
 	d.mu.Lock()
-	d.asked, d.accounts, d.direct = asked, accounts, false
+	d.asked, d.accounts, d.direct, d.old = asked, accounts, false, false
 	d.mu.Unlock()
 	if d.events.Listed != nil {
 		d.events.Listed(len(accounts))
@@ -153,7 +142,9 @@ func (d *deletedTimes) alarm(kind string, err error) {
 }
 
 // account answers from memory. Only without a list from the last deletedTimeLease does it look one account up, and it
-// says so once each time a process starts to do that.
+// says so once each time a process starts to do that. If that fails too, the last list decides until it is deletedTimeOld old,
+// with an alarm for as long as that goes on: it still holds everybody on it, and a short outage stops nobody else. After
+// that, and in a process that never had a list, nothing is guessed.
 func (d *deletedTimes) account(ctx context.Context, uid string) (deletedAccount, error) {
 	d.mu.Lock()
 	fresh := !d.asked.IsZero() && d.clock.Now().Sub(d.asked) <= deletedTimeLease
@@ -169,10 +160,26 @@ func (d *deletedTimes) account(ctx context.Context, uid string) (deletedAccount,
 		defer stop()
 		var err error
 		if doc, err = d.read(bounded, uid); err != nil {
-			return deletedAccount{}, errors.Join(ErrSpanUnknown, err)
+			var known bool
+			if doc, known = d.lastKnown(uid, err); !known {
+				return deletedAccount{}, errors.Join(ErrSpanUnknown, err)
+			}
 		}
 	}
 	return parseDeletedTime(doc)
+}
+
+// lastKnown is what the last list said of this account, until that is deletedTimeOld old. False: there is none so young.
+func (d *deletedTimes) lastKnown(uid string, cause error) (*pb.Document, bool) {
+	d.mu.Lock()
+	doc, entered := d.accounts[uid], !d.old
+	known := !d.asked.IsZero() && d.clock.Now().Sub(d.asked) <= deletedTimeOld
+	d.old = d.old || known
+	d.mu.Unlock()
+	if known && entered {
+		d.alarm("old_list", cause)
+	}
+	return doc, known
 }
 
 // check returns nil when these chunks may go on. One that must wait keeps the others.
@@ -267,6 +274,23 @@ func (r *DeletionReader) DeletedTimeApplies(ctx context.Context, live Live) (boo
 	return len(account.spans) > 0, nil
 }
 
+// DeletedTimeOwners returns the owners with a deleted time that the last list named.
+func (r *DeletionReader) DeletedTimeOwners() []string {
+	if r.times == nil {
+		return nil
+	}
+	r.times.mu.Lock()
+	defer r.times.mu.Unlock()
+	var owners []string
+	for uid, doc := range r.times.accounts {
+		if account, err := parseDeletedTime(doc); err != nil || len(account.spans) > 0 {
+			owners = append(owners, uid)
+		}
+	}
+	slices.Sort(owners)
+	return owners
+}
+
 // DeletedTimeWaits says of each chunk whether it waits because its owner deleted that time. It returns nothing for an
 // owner without one.
 func (r *DeletionReader) DeletedTimeWaits(ctx context.Context, live Live, chunks []DeletionBinding) ([]bool, error) {
@@ -311,6 +335,9 @@ func (r *DeletionReader) listHeldPage(ctx context.Context, uid string, held []De
 			"what": text("piece"), "start": number(b.Start), "seconds": number(b.End - b.Start), "device": text(b.Device), "reason": text(heldReason(b)),
 			"last_at": {ValueType: &pb.Value_TimestampValue{TimestampValue: timestamppb.New(now)}},
 		}
+		if !b.Stored.IsZero() {
+			fields["stored_at"] = &pb.Value{ValueType: &pb.Value_TimestampValue{TimestampValue: timestamppb.New(b.Stored)}}
+		}
 		request.Writes = append(request.Writes, &pb.Write{
 			Operation:  &pb.Write_Update{Update: &pb.Document{Name: r.database + "/documents/" + ref.path, Fields: fields}},
 			UpdateMask: &pb.DocumentMask{FieldPaths: slices.Sorted(maps.Keys(fields))},
@@ -318,18 +345,6 @@ func (r *DeletionReader) listHeldPage(ctx context.Context, uid string, held []De
 	}
 	_, err := r.client.Commit(ctx, request)
 	return classify(err)
-}
-
-// dated says that the bounds can be those of a recording.
-func dated(b DeletionBinding) bool {
-	return b.Start > 0 && b.Start < deletedTimeNone && b.End > b.Start && b.End-b.Start < deletedTimeNone
-}
-
-func heldReason(b DeletionBinding) string {
-	if b.Untrusted || b.Unproven || !dated(b) {
-		return "no_sure_date"
-	}
-	return "deleted_time"
 }
 
 // DeletedTimeSet reports whether Python's upload door must decide for this owner: a deleted time, one that was let
@@ -386,105 +401,4 @@ func (r *DeletionReader) readDeletedTime(ctx context.Context, uid string) (*pb.D
 		return nil, io.ErrUnexpectedEOF
 	}
 	return doc, nil
-}
-
-func parseDeletedTime(doc *pb.Document) (deletedAccount, error) {
-	if doc == nil {
-		return deletedAccount{}, nil
-	}
-	if version, ok := doc.Fields["version"].GetValueType().(*pb.Value_IntegerValue); !ok || version.IntegerValue != 1 {
-		return deletedAccount{}, ErrSpanUnknown
-	}
-	var account deletedAccount
-	for name, into := range map[string]*[]deletedInterval{"spans": &account.spans, "passes": &account.passes, "lifted": &account.lifted} {
-		value := doc.Fields[name]
-		if value == nil && name != "spans" {
-			continue
-		}
-		var err error
-		if *into, err = deletedTimeSpans(value); err != nil {
-			return deletedAccount{}, err
-		}
-	}
-	account.settled = deletedTimeSettles(doc.Fields["spans"])
-	if value := doc.Fields["items"]; value != nil {
-		list, ok := value.GetValueType().(*pb.Value_ArrayValue)
-		if !ok {
-			return deletedAccount{}, ErrSpanUnknown
-		}
-		for _, row := range list.ArrayValue.GetValues() {
-			item, ok := row.GetMapValue().GetFields()["item"].GetValueType().(*pb.Value_StringValue)
-			if !ok {
-				return deletedAccount{}, ErrSpanUnknown
-			}
-			account.items = append(account.items, item.StringValue)
-		}
-	}
-	return account, nil
-}
-
-// deletedTimeSettles is when an upload can be proven again: an hour after the latest time was set, and never if one of
-// them does not say when that was.
-func deletedTimeSettles(spans *pb.Value) (settled time.Time) {
-	for _, row := range spans.GetArrayValue().GetValues() {
-		set := row.GetMapValue().GetFields()["set_at"].GetTimestampValue()
-		if !set.IsValid() {
-			return time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
-		}
-		if at := set.AsTime().Add(deletedTimeSettled); at.After(settled) {
-			settled = at
-		}
-	}
-	return settled
-}
-
-// heldRow is the name of a chunk's row in the list for a person, as in Python (item_id in config/deleted_time.py).
-func heldRow(b DeletionBinding) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte("piece:"+b.Key)))[:32]
-}
-
-func deletedTimeSpans(value *pb.Value) ([]deletedInterval, error) {
-	list, ok := value.GetValueType().(*pb.Value_ArrayValue)
-	if !ok {
-		return nil, ErrSpanUnknown
-	}
-	var spans []deletedInterval
-	for _, row := range list.ArrayValue.GetValues() {
-		fields := row.GetMapValue().GetFields()
-		// Only a stored null start means "everything before". A row that lost its start must not grow into it.
-		start, end := fields["start"], fields["end"].GetTimestampValue()
-		_, everything := start.GetValueType().(*pb.Value_NullValue)
-		span := deletedInterval{}
-		if end == nil || !end.IsValid() || (!everything && !start.GetTimestampValue().IsValid()) {
-			return nil, ErrSpanUnknown
-		}
-		span.end = end.AsTime()
-		if !everything {
-			if span.start = start.GetTimestampValue().AsTime(); !span.start.Before(span.end) {
-				return nil, ErrSpanUnknown
-			}
-		}
-		spans = append(spans, span)
-	}
-	return spans, nil
-}
-
-// holds says whether a piece waits. One whose time is not proven waits for as long as the account has a deleted time:
-// it is neither published nor erased.
-func (a deletedAccount) holds(b DeletionBinding) bool {
-	if len(a.spans) == 0 || slices.Contains(a.items, heldRow(b)) {
-		return false
-	}
-	if !dated(b) {
-		return true
-	}
-	start, end := captureInstant(b.Start), captureInstant(b.End)
-	if slices.ContainsFunc(a.passes, func(s deletedInterval) bool { return !start.Before(s.start) && !end.After(s.end) }) {
-		return false
-	}
-	if !a.proven(b) {
-		return true
-	}
-	start, end = start.Add(-deletedTimeMargin), end.Add(deletedTimeMargin)
-	return slices.ContainsFunc(a.spans, func(s deletedInterval) bool { return s.start.Before(end) && start.Before(s.end) })
 }

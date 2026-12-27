@@ -22,6 +22,7 @@ class Site(StrEnum):
 class Alarm(StrEnum):
     REFRESH_FAILED = 'refresh_failed'
     DIRECT_LOOKUP = 'direct_lookup'
+    OLD_LIST = 'old_list'
     FIRST_CONNECTION = 'first_connection'
     NOT_LISTED = 'not_listed'
 

@@ -626,7 +626,8 @@ def commit_held_local_transcript(
             home_visible=True,
         )
 
-    if any(deleted_time.holds(uid, {**job, 'segment_id': unit}, Site.REPLAY) for unit, job in jobs):
+    # Each one is asked, so that a person finds all of them listed.
+    if any([deleted_time.holds(uid, {**job, 'segment_id': unit}, Site.REPLAY) for unit, job in jobs]):
         raise HeldUnitConflict('deleted_time')
 
     # Reject units already transcribed on server or no longer held.

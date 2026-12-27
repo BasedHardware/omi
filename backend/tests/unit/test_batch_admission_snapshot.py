@@ -412,7 +412,7 @@ async def test_sound_from_the_time_its_owner_deleted_is_held_before_any_spend(sn
     receipt = await admission.authorize(snapshot.store, leases, now=100_000)
     waiting = ['old', 'no-clock'] if held else []
     assert receipt['allowed'] == [name for name in ('old', 'new', 'no-clock', 'other') if name not in waiting]
-    assert receipt['retry_after'] == dict.fromkeys(waiting, admission.DELETED_TIME_HOLD_SECONDS)
+    assert receipt['retry_after'] == dict.fromkeys(waiting, admission.HOLD_SECONDS)
     assert receipt['held_reason'] == dict.fromkeys(waiting, 'privacy_blocked')
 
 

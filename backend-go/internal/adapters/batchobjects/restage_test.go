@@ -3,11 +3,14 @@ package batchobjects
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
@@ -106,5 +109,95 @@ func TestOpenTellsAGoneCopyFromAFailedCall(t *testing.T) {
 			t.Errorf("%d: %v", status, err)
 		}
 		server.Close()
+	}
+}
+
+// The bucket deletes a copy by its age. Sound that waits for a person gets a new one, and an erasure still wins.
+func TestRenewWritesOnlyAnOldCopyAnew(t *testing.T) {
+	day := 24 * time.Hour
+	old, young := time.Now().Add(-day-time.Minute).UnixMicro(), time.Now().Add(-day+time.Minute).UnixMicro()
+	for name, tc := range map[string]struct {
+		current   int64
+		held      bool
+		erased    bool // the copy goes between the read and the write
+		status    int
+		writes    int
+		unchanged bool
+		want      error
+	}{
+		"old copy":                 {current: old, writes: 1},
+		"young copy":               {current: young, unchanged: true},
+		"old copy under a hold":    {current: old, held: true, unchanged: true},
+		"erased meanwhile":         {current: old, erased: true, writes: 1, want: ErrStorageCall},
+		"gone":                     {status: http.StatusNotFound, want: session.ErrCopyGone},
+		"the bucket does not tell": {status: http.StatusServiceUnavailable, want: ErrStorageCall},
+	} {
+		t.Run(name, func(t *testing.T) {
+			codec, key := crypt.New(strings.Repeat("a", 32)), session.OriginalKey("content", 1)
+			current, writes, sealed := tc.current, 0, ""
+			body, err := codec.Seal("owner", []byte("audio:"+string(key)+":clip"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case tc.status != 0:
+					http.Error(w, "no", tc.status)
+					return
+				case r.Method == http.MethodPost:
+					writes++
+					if tc.erased {
+						current = 0
+					}
+					if r.URL.Query().Get("ifGenerationMatch") != strconv.FormatInt(current, 10) {
+						http.Error(w, "generation", http.StatusPreconditionFailed)
+						return
+					}
+					raw, readErr := io.ReadAll(r.Body)
+					if readErr != nil {
+						t.Error(readErr)
+					}
+					sealed, current = string(raw), time.Now().UnixMicro()
+				case current == 0:
+					http.Error(w, "missing", http.StatusNotFound)
+					return
+				case r.URL.Query().Get("alt") == "media":
+					if _, writeErr := io.WriteString(w, body); writeErr != nil {
+						t.Error(writeErr)
+					}
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if _, writeErr := fmt.Fprintf(w, `{"generation":"%d","temporaryHold":%t}`, current, tc.held); writeErr != nil {
+					t.Error(writeErr)
+				}
+			}))
+			defer server.Close()
+			client, err := gcs.NewService(t.Context(), option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication())
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := SessionObjects{Objects: client.Objects, Bucket: "fixture", Namespace: "batch_pipeline_dev", Codec: codec}
+			ref, err := store.Renew(t.Context(), queuetest.Admitting(t, "owner"), key, time.Now().Add(-day))
+			if !errors.Is(err, tc.want) || (err == nil) != (tc.want == nil) || writes != tc.writes {
+				t.Fatalf("%v after %d writes", err, writes)
+			}
+			if err != nil {
+				return
+			}
+			if ref.Generation != current || (ref.Generation == tc.current) != tc.unchanged || !strings.HasSuffix(ref.URI, string(key)+"/audio") {
+				t.Fatalf("%+v, the bucket has %d", ref, current)
+			}
+			if tc.unchanged {
+				return
+			}
+			lines := strings.Split(sealed, "\r\n")
+			if !slices.ContainsFunc(lines, func(line string) bool {
+				plain, err := codec.Open("owner", line)
+				return err == nil && string(plain) == "audio:"+string(key)+":clip"
+			}) {
+				t.Fatal("the new copy is not the same sound")
+			}
+		})
 	}
 }

@@ -24,6 +24,34 @@ var ErrDeletedTime = errors.New("session: the owner deleted this time")
 // DeletedTimePause is how long such a chunk waits before it is asked again.
 const DeletedTimePause = serverTextPause
 
+// DeletedTimeCopyAge is how old a waiting chunk's stored copy gets before it is written anew. The bucket deletes a copy by
+// its age, and a person has three days to decide.
+const DeletedTimeCopyAge = 24 * time.Hour
+
+// firstGeneration is above every number that is not the time a bucket wrote a copy, in microseconds.
+const firstGeneration = 1_000_000_000_000_000
+
+// waitingCopiesSQL picks what no reader can see yet and no other rule is about to end: a chunk that waits for a recogniser,
+// or whose words wait because another part of their session does.
+const waitingCopiesSQL = `SELECT c.chunk_key,c.object_uri,c.object_generation
+ FROM session_chunks c JOIN sessions s USING(uid,session_id)
+ WHERE c.uid=$1 AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL AND c.object_generation>1000000000000000
+ AND to_timestamp(c.object_generation/1000000.0)<statement_timestamp()-$2::bigint*interval '1 microsecond'
+ AND (c.state='pending' AND NOT ` + parkedChunk + ` OR c.state='complete' AND (COALESCE(c.result_revision,0)=0 OR c.result_revision>s.flushed))
+ AND ` + visibleSession + ` ORDER BY c.object_generation LIMIT 200`
+
+// WaitingCopies returns the owner's unpublished chunks whose stored copy is older than DeletedTimeCopyAge, oldest first.
+func (s *Store) WaitingCopies(ctx context.Context, a queue.Admitting) ([]session.Chunk, error) {
+	rows, err := s.pool.Query(ctx, waitingCopiesSQL, a.Tenant(), DeletedTimeCopyAge.Microseconds())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (c session.Chunk, err error) {
+		err = row.Scan(&c.Key, &c.Object.URI, &c.Object.Generation)
+		return c, err
+	})
+}
+
 // deletedTimeBinding trusts the time of what the server recorded live, and of a phone's file that came in after the
 // upload door knew the deleted time: only the phone app marks a time that it guessed, and only the door sees its version.
 func deletedTimeBinding(c session.Chunk) docstore.DeletionBinding {
@@ -32,6 +60,9 @@ func deletedTimeBinding(c session.Chunk) docstore.DeletionBinding {
 	binding := docstore.DeletionBinding{Key: string(c.Key), Device: meta.ClientDeviceID, Start: c.CaptureStart, End: c.CaptureEnd,
 		Untrusted: unread || meta.UntrustedCapture}
 	binding.Unproven, binding.Arrived = sentBy(c, meta)
+	if c.Object.Generation > firstGeneration {
+		binding.Stored = time.UnixMicro(c.Object.Generation)
+	}
 	return binding
 }
 
@@ -55,6 +86,8 @@ type DeletedTimes interface {
 	DeletedTimeApplies(context.Context, docstore.Live) (bool, error)
 	// DeletedTimeWaits says of each chunk whether it waits, and returns nothing for an owner without a deleted time.
 	DeletedTimeWaits(context.Context, docstore.Live, []docstore.DeletionBinding) ([]bool, error)
+	// DeletedTimeOwners names the owners with a deleted time.
+	DeletedTimeOwners() []string
 }
 
 func (s *Store) deletedTimeApplies(ctx context.Context, a queue.Admitting) (bool, error) {
@@ -155,7 +188,7 @@ func (s *Store) initializeUnheld(ctx context.Context, a queue.Admitting, row ses
 
 // liveChunks reads what the rule asks about each chunk of a session that is not over.
 func (s *Store) liveChunks(ctx context.Context, a queue.Admitting, id string) ([]session.Chunk, error) {
-	rows, err := s.pool.Query(ctx, `SELECT chunk_key,capture_start_s,capture_end_s,received_at,kind,metadata FROM session_chunks
+	rows, err := s.pool.Query(ctx, `SELECT chunk_key,capture_start_s,capture_end_s,received_at,kind,metadata,COALESCE(object_generation,0) FROM session_chunks
 		WHERE uid=$1 AND session_id=$2 AND state IN ('pending','reserved','complete')`, a.Tenant(), id)
 	if err != nil {
 		return nil, err
@@ -164,7 +197,7 @@ func (s *Store) liveChunks(ctx context.Context, a queue.Admitting, id string) ([
 	var chunks []session.Chunk
 	for rows.Next() {
 		var c session.Chunk
-		if err = rows.Scan(&c.Key, &c.CaptureStart, &c.CaptureEnd, &c.ReceivedAt, &c.Kind, &c.Metadata); err != nil {
+		if err = rows.Scan(&c.Key, &c.CaptureStart, &c.CaptureEnd, &c.ReceivedAt, &c.Kind, &c.Metadata, &c.Object.Generation); err != nil {
 			return nil, err
 		}
 		chunks = append(chunks, c)

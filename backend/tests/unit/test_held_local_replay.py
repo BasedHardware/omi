@@ -847,6 +847,16 @@ def test_text_of_sound_from_a_deleted_time_is_not_taken(monkeypatch, mode, answe
         assert store.tables['jobs']['old']['state'] == 'allowance_held'
 
 
+def test_every_piece_that_stops_a_replay_is_listed(monkeypatch):
+    held = switch_on(monkeypatch, {'owner-a': before(1797100000.0)})
+    client, store = _deleted_time_client(monkeypatch)
+    store.seed_job('older', _phone_job(1797098000.0))
+    line = {'text': 'words', 'start': 0.0, 'end': 1.0}
+    body = {'segment_ids': ['old', 'new', 'older'], 'client_session_id': 'old', 'segments': [line]}
+    assert client.post('/v2/sync-local-files/held-audio/commit', json=body).status_code == 409
+    assert sorted(row['start'] for row in held.of('owner-a')) == [1797098000.0, 1797099000.0]
+
+
 def test_nothing_is_taken_while_the_deleted_time_cannot_be_read(monkeypatch):
     switch_on_unreadable(monkeypatch)
     client, store = _deleted_time_client(monkeypatch)

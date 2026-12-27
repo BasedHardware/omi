@@ -24,7 +24,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse
 
-from database import waiting_uploads
+from database import deleted_time, waiting_uploads
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from routers import sync as router
 from config.deleted_time import Account
@@ -32,7 +32,7 @@ from tests.unit.fixtures.deleted_time import before, switch_on
 from utils.observability.reasons import SyncCaptureTimeReason
 from utils.request_validation import parse_sync_filename_timestamp
 from utils.transcription_allowance import TranscriptionAllowance
-from utils.sync import capture_clock, lanes, legacy_segment_core, waiting_uploads as past_limits
+from utils.sync import capture_clock, lanes, legacy_segment_core, stuck_people, waiting_uploads as past_limits
 from utils.sync.capture_clock import CaptureTimeWindowError, SyncCaptureTimeRejected, capture_time_rejection
 from utils.sync.clock_run import clock_run_from_path
 from utils.sync.empty_upload import nonempty_manifest_claims
@@ -1342,7 +1342,7 @@ def test_v2_route_keeps_sound_from_a_deleted_time_on_the_phone(client, monkeypat
         (lambda at: before(at - 3600), 409),  # new to this account: it can still be let through
         (lambda at: before(at + 3600, (at - 60, at + 60)), 202),
         (lambda at: Account((), (), before(at + 3600).spans), 202),  # taken back
-        (lambda at: Account((), (), before(at - 3600).spans), 422),
+        (lambda at: Account((), (), before(at - 3600).spans), 409),  # another file of it may still be on its way
         (lambda at: Account(), 422),
     ],
     ids=['held', 'outside', 'let_through', 'taken_back', 'not_part_of_it', 'nobody'],
@@ -1421,3 +1421,22 @@ def test_v2_route_keeps_the_exceptions_of_the_age_limit_beside_a_deleted_time(cl
 def test_the_first_upload_route_stays_closed(client):
     """It would take sound past the deleted time."""
     assert client.post('/v1/sync-local-files', files=[_opus(-60)]).status_code == 410
+
+
+def test_v2_route_takes_a_file_no_more_readily_because_it_was_refused_for_its_age(client, monkeypatch):
+    """Reviewer's case, through the whole route: asked again each day, and taken only once a person lets it through."""
+    remembered: dict = {}
+    monkeypatch.setattr(waiting_uploads, 'lookup', lambda uid, names: (names.keys() <= remembered.keys(), False))
+    monkeypatch.setattr(waiting_uploads, 'remember', lambda uid, names, **_: remembered.update(names))
+    monkeypatch.setattr(stuck_people, 'submit_with_context', lambda _pool, call, *given: call(*given))
+    now = time.time()
+    accounts = {'synthetic-uid': before(now - 200 * 86400)}
+    switch_on(monkeypatch, accounts)
+    aged, held = _opus(-95 * 86400), _opus(-201 * 86400 + 7200)
+    ask = lambda one: client.post('/v2/sync-local-files', files=[one], headers=PHONE).status_code
+    assert [ask(aged) for _ in range(3)] == [409, 409, 409] and not remembered
+    assert ask(held) == 409
+    # The time is taken back: the newer file first, and the one that waited still gets in.
+    accounts['synthetic-uid'] = Account((), (), before(now - 200 * 86400).spans)
+    deleted_time.borders.refresh()
+    assert [ask(aged), ask(held)] == [409, 202]

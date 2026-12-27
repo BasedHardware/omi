@@ -16,7 +16,9 @@ from prometheus_client import CollectorRegistry
 import pytest
 
 from config.policy import resolve_batch_policy
+from database import deleted_time
 from database.batch_pipeline_intake import admit
+from tests.unit.fixtures.deleted_time import before, nothing_can_be_listed, switch_on
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline import admission
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkResult
@@ -933,3 +935,33 @@ def test_retained_native_tag_after_policy_prevents_first_grant(monkeypatch):
     assert receipt['allowed'] == []
     assert receipt['held_reason'] == {'segment': 'retained_without_transcription'}
     assert 'compute_admission_token' not in store.rows['jobs', 'segment']
+
+
+@pytest.mark.parametrize('case', ['deleted', 'elsewhere', 'nobody', 'unread', 'shadow'])
+def test_a_result_that_comes_back_after_its_time_was_deleted_is_not_taken(monkeypatch, case):
+    """Reviewer's case. The sound waits with its attempts, and no job names the text: the cleanup of results takes it."""
+    accounts = {}
+    held = switch_on(monkeypatch, accounts)
+    store, queue, lease, _ = setup(monkeypatch)
+    assert authorize(store, tokens(lease), now=1)['allowed'] == ['segment']
+    job = store.rows['jobs', 'segment']
+    if case == 'shadow':
+        job['shadow'] = True
+    attempts = job['attempt']
+    accounts['somebody' if case == 'nobody' else 'synthetic-owner'] = before(50_000.0)
+    if case == 'elsewhere':
+        job['capture_at'], job['projection_binding']['native_record'] = 9_000_000.0, True
+    deleted_time.borders.refresh()
+    if case == 'unread':
+        nothing_can_be_listed(monkeypatch)
+    result = WorkResult('segment', 'shadow:segment' if case == 'shadow' else 'gs://synthetic/result')
+    taken = case != 'deleted'
+    assert queue.complete(result, lease.token, 2) is taken
+    job = store.rows['jobs', 'segment']
+    assert job['state'] == ('result_ready' if taken else 'retry')
+    assert len(held.of('synthetic-owner')) == (not taken)
+    if not taken:
+        assert not job.get('result') and job['attempt'] == attempts - 1
+        assert job['available_at'] >= 2 + admission.HOLD_SECONDS
+        assert job['compute_decision']['reason'] == 'privacy_blocked'
+        assert not queue.complete(result, lease.token, 3)  # the same answer sent twice

@@ -21,6 +21,8 @@ type DeletionBinding struct {
 	Arrived time.Time
 	// Key and Device name the chunk for the person who looks at what waits.
 	Key, Device string
+	// Stored is when the chunk's copy was written, zero if unknown. Storage deletes a copy by that age.
+	Stored time.Time
 	// Send also refuses speech of a deleted card that is not cut yet.
 	Send                  bool
 	spans, blocks, claims []*pb.Value

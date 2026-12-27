@@ -3,8 +3,12 @@
 Every process that takes or sends sound keeps the whole list in memory and asks for it again each minute, so no request
 reads anything because of it. A failed refresh keeps the last list and counts an alarm. Only without a list from the last
 ``LEASE_SECONDS`` (a new process, or an outage) is one account looked up directly. That raises an alarm each time a
-process starts to do it, and only if it fails too does the caller hear ``DeletedTimeUnreadable``. So a new time holds in
-every process at the latest ``LEASE_SECONDS`` after it was set, whatever fails.
+process starts to do it. If it fails too, the last list decides until it is ``OLD_LIST_SECONDS`` old, with the alarm
+``old_list`` for as long as that goes on: it still holds everybody on it, and a short outage stops nobody else. After that,
+and in a process that never had a list, nothing is guessed: the caller hears ``DeletedTimeUnreadable``.
+
+So a new time holds in every process at the latest ``LEASE_SECONDS`` after it was set, unless one raises ``old_list``. The
+runbook lets nobody erase before an hour without that alarm.
 
 What was held is listed under ``users/{uid}/deletion_held`` for a person: time, length, device and reason, no content.
 """
@@ -46,18 +50,21 @@ REFRESH_SECONDS = 60.0
 RETRY_SECONDS = 10.0
 # Two renewals may fail. A longer lease would let a process go on without a new time for as long.
 LEASE_SECONDS = 150.0
+# What a process may miss at most. The runbook waits an hour without the alarm before a new time counts.
+OLD_LIST_SECONDS = 1800.0
 FIRST_LIST_SECONDS = 3.0
 LIST_READ_SECONDS = 10
 ACCOUNT_READ_SECONDS = 1
 
 PHONES = ('ios', 'android')
+NO_ANSWER = 'no answer'
 
 # None: this account has a document that cannot be understood.
 Listed = Mapping[str, Account | None]
 
 
 class _NoList(Exception):
-    """No list from the last ``LEASE_SECONDS``."""
+    """No list that is young enough."""
 
 
 def reference(client: Any, uid: str) -> Any:
@@ -73,7 +80,7 @@ def fetch(uid: str, *, client: Any, transaction: Any = None) -> dict[str, Any] |
         client.get_all([reference(client, uid)], transaction=transaction, retry=None, timeout=ACCOUNT_READ_SECONDS)
     )
     if len(answers) != 1:
-        raise DeletedTimeUnreadable('no answer')
+        raise DeletedTimeUnreadable(NO_ANSWER)
     return (answers[0].to_dict() or {}) if answers[0].exists else None
 
 
@@ -114,6 +121,7 @@ class Borders:
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self._direct = False
+        self._old = -1
 
     def start(self) -> None:
         with self._tried:
@@ -141,10 +149,10 @@ class Borders:
             self._tried.notify_all()
         return listed is not None
 
-    def known(self, uid: str) -> Account:
+    def known(self, uid: str, *, lease: float = LEASE_SECONDS) -> Account:
         """From memory only."""
         asked, listed = self._last
-        if self._clock() - asked > LEASE_SECONDS:
+        if self._clock() - asked > lease:
             raise _NoList
         account = listed.get(uid, NOTHING)
         if account is None:
@@ -173,10 +181,21 @@ class Borders:
             alarm(Alarm.DIRECT_LOOKUP)
         try:
             return self._read(uid)
-        except DeletedTimeUnreadable:
-            raise
+        except DeletedTimeUnreadable as error:
+            if error.args != (NO_ANSWER,):
+                raise  # The document is there and says something that nobody understands.
+            failure = error
         except Exception as error:
-            raise DeletedTimeUnreadable(type(error).__name__) from error
+            failure = error
+        try:
+            found = self.known(uid, lease=OLD_LIST_SECONDS)
+        except _NoList:
+            raise DeletedTimeUnreadable(type(failure).__name__) from failure
+        with self._tried:
+            entered, self._old = self._old != self._tries, self._tries
+        if entered:  # Once for each failed refresh, so it goes on for as long as this does.
+            alarm(Alarm.OLD_LIST, failure)
+        return found
 
 
 borders = Borders()
@@ -290,9 +309,11 @@ async def watch_connection(uid: str, *, device: str | None, source: str | None, 
 
 def _first_connection(uid: str, device: str | None, source: str | None, own_provider: bool) -> None:
     try:
-        if not (spans := account(uid).spans):
+        found = account(uid)
+        if not found.spans:
             return
-        key = f'connection:{max(span.end for span in spans)}:{device}:{source}'
+        # By when a time was set last: after each time the next connection is a first one again.
+        key = f'connection:{found.since}:{device}:{source}'
         row = {'what': 'connection', 'device': device, 'source': source, 'own_provider': own_provider}
         now = datetime.now(timezone.utc)
         _held(uid, key).create(

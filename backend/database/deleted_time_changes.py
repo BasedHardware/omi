@@ -148,7 +148,7 @@ def waits(account: Account, row: dict[str, Any]) -> bool:
     """Whether a listed thing would still be stopped, by the times as they are now."""
     start, seconds, item = row.get('start'), row.get('seconds'), row['item']
     if row.get('reason') == 'too_old':
-        return bool(account.spans) and not opened(account, start, seconds or 0.0, item)
+        return not opened(account, start, seconds or 0.0, item)
     return judge(account, start, seconds, trusted=row.get('reason') == 'deleted_time', item=item) is Verdict.HOLD
 
 

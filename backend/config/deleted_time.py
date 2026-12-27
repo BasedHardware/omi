@@ -32,6 +32,9 @@ MARGIN_SECONDS = 86400.0
 # An upload that was stored until this long after a time was set may have passed a door that did not know the time yet.
 # Nothing stored says whether its app marks the clocks it guessed, so its date is not proven.
 SETTLED_SECONDS = 3600.0
+# How long a stored piece waits before it is asked again. Longer than the merge waits for a unit in front, so the owner's
+# later sound passes one that waits here.
+HOLD_SECONDS = 3600
 # Far ahead as seconds, and 1973 as milliseconds: from here on a number is no recording time.
 NO_TIME = 1e11
 

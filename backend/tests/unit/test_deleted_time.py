@@ -28,7 +28,8 @@ from config.deleted_time import NOTHING, SETTLED_SECONDS, Account, DeletedTimeUn
 from database import deleted_time as stored
 from tests.unit.fixtures.deleted_time import before, nothing_can_be_listed, switch_on, switch_on_unreadable
 from utils.observability.deleted_time import ACCOUNTS, ALARMS, UNREADABLE, VERDICTS, Alarm, Site, alarm
-from utils.sync import deleted_time_door as door
+from utils.sync import deleted_time_door as door, waiting_uploads
+from utils.sync.upload_response_attribution import attribute
 
 CASES = json.loads((Path(__file__).parents[1] / 'fixtures' / 'deleted_time_cases.json').read_text())
 UID = 'uid-deleted-time'
@@ -168,9 +169,6 @@ def test_only_without_a_recent_list_one_account_is_looked_up(process):
     # An account that has none is served as always, and only one that cannot be read has to come back.
     process.alone.return_value = NOTHING
     assert process.borders.of('without') == NOTHING
-    process.alone.side_effect = TimeoutError()
-    with pytest.raises(DeletedTimeUnreadable):
-        process.borders.of('without')
     process.borders.refresh()
     process.alone.reset_mock()
     assert process.borders.of('without') == NOTHING
@@ -179,6 +177,48 @@ def test_only_without_a_recent_list_one_account_is_looked_up(process):
     process.alone.side_effect = None
     process.borders.of('without')
     assert alarms(Alarm.DIRECT_LOOKUP) == seen + 2
+
+
+@pytest.mark.parametrize('failure', [TimeoutError(), DeletedTimeUnreadable(stored.NO_ANSWER)])
+def test_an_outage_of_both_looks_stops_nobody_who_has_no_deleted_time(process, failure):
+    """Reviewer's case. The last list still holds everybody on it, and an operator hears of it for as long as it lasts."""
+    process.borders.refresh()
+    process.now, seen = process.now + 1800, alarms(Alarm.OLD_LIST)
+    process.error = process.alone.side_effect = failure
+    for tries in (1, 2):
+        assert not process.borders.refresh()
+        for _ in range(3):
+            assert process.borders.of('without') == NOTHING and process.borders.of('with') == before(500.0)
+        assert alarms(Alarm.OLD_LIST) == seen + tries
+    with pytest.raises(DeletedTimeUnreadable):
+        process.borders.of('damaged')
+    # The new list counts at once, and an account that says something unclear is never read from the old one.
+    process.alone.side_effect = DeletedTimeUnreadable('version')
+    with pytest.raises(DeletedTimeUnreadable):
+        process.borders.of('without')
+    process.error = None
+    process.borders.refresh()
+    assert process.borders.of('without') == NOTHING and alarms(Alarm.OLD_LIST) == seen + 2
+
+
+def test_a_list_that_is_older_than_half_an_hour_decides_nothing(process):
+    """Security's limit: a time that was set meanwhile may be unknown here for no longer than this. Go names the same number."""
+    process.borders.refresh()
+    process.now, seen = process.now + 1801, alarms(Alarm.OLD_LIST)
+    process.error = process.alone.side_effect = TimeoutError()
+    for uid in ('without', 'with'):
+        with pytest.raises(DeletedTimeUnreadable):
+            process.borders.of(uid)
+    assert alarms(Alarm.OLD_LIST) == seen
+
+
+def test_a_process_that_never_had_a_list_guesses_nothing(process):
+    process.error = process.alone.side_effect = TimeoutError()
+    process.borders.refresh()
+    seen = alarms(Alarm.OLD_LIST)
+    with pytest.raises(DeletedTimeUnreadable):
+        process.borders.of('without')
+    assert alarms(Alarm.OLD_LIST) == seen
 
 
 def test_a_slow_list_is_as_old_as_its_question(process):
@@ -402,11 +442,13 @@ async def test_the_first_live_connection_of_each_device_calls_the_operator(monke
         ('connection', 'mac_1', True),
         ('connection', 'ios_1', True),
     ]
-    # A newer border asks again.
-    accounts[UID] = before(20_000.0)
-    stored.borders.refresh()
-    await connect(UID, 'mac_1')
-    assert alarms(Alarm.FIRST_CONNECTION) == seen + 3
+    # Setting a time asks again, also the same one after a part of it was let through (reviewer's case).
+    for at in (30_000.0, 48_000.0):
+        accounts[UID] = replace(before(10_000.0), since=at)
+        stored.borders.refresh()
+        for _ in range(2):
+            await connect(UID, 'mac_1')
+    assert alarms(Alarm.FIRST_CONNECTION) == seen + 4
     # Nobody else starts a task.
     monkeypatch.setattr(stored, 'start_background_task', Mock(side_effect=AssertionError('a task')))
     await stored.watch_connection('somebody', device='mac_1', source='desktop', own_provider=True)
@@ -562,11 +604,12 @@ async def too_old(*files: UploadFile, **given: Any) -> int | None:
 
 
 async def test_files_that_waited_pass_the_age_limit_once_the_time_is_taken_back(account):
+    """In any order: the final answer to a newer file would make the phone give up the released one before it is sent."""
     account.accounts[UID] = Account((), (), (Span(None, account.now - 10 * DAY),))
     stored.borders.refresh()
     waited, other = file(name(account.now - 95 * DAY)), file(name(account.now - 5 * DAY))
-    assert [await too_old(waited), await too_old(other), await too_old(waited, other)] == [None, 422, 413]
-    assert account.held.of(UID) == []
+    assert [await too_old(other), await too_old(waited), await too_old(waited, other)] == [409, None, 413]
+    assert [one['reason'] for one in account.held.of(UID)] == ['too_old']
 
 
 @pytest.mark.parametrize('sure', [True, False])
@@ -579,7 +622,7 @@ async def test_a_file_that_was_listed_keeps_its_right_to_come_in(account, sure):
     assert await status(waited) == 409
     account.accounts[UID] = Account((), (), (Span(None, border),))
     stored.borders.refresh()
-    assert [await too_old(waited), await too_old(other), await too_old(waited, other)] == [None, 422, 413]
+    assert [await too_old(waited), await too_old(other), await too_old(waited, other)] == [None, 409, 413]
     assert await too_old(waited, other, version='1.0.572+1490') == 409
     assert sorted(one['reason'] for one in account.held.of(UID)) == [
         'deleted_time' if sure else 'no_sure_date',
@@ -587,7 +630,7 @@ async def test_a_file_that_was_listed_keeps_its_right_to_come_in(account, sure):
     ]
 
 
-async def test_a_file_that_only_the_age_limit_refuses_is_listed_while_a_time_stands(account):
+async def test_a_file_that_only_the_age_limit_refuses_is_listed_and_not_given_up(account):
     """Far outside the time, so nothing holds it. The final answer would make the phone give up older files with it."""
     account.accounts[UID] = before(account.now - 100 * DAY)
     stored.borders.refresh()
@@ -598,7 +641,46 @@ async def test_a_file_that_only_the_age_limit_refuses_is_listed_while_a_time_sta
     assert listed['reason'] == 'too_old' and listed['seconds'] == 60.0
     account.accounts[UID] = Account((), (), (Span(None, account.now - 100 * DAY),))
     stored.borders.refresh()
-    assert await too_old(other) == 422
+    assert await too_old(other) == 409
+
+
+async def test_a_refusal_for_age_is_no_reason_to_take_the_file_later(account):
+    """Reviewer's case: the ledger of kept files lets a file in at a greater age. Only the deleted time earns that."""
+    held = (await ask(file(name(account.now - 11 * DAY)))).answer
+    account.accounts[UID] = before(account.now - 100 * DAY)
+    stored.borders.refresh()
+    aged = await door.past_limit(UID, await ask(file(name(account.now - 61 * DAY))), FINAL)
+    assert held.body == aged.body and held.status_code == aged.status_code == 409  # the phone sees no difference
+    assert waiting_uploads.proves_waiting(held) and not waiting_uploads.proves_waiting(aged)
+    assert attribute(aged)[2] == 'deleted_time_too_old'
+
+
+async def test_one_approval_opens_one_file_without_a_date(account):
+    """Two recordings of a recorder that lost its clock can have one name, and two phones can send that name."""
+    for title in ('audio_phone.bin', name(1000)):
+        ours, theirs = file(title), file(title, frames=2999)
+        account.held.rows.clear()
+        assert [await status(ours), await status(theirs), await status(ours)] == [409, 409, 409]
+        assert [one['start'] for one in account.held.of(UID)] == [None, None]
+        (_, item), _ = account.held.rows
+        account.accounts[UID] = Account(before(account.now - 10 * DAY).spans, items=frozenset({item}))
+        stored.borders.refresh()
+        assert [await status(ours), await status(theirs)] == [None, 409]
+        other = await door.check(UID, [ours], device='ios_2', platform='ios', app_version='1.0.620+1900')
+        assert other.answer.status_code == 409
+
+
+async def test_a_file_keeps_its_right_only_on_the_device_that_sent_it(account):
+    border = account.now - 90 * DAY
+    account.accounts[UID] = before(border)
+    stored.borders.refresh()
+    waited = file(name(border + 3600))
+    assert await status(waited) == 409
+    account.accounts[UID] = Account((), (), (Span(None, border),))
+    stored.borders.refresh()
+    other = await door.check(UID, [waited], device='ios_2', platform='ios', app_version='1.0.620+1900')
+    assert (await door.past_limit(UID, other, FINAL)).status_code == 409
+    assert await too_old(waited) is None
 
 
 @pytest.mark.parametrize('broken', ['read', 'write'])

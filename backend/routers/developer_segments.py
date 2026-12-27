@@ -122,6 +122,10 @@ def repair_segments(
     return request.model_copy(update=updates)
 
 
+# Starts the id that the route makes up for an upload without a session and a clock.
+UNKEYED = 'unkeyed:'
+
+
 def refuse_deleted_time(
     uid: str, request: CreateConversationFromTranscriptRequest, *, device: str | None, platform: str | None
 ) -> None:
@@ -144,16 +148,21 @@ def refuse_deleted_time(
     first, last = min(line.start for line in lines), max(line.end for line in lines)
     origin = None if begun is None else (begun if begun.tzinfo else begun.replace(tzinfo=timezone.utc)).timestamp()
     start = None if origin is None else origin + first
+    if start is not None and is_early_capture_time(start):
+        start = None  # The clock of a recorder that lost it. Another recording can carry the same one.
     trusted = (
         platform in PROVEN_PLATFORMS
         and request.source == 'desktop'
         and origin is not None
         and first >= 0
-        and not is_early_capture_time(origin + first)
+        and start is not None
         and origin + last <= time.time() + CLOCK_SKEW_SECONDS
     )
-    # Text without a name of its own is told apart by the times of its lines, so that a person never opens two at once.
-    name = request.client_session_id or [(line.start, line.end) for line in lines]
+    # Text without a name of its own is told apart by its lines, so that a person never opens two at once and finds the
+    # same one again: an id that the server made up is a new one each time.
+    name = request.client_session_id
+    if not name or name.startswith(UNKEYED):
+        name = [(line.start, line.end, line.text) for line in lines]
     key = f'text:{device}:{name}:{start}'
     verdict = judge(account, start, last - first, trusted=trusted, item=item_id(key))
     deleted_time_metrics.observe(deleted_time_metrics.Site.TEXT, verdict)

@@ -2692,7 +2692,7 @@ async def create_conversation_from_segments_user(
         if request.started_at or request.sent_blank_client_session_id:
             session_id = _derived_client_session_id(uid, request)
         else:
-            session_id = f'unkeyed:{uuid.uuid4()}'
+            session_id = f'{developer_segments.UNKEYED}{uuid.uuid4()}'
             wait_seconds = FROM_SEGMENTS_UNREPEATABLE_WAIT_SECONDS
         request = request.model_copy(update={'client_session_id': session_id})
     # BYOK keys live only in this request, so a durable job cannot use them.

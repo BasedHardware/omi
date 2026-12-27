@@ -4,8 +4,9 @@ A held file gets the ``record_capture_conflict`` 409, before the age limit, so i
 released app keeps its file on that answer, and the current ones ask again each day. So the sound arrives by itself once
 a person lets it through or the deleted time is taken back, at any age: a file that was listed keeps this right.
 
-While a deleted time stands the final refusal for age is not given to any other file of the account either: the phone
-would give up older ones with it, also those that wait here. Such a file is listed too (``too_old``), without that right.
+An account that ever had a deleted time never gets the final refusal for age, for no file: the phone would give up older
+ones with it, also those that wait here or were let through and are still on their way. Such a file is listed too
+(``too_old``), without that right, and asking again does not give it one.
 
 A time is only proven (``config.deleted_time``) if the app would have marked a clock that it guessed. The phone app does
 since 1.0.571. The Mac app dates what it loads from a recorder's storage with the time of the load, without a mark, so none
@@ -18,6 +19,7 @@ One request can carry held and other files. The phone then gets a 413, which mak
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+import hashlib
 import logging
 import os
 import time
@@ -53,14 +55,12 @@ _Row = tuple[str, dict[str, Any]]
 @dataclass(frozen=True)
 class Door:
     """``answer`` keeps the upload on the phone. The rest is for one that the ordinary age limit refuses (``past_limit``):
-    the key and the row of each file, whether a person let it through, whether a time still stands, and whether this app
-    can send the files one by one.
+    the key and the row of each file, whether a person let it through, and whether this app can send the files one by one.
     """
 
     answer: JSONResponse | None = None
     files: Sequence[_Row] = ()
     opened: Sequence[bool] = ()
-    stands: bool = False
     splits: bool = False
 
 
@@ -70,6 +70,7 @@ class _File:
     start: float | None
     seconds: float | None
     trusted: bool
+    digest: str | None = None
 
 
 def _read(file: UploadFile, now: float, marks_guesses: bool) -> _File:
@@ -78,11 +79,19 @@ def _read(file: UploadFile, now: float, marks_guesses: bool) -> _File:
     try:
         start = float(parse_sync_filename_timestamp(name, enforce_window=False))
     except (IndexError, ValueError):
-        return _File(name, None, _seconds(file, name), False)
+        return _undated(file, name)
+    if is_early_capture_time(start):
+        return _undated(file, name)
     seconds = _seconds(file, name)
     ahead = start + (seconds or 0.0) > now + CLOCK_SKEW_SECONDS
-    doubted = ahead or is_early_capture_time(start) or capture_clock_run_from_path(name)
-    return _File(name, start, seconds, marks_guesses and not doubted)
+    return _File(name, start, seconds, marks_guesses and not ahead and not capture_clock_run_from_path(name))
+
+
+def _undated(file: UploadFile, name: str) -> _File:
+    """A recorder that lost its clock can give two recordings the same name, so a person opens this one by its bytes."""
+    file.file.seek(0)
+    digest = hashlib.file_digest(file.file, 'sha256').hexdigest()
+    return _File(name, None, _seconds(file, name), False, digest)
 
 
 def _seconds(file: UploadFile, name: str) -> float | None:
@@ -131,7 +140,7 @@ def _judge(
     rows: list[_Row] = []
     verdicts, opened = [], []
     for file in (_read(file, now, marks_guesses) for file in files):
-        key = f'file:{device}:{file.name}'
+        key = f'file:{device}:{file.name}' if file.digest is None else f'file:{device}:{file.name}:{file.digest}'
         verdict = judge(account, file.start, file.seconds, trusted=file.trusted, item=item_id(key))
         observe(Site.UPLOAD, verdict)
         reason = 'deleted_time' if file.trusted and file.seconds else 'no_sure_date'
@@ -159,7 +168,7 @@ async def check(
     splits = _phone_since(SPLITS_BATCHES_FROM, platform, app_version)
     if Verdict.HOLD in verdicts:
         return Door(_one_by_one() if splits and Verdict.KEEP in verdicts else live_upload.deleted_time_conflict())
-    return Door(files=rows, opened=opened, stands=bool(account.spans), splits=splits)
+    return Door(files=rows, opened=opened, splits=splits)
 
 
 async def past_limit(uid: str, door: Door, ordinary: JSONResponse) -> JSONResponse | None:
@@ -173,13 +182,11 @@ async def past_limit(uid: str, door: Door, ordinary: JSONResponse) -> JSONRespon
             return None
         if any(eligible) and door.splits:
             return _one_by_one()
-        if not door.stands and not any(eligible):
-            return ordinary
         rows = {key: {**row, 'reason': 'too_old'} for (key, row), may in zip(door.files, eligible) if not may}
         await run_blocking(sync_executor, list_held, uid, rows)
     except Exception as error:
         return _unread(error)
-    return live_upload.deleted_time_conflict()
+    return live_upload.deleted_time_conflict(too_old=True)
 
 
 def _unread(error: Exception) -> JSONResponse:

@@ -23,6 +23,9 @@ _CASE = re.compile(r'(?=.*\d)[A-Za-z0-9#_-]{1,64}')
 # Every server knows a new time after a minute, and after ``LEASE_SECONDS`` at the latest, whatever fails. The rest is for
 # transcriptions already under way. Until then the time is not in force, and what slipped in is erased with the rest.
 _WAIT_BEFORE_ERASING = timedelta(hours=1)
+# The shortest rule by which the Go servers' storage deletes a copy (backend-go/deploy/workerd/README.md). workerd writes the
+# copy of what waits anew each day, so this date moves on for as long as that works.
+_COPY_KEPT = timedelta(days=7)
 # A name carries whole seconds and a length is measured again, so a file is let through with this much around it.
 _SLACK = timedelta(seconds=5)
 
@@ -134,6 +137,8 @@ def _line(account: Any, row: dict[str, Any]) -> dict[str, Any]:
         line.update(seconds=seconds, waits=deleted_time_changes.waits(account, row))
         if not deleted_time_changes.has_time(row):
             line['item'] = row['item']
+    if isinstance(row.get('stored_at'), datetime):
+        line['copy_kept_until'] = row['stored_at'] + _COPY_KEPT
     if start is not None:
         begun = datetime.fromtimestamp(start, timezone.utc)
         line['from'] = begun - _SLACK if seconds else begun

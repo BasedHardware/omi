@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -17,6 +19,9 @@ import (
 
 // deletedTimeReason is the word that Python's admission gives the worker for such a piece.
 const deletedTimeReason = "privacy_blocked"
+
+// deletedTimeRenewal is how long one copy may take.
+const deletedTimeRenewal = 2 * time.Minute
 
 // holdDeletedTime keeps sound waiting whose time its owner deleted. Off reads nothing.
 func holdDeletedTime(ctx context.Context, cfg config, store *sessionstore.Store, deletions *docstore.DeletionReader, events docstore.DeletedTimeEvents) {
@@ -39,6 +44,44 @@ func newDeletedTimeEvents(registry *prometheus.Registry) docstore.DeletedTimeEve
 			slog.Error("event=deleted_time_alarm kind="+kind, "exception_type", fmt.Sprintf("%T", err))
 		},
 	}
+}
+
+// startDeletedTimeCopies renews the copies while the setting is on.
+func (s *sessionRuntime) startDeletedTimeCopies(ctx context.Context, logger *slog.Logger, group *sync.WaitGroup) {
+	if s.store.DeletedTimes != nil {
+		group.Go(func() { s.tick(ctx, logger, "deleted_time_copies", 5*time.Minute, s.renewDeletedTimeCopies) })
+	}
+}
+
+// renewDeletedTimeCopies keeps the bucket's age rule away from sound that waits for a person.
+func (s *sessionRuntime) renewDeletedTimeCopies(ctx context.Context) error {
+	var failed error
+	for _, uid := range s.store.DeletedTimes.DeletedTimeOwners() {
+		err := s.gpu.queue.Tenant(ctx, uid, func(scope *queue.Scope) error { return s.gpu.renewCopies(ctx, scope.Admitting()) })
+		if err != nil && !errors.Is(err, queue.ErrErased) {
+			failed = errors.Join(failed, err)
+		}
+	}
+	return failed
+}
+
+// renewCopies does what it can: one copy that fails keeps no other from being renewed, and is tried again in the next pass.
+func (s sessionGPU) renewCopies(ctx context.Context, a queue.Admitting) error {
+	chunks, failed := s.store.WaitingCopies(ctx, a)
+	for _, c := range chunks {
+		work, cancel := context.WithTimeout(ctx, deletedTimeRenewal)
+		ref, err := s.objects.Renew(work, a, c.Key, time.Now().Add(-sessionstore.DeletedTimeCopyAge))
+		if err == nil && ref != c.Object {
+			err = s.store.Replaced(ctx, a, c.Key, c.Object, ref)
+		}
+		cancel()
+		if err != nil {
+			// backend/deploy/monitoring/deleted-time.metric.json counts the line.
+			s.logger.Error("event=deleted_time_alarm kind=not_renewed", "exception_type", fmt.Sprintf("%T", err))
+			failed = errors.Join(failed, err)
+		}
+	}
+	return failed
 }
 
 // withhold puts back the claimed chunks that may not be recognised, because of their owner or their time, and returns

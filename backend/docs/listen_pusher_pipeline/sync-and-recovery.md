@@ -854,20 +854,28 @@ knows about it: what the servers already have must be erased
 - A piece waits whole. It is never cut, and never refused for good.
 - What a person let through goes on at any age and whatever its date is worth. A time that was taken back stops nothing,
   and opens nothing that another one covers.
-- Text and pieces without any time of their own are let through one by one, by the `item` that the list names.
+- Files, text and pieces without any time of their own are let through one by one, by the `item` that the list names. A
+  date before 2024 is no time: it is a clock that was lost. Such a file is known by its device, name and bytes, and such a
+  text by its device and session, or by its lines if it names no session.
 - What waits counts as held only once it is listed. If that fails the sound comes again soon, with an alarm.
 
 | Way in | Answer |
 | --- | --- |
-| `POST /v2/sync-local-files`, before anything is stored or counts as delivered | `409 record_capture_conflict`: every released app keeps the file, and current ones ask again each day. If the files of one request need different answers, `413 deleted_time_mixed` makes the phone (1.0.573 and later) send them one by one; other clients get the `409` for all. The exceptions of the age limit come first, and a file that was ever listed keeps its right to come in at any age. While a deleted time stands, an old file without any of these gets the `409` too, listed as `too_old`, and never the final `422`: a phone gives up older files with it |
+| `POST /v2/sync-local-files`, before anything is stored or counts as delivered | `409 record_capture_conflict`: every released app keeps the file, and current ones ask again each day. If the files of one request need different answers, `413 deleted_time_mixed` makes the phone (1.0.573 and later) send them one by one; other clients get the `409` for all. The exceptions of the age limit come first, and a file that was ever listed keeps its right to come in at any age. For an account that ever had a deleted time an old file without any of these gets the `409` too, listed as `too_old`, and never the final `422`: a phone gives up older files with it, also released ones that it did not send yet. Asking again gives such a file no right to come in |
 | The same route served by Go | Handed to Python for an account on the list |
-| Text of a recording (`from-segments`) | `422` for the whole recording, before a stored result is replayed. The client keeps it |
-| A piece before a vendor call or the GPU, Python and Go | Waits like a partly deleted piece, with its attempts. The owner's newer sound passes it. A GPU result that comes back after the time was set is thrown away and its sound waits. Under a legal hold, or if that cannot be read, the result is kept too |
+| Text of a recording (`from-segments`) | `422` for the whole recording, before a stored result is replayed. The client keeps it. Phones go on with their other recordings only since `c0163870` (iOS 1.0.622); older ones end the run at the first refusal, so no account gets a time before all its phones have it |
+| A piece before a vendor call or the GPU, Python and Go | Waits like a partly deleted piece, with its attempts. The owner's newer sound passes it. A GPU result that comes back after the time was set is not taken and its sound waits. Go deletes it at once, Python with its ordinary cleanup of unused results. Under a legal hold, or if that cannot be read, it is kept |
 | Sound that waits on the server for the monthly allowance, before it is sent | Goes on waiting there |
 | Finish on the phone | No fast pass. The queue decides piece by piece. Asked again in the write itself, for a time set during the vendor call |
 | Text of held sound from the phone (`held-audio/commit`) | `409 deleted_time` |
 | A finished transcript before it joins a conversation, Python | Stays with its unit, which steps aside (`projection_privacy_refusal`, reason `deleted_time`). The owner's later units go on. The scan of held units brings it back once it may go on |
 | The same in Go | The whole session waits, because a card is never written with a gap. What readers can see already stays. A session of which every part waits gets no card |
+
+**Sound that waits is not deleted by its age.** Python's staged input has no such rule. The bucket of the Go servers
+deletes a copy 7 days after it was written (14 or 21 for the moment), so workerd writes the copy of each waiting piece
+anew once it is a day old (`renewDeletedTimeCopies`), also of pieces whose session waits for another one. `held` shows
+`copy_kept_until`. A copy that cannot be renewed raises `kind=not_renewed`. An erasure finds the new copy as it found the
+old one.
 
 A live connection is not stopped: its sound carries no recording time. A device's first one since the border raises an
 alarm and is listed, because after a lost connection it can carry older sound. Sockets that Go serves itself
@@ -875,8 +883,11 @@ alarm and is listed, because after a lost connection it can carry older sound. S
 
 **No request reads anything because of this.** Every process keeps the whole list in memory and renews it each minute.
 A failed renewal keeps the last list and logs `event=deleted_time_alarm`. Only without a list from the last 150 seconds
-is a single account looked up, within a second, and that raises an alarm each time a process starts to do it. So a new
-time holds everywhere after 150 seconds, whatever fails. If the look-up fails too, the piece waits, an upload gets `429
+is a single account looked up, within a second, and that raises an alarm each time a process starts to do it. If the
+look-up fails too, the last list decides until it is 30 minutes old: it still holds everybody on it, and a short outage
+stops nobody else. That is said at once with `kind=old_list`, and again for as long as it goes on. So a new time holds
+everywhere after 150 seconds, unless a process says `old_list`. After the 30 minutes, and in a process that never had a
+list, nothing is guessed, for no account: the piece waits, an upload gets `429
 backfill_capacity` (every released app keeps its files and pauses for the time it names, where a plain `503` starts a
 wait that some give up after three days) and text gets `503`. A new process waits up to 3 seconds for its first list.
 

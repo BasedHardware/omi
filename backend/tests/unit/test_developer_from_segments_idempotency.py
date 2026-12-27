@@ -16,6 +16,7 @@ import utils.conversations.meeting_receipt as meeting_receipt
 from models.conversation import Conversation, CreateConversation
 from models.structured import Structured
 from models.conversation_enums import ConversationStatus
+from config.deleted_time import Account
 from tests.unit.fixtures.deleted_time import before, nothing_can_be_listed, switch_on, switch_on_unreadable
 from utils.conversations.meeting_treatment import meeting_treatment_verdict
 from utils.llm.gateway_error_contract import conversation_processing_http_exception
@@ -1673,6 +1674,30 @@ def test_a_clock_that_cannot_be_right_proves_nothing_on_a_desktop_either(monkeyp
             ask()
         assert refused.value.status_code == status
     assert [row['reason'] for row in held.of('uid1')] == ([] if status == 200 else ['no_sure_date'])
+
+
+@pytest.mark.parametrize('named', [True, False])
+@pytest.mark.parametrize('begun', [None, datetime(2001, 1, 1, tzinfo=timezone.utc)])
+def test_one_approval_opens_one_text_without_a_date(monkeypatch, segment_api_client, named, begun):
+    """Reviewer's case: two texts with the same lines in time. A clock that was lost gives no date either."""
+    owner, border = 'uid1', before((NOW - timedelta(days=90)).timestamp())
+    held = switch_on(monkeypatch, {owner: border})
+    _goes_on(monkeypatch)
+
+    def send(words, session, device='a' * 8):
+        body = _request(started_at=begun, finished_at=None, source='phone').model_dump(mode='json')
+        body['transcript_segments'][0]['text'] = words
+        if named:
+            body['client_session_id'] = session
+        headers = {'X-App-Platform': 'ios', 'X-Device-Id-Hash': device}
+        return segment_api_client.post('/v1/conversations/from-segments', json=body, headers=headers).status_code
+
+    first, second = ('one', 'session-1'), ('one' if named else 'two', 'session-2')
+    assert [send(*first), send(*second), send(*first)] == [422, 422, 422]
+    assert [row['start'] for row in held.of(owner)] == [None, None]
+    (_, item), _ = held.rows
+    switch_on(monkeypatch, {owner: Account(border.spans, items=frozenset({item}))})
+    assert [send(*first), send(*second), send(*first, device='b' * 8)] == [200, 422, 422]
 
 
 def test_text_that_no_person_would_find_comes_again_soon(monkeypatch, segment_api_client):

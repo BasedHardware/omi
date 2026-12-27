@@ -293,6 +293,26 @@ def test_what_has_no_time_is_let_through_by_its_name(operator, waiting):
             operator.run('let-through', *flags)
 
 
+def test_a_file_that_is_too_old_waits_also_after_the_time_was_taken_back(operator, waiting):
+    operator.run('set', *EVERYTHING, '--apply')
+    waiting['1'] = waits(start=BORDER.timestamp() + 9 * DAY, reason='too_old')
+    operator.run('lift', '--index', '0', '--apply')
+    (shown,) = operator.run('held')['held']
+    assert shown['waits'] is True
+    done = operator.run('let-through', '--from', shown['from'], '--before', shown['before'], '--apply')
+    assert len(done['opens']) == 1 and operator.run('held')['held'][0]['waits'] is False
+
+
+def test_held_says_how_long_the_server_keeps_a_copy(operator, waiting):
+    """The clock is the age of the stored copy, not when it was listed. A phone's file has no such end."""
+    operator.run('set', *EVERYTHING, '--apply')
+    stored = datetime(2026, 12, 20, 8, tzinfo=timezone.utc)
+    waiting['1'] = {**waits('piece', BORDER.timestamp() - DAY), 'stored_at': stored}
+    waiting['2'] = waits(start=BORDER.timestamp() - DAY)
+    shown = {one['what']: one.get('copy_kept_until') for one in operator.run('held')['held']}
+    assert shown == {'piece': str(stored + timedelta(days=7)), 'file': None}
+
+
 def test_every_row_can_be_reached(operator, waiting):
     operator.run('set', *EVERYTHING, '--apply')
     waiting.update({f'{at:04}': waits('text') for at in range(1001)})

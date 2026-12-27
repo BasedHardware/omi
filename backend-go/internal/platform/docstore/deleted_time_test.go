@@ -220,18 +220,36 @@ func TestDeletedTimesInMemory(t *testing.T) {
 	check("with", send, ErrSpanOverlap)
 	now.at = now.at.Add(time.Second)
 	check("without", send, nil)
+	// Both looks fail: the last list still holds everybody on it and stops nobody else. Python's test has the same case.
 	readErr = errors.New("down")
-	check("without", send, ErrSpanUnknown)
-	if !slices.Equal(alarms, []string{"refresh_failed", "direct_lookup"}) || reads != 2 {
-		t.Fatalf("%v, %d reads", alarms, reads)
+	for range 2 {
+		check("without", send, nil)
+		check("with", send, ErrSpanOverlap)
+		check("damaged", fresh, ErrSpanUnknown)
 	}
-	listErr = nil
+	d.refresh(t.Context(), time.Second)
+	check("without", send, nil)
+	if !slices.Equal(alarms, []string{"refresh_failed", "direct_lookup", "old_list", "refresh_failed", "old_list"}) {
+		t.Fatalf("%v", alarms)
+	}
+	// Only for half an hour from the last list on. Python's test names the same number.
+	now.at = now.at.Add(30*time.Minute - deletedTimeLease - time.Second)
+	check("without", send, nil)
+	now.at = now.at.Add(time.Second)
+	check("without", send, ErrSpanUnknown)
+	check("with", send, ErrSpanUnknown)
+	never := &deletedTimes{list: d.list, read: d.read, clock: now, events: d.events}
+	never.refresh(t.Context(), time.Second)
+	if err := never.check(t.Context(), "without", send); !errors.Is(err, ErrSpanUnknown) {
+		t.Fatalf("a process that never had a list guesses: %v", err)
+	}
+	reads, listErr = 0, nil
 	d.refresh(t.Context(), time.Second)
 	check("without", send, nil)
 	if rows != 1 { // one piece, however often it is asked about
 		t.Fatalf("%d rows", rows)
 	}
-	if reads != 2 {
+	if reads != 0 {
 		t.Fatal("a fresh list still looks accounts up")
 	}
 	var off *deletedTimes
