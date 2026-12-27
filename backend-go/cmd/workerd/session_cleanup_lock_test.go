@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
@@ -45,20 +49,28 @@ func TestACleanupWaitsForASettleThatStillHoldsItsDeletedSession(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
+	// The blockers get their own connections: the writers and the count need the pool, which has only four on a small machine.
+	blockers, err := pgxpool.New(ctx, f.pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(blockers.Close)
 	hold := func(query string) (release func()) {
 		t.Helper()
-		tx, beginErr := f.pool.Begin(ctx)
+		tx, beginErr := blockers.Begin(ctx)
 		if beginErr != nil {
 			t.Fatal(beginErr)
 		}
+		release = sync.OnceFunc(func() {
+			if undo := tx.Rollback(context.WithoutCancel(ctx)); undo != nil && !errors.Is(undo, pgx.ErrTxClosed) {
+				t.Error(undo)
+			}
+		})
+		t.Cleanup(release) // Close waits for the transaction when the test stops early.
 		if _, beginErr = tx.Exec(ctx, query); beginErr != nil {
 			t.Fatal(beginErr)
 		}
-		return func() {
-			if undo := tx.Rollback(ctx); undo != nil {
-				t.Error(undo)
-			}
-		}
+		return release
 	}
 	run := func(do func() error) chan error {
 		done := make(chan error, 1)
