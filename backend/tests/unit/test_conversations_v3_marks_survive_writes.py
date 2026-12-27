@@ -21,6 +21,7 @@ from utils.conversations.v3 import service
 PATH = ('users', 'u', 'conversations', 'c')
 MARKS = {
     'v3_clean_of_deletions': ['earlier'],
+    'v3_cleaned_at': AT,
     'v3_beside_unmarked': [
         {'conversation_id': 'gone', 'ids': ['r-20']},
         {'conversation_id': 'gone', 'start': AT + timedelta(seconds=30), 'end': AT + timedelta(seconds=31)},
@@ -101,5 +102,5 @@ async def test_a_builder_pass_keeps_them(builder, monkeypatch):  # noqa: F811
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {'c': card()}, []))
     await service.reconcile('u')
     (written,) = [row for row in committed[-1][4] if row['id'] == 'c']  # The commit writes this row as a whole.
-    assert written['v3_clean_of_deletions'] == ['earlier']
+    assert written['v3_clean_of_deletions'] == ['earlier'] and written['v3_cleaned_at'] == AT
     assert [mark['conversation_id'] for mark in written['v3_beside_unmarked']] == ['gone', 'gone']

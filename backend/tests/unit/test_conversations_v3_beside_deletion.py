@@ -26,7 +26,15 @@ from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.conversations_v3_unread_lines import RESERVE
 from database import conversations_v3_beside_deletion as beside
 from database import conversations_v3_processing as writers, conversations_v3_source_fence as source_fence
-from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNMARKED, UNREAD, UNREAD_LINES, WAITING_NOTES
+from database.conversation_disclosure import (
+    CLEAN_OF,
+    CLEANED_AT,
+    UNCHECKED,
+    UNMARKED,
+    UNREAD,
+    UNREAD_LINES,
+    WAITING_NOTES,
+)
 from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestore,
     StrictFirestoreDocument,
@@ -734,11 +742,19 @@ class Markers:
         return SimpleNamespace(collection=lambda name: rows)
 
 
+def _clean_of(marks):
+    """What a merge writes, less the time of the cleaning, which must go with it: the change journal needs it."""
+    at_ = marks.pop(CLEANED_AT, None)
+    assert (at_ is not None) == bool(marks.get(CLEAN_OF))
+    assert at_ is None or timedelta() <= datetime.now(timezone.utc) - at_ < timedelta(minutes=1)
+    return marks
+
+
 def test_a_merged_conversation_that_is_not_clean_itself_does_not_become_clean():
     live = {'live': {'deleted_spans': [{'conversation_id': 'gone', 'start': at(30), 'end': at(40)}]}}
     row = {'started_at': at(0), 'finished_at': at(50), 'v3_recording_ids': ['live']}
     source, mark = {**row, CLEAN_OF: ['gone']}, {'conversation_id': 'gone', 'ids': ['x'], 'start': at(1), 'end': at(2)}
-    merged = lambda target: beside.merged_marks(None, 'u', Markers(), target, [source], live)
+    merged = lambda target: _clean_of(beside.merged_marks(None, 'u', Markers(), target, [source], live))
     assert merged({**row, UNMARKED: [mark]}) == {}
     assert merged({**row, UNMARKED: [mark], CLEAN_OF: ['gone']}) == {}
     assert merged({**row, CLEAN_OF: ['other']}) == {}
@@ -769,7 +785,7 @@ def test_a_merge_does_not_vouch_for_a_part_that_was_never_compared(unchecked, cl
     second = {'id': 'mac card', 'started_at': at(0), 'finished_at': at(50), 'v3_recording_ids': ['mac']}
     second['external_data'] = joined
     markers = Markers(gone=unchecked) if unchecked else Markers()
-    marks = beside.merged_marks(None, 'u', markers, {}, [first, second], {})
+    marks = _clean_of(beside.merged_marks(None, 'u', markers, {}, [first, second], {}))
     assert marks == ({CLEAN_OF: ['gone']} if clean else {})
 
 
@@ -799,7 +815,7 @@ async def test_a_new_merged_conversation_takes_the_marks_of_its_sources_over(wor
     for resumed in (False, True):  # a merge that is taken up again names nothing twice
         store.transfer_claims('u', read, {'id': 'merged'}, resumed=resumed, firestore_client=client)
         merged = client.rows[path('conversations', 'merged')]
-        assert merged[UNMARKED] == marks and merged.get(CLEAN_OF) == clean
+        assert merged[UNMARKED] == marks and merged.get(CLEAN_OF) == clean and (CLEANED_AT in merged) is bool(clean)
 
 
 async def test_a_merged_conversation_stops_being_clean_with_a_source_that_is_not(world):
@@ -1004,6 +1020,7 @@ async def test_a_locked_neighbour_loses_the_deleted_words_too(world):
     world.delete('gone', client=client)
     card = world.cards['kept']
     assert card[CLEAN_OF] == ['gone'] and UNCHECKED not in marker(client)
+    assert timedelta() <= datetime.now(timezone.utc) - card[CLEANED_AT] < timedelta(minutes=1)
     assert not card['v3_process_pending'] and policy.NOTES_AFTER_ERASURE not in card and not world.wakes
     card['is_locked'] = False
     assert world.shown()[0] and OWN in str(world.view('kept')['transcript_segments']) and not world.leaks()

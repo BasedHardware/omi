@@ -43,7 +43,15 @@ from config.conversations_v3 import boundary_seconds, stretch_cohesion_enabled
 from database._client import get_firestore_client
 from database import conversations, conversations_v3 as store, conversations_v3_unread_lines as unread_lines
 from database import conversation_headroom, conversations_v3_leases as leases, home_visibility_index, rpc_deadline
-from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNMARKED, UNREAD, UNREAD_LINES, WAITING_NOTES
+from database.conversation_disclosure import (
+    CLEAN_OF,
+    CLEANED_AT,
+    UNCHECKED,
+    UNMARKED,
+    UNREAD,
+    UNREAD_LINES,
+    WAITING_NOTES,
+)
 from database.conversation_disclosure import unmarked_lines
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversations_v3_deleted_words import CLOCKS, Said, strings, words
@@ -566,8 +574,11 @@ def merged_marks(
         open_ones = [part for part in (target, *sources) if cid not in (part.get(CLEAN_OF) or [])]
         if open_ones and _still_checked(tx, markers.document(cid), open_ones):
             clean.pop(cid)
-    marks = {UNMARKED: hidden, CLEAN_OF: list(clean)}
-    return {key: value for key, value in marks.items() if value != (target.get(key) or [])}
+    marks: dict[str, Any] = {UNMARKED: hidden, CLEAN_OF: list(clean)}
+    changed = {key: value for key, value in marks.items() if value != (target.get(key) or [])}
+    if changed.get(CLEAN_OF):
+        changed[CLEANED_AT] = datetime.now(timezone.utc)
+    return changed
 
 
 def _heard_elsewhere(tx, uid, ref, recordings, lines, *, mixed):
@@ -775,7 +786,8 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None, unch
             tx.update(recording, marks)
     # Without its marks a later builder pass can bring a line back, so the conversation is not clean of the deletion.
     unmarked = any(marks is None for _, marks in marked)
-    tx.update(ref, {**patch, CLEAN_OF: known if unmarked or blind else [*known, *done, deleted_id]})
+    clean = {CLEAN_OF: [*known, *done, deleted_id], CLEANED_AT: datetime.now(timezone.utc)}
+    tx.update(ref, {**patch, **({CLEAN_OF: known} if unmarked or blind else clean)})
     if waiting is not None:
         tx.update(marker, {WAITING_NOTES: list(dict.fromkeys([*waiting, ref.id]))})
     if unmarked or blind:

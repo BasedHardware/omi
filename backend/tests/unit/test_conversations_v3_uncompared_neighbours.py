@@ -20,7 +20,7 @@ from database import conversations_v3_beside_deletion as beside
 from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
 from database import review_overlay_merge, review_store
-from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNMARKED, UNREAD_LINES
+from database.conversation_disclosure import CLEAN_OF, CLEANED_AT, UNCHECKED, UNMARKED, UNREAD_LINES
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from tests.unit.test_conversations_v3_beside_deletion import (  # noqa: F401
     GONE,
@@ -141,6 +141,7 @@ async def test_only_a_line_said_at_the_same_time_keeps_a_card_owed(world, spoken
     deleted_without_the_step(world, client)
     finish(client)
     assert (kept(client).get(CLEAN_OF) == ['gone']) is not blind
+    assert (CLEANED_AT in kept(client)) is not blind, 'a change of the time before it can quote the words'
     assert ('blind' in marker(client).get(UNCHECKED, {})) is blind
 
 
@@ -850,9 +851,11 @@ async def test_a_card_nobody_compared_is_looked_at_only_when_another_is_lost(wor
     client = three_beside(world)
     deleted_without_the_step(world, client)
     marker(client)[UNCHECKED]['left'] = left
-    assert all(kept(client, cid)['structured'].get('title') for cid in ('near', 'other'))
+    titles = {cid: kept(client, cid)['structured']['title'] for cid in ('near', 'other')}
+    assert all(titles.values())
     finish(client)
-    assert [cid for cid in ('near', 'other') if not kept(client, cid)['structured'].get('title')] == seen
+    assert [cid for cid in titles if kept(client, cid)['structured'].get('title') != titles[cid]] == seen
+    assert [cid for cid in titles if kept(client, cid).get(CLEAN_OF) == ['gone']] == seen
     assert 'compared' not in marker(client).get(UNCHECKED, {})
 
 
