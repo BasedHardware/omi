@@ -241,6 +241,8 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
 ### Standalone saver Deployment
 
 Release starts this manually, no earlier than 2026-12-29 18:00 UTC. Merging schedules nothing.
+The cost declaration ends 2027-01-10. Before 2027-01-10 12:00 UTC, merge a renewed one or scale the saver
+to zero with the stop steps below. The daily limit drops from $30 to $20 on 2027-01-12.
 Complete steps 1–2 above, including rechecking the trial account is enabled and still has only the listed
 access. Require migration 026, the two valid indexes, the Python purge dispatcher and two ready workerd
 pods built with #31072 or later. Check the staging retention window before starting. Serialize the switches
