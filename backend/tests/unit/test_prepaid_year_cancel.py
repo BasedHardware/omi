@@ -440,6 +440,8 @@ def test_used_coupon_keeps_final_month_cancellation_but_not_an_early_refund():
     live = _credit_consumed()
     assert project_subscription(live, PlanType.unlimited_v2, {}).cancel_at_period_end
     assert stripe_utils.cancellation_confirmed(live)
+    assert not stripe_utils.cancellation_confirmed(live, normalize_period_end=True)
+    assert stripe_utils.cancellation_confirmed(_kept(), normalize_period_end=True)
     live.update(cancel_at=NOW + DAY, current_period_end=NOW + DAY)
     assert not stripe_utils.cancellation_confirmed(live)
 

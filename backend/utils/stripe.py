@@ -356,12 +356,15 @@ class CancellationUnconfirmed(Exception):
     """Stripe did not prove that this subscription has stopped renewing."""
 
 
-def cancellation_confirmed(subscription) -> bool:
+def cancellation_confirmed(subscription, *, normalize_period_end: bool = False) -> bool:
+    # An explicit cancel converts an ordinary fixed boundary to Stripe's reversible period-end flag.
+    # Reads must still recognize that boundary after Stripe consumes the last prepaid credit.
+    fixed_end = prepaid_year.kept_end if normalize_period_end else subscription_end.renewal_stop
     status = subscription.get('status')
     return bool(status) and (
         status in TERMINAL_SUBSCRIPTION_STATUSES
         or subscription.get('cancel_at_period_end') is True
-        or subscription_end.renewal_stop(subscription) is not None
+        or fixed_end(subscription) is not None
     )
 
 
