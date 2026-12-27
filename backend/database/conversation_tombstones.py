@@ -1,5 +1,6 @@
 """Content-free user deletion intent, independent of hard-delete/processing rollback."""
 
+import logging
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -27,6 +28,7 @@ from database import live_privacy_lease
 from database import recording_cuts
 from database.privacy_negative_cache import decide
 
+logger = logging.getLogger(__name__)
 COLLECTION = 'deleted_conversations'
 # True only if a person started the delete. Without it the voice samples taught from the conversation stay. False says
 # that a delete left them, so a later tap can still take them. The marker of a merged source says nothing.
@@ -263,9 +265,11 @@ def _keep_used_recording(
             raise ValueError('unreadable claims')
         claimants = dict.fromkeys(source_list([claim['conversation_id'] for claim in claims or []]))
         claimants.pop(conversation_id, None)
-        used = any(
-            merge_end(cid, read(cid), read, stop=conversation_id) not in (None, conversation_id) for cid in claimants
-        )
+        ends = (merge_end(cid, read(cid), read, stop=conversation_id) for cid in claimants)
+        holder = next((end for end in ends if end not in (None, conversation_id)), None)
+        used = holder is not None
+        if used and deletion_of(client, uid, holder, transaction=transaction):
+            logger.info('event=conversation_delete outcome=recording_in_use reason=holder_has_delete_record')
         lists = LISTS if snapshot.exists else NAMES
         used = used or listed_by_a_living(client, uid, conversation_id, conversation_id, transaction, lists)
     except (Aborted, SourcesUndecided):

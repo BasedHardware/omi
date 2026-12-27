@@ -210,6 +210,22 @@ def test_a_claim_of_a_deleted_conversation_keeps_nothing(plane, route, audio, mo
     assert not audio.exists() and not _row(plane, RID).get().exists
 
 
+@pytest.mark.parametrize('case', ['holder with a delete record', 'many deleted listings'])
+def test_an_answer_that_needs_a_follow_up_names_its_reason(plane, route, audio, caplog, case):  # noqa: F811
+    marked = case == 'holder with a delete record'
+    share(plane, 'claim' if marked else 'listing')
+    if marked:
+        plane.client.document(f'users/{plane.uid}/deleted_conversations/other').set({'conversation_id': 'other'})
+    else:
+        for i in range(60):
+            card(plane, f'deleted{i}', deleted=True, v3_recording_ids=[RID])
+        _row(plane, 'other').delete()
+    caplog.set_level('INFO')
+    assert delete(route).status_code == (204 if marked else 503)
+    assert audio.exists()
+    assert ('reason=holder_has_delete_record' if marked else 'reason=too_many_listings') in caplog.text
+
+
 def test_a_claim_follows_a_merge_to_the_living_conversation(plane, route, audio):  # noqa: F811
     share(plane, 'claim')
     _row(plane, 'other').update({'deleted': True, 'sync_merged_into': 'last'})

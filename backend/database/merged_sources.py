@@ -119,6 +119,7 @@ def listed_by_a_living(client: Any, uid: str, source: str, besides: str, tx: Any
                 break
             query = query.start_after(page[-1])
         else:
+            logger.info('event=conversation_merge_source outcome=undecided reason=too_many_listings')
             raise tombstones.SourcesUndecided('too many conversations list the source')
     return False
 
