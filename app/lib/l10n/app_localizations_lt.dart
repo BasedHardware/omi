@@ -16295,9 +16295,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get connectClaudeStepToken => 'Nukopijuokite prieigos raktą, grįžkite ir įklijuokite';
 
   @override
-  String get connectClaudeStepExample => 'Nukopijuokite užklausos pavyzdį, grįžkite ir įklijuokite';
-
-  @override
   String get connectClaudePasteEmpty => 'Nėra ko įklijuoti. Pirmiausia nukopijuokite „Claude“.';
 
   @override
@@ -16305,6 +16302,12 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => '„Claude“ nepriėmė šio prieigos rakto. Sukurkite naują „Claude“ ir įklijuokite.';
+
+  @override
+  String get connectClaudeStepLink => 'Palieskite „Atlikta“, nukopijuokite API nuorodą, grįžkite ir įklijuokite';
+
+  @override
+  String get connectClaudeLinkMissing => 'Tai ne API nuoroda. Nukopijuokite ją „Claude“ ir įklijuokite čia.';
 
   @override
   String get connectClaudeOpen => 'Kopijuoti nuorodą ir atidaryti Claude';

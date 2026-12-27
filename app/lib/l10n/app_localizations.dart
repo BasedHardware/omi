@@ -28629,12 +28629,6 @@ abstract class AppLocalizations {
   /// **'Copy the token, come back and paste it'**
   String get connectClaudeStepToken;
 
-  /// Last step of the Claude routine. Claude shows an "Example request" under the token.
-  ///
-  /// In en, this message translates to:
-  /// **'Copy the example request, come back and paste it'**
-  String get connectClaudeStepExample;
-
   /// No description provided for @connectClaudePasteEmpty.
   ///
   /// In en, this message translates to:
@@ -28652,6 +28646,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Claude didn\'t accept that token. Make a new one in Claude and paste it.'**
   String get connectClaudeRejected;
+
+  /// Last step of the Claude routine. "Done" closes Claude's token window. Its page then has a copy button next to "API".
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Done, copy the API link, come back and paste it'**
+  String get connectClaudeStepLink;
+
+  /// No description provided for @connectClaudeLinkMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'That isn\'t the API link. Copy it in Claude, then paste it here.'**
+  String get connectClaudeLinkMissing;
 
   /// Primary button in the Claude setup sheet: copies the server link and opens Claude.
   ///

@@ -16393,9 +16393,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get connectClaudeStepToken => 'டோக்கனை நகலெடுத்து, திரும்பி வந்து ஒட்டவும்';
 
   @override
-  String get connectClaudeStepExample => 'எடுத்துக்காட்டு கோரிக்கையை நகலெடுத்து, திரும்பி வந்து ஒட்டவும்';
-
-  @override
   String get connectClaudePasteEmpty => 'ஒட்டுவதற்கு எதுவும் இல்லை. முதலில் Claude-இல் நகலெடுக்கவும்.';
 
   @override
@@ -16403,6 +16400,12 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude இந்த டோக்கனை ஏற்கவில்லை. Claude-இல் புதியதை உருவாக்கி ஒட்டவும்.';
+
+  @override
+  String get connectClaudeStepLink => 'முடிந்தது என்பதைத் தட்டி, API இணைப்பை நகலெடுத்து, திரும்பி வந்து ஒட்டவும்';
+
+  @override
+  String get connectClaudeLinkMissing => 'இது API இணைப்பு அல்ல. Claude-இல் நகலெடுத்து இங்கே ஒட்டவும்.';
 
   @override
   String get connectClaudeOpen => 'இணைப்பை நகலெடுத்து Claude-ஐத் திறக்கவும்';

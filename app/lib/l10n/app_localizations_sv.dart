@@ -16281,9 +16281,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get connectClaudeStepToken => 'Kopiera token, kom tillbaka och klistra in den';
 
   @override
-  String get connectClaudeStepExample => 'Kopiera exempelförfrågan, kom tillbaka och klistra in den';
-
-  @override
   String get connectClaudePasteEmpty => 'Det finns inget att klistra in. Kopiera det i Claude först.';
 
   @override
@@ -16291,6 +16288,12 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude godkände inte denna token. Skapa en ny i Claude och klistra in den.';
+
+  @override
+  String get connectClaudeStepLink => 'Tryck på Klar, kopiera API-länken, kom tillbaka och klistra in den';
+
+  @override
+  String get connectClaudeLinkMissing => 'Det är inte API-länken. Kopiera den i Claude och klistra in den här.';
 
   @override
   String get connectClaudeOpen => 'Kopiera länk och öppna Claude';

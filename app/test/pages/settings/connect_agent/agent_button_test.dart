@@ -28,7 +28,7 @@ void main() {
   const away = {'mode': 'long_poll', 'ready': true, 'listening': false};
   const answers = 'Answers your pendant button';
   const routineToken = 'sk-ant-oat01-secret';
-  const routineRequest = 'curl https://api.anthropic.com/v1/claude_code/routines/trig_01/fire';
+  const routineLink = 'https://api.anthropic.com/v1/claude_code/routines/trig_01/fire';
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'u1'});
@@ -352,16 +352,16 @@ void main() {
       clipboard = routineToken;
       await tapKey(tester, 'connect_claude_paste');
       expect(find.byIcon(Icons.check), findsNWidgets(3), reason: 'the token is in; the address is left');
-      clipboard = routineRequest;
+      clipboard = routineLink;
       await tapKey(tester, 'connect_claude_paste');
-      expect(backend.claudePastes, [routineToken, '$routineToken\n$routineRequest']);
+      expect(backend.claudePastes, [routineToken, '$routineToken\n$routineLink']);
       expect(find.byKey(const ValueKey('connect_claude_paste')), findsNothing, reason: 'the sheet closed by itself');
       expect(find.text('Press once to talk to Claude'), findsOneWidget);
       expect(within(row('claude'), answers), findsOneWidget);
     });
 
     testWidgets('both can be pasted at once', (tester) async {
-      captureClipboard(tester, pasted: () => '$routineRequest -H "Authorization: Bearer $routineToken"');
+      captureClipboard(tester, pasted: () => 'curl $routineLink -H "Authorization: Bearer $routineToken"');
       final backend = await pumpPage(tester, FakeAgentBackend(claudeConnected: true));
       await tap(tester, row('claude'));
       await tap(tester, find.byKey(setUpButton));
@@ -386,13 +386,15 @@ void main() {
       expect(backend.claudePastes, isEmpty);
       await paste('hello', "That isn't the token. Copy it in Claude, then paste it here.");
       await paste(routineToken, null);
-      await paste(routineRequest, "Claude didn't accept that token. Make a new one in Claude and paste it.");
+      await paste(
+          'https://claude.ai/code/routines/new', "That isn't the API link. Copy it in Claude, then paste it here.");
+      await paste(routineLink, "Claude didn't accept that token. Make a new one in Claude and paste it.");
       expect(find.byIcon(Icons.check), findsNothing);
 
       backend.rejectClaudeRoutine = false;
       await paste('sk-ant-oat01-new', null);
       expect(backend.claudePastes.last, 'sk-ant-oat01-new', reason: 'the refused token is not sent again');
-      await paste(routineRequest, null);
+      await paste(routineLink, null);
       expect(find.byKey(const ValueKey('connect_claude_paste')), findsNothing);
       expect(backend.leadAgentId, HostedAgent.claude.id);
     });

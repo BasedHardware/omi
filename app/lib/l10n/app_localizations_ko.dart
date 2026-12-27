@@ -16030,9 +16030,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get connectClaudeStepToken => '토큰을 복사하고 돌아와서 붙여넣으세요';
 
   @override
-  String get connectClaudeStepExample => '예시 요청을 복사하고 돌아와서 붙여넣으세요';
-
-  @override
   String get connectClaudePasteEmpty => '붙여넣을 내용이 없습니다. 먼저 Claude에서 복사하세요.';
 
   @override
@@ -16040,6 +16037,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude가 이 토큰을 받아들이지 않았습니다. Claude에서 새로 만들어 붙여넣으세요.';
+
+  @override
+  String get connectClaudeStepLink => '완료를 누르고 API 링크를 복사한 다음 돌아와서 붙여넣으세요';
+
+  @override
+  String get connectClaudeLinkMissing => 'API 링크가 아닙니다. Claude에서 복사한 뒤 여기에 붙여넣으세요.';
 
   @override
   String get connectClaudeOpen => '링크 복사 후 Claude 열기';

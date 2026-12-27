@@ -59,6 +59,9 @@ class FakeAgentBackend {
   /// The hosted agents whose setup was asked for, and what the person pasted for Claude.
   final setups = <String>[];
   bool failSetup = false;
+
+  /// Opens the setup chat in the agent's own app.
+  String? setupAppUrl;
   final claudePastes = <String>[];
 
   /// Claude does not know the token that was pasted.
@@ -149,7 +152,8 @@ class FakeAgentBackend {
         buttonSetup: (agent) async {
           if (failSetup) throw Exception('offline');
           setups.add(agent);
-          return ButtonAgentSetup(message: 'message for $agent', url: 'https://$agent.example/setup');
+          return ButtonAgentSetup(
+              message: 'message for $agent', url: 'https://$agent.example/setup', appUrl: setupAppUrl);
         },
         connectClaudeRoutine: (pasted) async {
           claudePastes.add(pasted);
@@ -275,3 +279,34 @@ void usePhoneViewport(WidgetTester tester) {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
 }
+
+/// What the device-info plugin answers on an Android phone of version [sdk].
+Map<String, Object> androidDevice(int sdk) => {
+      'version': {
+        'codename': 'REL',
+        'incremental': '1',
+        'release': '$sdk',
+        'sdkInt': sdk,
+      },
+      for (final field in [
+        'board',
+        'bootloader',
+        'brand',
+        'device',
+        'display',
+        'fingerprint',
+        'hardware',
+        'host',
+        'id',
+        'manufacturer',
+        'model',
+        'product',
+        'tags',
+        'type',
+        'serialNumber',
+      ])
+        field: 'test',
+      'isPhysicalDevice': true,
+      'isLowRamDevice': false,
+      for (final size in ['freeDiskSize', 'totalDiskSize', 'physicalRamSize', 'availableRamSize']) size: 1,
+    };

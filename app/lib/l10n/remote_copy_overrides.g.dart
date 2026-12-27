@@ -874,6 +874,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'connectChatGptStepApprove',
     'connectChatGptStepSend',
     'connectChatGptTitle',
+    'connectClaudeLinkMissing',
     'connectClaudeOpen',
     'connectClaudePasteEmpty',
     'connectClaudeRejected',
@@ -881,7 +882,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'connectClaudeStepApi',
     'connectClaudeStepApprove',
     'connectClaudeStepCopy',
-    'connectClaudeStepExample',
+    'connectClaudeStepLink',
     'connectClaudeStepRoutine',
     'connectClaudeStepToken',
     'connectClaudeTitle',
@@ -8917,6 +8918,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       super.connectClaudeClientIdHint(clientId);
 
   @override
+  String get connectClaudeLinkMissing =>
+      RemoteCopy.active?.text('connectClaudeLinkMissing', localeName) ?? super.connectClaudeLinkMissing;
+
+  @override
   String get connectClaudeOpen => RemoteCopy.active?.text('connectClaudeOpen', localeName) ?? super.connectClaudeOpen;
 
   @override
@@ -8944,8 +8949,8 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('connectClaudeStepCopy', localeName) ?? super.connectClaudeStepCopy;
 
   @override
-  String get connectClaudeStepExample =>
-      RemoteCopy.active?.text('connectClaudeStepExample', localeName) ?? super.connectClaudeStepExample;
+  String get connectClaudeStepLink =>
+      RemoteCopy.active?.text('connectClaudeStepLink', localeName) ?? super.connectClaudeStepLink;
 
   @override
   String get connectClaudeStepRoutine =>

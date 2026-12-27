@@ -16295,9 +16295,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get connectClaudeStepToken => 'Kopiraj žeton, vrni se in ga prilepi';
 
   @override
-  String get connectClaudeStepExample => 'Kopiraj primer zahteve, vrni se in ga prilepi';
-
-  @override
   String get connectClaudePasteEmpty => 'Ni kaj prilepiti. Najprej kopiraj v Claudu.';
 
   @override
@@ -16305,6 +16302,12 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude tega žetona ni sprejel. V Claudu ustvari novega in ga prilepi.';
+
+  @override
+  String get connectClaudeStepLink => 'Tapni Končano, kopiraj povezavo API, vrni se in jo prilepi';
+
+  @override
+  String get connectClaudeLinkMissing => 'To ni povezava API. Kopiraj jo v Claudu in jo prilepi sem.';
 
   @override
   String get connectClaudeOpen => 'Kopiraj povezavo in odpri Claude';

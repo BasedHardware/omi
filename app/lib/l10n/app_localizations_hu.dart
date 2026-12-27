@@ -16329,9 +16329,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get connectClaudeStepToken => 'Másold ki a tokent, gyere vissza, és illeszd be';
 
   @override
-  String get connectClaudeStepExample => 'Másold ki a mintakérést, gyere vissza, és illeszd be';
-
-  @override
   String get connectClaudePasteEmpty => 'Nincs mit beilleszteni. Előbb másold ki a Claude-ban.';
 
   @override
@@ -16340,6 +16337,12 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get connectClaudeRejected =>
       'A Claude nem fogadta el ezt a tokent. Hozz létre újat a Claude-ban, és illeszd be.';
+
+  @override
+  String get connectClaudeStepLink => 'Koppints a Kész gombra, másold ki az API-linket, gyere vissza, és illeszd be';
+
+  @override
+  String get connectClaudeLinkMissing => 'Ez nem az API-link. Másold ki a Claude-ban, és illeszd be ide.';
 
   @override
   String get connectClaudeOpen => 'Hivatkozás másolása és Claude megnyitása';

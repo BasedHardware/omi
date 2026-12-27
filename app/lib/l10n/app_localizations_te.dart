@@ -16333,9 +16333,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get connectClaudeStepToken => 'టోకెన్‌ను కాపీ చేసి, తిరిగి వచ్చి పేస్ట్ చేయండి';
 
   @override
-  String get connectClaudeStepExample => 'ఉదాహరణ అభ్యర్థనను కాపీ చేసి, తిరిగి వచ్చి పేస్ట్ చేయండి';
-
-  @override
   String get connectClaudePasteEmpty => 'పేస్ట్ చేయడానికి ఏమీ లేదు. ముందుగా Claudeలో కాపీ చేయండి.';
 
   @override
@@ -16343,6 +16340,12 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude ఈ టోకెన్‌ను అంగీకరించలేదు. Claudeలో కొత్తది సృష్టించి పేస్ట్ చేయండి.';
+
+  @override
+  String get connectClaudeStepLink => 'Done నొక్కి, API లింక్‌ను కాపీ చేసి, తిరిగి వచ్చి పేస్ట్ చేయండి';
+
+  @override
+  String get connectClaudeLinkMissing => 'ఇది API లింక్ కాదు. Claudeలో దాన్ని కాపీ చేసి ఇక్కడ పేస్ట్ చేయండి.';
 
   @override
   String get connectClaudeOpen => 'లింక్ కాపీ చేసి Claudeను తెరవండి';

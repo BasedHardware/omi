@@ -16398,9 +16398,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get connectClaudeStepToken => 'Kopiere das Token, komm zurück und füge es ein';
 
   @override
-  String get connectClaudeStepExample => 'Kopiere die Beispielanfrage, komm zurück und füge sie ein';
-
-  @override
   String get connectClaudePasteEmpty => 'Es gibt nichts einzufügen. Kopiere es zuerst in Claude.';
 
   @override
@@ -16409,6 +16406,12 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get connectClaudeRejected =>
       'Claude hat dieses Token nicht akzeptiert. Erstelle in Claude ein neues und füge es ein.';
+
+  @override
+  String get connectClaudeStepLink => 'Tippe auf „Fertig“, kopiere den API-Link, komm zurück und füge ihn ein';
+
+  @override
+  String get connectClaudeLinkMissing => 'Das ist nicht der API-Link. Kopiere ihn in Claude und füge ihn hier ein.';
 
   @override
   String get connectClaudeOpen => 'Link kopieren und Claude öffnen';

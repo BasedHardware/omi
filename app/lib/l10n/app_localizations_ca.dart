@@ -16351,9 +16351,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get connectClaudeStepToken => 'Copia el token, torna i enganxa\'l';
 
   @override
-  String get connectClaudeStepExample => 'Copia l\'exemple de sol·licitud, torna i enganxa\'l';
-
-  @override
   String get connectClaudePasteEmpty => 'No hi ha res per enganxar. Primer copia-ho a Claude.';
 
   @override
@@ -16361,6 +16358,12 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude no ha acceptat aquest token. Crea\'n un de nou a Claude i enganxa\'l.';
+
+  @override
+  String get connectClaudeStepLink => 'Toca «Fet», copia l\'enllaç de l\'API, torna i enganxa\'l';
+
+  @override
+  String get connectClaudeLinkMissing => 'Això no és l\'enllaç de l\'API. Copia\'l a Claude i enganxa\'l aquí.';
 
   @override
   String get connectClaudeOpen => 'Copia l\'enllaç i obre Claude';

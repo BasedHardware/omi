@@ -20044,13 +20044,14 @@
     "@connectClaudeStepToken": {
         "description": "Third step of the Claude routine."
     },
-    "connectClaudeStepExample": "Copy the example request, come back and paste it",
-    "@connectClaudeStepExample": {
-        "description": "Last step of the Claude routine. Claude shows an \"Example request\" under the token."
-    },
     "connectClaudePasteEmpty": "Nothing to paste yet. Copy it in Claude first.",
     "connectClaudeTokenMissing": "That isn't the token. Copy it in Claude, then paste it here.",
     "connectClaudeRejected": "Claude didn't accept that token. Make a new one in Claude and paste it.",
+    "connectClaudeStepLink": "Tap Done, copy the API link, come back and paste it",
+    "@connectClaudeStepLink": {
+        "description": "Last step of the Claude routine. \"Done\" closes Claude's token window. Its page then has a copy button next to \"API\"."
+    },
+    "connectClaudeLinkMissing": "That isn't the API link. Copy it in Claude, then paste it here.",
     "connectClaudeOpen": "Copy Link and Open Claude",
     "@connectClaudeOpen": {
         "description": "Primary button in the Claude setup sheet: copies the server link and opens Claude."

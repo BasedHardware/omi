@@ -16269,9 +16269,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get connectClaudeStepToken => 'Sao chép token, quay lại và dán';
 
   @override
-  String get connectClaudeStepExample => 'Sao chép yêu cầu mẫu, quay lại và dán';
-
-  @override
   String get connectClaudePasteEmpty => 'Không có gì để dán. Hãy sao chép trong Claude trước.';
 
   @override
@@ -16280,6 +16277,13 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get connectClaudeRejected =>
       'Claude không chấp nhận token này. Hãy tạo token mới trong Claude rồi dán vào đây.';
+
+  @override
+  String get connectClaudeStepLink => 'Nhấn Done, sao chép liên kết API, quay lại và dán';
+
+  @override
+  String get connectClaudeLinkMissing =>
+      'Đó không phải là liên kết API. Hãy sao chép liên kết trong Claude rồi dán vào đây.';
 
   @override
   String get connectClaudeOpen => 'Sao chép liên kết và mở Claude';

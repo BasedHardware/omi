@@ -16264,9 +16264,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get connectClaudeStepToken => 'توکن را کپی کنید، برگردید و بچسبانید';
 
   @override
-  String get connectClaudeStepExample => 'درخواست نمونه را کپی کنید، برگردید و بچسبانید';
-
-  @override
   String get connectClaudePasteEmpty => 'چیزی برای چسباندن نیست. ابتدا آن را در Claude کپی کنید.';
 
   @override
@@ -16274,6 +16271,12 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude این توکن را نپذیرفت. یک توکن جدید در Claude بسازید و بچسبانید.';
+
+  @override
+  String get connectClaudeStepLink => 'روی «انجام شد» بزنید، پیوند API را کپی کنید، برگردید و بچسبانید';
+
+  @override
+  String get connectClaudeLinkMissing => 'این پیوند API نیست. آن را در Claude کپی کنید و اینجا بچسبانید.';
 
   @override
   String get connectClaudeOpen => 'کپی پیوند و باز کردن Claude';

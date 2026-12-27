@@ -16309,9 +16309,6 @@ class AppLocalizationsHr extends AppLocalizations {
   String get connectClaudeStepToken => 'Kopiraj token, vrati se i zalijepi ga';
 
   @override
-  String get connectClaudeStepExample => 'Kopiraj primjer zahtjeva, vrati se i zalijepi ga';
-
-  @override
   String get connectClaudePasteEmpty => 'Nema ničega za lijepljenje. Prvo to kopiraj u Claudeu.';
 
   @override
@@ -16319,6 +16316,12 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude nije prihvatio taj token. Izradi novi u Claudeu i zalijepi ga.';
+
+  @override
+  String get connectClaudeStepLink => 'Dodirni „Gotovo“, kopiraj API vezu, vrati se i zalijepi je';
+
+  @override
+  String get connectClaudeLinkMissing => 'To nije API veza. Kopiraj je u Claudeu i zalijepi ovdje.';
 
   @override
   String get connectClaudeOpen => 'Kopiraj poveznicu i otvori Claude';

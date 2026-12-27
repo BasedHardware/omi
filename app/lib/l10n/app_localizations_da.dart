@@ -16260,9 +16260,6 @@ class AppLocalizationsDa extends AppLocalizations {
   String get connectClaudeStepToken => 'Kopiér tokenet, kom tilbage, og indsæt det';
 
   @override
-  String get connectClaudeStepExample => 'Kopiér eksempelanmodningen, kom tilbage, og indsæt den';
-
-  @override
   String get connectClaudePasteEmpty => 'Der er ikke noget at indsætte. Kopiér det først i Claude.';
 
   @override
@@ -16270,6 +16267,12 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude accepterede ikke det token. Opret et nyt i Claude, og indsæt det.';
+
+  @override
+  String get connectClaudeStepLink => 'Tryk på „Færdig“, kopiér API-linket, kom tilbage, og indsæt det';
+
+  @override
+  String get connectClaudeLinkMissing => 'Det er ikke API-linket. Kopiér det i Claude, og indsæt det her.';
 
   @override
   String get connectClaudeOpen => 'Kopiér link, og åbn Claude';

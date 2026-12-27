@@ -16386,9 +16386,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get connectClaudeStepToken => 'Αντιγράψτε το διακριτικό, επιστρέψτε και επικολλήστε το';
 
   @override
-  String get connectClaudeStepExample => 'Αντιγράψτε το παράδειγμα αιτήματος, επιστρέψτε και επικολλήστε το';
-
-  @override
   String get connectClaudePasteEmpty => 'Δεν υπάρχει τίποτα για επικόλληση. Αντιγράψτε το πρώτα στο Claude.';
 
   @override
@@ -16398,6 +16395,13 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get connectClaudeRejected =>
       'Το Claude δεν δέχτηκε αυτό το διακριτικό. Δημιουργήστε νέο στο Claude και επικολλήστε το.';
+
+  @override
+  String get connectClaudeStepLink => 'Πατήστε «Τέλος», αντιγράψτε τον σύνδεσμο API, επιστρέψτε και επικολλήστε τον';
+
+  @override
+  String get connectClaudeLinkMissing =>
+      'Αυτός δεν είναι ο σύνδεσμος API. Αντιγράψτε τον στο Claude και επικολλήστε τον εδώ.';
 
   @override
   String get connectClaudeOpen => 'Αντιγραφή συνδέσμου και άνοιγμα Claude';

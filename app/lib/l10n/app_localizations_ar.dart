@@ -16173,9 +16173,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get connectClaudeStepToken => 'انسخ الرمز المميز، ثم عُد والصقه';
 
   @override
-  String get connectClaudeStepExample => 'انسخ الطلب النموذجي، ثم عُد والصقه';
-
-  @override
   String get connectClaudePasteEmpty => 'لا يوجد ما يمكن لصقه. انسخه من Claude أولاً.';
 
   @override
@@ -16183,6 +16180,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'لم يقبل Claude هذا الرمز المميز. أنشئ رمزًا جديدًا في Claude والصقه.';
+
+  @override
+  String get connectClaudeStepLink => 'اضغط على «تم»، وانسخ رابط API، ثم عُد والصقه';
+
+  @override
+  String get connectClaudeLinkMissing => 'هذا ليس رابط API. انسخه من Claude ثم الصقه هنا.';
 
   @override
   String get connectClaudeOpen => 'انسخ الرابط وافتح Claude';

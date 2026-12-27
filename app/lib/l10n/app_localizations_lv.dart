@@ -16303,9 +16303,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get connectClaudeStepToken => 'Nokopējiet tokenu, atgriezieties un ielīmējiet to';
 
   @override
-  String get connectClaudeStepExample => 'Nokopējiet pieprasījuma piemēru, atgriezieties un ielīmējiet to';
-
-  @override
   String get connectClaudePasteEmpty => 'Nav ko ielīmēt. Vispirms nokopējiet to lietotnē Claude.';
 
   @override
@@ -16313,6 +16310,13 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude nepieņēma šo tokenu. Izveidojiet jaunu lietotnē Claude un ielīmējiet to.';
+
+  @override
+  String get connectClaudeStepLink =>
+      'Pieskarieties pie “Gatavs”, nokopējiet API saiti, atgriezieties un ielīmējiet to';
+
+  @override
+  String get connectClaudeLinkMissing => 'Tā nav API saite. Nokopējiet to lietotnē Claude un ielīmējiet šeit.';
 
   @override
   String get connectClaudeOpen => 'Kopēt saiti un atvērt Claude';

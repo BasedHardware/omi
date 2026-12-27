@@ -16270,9 +16270,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get connectClaudeStepToken => 'Kopier tokenet, kom tilbake og lim det inn';
 
   @override
-  String get connectClaudeStepExample => 'Kopier eksempelforespørselen, kom tilbake og lim den inn';
-
-  @override
   String get connectClaudePasteEmpty => 'Det er ingenting å lime inn. Kopier det i Claude først.';
 
   @override
@@ -16280,6 +16277,12 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude godtok ikke dette tokenet. Lag et nytt i Claude, og lim det inn.';
+
+  @override
+  String get connectClaudeStepLink => 'Trykk på Ferdig, kopier API-lenken, kom tilbake og lim den inn';
+
+  @override
+  String get connectClaudeLinkMissing => 'Det er ikke API-lenken. Kopier den i Claude, og lim den inn her.';
 
   @override
   String get connectClaudeOpen => 'Kopier lenken og åpne Claude';

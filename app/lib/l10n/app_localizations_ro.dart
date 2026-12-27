@@ -16341,9 +16341,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get connectClaudeStepToken => 'Copiază tokenul, revino și lipește-l';
 
   @override
-  String get connectClaudeStepExample => 'Copiază exemplul de solicitare, revino și lipește-l';
-
-  @override
   String get connectClaudePasteEmpty => 'Nu este nimic de lipit. Copiază mai întâi în Claude.';
 
   @override
@@ -16351,6 +16348,12 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude nu a acceptat acest token. Creează unul nou în Claude și lipește-l.';
+
+  @override
+  String get connectClaudeStepLink => 'Atinge Gata, copiază linkul API, revino și lipește-l';
+
+  @override
+  String get connectClaudeLinkMissing => 'Acesta nu este linkul API. Copiază-l în Claude și lipește-l aici.';
 
   @override
   String get connectClaudeOpen => 'Copiază linkul și deschide Claude';

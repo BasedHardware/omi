@@ -16320,9 +16320,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get connectClaudeStepToken => 'Copia el token, vuelve y pégalo';
 
   @override
-  String get connectClaudeStepExample => 'Copia la solicitud de ejemplo, vuelve y pégala';
-
-  @override
   String get connectClaudePasteEmpty => 'No hay nada que pegar. Cópialo primero en Claude.';
 
   @override
@@ -16330,6 +16327,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude no aceptó ese token. Crea uno nuevo en Claude y pégalo.';
+
+  @override
+  String get connectClaudeStepLink => 'Toca Listo, copia el enlace de API, vuelve y pégalo';
+
+  @override
+  String get connectClaudeLinkMissing => 'Eso no es el enlace de API. Cópialo en Claude y pégalo aquí.';
 
   @override
   String get connectClaudeOpen => 'Copiar enlace y abrir Claude';

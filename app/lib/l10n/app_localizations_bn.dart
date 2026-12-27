@@ -16260,9 +16260,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get connectClaudeStepToken => 'টোকেনটি কপি করুন, ফিরে এসে পেস্ট করুন';
 
   @override
-  String get connectClaudeStepExample => 'নমুনা অনুরোধটি কপি করুন, ফিরে এসে পেস্ট করুন';
-
-  @override
   String get connectClaudePasteEmpty => 'পেস্ট করার মতো কিছু নেই। আগে Claude-এ কপি করুন।';
 
   @override
@@ -16270,6 +16267,12 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude এই টোকেনটি গ্রহণ করেনি। Claude-এ নতুন একটি তৈরি করে পেস্ট করুন।';
+
+  @override
+  String get connectClaudeStepLink => 'Done-এ ট্যাপ করুন, API লিঙ্কটি কপি করুন, ফিরে এসে পেস্ট করুন';
+
+  @override
+  String get connectClaudeLinkMissing => 'এটি API লিঙ্ক নয়। Claude-এ কপি করে এখানে পেস্ট করুন।';
 
   @override
   String get connectClaudeOpen => 'লিংক কপি করে Claude খুলুন';

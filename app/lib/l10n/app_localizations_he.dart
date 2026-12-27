@@ -16147,9 +16147,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get connectClaudeStepToken => 'העתיקו את האסימון, חזרו והדביקו אותו';
 
   @override
-  String get connectClaudeStepExample => 'העתיקו את הבקשה לדוגמה, חזרו והדביקו אותה';
-
-  @override
   String get connectClaudePasteEmpty => 'אין מה להדביק. העתיקו קודם ב-Claude.';
 
   @override
@@ -16157,6 +16154,12 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude לא קיבל את האסימון הזה. צרו חדש ב-Claude והדביקו אותו.';
+
+  @override
+  String get connectClaudeStepLink => 'הקישו על „סיום“, העתיקו את קישור ה-API, חזרו והדביקו אותו';
+
+  @override
+  String get connectClaudeLinkMissing => 'זה לא קישור ה-API. העתיקו אותו ב-Claude והדביקו אותו כאן.';
 
   @override
   String get connectClaudeOpen => 'העתקת הקישור ופתיחת Claude';

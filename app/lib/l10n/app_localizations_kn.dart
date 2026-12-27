@@ -16321,9 +16321,6 @@ class AppLocalizationsKn extends AppLocalizations {
   String get connectClaudeStepToken => 'ಟೋಕನ್ ನಕಲಿಸಿ, ಹಿಂತಿರುಗಿ ಮತ್ತು ಅಂಟಿಸಿ';
 
   @override
-  String get connectClaudeStepExample => 'ಉದಾಹರಣೆ ವಿನಂತಿಯನ್ನು ನಕಲಿಸಿ, ಹಿಂತಿರುಗಿ ಮತ್ತು ಅಂಟಿಸಿ';
-
-  @override
   String get connectClaudePasteEmpty => 'ಅಂಟಿಸಲು ಏನೂ ಇಲ್ಲ. ಮೊದಲು Claude ನಲ್ಲಿ ನಕಲಿಸಿ.';
 
   @override
@@ -16331,6 +16328,12 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude ಈ ಟೋಕನ್ ಅನ್ನು ಸ್ವೀಕರಿಸಲಿಲ್ಲ. Claude ನಲ್ಲಿ ಹೊಸದನ್ನು ರಚಿಸಿ ಅಂಟಿಸಿ.';
+
+  @override
+  String get connectClaudeStepLink => 'ಮುಗಿದಿದೆ ಟ್ಯಾಪ್ ಮಾಡಿ, API ಲಿಂಕ್ ಅನ್ನು ನಕಲಿಸಿ, ಹಿಂತಿರುಗಿ ಮತ್ತು ಅಂಟಿಸಿ';
+
+  @override
+  String get connectClaudeLinkMissing => 'ಇದು API ಲಿಂಕ್ ಅಲ್ಲ. Claude ನಲ್ಲಿ ಅದನ್ನು ನಕಲಿಸಿ ಇಲ್ಲಿ ಅಂಟಿಸಿ.';
 
   @override
   String get connectClaudeOpen => 'ಲಿಂಕ್ ನಕಲಿಸಿ Claude ತೆರೆಯಿರಿ';

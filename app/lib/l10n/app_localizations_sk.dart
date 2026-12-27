@@ -16266,9 +16266,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get connectClaudeStepToken => 'Skopírujte token, vráťte sa a vložte ho';
 
   @override
-  String get connectClaudeStepExample => 'Skopírujte vzorovú požiadavku, vráťte sa a vložte ju';
-
-  @override
   String get connectClaudePasteEmpty => 'Nie je čo vložiť. Najprv to skopírujte v Claude.';
 
   @override
@@ -16276,6 +16273,12 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude tento token neprijal. Vytvorte v Claude nový a vložte ho.';
+
+  @override
+  String get connectClaudeStepLink => 'Ťuknite na Hotovo, skopírujte odkaz API, vráťte sa a vložte ho';
+
+  @override
+  String get connectClaudeLinkMissing => 'Toto nie je odkaz API. Skopírujte ho v Claude a vložte sem.';
 
   @override
   String get connectClaudeOpen => 'Kopírovať odkaz a otvoriť Claude';

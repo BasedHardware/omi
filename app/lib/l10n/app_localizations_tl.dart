@@ -16405,9 +16405,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get connectClaudeStepToken => 'Kopyahin ang token, bumalik dito at i-paste';
 
   @override
-  String get connectClaudeStepExample => 'Kopyahin ang halimbawang request, bumalik dito at i-paste';
-
-  @override
   String get connectClaudePasteEmpty => 'Walang mape-paste. Kopyahin muna ito sa Claude.';
 
   @override
@@ -16416,6 +16413,12 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get connectClaudeRejected =>
       'Hindi tinanggap ng Claude ang token na iyan. Gumawa ng bago sa Claude at i-paste ito.';
+
+  @override
+  String get connectClaudeStepLink => 'I-tap ang Done, kopyahin ang API link, bumalik dito at i-paste';
+
+  @override
+  String get connectClaudeLinkMissing => 'Hindi iyan ang API link. Kopyahin ito sa Claude at i-paste dito.';
 
   @override
   String get connectClaudeOpen => 'Kopyahin ang Link at Buksan ang Claude';

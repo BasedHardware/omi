@@ -16266,9 +16266,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get connectClaudeStepToken => 'Kopeeri token, tule tagasi ja kleebi see';
 
   @override
-  String get connectClaudeStepExample => 'Kopeeri näidispäring, tule tagasi ja kleebi see';
-
-  @override
   String get connectClaudePasteEmpty => 'Pole midagi kleepida. Kopeeri see esmalt Claude\'is.';
 
   @override
@@ -16276,6 +16273,12 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude ei võtnud seda tokenit vastu. Loo Claude\'is uus ja kleebi see.';
+
+  @override
+  String get connectClaudeStepLink => 'Puuduta „Valmis“, kopeeri API link, tule tagasi ja kleebi see';
+
+  @override
+  String get connectClaudeLinkMissing => 'See pole API link. Kopeeri see Claude\'is ja kleebi siia.';
 
   @override
   String get connectClaudeOpen => 'Kopeeri link ja ava Claude';

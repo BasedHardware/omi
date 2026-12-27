@@ -16302,9 +16302,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get connectClaudeStepToken => 'Скопіюйте токен, поверніться і вставте його';
 
   @override
-  String get connectClaudeStepExample => 'Скопіюйте приклад запиту, поверніться і вставте його';
-
-  @override
   String get connectClaudePasteEmpty => 'Немає чого вставляти. Спочатку скопіюйте це в Claude.';
 
   @override
@@ -16312,6 +16309,12 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude не прийняв цей токен. Створіть новий у Claude і вставте його.';
+
+  @override
+  String get connectClaudeStepLink => 'Натисніть Done, скопіюйте посилання API, поверніться і вставте його';
+
+  @override
+  String get connectClaudeLinkMissing => 'Це не посилання API. Скопіюйте його в Claude і вставте сюди.';
 
   @override
   String get connectClaudeOpen => 'Скопіювати посилання й відкрити Claude';

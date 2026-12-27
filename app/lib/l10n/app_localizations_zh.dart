@@ -15995,9 +15995,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectClaudeStepToken => '复制令牌，返回这里并粘贴';
 
   @override
-  String get connectClaudeStepExample => '复制示例请求，返回这里并粘贴';
-
-  @override
   String get connectClaudePasteEmpty => '没有可粘贴的内容。请先在 Claude 中复制。';
 
   @override
@@ -16005,6 +16002,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude 没有接受这个令牌。请在 Claude 中新建一个并粘贴。';
+
+  @override
+  String get connectClaudeStepLink => '点击 Done，复制 API 链接，返回这里并粘贴';
+
+  @override
+  String get connectClaudeLinkMissing => '这不是 API 链接。请在 Claude 中复制链接，然后粘贴到这里。';
 
   @override
   String get connectClaudeOpen => '复制链接并打开 Claude';

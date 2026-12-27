@@ -16281,9 +16281,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get connectClaudeStepToken => 'Token\'ı kopyalayın, geri dönün ve yapıştırın';
 
   @override
-  String get connectClaudeStepExample => 'Örnek isteği kopyalayın, geri dönün ve yapıştırın';
-
-  @override
   String get connectClaudePasteEmpty => 'Yapıştırılacak bir şey yok. Önce Claude\'da kopyalayın.';
 
   @override
@@ -16291,6 +16288,12 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude bu token\'ı kabul etmedi. Claude\'da yeni bir tane oluşturup yapıştırın.';
+
+  @override
+  String get connectClaudeStepLink => 'Done\'a dokunun, API bağlantısını kopyalayın, geri dönün ve yapıştırın';
+
+  @override
+  String get connectClaudeLinkMissing => 'Bu API bağlantısı değil. Claude\'da kopyalayıp buraya yapıştırın.';
 
   @override
   String get connectClaudeOpen => 'Bağlantıyı Kopyala ve Claude\'u Aç';

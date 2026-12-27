@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -314,6 +315,45 @@ void main() {
     expect(web.launches.last.$1, 'https://chatgpt.example/setup');
     expect(find.byKey(const ValueKey('connect_chatgpt_open')), findsOneWidget);
   });
+
+  /// Opens the second ChatGPT step on a phone that has the ChatGPT app.
+  Future<TestBrowser> openChatGptStep(WidgetTester tester, {bool appInstalled = true, int androidSdk = 35}) async {
+    captureClipboard(tester);
+    const channel = MethodChannel('dev.fluttercommunity.plus/device_info');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async => androidDevice(androidSdk));
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    final web = browser()..appInstalled = appInstalled;
+    final backend = await pumpPage(tester, FakeAgentBackend()..setupAppUrl = 'https://chatgpt.example/app');
+    await tap(tester, row('chatgpt'));
+    backend.chatGptConnected = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+    await tapKey(tester, 'connect_chatgpt_open');
+    return web;
+  }
+
+  testWidgets('on Android the ChatGPT app gets the message', (tester) async {
+    final web = await openChatGptStep(tester);
+    expect(web.appLaunches, ['https://chatgpt.example/app']);
+    expect(web.launches, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('without the ChatGPT app, and on Android 10, a tab over Omi gets it', (tester) async {
+    var web = await openChatGptStep(tester, appInstalled: false);
+    expect(web.appLaunches, ['https://chatgpt.example/app']);
+    expect(web.launches.single, ('https://chatgpt.example/setup', true, true));
+
+    await tester.pumpWidget(const SizedBox());
+    web = await openChatGptStep(tester, androidSdk: 29);
+    expect(web.appLaunches, isEmpty, reason: 'Android 10 would open it in a browser');
+    expect(web.launches.single, ('https://chatgpt.example/setup', true, true));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('an iPhone sends the message from its browser', (tester) async {
+    final web = await openChatGptStep(tester);
+    expect(web.appLaunches, isEmpty);
+    expect(web.launches.single, ('https://chatgpt.example/setup', false, false));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('a ChatGPT page that does not open, or a setup that does not load, says so', (tester) async {
     captureClipboard(tester);

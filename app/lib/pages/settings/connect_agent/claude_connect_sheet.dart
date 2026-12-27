@@ -96,8 +96,10 @@ class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> with ClosesWhen
     } on ButtonAgentException catch (error) {
       if (!mounted) return;
       setState(() {
-        _hasToken = _hasToken || error.reason == 'routine_id_missing';
-        _problem = _problemFor(error.reason, l10n);
+        final onlyAddressLeft = error.reason == 'routine_id_missing';
+        // With the token just in, the next step says what is left.
+        _problem = onlyAddressLeft && !_hasToken ? null : _problemFor(error.reason, l10n);
+        _hasToken = _hasToken || onlyAddressLeft;
         // Claude refused this pair, so the next one starts clean.
         if (error.reason == 'routine_rejected') {
           _pasted.clear();
@@ -112,10 +114,9 @@ class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> with ClosesWhen
     }
   }
 
-  String? _problemFor(String? reason, AppLocalizations l10n) => switch (reason) {
+  String _problemFor(String? reason, AppLocalizations l10n) => switch (reason) {
         'routine_token_missing' => l10n.connectClaudeTokenMissing,
-        // Half way there: the next step says what is left.
-        'routine_id_missing' => null,
+        'routine_id_missing' => l10n.connectClaudeLinkMissing,
         'routine_rejected' => l10n.connectClaudeRejected,
         _ => l10n.connectAgentActionFailed,
       };
@@ -179,7 +180,7 @@ class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> with ClosesWhen
       const SizedBox(height: OmiSpacing.md),
       AgentSetupStep(number: 3, title: l10n.connectClaudeStepToken, done: _hasToken),
       const SizedBox(height: OmiSpacing.md),
-      AgentSetupStep(number: 4, title: l10n.connectClaudeStepExample),
+      AgentSetupStep(number: 4, title: l10n.connectClaudeStepLink),
       if (_problem case final problem?) ...[
         const SizedBox(height: OmiSpacing.md),
         Semantics(

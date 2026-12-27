@@ -16276,9 +16276,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get connectClaudeStepToken => 'Kopioi token, palaa takaisin ja liitä se';
 
   @override
-  String get connectClaudeStepExample => 'Kopioi esimerkkipyyntö, palaa takaisin ja liitä se';
-
-  @override
   String get connectClaudePasteEmpty => 'Ei mitään liitettävää. Kopioi se ensin Claudessa.';
 
   @override
@@ -16286,6 +16283,12 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude ei hyväksynyt tätä tokenia. Luo Claudessa uusi ja liitä se.';
+
+  @override
+  String get connectClaudeStepLink => 'Napauta Valmis, kopioi API-linkki, palaa takaisin ja liitä se';
+
+  @override
+  String get connectClaudeLinkMissing => 'Tämä ei ole API-linkki. Kopioi se Claudessa ja liitä se tähän.';
 
   @override
   String get connectClaudeOpen => 'Kopioi linkki ja avaa Claude';

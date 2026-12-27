@@ -16015,9 +16015,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get connectClaudeStepToken => 'トークンをコピーし、戻って貼り付け';
 
   @override
-  String get connectClaudeStepExample => 'リクエスト例をコピーし、戻って貼り付け';
-
-  @override
   String get connectClaudePasteEmpty => '貼り付けるものがありません。先にClaudeでコピーしてください。';
 
   @override
@@ -16025,6 +16022,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claudeがこのトークンを受け付けませんでした。Claudeで新しく作成して貼り付けてください。';
+
+  @override
+  String get connectClaudeStepLink => '「完了」をタップし、APIリンクをコピーし、戻って貼り付け';
+
+  @override
+  String get connectClaudeLinkMissing => 'これはAPIリンクではありません。Claudeでコピーして、ここに貼り付けてください。';
 
   @override
   String get connectClaudeOpen => 'リンクをコピーしてClaudeを開く';

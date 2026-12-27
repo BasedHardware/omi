@@ -166,7 +166,10 @@ class AgentSetupStep extends StatelessWidget {
             child: done
                 ? Icon(Icons.check, size: 18, color: OmiColors.success)
                 : ExcludeSemantics(
-                    child: Text('$number', style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
+                    // Large text would be cut off by the circle.
+                    child: MediaQuery.withNoTextScaling(
+                      child: Text('$number', style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600)),
+                    ),
                   ),
           ),
         ),

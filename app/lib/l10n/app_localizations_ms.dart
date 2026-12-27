@@ -16312,9 +16312,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get connectClaudeStepToken => 'Salin token, kembali ke sini dan tampal';
 
   @override
-  String get connectClaudeStepExample => 'Salin contoh permintaan, kembali ke sini dan tampal';
-
-  @override
   String get connectClaudePasteEmpty => 'Tiada apa-apa untuk ditampal. Salin dahulu dalam Claude.';
 
   @override
@@ -16322,6 +16319,12 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude tidak menerima token itu. Cipta yang baharu dalam Claude dan tampal.';
+
+  @override
+  String get connectClaudeStepLink => 'Ketik Selesai, salin pautan API, kembali ke sini dan tampal';
+
+  @override
+  String get connectClaudeLinkMissing => 'Itu bukan pautan API. Salin dalam Claude dan tampal di sini.';
 
   @override
   String get connectClaudeOpen => 'Salin Pautan dan Buka Claude';

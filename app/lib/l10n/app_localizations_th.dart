@@ -16193,9 +16193,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get connectClaudeStepToken => 'คัดลอกโทเค็น กลับมาที่นี่ แล้ววาง';
 
   @override
-  String get connectClaudeStepExample => 'คัดลอกตัวอย่างคำขอ กลับมาที่นี่ แล้ววาง';
-
-  @override
   String get connectClaudePasteEmpty => 'ไม่มีอะไรให้วาง คัดลอกใน Claude ก่อน';
 
   @override
@@ -16203,6 +16200,12 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude ไม่ยอมรับโทเค็นนี้ สร้างใหม่ใน Claude แล้ววาง';
+
+  @override
+  String get connectClaudeStepLink => 'แตะ Done คัดลอกลิงก์ API กลับมาที่นี่ แล้ววาง';
+
+  @override
+  String get connectClaudeLinkMissing => 'นี่ไม่ใช่ลิงก์ API คัดลอกลิงก์ใน Claude แล้ววางที่นี่';
 
   @override
   String get connectClaudeOpen => 'คัดลอกลิงก์และเปิด Claude';

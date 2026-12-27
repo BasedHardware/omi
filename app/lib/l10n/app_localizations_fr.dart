@@ -16411,9 +16411,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get connectClaudeStepToken => 'Copiez le jeton, revenez et collez-le';
 
   @override
-  String get connectClaudeStepExample => 'Copiez l\'exemple de requête, revenez et collez-le';
-
-  @override
   String get connectClaudePasteEmpty => 'Rien à coller. Copiez-le d\'abord dans Claude.';
 
   @override
@@ -16421,6 +16418,12 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get connectClaudeRejected => 'Claude n\'a pas accepté ce jeton. Créez-en un nouveau dans Claude et collez-le.';
+
+  @override
+  String get connectClaudeStepLink => 'Appuyez sur OK, copiez le lien API, revenez et collez-le';
+
+  @override
+  String get connectClaudeLinkMissing => 'Ce n\'est pas le lien API. Copiez-le dans Claude et collez-le ici.';
 
   @override
   String get connectClaudeOpen => 'Copier le lien et ouvrir Claude';
