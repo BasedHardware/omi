@@ -542,10 +542,17 @@ text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsI
 
 A size rejection waits 1, 2, 4, then 8 hours, plus up to 15 minutes spread by
 session and replica from the first retry. Appending words preserves the wait.
-A new dirty window after a successful flush starts over. The selection page
-has no byte counts to distinguish a smaller replacement from an append.
-After a restart, an unfinished first flush or an attempted update dirty for
-at least 15 minutes gets up to a minute of jitter. These recovery attempts
+A new dirty window after a successful flush starts over. Conversation purges
+and removal of unflushed text on a protection refusal run independently of
+publication holds (`TestSizeHoldDoesNotDelayErasure`). Deleting a card cuts
+its interval in the Firestore tombstone transaction. If the recording is
+full, the card is hidden and the erasure job still owes the cut
+(`test_card_delete_atomic_firestore.py`). Neither path needs a size retry.
+
+After a restart, only a non-fresh session with a prior flush attempt and at
+least 15 minutes of dirty time gets up to a minute of jitter. Even an
+unfinished first flush uses the ordinary lanes when fresh or recently dirty
+(`TestRestartExemptsFreshOrRecentlyDirty`). These recovery attempts
 and size retries together have one turn per replica every 10 seconds, after
 ordinary work (`TestRestartPacesUnfinishedFlushes`, `TestSizeRetriesSpreadAcrossReplicas`).
 

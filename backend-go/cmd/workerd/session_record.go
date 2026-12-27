@@ -112,6 +112,10 @@ func (p *recordPublisher) sweep(now time.Time) {
 
 func (p *recordPublisher) hold(row sessionprivacy.PublicationCandidate) (publicationHold, bool) {
 	hold, ok := p.parked[row.PublicationTarget]
+	// A later intake can make a session fresh while it waits for recovery.
+	if hold.recovery && !row.Retrying {
+		return hold, false
+	}
 	// Appends preserve dirty_since. A later dirty window means another
 	// replica already finished the blocked publication.
 	sameWindow := (hold.size || hold.recovery) && !row.Since.After(hold.since)

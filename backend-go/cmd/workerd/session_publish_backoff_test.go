@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -224,29 +225,118 @@ func TestSizeRetriesSpreadAcrossReplicas(t *testing.T) {
 }
 
 func TestRestartPacesUnfinishedFlushes(t *testing.T) {
-	b := openRecordBench(t, true)
+	f := openRecordFixture(t, nil)
 	ctx := t.Context()
-	if _, err := b.pool.Exec(ctx, `
+	if code := f.admit(sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}); code != http.StatusOK {
+		t.Fatalf("admit: %d", code)
+	}
+	f.settle()
+	if err := f.runtime.publish(ctx); err != nil { // Bind the recording.
+		t.Fatal(err)
+	}
+	// Crash between the first flush marker and its acknowledgement. Only
+	// the age and attempt marker survive for the 100 old size failures.
+	if _, err := f.pool.Exec(ctx, `
+		UPDATE sessions SET last_chunk_at=to_timestamp(capture_end_s+1),first_flush_started_at=now();
 		INSERT INTO queue_tenants(uid) VALUES ('a');
 		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,first_flush_started_at,dirty_since,last_result_at)
-			SELECT 'a',i::text,i::text,1,2,2,i%2,now(),now()-interval '1 hour',now()-interval '1 minute' FROM generate_series(1,100) i;
-		INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s) VALUES ('a','fresh',1,2);
+			SELECT 'a',i::text,i::text,1,2,2,i%2,now()-interval '50 minutes',now()-interval '1 hour',now()-interval '1 minute' FROM generate_series(1,100) i;
 	`); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	page, _, err := b.privacy.PublicationPage(ctx, now, sessionprivacy.PublicationCursor{})
+	page, _, err := f.privacy.PublicationPage(ctx, now, sessionprivacy.PublicationCursor{})
 	if err != nil || len(page) != 101 {
 		t.Fatalf("candidates = %d, %v", len(page), err)
 	}
 	for range 2 {
 		p := recordPublisher{}
-		if rows := p.selectPage(page, now); len(rows) != 1 || rows[0].ID != "fresh" {
+		if rows := p.selectPage(page, now); len(rows) != 1 || rows[0].ID != f.sid || !rows[0].Fresh {
 			t.Fatalf("first pass selected %v", rows)
 		}
-		if rows := p.selectPage(page, now.Add(time.Minute)); len(rows) != 2 || rows[0].ID != "fresh" {
+		if rows := p.selectPage(page, now.Add(time.Minute)); len(rows) != 2 || rows[0].ID != f.sid {
 			t.Fatalf("recovery selected %v", rows)
 		}
+	}
+	f.runtime.records = &recordPublisher{writer: f.runtime.records.writer}
+	if err := f.runtime.publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.transcript(); len(got) != 1 || got[0] != "Batch words." || f.state().dirty || len(f.runtime.records.parked) != 100 {
+		t.Fatalf("first pass: transcript %v, state %+v, held %d", got, f.state(), len(f.runtime.records.parked))
+	}
+}
+
+func TestRestartExemptsFreshOrRecentlyDirty(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('a');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,first_flush_started_at,dirty_since,last_result_at)
+			VALUES ('a','fresh','f',1,extract(epoch FROM now())-1,1,now(),now()-interval '1 hour',now()-interval '1 minute'),
+			       ('a','recent','r',1,2,1,now(),now()-interval '14 minutes',now()-interval '1 minute');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	page, _, err := b.privacy.PublicationPage(ctx, time.Now(), sessionprivacy.PublicationCursor{})
+	if err != nil || len(page) != 2 || page[0].Retrying || page[1].Retrying {
+		t.Fatalf("ordinary candidates = %v, %v", page, err)
+	}
+}
+
+func TestRecoveryHoldEndsWhenFresh(t *testing.T) {
+	now := time.Now()
+	p := recordPublisher{}
+	page := []sessionprivacy.PublicationCandidate{{UID: "a", ID: "s", Since: now.Add(-time.Hour), Retrying: true}}
+	if len(p.selectPage(page, now)) != 0 {
+		t.Fatal("old flush bypassed recovery")
+	}
+	p.nextHeavy = now.Add(heavyInterval)
+	page[0].Fresh, page[0].Retrying = true, false
+	if len(p.selectPage(page, now)) != 1 {
+		t.Fatal("fresh intake waited for recovery")
+	}
+}
+
+func TestSizeHoldDoesNotDelayErasure(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	if _, err := b.pool.Exec(ctx, `
+		INSERT INTO queue_tenants(uid) VALUES ('a'),('b');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,dirty_since,last_result_at)
+			SELECT uid,'s','conv',1,3,2,1,now()-interval '2 minutes',now()-interval '1 minute' FROM queue_tenants;
+		INSERT INTO session_chunks(uid,session_id,chunk_key,capture_start_s,capture_end_s,state,result,result_revision)
+			SELECT uid,'s',repeat(i::text,64),i,i+1,'complete','{}',i FROM queue_tenants CROSS JOIN generate_series(1,2) i;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	page, _, err := b.privacy.PublicationPage(ctx, now, sessionprivacy.PublicationCursor{})
+	if err != nil || len(page) != 2 {
+		t.Fatalf("candidates = %v, %v", page, err)
+	}
+	p := recordPublisher{}
+	for _, row := range page {
+		p.failed(row, docstore.ErrFieldSize, now)
+	}
+	if len(p.selectPage(page, now)) != 0 {
+		t.Fatal("size holds missing")
+	}
+	// An explicit deletion removes the whole session. A protection refusal
+	// removes only the unpublished text. Neither waits for a publish pass.
+	if err := b.privacy.EnqueueConversation(ctx, "a", "conv"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.privacy.Apply(ctx, sessionprivacy.Notice{UID: "b", Revision: now.Truncate(time.Microsecond), Refused: true, PurgeStaging: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.privacy.PurgeDue(ctx, sessionprivacy.Eraser{Begin: noHold, Remove: func(context.Context, string, string) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if b.count("SELECT count(*) FROM sessions WHERE uid='a'") != 0 || b.count("SELECT count(*) FROM session_chunks WHERE uid='a'") != 0 ||
+		b.count("SELECT count(*) FROM session_chunks WHERE uid='b' AND (result IS NOT NULL)=(result_revision=1)") != 2 ||
+		b.count("SELECT count(*) FROM session_owner_privacy WHERE uid='b' AND withheld_text IS NULL") != 1 {
+		t.Fatal("erasure did not finish or removed previously published text")
 	}
 }
 
