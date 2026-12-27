@@ -40,3 +40,35 @@ def test_delete_meeting_no_extra_read(monkeypatch):
     assert calendar_db.delete_meeting("uid-1", "meet-1") is True
     mock_doc.delete.assert_called_once()
     mock_doc.get.assert_not_called()
+
+
+def test_store_falls_back_to_create_when_update_hits_not_found(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    import routers.calendar_meetings as calendar_router
+
+    captured = {}
+    monkeypatch.setattr(calendar_router.calendar_db, "get_meeting_id_by_calendar_event", lambda *a: "m-1")
+    monkeypatch.setattr(calendar_router.calendar_db, "update_meeting", lambda *a: False)
+
+    def _fake_create(uid, data):
+        captured["uid"] = uid
+        captured["data"] = data
+        return "m-created"
+
+    monkeypatch.setattr(calendar_router.calendar_db, "create_meeting", _fake_create)
+
+    start = datetime(2026, 10, 20, 10, 0, tzinfo=timezone.utc)
+    end = start + timedelta(hours=1)
+    req = calendar_router.StoreMeetingRequest(
+        calendar_event_id="evt-1",
+        calendar_source="ios_calendar",
+        title="Sync",
+        start_time=start,
+        end_time=end,
+    )
+    resp = calendar_router.store_calendar_meeting(req, uid="owner-1")
+    assert resp.meeting_id == "m-created"
+    assert captured["uid"] == "owner-1"
+    assert captured["data"]["removed_at"] is None
+    assert captured["data"]["end_time"] == end
