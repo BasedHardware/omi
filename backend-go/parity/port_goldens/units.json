@@ -1,6 +1,94 @@
 {
   "note": "Trimmed on lane/apid-conv-read (SCA-9191) to the one unit recorded here, conversations-read, whose DESIGN note is docs/ports/conversations-read/DESIGN.md. The W1-corpus entries return with W1's own PR and their notes. The port_goldens recorder reads python_sources and routes from this file. conversations-count (SCA-9191) is the count and hidden-noise-counts routes of the same port, recorded apart so their cases carry no component taps.",
   "units": {
+    "app-installs": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/database/apps.py",
+        "backend/database/marketplace_drafts.py",
+        "backend/database/marketplace_installs.py",
+        "backend/database/redis_db.py",
+        "backend/utils/apps.py",
+        "backend/utils/plugin_transport.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "POST /v1/apps/disable",
+        "POST /v1/apps/enable"
+      ]
+    },
+    "app-keys": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/database/apps.py",
+        "backend/database/marketplace_drafts.py",
+        "backend/utils/apps.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "DELETE /v1/apps/{app_id}/keys/{key_id}",
+        "GET /v1/apps/{app_id}/keys",
+        "POST /v1/apps/{app_id}/keys"
+      ]
+    },
+    "app-oauth": {
+      "python_sources": [
+        "backend/routers/oauth.py",
+        "backend/templates/oauth_authenticate.html",
+        "backend/templates/_oauth_shared_styles.html",
+        "backend/models/app.py",
+        "backend/database/apps.py",
+        "backend/database/marketplace_drafts.py",
+        "backend/utils/apps.py",
+        "backend/utils/request_validation.py"
+      ],
+      "routes": [
+        "GET /v1/oauth/authorize"
+      ]
+    },
+    "app-personas": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/database/apps.py",
+        "backend/utils/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "GET /v1/apps/persona-sources",
+        "GET /v1/personas"
+      ]
+    },
+    "app-reauthorize": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/database/apps.py",
+        "backend/database/marketplace_drafts.py",
+        "backend/database/redis_db.py",
+        "backend/utils/mcp_client.py",
+        "backend/utils/apps.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [
+        "POST /v1/apps/{app_id}/mcp/authorize"
+      ]
+    },
+    "app-removal": {
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/database/apps.py",
+        "backend/database/marketplace_drafts.py",
+        "backend/utils/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/database/redis_db.py",
+        "backend/database/apps_catalog_cache.py"
+      ],
+      "routes": [
+        "DELETE /v1/apps/{app_id}"
+      ]
+    },
     "app-summary": {
       "python_sources": [
         "backend/routers/apps.py",

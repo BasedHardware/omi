@@ -65,6 +65,12 @@ func registeredUnits() registry {
 		// Sorted by unit name (TestRegistrySorted): a unit added on another branch lands on another line.
 		readUnit(userstail.AccountReadsDeclaration(), (*batch).accountReads),
 		mixed((*batch).actionItems),
+		full((*batch).appInstalls),
+		full((*batch).appKeys),
+		readUnit(appscatalog.AuthorizeUnit(nil, appscatalog.FirebaseWeb{}, nil), (*batch).appOAuth),
+		full((*batch).appPersonas),
+		full((*batch).appReauthorize),
+		full((*batch).appRemoval),
 		mixed((*batch).appSummary),
 		readUnit(catalog, (*batch).catalog,
 			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",

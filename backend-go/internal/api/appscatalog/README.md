@@ -63,3 +63,83 @@ tar -xzf "$archive" -C "$cases"
 (cd "$cases" && tar --sort=name --mtime=@0 --owner=0 --group=0 -cf - app-summary-*.json) | gzip -n -9 >"$archive"
 ./scripts/with-redis.sh go test -count=1 -v ./cmd/apidreplay -run TestAppSummaryPython
 ```
+
+## Owner routes
+
+TestAppManagementOutsideProduction checks the unit and route lists. These
+units need full wiring for Python's activity hooks. No deploy selects them.
+TestAppPersonasPython covers the two owner queries, their order, source
+choices, prompt locks, malformed documents and the first matching detail.
+Source choices use category rows first, then capability rows. Repeated IDs
+retain the first position and last value. Neither handler pages by request.
+The detail projection reuses the declared App fields. Source choices use
+only the eight PersonaSources fields. Unknown document fields stay out.
+
+Refresh a unit using the summary commands above with its own unit name
+in the archive path, recorder argument and tar glob. For these cases the
+replay also checks JSON number types and rejects a Firestore read count
+above Python's. The recorder supplies a rejected external token for the
+wrong-login case because local development otherwise signs it in.
+
+### App owner routes
+
+`app-keys` and `app-removal` are full-mode units with no deployed routes.
+The key list projects ID, label and creation time in descending creation order.
+Only creation returns the random value. Firestore stores its SHA-256 digest.
+Mutations read the current parent under the account fence. Removal deletes the
+parent and marketplace draft in the same commit, then clears the relevant
+listing caches and the individual projection. Python also returns 500 after
+deletion for a missing approval field or an unavailable projection cache.
+
+Replay with `go test ./cmd/apidreplay -run 'TestApp(Keys|Removal)Python' -v`
+under the store wrappers. The archives include both request and response.
+The creation cases fix the 16 credential bytes and ten ULID bytes. On a
+normal owner request the Go/Python Firestore reads are 3/5 for create or
+remove, 4/6 for revoke and 3/5 plus the billed key query for list. A draft
+lookup adds a read. Removal needs Redis DEL and PUBLISH in addition to the
+existing shell permissions. The key query uses the descending single-field
+index on created_at under api_keys. Neither unit uses Postgres.
+
+### Installs, consent and MCP
+
+Use the same recorder commands with app-installs, app-oauth or app-reauthorize.
+Only provider responses, clock and random inputs are fixed. The consent
+recorder sets the web project after emulator initialization. The replay
+compares the whole HTML response, the CSRF cookie and the authorization URL.
+For reauthorization it also compares the expiring Redis state and the saved
+verifier. Use isolated stores with no existing marketplace cache keys.
+
+Run all six units from backend-go with the store wrappers.
+
+```bash
+./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh \
+  go test -count=1 -v ./cmd/apidreplay -run 'TestApp(Personas|Keys|Removal|OAuth|Installs|Reauthorize)Python$'
+```
+
+For ordinary single-result requests, measured Firestore reads in Go/Python
+are 3/5 for either persona route, 6/6 for public enable, 2/3 for disable,
+2/2 for public consent and 6/7 for MCP renewal. Persona sources pay for both
+queries, including the minimum for empty results. A creator or tester check
+can change the count. Each fixture enforces its own ceiling. These handlers
+have no Postgres dependency.
+
+Before any selection, verify the plugins_data owner indexes on uid with
+category and uid with array membership on capabilities, access to tester
+and account deletion records, and update rights on the verifier field.
+Installs need Redis GET and EVAL with SADD, SREM, INCR and DECR on the
+membership and count keys. A counted removal can take a missing counter
+negative, as in Python. Renewal needs SETEX and DEL. Allow public DNS and
+outbound setup and discovery requests. Set MARKETPLACE_APP_REVIEWERS and
+the consent page's FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN and
+FIREBASE_PROJECT_ID to match Python. Keep signed plugin setups on Python.
+The install unit refuses OMI_PLUGIN_TRANSPORT_JSON when nonempty. Check
+the 1 MiB provider response limits and app_enabled metrics before rollout.
+
+### Routes retained by Python
+
+The task list needs an admission fence decision to meet the read budget.
+Thumbnail multipart errors require parsing before account admission. Token
+exchange already spends the available reads before a second account check.
+The pending queue model accepts undeclared fields. Review writes need a
+compatible cold-cache rebuild and reply delivery. Integration notifications
+need dispatch reservations and the hourly limiter's response headers.

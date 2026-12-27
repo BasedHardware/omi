@@ -175,9 +175,21 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
 	emulator.seed(t, c.Given.Firestore)
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
-	var globalKey string
-	if strings.HasPrefix(c.ID, "app-summary-") {
-		globalKey = seedAppSummary(t, rdb, c)
+	var globalKeys []string
+	switch {
+	case strings.HasPrefix(c.ID, "app-summary-"):
+		globalKeys = []string{seedAppSummary(t, rdb, c)}
+	case strings.HasPrefix(c.ID, "app-removal-"):
+		globalKeys = reserveCatalogKeys(t, rdb)
+	case strings.HasPrefix(c.ID, "app-reauthorize-"):
+		globalKeys = reserveAppKeys(t, rdb, []string{"mcp_oauth_state:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"})
+	}
+	for key, members := range c.Given.RedisSets {
+		if namesOwner(key, uid) && len(members) > 0 {
+			if _, setErr := rdb.Do(ctx, append([]string{"SADD", key}, members...)...); setErr != nil {
+				t.Fatal(setErr)
+			}
+		}
 	}
 	for key, value := range c.Given.Redis {
 		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
@@ -194,17 +206,17 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route 
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid, globalKey)
+	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid, globalKeys...)
 
 	started := clock.System{}.Now()
 	got := httptest.NewRecorder()
 	kit.Handler().ServeHTTP(got, request(t, c))
-	redisAfter := ownerKeys(ctx, t, rdb, uid, globalKey)
+	redisAfter := ownerKeys(ctx, t, rdb, uid, globalKeys...)
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
-	if globalKey != "" {
+	if strings.HasPrefix(c.ID, "app-summary-") {
 		checkSummaryHeaders(t, got.Header(), want.Headers)
 	}
 	checkMemoryWire(t, c.ID, raw, got, want, in)

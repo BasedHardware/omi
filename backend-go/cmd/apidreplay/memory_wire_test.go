@@ -20,7 +20,7 @@ func memoryCase(id string) bool {
 // explicit loopback endpoint supplied to docstore.Open.
 func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 	t.Helper()
-	if !memoryCase(id) {
+	if !memoryCase(id) && !appCase(id) {
 		return nil
 	}
 	t.Setenv("FIRESTORE_EMULATOR_HOST", "")
@@ -35,7 +35,16 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 		t.Fatal(err)
 	}
 	var reads atomic.Int64
-	t.Cleanup(func() { t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads) })
+	t.Cleanup(func() {
+		if appCase(id) {
+			t.Logf("APP-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
+			if reads.Load() > int64(c.Then.Cost.Reads) {
+				t.Error("app read cost exceeds Python")
+			}
+			return
+		}
+		t.Logf("MEMORY-READS %s Go=%d Python=%d", id, reads.Load(), c.Then.Cost.Reads)
+	})
 	return []docstore.Accounting{{
 		Enabled: func(context.Context) bool { return true },
 		Read:    func(_, _, _ string, n int) { reads.Add(int64(n)) },
@@ -47,8 +56,11 @@ func memoryCosts(t *testing.T, id string, raw []byte) []docstore.Accounting {
 // headers and decoding both JSON responses through float64.
 func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.ResponseRecorder, want *outcome, in window) {
 	t.Helper()
-	if !memoryCase(id) {
+	if !memoryCase(id) && !appCase(id) {
 		return
+	}
+	if appCase(id) {
+		checkSummaryHeaders(t, got.Header(), want.Headers)
 	}
 	for _, h := range []string{"cache-control", "retry-after", "x-omi-list-truncated", "x-omi-memory-next-cursor", "x-omi-knowledge-graph-state", "x-omi-memory-device-scope-supported", "x-omi-memory-default-delete-supported", "x-omi-memory-canonical-lifecycle-exposed", "x-ratelimit-limit", "x-ratelimit-remaining"} {
 		if _, expected := want.Headers[h]; !expected && len(got.Header().Values(h)) > 0 {
@@ -73,4 +85,13 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if !same(t, in.mask(body), c.Then.Body) {
 		t.Errorf("wire body\n  go: %s\n  python: %s", compact(t, in.mask(body)), compact(t, c.Then.Body))
 	}
+}
+
+func appCase(id string) bool {
+	for _, prefix := range []string{"app-installs-", "app-keys-", "app-oauth-", "app-personas-", "app-reauthorize-", "app-removal-"} {
+		if strings.HasPrefix(id, prefix) {
+			return true
+		}
+	}
+	return false
 }

@@ -47,6 +47,7 @@ const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	appCatalog    *appsstore.Store
 	memoryReader  *memorystore.Product
 	jobs          *queue.Store
 	audioPool     *pgxpool.Pool
@@ -66,8 +67,7 @@ type batch struct {
 	deletions         *docstore.DeletionReader   // delete marks and cuts, for replays of partly purged uploads
 	primary           docstore.Config            // the plane docs reads, for the marker cache's key
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
-	redis             *redisx.Client
-	voiceRedis        *redisx.Client
+	redis, voiceRedis *redisx.Client
 	mcpIndex          *httpx.Client
 	redisRequired     bool
 	metrics           *prometheus.Registry

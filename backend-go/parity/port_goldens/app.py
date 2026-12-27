@@ -587,6 +587,99 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         _count_query_shape(cost)
         app, fake_redis = _hermetic_app(project, stub, blocked, unit, given.get('env'))
 
+        if unit.startswith('app-') and ['Authorization', 'Bearer wrong'] in when['headers']:
+            # The e2e environment otherwise treats a rejected login as its local test user.
+            from unittest.mock import Mock
+
+            from firebase_admin import auth
+
+            os.environ['LOCAL_DEVELOPMENT'] = 'false'
+            auth.verify_id_token = Mock(side_effect=auth.InvalidIdTokenError('synthetic rejection'))
+
+        if unit == 'app-keys' and when['method'] == 'POST':
+            # Freeze only the route's two entropy sources. Python builds the label,
+            # digest, response and stored document itself.
+            from types import SimpleNamespace
+
+            from ulid import ULID
+            from routers import apps as app_routes
+            from utils import apps as app_utils
+
+            instant = int(clock.timestamp() * 1000).to_bytes(6, 'big')
+            app_routes.ULID = lambda: ULID.from_bytes(instant + bytes(range(16, 26)))
+            app_utils.secrets = SimpleNamespace(token_hex=lambda n: bytes(range(n)).hex())
+
+        if unit == 'app-installs':
+            import httpx
+
+            from routers import apps as app_routes
+
+            def targets(url):
+                if httpx.URL(url).path == '/unsafe':
+                    raise app_routes.UnsafeWebhookURLError('test')
+                return [(url, {'headers': {}, 'extensions': {}})]
+
+            def setup(request):
+                assert request.url.host == 'setup.example.test'
+                assert request.url.query == b'keep=1&uid=uid-test-w1'
+                if request.url.path == '/garbage':
+                    return httpx.Response(200, text='invalid')
+                return httpx.Response(
+                    503 if request.url.path == '/outage' else 200,
+                    json={'is_setup_completed': request.url.path == '/ok'},
+                )
+
+            app_routes.safe_request_targets = targets
+            app_routes.get_pinned_delivery_client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(setup))
+
+        if unit == 'app-oauth':
+            import base64
+            from types import SimpleNamespace
+
+            from routers import oauth
+
+            # Set the page variable after Firestore binds its isolated emulator project.
+            os.environ['FIREBASE_PROJECT_ID'] = 'demo-consent'
+            oauth.secrets = SimpleNamespace(
+                token_urlsafe=lambda n: base64.urlsafe_b64encode(bytes(range(n))).rstrip(b'=').decode()
+            )
+
+        if unit == 'app-reauthorize':
+            import base64
+            from types import SimpleNamespace
+
+            import httpx
+
+            from utils import mcp_client
+
+            async def metadata(client, method, url, **kwargs):
+                request = httpx.Request(method, url)
+                host = request.url.host
+                if host == 'challenge.example.test' and method == 'POST':
+                    return httpx.Response(
+                        401,
+                        headers={'www-authenticate': 'Bearer resource_metadata="https://fallback.example.test/oauth-protected-resource"'},
+                    )
+                if host == 'redirect.example.test':
+                    return httpx.Response(302, headers={'location': 'https://login.example.test/meta'}, request=request)
+                if host == 'fallback.example.test' and 'oauth-protected-resource' in url:
+                    return httpx.Response(200, json={'authorization_servers': ['https://login.example.test']})
+                if host != 'login.example.test':
+                    return httpx.Response(404, request=request)
+                return httpx.Response(
+                    200,
+                    json={
+                        'authorization_endpoint': 'https://login.example.test/authorize',
+                        'token_endpoint': 'https://login.example.test/token',
+                        'scopes_supported': ['openid', 'profile'],
+                    },
+                )
+
+            mcp_client.pinned_request = metadata
+            mcp_client.secrets = SimpleNamespace(
+                token_urlsafe=lambda n: base64.urlsafe_b64encode(bytes(range(n))).rstrip(b'=').decode()
+            )
+
         if unit == 'memory-list' and ['Authorization', 'Bearer synthetic-owner'] in when['headers']:
             # Only the external token verifier is stubbed. Exercise the real owner check.
             from unittest.mock import Mock

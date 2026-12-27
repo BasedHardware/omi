@@ -18,6 +18,16 @@
 {"method": "POST", "path": "/v1/action-items/batch", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/action-items/batch-delete", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/action-items/share", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/apps/disable", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/apps/enable", "python": "served", "records": "get_current_user_uid"}
+{"method": "DELETE", "path": "/v1/apps/{app_id}/keys/{key_id}", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/apps/{app_id}/keys", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/apps/{app_id}/keys", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/oauth/authorize", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/apps/persona-sources", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/personas", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/apps/{app_id}/mcp/authorize", "python": "served", "records": "get_current_user_uid"}
+{"method": "DELETE", "path": "/v1/apps/{app_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/summary-app-ids/{app_id}", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/summary-app-ids", "python": "served", "records": null}
 {"method": "POST", "path": "/v1/summary-app-ids/{app_id}", "python": "served", "records": null}
