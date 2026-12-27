@@ -143,6 +143,16 @@ func sessionSaid(line AssignmentRow, old []AssignmentRow) bool {
 	return overlaps && len(words)-assignSequenceMatches(words, said) <= len(words)/20
 }
 
+// FallbackScope is the scope a chunk's lines carry when its vendor sent no speaker turns.
+// It is empty for a span no chunk wrote.
+func FallbackScope(scope string) string {
+	key, ok := strings.CutPrefix(scope, "final:batch:")
+	if !ok {
+		return ""
+	}
+	return "sync:" + key
+}
+
 // RebuildSession applies the existing record-placement and protected remap
 // rules to the session's completed spans. The current document supplies live
 // text and manual assignments as of the same transaction as the write.
@@ -172,8 +182,8 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 	// under its own span, leaving unrelated legacy sync lines replaceable.
 	lines.fallback = make(map[string]string)
 	for _, span := range spans {
-		if key, ok := strings.CutPrefix(span.Scope, "final:batch:"); ok {
-			lines.fallback["sync:"+key] = span.Scope
+		if scope := FallbackScope(span.Scope); scope != "" {
+			lines.fallback[scope] = span.Scope
 		}
 	}
 	lines.add(segments)
