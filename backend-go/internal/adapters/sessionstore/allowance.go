@@ -29,8 +29,10 @@ const heldChunk = `c.state='pending' AND NOT ` + byokChunk + ` AND
  (c.allowance_deadline IS NULL OR c.allowance_deadline>statement_timestamp()) AND
  (` + parkedChunk + ` OR ((c.route='gpu' OR COALESCE(c.metadata ? 'gpu_handover',false) OR COALESCE(c.metadata ? 'vendor_resend',false)) AND t.entitlement_check_at IS NOT NULL))`
 
-const visibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
- SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
+const accessibleSession = `s.deleted_at IS NULL AND NOT EXISTS (
+ SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)`
+
+const visibleSession = accessibleSession + `
  AND NOT EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid
  AND (p.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,''))
  OR (p.conversation_id='' AND p.finished_at IS NULL)))`
