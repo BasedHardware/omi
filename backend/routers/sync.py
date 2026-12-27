@@ -2995,9 +2995,9 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
     from utils.sync import retained_sources
 
-    result, _ = await asyncio.gather(
-        cap_hold_redrive.sweep(), run_blocking(storage_executor, retained_sources.daily_page)
-    )
+    result = await cap_hold_redrive.sweep()
+    if not result.get('disabled'):
+        await run_blocking(storage_executor, retained_sources.daily_page)
     return result
 
 
