@@ -336,17 +336,19 @@ def test_a_cleanup_after_the_delete_of_the_merged_conversation(plane, bucket, se
         assert _pass(sent) == [] and owed()[0] == (by == 'its owner')
 
 
-@pytest.mark.parametrize('why', ['down', 'silent', 'silent at the write', 'a list that cannot be read'])
+@pytest.mark.parametrize('why', ['down', 'silent', 'silent at the write', 'closed at the write', 'an unreadable list'])
 def test_a_count_that_fails_does_not_stop_the_delete(  # noqa: F811
     plane, bucket, merge, app_deletes, monkeypatch, why  # noqa: F811
 ):
-    listed = 7 if why == 'a list that cannot be read' else ['a']
-    card(plane, 'm', external_data={'merge_metadata': {'source_conversation_ids': listed}})
+    unreadable = why == 'an unreadable list'
+    listed = {'source_conversation_ids': ['a'], 'earlier_source_ids': 7 if unreadable else []}
+    card(plane, 'm', external_data={'merge_metadata': listed})
     blob, failed = original(plane, bucket, cid='a'), kept_originals.KEPT.labels('uncounted')._value.get()
     others, copy = original(plane, bucket, cid='x', name='others'), _store(plane, bucket, 'x')
     merge.delete_merged_source(plane.uid, 'a', 'm')
     with socket.create_server(('127.0.0.1', 0)) as silent, monkeypatch.context() as patch:
-        patch.setenv('FIRESTORE_EMULATOR_HOST', f'127.0.0.1:{silent.getsockname()[1]}')
+        port = 1 if why == 'closed at the write' else silent.getsockname()[1]
+        patch.setenv('FIRESTORE_EMULATOR_HOST', f'127.0.0.1:{port}')
         stalled = firestore.Client(project=plane.client.project, credentials=AnonymousCredentials())
 
         def read(refs, **options):
@@ -357,12 +359,12 @@ def test_a_count_that_fails_does_not_stop_the_delete(  # noqa: F811
         client = {
             'down': Mock(get_all=Mock(side_effect=ServiceUnavailable('down'))),
             'silent': stalled,
-            'silent at the write': Mock(get_all=read, wraps=plane.client),
-        }.get(why, plane.client)
+            'an unreadable list': plane.client,
+        }.get(why, Mock(get_all=read, wraps=plane.client))
         patch.setattr(kept_originals, 'get_firestore_client', lambda: client)
         start = time.monotonic()
         # The voices of a tapped delete read the same list first, and stop on it.
-        app_deletes('m', **({'headers': {}} if listed == 7 else {}))
+        app_deletes('m', **({'headers': {}} if unreadable else {}))
         assert time.monotonic() - start < 12
     assert not plane.client.document(f'users/{plane.uid}/conversations/m').get().exists
     assert plane.client.document(f'users/{plane.uid}/conversations/x').get().exists
