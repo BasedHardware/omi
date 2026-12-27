@@ -20,7 +20,9 @@ from config.policy.kill_switches import kill_switch
 from database.batch_pipeline_projection_finish import projection_finish_state_fields
 from database.batch_pipeline_projection_followup_clock import DUE_FIELD
 from database.batch_pipeline_projection_protocol import ProjectionBlocked, binding_from_hint, normalized_binding
+from database.sync_ledger import BATCH_PARTIAL_STATUS, sync_content_ledger_ref
 from utils.batch_pipeline.contracts import ProjectionBinding
+from utils.batch_pipeline.held_terminal import held_without_recovery
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync import capture_end
 
@@ -71,6 +73,10 @@ def _bound(job: dict, binding: ProjectionBinding) -> bool:
         return False
 
 
+def is_parked_hold(job: dict) -> bool:
+    return job.get('state') == 'quarantine_parked' and held_without_recovery(job)
+
+
 def completion_cannot_progress(
     client: Any,
     binding: ProjectionBinding,
@@ -86,20 +92,23 @@ def completion_cannot_progress(
     quarantined and a ready row would change or the sealed record's first notes are owed. Anything
     the hold would refuse (a binding mismatch) returns False, so the full path keeps its outcome.
     """
-    held = unsettled = blocked = changes = False
+    parked = unsettled = blocked = changes = False
+    held = 0
     for sid in binding.segment_ids:
         job, result = rows[sid] if sid in rows else read(sid)
         receipt = (result.get('projection') or {}).get('state')
         erased = result.get('projection_state') == 'erased'
-        quarantined = receipt == 'quarantined' or job.get('state') == 'quarantined'
+        parked_job = is_parked_hold(job)
+        parked = parked or parked_job
+        quarantined = parked_job or receipt == 'quarantined' or job.get('state') == 'quarantined'
         if (quarantined or not erased) and not _bound(job, binding):
             # A missing or foreign sibling is not evidence of anything, and the hold refuses a quarantined
             # one even when its result is erased: take the full path.
             return False
         if quarantined:
-            if job.get('state') == 'quarantined' and job.get('merge_pending') is not False:
+            if (parked_job or job.get('state') == 'quarantined') and job.get('merge_pending') is not False:
                 return False
-            held = True
+            held += 1
         if not blocked and not erased and receipt == 'ready' and not _finite_speech(result):
             return False  # Accounting would refuse this ready receipt before it reaches an unready sibling.
         blocked = blocked or (not erased and receipt != 'ready')
@@ -120,6 +129,11 @@ def completion_cannot_progress(
         return True
     if changes:
         return False
+    if parked and not unsettled:
+        # Even an unchanged ready hint may predate parking or a sibling's recovery.
+        ledger = sync_content_ledger_ref(client, binding.owner_id, binding.content_id).get().to_dict() or {}
+        if ledger.get('status') != BATCH_PARTIAL_STATUS or (ledger.get('result') or {}).get('held_segments') != held:
+            return False
     if unsettled or not (
         capture_end.enabled()
         and binding.record_origin
