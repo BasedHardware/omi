@@ -33,10 +33,8 @@ extension _ConversationHomeFetch on ConversationProvider {
     if (page.isEmpty) return;
     // GET /v1/conversations orders storage pages by created_at, not recorded start.
     final boundary = page.map((c) => c.createdAt).reduce((a, b) => a.isBefore(b) ? a : b);
-    for (final row in _filterPendingDeletes(cached.toList())) {
-      if (_isHomeListRow(row) && !row.createdAt.isAfter(boundary) && _matchesActiveConversationFilters(row)) {
-        yield row;
-      }
+    for (final row in cached) {
+      if (_isHomeListRow(row) && !row.createdAt.isAfter(boundary)) yield row;
     }
   }
 

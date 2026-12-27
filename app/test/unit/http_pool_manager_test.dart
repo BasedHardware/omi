@@ -7,6 +7,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/held_local_replay.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -29,11 +30,16 @@ class _FakeHttpClient implements HttpClient {
 
   int get openCount => opens.length;
 
-  void reset() => opens.clear();
+  final methods = <String>[];
+  void reset() {
+    opens.clear();
+    methods.clear();
+  }
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) {
     final completer = Completer<HttpClientRequest>();
+    methods.add(method);
     opens.add(completer);
     return completer.future;
   }
@@ -227,6 +233,46 @@ void main() {
   Future<void> flushEventQueue() async {
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
+  }
+
+  for (final mode in ['delayed commit', 'discarded', 'stale read', 'session change']) {
+    test('an ambiguous delete uses the normal transport retry without a detail GET ($mode)', () {
+      PlatformManager.initializeForLocalHarness();
+      const base = 'http://pool-http-fake.invalid/';
+      Env.overrideApiBaseUrl(base);
+      addTearDown(Env.clearApiBaseUrlOverride);
+      fakeAsync((clock) {
+        final stale = mode == 'stale read';
+        if (stale) {
+          unawaited(makeApiCall(url: '${base}v1/conversations/row', headers: {}, method: 'GET', body: ''));
+          clock.flushMicrotasks();
+        }
+        var current = true;
+        bool? deleted;
+        unawaited(deleteConversationServer('row', canSend: () => current).then((value) => deleted = value));
+        clock.flushMicrotasks();
+        final initial = [if (stale) 'GET', 'DELETE'];
+        expect(client.methods, initial);
+        client.opens.last.complete(_FakeRequest(_FakeResponse(503, '{}')));
+        clock.elapse(const Duration(milliseconds: 80));
+        expect(client.methods, initial);
+        expect(deleted, isNull);
+        current = mode != 'session change';
+        clock.elapse(const Duration(milliseconds: 120));
+        if (current) {
+          expect(client.methods, [...initial, 'DELETE']);
+          // A discarded row can still exist despite an ordinary detail 404.
+          client.opens.last.complete(_FakeRequest(_FakeResponse(mode == 'discarded' ? 503 : 204, '')));
+        }
+        clock.elapse(const Duration(seconds: 1));
+        expect(client.methods, [...initial, if (current) 'DELETE']);
+        expect(deleted, current && mode != 'discarded');
+        if (stale) {
+          client.opens.first.complete(_FakeRequest(_FakeResponse(200, '{}')));
+          clock.flushMicrotasks();
+        }
+      });
+    });
   }
 
   test('held WAV download allows time for the body after slow headers while listing keeps 30s', () {

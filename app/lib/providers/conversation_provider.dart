@@ -1173,8 +1173,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           .map((conversation) => conversation.id)
           .toSet();
       final completedById = <String, ServerConversation>{
-        for (final conversation in _cachedRowsBeforePage(fetchedConversations, conversations))
-          if (!currentlyProcessingIds.contains(conversation.id)) conversation.id: conversation,
+        for (final conversation in _cachedRowsBeforePage(fetchedConversations, _filterPendingDeletes(conversations)))
+          if (!currentlyProcessingIds.contains(conversation.id) && _matchesActiveConversationFilters(conversation))
+            conversation.id: conversation,
         for (final conversation in fetchedConversations)
           if (_isHomeListRow(conversation) && !currentlyProcessingIds.contains(conversation.id))
             conversation.id:
@@ -1222,6 +1223,22 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       } else if (!hasActiveHomeFilter) {
         // The cache stands for the whole list: never save a folder, starred or one-day view as it.
         final cacheRows = List<ServerConversation>.of(conversations);
+        // A retry must use this whole list's visibility even if Home has since switched to Starred.
+        final includeDiscarded = showDiscardedConversations;
+        bool cacheable(ServerConversation row) =>
+            !row.deleted && !row.isMergedDonor && (includeDiscarded || !row.discarded);
+
+        // A committed swipe leaves the Undo map before its queued DELETE gets a turn.
+        // Keep server rows separate from the display copies until confirmation.
+        final hidden = memoriesToDelete.keys.toSet()..removeAll(currentlyProcessingIds);
+        final hiddenRows = <ServerConversation>[];
+        if (hidden.isNotEmpty) {
+          for (final row in result.items) {
+            if (hidden.remove(row.id) && cacheable(row) && _isHomeListRow(row)) {
+              hiddenRows.add(_withHomeProcessingProjection(row));
+            }
+          }
+        }
         final owner = SharedPreferencesUtil().uid;
         unawaited(_queueConversationPersistence(() async {
           if (generation != _sessionGeneration ||
@@ -1230,8 +1247,17 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
               SharedPreferencesUtil().uid != owner) {
             return;
           }
-          await SharedPreferencesUtil()
-              .cacheConversations(cacheRows.where((row) => !_mergedAwayConversationIds.contains(row.id)).toList());
+          bool retained(ServerConversation row) => !_mergedAwayConversationIds.contains(row.id);
+          await SharedPreferencesUtil().cacheConversations(
+            cacheRows.where(retained).toList(),
+            hiddenRows: hiddenRows.where(retained).toList(),
+            olderRows: hidden.isEmpty
+                ? null
+                : (previous) => _cachedRowsBeforePage(
+                      fetchedConversations,
+                      previous.where((row) => hidden.contains(row.id) && retained(row) && cacheable(row)),
+                    ),
+          );
         }).catchError((Object e) {
           Logger.debug('ConversationProvider: caching conversations failed: $e');
         }));
@@ -1863,7 +1889,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// [pendingDeleteWindow] so Undo can restore them, then kept as tombstones through the in-flight
   /// request so a concurrent refresh cannot reinsert them.
   Map<String, ServerConversation> memoriesToDelete = {};
-  final Map<String, ({Timer timer, VoidCallback? onFailure})> _pendingDeletes = {};
+  final Map<String, ({Timer timer, VoidCallback? onFailure, int cacheSession})> _pendingDeletes = {};
   static final _confirmedDeletes = StreamController<String>.broadcast();
   late final StreamSubscription<String> _confirmedDeleteSubscription;
 
@@ -1898,6 +1924,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     SiriIntegration.current.queueDelete('conversation', conversation.id);
     _pendingDeletes.remove(conversation.id)?.timer.cancel();
     _pendingDeletes[conversation.id] = (
+      cacheSession: SharedPreferencesUtil().conversationCacheSession,
       timer: Timer(pendingDeleteWindow, () => commitPendingDelete(conversation.id)),
       onFailure: onFailure,
     );
@@ -1934,7 +1961,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final generation = _sessionGeneration;
     final prefs = SharedPreferencesUtil();
     final owner = prefs.uid;
-    final cacheSession = prefs.conversationCacheSession;
+    final cacheSession = pending?.cacheSession ?? prefs.conversationCacheSession;
+    if (cacheSession != prefs.conversationCacheSession) return;
     bool ownsCache() =>
         (generation == _sessionGeneration || generation == _disposedSessionGeneration) &&
         _isSignedIn() &&
@@ -1950,9 +1978,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
               Future.value(false))
           : _inServerDeleteTurn(() async {
               // A queued delete must not go out under a different account.
-              if (!_isSignedIn() || prefs.uid != owner) return false;
+              if (!ownsCache()) return false;
               return conversationDeleteFetcherOverride?.call(conversationId) ??
-                  deleteConversationServer(conversationId);
+                  deleteConversationServer(conversationId, canSend: ownsCache);
             }));
     } catch (_) {
       succeeded = false;
@@ -2060,6 +2088,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final pending = _pendingDeletes.remove(conversation.id);
     if (pending == null) return;
     pending.timer.cancel();
+    if (pending.cacheSession != SharedPreferencesUtil().conversationCacheSession) return;
     await _restoreDeletedConversation(conversation);
   }
 
