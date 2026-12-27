@@ -196,13 +196,13 @@ func (s *Store) Recap(ctx context.Context, c apix.Call, id string) (usercontent.
 		if !ok {
 			return usercontent.ErrRecap
 		}
-		refreshLearning(tx, parent, owner, []record{projected})
 		row = projected
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.refreshLearning(ctx, c, []record{row})
 	return row, nil
 }
 

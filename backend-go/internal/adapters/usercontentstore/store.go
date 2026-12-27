@@ -25,14 +25,16 @@ import (
 
 // Store connects the content routes to Firestore and Redis.
 type Store struct {
-	docs            *docstore.Store
-	cache           *redisx.Client
-	clock           clock.Clock
-	newID           func() string
-	profileCache    ProfileCache
-	StatsTranscript func(string, record) []any
-	PersonView      func(record, string) (record, error)
-	SampleURLs      func(context.Context, apix.Call, []string) ([]string, error)
+	docs                *docstore.Store
+	cache               *redisx.Client
+	clock               clock.Clock
+	newID               func() string
+	profileCache        ProfileCache
+	PrepareSpeech       func(context.Context, docstore.TenantReadTx, string, string, record, *int, bool) error
+	DisableLearningRefs bool
+	LegacyLearning      func(docstore.TenantReadTx, string, string, record) (record, bool)
+	PersonView          func(record, string) (record, error)
+	SampleURLs          func(context.Context, apix.Call, []string) ([]string, error)
 }
 
 type record = usercontent.Record

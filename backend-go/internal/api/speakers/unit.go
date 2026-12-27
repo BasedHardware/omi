@@ -44,7 +44,7 @@ type IgnoredVoice struct {
 type Metadata interface {
 	MarkShown(context.Context, apix.Call, time.Time, []string, bool) (bool, error)
 	Dismiss(context.Context, apix.Call, time.Time) error
-	IgnoredVoices(context.Context, apix.Call, time.Time) ([]IgnoredVoice, error)
+	IgnoredVoices(context.Context, apix.Call, time.Time, string, string) ([]IgnoredVoice, error)
 	Settings(context.Context, apix.Call) (VoiceSettings, error)
 	Pin(context.Context, apix.Call, time.Time, string, bool) (map[string]any, error)
 }
@@ -64,6 +64,7 @@ func Unit(metadata Metadata, profile ProfileStatus, emit ProductEvent, clk clock
 	status := settings
 	status.Effect = apix.EffectReadWithCache
 	ignored := settings
+	ignored.Headers = []string{"X-App-Platform", "X-App-Version"}
 	ignored.DataDomain = apix.DomainConversations
 	mutation := settings
 	mutation.Effect = apix.EffectMutation
@@ -119,13 +120,16 @@ func dismiss(metadata Metadata, clk clock.Clock) apix.HandlerFunc {
 }
 
 func ignoredVoices(metadata Metadata, clk clock.Clock) apix.HandlerFunc {
-	return apix.NoInputJSON(func(ctx context.Context, call apix.Call) (map[string][]IgnoredVoice, error) {
-		voices, err := metadata.IgnoredVoices(ctx, call, clk.Now().UTC())
+	decode := func(in apix.Input) ([2]string, *apix.Error) {
+		return [2]string{in.Header("X-App-Platform"), in.Header("X-App-Version")}, nil
+	}
+	return apix.Typed(decode, func(ctx context.Context, call apix.Call, client [2]string) (map[string][]IgnoredVoice, error) {
+		voices, err := metadata.IgnoredVoices(ctx, call, clk.Now().UTC(), client[0], client[1])
 		if errors.Is(err, ErrInvalidState) {
 			return nil, internalError("invalid_state")
 		}
 		return map[string][]IgnoredVoice{"voices": voices}, err
-	})
+	}, jsonOutput[map[string][]IgnoredVoice])
 }
 
 func pin(metadata Metadata, clk clock.Clock) apix.HandlerFunc {

@@ -254,7 +254,7 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
         if not isinstance(value, str):
             raise ValueError(f'given.env[{name!r}] must be a string')
         if value:
-            os.environ[name] = value
+            os.environ[name] = project if name == "OMI_FLAGS_FIRESTORE_PROJECT" and value == PROJECT else value
         else:
             os.environ.pop(name, None)
 

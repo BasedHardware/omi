@@ -6,7 +6,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/storedcodec"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speakerstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
@@ -31,9 +32,9 @@ func ownerReads(t *testing.T, e env) apix.Unit {
 	s := usercontentstore.New(e.Docs, e.Redis, e.Clock, func() string { return hex.EncodeToString(gen[:16]) })
 	s.PersonView = speakerstore.ReadPerson
 	codec := crypt.New("test-encryption-secret-for-e2e-testing-32chars!")
-	s.StatsTranscript = func(owner string, row map[string]any) []any {
-		return storedcodec.Transcript(codec, owner, row, nil).Segments
-	}
+	s.DisableLearningRefs = usercontentstore.LearningRefsDisabled(e.Variables["DAILY_RECAP_LEARNING_REFS_ENABLED"])
+	s.LegacyLearning = (&memorystore.Product{Codec: codec}).RecapLearning
+	s.PrepareSpeech = conversationviews.New(e.Docs, codec).WithList(conversationviews.ListConfig{}, e.Clock, nil).PrepareSpeech
 	bucket, configured := e.Variables["BUCKET_SPEECH_PROFILES"]
 	if !configured {
 		bucket = "speech-profiles"

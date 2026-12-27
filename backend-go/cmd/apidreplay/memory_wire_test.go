@@ -79,6 +79,11 @@ func checkMemoryWire(t *testing.T, id string, raw []byte, got *httptest.Response
 	if err := goBody.Decode(&body); err != nil {
 		t.Fatal(err)
 	}
+	peopleReadEffects(t, id, want)
+	if id == "owner-people-people-foreignsample" {
+		omitForeignLink(t, c.Then.Body)
+		omitForeignLink(t, want.Body)
+	}
 	if strings.HasPrefix(id, "owner-recaps-") {
 		omitRecapFields(c.Then.Body)
 		omitRecapFields(want.Body)

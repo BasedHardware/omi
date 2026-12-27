@@ -2,6 +2,7 @@ package usercontentstore
 
 import (
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -9,7 +10,7 @@ import (
 func TestNoStatsScanWithoutPeople(t *testing.T) {
 	t.Parallel()
 	// The zero transaction cannot issue reads.
-	if err := new(Store).attachStats(docstore.TenantReadTx{}, "owner", nil, nil); err != nil {
+	if _, err := new(Store).attachStats(t.Context(), docstore.TenantReadTx{}, "owner", nil, nil, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 }

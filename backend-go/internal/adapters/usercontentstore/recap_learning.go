@@ -1,6 +1,7 @@
 package usercontentstore
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"time"
@@ -11,20 +12,7 @@ import (
 
 // As in utils/memory/recap_review.py, only the first three cards are
 // interactive. Unknown results leave the recorded card unchanged.
-func refreshLearning(tx *docstore.Tx, parent docstore.Ref, owner string, rows []record) {
-	type result struct {
-		item  record
-		known bool
-	}
-	cache := map[string]result{}
-	lookup := func(id string) result {
-		if item, ok := cache[id]; ok {
-			return item
-		}
-		item, known := resolveLearning(tx, parent, owner, id)
-		cache[id] = result{item, known}
-		return cache[id]
-	}
+func applyLearning(rows []record, results map[string]record) {
 	for _, row := range rows {
 		refs, valid := row["memories_learned"].([]record)
 		if !valid || len(refs) == 0 {
@@ -37,9 +25,8 @@ func refreshLearning(tx *docstore.Tx, parent docstore.Ref, owner string, rows []
 			if !validID {
 				continue
 			}
-			resolved := lookup(id)
-			live := resolved.item
-			if !resolved.known {
+			live, known := results[id]
+			if !known {
 				kept = append(kept, ref)
 				continue
 			}
@@ -68,19 +55,19 @@ func adjustLearnedCount(row record, removed int) {
 
 // A unique successor can replace a card. Retirement without a successor
 // removes it. Missing data alone is inconclusive.
-func resolveLearning(tx *docstore.Tx, parent docstore.Ref, owner, id string) (record, bool) {
+func (s *Store) resolveLearning(ctx context.Context, tx docstore.TenantReadTx, canonicalRows map[string]record, owner, id string) (record, bool) {
 	retired := false
 	seen := map[string]bool{}
-	for range 12 {
+	for hop := 0; hop < 12 && ctx.Err() == nil; hop++ {
 		if seen[id] {
 			return nil, retired
 		}
 		seen[id] = true
-		raw, canonical, valid := learningItem(tx, owner, id)
+		raw, collection, valid := learningItem(tx, canonicalRows, owner, id)
 		if !valid {
 			return nil, false
 		}
-		retired = retired || raw["status"] == "hidden" || raw["status"] == "tombstoned" || raw["status"] == "superseded"
+		retired = retired || retiredStatus(raw["status"])
 		next, unique := learningSuccessor(raw, id)
 		if !unique {
 			return nil, retired
@@ -89,10 +76,13 @@ func resolveLearning(tx *docstore.Tx, parent docstore.Ref, owner, id string) (re
 			id = next
 			continue
 		}
-		if canonical && raw["status"] == "active" {
+		if collection == "memory_items" && raw["status"] == "active" {
 			return activeLearning(raw, id)
 		}
-		target, removed := replacement(tx, parent, owner, id)
+		if item, known := s.historicalLearning(tx, collection, owner, id, raw); known {
+			return item, true
+		}
+		target, removed := replacement(tx, owner, id)
 		retired = retired || removed
 		if target == "" {
 			return nil, retired
@@ -102,32 +92,47 @@ func resolveLearning(tx *docstore.Tx, parent docstore.Ref, owner, id string) (re
 	return nil, false
 }
 
-func learningItem(tx *docstore.Tx, owner, id string) (record, bool, bool) {
+func retiredStatus(status any) bool {
+	return status == "hidden" || status == "tombstoned" || status == "superseded"
+}
+
+func (s *Store) historicalLearning(tx docstore.TenantReadTx, collection, owner, id string, raw record) (record, bool) {
+	if collection != "memories" || s.LegacyLearning == nil {
+		return nil, false
+	}
+	return s.LegacyLearning(tx, owner, id, raw)
+}
+
+func learningItem(tx docstore.TenantReadTx, canonicalRows map[string]record, owner, id string) (record, string, bool) {
 	if !docstore.StorableID(id) || id != strings.TrimSpace(id) {
-		return nil, false, false
+		return nil, "", false
 	}
 	for _, collection := range []string{"memory_items", "memories", "memory_historical_overrides"} {
-		ref, err := child(owner, collection, id)
-		if err != nil {
-			return nil, false, false
+		raw, cached := canonicalRows[id]
+		if collection != "memory_items" || !cached {
+			raw = nil
+			found, err := tx.Get([]string{collection, id}, &raw)
+			if err != nil {
+				return nil, "", false
+			}
+			if !found {
+				continue
+			}
 		}
-		var raw record
-		found, err := tx.Get(ref, &raw)
-		if err != nil {
-			return nil, false, false
+		if raw != nil {
+			return raw, collection, learningIdentity(raw, owner, id, collection == "memory_items")
 		}
-		if !found {
-			continue
-		}
-		canonical := collection == "memory_items"
-		uid, hasUID := raw["uid"]
-		mid, hasID := raw["memory_id"]
-		if !hasID && !canonical {
-			mid, hasID = raw["id"]
-		}
-		return raw, canonical, (!canonical && !hasUID || uid == owner) && (!canonical && !hasID || mid == id)
 	}
-	return nil, false, true
+	return nil, "", true
+}
+
+func learningIdentity(raw record, owner, id string, canonical bool) bool {
+	uid, hasUID := raw["uid"]
+	mid, hasID := raw["memory_id"]
+	if !hasID && !canonical {
+		mid, hasID = raw["id"]
+	}
+	return (!canonical && !hasUID || uid == owner) && (!canonical && !hasID || mid == id)
 }
 
 func learningSuccessor(row record, id string) (string, bool) {
@@ -145,8 +150,8 @@ func learningSuccessor(row record, id string) (string, bool) {
 	return target, true
 }
 
-func replacement(tx *docstore.Tx, parent docstore.Ref, owner, id string) (string, bool) {
-	receipts, err := tx.ScanChildren(parent, docstore.GroupScan{Collection: "memory_source_replacements", Fields: []string{"uid", "committed_memory_ids"}, Filters: []docstore.Filter{{Field: "retracted_memory_ids", Operator: "array-contains", Value: id}}, Limit: 2})
+func replacement(tx docstore.TenantReadTx, owner, id string) (string, bool) {
+	receipts, err := tx.ScanChildren(nil, docstore.GroupScan{Collection: "memory_source_replacements", Fields: []string{"uid", "committed_memory_ids"}, Filters: []docstore.Filter{{Field: "retracted_memory_ids", Operator: "array-contains", Value: id}}, Limit: 2})
 	if err != nil || len(receipts) != 1 || receipts[0].Fields["uid"] != owner {
 		return "", false
 	}
@@ -170,7 +175,7 @@ func validLearning(raw record, captured time.Time) bool {
 			return false
 		}
 	}
-	updated, ok := raw["updated_at"].(time.Time)
+	updated, ok := pyvalue.AwareTimestamp(raw["updated_at"])
 	if !ok || updated.Before(captured) {
 		return false
 	}
@@ -178,7 +183,7 @@ func validLearning(raw record, captured time.Time) bool {
 	case "long_term":
 		return pyvalue.Truthy(raw["ledger_commit_id"]) && raw["ledger_sequence"] != nil && raw["processing_state"] == "processed"
 	case "short_term":
-		expires, valid := raw["expires_at"].(time.Time)
+		expires, valid := pyvalue.AwareTimestamp(raw["expires_at"])
 		return valid && expires.After(captured)
 	case "archive":
 		return true
@@ -188,7 +193,7 @@ func validLearning(raw record, captured time.Time) bool {
 
 func activeLearning(raw record, id string) (record, bool) {
 	text, hasText := raw["content"].(string)
-	captured, ok := raw["captured_at"].(time.Time)
+	captured, ok := pyvalue.AwareTimestamp(raw["captured_at"])
 	if !ok || !hasText || !validLearning(raw, captured) {
 		return nil, false
 	}
@@ -206,5 +211,5 @@ func activeLearning(raw record, id string) (record, bool) {
 	if !hasCategory || !slices.Contains(strings.Fields("interesting system manual workflow core hobbies lifestyle interests habits work skills learnings other auto"), category) {
 		category = "interesting"
 	}
-	return record{"memory_id": id, "content": text, "category": category, "captured_at": captured}, true
+	return record{"memory_id": id, "content": text, "category": category, "captured_at": pyvalue.DateTime(captured)}, true
 }

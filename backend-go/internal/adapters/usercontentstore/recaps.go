@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"strings"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const recaps = "daily_summaries"
@@ -28,11 +28,11 @@ func (s *Store) Recaps(ctx context.Context, c apix.Call, p usercontent.Page) ([]
 	err = s.docs.FencedRead(ctx, c, owner, func(tx *docstore.Tx) error {
 		var readErr error
 		result, readErr = scanRecaps(tx, parent, owner, p)
-		if readErr == nil {
-			refreshLearning(tx, parent, owner, result)
-		}
 		return readErr
 	})
+	if err == nil {
+		s.refreshLearning(ctx, c, result)
+	}
 	return result, err
 }
 
@@ -251,12 +251,16 @@ func recapProjection(row record, public bool) (record, bool) {
 func recapFields(row record, public bool) (record, bool) {
 	result := record{}
 	if !public {
-		if !validRecapValue("visibility", row["visibility"]) {
+		if _, valid := recapValue("visibility", row["visibility"]); !valid {
 			return nil, false
 		}
 		result["visibility"] = row["visibility"]
-		for k := range strings.FieldsSeq("status generated_at covers_until coverage_basis read_contract_version action_items_coverage memories_learned_count memories_learned_coverage") {
+		for k := range strings.FieldsSeq("status generated_at regenerated_at window_basis covers_until coverage_basis read_contract_version action_items_coverage memories_learned_count memories_learned_coverage") {
 			if value, ok := row[k]; ok {
+				// Extra fields are untyped in Python. Only actual timestamps are serialized.
+				if stamp, isTime := value.(time.Time); isTime {
+					value = pyvalue.DateTime(stamp)
+				}
 				result[k] = value
 			}
 		}
@@ -266,7 +270,8 @@ func recapFields(row record, public bool) (record, bool) {
 		if public && (name == "created_at" || strings.HasPrefix(name, "window_")) {
 			value = nil
 		}
-		if !validRecapValue(name, value) {
+		value, valid := recapValue(name, value)
+		if !valid {
 			return nil, false
 		}
 		result[name] = value
@@ -299,13 +304,14 @@ func recapStats(value any, public bool) (record, bool) {
 			stats[key] = items
 			continue
 		}
-		if !recapFieldValid(key, value) {
+		value, valid := recapValue(key, value)
+		if !valid {
 			return nil, false
 		}
-		stats[key] = recapNumber(key, value)
+		stats[key] = value
 	}
 	if unit, ok := raw["watching_minutes_unit"]; ok {
-		if !recapFieldValid("watching_minutes_unit", unit) {
+		if _, valid := recapValue("watching_minutes_unit", unit); !valid {
 			return nil, false
 		}
 		stats["watching_minutes_unit"] = unit
@@ -333,67 +339,54 @@ func projectList(raw any, fields []string) ([]record, bool) {
 			if field == "category" && !present {
 				value = ""
 			}
-			if !recapFieldValid(field, value) {
+			value, valid := recapValue(field, value)
+			if !valid {
 				return nil, false
 			}
 			if field == "latitude" || field == "longitude" {
 				value = coordinate(value)
 			}
-			item[field] = recapNumber(field, value)
+			item[field] = value
 		}
 		items = append(items, item)
 	}
 	return items, true
 }
 
-// recapNumber turns a checked whole double into an integer, as Python does. Coordinates stay as stored.
-func recapNumber(key string, value any) any {
-	if n, ok := value.(float64); ok && key != "latitude" && key != "longitude" {
-		return int64(n)
-	}
-	return value
-}
-
-func recapFieldValid(key string, value any) bool {
+func recapValue(key string, value any) (any, bool) {
 	if value == nil {
-		return key != "memory_id" && key != "content" && key != "category" && key != "watching_minutes_unit"
+		return nil, key != "memory_id" && key != "content" && key != "category" && key != "watching_minutes_unit"
 	}
 	switch key {
 	case "conversation_ids":
 		list, ok := value.([]any)
 		if !ok {
-			return false
+			return nil, false
 		}
 		for _, id := range list {
 			if _, ok := id.(string); !ok {
-				return false
+				return nil, false
 			}
 		}
-		return true
+		return value, true
 	case "completed":
 		_, ok := value.(bool)
-		return ok
-	case "captured_at", "started_at", "hour":
-		switch value.(type) {
-		case time.Time, string:
-			return true
-		}
+		return value, ok
+	case "created_at", "window_start", "window_end", "captured_at", "started_at", "hour":
+		stamp := pyvalue.DateTime(value)
+		return stamp, stamp != ""
 	case "latitude", "longitude":
 		switch value.(type) {
 		case float64, int64:
-			return true
+			return value, true
 		}
 	case "duration_seconds", "total_conversations", "total_duration_minutes", "action_items_count", "memories_created", "action_items_created", "watching_minutes", "proactive_moments", "memories_learned_count", "summarized_conversations", "reported_device_watching_minutes", "minutes":
-		if n, ok := value.(float64); ok {
-			return n >= math.MinInt64 && n < -float64(math.MinInt64) && n == math.Trunc(n)
-		}
-		_, ok := value.(int64)
-		return ok
+		return pyvalue.Integer(value)
 	default:
 		_, ok := value.(string)
-		return ok
+		return value, ok
 	}
-	return false
+	return nil, false
 }
 
 func recapMatches(row record, terms []string, fold cases.Caser) bool {
@@ -432,34 +425,10 @@ func recapMatches(row record, terms []string, fold cases.Caser) bool {
 	return len(terms) > 0
 }
 
-func validRecapValue(name string, value any) bool {
-	if value == nil {
-		return true
-	}
-	_, isText := value.(string)
-	if name != "created_at" && !strings.HasPrefix(name, "window_") {
-		return isText
-	}
-	_, ok := RecapTime(value)
-	return ok
-}
-
 // RecapTime accepts both Firestore timestamps and the ISO strings written by
 // the recap window producer. Legacy dates without an offset are UTC.
 func RecapTime(value any) (time.Time, bool) {
-	if stamp, ok := value.(time.Time); ok {
-		return stamp, true
-	}
-	text, ok := value.(string)
-	if !ok {
-		return time.Time{}, false
-	}
-	for _, layout := range []string{time.RFC3339Nano, time.DateOnly, "2006-01-02T15:04:05", time.DateTime} {
-		if stamp, err := time.Parse(layout, text); err == nil {
-			return stamp, true
-		}
-	}
-	return time.Time{}, false
+	return pyvalue.Timestamp(value)
 }
 
 // MCPRecap projects a read-masked recap. Memory fields require both the

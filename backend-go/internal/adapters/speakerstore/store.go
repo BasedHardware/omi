@@ -3,7 +3,6 @@ package speakerstore
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
@@ -20,6 +19,8 @@ const conversations = "conversations"
 type Store struct {
 	docs             *docstore.Store
 	Visible          func(map[string]any, time.Time) (bool, error)
+	PrepareTitles    func(docstore.TenantReadTx, map[string]fields, time.Time, string, string, string)
+	FreeHistory      func(context.Context, apix.Call) (string, bool)
 	hideSettlingRows bool
 }
 
@@ -57,31 +58,6 @@ func field[T any](row fields, key string) T {
 }
 
 func truthy(value any) bool { return pyvalue.Truthy(value) }
-
-func timestamp(value any) time.Time {
-	switch v := value.(type) {
-	case time.Time:
-		return v
-	case string:
-		raw := strings.TrimSpace(v)
-		for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05Z07:00", "2006-01-02T15:04:05", "2006-01-02 15:04:05", time.DateOnly} {
-			if parsed, err := time.Parse(layout, raw); err == nil {
-				return parsed
-			}
-		}
-	}
-	return time.Time{}
-}
-
-func wireTime(value time.Time) string {
-	if value.IsZero() {
-		return ""
-	}
-	if value.Nanosecond()/1000 != 0 {
-		return value.Format("2006-01-02T15:04:05.000000Z07:00")
-	}
-	return value.Format(time.RFC3339)
-}
 
 func updateState(tx *docstore.Tx, ref docstore.Ref, exists bool, update fields) error {
 	if exists {

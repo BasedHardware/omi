@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/cases"
@@ -11,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 const people = "people"
@@ -20,16 +22,19 @@ func personScan() docstore.GroupScan {
 }
 
 // People lists active owner-scoped people.
-func (s *Store) People(ctx context.Context, c apix.Call, options usercontent.PersonOptions) ([]usercontent.Record, error) {
+func (s *Store) People(ctx context.Context, c apix.Call, options usercontent.PersonOptions) ([]usercontent.Record, bool, error) {
+	var partial bool
+	deadline := s.clock.Now().Add(20 * time.Second)
 	var result []record
 	owner := c.Tenant()
 	var cacheKey string
 	var fresh map[string]*personStats
 	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
+		partial = false
 		fresh = nil
 		cacheKey = ""
 		var err error
-		result, err = s.scanPeople(tx)
+		result, err = s.scanPeople(ctx, tx, owner)
 		if err != nil {
 			return err
 		}
@@ -41,30 +46,31 @@ func (s *Store) People(ctx context.Context, c apix.Call, options usercontent.Per
 				return nil
 			}
 			fresh = map[string]*personStats{}
-			return s.attachStats(tx, owner, result, fresh)
+			partial, err = s.attachStats(ctx, tx, owner, result, fresh, deadline)
+			return err
 		}
 		return nil
 	})
-	if err == nil && cacheKey != "" && fresh != nil {
+	if err == nil && !partial && cacheKey != "" && fresh != nil {
 		s.saveStats(ctx, owner, cacheKey, fresh)
 	}
 	if err == nil && options.Speech {
 		for _, person := range result {
 			if err = s.signSamples(ctx, c, person); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		}
 	}
-	return result, err
+	return result, partial, err
 }
 
-func (s *Store) scanPeople(tx docstore.TenantReadTx) ([]record, error) {
+func (s *Store) scanPeople(ctx context.Context, tx docstore.TenantReadTx, owner string) ([]record, error) {
 	result := []record{}
 	jobs := map[string]record{}
 	scan := personScan()
 	scan.Fields = append(scan.Fields, "speaker_embedding", "label_evidence", "voice_learning_job")
 	err := tx.StreamChildren(docstore.Stream{Collection: people, Fields: scan.Fields}, func(row docstore.ScanRow) (bool, error) {
-		p, readErr := s.readPerson(tx, jobs, row.Fields, documentID(row.Path))
+		p, readErr := s.readPerson(ctx, tx, owner, jobs, row.Fields, documentID(row.Path))
 		if errors.Is(readErr, usercontent.ErrMissing) {
 			return false, nil
 		}
@@ -80,6 +86,7 @@ func (s *Store) scanPeople(tx docstore.TenantReadTx) ([]record, error) {
 // Person reads one active person.
 func (s *Store) Person(ctx context.Context, c apix.Call, id string, options usercontent.PersonOptions) (usercontent.Record, error) {
 	var result record
+	owner := c.Tenant()
 	err := s.docs.ReadTenant(ctx, c, func(tx docstore.TenantReadTx) error {
 		var row record
 		exists, e := tx.Get([]string{people, id}, &row)
@@ -89,7 +96,7 @@ func (s *Store) Person(ctx context.Context, c apix.Call, id string, options user
 		if e != nil {
 			return e
 		}
-		result, e = s.readPerson(tx, map[string]record{}, row, id)
+		result, e = s.readPerson(ctx, tx, owner, map[string]record{}, row, id)
 		return e
 	})
 	if err != nil {
@@ -101,19 +108,22 @@ func (s *Store) Person(ctx context.Context, c apix.Call, id string, options user
 	return result, err
 }
 
-func (s *Store) readPerson(tx docstore.TenantReadTx, cache map[string]record, row record, id string) (record, error) {
+func (s *Store) readPerson(ctx context.Context, tx docstore.TenantReadTx, owner string, cache map[string]record, row record, id string) (record, error) {
 	if row["is_dismissed"] == true {
 		return nil, usercontent.ErrMissing
 	}
 	if s.PersonView == nil {
 		return nil, usercontent.ErrUnavailable
 	}
-	if pointer, ok := row["voice_learning_job"].(record); ok {
-		state, err := learningState(tx, cache, pointer, id)
+	pointer := storedField[record](row["voice_learning_job"])
+	if pyvalue.Truthy(pointer["job_id"]) && pyvalue.Truthy(pointer["conversation_id"]) {
+		state, err := s.learningState(ctx, tx, owner, cache, pointer, id)
 		if err != nil {
 			return nil, err
 		}
 		row["voice_learning_state"] = state
+	} else {
+		delete(row, "voice_learning_job")
 	}
 	view, err := s.PersonView(row, id)
 	if err != nil {
@@ -123,7 +133,9 @@ func (s *Store) readPerson(tx docstore.TenantReadTx, cache map[string]record, ro
 }
 
 // Resolve each referenced learning ledger once in the person snapshot.
-func learningState(tx docstore.TenantReadTx, cache map[string]record, pointer record, id string) (string, error) {
+// This read-only route projects the terminal outcome without closing jobs.
+// Python owns the ledger transaction, including concurrent claims and trimming.
+func (s *Store) learningState(ctx context.Context, tx docstore.TenantReadTx, owner string, cache map[string]record, pointer record, id string) (string, error) {
 	conversation, ok := pointer["conversation_id"].(string)
 	jobID, valid := pointer["job_id"].(string)
 	if !ok || !valid || !docstore.StorableID(conversation) || jobID == "" {
@@ -136,7 +148,7 @@ func learningState(tx docstore.TenantReadTx, cache map[string]record, pointer re
 		}
 		cache[""] = user
 	}
-	if cache[""]["save_other_voice_profiles"] == false {
+	if value, set := cache[""]["save_other_voice_profiles"]; set && !pyvalue.Truthy(value) {
 		return "disabled", nil
 	}
 	if _, read := cache[conversation]; !read {
@@ -146,24 +158,28 @@ func learningState(tx docstore.TenantReadTx, cache map[string]record, pointer re
 		}
 		cache[conversation] = ledger
 	}
-	jobs, ok := cache[conversation]["jobs"].(record)
-	if !ok {
-		return "unknown", nil
-	}
-	job, ok := jobs[jobID].(record)
-	if !ok || job["target"] != "person" || job["person_id"] != id {
+	jobs := storedField[record](cache[conversation]["jobs"])
+	job := storedField[record](jobs[jobID])
+	if job["target"] != "person" || job["person_id"] != id {
 		return "unknown", nil
 	}
 	if job["state"] != "terminal" {
-		return "pending", nil
+		if !exhausted(job, s.clock.Now()) && s.canTeach(ctx, tx, owner, conversation, id, job) {
+			return "pending", nil
+		}
+		return "unknown", nil
 	}
+	return terminalState(job), nil
+}
+
+func terminalState(job record) string {
 	switch job["last_outcome"] {
 	case "disabled":
-		return "disabled", nil
+		return "disabled"
 	case "insufficient_speech":
-		return "needs_more_speech", nil
+		return "needs_more_speech"
 	}
-	return "unknown", nil
+	return "unknown"
 }
 
 func (s *Store) signSamples(ctx context.Context, c apix.Call, person record) error {

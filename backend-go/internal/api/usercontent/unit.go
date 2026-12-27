@@ -85,7 +85,7 @@ type Recaps interface {
 
 // People provides people operations.
 type People interface {
-	People(context.Context, apix.Call, PersonOptions) ([]Record, error)
+	People(context.Context, apix.Call, PersonOptions) ([]Record, bool, error)
 	Person(context.Context, apix.Call, string, PersonOptions) (Record, error)
 	CreatePerson(context.Context, apix.Call, string) (Record, error)
 	RenamePerson(context.Context, apix.Call, string, string) error
@@ -150,7 +150,8 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 			return profileOutput(s.Profiles.PatchProfile(ctx, c, r))
 		})},
 		{Method: "GET", Pattern: root + "/people", Policy: people, Handle: route(peopleOptions(true), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
-			return s.People.People(ctx, c, r.options)
+			rows, truncated, err := s.People.People(ctx, c, r.options)
+			return peoplePage{rows, truncated}, err
 		})},
 		{Method: "GET", Pattern: root + "/people/{person_id}", Policy: people, Handle: route(peopleOptions(false), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
 			return s.People.Person(ctx, c, r.id, r.options)
@@ -161,6 +162,11 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		})},
 		{Method: "GET", Pattern: "/v1/daily-summaries/{summary_id}/shared", Policy: public, Handle: route(path("summary_id"), recap, record(s.Recaps.Shared))},
 	}}
+}
+
+type peoplePage struct {
+	rows      []Record
+	truncated bool
 }
 
 func route[T any](decode func(apix.Input) (T, *apix.Error), missing string, run func(context.Context, apix.Call, T) (any, error)) apix.HandlerFunc {
@@ -176,7 +182,16 @@ func route[T any](decode func(apix.Input) (T, *apix.Error), missing string, run 
 		default:
 			return result, err
 		}
-	}, func(result any) apix.Output { return apix.Output{Body: result} })
+	}, func(result any) apix.Output {
+		if page, ok := result.(peoplePage); ok {
+			out := apix.Output{Body: page.rows}
+			if page.truncated {
+				out.Header = map[string]string{"X-Omi-List-Truncated": "true"}
+			}
+			return out
+		}
+		return apix.Output{Body: result}
+	})
 }
 
 func record(run func(context.Context, apix.Call, string) (Record, error)) func(context.Context, apix.Call, string) (any, error) {

@@ -1,10 +1,13 @@
 package usercontentstore
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
@@ -17,40 +20,73 @@ type personStats struct {
 	seconds                  float64
 }
 
-func (s *Store) attachStats(tx docstore.TenantReadTx, owner string, people []record, stats map[string]*personStats) error {
+func (s *Store) attachStats(ctx context.Context, tx docstore.TenantReadTx, owner string, people []record, stats map[string]*personStats, deadline time.Time) (bool, error) {
 	if len(people) == 0 {
-		return nil
+		return false, nil
 	}
+	if s.PrepareSpeech == nil {
+		return false, usercontent.ErrUnavailable
+	}
+	partial, err := s.scanStats(ctx, tx, owner, stats, deadline)
+	if err == nil {
+		applyStats(people, stats)
+	}
+	return partial, err
+}
+
+// The visibility cap and the raw read budget are independent. Multipart
+// reads consume the same budget as documents discarded by visibility.
+func (s *Store) scanStats(ctx context.Context, tx docstore.TenantReadTx, owner string, stats map[string]*personStats, deadline time.Time) (bool, error) {
 	scan := docstore.GroupScan{
-		Collection: "conversations", Limit: 100, Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true,
+		Collection: "conversations", Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true,
 		Filters: []docstore.Filter{{Field: "discarded", Operator: "==", Value: false}},
-		Fields:  strings.Fields("recording dream_duplicate_of deleted discarded is_locked pre_pairing_quarantined home_hidden_reason started_at created_at transcript_segments transcript_segments_compressed data_protection_level"),
+		Fields:  strings.Fields("id recording dream_duplicate_of deleted discarded is_locked pre_pairing_quarantined home_hidden_reason started_at created_at transcript_segments transcript_segments_compressed data_protection_level manual_speaker_assignments manual_speaker_assignments_compressed"),
 	}
-	remaining := 1000
-	for remaining > 0 {
-		scan.Limit = min(100, remaining)
+	remaining, budget := 1000, 2000
+	for remaining > 0 && budget > 0 && s.clock.Now().Before(deadline) {
+		scan.Limit = min(100, remaining, budget)
 		rows, err := tx.ScanChildren(nil, scan)
 		if err != nil {
-			return err
+			return false, err
 		}
+		budget -= len(rows)
 		for _, row := range rows {
-			if pyvalue.Truthy(row.Fields["recording"]) || pyvalue.Truthy(row.Fields["dream_duplicate_of"]) || pyvalue.Truthy(row.Fields["deleted"]) || playback.Quarantined(row.Fields) {
+			if hiddenStats(row.Fields) {
 				continue
 			}
-			remaining--
-			if s.StatsTranscript != nil {
-				row.Fields["transcript_segments"] = s.StatsTranscript(owner, row.Fields)
+			if err = s.prepareStats(ctx, tx, owner, row, &budget, deadline); err != nil {
+				if errors.Is(err, context.DeadlineExceeded) {
+					return true, nil
+				}
+				return false, err
 			}
+			remaining--
 			accumulateStats(row.Fields, stats)
 		}
 		if len(rows) < scan.Limit {
-			break
+			return false, nil
 		}
 		tail := rows[len(rows)-1]
 		scan.AfterPath, scan.After = tail.Path, []any{tail.Fields["created_at"]}
 	}
-	applyStats(people, stats)
+	return remaining > 0, nil
+}
+
+func (s *Store) prepareStats(ctx context.Context, tx docstore.TenantReadTx, owner string, row docstore.ScanRow, budget *int, deadline time.Time) error {
+	if !s.clock.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	if err := s.PrepareSpeech(ctx, tx, owner, documentID(row.Path), row.Fields, budget, true); err != nil {
+		return err
+	}
+	if !s.clock.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
 	return nil
+}
+
+func hiddenStats(row record) bool {
+	return pyvalue.Truthy(row["recording"]) || pyvalue.Truthy(row["dream_duplicate_of"]) || pyvalue.Truthy(row["deleted"]) || playback.Quarantined(row)
 }
 
 func applyStats(people []record, stats map[string]*personStats) {
@@ -69,7 +105,7 @@ func applyStats(people []record, stats map[string]*personStats) {
 		person["talk_seconds"] = apix.Float(entry.seconds)
 		person["last_heard_at"] = nil
 		if !entry.heard.IsZero() {
-			person["last_heard_at"] = entry.heard
+			person["last_heard_at"] = pyvalue.DateTime(entry.heard)
 		}
 	}
 }
@@ -119,8 +155,7 @@ func accumulateStats(conversation record, stats map[string]*personStats) {
 			stats[id] = &personStats{}
 		}
 		entry := stats[id]
-		source, auto := segment["speaker_match_source"].(string)
-		auto = auto && source != ""
+		auto := pyvalue.Truthy(segment["speaker_match_source"])
 		if previous, found := seen[id]; found {
 			auto = auto && previous
 		}

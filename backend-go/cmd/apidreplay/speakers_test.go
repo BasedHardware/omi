@@ -14,9 +14,13 @@ import (
 	"google.golang.org/api/option"
 	"google.golang.org/api/storage/v1"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/historygate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowvisible"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speakerstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -27,6 +31,14 @@ func TestSpeakers(t *testing.T) {
 	replay(t, unpackCases(t, "speakers"), func(t *testing.T, e env) apix.Unit {
 		t.Helper()
 		store := speakerstore.New(e.Docs, true)
+		store.PrepareTitles = conversationviews.PrepareTitles
+		if e.Variables["OMI_FLAGS_FIRESTORE_PROJECT"] == projectMark {
+			flags := edgestore.NewFlags(edgestore.FlagsConfig{Docs: e.Docs}, e.Clock, e.Log)
+			gate := syncreceipts.Gate{Snapshot: flags.Snapshot}
+			store.FreeHistory = func(ctx context.Context, call apix.Call) (string, bool) {
+				return gate.FreshPayload(ctx, call, historygate.Key, historygate.MaxFlagAge)
+			}
+		}
 		store.Visible = func(row map[string]any, now time.Time) (bool, error) {
 			return rowvisible.Visible(row, readmodel.Visibility{Now: now})
 		}

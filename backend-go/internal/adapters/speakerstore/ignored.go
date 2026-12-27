@@ -9,11 +9,13 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // IgnoredVoices reads the marker state and its referenced conversations in one fenced snapshot.
-func (s *Store) IgnoredVoices(ctx context.Context, call apix.Call, now time.Time) ([]speakers.IgnoredVoice, error) {
+func (s *Store) IgnoredVoices(ctx context.Context, call apix.Call, now time.Time, platform, version string) ([]speakers.IgnoredVoice, error) {
 	var voices []speakers.IgnoredVoice
+	payload := s.historyPayload(ctx, call)
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var state fields
 		if _, readErr := tx.Get([]string{"speaker_tag_prompts", "state"}, &state); readErr != nil {
@@ -28,22 +30,39 @@ func (s *Store) IgnoredVoices(ctx context.Context, call apix.Call, now time.Time
 		if readErr != nil {
 			return readErr
 		}
-		voices = make([]speakers.IgnoredVoice, 0, min(len(markers), 50))
-		for _, marker := range markers {
-			if row, exists := visible[marker.id]; exists {
-				voice, err := marker.voice(row, now)
-				if err != nil {
-					return err
-				}
-				voices = append(voices, voice)
-			}
-			if len(voices) == 50 {
-				break
-			}
+		if s.PrepareTitles != nil && len(visible) != 0 {
+			s.PrepareTitles(tx, visible, now, payload, platform, version)
 		}
-		return nil
+		voices, readErr = projectIgnored(markers, visible, now)
+		return readErr
 	})
 	return voices, err
+}
+
+func projectIgnored(markers []ignoredMarker, visible map[string]fields, now time.Time) ([]speakers.IgnoredVoice, error) {
+	voices := make([]speakers.IgnoredVoice, 0, min(len(markers), 50))
+	for _, marker := range markers {
+		if row, exists := visible[marker.id]; exists {
+			voice, err := marker.voice(row, now)
+			if err != nil {
+				return nil, err
+			}
+			voices = append(voices, voice)
+		}
+		if len(voices) == 50 {
+			break
+		}
+	}
+	return voices, nil
+}
+
+func (s *Store) historyPayload(ctx context.Context, call apix.Call) string {
+	if s.FreeHistory != nil {
+		if payload, on := s.FreeHistory(ctx, call); on {
+			return payload
+		}
+	}
+	return ""
 }
 
 type ignoredMarker struct {
@@ -69,7 +88,8 @@ func ignoredMarkers(raw fields) []ignoredMarker {
 			}
 		}
 		if id != "" && ok {
-			markers = append(markers, ignoredMarker{id: id, speaker: speaker, ignoredAt: timestamp(row["ignored_at"])})
+			ignoredAt, _ := pyvalue.Timestamp(row["ignored_at"])
+			markers = append(markers, ignoredMarker{id: id, speaker: speaker, ignoredAt: ignoredAt})
 		}
 	}
 	slices.SortFunc(markers, func(a, b ignoredMarker) int {
@@ -159,11 +179,12 @@ func (m ignoredMarker) voice(row fields, now time.Time) (speakers.IgnoredVoice, 
 		start = row["created_at"]
 	}
 	var startedAt *string
-	if stamp := wireTime(timestamp(start)); stamp != "" {
+	if parsed, valid := pyvalue.Timestamp(start); valid {
+		stamp := pyvalue.DateTime(parsed)
 		startedAt = &stamp
 	}
 	return speakers.IgnoredVoice{
-		ConversationID: m.id, SpeakerID: m.speaker, IgnoredAt: wireTime(ignoredAt),
+		ConversationID: m.id, SpeakerID: m.speaker, IgnoredAt: pyvalue.DateTime(ignoredAt),
 		Title: strings.TrimSpace(title), StartedAt: startedAt,
 	}, nil
 }

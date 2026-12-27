@@ -3,12 +3,12 @@ package speakerstore
 import (
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // projectPerson mirrors the public Person model. Learning evidence is used to derive
@@ -54,7 +54,7 @@ func personScalars(out fields) bool {
 		if key != "speech_samples_version" && out[key] == nil {
 			continue
 		}
-		n, valid := personInt(out[key])
+		n, valid := pyvalue.Integer(out[key])
 		if !valid {
 			return false
 		}
@@ -86,47 +86,11 @@ func personBool(value any) (bool, bool) {
 	return false, false
 }
 
-func personInt(value any) (int64, bool) {
-	switch v := value.(type) {
-	case int64:
-		return v, true
-	case int:
-		return int64(v), true
-	case bool:
-		if v {
-			return 1, true
-		}
-		return 0, true
-	case float64:
-		if v != math.Trunc(v) || v < math.MinInt64 || v >= 1<<63 {
-			return 0, false
-		}
-		return int64(v), true
-	case []byte:
-		return personInt(string(v))
-	case string:
-		whole, fraction, dot := strings.Cut(strings.TrimSpace(v), ".")
-		if dot && (fraction == "" || strings.Trim(fraction, "0") != "") {
-			return 0, false
-		}
-		// Separators are legal only between decimal digits.
-		digits := strings.TrimLeft(whole, "+-")
-		for part := range strings.SplitSeq(digits, "_") {
-			if part == "" || strings.Trim(part, "0123456789") != "" {
-				return 0, false
-			}
-		}
-		n, err := strconv.ParseInt(strings.ReplaceAll(whole, "_", ""), 10, 64)
-		return n, err == nil
-	}
-	return 0, false
-}
-
 func personTimes(out, row fields) bool {
 	for _, key := range []string{"created_at", "updated_at", "pinned_at", "last_labeled_at", "last_heard_at"} {
 		out[key] = nil
 		if value := row[key]; value != nil {
-			stamp := wireTime(timestamp(value))
+			stamp := pyvalue.DateTime(value)
 			if stamp == "" {
 				return false
 			}
@@ -231,7 +195,7 @@ func personConfidence(out, row fields) bool {
 	if !ok {
 		return true
 	}
-	if marked := wireTime(field[time.Time](raw, "last_labeled_at")); marked != "" {
+	if marked := pyvalue.DateTime(field[time.Time](raw, "last_labeled_at")); marked != "" {
 		out["last_labeled_at"] = marked
 	}
 	band, reasons, labels := derivedConfidence(raw, out["voice_readiness"] == "ready")
@@ -256,7 +220,7 @@ func copyConfidence(out fields, claimed, reasons any) bool {
 		}
 		count := int64(1)
 		if value, exists := reason["count"]; exists {
-			count, ok = personInt(value)
+			count, ok = pyvalue.Integer(value)
 			if !ok {
 				return false
 			}

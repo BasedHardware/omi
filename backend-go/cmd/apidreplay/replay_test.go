@@ -114,7 +114,7 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 			t.Fatalf("%s: not a recorded case: %v", file, decodeErr)
 		}
 		route := probe.When.Method + " " + probe.When.Path
-		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, host, rdb, raw, probe.When.Path, mount, options) })
+		passed := t.Run(probe.ID, func(t *testing.T) { replayOne(t, host, rdb, raw, probe.When.Path, probe.ID, mount, options) })
 		s := score[route]
 		s[1]++
 		if passed {
@@ -132,12 +132,12 @@ func replay(t *testing.T, dir string, mount build, options ...mountOption) {
 	}
 }
 
-func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route string, mount build, options []mountOption) {
+func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, route, id string, mount build, options []mountOption) {
 	t.Helper()
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
-	// Signed continuations are bound to the recorded owner.
-	if route == "/v3/memories" || route == "/v3/memories/ledger-history" {
+	// Signed continuations and encrypted transcripts are bound to the recorded owner.
+	if route == "/v3/memories" || route == "/v3/memories/ledger-history" || id == "owner-people-people-encrypted-assignment" {
 		uid = caseUID
 	}
 	raw = renameOwner(raw, uid)

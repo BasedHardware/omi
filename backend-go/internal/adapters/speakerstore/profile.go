@@ -168,7 +168,7 @@ func (p *Profile) SampleURLs(ctx context.Context, call apix.Call, paths []string
 	}
 	for _, path := range paths {
 		if !strings.HasPrefix(path, call.Tenant()+"/people_profiles/") {
-			return nil, errors.New("speakerstore: invalid sample path")
+			continue
 		}
 		url, err := p.signed(ctx, call, path)
 		if err != nil {

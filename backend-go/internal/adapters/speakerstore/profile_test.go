@@ -193,3 +193,15 @@ func TestProfileRejectsForeignSampleBeforeSigning(t *testing.T) {
 		t.Fatalf("expected rejection after existence check and listing, got %v, calls %v", err, objects.calls)
 	}
 }
+
+func TestSampleURLsSkipForeignPaths(t *testing.T) {
+	cache := redistest.Open(t, os.Getenv)
+	uid := redistest.Unique(t, "uid-test-speakers-")
+	objects := &fakeObjects{}
+	good := uid + "/people_profiles/a/ok.wav"
+	paths := []string{"other/people_profiles/a/foreign.wav", good, uid + "/unrelated/sample.wav"}
+	urls, err := NewProfile(objects, cache).SampleURLs(t.Context(), apitest.CallForTest(t, uid), paths)
+	if err != nil || len(urls) != 1 || !slices.Equal(objects.calls, []string{"sign " + good}) {
+		t.Fatalf("unexpected sample access: %v %v", objects.calls, err)
+	}
+}

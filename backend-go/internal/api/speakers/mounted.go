@@ -20,6 +20,7 @@ func Mounted(metadata Metadata, profile Profiles, clk clock.Clock) apix.Unit {
 	cached := settings
 	cached.Effect = apix.EffectReadWithCache
 	ignored := settings
+	ignored.Headers = []string{"X-App-Platform", "X-App-Version"}
 	ignored.DataDomain = apix.DomainConversations
 	mutation := settings
 	mutation.Effect = apix.EffectMutation
