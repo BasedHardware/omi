@@ -579,6 +579,9 @@ commits after the check is read again under the recording's lock when the reply 
 (`sessionstore/README.md`, "Lock order"). When a pass ends before its reply could be written,
 the row may still name the vendor's job, so its copy stays for a resume, or for the staging
 sweep if the recording was deleted.
+`omi_session_inferred_deletion_refusals_total{route,paid}` counts pieces closed for a deletion that only a missing card
+speaks for. The first one fires `omi-go-session-inferred-deletion`; `sessionstore/README.md`, "A deletion nobody asked
+for", says how to check it and how to return the recording.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and

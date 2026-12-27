@@ -1369,6 +1369,8 @@ EXTERNAL_ALERT_METRICS = {
     "omi_go_batch_route_chunks_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_oldest_runnable_age_seconds": "backend-go/cmd/workerd/session_routes.go",
     "omi_go_batch_session_audio_oldest_owed_seconds": "backend-go/cmd/workerd/session_audio.go",
+    "omi_session_inferred_deletion_refusals_total": "backend-go/internal/adapters/sessionstore/erased.go",
+    "omi_session_privacy_waiting_rows": "backend-go/cmd/workerd/session_privacy_purge.go",
     # Cloud Logging declarations, queried directly through GMP (never the local exporter).
     "logging_googleapis_com:user_omi_pipeline_upload_admission_503": "batch-projection/log-metrics.json",
     "logging_googleapis_com:user_omi_pipeline_firestore_contention_exhausted": "batch-projection/log-metrics.json",
@@ -1394,6 +1396,7 @@ _PROMQL_KEYWORDS = frozenset(
         "irate",
         "avg_over_time",
         "max_over_time",
+        "present_over_time",
         "min_over_time",
         "count_over_time",
         "sum_over_time",

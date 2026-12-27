@@ -163,8 +163,8 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 	ages := newAgeCollector(store, sampler, cfg.policy.MaxAttempts)
 	failures := newCustodyFailures()
 	registry.MustRegister(ages.unpublished, ages, sampler.collector(), failures)
-	if err := store.RegisterAudioEvents(registry); err != nil {
-		return nil, nil, nil, errors.New("could not register session audio counters")
+	if errors.Join(store.RegisterAudioEvents(registry), store.RegisterInferredDeletions(registry)) != nil {
+		return nil, nil, nil, errors.New("could not register session audio and deletion counters")
 	}
 	return sampler, ages, failures, nil
 }

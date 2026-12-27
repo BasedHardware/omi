@@ -95,6 +95,20 @@ func TestSealedRecordingPublishesFinish(t *testing.T) {
 	}
 }
 
+// batchWords is the transcript every settled piece gets.
+func batchWords(t *testing.T) []byte {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"audio_seconds": 6, "speech_seconds": 3.5,
+		"words":       []map[string]any{{"word": "Batch words.", "timestamp": []float64{1.25, 4.75}}},
+		"diarization": map[string]any{"turns": []map[string]any{{"start": 1, "end": 5, "speaker": "SPEAKER_02"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func (f *recordFixture) settleRecord(silent bool) {
 	f.t.Helper()
 	ctx := f.t.Context()
@@ -102,14 +116,7 @@ func (f *recordFixture) settleRecord(silent bool) {
 	if err != nil || len(leases) == 0 {
 		f.t.Fatalf("claim: %+v %v", leases, err)
 	}
-	raw, err := json.Marshal(map[string]any{
-		"audio_seconds": 6, "speech_seconds": 3.5,
-		"words":       []map[string]any{{"word": "Batch words.", "timestamp": []float64{1.25, 4.75}}},
-		"diarization": map[string]any{"turns": []map[string]any{{"start": 1, "end": 5, "speaker": "SPEAKER_02"}}},
-	})
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	raw := batchWords(f.t)
 	f.scope(func(a queue.Admitting) error {
 		for _, held := range leases {
 			if granted, err := f.store.Authorize(ctx, a, held.Chunk.Key, held.Reservation()); err != nil || !granted {

@@ -76,3 +76,26 @@ def test_extra_try_opens_a_ticket_only_above_twenty_in_one_day():
     sibling = RULES['omi-go-batch-reopened-chunks-surge']
     assert rule['labels'] == sibling['labels'] | {'alert_identity': 'omi-go-batch-extra-try-surge'}
     assert rule['notification_settings'] == sibling['notification_settings']
+
+
+def test_an_inferred_deletion_alert_fires_on_the_first_case():
+    rule = RULES['omi-go-session-inferred-deletion']
+    condition = next(n for n in rule['data'] if n['refId'] == 'C')['model']['expression']
+    assert not math_expression(condition, {'A': 0})
+    # A recording that stays marked is one waiting row. increase() can read a first refusal as a little over 1.
+    assert math_expression(condition, {'A': 1}) and math_expression(condition, {'A': 1.01}) and rule['for'] == '0m'
+    code = MONITORING.parents[2] / 'backend-go'
+    # Either series can be missing, and then the other one still fires.
+    for name, source in {
+        'omi_session_inferred_deletion_refusals_total': 'internal/adapters/sessionstore/erased.go',
+        'omi_session_privacy_waiting_rows': 'cmd/workerd/session_privacy_purge.go',
+    }.items():
+        part = next(p for p in expr(rule).split(' + ') if name in p)
+        assert part.endswith('or vector(0))') and f'"{name}"' in (code / source).read_text()
+    # A new worker can already have refused a reply at its first scrape. increase() alone misses it.
+    series = 'omi_session_inferred_deletion_refusals_total{job="prod-omi-workerd"}'
+    first = f'max_over_time({series}[1h]) unless present_over_time({series}[1h] offset 1h)'
+    assert f'(max({first}) or vector(0))' in expr(rule)
+    assert 'reason="restore"' in expr(rule)
+    assert 'inferred_deletion_return.sql' in rule['annotations']['safe_next_action']
+    assert (code / 'internal/adapters/sessionstore/inferred_deletion_return.sql').is_file()

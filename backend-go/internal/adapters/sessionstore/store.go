@@ -66,6 +66,8 @@ type Store struct {
 	observeAudioEvent func(AudioEvent)
 	// observeReleaseFailed counts a releaseSettled transaction that failed.
 	observeReleaseFailed func()
+	// observeInferred counts a refusal for a deletion that nobody confirmed (RegisterInferredDeletions).
+	observeInferred func(route session.Route, paid bool)
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
 	// SecondError permits a final vendor send after two transient errors.

@@ -136,6 +136,7 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 	}
 	var extra bool
 	var charged string // the month whose claim reserved the chunk's seconds
+	var inferred bool
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
  state=CASE WHEN $4 OR `+finalTry+` THEN 'failed' ELSE 'pending' END,
  settled_at=CASE WHEN $4 OR `+finalTry+` THEN statement_timestamp() END,
@@ -150,14 +151,16 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
  FROM (SELECT 0.8+0.4*random() AS jitter) spread
  WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved'
  AND route IN ('modulate','soniox') AND result IS NULL AND (authorized_at IS NOT NULL)=$6
- RETURNING COALESCE(metadata->>'free_period',''),`+finalTry,
-		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest).Scan(&charged, &extra)
+ RETURNING COALESCE(metadata->>'free_period',''),`+finalTry+`,$4 AND EXISTS(SELECT FROM sessions s WHERE s.uid=c.uid AND s.session_id=c.session_id
+   AND `+deletedBinding+` AND `+inferredDeletion+`)`,
+		a.Tenant(), l.Chunk.Key, l.Reservation(), deleted, stage == AfterReply, stage != BeforeGrant, longest).Scan(&charged, &extra, &inferred)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return session.ErrLease
 	}
 	if err != nil {
 		return err
 	}
+	s.refusedInferred(inferred, l.Chunk.Route, stage == AfterReply)
 	if stage == AfterReply {
 		s.observeResent(settledAudio{l.Chunk.Route, l.Chunk.CaptureEnd - l.Chunk.CaptureStart, false}, true)
 	}
