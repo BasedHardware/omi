@@ -660,7 +660,10 @@ def settle_audio(uid, session, states, *, finished, into=None):
             pieces.setdefault(states[key], []).append(key)
         done = finished and number == len(batches)
         body = {'session': session, 'pieces': pieces, 'finished': done, **({'into': into} if into else {})}
-        if not _session_call(AUDIO_SAVED_PATH, uid, body).get('saved'):
+        saved = _session_call(AUDIO_SAVED_PATH, uid, body).get('saved')
+        if type(saved) is not bool:  # A refusal erases what the save wrote, so only a clear answer is one.
+            raise GoAdmissionUnavailable('audio settlement unavailable')
+        if not saved:
             return False
     return True
 

@@ -340,19 +340,17 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         parts = piece_audio.without([(0.0, end - start)] if parts is None else parts, gone)
         lines = piece_audio.without([(line['start'], line['end']) for line in lines], gone)
     earlier: list[Any] = []
-    asked = False
     if gone and not save.dry_run:
         if save.earlier is None:
             if stopped := save.stopped():
                 return stopped
-            asked = True
             save.list_earlier()
         # A save that broke off can have stored more of it than its owner has left now.
         earlier = [blob for blob in save.earlier or [] if piece_audio.near(blob, start, end)]
     # What lies in the deleted cards as a whole is known by its time alone, also when its staged copy is gone.
     cards = [(max(a, start), min(b, end)) for a, b in save.cards if a < end and b > start]
     whole = [blob for blob in earlier if piece_audio.lies_in(blob, cards)]
-    if whole and not asked and (stopped := save.stopped()):
+    if whole and (stopped := save.stopped()):
         return stopped
     if not save.take_back(key, whole):
         return 'held'
@@ -387,7 +385,7 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         nothing_new = not lines or (own and not parts)
         # Read after the fetch: the owner may have turned sync off (SCA-9622) or changed the protection level since.
         if replaced or not nothing_new:
-            if stopped := save.stopped(ask=bool(replaced) or (save.obligation is None and not asked)):
+            if stopped := save.stopped(ask=bool(replaced) or save.obligation is None):
                 return stopped
         if nothing_new:
             if not save.take_back(key, [blob for _, blob in replaced]):

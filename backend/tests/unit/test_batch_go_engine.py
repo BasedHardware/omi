@@ -1004,6 +1004,14 @@ def test_only_a_bad_leave_out_list_says_that_nothing_was_recorded(monkeypatch, s
     assert isinstance(caught.value, go_session.AudioListUnavailable) == named
 
 
+@pytest.mark.parametrize('reply', [{}, {'saved': None}, {'saved': 0}, {'gone': True}])
+def test_a_settlement_without_a_clear_answer_is_no_refusal(monkeypatch, reply):
+    """A save erases what it wrote when workerd refuses it."""
+    monkeypatch.setattr(go_session, '_call', lambda *_args, **_options: {'version': 1, **reply})
+    with pytest.raises(go_session.GoAdmissionUnavailable):
+        go_session.settle_audio('owner', 'session', {'0' * 64: 'saved'}, finished=False)
+
+
 @pytest.mark.parametrize('tag', ['deleted', 'privacy', 'untrusted-detail', None])
 def test_session_410_submit_accounting(monkeypatch, caplog, tag):
     monkeypatch.setattr(go_session, 'workerd_endpoint', lambda: ('https://synthetic.invalid', 'aud'))

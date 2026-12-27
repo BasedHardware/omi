@@ -28,7 +28,8 @@ def test_claim_signature_and_edge_precedence(monkeypatch):
     def stream(method, url, *, headers, content, **kwargs):
         calls.append((headers, content))
         yield httpx.Response(
-            200, json={'version': 1, 'owned': True, 'gone': True, 'sessions': [{'uid': 'a', 'session': 'b'}]}
+            200,
+            json={'version': 1, 'owned': True, 'gone': True, 'saved': True, 'sessions': [{'uid': 'a', 'session': 'b'}]},
         )
 
     monkeypatch.setattr(api.httpx, 'stream', stream)

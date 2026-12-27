@@ -103,12 +103,12 @@ def _delete(world, *times):
     world.row['deleted_spans'] = spans or DELETED
 
 
-def _dies(world, call=2, error=ServiceUnavailable):
-    """The save ends at this call to workerd: the first asks before anything is written, the second records it."""
-    calls = iter(range(1, call + 1))
+def _dies(world, error=ServiceUnavailable, stored=True):
+    """The save ends when it wants its first new sound recorded, or already at its first question to workerd."""
+    before = set(world.bucket.names)
 
     def settle():
-        if next(calls, None) == call:
+        if not stored or world.bucket.names - before:
             raise error('workerd went away')
 
     world.on_settle = settle
@@ -151,7 +151,7 @@ def test_many_pieces_beside_deleted_cards_cost_one_listing_and_no_question_each(
     assert save() == {'stored': 12, 'saved': 1}
     assert _seconds(world) == {at + second for at in range(0, 120, 10) for second in range(4, 10)}
     assert go_session_audio.LISTINGS._value.get() == listings + 2, 'the other one is for the player'
-    assert asked == [0, 12, 12], 'before the first upload, to record, at the end'
+    assert asked == [0, 0, 12, 12], 'before the listing, before the first upload, to record, at the end'
 
 
 def test_what_two_pieces_find_in_a_deleted_card_is_erased_once(world):
@@ -458,7 +458,7 @@ def test_a_list_that_went_bad_costs_the_neighbour_nothing_it_had(world, when):
             save()
         world.on_settle = world.bucket.after = None
     else:
-        _dies(world, call=1 if when == 'before' else 2, error=AudioListUnavailable)
+        _dies(world, AudioListUnavailable, stored=when == 'after')
     assert set(range(6, 24)) <= _seconds(world) and world.states == {}
     assert save()['saved'] == 1 and _seconds(world) == set(range(6, 24)) and _length(world) == 18
 
@@ -555,7 +555,7 @@ def test_who_is_left_out_or_has_sync_off_has_nothing_listed_or_erased(world, sto
     row = world.client.rows[('users', UID, 'conversations', cid)]
     _pieces(world, card)
     row['transcript_segments'] = world.row['transcript_segments']
-    _dies(world, call=3 if merged else 2)  # The piece is stored, and workerd recorded none of it.
+    _dies(world)  # The piece is stored, and workerd recorded none of it.
     earlier, listings = set(world.bucket.names), go_session_audio.LISTINGS._value.get()
     assert earlier
     world.chunks.append({**world.chunks[0], 'key': KEYS[1], 'audio_uri': f'gs://staging/{world.name(KEYS[1])}#7'})
@@ -584,16 +584,16 @@ def test_who_is_left_out_or_has_sync_off_has_nothing_listed_or_erased(world, sto
 
 
 @pytest.mark.parametrize('stops, outcome', [(_left_out, 'left_out'), (_sync_off, 'sync_off')])
-@pytest.mark.parametrize('stored', [True, False])
-def test_a_later_piece_asks_again_before_it_erases_or_writes_the_first_time(world, monkeypatch, stops, outcome, stored):
-    """The first piece asks and lists for all. Nothing of it is written, and only then the person is listed."""
-    _pieces(world, (0, 6, [(1, 5)]), (10, 22, [(11, 13), (15, 21)]))
+@pytest.mark.parametrize('pieces, stored', [('both', None), ('both', 1), ('both', 11), ('last', None), ('last', 11)])
+def test_a_save_asks_after_its_listing_before_it_erases_or_writes(world, monkeypatch, stops, outcome, pieces, stored):
+    """The first piece with deleted time asks and lists for all, and the person is listed only then."""
+    _pieces(world, *[(0, 6, [(1, 5)]), (10, 22, [(11, 13), (15, 21)])][pieces == 'last' :])
     _delete(world, (0, 6), (10, 14))
     if stored:
-        name = f'chunks/{UID}/{CID}/{START + 11:.3f}.opus'
+        name = f'chunks/{UID}/{CID}/{START + stored:.3f}.opus'
         world.bucket.names.add(name)
         world.bucket.metadata[name] = {
-            **{'rendition': 'sync-pcm-reencode', 'pcm_sha256': 'another device', 'v2_start': repr(START + 11)},
+            **{'rendition': 'sync-pcm-reencode', 'pcm_sha256': 'another device', 'v2_start': repr(START + stored)},
             **{'v2_samples': '32000', 'v2_sample_rate': str(RATE)},
         }
         world.bucket.generations[name] = 7
