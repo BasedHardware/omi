@@ -800,14 +800,14 @@ def test_schedule_canceled_invoice_read_failure_retries_without_downgrade(lane, 
     assert lane.calls == []
 
 
-def test_schedule_write_failure_is_currently_acknowledged(lane):
+def test_schedule_write_failure_is_retried(lane):
     lane.stripe_obj = event(EVENTS[1], 'active')['data']['object']
     lane.event = {
         'type': 'subscription_schedule.completed',
         'data': {'object': {'metadata': {'uid': 'fixture-user'}, 'status': 'completed', 'subscription': 'sub-current'}},
     }
     lane.error = RuntimeError('fixture write failure')
-    assert run(lane) == {'status': 'success'}
+    assert _post_webhook().status_code == 503
     assert lane.calls == []
 
 
@@ -1144,7 +1144,7 @@ def test_active_snapshot_preserves_false_cancel_flag(lane, status):
 
 
 @pytest.mark.parametrize('schedule_status', ['completed', 'canceled'])
-def test_schedule_currently_overwrites_different_valid_paid_subscription(lane, schedule_status):
+def test_schedule_keeps_different_valid_paid_subscription(lane, schedule_status):
     lane.current = Subscription(plan=PlanType.operator, stripe_subscription_id='sub-new', current_period_end=NOW + 100)
     lane.stripe_obj = event(EVENTS[1], 'canceled', sub_id='sub-old')['data']['object']
     lane.event = {
@@ -1158,10 +1158,9 @@ def test_schedule_currently_overwrites_different_valid_paid_subscription(lane, s
         },
     }
     run(lane)
-    # Known residual: schedule_transition runs no different-id shield, so the old sub still overwrites the
-    # stored row. Since SCA-8944 its paid, still-running period keeps the old sub's paid-through grace.
-    assert lane.current.plan == PlanType.plus
-    assert lane.current.stripe_subscription_id == 'sub-old'
+    assert lane.current.plan == PlanType.operator
+    assert lane.current.stripe_subscription_id == 'sub-new'
+    assert lane.calls == []
 
 
 def test_checkout_cancel_failure_retries_before_activation(lane, monkeypatch):
