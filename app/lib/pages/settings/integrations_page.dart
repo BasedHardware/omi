@@ -15,6 +15,7 @@ import 'package:omi/pages/apps/explore_install_page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/pages/settings/apple_health_detail_page.dart';
 import 'package:omi/pages/settings/chat_apps/chat_apps_page.dart';
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/device_calendar_detail_page.dart';
 import 'package:omi/pages/settings/integration_selection_card.dart';
 import 'package:omi/pages/settings/google_calendar_selection_page.dart';
@@ -386,11 +387,6 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     );
   }
 
-  bool _isAppConnected(IntegrationApp app) {
-    // Use provider to get connection status so it updates reactively
-    return context.read<IntegrationProvider>().isAppConnected(app);
-  }
-
   Widget _buildShimmerButton() {
     return ShimmerWithTimeout(
       baseColor: OmiColors.surface2,
@@ -413,33 +409,12 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     );
   }
 
-  /// One tappable row: the whole row is the button, announced with its trailing action.
-  Widget _buildRow({required Widget leading, required String title, required Widget trailing, VoidCallback? onTap}) {
-    return MergeSemantics(
-      child: Semantics(
-        button: true,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: OmiSpacing.md),
-            child: Row(
-              children: [
-                ExcludeSemantics(child: SizedBox(width: 40, height: 40, child: leading)),
-                const SizedBox(width: OmiSpacing.md),
-                Expanded(child: Text(title, style: OmiType.body)),
-                trailing,
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildAppTile(IntegrationApp app, bool isLoading) {
-    final isConnected = _isAppConnected(app);
-    final statusError = context.read<IntegrationProvider>().hasStatusError(app);
-    final isAvailable = context.read<IntegrationProvider>().isAppAvailable(app);
+    final provider = context.read<IntegrationProvider>();
+    final isConnected = provider.isAppConnected(app);
+    final statusError = provider.hasStatusError(app);
+    final isAvailable = provider.isAppAvailable(app);
+    final opensDetails = app == IntegrationApp.appleHealth || app == IntegrationApp.deviceCalendar;
 
     final Widget trailing;
     if (isLoading) {
@@ -448,13 +423,13 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
       trailing = IntegrationStatusChip(context.l10n.tryAgain, tone: IntegrationChipTone.muted);
     } else if (!isAvailable) {
       trailing = IntegrationStatusChip(context.l10n.comingSoon, tone: IntegrationChipTone.muted);
-    } else if (!isConnected) {
-      trailing = IntegrationStatusChip(context.l10n.connect);
+    } else if (opensDetails) {
+      trailing = Icon(Icons.chevron_right, color: OmiColors.textTertiary, size: 20);
     } else {
       trailing = IntegrationStatusChip(context.l10n.disconnect, tone: IntegrationChipTone.danger);
     }
 
-    return _buildRow(
+    return ConnectionRow(
       leading: app.logoPath != null
           ? ClipRRect(
               borderRadius: OmiRadius.smAll,
@@ -468,6 +443,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
             )
           : _fallbackIcon(app, isAvailable),
       title: app.displayName,
+      status: isLoading || statusError || !isAvailable ? null : provider.statusOf(app),
       trailing: trailing,
       onTap: (statusError || isAvailable)
           ? () {
@@ -503,7 +479,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   }
 
   Widget _buildCreateYourOwnAppTile() {
-    return _buildRow(
+    return ConnectionRow(
       leading: Container(
         decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
         child: Icon(Icons.add_circle_outline, color: OmiColors.textPrimary, size: 24),
@@ -515,7 +491,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   }
 
   Widget _buildAddMcpServerTile() {
-    return _buildRow(
+    return ConnectionRow(
       leading: Container(
         decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
         child: Icon(Icons.cable_rounded, color: OmiColors.textPrimary, size: 22),
@@ -536,6 +512,9 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     final provider = context.watch<IntegrationProvider>();
     final isLoading = provider.isLoading || !provider.hasLoaded;
     final googleCalendarConnected = provider.isAppConnected(IntegrationApp.googleCalendar);
+    // A phone offers Google Calendar only to someone who already uses it.
+    final showGoogleCalendar =
+        !_isMobile || provider.statusOf(IntegrationApp.googleCalendar) != ConnectionStatus.notConnected;
 
     return Scaffold(
       appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.integrations)),
@@ -572,7 +551,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
                   ]),
                   const SizedBox(height: OmiSpacing.md),
                   if (defaultTargetPlatform == TargetPlatform.iOS) _buildAppTile(IntegrationApp.appleHealth, isLoading),
-                  if (!_isMobile || googleCalendarConnected) _buildAppTile(IntegrationApp.googleCalendar, isLoading),
+                  if (showGoogleCalendar) _buildAppTile(IntegrationApp.googleCalendar, isLoading),
                   if (!_isMobile || _mobileGmailOAuthEnabled) _buildAppTile(IntegrationApp.gmail, isLoading),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),

@@ -29,9 +29,8 @@ Future<List<Announcement>> getAppChangelogs({
 
   var res = await makeApiCall(url: url, headers: {}, body: '', method: 'GET');
 
-  if (res == null || res.statusCode != 200) {
-    return [];
-  }
+  // What's New closes itself on an empty list and offers Try Again on an error.
+  if (res == null || res.statusCode != 200) throw Exception('Failed to load changelogs');
 
   final List<dynamic> data = jsonDecode(res.body);
   return data

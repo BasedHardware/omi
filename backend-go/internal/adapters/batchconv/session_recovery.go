@@ -328,8 +328,8 @@ func (s SessionWriter) Recover(ctx context.Context, a queue.Admitting, row sessi
 	}
 	var target session.Conversation
 	err = s.tx(ctx, a, recoveryPath, func(tx *docstore.Tx) error {
-		if fenceErr := s.journal(tx, row, recoveryPath); fenceErr != nil {
-			return fenceErr
+		if row.Metadata.JournalGeneration != nil {
+			return session.ErrInvalid
 		}
 		var lookupErr error
 		target, lookupErr = s.recoverTarget(tx, user, row)
@@ -452,7 +452,7 @@ func (s SessionWriter) ownerPolicy(tx *docstore.Tx, path string, user docstore.R
 	return policy, level, nil
 }
 
-func (s SessionWriter) bindLive(tx *docstore.Tx, path string, row session.Session, live string) error {
+func (s SessionWriter) bindLive(tx *docstore.Tx, path string, row session.Session, live string, stored map[string]any) error {
 	if row.MatchesDevice() && (row.DeviceTarget == nil || *row.DeviceTarget != live) {
 		// This recording started after the match was saved. Save it first.
 		return session.ErrInitializeRefused
@@ -465,5 +465,11 @@ func (s SessionWriter) bindLive(tx *docstore.Tx, path string, row session.Sessio
 		return err
 	}
 	s.count(path, "write", 1)
-	return tx.Update(ref, map[string]any{sessionBinding: row.ID})
+	fields := map[string]any{sessionBinding: row.ID}
+	if stored[sessionRevision] != nil {
+		// A native publication leaves a revision without a session ID. The newly bound upload
+		// starts its own sequence, and zero still says the row was published (takesNoSpeech).
+		fields[sessionRevision] = int64(0)
+	}
+	return tx.Update(ref, fields)
 }

@@ -303,6 +303,21 @@ _S1_PROOF_REASONS = frozenset(
 )
 
 
+# First failed early gate, paired with the actual full-route 409 only. Never label from request data.
+EARLY_MISSES = Counter(
+    'omi_sync_early_session_conflict_misses_total',
+    'Full-route upload 409s by first failed early gate and final conflict branch',
+    ['reason', 'branch'],
+)
+_EARLY_SKIPS = frozenset("""
+    repair manifest coverage_recovery recovery_hint end_checkpoint byok
+    conversation_id session_id conversation_placeholder file_count duplicate_name filename mixed_recordings
+    clock_run early_capture not_expired unsigned_owner old_original_owner wal_positions token_lease
+    mobile_late_guard rollover_sampling step0_cohort session_log_unconfigured go_intake_disabled
+    disabled owner binding record late_session receipt clock_anchor error
+    """.split())
+
+
 ROLLOVER_PROBE = Counter(
     'omi_record_wal_handoff_rollover_probe_total',
     'Sampled session refusals by read-only exact proof outcome',
@@ -392,7 +407,9 @@ class Observation:
     token: Any
     done: bool = False
 
-    def finish(self, answer: Any, *, headers: Iterable[tuple[bytes, bytes]] = ()) -> None:
+    def finish(
+        self, answer: Any, *, headers: Iterable[tuple[bytes, bytes]] = (), early_skip: str | None = None
+    ) -> None:
         """Count ``answer`` once and close the read trace. Never raises."""
         if self.done:
             return
@@ -414,6 +431,8 @@ class Observation:
             ).inc()
             if reads:
                 FIRESTORE_READS.labels(route=self.route, status=status, reason=bounded_reason(reason)).inc(reads)
+            if status == '409' and early_skip in _EARLY_SKIPS:
+                EARLY_MISSES.labels(early_skip, 'session_mismatch' if branch == 'session_mismatch' else 'other').inc()
         except Exception:  # noqa: BLE001
             pass
         try:

@@ -6,9 +6,8 @@ actor ConversationFinalizationService {
   private let maxRetries = 5
   private let maxLocalFallbackRetries = 3
   private var apiClient = APIClient.shared
-  private var meetingCompletionNotificationTask: Task<Void, Never>?
-  /// Completed meetings to announce, each with the session it was finished under.
-  private var pendingMeetingCompletions: [(conversationID: String, session: RuntimeOwnerAuthorizationSnapshot?)] = []
+  /// Coalesce meeting wakes only within a single signed-in session.
+  private var pendingMeetingCompletions: [UInt64: Set<String>] = [:]
   private var pendingFinalizationProjectionPolls = Set<String>()
   private var pendingScreenEvidenceRetries = Set<String>()
   private var localProjectionHooks: LocalProjectionTestHooks?
@@ -25,10 +24,6 @@ actor ConversationFinalizationService {
   }
 
   private init() {}
-
-  deinit {
-    meetingCompletionNotificationTask?.cancel()
-  }
 
   func setAPIClientForTesting(_ client: APIClient?) {
     apiClient = client ?? APIClient.shared
@@ -57,30 +52,12 @@ actor ConversationFinalizationService {
     meetingContextSyncForTesting = sync
   }
 
-  /// Finalization reads rows by per-account id and sends them over many awaits,
-  /// so one attempt is bound to one account and one signed-in session for its
-  /// whole length. With nobody signed in, or another account's database open,
-  /// the row waits for its own account.
-  private func withSignedInOwner(_ operation: () async -> Void) async {
-    guard let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot(),
-      authorization.ownerID == RecordingOwnerScope.binding
-    else {
-      log("ConversationFinalization: Deferred until the open account is signed in")
-      return
-    }
-    await RecordingOwnerScope.$authorization.withValue(authorization) {
-      await RecordingOwnerScope.$ownerID.withValue(authorization.ownerID) {
-        await operation()
-      }
-    }
-  }
-
   func finalizeSession(
     id sessionId: Int64,
     reason: TranscriptionFinalizationReason,
     allowCloudForceProcess: Bool = false
   ) async {
-    await withSignedInOwner {
+    await RecordingOwnerScope.withSignedInOwner {
       await loadAndFinalizeSession(id: sessionId, reason: reason, allowCloudForceProcess: allowCloudForceProcess)
     }
   }
@@ -93,13 +70,15 @@ actor ConversationFinalizationService {
         return
       }
       await finalizeSession(session, reason: reason, allowCloudForceProcess: allowCloudForceProcess)
+    } catch is CancellationError {
+      return
     } catch {
       logError("ConversationFinalization: Failed to load session \(sessionId)", error: error)
     }
   }
 
   func recoverPendingFinalizations() async {
-    await withSignedInOwner { await finalizePendingSessions() }
+    await RecordingOwnerScope.withSignedInOwner { await finalizePendingSessions() }
   }
 
   private func finalizePendingSessions() async {
@@ -157,6 +136,8 @@ actor ConversationFinalizationService {
       if heldBack > 0 {
         log("ConversationFinalization: Hourly upload allowance used; \(heldBack) recordings wait their turn")
       }
+    } catch is CancellationError {
+      return
     } catch {
       logError("ConversationFinalization: Recovery failed", error: error)
     }
@@ -182,7 +163,8 @@ actor ConversationFinalizationService {
     let lhsTried = lhs.status == .failed
     let rhsTried = rhs.status == .failed
     guard lhsTried == rhsTried else { return !lhsTried }
-    return lhsTried ? lhs.updatedAt < rhs.updatedAt : lhs.createdAt < rhs.createdAt
+    let (lhsSince, rhsSince) = lhsTried ? (lhs.updatedAt, rhs.updatedAt) : (lhs.createdAt, rhs.createdAt)
+    return lhsSince == rhsSince ? (lhs.id ?? 0) < (rhs.id ?? 0) : lhsSince < rhsSince
   }
 
   /// Spend one of this hour's recovery uploads, or report that none is left.
@@ -229,26 +211,41 @@ actor ConversationFinalizationService {
   }
 
   /// The cloud recording may have reached the server under its own id, where `/from-segments` cannot
-  /// match it and would store the conversation twice. Only a definite "not here" allows the upload;
-  /// an outage throws, and the next attempt asks again.
+  /// match it and would store the conversation twice. Only a definite "not here", or a copy that
+  /// can't get its words any more, allows the upload; an outage throws, and the next attempt asks again.
   private func completeFromServerCopy(session: TranscriptionSessionRecord) async throws -> Bool {
     let serverIds = [session.clientConversationId, session.backendId].compactMap { $0 }.filter { !$0.isEmpty }
-    guard let serverId = serverIds.first else { return false }
-    let status: ConversationStatus
+    guard let sessionId = session.id, let serverId = serverIds.first else { return false }
+    let copy: ServerConversation
     do {
-      status = try await apiClient.getConversation(id: serverId).status
+      copy = try await apiClient.getConversation(id: serverId)
+    } catch APIError.httpError(statusCode: 402, detail: _) {
+      // Stored, but only a paid plan can open it.
+      try await TranscriptionStorage.shared.markSessionCompleted(
+        id: sessionId, backendId: serverId, conversationStatus: .completed, allowBackendIdOverride: true)
+      return true
     } catch  where FinalizationFailureClass.classify(error) == .permanent {
       return false
     }
-    guard
-      try await completeCloudConversation(
-        id: serverId,
-        session: session,
-        allowForceProcess: status == .inProgress,
-        allowBackendIdOverride: true
-      )
-    else {
-      throw TranscriptionStorageError.invalidState("Server copy is not finished")
+    // The words can still come: the server is transcribing, or an Omi device or phone uploads audio.
+    let awaitsWords =
+      copy.status == .processing
+      || (copy.status == .inProgress && session.source != ConversationSource.desktop.rawValue)
+    guard !copy.transcriptSegmentsIncluded || !copy.transcriptSegments.isEmpty || awaitsWords else { return false }
+    do {
+      guard
+        try await completeCloudConversation(
+          id: serverId,
+          session: session,
+          allowForceProcess: copy.status == .inProgress,
+          allowBackendIdOverride: true
+        )
+      else {
+        throw TranscriptionStorageError.invalidState("Server copy is not finished")
+      }
+    } catch APIError.httpError(statusCode: 409, detail: _) {
+      // Left unfinished for a person with their own AI keys, whom the server refuses to finish it.
+      return false
     }
     return true
   }
@@ -620,6 +617,7 @@ actor ConversationFinalizationService {
         status: conversation.status,
         source: conversation.source
       ) {
+        try await requireServerWords(conversation, sessionId: sessionId)
         let status = LocalConversationStatus(rawValue: conversation.status.rawValue) ?? .processing
         try await TranscriptionStorage.shared.markSessionCompleted(
           id: sessionId,
@@ -829,6 +827,7 @@ actor ConversationFinalizationService {
       return false
     }
 
+    try await requireServerWords(conversation, sessionId: sessionId)
     let status = LocalConversationStatus(rawValue: conversation.status.rawValue) ?? .processing
     try await TranscriptionStorage.shared.markSessionCompleted(
       id: sessionId,
@@ -838,6 +837,13 @@ actor ConversationFinalizationService {
     )
     log("ConversationFinalization: Reconciled cloud session \(sessionId) by conversation id \(conversation.id)")
     return true
+  }
+
+  /// A server copy without words is not the recording while this Mac still has its text.
+  private func requireServerWords(_ copy: ServerConversation, sessionId: Int64) async throws {
+    guard copy.transcriptSegmentsIncluded, copy.transcriptSegments.isEmpty else { return }
+    guard try await TranscriptionStorage.shared.getSegmentCount(sessionId: sessionId) > 0 else { return }
+    throw TranscriptionStorageError.invalidState("Server copy has no words")
   }
 
   private func markRetryableFailure(sessionId: Int64, error: Error) async {
@@ -876,6 +882,11 @@ actor ConversationFinalizationService {
         // fallback, so they only wait for the next one.
         if let session, session.retryCount < maxRetries {
           do {
+            if try await TranscriptionStorage.shared.getSegmentCount(sessionId: sessionId) > 0,
+              try await completeFromServerCopy(session: session)
+            {
+              return
+            }
             let outcome = try await resolveExhaustedCloudReconciliation(session: session, sessionId: sessionId)
             if outcome.handled {
               log(
@@ -966,7 +977,12 @@ actor ConversationFinalizationService {
     // A blank persisted id must never reach the wire: the chunked upload requires
     // a real session id, and a blank one is a 422 that strands the only copy of
     // the transcript on every retry (BasedHardware/omi#15500).
-    let stored = session.clientConversationId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    var stored = session.clientConversationId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if stored.isEmpty, session.effectiveFinalizationStrategy == .cloudReconcile {
+      // An older recording is known on the server only by the id it got there. Under a new one
+      // the server would not see that the person deleted it.
+      stored = session.backendId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
     return stored.isEmpty ? "macos-local-\(sessionId)-\(startedAtMs)" : stored
   }
 
@@ -1117,27 +1133,32 @@ actor ConversationFinalizationService {
   /// The materializer fetches all ready receipts, so one notification is enough
   /// and avoids bypassing its foreground debounce once per stale session.
   func scheduleMeetingCompletionNotification(conversationID: String) {
-    pendingMeetingCompletions.append((conversationID, RecordingOwnerScope.authorization))
-    guard meetingCompletionNotificationTask == nil else { return }
-    meetingCompletionNotificationTask = Task { [weak self] in
+    guard let account = RecordingOwnerScope.session, RuntimeOwnerIdentity.isAuthorizationCurrent(account)
+    else { return }
+    let session = account.authorizationGeneration
+    let isFirst = pendingMeetingCompletions[session] == nil
+    pendingMeetingCompletions[session, default: []].insert(conversationID)
+    guard isFirst else { return }
+    Task { [weak self] in
       try? await Task.sleep(nanoseconds: 250_000_000)
-      guard !Task.isCancelled else { return }
-      await self?.flushMeetingCompletionNotifications()
+      guard let ids = await self?.takePendingMeetingCompletions(session: session) else { return }
+      await Self.postMeetingCompletion(conversationIDs: ids.sorted(), for: account)
     }
   }
 
-  private func flushMeetingCompletionNotifications() {
-    let completions = pendingMeetingCompletions
-    pendingMeetingCompletions.removeAll()
-    meetingCompletionNotificationTask = nil
-    Task { @MainActor in
-      let current = completions.filter { $0.session.map { RuntimeOwnerIdentity.isAuthorizationCurrent($0) } ?? true }
-      guard !current.isEmpty else { return }
-      let notification = MeetingCompletionNotification(
-        conversationIDs: Set(current.map(\.conversationID)).sorted())
+  private func takePendingMeetingCompletions(session: UInt64) -> Set<String>? {
+    pendingMeetingCompletions.removeValue(forKey: session)
+  }
+
+  /// The last check and the post share one main-actor turn. Observers fetch the meeting in tasks
+  /// that inherit this account.
+  @MainActor
+  static func postMeetingCompletion(conversationIDs: [String], for account: RuntimeOwnerAuthorizationSnapshot) {
+    guard RuntimeOwnerIdentity.isAuthorizationCurrent(account) else { return }
+    RecordingOwnerScope.$authorization.withValue(account) {
       NotificationCenter.default.post(
         name: .desktopMeetingConversationDidComplete,
-        object: notification
+        object: MeetingCompletionNotification(conversationIDs: conversationIDs)
       )
     }
   }

@@ -253,6 +253,12 @@ def first_run_live_words_build(platform: str | None, app_version: str | None) ->
     return bounds[0] <= version <= bounds[1]
 
 
+def server_text_refused(uid: str) -> bool:
+    from utils.stt import server_text
+
+    return server_text.refused(uid)
+
+
 def suppress_live(host) -> bool:
     from utils.metrics import OMI_LISTEN_SERVER_BATCH_SUPPRESSION_TOTAL
     from utils.observability.reasons import ReasonFamily, ServerBatchSuppressionReason, reason_label
@@ -290,6 +296,8 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
     # Cap-paused bootstrap has no request yet and cannot own batch custody.
     if getattr(host, 'request', None) is None:
         return 'not_enabled'
+    if server_text_refused(host.request.uid):
+        return 'not_enabled'  # Its live sound goes to the held store, never to the queue.
     language = request_language(host)
     profile = getattr(host, 'language_profile', None)
     primary = getattr(profile, 'primary', None)

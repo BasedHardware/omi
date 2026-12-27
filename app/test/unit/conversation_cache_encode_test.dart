@@ -66,7 +66,8 @@ void main() {
     expect(stored.structured.category, 'work');
     expect(stored.transcriptSegments, isEmpty);
     expect(stored.transcriptSegmentsLoaded, isFalse);
-    expect(stored.hasOwnerSpeech, isNull);
+    expect(stored.hasOwnerSpeech, isTrue);
+    expect(stored.getDurationInSeconds(), _row('opened').getDurationInSeconds());
   });
 
   test('a row the phone transcribed keeps its segments when they are its only record of it', () {

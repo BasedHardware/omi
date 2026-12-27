@@ -28,6 +28,7 @@ type rpcFixture struct {
 	uid, key, oauth string
 	h               http.Handler
 	write           func(string, rpcDoc)
+	writeMany       func(count int, row func(i int) (string, rpcDoc))
 	calls           atomic.Int32
 }
 
@@ -54,6 +55,25 @@ func newRPC(t *testing.T) *rpcFixture {
 		t.Helper()
 		if _, e := bench.Raw.Doc(path).Set(t.Context(), d); e != nil {
 			t.Fatal(e)
+		}
+	}
+	f.writeMany = func(count int, row func(i int) (string, rpcDoc)) {
+		t.Helper()
+		writer := bench.Raw.BulkWriter(t.Context())
+		written := make([]func() error, count)
+		for i := range count {
+			path, d := row(i)
+			job, e := writer.Set(bench.Raw.Doc(path), d)
+			if e != nil {
+				t.Fatal(e)
+			}
+			written[i] = func() error { _, e := job.Results(); return e }
+		}
+		writer.End()
+		for _, wait := range written {
+			if e := wait(); e != nil {
+				t.Fatal(e)
+			}
 		}
 	}
 	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +322,13 @@ func TestMCPRPCMemoryPolicyAndPaging(t *testing.T) {
 		}
 		f.write("users/"+f.uid+"/memory_items/"+key, row)
 	}
-	for _, out := range []string{f.call(f.key, "get_memories", "{}"), f.call(f.key, "search_memories", `{"query":"forbidden"}`)} {
+	// Every restricted label, typed by the owner or not: MCP never lists one, whatever the caller asks for.
+	for i, label := range []string{"credential", "secret", "financial", "health", "intimate", "minor", "minors", "workplace_confidential", "identity_authentication"} {
+		f.write("users/"+f.uid+"/memory_items/restricted-"+label, rpcDoc{"memory_id": "restricted-" + label, "uid": f.uid, "visibility": "private",
+			"version": 1, "tier": "short_term", "status": "active", "processing_state": "processed", "content": "forbidden value", "source_state": "active",
+			"user_asserted": i%2 == 0, "sensitivity_labels": []string{label}, "captured_at": now.Add(-time.Hour), "updated_at": now, "expires_at": now.Add(time.Hour)})
+	}
+	for _, out := range []string{f.call(f.key, "get_memories", "{}"), f.call(f.key, "get_memories", `{"include_sensitive":true}`), f.call(f.key, "search_memories", `{"query":"forbidden"}`)} {
 		if strings.Contains(out, "forbidden value") || strings.Contains(out, "isError") {
 			t.Fatal(out)
 		}

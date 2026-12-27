@@ -118,6 +118,7 @@ from models.persona_sources import (
 )
 from database.webhook_health import clear_app_webhook_health
 from database.auth import get_user_from_uid
+from database.redis_claims import claim_key
 from database.redis_db import (
     request_deadline_redis_client,
     get_generic_cache,
@@ -1099,6 +1100,12 @@ def get_popular_apps_endpoint(
     return _project_payment_links([app_list_item(app, uid) for app in filtered_apps], http_request, uid)
 
 
+def _author_name(user: dict) -> str:
+    """The author stored on a new app. App requires a string; display_name and email can both be null."""
+    email = user.get('email')
+    return user.get('display_name') or (email.split('@')[0] if email else None) or 'Anonymous'
+
+
 @router.post('/v1/apps', tags=['v1'], response_model=AppCreateResponse)
 @max_part_size(APP_IMAGE_MAX_PART_SIZE)
 def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depends(auth.get_current_user_uid)):
@@ -1111,10 +1118,8 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
     data['uid'] = uid
     if not data.get('author') and not data.get('email'):
         user = get_user_from_uid(uid) or {}
-        email = user.get('email')
-        # author is required + non-null on AppCreate; display_name/email can both be null.
-        data['author'] = user.get('display_name') or (email.split('@')[0] if email else None) or 'Anonymous'
-        data['email'] = email
+        data['author'] = _author_name(user)
+        data['email'] = user.get('email')
     if not data.get('is_paid'):
         data['is_paid'] = False
     else:
@@ -1203,7 +1208,7 @@ async def create_persona(
     data['uid'] = uid
     data['capabilities'] = ['persona']
     user = await run_blocking(db_executor, get_user_from_uid, uid) or {}
-    data['author'] = user.get('display_name', '')
+    data['author'] = _author_name(user)
     data['email'] = user.get('email')
 
     if 'username' not in data or data['username'] == '' or data['username'] is None:
@@ -1429,14 +1434,14 @@ async def get_or_create_user_persona(uid: str = Depends(auth.get_current_user_ui
     # Create persona data
     persona_data = {
         'id': persona_id,
-        'name': user.get('display_name', 'My Persona'),
+        'name': user.get('display_name') or 'My Persona',
         'username': await run_blocking(
             db_executor, increment_username, (user.get('display_name') or 'MyPersona').replace(' ', '').lower()
         ),
-        'description': f"This is {user.get('display_name', 'my')} personal AI clone.",
+        'description': f"This is {user.get('display_name') or 'my'} personal AI clone.",
         'image': '',  # Empty image as specified in the task
         'uid': uid,
-        'author': user.get('display_name', ''),
+        'author': _author_name(user),
         'email': user.get('email', ''),
         'approved': False,
         'status': 'under-review',
@@ -1689,7 +1694,7 @@ def issue_zapier_connection(app_id: str, request: Request):
     if ttl <= 0:
         raise HTTPException(status_code=401, detail='Zapier setup credential expired')
     try:
-        consumed = request_deadline_redis_client().set(nonce_key(claims), '1', nx=True, ex=ttl)
+        consumed = claim_key(request_deadline_redis_client(), nonce_key(claims), ttl)
     except RedisError:
         raise HTTPException(status_code=503, detail='Zapier exchange is unavailable') from None
     if not consumed:
@@ -1989,10 +1994,14 @@ def get_payment_plans(uid: str = Depends(auth.get_current_user_uid)):
     ]
 
 
+_MAX_GENERATION_NAME_CHARS = 512
+_MAX_GENERATION_TEXT_CHARS = 16_000
+
+
 @router.post('/v1/app/generate-description', tags=['v1'], response_model=AppDescriptionGenerationResponse)
 def generate_description_endpoint(
     data: GenerateDescriptionRequest,
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "apps:generate_description")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
     # User-initiated LLM generation — same free-tier gate as chat (402 past cap).
@@ -2002,6 +2011,8 @@ def generate_description_endpoint(
         raise HTTPException(status_code=422, detail='App Name is required')
     if data.description == '':
         raise HTTPException(status_code=422, detail='App Description is required')
+    if len(data.name) > _MAX_GENERATION_NAME_CHARS or len(data.description) > _MAX_GENERATION_TEXT_CHARS:
+        raise HTTPException(status_code=422, detail='App name or description is too long')
     with track_usage(uid, Features.APP_GENERATOR):
         desc = generate_description(data.name, data.description)
     return {
@@ -2012,7 +2023,7 @@ def generate_description_endpoint(
 @router.post('/v1/app/generate-description-emoji', tags=['v1'], response_model=AppDescriptionEmojiGenerationResponse)
 def generate_description_and_emoji_endpoint(
     data: GenerateDescriptionEmojiRequest,
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "apps:generate_description_emoji")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
     """
@@ -2027,6 +2038,8 @@ def generate_description_and_emoji_endpoint(
     if not data.prompt:
         raise HTTPException(status_code=422, detail='App Prompt is required')
 
+    if len(data.name) > _MAX_GENERATION_NAME_CHARS or len(data.prompt) > _MAX_GENERATION_TEXT_CHARS:
+        raise HTTPException(status_code=422, detail='App name or prompt is too long')
     with track_usage(uid, Features.APP_GENERATOR):
         result = generate_description_and_emoji(data.name, data.prompt)
     return result
@@ -2097,7 +2110,7 @@ Be creative, fun, and varied. No generic ideas."""
 @router.post('/v1/app/generate', tags=['v1'], response_model=AppGenerationResponse)
 async def generate_app_endpoint(
     data: GenerateAppRequest,
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "apps:generate")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
     """
@@ -2445,7 +2458,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
     logo_url = await fetch_brandfetch_logo(domain) or ''
 
     app_id = str(ULID())
-    user = await run_blocking(db_executor, get_user_from_uid, uid)
+    user = await run_blocking(db_executor, get_user_from_uid, uid) or {}
 
     # Check for OAuth metadata
     oauth_meta = await discover_oauth_metadata(server_url)
@@ -2503,7 +2516,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
             'description': app_description,
             'image': logo_url,
             'uid': uid,
-            'author': user.get('display_name', ''),
+            'author': _author_name(user),
             'email': user.get('email', ''),
             'private': True,
             'approved': False,
@@ -2555,7 +2568,7 @@ async def add_mcp_server(data: McpServerRequest, uid: str = Depends(auth.get_cur
             'description': app_description,
             'image': logo_url,
             'uid': uid,
-            'author': user.get('display_name', ''),
+            'author': _author_name(user),
             'email': user.get('email', ''),
             'private': True,
             'approved': False,

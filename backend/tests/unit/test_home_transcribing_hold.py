@@ -28,6 +28,8 @@ from utils.conversations import home_step, transcribing_hold
 from utils.developer_item_reads import read_conversation_item
 from utils.other.list_budget import ListReadBudget
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 NOW = datetime.now(timezone.utc)
 
 
@@ -187,8 +189,7 @@ def test_conditional_list_fetch_keeps_transcribing_presentation(api):
 
 
 @pytest.mark.parametrize('include_transcript', [False, True])
-def test_developer_detail_projects_before_transcript_omission(include_transcript, monkeypatch):
-    monkeypatch.setattr('utils.developer_item_reads.deleted_ids', lambda uid, ids: set())
+def test_developer_detail_projects_before_transcript_omission(include_transcript):
     row = capture()
     wire = read_conversation_item(
         'capture',
@@ -352,8 +353,11 @@ def test_encoded_empty_capture_has_visible_overdue_exit(monkeypatch, level):
 
 
 @pytest.mark.parametrize('indexed', [False, True])
-def test_stale_processing_list_projection_preserves_stored_state(monkeypatch, indexed):
+@pytest.mark.parametrize('created,step', [(timedelta(hours=8), 'failed'), (timedelta(minutes=4), 'transcribing')])
+def test_stale_processing_list_projection_preserves_stored_state(monkeypatch, indexed, created, step):
+    # The list reads a missing arrival as the creation, so a row created just now is a late upload, not a stale one.
     raw = capture(status='processing', finished_at=NOW - timedelta(hours=7), updated_at=NOW, memory_id='capture')
+    raw['created_at'] = NOW - created
     db = Db([raw])
     monkeypatch.setattr(conversations, 'db', db)
     monkeypatch.setattr(conversations.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
@@ -362,7 +366,7 @@ def test_stale_processing_list_projection_preserves_stored_state(monkeypatch, in
     rows = conversations.get_conversations_without_photos('u', list_fields_only=True)
     assert len(rows) == 1
     assert rows[0]['finished_at'] == raw['finished_at']
-    assert home_step.project(rows[0])['home_step'] == 'failed'
+    assert home_step.project(rows[0])['home_step'] == step
     assert rows[0]['status'] == 'processing'
     assert 'home_step' not in rows[0]
 

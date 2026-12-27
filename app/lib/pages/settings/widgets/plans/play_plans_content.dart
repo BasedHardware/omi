@@ -258,11 +258,12 @@ class _PlayPlansContentState extends State<PlayPlansContent> {
     ];
   }
 
-  // Below every Play action, never above Subscribe. Same entry and style as the Stripe plans sheet.
+  // Below every Play action, never above Subscribe. Same entry and style as the Stripe plans sheet, but Google
+  // Play cannot apply a discount code, so a refused one is never told to come back when choosing a plan.
   List<Widget> _codeEntry(UsageProvider usage) => [
         if (usage.canRedeemPrepaidCode) ...[
           const SizedBox(height: OmiSpacing.md),
-          const Center(child: PrepaidCodeEntry()), // centered like the Stripe sheet's entry
+          const Center(child: PrepaidCodeEntry(prepaidOnly: true)), // centered like the Stripe sheet's entry
         ],
       ];
 

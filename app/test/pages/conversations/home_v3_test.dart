@@ -273,6 +273,9 @@ class _WalService implements IWalService {
 /// The phone's own recogniser with scripted lines.
 class _HeardOnPhone extends ChangeNotifier implements LivePreviewController {
   @override
+  bool get vendorFallbackActive => false;
+
+  @override
   final List<LivePreviewLine> lines = [];
 
   void say(String id, String text, DateTime startedAt) {
@@ -927,16 +930,35 @@ void main() {
     await _dispose(tester, home);
   });
 
-  testWidgets('v3: one flat list, the conversation in progress on top, tiles show the pipeline', (tester) async {
+  testWidgets('Today shows one heading, then the phone alert, live conversation and saved conversations',
+      (tester) async {
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true, size: const Size(390, 844), recordings: [
+        _saved('failed', _now.subtract(const Duration(hours: 2)), 62, LocalRecordingState.failed),
+      ]);
+      final today =
+          find.byWidgetPredicate((widget) => widget is DateListItem && widget.date == DateUtils.dateOnly(_now));
+      expect(today, findsOneWidget);
+      final alert = tester.getRect(find.byKey(const ValueKey('phone_only_alert_card')));
+      final live = tester.getRect(find.byKey(const ValueKey('live-1')));
+      final saved = tester.getRect(find.byKey(const ValueKey('c-call')));
+      expect(tester.getRect(today).bottom, lessThanOrEqualTo(alert.top));
+      expect(alert.bottom, lessThanOrEqualTo(live.top));
+      expect(live.bottom, lessThanOrEqualTo(saved.top));
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('v3: the live conversation leads an unprompted list, tiles show the pipeline', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final home = await _pumpHome(tester, v3: true);
       final heading = tester.getRect(find.byType(DateListItem).first);
       final live = tester.getRect(find.byKey(const ValueKey('live-1')));
       final prompt = tester.getRect(find.byKey(const ValueKey('today_prompt')));
       final firstSaved = tester.getRect(find.byKey(const ValueKey('c-call')));
-      expect(heading.bottom, lessThanOrEqualTo(live.top));
-      expect(live.bottom, lessThanOrEqualTo(prompt.top));
-      expect(prompt.bottom, lessThanOrEqualTo(firstSaved.top));
+      expect(heading.bottom, lessThanOrEqualTo(prompt.top));
+      expect(prompt.bottom, lessThanOrEqualTo(live.top));
+      expect(live.bottom, lessThanOrEqualTo(firstSaved.top));
       expect(home.conversationsV3.v3, isTrue);
       expect(home.liveReads, greaterThanOrEqualTo(1));
 
@@ -4047,6 +4069,34 @@ void main() {
       });
     }
 
+    for (final brightness in Brightness.values) {
+      testWidgets('an End turns the Listening row into Finishing (${brightness.name})', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+          final palette = OmiColors.active;
+          addTearDown(() => OmiColors.active = palette);
+          OmiColors.active = OmiColors.forBrightness(brightness);
+          final home = await _pumpHome(tester,
+              v3: true,
+              boundary: boundary,
+              theme: theme(brightness),
+              size: const Size(393, 852),
+              prepare: (home) => home.liveTitle = '');
+          expect(find.byKey(const Key('home_finishing')), findsNothing);
+          expect(find.textContaining('Listening'), findsWidgets);
+          await shoot(tester, 'home-after-live-activity-end-before-${brightness.name}');
+          home.conversationsV3.startManualFinish(OptimisticProcessingPlaceholder.conversation(), 'live-1',
+              captureId: home.capture.activeRecordingId);
+          await tester.pump();
+          expect(find.byKey(const Key('home_finishing')), findsOneWidget);
+          expect(find.textContaining('Listening'), findsNothing);
+          await shoot(tester, 'home-after-live-activity-end-after-${brightness.name}');
+          await _dispose(tester, home);
+          debugDefaultTargetPlatformOverride = null;
+        });
+      });
+    }
+
     testWidgets('the Activity log holds the failed conversation and recordings on this phone', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         final home = await pumpGallery(tester, Brightness.dark, size: const Size(393, 852));
@@ -4391,6 +4441,8 @@ void main() {
                 locked('locked', lockedAt),
               ]
               ..groupConversationsByDate());
+        expect(find.byWidgetPredicate((widget) => widget is DateListItem && widget.date == DateUtils.dateOnly(_now)),
+            findsOneWidget);
         value = tester.widget<HomePromptSlot>(find.byType(HomePromptSlot)).lockedToday;
         await _dispose(tester, home);
       });

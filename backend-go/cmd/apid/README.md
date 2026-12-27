@@ -42,7 +42,7 @@ read-only does, plus the exact `METHOD pattern` lines in the file, writable. A
 unit that owns a listed route is built with full wiring and mounts only its
 listed routes and its read-only-eligible routes; every other unit is the
 read-only selection. Boot refuses a listed route that no allowlisted unit
-declares, any `DELETE`, any `pilot` route, a staged-tasks write (no resolution
+declares, any `DELETE`, a staged-tasks write (no resolution
 wiring) and an activity route without the production hook. Unlike
 `--mode=all`, it uses real Firestore and may bind `0.0.0.0:<port>`. Wave W1 is
 [`deploy/apid/routes/w1.txt`](../../deploy/apid/routes/w1.txt);
@@ -130,8 +130,10 @@ allowlist before any client opens.
 | mcp-hosted | 9 | 9 | 3 | 9 | 3 |
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
+| memory-history | 1 | 1 | 1 | 0 | 0 |
+| memory-list | 1 | 1 | 1 | 0 | 0 |
+| memory-search | 1 | 1 | 1 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
-| pilot | 2 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |

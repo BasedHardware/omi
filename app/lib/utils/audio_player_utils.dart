@@ -12,6 +12,7 @@ import 'package:omi/utils/share_sheet.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/app_globals.dart';
+import 'package:omi/pages/conversations/recording_display_date.dart';
 import 'package:omi/utils/audio/wal_wav_worker.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
@@ -224,11 +225,9 @@ class AudioPlayerUtils extends ChangeNotifier {
         files.add(XFile(audioFilePath, mimeType: 'audio/wav'));
       }
 
-      String label(Wal wal) => DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toString().split('.')[0];
       final result = await SharePlus.instance.share(ShareParams(
         files: files,
-        text:
-            wals.length == 1 ? 'Omi Audio Recording - ${label(wals.single)}' : 'Omi Audio Recordings (${wals.length})',
+        text: wals.length == 1 ? _recordingShareText(wals.single.timerStart) : 'Omi Audio Recordings (${wals.length})',
         // No widget to anchor to here; the fallback is only required to be non-zero.
         sharePositionOrigin: shareSheetOrigin(),
       ));
@@ -445,6 +444,12 @@ class AudioPlayerUtils extends ChangeNotifier {
     return result.path == null ? null : File(result.path!);
   }
 
+  /// Without a trustworthy start time the recording has no date, here as on its own page.
+  static String _recordingShareText(int startSeconds) {
+    final date = recordingDisplayDate(startSeconds);
+    return date == null ? 'Omi Audio Recording' : 'Omi Audio Recording - ${date.toString().split('.')[0]}';
+  }
+
   Future<void> shareRecordingAsAudio(List<Wal> wals) async {
     final start = wals.map((w) => w.timerStart).reduce((a, b) => a < b ? a : b);
     final tempDir = await getTemporaryDirectory();
@@ -462,7 +467,7 @@ class AudioPlayerUtils extends ChangeNotifier {
     }
     await SharePlus.instance.share(ShareParams(
       files: [XFile(file.path, mimeType: 'audio/wav')],
-      text: 'Omi Audio Recording - ${DateTime.fromMillisecondsSinceEpoch(start * 1000).toString().split('.')[0]}',
+      text: _recordingShareText(start),
       sharePositionOrigin: shareSheetOrigin(),
     ));
   }

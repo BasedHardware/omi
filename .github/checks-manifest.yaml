@@ -411,6 +411,11 @@ checks:
     triggers: ["plugins/omi-plugin-sdk/**", "plugins/main.py", "plugins/scripts/check_plugin_boundaries.py", "plugins/test_plugin_boundaries.py"]
     lanes: ["local", "ci"]
     reason: "omi-plugin-sdk stays models-only (its FastAPI helpers were removed July 2026) and the legacy plugins/main.py route surface stays frozen"
+  - id: plugin-log-content
+    command: ["python3", "plugins/test_log_line_contents.py"]
+    triggers: ["plugins/**/*.py", "web/personas-open-source/src/app/api/store-facts/route.ts"]
+    lanes: ["local", "ci"]
+    reason: "plugin log lines carry ids, counts and lengths"
   - id: whoop-measurements-tests
     command: ["python3", "plugins/omi-whoop-app/test_main.py"]
     triggers: ["plugins/omi-whoop-app/**"]
@@ -1721,7 +1726,7 @@ checks:
     reason: "the visibility contract must fail the pre-fix shapes of #28822, #29027 and #28716 and pass their fixed shapes"
   - id: prometheus-gmp-keep
     command: ["python3", "backend/scripts/check_prometheus_gmp_keep.py"]
-    triggers: ["backend/utils/batch_pipeline/**", "backend/utils/sync/**", "backend/deploy/cloud_run_gmp_*.yaml", "backend/scripts/check_prometheus_gmp_keep.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/utils/batch_pipeline/**", "backend/utils/sync/**", "backend/deploy/cloud_run_gmp_*.yaml", "backend/deploy/**/*.keep", "backend/scripts/check_prometheus_gmp_keep.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "677ea960cc6, #26329 and #25145 shipped batch/sync metrics that the Cloud Run GMP keep regex silently dropped; every metric in utils/batch_pipeline and utils/sync must be kept by a sync-family profile or sit in the shrinking baseline"
   - id: prometheus-gmp-keep-tests
@@ -2399,6 +2404,11 @@ checks:
     triggers: ["mcp/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "_parse_categories logged and dropped unknown categories, and both dispatchers omit an empty filter, so get_memories(categories=[\"finance\"]) requested the unfiltered list and returned every memory; unknown categories must raise a value-naming ValueError before any request, as the date filters already do"
+  - id: plugin-notion-setup-auth-tests
+    command: ["bash", "scripts/run-plugin-notion-setup-tests.sh"]
+    triggers: ["plugins/oauth/**", "plugins/db.py", "plugins/templates/setup_notion_crm.html", "plugins/plugin_transport_wire.py", "plugins/requirements.txt", "backend/utils/plugin_transport.py", "scripts/run-plugin-notion-setup-tests.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Notion CRM setup and status open only from links the backend signed, and one browser finishes the setup it started; drive the real routes against the backend signer"
   - id: plugin-oauth-client-log-safety-tests
     command: ["python3", "plugins/oauth/test_client_log_safety.py"]
     triggers: ["plugins/**/*.py", ".github/checks-manifest.yaml"]

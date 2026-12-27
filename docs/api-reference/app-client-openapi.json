@@ -6022,6 +6022,25 @@
         "title": "BulkMoveConversationsResponse",
         "type": "object"
       },
+      "ButtonAgentSetup": {
+        "description": "What the person sends to the agent so that it answers the button, and the page to send it from.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "url"
+        ],
+        "title": "ButtonAgentSetup",
+        "type": "object"
+      },
       "ButtonEventRequest": {
         "properties": {
           "button_event": {
@@ -9410,6 +9429,22 @@
           "end"
         ],
         "title": "ChunkSpan",
+        "type": "object"
+      },
+      "ClaudeRoutine": {
+        "description": "What Claude shows for a routine's API trigger: the token and the example request.",
+        "properties": {
+          "pasted": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Pasted",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pasted"
+        ],
+        "title": "ClaudeRoutine",
         "type": "object"
       },
       "CleanerMemory": {
@@ -14693,6 +14728,17 @@
               }
             ],
             "title": "Unresolved Questions"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
           },
           "window_end": {
             "anyOf": [
@@ -22297,6 +22343,58 @@
         "title": "HomeFeedResponse",
         "type": "object"
       },
+      "HostedAgent": {
+        "description": "ChatGPT or Claude. ``ready`` once the person set up a chat or routine that takes the button.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivered At"
+          },
+          "last_delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery Error"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "name",
+          "ready"
+        ],
+        "title": "HostedAgent",
+        "type": "object"
+      },
       "IgnoredVoice": {
         "description": "A voice the user marked Not a Person; Omi does not ask about it again.",
         "properties": {
@@ -22797,7 +22895,16 @@
         "type": "object"
       },
       "LeadAgentResponse": {
+        "description": "``lead_agent_key_id`` is an API key id or a hosted agent's ``id``; null while Omi answers the button.",
         "properties": {
+          "hosted_agents": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HostedAgent"
+            },
+            "title": "Hosted Agents",
+            "type": "array"
+          },
           "lead_agent_key_id": {
             "anyOf": [
               {
@@ -32289,6 +32396,21 @@
         "title": "ReminderOrigin",
         "type": "object"
       },
+      "RemoveFcmTokenRequest": {
+        "properties": {
+          "fcm_token": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Fcm Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fcm_token"
+        ],
+        "title": "RemoveFcmTokenRequest",
+        "type": "object"
+      },
       "ReorderFoldersRequest": {
         "description": "Request model for reordering folders.",
         "properties": {
@@ -40668,6 +40790,72 @@
           "connected": {
             "title": "Connected",
             "type": "boolean"
+          },
+          "default_list_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default List Id"
+          },
+          "list_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Id"
+          },
+          "project_gid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Gid"
+          },
+          "space_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Space Id"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
+          },
+          "workspace_gid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Gid"
           }
         },
         "required": [
@@ -46435,7 +46623,7 @@
     },
     "/v1/action-items/ids": {
       "get": {
-        "description": "Return the user's action-item IDs (lightweight reconciliation).\n\nWithout ``completed``: returns every ID with no field reads — the cheapest\nway for a client to know which tasks it has without paging the full list.\n\nWith ``completed``: returns only non-deleted IDs in the requested bucket. The\n``completed`` bucket is filtered server-side; only documents in that bucket are\nstreamed (a two-field ``completed``, ``deleted`` projection), and the ``deleted``\nexclusion is still applied in Python since Firestore equality filters would drop\nundeleted rows that have no ``deleted`` field.\n\nDeclared before /v1/action-items/{action_item_id} so the static path is not\ncaptured as an action item id.",
+        "description": "Return the user's action-item IDs (lightweight reconciliation).\n\nWithout ``completed``: returns every ID, soft-deleted ones included — the cheapest\nway for a client to know which tasks it has without paging the full list.\n\nWith ``completed``: returns only non-deleted IDs in the requested bucket. The\n``completed`` bucket is filtered server-side; only documents in that bucket are\nstreamed (a ``completed``, ``deleted``, ``conversation_id`` projection), and the ``deleted``\nexclusion is still applied in Python since Firestore equality filters would drop\nundeleted rows that have no ``deleted`` field. Tasks whose source conversation was\ndeleted are left out.\n\nBoth forms answer 503 when the read is cut short, never a partial list.\n\nDeclared before /v1/action-items/{action_item_id} so the static path is not\ncaptured as an action item id.",
         "operationId": "list_action_item_ids_v1_action_items_ids_get",
         "parameters": [
           {
@@ -70657,7 +70845,7 @@
     },
     "/v1/knowledge-graph/extract": {
       "post": {
-        "description": "Return-only KG extraction through the managed knowledge_graph feature (OpenRouter Luna).\n\nDoes not write Firestore. Desktop onboarding/file-index should call this instead of\ninventing nodes/edges via chat_agent, then persist locally via save_knowledge_graph.\n\n``strict_parse`` is on at this HTTP boundary so a malformed model response fails\nclosed (502) instead of returning 200 with an empty graph, which a client cannot\ntell apart from a genuine \"no entities\" answer.",
+        "description": "Return-only KG extraction through the managed knowledge_graph feature (OpenRouter Luna).\n\nDoes not write Firestore. Desktop onboarding/file-index should call this instead of\ninventing nodes/edges via chat_agent, then persist locally via save_knowledge_graph.\n\nThe endpoint still accepts ``include_existing`` for compatibility. Even when true,\nit no longer adds stored node labels or aliases to the model prompt.\n\n``strict_parse`` is on at this HTTP boundary so a malformed model response fails\nclosed (502) instead of returning 200 with an empty graph, which a client cannot\ntell apart from a genuine \"no entities\" answer.",
         "operationId": "extract_knowledge_graph_v1_knowledge_graph_extract_post",
         "parameters": [
           {
@@ -71653,7 +71841,7 @@
     },
     "/v1/mcp/conversations": {
       "get": {
-        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor for the next position; an empty truncated page means the caller should retry the same position.",
+        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor. Retry the same position on an empty truncated page. A failed visibility check returns 503 with Retry-After and a JSON detail message.",
         "operationId": "get_conversations_v1_mcp_conversations_get",
         "parameters": [
           {
@@ -73741,7 +73929,7 @@
     },
     "/v1/mcp/voice-inbox/wait": {
       "get": {
-        "description": "Return prompts that arrived after the cursor at once, or wait for the next one.",
+        "description": "Return prompts that arrived after the cursor at once, or wait for the next one. 0 seconds only looks.",
         "operationId": "wait_for_voice_prompts_v1_mcp_voice_inbox_wait_get",
         "parameters": [
           {
@@ -73762,7 +73950,7 @@
             "schema": {
               "default": 20,
               "maximum": 50,
-              "minimum": 1,
+              "minimum": 0,
               "title": "Wait Seconds",
               "type": "integer"
             }
@@ -83477,6 +83665,273 @@
         "summary": "Put Budget Choice"
       }
     },
+    "/v1/users/button-agents/claude": {
+      "put": {
+        "description": "Save the person's Claude routine once it accepts a first test prompt, which also shows them the answer.",
+        "operationId": "connect_claude_routine_v1_users_button_agents_claude_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaudeRoutine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Connect Claude Routine",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/button-agents/{agent}": {
+      "delete": {
+        "operationId": "disconnect_button_agent_v1_users_button_agents__agent__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadAgentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Disconnect Button Agent",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/button-agents/{agent}/setup": {
+      "get": {
+        "description": "Served from here so that the words can follow ChatGPT and Claude without an app release.",
+        "operationId": "get_button_agent_setup_v1_users_button_agents__agent__setup_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ButtonAgentSetup"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Button Agent Setup",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/v1/users/client-state": {
       "post": {
         "description": "Explicit expiring human-surface intent; no user-document lookup.",
@@ -85520,6 +85975,89 @@
       }
     },
     "/v1/users/fcm-token": {
+      "delete": {
+        "description": "Stop push delivery to one device of the signed-in account.",
+        "operationId": "remove_token_v1_users_fcm_token_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveFcmTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FcmTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Remove Token"
+      },
       "post": {
         "operationId": "save_token_v1_users_fcm_token_post",
         "parameters": [
@@ -88754,6 +89292,24 @@
             "schema": {
               "title": "Sample Index",
               "type": "integer"
+            }
+          },
+          {
+            "description": "File name of the sample in its signed URL. Refused with 409 when another sample holds the index.",
+            "in": "query",
+            "name": "sample_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "File name of the sample in its signed URL. Refused with 409 when another sample holds the index.",
+              "title": "Sample Id"
             }
           },
           {
@@ -97272,6 +97828,18 @@
                 }
               ],
               "title": "As Of"
+            }
+          },
+          {
+            "description": "When true, also list the signed-in owner's own sensitive memories. Every such row carries owner_only: true. Ignored for any other caller.",
+            "in": "query",
+            "name": "include_own_sensitive",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "When true, also list the signed-in owner's own sensitive memories. Every such row carries owner_only: true. Ignored for any other caller.",
+              "title": "Include Own Sensitive",
+              "type": "boolean"
             }
           },
           {

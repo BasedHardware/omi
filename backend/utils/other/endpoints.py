@@ -197,6 +197,8 @@ def verify_token(token: str, *, request: Any = None) -> str:
     # Verify Firebase token
     try:
         decoded_token = cast(Any, auth.verify_id_token(token))  # type: ignore[reportUnknownMemberType]  # firebase_admin auth untyped
+        if request is not None:
+            request.state.signed_in_uid = decoded_token['uid']
         return decoded_token['uid']
     except InvalidIdTokenError:
         # Only honored when no real Firebase credential is configured — every
@@ -217,6 +219,11 @@ def verify_token(token: str, *, request: Any = None) -> str:
         if os.getenv('LOCAL_DEVELOPMENT') == 'true' and no_real_credential:
             return '123'
         raise
+
+
+def is_signed_in_owner(request: Any, uid: str) -> bool:
+    """True only when this request carried the owner's own verified login, never ADMIN_KEY."""
+    return bool(uid) and getattr(getattr(request, 'state', None), 'signed_in_uid', None) == uid
 
 
 def get_current_user_uid_for_deletion_status(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/connect_agent/add_agent_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/agent_key_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/chatgpt_connect_sheet.dart';
@@ -331,9 +332,9 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                         key: const ValueKey('connect_agent_chatgpt'),
                         leading: AgentLogo(AgentLogos.chatGpt),
                         title: chatGptBrandName,
-                        subtitle: connections.chatGptNeedsReconnect
-                            ? l10n.chatGptNeedsReconnect
-                            : (connections.chatGptConnected ? l10n.connected : null),
+                        status: connections.chatGptNeedsReconnect
+                            ? ConnectionStatusLabel(ConnectionStatus.reconnect, detail: l10n.chatGptNeedsReconnect)
+                            : _status(connections.chatGptConnected),
                         trailing: connections.chatGptNeedsReconnect
                             ? _connectButton(_openChatGpt, label: l10n.reconnect)
                             : (connections.chatGptConnected ? null : _connectButton(_openChatGpt)),
@@ -343,7 +344,7 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                         key: const ValueKey('connect_agent_claude'),
                         leading: AgentLogo(AgentLogos.claude),
                         title: claudeBrandName,
-                        subtitle: connections.claudeConnected ? l10n.connected : null,
+                        status: _status(connections.claudeConnected),
                         trailing: connections.claudeConnected ? null : _connectButton(_openClaude),
                         onTap: _openClaude,
                       ),
@@ -371,7 +372,7 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
                         key: const ValueKey('connect_agent_muse'),
                         leading: AgentLogo(AgentLogos.muse),
                         title: museBrandName,
-                        subtitle: connections.museConnected ? l10n.connected : null,
+                        status: _status(connections.museConnected),
                         trailing: connections.museConnected ? null : _connectButton(_openMuse),
                         onTap: _openMuse,
                       ),
@@ -406,6 +407,9 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
     );
   }
 
+  Widget _status(bool connected) =>
+      ConnectionStatusLabel(connected ? ConnectionStatus.connected : ConnectionStatus.notConnected);
+
   /// An agent that reaches Omi through another app's connection (Dot through ChatGPT, Duet through
   /// Claude). Tapping it opens that app's path.
   Widget _viaRow({
@@ -419,7 +423,7 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
       key: ValueKey(key),
       leading: AgentLogo(logo),
       title: name,
-      subtitle: connected ? context.l10n.connected : null,
+      status: _status(connected),
       trailing: connected ? null : _connectButton(onTap),
       onTap: onTap,
     );
@@ -434,7 +438,10 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
       key: ValueKey('connect_agent_$id'),
       leading: AgentLogo.forAgent(agent),
       title: agent.name,
-      subtitle: agentRowSubtitle(context, agent, connections, leadAgentEnabled: _service.leadAgentEnabled),
+      status: ConnectionStatusLabel(
+        key?.lastUsedAt == null ? ConnectionStatus.notConnected : ConnectionStatus.connected,
+        detail: agentRowSubtitle(context, agent, connections, leadAgentEnabled: _service.leadAgentEnabled),
+      ),
       trailing: key == null ? _connectButton(() => _openAgent(agent)) : null,
       onTap: () => _openAgent(agent),
     );

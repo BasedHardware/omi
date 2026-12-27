@@ -45,6 +45,8 @@ func TestProjectionDebtPrecedesCustodyAck(t *testing.T) {
 	t.Parallel()
 	f := newCustodyFixture()
 	c := f.session(newMetrics())
+	timed := &timedMarker{projectionDebt: c.debt}
+	c.debt = timed
 	c.ack = func(context.Context, pushd.Receipt) error {
 		f.j.add("ack")
 		return nil
@@ -53,6 +55,9 @@ func TestProjectionDebtPrecedesCustodyAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireOrder(t, f.j, "commit:a", "mark:a", "ack")
+	if timed.remaining < 29*time.Second || timed.remaining > 30*time.Second {
+		t.Fatalf("203 marker deadline = %v", timed.remaining)
+	}
 }
 
 func TestProjectionDebtFailureWithholdsAckAndProducerRelease(t *testing.T) {
@@ -116,7 +121,7 @@ func TestAWindowThatFailsItsSealNeverReachesTheWriter(t *testing.T) {
 	f := newCustodyFixture()
 	m := newMetrics()
 	p := f.ports()
-	c := newCustodySession("u", false, p, p.windows(16000, "bad/root", false), m, f.session(m).log)
+	c := newCustodySession("u", false, p, p.windows(16000, "bad/root", false, false), m, f.session(m).log)
 	if err := c.switchConversation(t.Context(), pushd.ConversationSwitch{To: "a"}); err != nil {
 		t.Fatal(err)
 	}

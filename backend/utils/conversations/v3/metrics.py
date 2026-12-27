@@ -47,12 +47,28 @@ def safe_metric(fn: Callable[[], None]) -> None:
 
 
 RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and processing outcomes', ['outcome'])
+PARK_DECISIONS = Counter(
+    'omi_conversations_v3_park_decisions_total',
+    'Background park events by set-aside decision and rejected document kind',
+    ['decision', 'rejected_kind'],
+)
+BACKOFF_OWNERS = Counter(
+    'omi_conversations_v3_backoff_owners_total',
+    'Owners parked over two hours with loaded pending speech, sampled at most once per owner per 75 minutes',
+    ['reason'],
+)
+RECENT_SPEECH_BLOCKED = Counter(
+    'omi_conversations_v3_recent_speech_blocked_total',
+    'Confirmed background park events with recent unplaced speech in the loaded recordings',
+    ['reason'],
+)
 BLOCKED = Counter(
     'omi_conversations_v3_blocked_total',
     'Deterministic reconcile conflicts parked behind owner backoff. An owner whose builder has committed nothing for '
     'a day parks about once an hour, so one hour of over_a_day parks is about how many owners stand still',
     ['reason', 'stopped'],
 )
+RECENT_SPEECH_BLOCKED.labels('account_deletion')
 for _reason in (
     'document_too_large',
     'multiple_open_conversations',
@@ -65,11 +81,13 @@ for _reason in (
     'v3_multipart_writer_disabled',
     'v3_source_closure_budget',
 ):
+    BACKOFF_OWNERS.labels(_reason)
+    RECENT_SPEECH_BLOCKED.labels(_reason)
     BLOCKED.labels(_reason, 'over_a_day')  # From zero: increase() misses the first count of a new series.
 SET_ASIDE = Counter(
     'omi_conversations_v3_set_aside_total',
     'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
-    'outcome full is a park whose list had no room',
+    'outcome full is a park whose list had no room. source_deleted counts recordings their owner deleted, and is no park',
     ['reason', 'outcome'],
 )
 END_LOCK_WAIT_SECONDS = Histogram(
@@ -126,7 +144,7 @@ QUARANTINED_PENDING = Counter(
 SWEEP_STEPS = Counter(
     'omi_conversations_v3_sweep_steps_total',
     'Recovery sweep phases: finished when a phase returned, failed per owner, row or phase that raised, '
-    'stopped when consecutive failed wakes ended a phase early',
+    'stopped when consecutive failed wakes ended a phase early, paused when a switch kept the phase from running',
     ['phase', 'outcome'],
 )
 PENDING_AGE = Histogram(
